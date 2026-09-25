@@ -453,39 +453,55 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 									onClick={(e) => e.stopPropagation()}
 									className="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-md border border-primary/25 bg-background/60 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/60 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring"
 								>
-									<span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-									{summary.label}
-								</Badge>
-								{syncLabel && (
-									<Badge variant="warning" className="rounded-full">
-										<RefreshCwIcon
-											aria-hidden="true"
-											className="animate-[spin_2.5s_linear_infinite] motion-reduce:animate-none"
-										/>
-										{syncLabel}
-									</Badge>
-								)}
-								{preset && (
-									<Badge variant="outline" className="rounded-full" title="What this cluster was created for">
-										<ExtensionIcon name={preset.icon} className="size-3" />
-										{preset.name}
-									</Badge>
-								)}
-								<span className="text-xs text-muted-foreground">{summary.hosting}</span>
-							</div>
-							{!isTerminated && (
-								<DropdownMenu>
-									<DropdownMenuTrigger
-										aria-label="Cluster options"
-										onClick={(e) => e.stopPropagation()}
-										className="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-md border border-primary/25 bg-background/60 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/60 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring"
+									Options <ChevronDown className="size-3.5" aria-hidden="true" />
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end">
+									{renderEntityMenuItems(menuItems, 'dropdown')}
+								</DropdownMenuContent>
+							</DropdownMenu>
+						)}
+					</div>
+					<CardTitle>
+						<h2 className="break-words text-xl font-semibold leading-snug">{cluster.name}</h2>
+					</CardTitle>
+					<CardDescription className="flex min-w-0 items-center gap-3 justify-between">
+						{clusterFQDN
+							? (
+								<>
+									<span className="min-w-0 truncate" title={clusterFQDN}>{clusterFQDN}</span>
+									<button
+										type="button"
+										aria-label="Copy host name"
+										onClick={(e) => {
+											e.stopPropagation();
+											onCopyFQDNClick();
+										}}
+										className="relative z-10 -m-1.5 p-1.5 rounded-md text-muted-foreground cursor-pointer hover:bg-accent/60 hover:text-foreground"
 									>
-										Options <ChevronDown className="size-3.5" aria-hidden="true" />
-									</DropdownMenuTrigger>
-									<DropdownMenuContent align="end">
-										{renderEntityMenuItems(menuItems, 'dropdown')}
-									</DropdownMenuContent>
-								</DropdownMenu>
+										<CopyIcon size={16} />
+									</button>
+									<span className="grow"></span>
+								</>
+							)
+							: <span>{isSelfManaged ? 'Self-hosted endpoint' : 'Hostname not assigned'}</span>}
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="mt-auto flex flex-col gap-3 border-t border-border px-5 py-4">
+					<ClusterProgress cluster={cluster} />
+					<div className="flex flex-wrap items-center justify-between gap-3">
+						<div className="min-w-0 flex-1 text-xs">
+							{/* Notices only: the header pill already carries the status, so a healthy cluster says nothing here. */}
+							{summary.notices.length > 0 && (
+								<ul
+									className={`space-y-1 ${
+										summary.category === 'failed' ? 'text-destructive' : 'text-amber-800 dark:text-yellow'
+									}`}
+								>
+									{summary.notices.map(notice => <li key={notice}>{notice}</li>)}
+								</ul>
+							)}
+							{clusterHasFailed && create && (
+								<p className="mt-1 text-muted-foreground">Open cluster options to retry or manage this cluster.</p>
 							)}
 						</div>
 						{expiry && (
