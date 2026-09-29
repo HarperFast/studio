@@ -21,7 +21,8 @@ interface ClusterRegionsProps {
 	disabledReason?: string;
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	regionLocations: SchemaRegion[] | undefined;
-	regionLookup: RegionLookup;
+	/** Regions a row may pick; the rest are shown but cannot be chosen or added. */
+	allowedRegionIds?: string[];
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
 	planFittingRegionIds?: ReadonlySet<string>;
 	premiumOnlyRegions: PremiumOnlyRegions;
@@ -42,7 +43,7 @@ export function ClusterRegions({
 	disabledReason,
 	form,
 	regionLocations,
-	regionLookup,
+	allowedRegionIds,
 	regionNameToLatencyToRegion,
 	planFittingRegionIds,
 	premiumOnlyRegions,
@@ -71,8 +72,10 @@ export function ClusterRegions({
 			// Free plans — and any plan whose region set is fixed — get a single region.
 			return null;
 		}
-		return regionLocations?.find(r => !selectedRegionNames.includes(r.region));
-	}, [disabled, regionLocations, regionNameToLatencyToRegion, selectedRegionPlans, totalPrice]);
+		return regionLocations?.find(r =>
+			!selectedRegionNames.includes(r.region) && (!allowedRegionIds?.length || allowedRegionIds.includes(r.id))
+		);
+	}, [allowedRegionIds, disabled, regionLocations, regionNameToLatencyToRegion, selectedRegionPlans, totalPrice]);
 
 	const onAddARegionClick = useCallback(() => {
 		if (nextAvailableRegionToAdd) {
@@ -125,7 +128,7 @@ export function ClusterRegions({
 					key={field.id}
 					regionLookup={regionLookup}
 					regionNameToLatencyToRegion={regionNameToLatencyToRegion}
-					planFittingRegionIds={planFittingRegionIds}
+					allowedRegionIds={allowedRegionIds}
 					premiumOnlyRegions={premiumOnlyRegions}
 					usageScale={usageScale}
 					selectedPlan={selectedPlan}
