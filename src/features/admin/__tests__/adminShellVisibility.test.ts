@@ -82,6 +82,7 @@ describe('admin section visibility', () => {
 			'Hosts',
 			'Monitoring',
 			'Users',
+			'Configuration',
 		]);
 	});
 
@@ -96,6 +97,7 @@ describe('admin section visibility', () => {
 			'Hosts',
 			'Monitoring',
 			'Users',
+			'Configuration',
 		]);
 	});
 
@@ -110,6 +112,18 @@ describe('admin section visibility', () => {
 	it('hides Users from a holder of user:status who cannot also read the users and clusters it shows', () => {
 		expect(labels(user('fabric_admin', ['user:status', 'cluster:read']))).toEqual(['Monitoring']);
 		expect(labels(user('fabric_admin', ['user:status', 'user:read']))).toEqual([]);
+	});
+
+	it('shows Workflows to holders of workflow:read', () => {
+		expect(labels(user('fabric_readonly', ['workflow:read']))).toEqual(['Workflows']);
+		expect(labels(user('fabric_support', ['cluster:read', 'workflow:read', 'workflow:manage']))).toEqual([
+			'Monitoring',
+			'Workflows',
+		]);
+	});
+
+	it('hides Workflows from a legacy-API fabric_admin', () => {
+		expect(labels(user('fabric_admin'))).not.toContain('Workflows');
 	});
 });
 
