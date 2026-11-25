@@ -56,10 +56,6 @@ export function settingGroup(name: string): string {
 }
 const GROUP_ORDER = ['Switches', 'Budgets', 'Other', 'Slack', 'Data sources'];
 
-/** Listed by the server with no row behind it: Admin → Configuration can't edit it either, so neither can this. */
-const isMissingRow = (entry: AdminConfigurationEntry) =>
-	entry.value === null && (entry.description === null || entry.description === undefined);
-
 /** An edit in progress, pinned to the value it started from so a refetch never moves the concurrent-edit baseline. */
 export interface SettingDraft {
 	text: string | boolean;
@@ -222,8 +218,7 @@ export function AgentSettingsForm(
 						<legend className="px-1 text-sm font-medium">{group}</legend>
 						<div className="space-y-4">
 							{entries.map((entry) => {
-								const missing = isMissingRow(entry);
-								const editable = canWrite && !missing && (!entry.superUserOnly || isCoreSuperUser);
+								const editable = canWrite && (!entry.superUserOnly || isCoreSuperUser);
 								const draft = drafts[entry.name];
 								return (
 									<div key={entry.name} className="flex flex-col gap-1.5">
@@ -236,31 +231,23 @@ export function AgentSettingsForm(
 											)}
 										</span>
 										{entry.description && <span className="text-xs text-muted-foreground">{entry.description}</span>}
-										{missing
-											? (
-												<span className="text-xs text-muted-foreground">
-													Not set: there is no Configuration row for this key.
-												</span>
-											)
-											: (
-												<SettingControl
-													entry={entry}
-													kind={kindOf(draft ? draft.expected : entry.value)}
-													draft={draft ? draft.text : draftOf(entry.value)}
-													disabled={!editable || isPending}
-													onChange={(next) =>
-														setDrafts((current) => ({
-															...current,
-															[entry.name]: {
-																...(current[entry.name]
-																		&& !landed(entry)
-																	? current[entry.name]
-																	: startDraft(entry, next)),
-																text: next,
-															},
-														}))}
-												/>
-											)}
+										<SettingControl
+											entry={entry}
+											kind={kindOf(draft ? draft.expected : entry.value)}
+											draft={draft ? draft.text : draftOf(entry.value)}
+											disabled={!editable || isPending}
+											onChange={(next) =>
+												setDrafts((current) => ({
+													...current,
+													[entry.name]: {
+														...(current[entry.name]
+																&& !landed(entry)
+															? current[entry.name]
+															: startDraft(entry, next)),
+														text: next,
+													},
+												}))}
+										/>
 										{movedUnder.includes(entry.name) && (
 											<span className="text-xs text-yellow-600 dark:text-yellow-400">
 												{unansweredKey === entry.name

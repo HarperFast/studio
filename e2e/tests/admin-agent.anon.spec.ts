@@ -87,31 +87,32 @@ const overview = {
 		runs: 9,
 		updatedAt: null,
 	}],
-	settings: [
-		{ name: 'AGENT_ENABLED', description: 'Global switch.', value: true, superUserOnly: false },
-		{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap.', value: 1, superUserOnly: false },
-		{
-			name: 'AGENT_MONTHLY_BUDGET_USD_INVESTIGATOR',
-			description: 'USD the investigator role may reserve and spend per calendar month; past it a start is refused.',
-			value: 20,
-			superUserOnly: false,
-		},
-		{
-			name: 'AGENT_TRIGGER_COOLDOWN_MINUTES',
-			description: 'Minutes after an automatic investigation during which another failure starts no new run.',
-			value: 60,
-			superUserOnly: false,
-		},
-		{ name: 'AGENT_SLACK_ENABLED', description: 'Post findings to Slack.', value: false, superUserOnly: false },
-		{
-			name: 'AGENT_SLACK_CHANNEL',
-			description: 'The channel the webhook posts to, so a reader knows where the digest lands.',
-			value: '',
-			superUserOnly: false,
-		},
-		{ name: 'GRAFANA_LOKI_URL', description: 'Loki base URL.', value: 'https://loki.example', superUserOnly: true },
-	],
 };
+
+const settings = [
+	{ name: 'AGENT_ENABLED', description: 'Global switch.', value: true, superUserOnly: false },
+	{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap.', value: 1, superUserOnly: false },
+	{
+		name: 'AGENT_MONTHLY_BUDGET_USD_INVESTIGATOR',
+		description: 'USD the investigator role may reserve and spend per calendar month; past it a start is refused.',
+		value: 20,
+		superUserOnly: false,
+	},
+	{
+		name: 'AGENT_TRIGGER_COOLDOWN_MINUTES',
+		description: 'Minutes after an automatic investigation during which another failure starts no new run.',
+		value: 60,
+		superUserOnly: false,
+	},
+	{ name: 'AGENT_SLACK_ENABLED', description: 'Post findings to Slack.', value: false, superUserOnly: false },
+	{
+		name: 'AGENT_SLACK_CHANNEL',
+		description: 'The channel the webhook posts to, so a reader knows where the digest lands.',
+		value: '',
+		superUserOnly: false,
+	},
+	{ name: 'GRAFANA_LOKI_URL', description: 'Loki base URL.', value: 'https://loki.example', superUserOnly: true },
+];
 
 async function mockCentralManager(page: Page, state: { active: unknown[]; past: unknown[] }) {
 	await rememberAppSignIn(page);
@@ -124,7 +125,7 @@ async function mockCentralManager(page: Page, state: { active: unknown[]; past: 
 	);
 	await page.route('**/User/current', (route) => route.fulfill({ json: staff }));
 	await page.route('**/Admin/AgentOverview/', (route) => route.fulfill({ json: overview }));
-	await page.route(/\/Admin\/AgentWatch\/\?/, (route) => route.fulfill({ json: [] }));
+	await page.route('**/Admin/Configuration/', (route) => route.fulfill({ json: settings }));
 	await page.route(
 		/\/Admin\/Investigation\/\?/,
 		(route) => {

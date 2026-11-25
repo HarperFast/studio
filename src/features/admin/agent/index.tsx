@@ -1,14 +1,15 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { agentOverviewQueryOptions } from '@/features/admin/agent/agentAdminApi';
+import { agentOverviewQueryOptions, agentSettingsQueryOptions } from '@/features/admin/agent/agentAdminApi';
 import { ActiveRuns, PastRuns, useActiveRunChanges } from '@/features/admin/agent/components/Activity';
 import { LoadFailed } from '@/features/admin/agent/components/AgentBits';
 import { AgentSettingsForm, useAgentSettingsEditor } from '@/features/admin/agent/components/AgentSettingsForm';
-import { SpendPanel, WatchesPanel } from '@/features/admin/agent/components/SpendAndWatches';
+import { SpendPanel } from '@/features/admin/agent/components/SpendAndWatches';
 import { StartRunButton } from '@/features/admin/agent/components/StartRun';
 import { RefreshFailed } from '@/features/admin/workflows/components/WorkflowBits';
 import { useCloudAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
+import { ComponentProps } from 'react';
 
 export function switchedOffReason(
 	overview: { agentEnabled: boolean; roles: Array<{ role: string; enabled: boolean }> },
@@ -22,8 +23,27 @@ export function switchedOffReason(
 }
 
 /** Staff page for the investigation agent. AdminShell gates it on agent:read; Investigate and Cancel need agent:run; Settings gates itself. */
+function SettingsTab(props: Omit<ComponentProps<typeof AgentSettingsForm>, 'settings'>) {
+	const settings = useQuery(agentSettingsQueryOptions());
+	return settings.isLoading
+		? <p className="text-sm text-muted-foreground">Loading settings…</p>
+		: settings.data
+		? (
+			<>
+				{settings.error && (
+					<div className="mb-4">
+						<RefreshFailed error={settings.error} />
+					</div>
+				)}
+				<AgentSettingsForm settings={settings.data} {...props} />
+			</>
+		)
+		: <LoadFailed what="settings" error={settings.error} />;
+}
+
 export function AgentAdminIndex() {
 	const canRun = useStaffPermission('agent:run');
+	const canReadConfig = useStaffPermission('config:read');
 	const canWriteConfig = useStaffPermission('config:write');
 	const { user } = useCloudAuth();
 	const isCoreSuperUser = user !== null && 'fabricRole' in user && user.fabricRole === 'super_user';
@@ -72,29 +92,26 @@ export function AgentAdminIndex() {
 			<Tabs defaultValue="activity" className="mt-6">
 				<TabsList className="mb-2 w-full justify-start gap-5 rounded-none border-b bg-transparent p-0 dark:bg-transparent [&>button]:rounded-none [&>button]:border-0 [&>button]:border-b-2 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:px-0 [&>button]:py-3 [&>button]:flex-none [&>button[data-state=active]]:border-foreground [&>button[data-state=active]]:bg-transparent [&>button[data-state=active]]:shadow-none">
 					<TabsTrigger value="activity">Activity</TabsTrigger>
-					<TabsTrigger value="watches">Watches</TabsTrigger>
 					<TabsTrigger value="settings">Settings</TabsTrigger>
 				</TabsList>
 				<TabsContent value="activity" className="mt-4">
 					<ActiveRuns canCancel={canRun} />
 					<PastRuns />
 				</TabsContent>
-				<TabsContent value="watches" className="mt-4">
-					<WatchesPanel />
-				</TabsContent>
 				<TabsContent value="settings" className="mt-4">
-					{overview.isLoading
-						? <p className="text-sm text-muted-foreground">Loading settings…</p>
-						: overview.data
+					{canReadConfig
 						? (
-							<AgentSettingsForm
-								settings={overview.data.settings}
+							<SettingsTab
 								canWrite={canWriteConfig}
 								isCoreSuperUser={isCoreSuperUser}
 								editor={settingsEditor}
 							/>
 						)
-						: <LoadFailed what="settings" error={overview.error} />}
+						: (
+							<p className="text-sm text-muted-foreground">
+								Reading the agent's settings needs the config:read permission.
+							</p>
+						)}
 				</TabsContent>
 			</Tabs>
 		</div>

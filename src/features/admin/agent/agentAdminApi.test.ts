@@ -155,7 +155,6 @@ describe('readers', () => {
 			agentEnabled: false,
 			runBudgetUsd: null,
 			roles: [],
-			settings: [],
 		});
 		get.mockResolvedValue({ data: [] });
 		await expect(getAgentOverview()).rejects.toThrow('agent overview');

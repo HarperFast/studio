@@ -71,32 +71,20 @@ const OVERVIEW = {
 		runs: 17,
 		updatedAt: null,
 	}],
-	settings: [
-		{ name: 'AGENT_ENABLED', description: 'Global kill switch', value: true, superUserOnly: false },
-		{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap', value: 1, superUserOnly: false },
-		{ name: 'GRAFANA_LOKI_URL', description: 'Loki', value: '', superUserOnly: true },
-		{ name: 'AGENT_SLACK_CHANNEL', description: null, value: null, superUserOnly: false },
-	],
 };
-const WATCH = {
-	id: 'awt-1',
-	runId: 'arn-past',
-	clusterId: 'clu-2',
-	kind: 'metric',
-	key: 'replication_peers_connected',
-	threshold: 2,
-	firing: true,
-	lastValue: 1,
-	lastEvaluatedAt: '2026-11-17T10:15:00.000Z',
-	expiresAt: '2026-12-01T10:00:00.000Z',
-	clusterName: 'billing-api',
-	organizationId: 'org-1',
-	organizationName: 'Shared Co',
-};
+// Admin → Configuration's rows; the page shows only the agent's.
+const SETTINGS: Array<{ name: string; description: string | null; value: unknown; superUserOnly: boolean }> = [
+	{ name: 'AGENT_ENABLED', description: 'Global kill switch', value: true, superUserOnly: false },
+	{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap', value: 1, superUserOnly: false },
+	{ name: 'GRAFANA_LOKI_URL', description: 'Loki', value: '', superUserOnly: true },
+	{ name: 'AGENT_SLACK_CHANNEL', description: null, value: null, superUserOnly: false },
+	{ name: 'MAINTENANCE_BANNER', description: 'Not the agent', value: '', superUserOnly: false },
+];
 
 let activeRuns: unknown[];
 let pastAnswer: () => Promise<unknown>;
 let overview: typeof OVERVIEW;
+let settingsRows: typeof SETTINGS;
 let stored: Record<string, unknown>;
 
 beforeAll(() => {
@@ -112,10 +100,11 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-	granted = new Set(['agent:read', 'agent:run', 'config:write']);
+	granted = new Set(['agent:read', 'agent:run', 'config:read', 'config:write']);
 	activeRuns = [ACTIVE_RUN];
 	pastAnswer = async () => ({ data: [PAST_RUN] });
 	overview = OVERVIEW;
+	settingsRows = SETTINGS;
 	stored = { AGENT_ENABLED: true, AGENT_RUN_BUDGET_USD: 1 };
 	get.mockReset();
 	patch.mockReset();
@@ -126,7 +115,7 @@ beforeEach(() => {
 	toastSuccess.mockReset();
 	get.mockImplementation(async (url: string) => {
 		if (url === '/Admin/AgentOverview/') { return { data: overview }; }
-		if (url === '/Admin/AgentWatch/?limit(0,500)') { return { data: [WATCH] }; }
+		if (url === '/Admin/Configuration/') { return { data: settingsRows }; }
 		if (url.startsWith('/Admin/Investigation/?status=active')) { return { data: activeRuns }; }
 		if (url.startsWith('/Admin/Investigation/?')) { return pastAnswer(); }
 		if (url.startsWith('/Admin/Configuration/')) {
@@ -419,19 +408,6 @@ describe('AgentAdminIndex — start a run', () => {
 	});
 });
 
-describe('AgentAdminIndex — watches', () => {
-	it('lists open watches with their state', async () => {
-		renderPage();
-		openTab('Watches');
-		const watches = await screen.findByRole('region', { name: 'Watches' });
-		await within(watches).findByText('replication_peers_connected');
-		expect(within(watches).getByText('firing')).toBeTruthy();
-		expect(within(watches).getByText('billing-api')).toBeTruthy();
-		expect(within(watches).getByText('clu-2')).toBeTruthy();
-		expect(within(watches).getByText('Shared Co')).toBeTruthy();
-	});
-});
-
 describe('AgentAdminIndex — settings', () => {
 	it('patches only the changed keys through the Configuration path', async () => {
 		renderPage();
@@ -454,7 +430,7 @@ describe('AgentAdminIndex — settings', () => {
 		});
 		const base = get.getMockImplementation()!;
 		get.mockImplementation(async (url: string) => {
-			if (url === '/Admin/AgentOverview/' && stored.AGENT_RUN_BUDGET_USD !== 1) { throw new Error('refresh failed'); }
+			if (url === '/Admin/Configuration/' && stored.AGENT_RUN_BUDGET_USD !== 1) { throw new Error('refresh failed'); }
 			return base(url);
 		});
 		fireEvent.change(input(), { target: { value: '2' } });
@@ -470,15 +446,23 @@ describe('AgentAdminIndex — settings', () => {
 		expect(toastError).not.toHaveBeenCalled();
 	});
 
-	it('locks a super-user-only key and a key with no row, and shows each description', async () => {
+	it("shows only the agent's Configuration rows, locks a super-user-only key, and shows each description", async () => {
 		renderPage();
 		openTab('Settings');
 		const form = await screen.findByRole('form', { name: 'Agent settings' });
 		expect((within(form).getByLabelText('GRAFANA_LOKI_URL') as HTMLInputElement).disabled).toBe(true);
 		expect(within(form).getByText('Global kill switch')).toBeTruthy();
-		expect(within(form).getByText(/no Configuration row/)).toBeTruthy();
+		expect(within(form).queryByText('MAINTENANCE_BANNER')).toBeNull();
 		expect(within(form).getByText('Switches')).toBeTruthy();
 		expect(within(form).getByText('Data sources')).toBeTruthy();
+	});
+
+	it('says what is missing without config:read, and does not read Configuration', async () => {
+		granted.delete('config:read');
+		renderPage();
+		openTab('Settings');
+		expect(await screen.findByText(/needs the config:read permission/)).toBeTruthy();
+		expect(get.mock.calls.some(([url]) => url === '/Admin/Configuration/')).toBe(false);
 	});
 
 	it('is read-only without config:write', async () => {
@@ -500,13 +484,8 @@ describe('AgentAdminIndex — review regressions', () => {
 		fireEvent.change(within(form).getByLabelText('AGENT_RUN_BUDGET_USD'), { target: { value: '2' } });
 
 		stored.AGENT_RUN_BUDGET_USD = 5;
-		overview = {
-			...OVERVIEW,
-			settings: OVERVIEW.settings.map((row) =>
-				(row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 5 } : row) as (typeof OVERVIEW.settings)[number]
-			),
-		};
-		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent', 'overview'] }));
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 5 } : row));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		expect(await within(form).findByText(/Changed by someone else since you started editing/)).toBeTruthy();
 		expect((within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement).value).toBe('2');
 
@@ -532,13 +511,8 @@ describe('AgentAdminIndex — review regressions', () => {
 		fireEvent.change(input(), { target: { value: '10' } });
 
 		stored.AGENT_RUN_BUDGET_USD = 10;
-		overview = {
-			...OVERVIEW,
-			settings: OVERVIEW.settings.map((row) =>
-				(row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 10 } : row) as (typeof OVERVIEW.settings)[number]
-			),
-		};
-		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent', 'overview'] }));
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 10 } : row));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		fireEvent.change(input(), { target: { value: '100' } });
 
 		expect(await within(form).findByText(/Changed by someone else since you started editing/)).toBeTruthy();
@@ -554,12 +528,7 @@ describe('AgentAdminIndex — review regressions', () => {
 		const input = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD');
 		const serverHas = (value: number) => {
 			stored.AGENT_RUN_BUDGET_USD = value;
-			overview = {
-				...OVERVIEW,
-				settings: OVERVIEW.settings.map((row) =>
-					(row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row) as (typeof OVERVIEW.settings)[number]
-				),
-			};
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
 		};
 		fireEvent.change(input(), { target: { value: '2' } });
 		patch.mockImplementationOnce(async () => {
@@ -573,7 +542,7 @@ describe('AgentAdminIndex — review regressions', () => {
 
 		fireEvent.change(input(), { target: { value: '10' } });
 		serverHas(10);
-		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent', 'overview'] }));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		fireEvent.change(input(), { target: { value: '100' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(toastError).toHaveBeenCalled());
@@ -587,12 +556,7 @@ describe('AgentAdminIndex — review regressions', () => {
 		const input = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD');
 		const serverHas = (value: number) => {
 			stored.AGENT_RUN_BUDGET_USD = value;
-			overview = {
-				...OVERVIEW,
-				settings: OVERVIEW.settings.map((row) =>
-					(row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row) as (typeof OVERVIEW.settings)[number]
-				),
-			};
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
 		};
 		fireEvent.change(input(), { target: { value: '2' } });
 		patch.mockImplementationOnce(async () => {
@@ -609,7 +573,7 @@ describe('AgentAdminIndex — review regressions', () => {
 
 		fireEvent.change(input(), { target: { value: '7' } });
 		serverHas(7);
-		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent', 'overview'] }));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		fireEvent.change(input(), { target: { value: '70' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		// Settled either way: a refusal toasts, an overwrite PATCHes.
@@ -622,8 +586,8 @@ describe('AgentAdminIndex — review regressions', () => {
 		openTab('Settings');
 		let form = await screen.findByRole('form', { name: 'Agent settings' });
 		fireEvent.change(within(form).getByLabelText('AGENT_RUN_BUDGET_USD'), { target: { value: '3' } });
-		openTab('Watches');
-		await screen.findByRole('region', { name: 'Watches' });
+		openTab('Activity');
+		await screen.findByRole('region', { name: 'Active runs' });
 		openTab('Settings');
 		form = await screen.findByRole('form', { name: 'Agent settings' });
 		expect((within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement).value).toBe('3');
@@ -633,8 +597,8 @@ describe('AgentAdminIndex — review regressions', () => {
 	it('refetches spend when a run finishes while another tab is showing', async () => {
 		const client = renderPage();
 		await screen.findByText('arn-active');
-		openTab('Watches');
-		await screen.findByRole('region', { name: 'Watches' });
+		openTab('Settings');
+		await screen.findByRole('form', { name: 'Agent settings' });
 		const overviewReads = () => get.mock.calls.filter(([url]) => url === '/Admin/AgentOverview/').length;
 		const before = overviewReads();
 
@@ -661,15 +625,10 @@ describe('AgentAdminIndex — review regressions', () => {
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
 
-		openTab('Watches');
-		await screen.findByRole('region', { name: 'Watches' });
+		openTab('Activity');
+		await screen.findByRole('region', { name: 'Active runs' });
 		stored.AGENT_RUN_BUDGET_USD = 2;
-		overview = {
-			...OVERVIEW,
-			settings: OVERVIEW.settings.map((row) =>
-				(row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 2 } : row) as (typeof OVERVIEW.settings)[number]
-			),
-		};
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 2 } : row));
 		await act(async () => land());
 
 		openTab('Settings');

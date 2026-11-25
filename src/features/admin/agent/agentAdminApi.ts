@@ -3,7 +3,10 @@
 // are cast as elsewhere. Every shape and parameter the page relies on is named here, so a contract change is one file.
 import { apiClient } from '@/config/apiClient';
 import { updateConfiguration } from '@/features/admin/configuration/mutations/useUpdateConfiguration';
-import { configurationQueryKey } from '@/features/admin/configuration/queries/getConfiguration';
+import {
+	configurationQueryKey,
+	getConfigurationQueryOptions,
+} from '@/features/admin/configuration/queries/getConfiguration';
 import { AdminConfigurationEntry } from '@/integrations/api/api.patch';
 import { errorStatus } from '@/lib/errorStatus';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
@@ -135,7 +138,6 @@ export interface AgentOverview {
 	agentEnabled: boolean;
 	runBudgetUsd: number | null;
 	roles: RoleSpend[];
-	settings: AdminConfigurationEntry[];
 }
 
 /** A time range the server resolves: the contract's 30-day default, a span ending now, or explicit dates. */
@@ -154,8 +156,6 @@ export interface RunFilters {
 }
 
 export const RUN_PAGE_SIZE = 50;
-/** Contract: watches page at most 500 rows; the page asks for one full page and says when it is full. */
-export const WATCH_MAX_PAGE = 500;
 /** The server's largest page; the top open-run list asks for all of it, since it is not paged. */
 export const RUN_MAX_PAGE = 200;
 /** Contract (central-manager#1201): "`end` at most 2,000 (`400` beyond: narrow the range instead of paging deeper)". */
@@ -236,14 +236,7 @@ export async function getAgentOverview(): Promise<AgentOverview> {
 		agentEnabled: overview.agentEnabled === true,
 		runBudgetUsd: overview.runBudgetUsd ?? null,
 		roles: Array.isArray(overview.roles) ? overview.roles : [],
-		settings: Array.isArray(overview.settings) ? overview.settings : [],
 	};
-}
-
-async function getAgentWatches(): Promise<AgentWatch[]> {
-	const { data } = await apiClient.get(`/Admin/AgentWatch/?limit(0,${WATCH_MAX_PAGE})` as '/Admin/Region/');
-	if (!Array.isArray(data)) { throw new Error('Central manager did not answer with a list of watches.'); }
-	return (data as unknown[]).filter((row): row is AgentWatch => isObject(row) && typeof row.id === 'string');
 }
 
 const agentQueryPrefix = ['fabric-admin', 'agent'] as const;
@@ -253,7 +246,6 @@ export const agentOverviewQueryKey = [...agentQueryPrefix, 'overview'] as const;
 // Contract "Staying current": 5 s while an open run is shown or the view is status=active, else 30 s.
 export const FAST_POLL_MS = 5_000;
 export const SLOW_POLL_MS = 30_000;
-const WATCH_POLL_MS = 60_000;
 
 /** The list's poll interval for its last answer. */
 export function runListInterval(filters: RunFilters, rows: RunSummary[] | undefined): number {
@@ -303,14 +295,21 @@ export function agentOverviewQueryOptions() {
 	});
 }
 
-export function agentWatchesQueryOptions() {
+/** The data sources the agent reads; every other agent setting is named `AGENT_…`. */
+const AGENT_DATA_SOURCE_KEYS = ['GRAFANA_LOKI_URL', 'GRAFANA_MIMIR_URL', 'HARPER_EYE_URL'];
+export const isAgentSetting = (name: string) => name.startsWith('AGENT_') || AGENT_DATA_SOURCE_KEYS.includes(name);
+
+/**
+ * The agent's settings are Admin → Configuration's rows (contract v5; needs config:read), read through that page's own
+ * query so a save on either page refreshes both. Polled here so a change made elsewhere shows up beside the activity.
+ */
+export function agentSettingsQueryOptions() {
 	return queryOptions({
-		queryKey: [...agentQueryPrefix, 'watches'],
-		queryFn: getAgentWatches,
-		retry: false,
+		...getConfigurationQueryOptions(),
+		select: (rows: AdminConfigurationEntry[]) => rows.filter((row) => isAgentSetting(row.name)),
 		meta: { quietErrors: true },
 		refetchIntervalInBackground: false,
-		refetchInterval: pollUnlessForbidden(WATCH_POLL_MS),
+		refetchInterval: pollUnlessForbidden(SLOW_POLL_MS),
 	});
 }
 
@@ -436,14 +435,11 @@ export function useSaveAgentSettingsMutation({ onSettledKeys }: { onSettledKeys?
 			const acknowledged = saved ?? (failure as { saved?: string[] } | null)?.saved ?? [];
 			// A confirmed write is the server's value now. Holding it in the cache keeps the next edit's baseline right
 			// even when the refetch below fails; a successful refetch replaces it with the stored row.
-			queryClient.setQueryData<AgentOverview>(agentOverviewQueryKey, (current) =>
-				current && {
-					...current,
-					settings: current.settings.map((entry) => {
-						const change = acknowledged.includes(entry.name) && changes.find(({ name }) => name === entry.name);
-						return change ? { ...entry, value: change.value } : entry;
-					}),
-				});
+			queryClient.setQueryData<AdminConfigurationEntry[]>(configurationQueryKey, (current) =>
+				current?.map((entry) => {
+					const change = acknowledged.includes(entry.name) && changes.find(({ name }) => name === entry.name);
+					return change ? { ...entry, value: change.value } : entry;
+				}));
 			await Promise.allSettled([
 				queryClient.invalidateQueries({ queryKey: agentOverviewQueryKey }),
 				queryClient.invalidateQueries({ queryKey: configurationQueryKey }),

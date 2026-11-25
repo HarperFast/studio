@@ -1,13 +1,7 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import {
-	AgentOverview,
-	AgentWatch,
-	agentWatchesQueryOptions,
-	WATCH_MAX_PAGE,
-} from '@/features/admin/agent/agentAdminApi';
-import { formatUsd, LoadFailed, ScopeCell, WatchStateLabel } from '@/features/admin/agent/components/AgentBits';
-import { RefreshFailed, Timestamp } from '@/features/admin/workflows/components/WorkflowBits';
-import { useQuery } from '@tanstack/react-query';
+import { AgentOverview, AgentWatch } from '@/features/admin/agent/agentAdminApi';
+import { formatUsd, ScopeCell, WatchStateLabel } from '@/features/admin/agent/components/AgentBits';
+import { Timestamp } from '@/features/admin/workflows/components/WorkflowBits';
 import { Link } from '@tanstack/react-router';
 
 /** `2026-11` → `November 2026`; anything unparseable is shown as sent. */
@@ -136,36 +130,3 @@ export function WatchTable({ watches }: { watches: AgentWatch[] }) {
 }
 
 /** Open watches, firing first (the server's order), re-read once a minute: they are evaluated every 15 minutes. */
-export function WatchesPanel() {
-	const { data, error, isLoading } = useQuery(agentWatchesQueryOptions());
-	return (
-		<section aria-label="Watches">
-			<p className="text-sm text-muted-foreground max-w-3xl">
-				Follow-up checks a finding opened. They notify only, and are evaluated every 15 minutes until they expire.
-			</p>
-			<div className="mt-4">
-				{isLoading
-					? <p className="text-sm text-muted-foreground">Loading watches…</p>
-					: !data
-					? <LoadFailed what="watches" error={error} />
-					: (
-						<>
-							{error && <RefreshFailed error={error} />}
-							{data.length === 0
-								? <p className="text-sm text-muted-foreground">No watch is open.</p>
-								: (
-									<>
-										{data.length >= WATCH_MAX_PAGE && (
-											<p className="mb-2 text-sm text-muted-foreground">
-												Showing the first {WATCH_MAX_PAGE} open watches, firing ones first.
-											</p>
-										)}
-										<WatchTable watches={data} />
-									</>
-								)}
-						</>
-					)}
-			</div>
-		</section>
-	);
-}
