@@ -128,5 +128,3 @@ export function WatchTable({ watches }: { watches: AgentWatch[] }) {
 		</div>
 	);
 }
-
-/** Open watches, firing first (the server's order), re-read once a minute: they are evaluated every 15 minutes. */

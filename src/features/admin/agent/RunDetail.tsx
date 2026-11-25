@@ -323,7 +323,9 @@ export function RunDetailPage() {
 			<div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
 				<h1 className="text-2xl font-semibold tracking-tight">Investigation</h1>
 				{data && <RunStatusLabel status={data.status} />}
-				{data && isOpenRun(data) && <span className="text-xs text-muted-foreground">{stageLabel(data.stage)}</span>}
+				{data?.stage && isOpenRun(data) && (
+					<span className="text-xs text-muted-foreground">{stageLabel(data.stage)}</span>
+				)}
 			</div>
 			<p className="mt-1.5 break-all font-mono text-xs text-muted-foreground">{runId}</p>
 			{isLoading

@@ -1,4 +1,4 @@
-// Central manager's investigation-agent reads (`/Admin/Investigation`, `/Admin/AgentOverview`, `/Admin/AgentWatch`),
+// Central manager's investigation-agent reads (`/Admin/Investigation`, `/Admin/AgentOverview`; settings are Configuration's),
 // hand-typed from the endpoint contract on central-manager#1201: the generated SDK does not carry these paths, so URLs
 // are cast as elsewhere. Every shape and parameter the page relies on is named here, so a contract change is one file.
 import { apiClient } from '@/config/apiClient';
@@ -422,8 +422,16 @@ export async function saveAgentSettings(changes: SettingChange[]): Promise<strin
 	return saved;
 }
 
-/** `onSettledKeys` gets the keys that were saved, on success and on a partial failure alike. */
-export function useSaveAgentSettingsMutation({ onSettledKeys }: { onSettledKeys?: (saved: string[]) => void } = {}) {
+export interface SettledSave {
+	/** The keys that were saved, on success and on a partial failure alike. */
+	saved: string[];
+	/** The change the save stopped at, and why; absent when every key was saved. */
+	failed?: { change: SettingChange; error: unknown };
+}
+
+export function useSaveAgentSettingsMutation(
+	{ onSettledSave }: { onSettledSave?: (result: SettledSave) => void } = {},
+) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		networkMode: 'always',
@@ -433,6 +441,10 @@ export function useSaveAgentSettingsMutation({ onSettledKeys }: { onSettledKeys?
 		// Awaited, so the save stays pending until the form holds the saved values and an edit cannot start from old ones.
 		onSettled: async (saved, failure, changes) => {
 			const acknowledged = saved ?? (failure as { saved?: string[] } | null)?.saved ?? [];
+			const failedName = (failure as { failed?: string } | null)?.failed;
+			const failedChange = failedName ? changes.find(({ name }) => name === failedName) : undefined;
+			// A poll that started before this save could still answer with the old value after the seed below.
+			await queryClient.cancelQueries({ queryKey: configurationQueryKey });
 			// A confirmed write is the server's value now. Holding it in the cache keeps the next edit's baseline right
 			// even when the refetch below fails; a successful refetch replaces it with the stored row.
 			queryClient.setQueryData<AdminConfigurationEntry[]>(configurationQueryKey, (current) =>
@@ -444,7 +456,10 @@ export function useSaveAgentSettingsMutation({ onSettledKeys }: { onSettledKeys?
 				queryClient.invalidateQueries({ queryKey: agentOverviewQueryKey }),
 				queryClient.invalidateQueries({ queryKey: configurationQueryKey }),
 			]);
-			onSettledKeys?.(acknowledged);
+			onSettledSave?.({
+				saved: acknowledged,
+				...(failedChange ? { failed: { change: failedChange, error: failure } } : {}),
+			});
 		},
 	});
 }

@@ -155,12 +155,31 @@ function SettingControl(
  */
 export function useAgentSettingsEditor() {
 	const [drafts, setDrafts] = useState<SettingDrafts>({});
+	// What each save that got no answer sent, by key, kept until that key saves again or the drafts are discarded: a
+	// later save of another key must not forget it.
+	const [unanswered, setUnanswered] = useState<Record<string, unknown>>({});
 	const save = useSaveAgentSettingsMutation({
-		// A refused key keeps its draft so the operator sees what did not land.
-		onSettledKeys: (saved) =>
-			setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !saved.includes(name)))),
+		onSettledSave: ({ saved, failed }) => {
+			const without = <T,>(record: Record<string, T>) =>
+				Object.fromEntries(Object.entries(record).filter(([name]) => !saved.includes(name)));
+			// A refused key keeps its draft so the operator sees what did not land.
+			setDrafts(without);
+			setUnanswered((current) => {
+				const next = without(current);
+				// Failures toast through the global handler; an unanswered one is only "outcome unknown".
+				if (failed && !shouldToastOwnFailure(failed.error)) { next[failed.change.name] = failed.change.value; }
+				return next;
+			});
+		},
 	});
-	return { drafts, setDrafts, save };
+	const forget = (name: string) =>
+		setUnanswered((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== name)));
+	const discard = () => {
+		setDrafts({});
+		setUnanswered({});
+		save.reset();
+	};
+	return { drafts, setDrafts, unanswered, forget, discard, save };
 }
 export type AgentSettingsEditor = ReturnType<typeof useAgentSettingsEditor>;
 
@@ -176,16 +195,13 @@ export function AgentSettingsForm(
 		editor: AgentSettingsEditor;
 	},
 ) {
-	const { drafts, setDrafts, save: { mutate, isPending, error, reset, variables } } = editor;
+	const { drafts, setDrafts, unanswered, forget, discard, save: { mutate, isPending } } = editor;
 	const { changes, errors, movedUnder } = changedSettings(settings, drafts);
 	const canSave = canWrite && !isPending && changes.length > 0 && Object.keys(errors).length === 0;
-	// Failures toast through the global handler; an unanswered one is only "outcome unknown", never someone else's edit.
-	const unansweredKey = error && !shouldToastOwnFailure(error) ? (error as { failed?: string }).failed : undefined;
-	// A draft restarts from the server's value only when the server holds exactly what that unanswered save sent; a
-	// draft that merely matches a value someone else saved keeps its baseline, so the next save is refused.
-	const sentUnanswered = unansweredKey ? variables?.find((change) => change.name === unansweredKey) : undefined;
+	// A draft restarts from the server's value only when the server holds exactly what an unanswered save of that key
+	// sent; a draft that merely matches a value someone else saved keeps its baseline, so the next save is refused.
 	const landed = (entry: AdminConfigurationEntry) =>
-		sentUnanswered?.name === entry.name && sameJson(sentUnanswered.value, entry.value);
+		entry.name in unanswered && sameJson(unanswered[entry.name], entry.value);
 
 	if (settings.length === 0) {
 		return <p className="text-sm text-muted-foreground">Central manager lists no agent settings.</p>;
@@ -236,7 +252,8 @@ export function AgentSettingsForm(
 											kind={kindOf(draft ? draft.expected : entry.value)}
 											draft={draft ? draft.text : draftOf(entry.value)}
 											disabled={!editable || isPending}
-											onChange={(next) =>
+											onChange={(next) => {
+												if (landed(entry)) { forget(entry.name); }
 												setDrafts((current) => ({
 													...current,
 													[entry.name]: {
@@ -246,11 +263,12 @@ export function AgentSettingsForm(
 															: startDraft(entry, next)),
 														text: next,
 													},
-												}))}
+												}));
+											}}
 										/>
 										{movedUnder.includes(entry.name) && (
 											<span className="text-xs text-yellow-600 dark:text-yellow-400">
-												{unansweredKey === entry.name
+												{landed(entry)
 													? 'Your last save got no answer and may have landed. Discard to see the current value.'
 													: 'Changed by someone else since you started editing. Discard to see the current value.'}
 											</span>
@@ -281,10 +299,7 @@ export function AgentSettingsForm(
 							type="button"
 							variant="outline"
 							disabled={isPending}
-							onClick={() => {
-								setDrafts({});
-								reset();
-							}}
+							onClick={discard}
 						>
 							Discard
 						</Button>

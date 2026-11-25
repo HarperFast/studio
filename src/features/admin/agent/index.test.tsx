@@ -575,10 +575,48 @@ describe('AgentAdminIndex — review regressions', () => {
 		serverHas(7);
 		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		fireEvent.change(input(), { target: { value: '70' } });
+		// 7 is not what the unanswered save sent, so it is someone else's change, not that save landing.
+		expect(within(form).getByText(/Changed by someone else since you started editing/)).toBeTruthy();
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		// Settled either way: a refusal toasts, an overwrite PATCHes.
 		await waitFor(() => expect(toastError.mock.calls.length + patch.mock.calls.length).toBeGreaterThanOrEqual(3));
 		expect(patch).toHaveBeenCalledTimes(1);
+	});
+
+	it('remembers an unanswered save that landed across a later save of another key', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD');
+		patch.mockImplementation(async (url: string, body: { value: unknown }) => {
+			stored[url.slice('/Admin/Configuration/'.length)] = body.value;
+			return { data: {} };
+		});
+		fireEvent.change(budget(), { target: { value: '2' } });
+		patch.mockImplementationOnce(async (url: string, body: { value: unknown }) => {
+			// It lands, but the answer never arrives.
+			stored.AGENT_RUN_BUDGET_USD = body.value;
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 2 } : row));
+			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
+				isAxiosError: true,
+				code: 'ECONNABORTED',
+				config: { method: 'patch', url },
+			});
+		});
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+
+		fireEvent.click(within(form).getByRole('switch', { name: 'AGENT_ENABLED' }));
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeTruthy());
+
+		fireEvent.change(budget(), { target: { value: '3' } });
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
+		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_RUN_BUDGET_USD', { value: 3 });
+		expect(toastError).toHaveBeenCalledTimes(1);
 	});
 
 	it('keeps an unsaved settings edit across a tab switch', async () => {
