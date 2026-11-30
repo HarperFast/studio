@@ -94,18 +94,19 @@ test.describe('with the one record releases before v2.199.0 kept every sign-in i
 
 	test('stays signed in on the sign-in it holds, and deletes it', async ({ page }) => {
 		// Top frame only: the page opens same-origin `about:blank` frames after its load has moved the record, and
-		// seeding again in each would delete the marker it wrote and bring the record back.
+		// seeding again in each would delete the marker it wrote and bring the record back. The record's value differs
+		// from `rememberAppSignIn`'s, so the marker read back can only have come from the record.
 		await page.addInitScript(({ marker, legacy }) => {
 			if (window === window.top) {
 				localStorage.removeItem(marker);
-				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture' }));
+				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'legacy-fixture' }));
 			}
 		}, { marker: appSignInMarker, legacy: legacyRecord });
 
 		await page.goto('/#/org-a');
 
 		await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
-		expect(await page.evaluate((key) => localStorage.getItem(key), appSignInMarker)).toBeTruthy();
+		expect(await page.evaluate((key) => localStorage.getItem(key), appSignInMarker)).toBe('legacy-fixture');
 		expect(await page.evaluate((key) => localStorage.getItem(key), legacyRecord)).toBeNull();
 	});
 
