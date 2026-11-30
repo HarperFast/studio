@@ -77,9 +77,9 @@ export function ConfigSecretsIndex() {
 		? lastAnswer.current.gap
 		: answeredGap;
 	// A 404 only ends the delivery when it is a fresh answer with no read running or waiting: one still out, or one
-	// cached from before the create, may predate it.
+	// cached from before the create, may predate it. A disabled query reports nothing stale, so it must be enabled too.
 	const settledWithoutKey = answeredGap === 'missing' && publicKeyQuery.fetchStatus === 'idle'
-		&& !publicKeyQuery.isStale;
+		&& clusterTierKnown && !publicKeyQuery.isStale;
 	if (managedClusterId && reportedGap === 'delivering' && !deliverySeen) {
 		markDelivering(managedClusterId);
 	} else if (managedClusterId && deliverySeen && (publicKeyQuery.isSuccess || settledWithoutKey)) {
