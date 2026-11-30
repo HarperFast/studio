@@ -273,16 +273,24 @@ export function AgentSettingsForm(
 											disabled={!editable || isPending}
 											onChange={(next) => {
 												if (landed(entry)) { forget(entry.name); }
-												setDrafts((current) => ({
-													...current,
-													[entry.name]: {
+												setDrafts((current) => {
+													const draft = {
 														...(current[entry.name]
 																&& !landed(entry)
 															? current[entry.name]
 															: { ...startDraft(entry, next), kind: current[entry.name]?.kind ?? kindOf(entry.value) }),
 														text: next,
-													},
-												}));
+													};
+													// Typed back to where it started: nothing is pending, so a later change elsewhere shows.
+													const parsed = parseDraft(draftKind(draft), next);
+													return parsed.ok && sameJson(parsed.value, draft.expected)
+														? Object.fromEntries(
+															Object.entries(current).filter(([name]) =>
+																name !== entry.name
+															),
+														)
+														: { ...current, [entry.name]: draft };
+												});
 											}}
 										/>
 										{movedUnder.includes(entry.name) && (

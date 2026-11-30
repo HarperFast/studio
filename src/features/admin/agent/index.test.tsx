@@ -710,6 +710,20 @@ describe('AgentAdminIndex — review regressions', () => {
 		});
 	});
 
+	it('drops an edit typed back to where it started, so a later change elsewhere shows', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		fireEvent.change(budget(), { target: { value: '2' } });
+		fireEvent.change(budget(), { target: { value: '1' } });
+		expect(within(form).queryByRole('button', { name: 'Discard' })).toBeNull();
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 5 } : row));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await waitFor(() => expect(budget().value).toBe('5'));
+		expect(within(form).queryByText(/Changed by someone else/)).toBeNull();
+	});
+
 	it('keeps an unsaved settings edit across a tab switch', async () => {
 		renderPage();
 		openTab('Settings');
