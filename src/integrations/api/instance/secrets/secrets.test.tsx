@@ -335,13 +335,18 @@ describe('a secrets write that got no verdict', () => {
 });
 
 describe("a managed cluster's missing key", () => {
-	const refusal = (status: number, error = 'No secrets key exists for cluster: clu-1') =>
-		Object.assign(new Error('refused'), { response: { status, data: { error } } });
+	// The body central-manager sent on the local rig (2026-11-30).
+	const refusal = (status: number, title = 'No secrets key exists for cluster: clu-1') =>
+		Object.assign(new Error('refused'), {
+			response: { status, data: { type: 'error:ClientError', code: 'ClientError', title, status } },
+		});
 
 	it("reads central-manager's 404 as no key and its 409 as a key still being delivered", () => {
 		expect(clusterSecretsKeyGap(refusal(404))).toBe('missing');
 		expect(clusterSecretsKeyGap(refusal(404, 'Cluster not found: clu-1'))).toBeUndefined();
 		expect(clusterSecretsKeyGap(Object.assign(new Error('refused'), { response: { status: 404 } }))).toBeUndefined();
+		const legacyBody = { response: { status: 404, data: { error: 'No secrets key exists for cluster: clu-1' } } };
+		expect(clusterSecretsKeyGap(Object.assign(new Error('refused'), legacyBody))).toBe('missing');
 		expect(clusterSecretsKeyGap(refusal(409))).toBe('delivering');
 		expect(clusterSecretsKeyGap(refusal(500))).toBeUndefined();
 		expect(clusterSecretsKeyGap(networkError())).toBeUndefined();

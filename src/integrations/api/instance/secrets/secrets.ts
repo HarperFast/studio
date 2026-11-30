@@ -133,8 +133,9 @@ export function clusterSecretsKeyGap(error: unknown): ClusterSecretsKeyGap | und
 	if (response?.status !== 404) {
 		return undefined;
 	}
-	const data = response.data as { error?: unknown; message?: unknown } | string | undefined;
-	const message = typeof data === 'string' ? data : data?.error ?? data?.message;
+	// Harper answers a thrown error as a problem document, with the message as its `title`.
+	const data = response.data as { title?: unknown; error?: unknown; message?: unknown } | string | undefined;
+	const message = typeof data === 'string' ? data : data?.title ?? data?.error ?? data?.message;
 	return typeof message === 'string' && message.includes(NO_KEY_ERROR_PHRASE) ? 'missing' : undefined;
 }
 
