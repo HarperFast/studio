@@ -204,6 +204,21 @@ describe('approving', () => {
 		expect(screen.getByText('You can go back to your agent; it will see this change.')).toBeTruthy();
 	});
 
+	it('keeps a 403 on the progress bar’s own poll quiet too', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		const clusterReads = () => cm.calls.filter(({ url }) => url === `/Cluster/${NEW_CLUSTER_ID}`).length;
+
+		await click('Approve and pay');
+		await waitFor(() => expect(clusterReads()).toBe(1));
+		// Access is withdrawn after the bar has loaded; its next poll is refused.
+		cm.failNext('GET', `/Cluster/${NEW_CLUSTER_ID}`, { status: 403 });
+
+		await waitFor(() => expect(clusterReads()).toBe(2), { timeout: 4_000 });
+		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		expect(state.toastError).not.toHaveBeenCalled();
+	}, 10_000);
+
 	it('links a scale-up to the cluster’s scaling page, which shows the update', async () => {
 		open(updateRequestFixture());
 		await screen.findByText('eu-west');

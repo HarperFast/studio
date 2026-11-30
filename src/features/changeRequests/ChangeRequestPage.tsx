@@ -138,9 +138,12 @@ function ClusterLinks({ changeRequest }: { changeRequest: ClusterChangeRequest }
 
 function AppliedProgress({ clusterId }: { clusterId: string }) {
 	// Someone who may approve a change need not be able to read the cluster; then there is no bar, and no toast.
+	// Every observer of the cluster query carries this meta: a poll without it would toast the 403.
 	const options = getClusterInfoQueryOptions(clusterId, 5_000);
 	const { data: cluster } = useQuery({ ...options, meta: { ...options.meta, refusalIsAnAnswer: true } });
-	return cluster ? <ClusterProgress cluster={cluster} forceProgressBarVisible={true} /> : null;
+	return cluster
+		? <ClusterProgress cluster={cluster} forceProgressBarVisible={true} refusalIsAnAnswer={true} />
+		: null;
 }
 
 function Outcome({ changeRequest }: { changeRequest: ClusterChangeRequest }) {
@@ -311,7 +314,6 @@ export function ChangeRequestPage() {
 			&& ((changeRequest.price?.monthlyUsd ?? 0) > 0 || changeRequest.hasPaymentMethod === false || refusedForPayment);
 		const hasPaymentMethod = !needsPayment || hasUsablePaymentMethod(changeRequest, organization);
 		const decisionError = approve.error ?? cancel.error;
-		// Central-manager keeps why the last approval was refused; a refusal on this page says it in its own words.
 		const lastRefusal = !decisionError && changeRequest.error
 			? `The last approval didn't go through: ${changeRequest.error}`
 			: undefined;

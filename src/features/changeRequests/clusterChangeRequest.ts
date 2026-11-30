@@ -51,7 +51,6 @@ export interface ClusterChangeRequest {
 	regions: ChangeRequestRegion[];
 	/** `null` when central-manager gives no price, as for an organization on a contracted rate. */
 	price: ChangeRequestPrice | null;
-	/** The organization pays a contracted rate, so the request carries no list price. */
 	contractedRate: boolean;
 	/** While pending: whether approving needs no further payment method (free, contracted, or a card that passes). */
 	hasPaymentMethod?: boolean;
@@ -263,7 +262,6 @@ function readDecision(data: unknown, id: string): ClusterChangeRequest {
 	return changeRequest;
 }
 
-/** While CM applies an approved change, the page follows it closely; a pending one is re-read now and then. */
 export function changeRequestPollInterval(lookup: ChangeRequestLookup | undefined): number | false {
 	if (!lookup?.found) {
 		return false;
