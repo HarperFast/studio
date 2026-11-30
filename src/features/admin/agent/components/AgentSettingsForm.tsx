@@ -24,8 +24,9 @@ function kindOf(value: unknown): Kind {
 	return 'json';
 }
 
-function draftOf(value: unknown): string | boolean {
-	switch (kindOf(value)) {
+/** The text a control of `kind` shows for `value`: the value's own kind unless a restarted draft kept another. */
+function draftOf(value: unknown, kind: Kind = kindOf(value)): string | boolean {
+	switch (kind) {
 		case 'boolean':
 			return value as boolean;
 		case 'number':
@@ -190,7 +191,11 @@ export function useAgentSettingsEditor({ canRead }: { canRead: boolean }) {
 	// Once the server is seen holding what an unanswered save sent, that save is done: drop its draft, or a later
 	// revert by someone else would leave the draft out of date, unflagged, and sent with the next save. Watched here,
 	// at page level, so a landing seen while another tab is open counts too.
-	const { data: settings } = useQuery({ ...agentSettingsQueryOptions(), enabled: canRead });
+	// Only while a save's outcome is unknown; the Settings tab reads the same query whenever it is open.
+	const { data: settings } = useQuery({
+		...agentSettingsQueryOptions(),
+		enabled: canRead && Object.keys(unanswered).length > 0,
+	});
 	const landedDrafts = (settings ?? []).filter((entry) =>
 		drafts[entry.name] && entry.name in unanswered && sameJson(unanswered[entry.name], entry.value)
 		&& isSettled(drafts[entry.name], entry)
@@ -279,25 +284,28 @@ export function AgentSettingsForm(
 											draft={draft ? draft.text : draftOf(entry.value)}
 											disabled={!editable || isPending}
 											onChange={(next) => {
-												if (landed(entry)) { forget(entry.name); }
-												setDrafts((current) => {
-													const draft = {
-														...(current[entry.name]
-																&& !landed(entry)
-															? current[entry.name]
-															: { ...startDraft(entry, next), kind: current[entry.name]?.kind ?? kindOf(entry.value) }),
-														text: next,
-													};
-													// Typed back to exactly where it started, with the server still there: nothing is pending, so
-													// a later change elsewhere shows. Text, not value, so `1.0` on the way to `1.05` is kept.
-													return next === draftOf(draft.expected) && sameJson(entry.value, draft.expected)
+												const current = drafts[entry.name];
+												const draft = {
+													...(current && !landed(entry)
+														? current
+														: { ...startDraft(entry, next), kind: current?.kind ?? kindOf(entry.value) }),
+													text: next,
+												};
+												// Typed back to exactly where it started, with the server still there: nothing is pending, so a
+												// later change elsewhere shows. Text in the draft's own control, so `1.0` on the way to `1.05`
+												// is kept.
+												const backToStart = next === draftOf(draft.expected, draftKind(draft))
+													&& sameJson(entry.value, draft.expected);
+												if (landed(entry) || backToStart) { forget(entry.name); }
+												setDrafts((all) =>
+													backToStart
 														? Object.fromEntries(
-															Object.entries(current).filter(([name]) =>
+															Object.entries(all).filter(([name]) =>
 																name !== entry.name
 															),
 														)
-														: { ...current, [entry.name]: draft };
-												});
+														: { ...all, [entry.name]: draft }
+												);
 											}}
 										/>
 										{movedUnder.includes(entry.name) && (
