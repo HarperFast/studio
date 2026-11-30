@@ -196,9 +196,30 @@ describe('saveAgentSettings', () => {
 			{ name: 'AGENT_COOLDOWN_MINUTES', value: 10, expected: 5 },
 		])).resolves.toEqual(['AGENT_ENABLED', 'AGENT_COOLDOWN_MINUTES']);
 		expect(patch.mock.calls).toEqual([
-			['/Admin/Configuration/AGENT_ENABLED', { value: true }],
-			['/Admin/Configuration/AGENT_COOLDOWN_MINUTES', { value: 10 }],
+			['/Admin/Configuration/AGENT_ENABLED', { value: true, expected: false }],
+			['/Admin/Configuration/AGENT_COOLDOWN_MINUTES', { value: 10, expected: 5 }],
 		]);
+	});
+
+	// central-manager#1054: the server compares `expected` inside its write and answers 409 when it differs.
+	it("reads a 409 valueChanged as someone else's change, and stops there", async () => {
+		get.mockImplementation(async () => ({ data: { value: 1 } }));
+		patch.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 409'), {
+			isAxiosError: true,
+			response: { status: 409, data: { error: 'valueChanged', name: 'A', value: 7 } },
+		}));
+		const failure = await saveAgentSettings([{ name: 'A', value: 2, expected: 1 }, {
+			name: 'B',
+			value: 3,
+			expected: 1,
+		}])
+			.then(() => {
+				throw new Error('expected a refusal');
+			}, (error: unknown) => error as Error & { saved: string[]; failed: string });
+		expect(failure.message).toContain('A was changed by someone else');
+		expect(failure.saved).toEqual([]);
+		expect(failure.failed).toBe('A');
+		expect(patch).toHaveBeenCalledTimes(1);
 	});
 
 	it('stops at the first refusal and reports the keys already saved', async () => {

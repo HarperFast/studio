@@ -416,7 +416,7 @@ describe('AgentAdminIndex — settings', () => {
 		fireEvent.click(within(form).getByRole('switch', { name: 'AGENT_ENABLED' }));
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
-		expect(patch).toHaveBeenCalledWith('/Admin/Configuration/AGENT_ENABLED', { value: false });
+		expect(patch).toHaveBeenCalledWith('/Admin/Configuration/AGENT_ENABLED', { value: false, expected: true });
 	});
 
 	it("keeps a confirmed save as the next edit's baseline when the refresh after it fails", async () => {
@@ -442,7 +442,7 @@ describe('AgentAdminIndex — settings', () => {
 		fireEvent.change(input(), { target: { value: '3' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
-		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_RUN_BUDGET_USD', { value: 3 });
+		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_RUN_BUDGET_USD', { value: 3, expected: 2 });
 		expect(toastError).not.toHaveBeenCalled();
 	});
 
@@ -640,7 +640,7 @@ describe('AgentAdminIndex — review regressions', () => {
 		fireEvent.change(budget(), { target: { value: '3' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
-		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_RUN_BUDGET_USD', { value: 3 });
+		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_RUN_BUDGET_USD', { value: 3, expected: 2 });
 		expect(toastError).toHaveBeenCalledTimes(1);
 	});
 
@@ -666,7 +666,10 @@ describe('AgentAdminIndex — review regressions', () => {
 		fireEvent.change(channel(), { target: { value: '"#ops-2"' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
-		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_SLACK_CHANNEL', { value: '#ops-2' });
+		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_SLACK_CHANNEL', {
+			value: '#ops-2',
+			expected: '#ops',
+		});
 	});
 
 	it('keeps an unsaved settings edit across a tab switch', async () => {
