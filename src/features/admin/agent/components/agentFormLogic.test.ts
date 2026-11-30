@@ -53,6 +53,18 @@ describe('settings form logic', () => {
 		expect(errors).toEqual({ AGENT_RUN_BUDGET_USD: 'Enter a number.' });
 	});
 
+	it('takes what a number input accepts, such as .5 and 05', () => {
+		const { changes, errors } = changedSettings([
+			entry('AGENT_RUN_BUDGET_USD', 1),
+			entry('AGENT_TRIGGER_COOLDOWN_MINUTES', 60),
+		], {
+			AGENT_RUN_BUDGET_USD: { text: '.5', expected: 1 },
+			AGENT_TRIGGER_COOLDOWN_MINUTES: { text: '05', expected: 60 },
+		});
+		expect(errors).toEqual({});
+		expect(changes.map(({ value }) => value)).toEqual([0.5, 5]);
+	});
+
 	it('refuses an integer JavaScript would round, as Admin → Configuration does', () => {
 		const { changes, errors } = changedSettings([entry('AGENT_RUN_BUDGET_USD', 1)], {
 			AGENT_RUN_BUDGET_USD: { text: '9007199254740993', expected: 1 },

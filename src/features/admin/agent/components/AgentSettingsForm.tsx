@@ -41,9 +41,11 @@ export function parseDraft(kind: Kind, draft: string | boolean): ParsedDraft {
 	if (kind === 'number') {
 		const number = text.trim() === '' ? Number.NaN : Number(text);
 		if (!Number.isFinite(number)) { return { ok: false, error: 'Enter a number.' }; }
-		// Configuration's parser too, so an integer JavaScript would round is refused here as it is there.
-		const parsed = parseConfigValue(text);
-		return parsed.ok ? { ok: true, value: number } : { ok: false, error: parsed.error };
+		// Configuration's rule: an integer past 2^53 has already been rounded, so it would save a different value.
+		if (Number.isInteger(number) && !Number.isSafeInteger(number)) {
+			return { ok: false, error: 'Too large to save exactly.' };
+		}
+		return { ok: true, value: number };
 	}
 	const parsed = parseConfigValue(text);
 	return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, error: parsed.error };
@@ -63,18 +65,21 @@ const GROUP_ORDER = ['Switches', 'Budgets', 'Other', 'Slack', 'Data sources'];
 interface SettingDraft {
 	text: string | boolean;
 	expected: unknown;
+	/** The control the edit started in; a draft restarted over a landed save keeps it, so its text keeps its meaning. */
+	kind?: Kind;
 }
+const draftKind = (draft: SettingDraft) => draft.kind ?? kindOf(draft.expected);
 type SettingDrafts = Record<string, SettingDraft>;
 
 export function startDraft(entry: AdminConfigurationEntry, text: string | boolean): SettingDraft {
-	return { text, expected: entry.value ?? null };
+	return { text, expected: entry.value ?? null, kind: kindOf(entry.value ?? null) };
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** The server already holds what the draft says, so a further edit starts over from the server's value. */
 export function isSettled(draft: SettingDraft, entry: AdminConfigurationEntry): boolean {
-	const parsed = parseDraft(kindOf(draft.expected), draft.text);
+	const parsed = parseDraft(draftKind(draft), draft.text);
 	return parsed.ok && sameJson(parsed.value, entry.value);
 }
 
@@ -91,7 +96,7 @@ export function changedSettings(
 		if (!draft) { continue; }
 		// A save that landed without an answer: nothing to send, nothing to flag.
 		if (isSettled(draft, entry)) { continue; }
-		const parsed = parseDraft(kindOf(draft.expected), draft.text);
+		const parsed = parseDraft(draftKind(draft), draft.text);
 		if (!sameJson(entry.value, draft.expected)) { movedUnder.push(entry.name); }
 		if (!parsed.ok) {
 			errors[entry.name] = parsed.error;
@@ -251,7 +256,7 @@ export function AgentSettingsForm(
 										{entry.description && <span className="text-xs text-muted-foreground">{entry.description}</span>}
 										<SettingControl
 											entry={entry}
-											kind={kindOf(draft ? draft.expected : entry.value)}
+											kind={draft ? draftKind(draft) : kindOf(entry.value)}
 											draft={draft ? draft.text : draftOf(entry.value)}
 											disabled={!editable || isPending}
 											onChange={(next) => {
@@ -262,7 +267,7 @@ export function AgentSettingsForm(
 														...(current[entry.name]
 																&& !landed(entry)
 															? current[entry.name]
-															: startDraft(entry, next)),
+															: { ...startDraft(entry, next), kind: current[entry.name]?.kind ?? kindOf(entry.value) }),
 														text: next,
 													},
 												}));

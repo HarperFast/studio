@@ -644,6 +644,31 @@ describe('AgentAdminIndex — review regressions', () => {
 		expect(toastError).toHaveBeenCalledTimes(1);
 	});
 
+	it('keeps a JSON draft as JSON when it restarts over a landed save of a key that was null', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const channel = () => within(form).getByLabelText('AGENT_SLACK_CHANNEL (JSON)');
+		fireEvent.change(channel(), { target: { value: '"#ops"' } });
+		patch.mockImplementationOnce(async (url: string) => {
+			stored.AGENT_SLACK_CHANNEL = '#ops';
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_SLACK_CHANNEL' ? { ...row, value: '#ops' } : row));
+			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
+				isAxiosError: true,
+				code: 'ECONNABORTED',
+				config: { method: 'patch', url },
+			});
+		});
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+
+		fireEvent.change(channel(), { target: { value: '"#ops-2"' } });
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_SLACK_CHANNEL', { value: '#ops-2' });
+	});
+
 	it('keeps an unsaved settings edit across a tab switch', async () => {
 		renderPage();
 		openTab('Settings');
