@@ -93,15 +93,19 @@ test.describe('with the one record releases before v2.199.0 kept every sign-in i
 	const legacyRecord = 'Studio:PotentiallyAuthenticated';
 
 	test('stays signed in on the sign-in it holds, and deletes it', async ({ page }) => {
+		// Top frame only, as in `rememberAppSignIn`: seeding again in a later frame would bring the record back. The
+		// record's value differs from `rememberAppSignIn`'s, so the marker read back can only have come from it.
 		await page.addInitScript(({ marker, legacy }) => {
-			localStorage.removeItem(marker);
-			localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture' }));
+			if (window === window.top) {
+				localStorage.removeItem(marker);
+				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'legacy-fixture' }));
+			}
 		}, { marker: appSignInMarker, legacy: legacyRecord });
 
 		await page.goto('/#/org-a');
 
 		await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
-		expect(await page.evaluate((key) => localStorage.getItem(key), appSignInMarker)).toBeTruthy();
+		expect(await page.evaluate((key) => localStorage.getItem(key), appSignInMarker)).toBe('legacy-fixture');
 		expect(await page.evaluate((key) => localStorage.getItem(key), legacyRecord)).toBeNull();
 	});
 
@@ -120,11 +124,11 @@ test.describe('with the one record releases before v2.199.0 kept every sign-in i
 			});
 		});
 		await page.route(/\/Logout\/?$/, route => route.fulfill({ json: {} }));
-		await page.addInitScript(
-			({ legacy, url }) =>
-				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture', 'ins-old': url })),
-			{ legacy: legacyRecord, url: oldTabSignIn },
-		);
+		await page.addInitScript(({ legacy, url }) => {
+			if (window === window.top) {
+				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture', 'ins-old': url }));
+			}
+		}, { legacy: legacyRecord, url: oldTabSignIn });
 		await page.goto('/#/org-a');
 		await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
 
