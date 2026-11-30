@@ -50,7 +50,7 @@ export function ConfigSecretsIndex() {
 	// for one can answer after the user has moved to another.
 	const [deliveringSince, setDeliveringSince] = useState<ReadonlyMap<string, number>>(new Map());
 	const markDelivering = useCallback(
-		(id: string) => setDeliveringSince((seen) => seen.has(id) ? seen : new Map(seen).set(id, Date.now())),
+		(id: string) => setDeliveringSince((seen) => new Map(seen).set(id, Date.now())),
 		[],
 	);
 	const managedClusterId = keySource.managedClusterId;
