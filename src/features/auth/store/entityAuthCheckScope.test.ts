@@ -94,8 +94,9 @@ describe('which remembered sign-ins a page load checks (#1329)', () => {
 
 		expect(checkedUrls()).toEqual([THIS_ORG_URL]);
 		expect(authStore.getConnectionById(THIS_ORG_CLUSTER)).toEqual({ isLoading: false, user: { username: 'admin' } });
-		// The root context is what invalidates the router, which re-runs the instance guards.
-		expect(rootUpdates).toContain(THIS_ORG_CLUSTER);
+		// The root context is what invalidates the router, which re-runs the instance guards. Listeners hear on a
+		// timer of the store's own, which a busy runner can fire after `flush`.
+		await waitFor(() => expect(rootUpdates).toContain(THIS_ORG_CLUSTER));
 		expect(authStore.getConnectionById(OTHER_ORG_CLUSTER)).toEqual({ isLoading: true, user: null });
 	});
 

@@ -152,18 +152,24 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   `getCurrentUser.test.ts`). A sign-in storage refuses to record still signs in, and its next sign-in or check writes
   it; a marker storage won't remove is retried at every marker write, unless another tab has rewritten it since
   (`localSignOutStorageFailure.test.ts`).
-- **The previous release's one shared record is kept in step for one more release.** Its tabs read
-  `Studio:PotentiallyAuthenticated` once at load and write their whole copy back, and know nothing of the per-entity
-  keys. So this release copies that record into the keys once per storage (a marker already stored per entity wins),
-  mirrors every marker change into it, and reads it in every sign-out sweep. A previous-release tab, or a rollback,
-  therefore still sees this release's sign-ins and sign-outs, and an app sign-out here reaches a sign-in only that tab
-  recorded. Its sign-in reaches this release's keys only at that first copy, and its sign-out of an entity doesn't
-  remove the entity's key, which matters only if its logout also failed; its full sign-out wipes both. The copy is
-  never repeated, because that tab's whole-copy writes would bring back what this release signed out, so the sign-out
-  wipe keeps the flag that records it. Until the copy lands, as when a full quota refuses it, the record also seeds
-  this tab's markers (`legacySignInMarkers.test.ts`, `account-menu.anon.spec.ts`). Every load also removes a record
-  that isn't one, which the previous release can't start on, and drops entries that aren't markers; a sign-in leaves
-  one it can't read alone. The release after this one stops the mirror and removes the record (HarperFast/studio#1970).
+- **The one record releases before v2.199.0 kept every marker in is moved into the keys and deleted at every load
+  that finds it** (`migrateLegacySignInMarkers`, HarperFast/studio#1970). A marker already stored per entity wins, so a
+  sign-in an older tab made at another URL of that entity gets no `logout`; entries that aren't markers are dropped.
+  This release never writes `Studio:PotentiallyAuthenticated` and its sign-out sweeps don't read it; the full sign-out
+  wipe deletes it with the rest. It is moved rather than dropped because a user who hasn't loaded Studio since before
+  v2.199.0 has their sign-ins only there, and an app sign-out must still reach them. A tab still open on an older
+  release can bring it back: one from before v2.199.0 writes its whole load-time copy at each sign-in or sign-out, and
+  one from v2.199.0 on keeps mirroring its own changes into it. The next load moves it again. Until then a sign-out
+  here misses only a pre-v2.199.0 tab's newer sign-ins, since the later releases write the per-entity keys too. A
+  rewrite landing between a load's read and its delete goes with the record, as storage has no compare-and-delete;
+  that tab writes its whole record again at its next sign-in or sign-out. The copy can bring back a marker this release
+  signed out. That costs one more `logout` at the next sweep, and opening the entity checks the session, which removes
+  the marker if the sign-out ended it; a session that outlived it is one that tab is still using. Not moving the copy
+  would hide a pre-v2.199.0 tab's newer sign-ins from every sign-out here instead. Until storage accepts the copy, the
+  record stays and also seeds this tab's markers (`legacySignInMarkers.test.ts`, `account-menu.anon.spec.ts`). The
+  releases from v2.199.0 that kept the record in step also kept a `Studio:PotentiallyAuthenticatedMigrated` flag so
+  they copied it only once; each load deletes it, since nothing reads it now, and without it one of those releases,
+  rolled back to, copies a written-back record once, as this one does.
 - **`Dashboard` renders nothing under it without a signed-in user.** Route data loads in parallel with the page load's
   `/User/current` check (waiting for it costs +262/680 ms p75 on live org/cluster cold loads), and central manager
   answers a request with no session with 403, so a deep link on an expired session has its route data fail before the
@@ -173,16 +179,21 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   before it does (`endedSessionRouteFailures.test.tsx`, HarperFast/studio#1546).
 - **App sign-out, cluster removal and a cluster's Direct Sign Out post `logout` only to an instance that holds a
   credential of the user's.** `buildLogoutClient`, shared by the app sign-out sweep and by `signOutEntities` (cluster
-  removal, and the cluster card's Direct Sign Out for the cluster's members), returns no client for a sign-in that `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still
-  post one, HarperFast/studio#1974): the central manager hands a proxied operation to the host manager, which calls the
-  instance over its socket with no cookie or token, so Harper's `logout` has no session of the user's to end and
-  answers 500 (RUM: 16 of 24 proxied logouts at app sign-out in the 30 days to 2026-10-15, each a round trip
-  `/Logout/` waited on). The Fabric Connect flag outlives the tab while the direct token does not, so a second tab sees
-  another tab's direct sign-in as proxied and would post the same doomed logout. On app sign-out the central-manager
-  `/Logout/` ends the only session that path has; on the other two there was never one to end. Direct, basic-auth
+  removal, and the cluster card's Direct Sign Out for the cluster's members), returns no client for a sign-in that
+  `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still post one, HarperFast/studio#1974): the
+  central manager hands a proxied operation to the host manager, which calls the instance over its socket with no
+  cookie or token, so Harper's `logout` has no session of the user's to end and answers 500 (RUM: 16 of 24 proxied
+  logouts at app sign-out in the 30 days to 2026-10-15, each a round trip `/Logout/` waited on). The Fabric Connect
+  flag outlives the tab while the direct token does not, so a second tab sees another tab's direct sign-in as proxied
+  and would post the same doomed logout. On app sign-out the central-manager `/Logout/` ends the only session that
+  path has; on the other two there was never one to end. Direct, basic-auth
   and cookie sign-ins still get their `logout` on every path (`signOutFromPotentiallyAuthenticatedInstances.test.ts`,
   `signOutEntities.test.ts`, `ClusterCard.signOut.test.tsx`). The card must not only forget a member: that erases the
-  marker app sign-out would log out, and nothing else reaches the member (HarperFast/studio#2185).
+  marker app sign-out would log out, and nothing else reaches the member (HarperFast/studio#2185). A stored Basic
+  Auth credential goes only to the URL it was entered for, which the sign-in stores with it; the logout to any other
+  URL the entity is marked at carries that host's cookies instead (`crossTabMarkers.test.ts`, HarperFast/studio#1971).
+  One stored before its URL was recorded rides on none of those logouts, since its URL can't be recovered: a sign-in
+  that falls back to Fabric Connect moves the marker and leaves the credential.
 - **Signing out in one tab signs out every tab.** `signOutAllLocally` rewrites `Studio:AppSignOut`, and each other tab
   holding the app sign-in runs `clearAuthStateAfterSignOutElsewhere` on that `storage` event (`installCrossTabSignOut`).
   Without it, a tab learns the session ended only from its next central-manager request, whose 403 toasts as a

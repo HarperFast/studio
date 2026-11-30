@@ -29,15 +29,7 @@ import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInsta
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
 import { queryClient } from '@/react-query/queryClient';
 import { removeEntityQueries } from '@/react-query/removeEntityQueries';
-import {
-	legacyMigratedKey,
-	markLegacySignInMarkersMigrated,
-	migrateLegacySignInMarkers,
-	mirrorLegacySignInMarker,
-	readLegacySignInMarkers,
-	readSignInMarkers,
-	signInMarkerKey,
-} from './signInMarkers';
+import { migrateLegacySignInMarkers, readSignInMarkers, signInMarkerKey } from './signInMarkers';
 
 type AuthStoreListenerCleanup = () => void;
 
@@ -132,8 +124,7 @@ class AuthStore {
 	private signOutHeardDuringCheck: string | null = null;
 
 	constructor() {
-		// Until a migration lands (a full quota refuses one), the previous release's record still holds the sign-ins.
-		const unmigrated = migrateLegacySignInMarkers() ? {} : readLegacySignInMarkers();
+		const unmigrated = migrateLegacySignInMarkers();
 		this.potentiallyAuthenticated = { ...unmigrated, ...Object.fromEntries(readSignInMarkers()) };
 	}
 
@@ -208,13 +199,12 @@ class AuthStore {
 
 	/**
 	 * Keeps the explorer's sign-out generation: a tab that missed the sign-out compares its stored explorer
-	 * credential against it when it reloads, so removing it would make that credential current again. Keeps the
-	 * sign-in markers' migration flag too (`signInMarkers.ts`). Then, with room made, writes what a full store refused.
+	 * credential against it when it reloads, so removing it would make that credential current again. Then,
+	 * with room made, writes what a full store refused.
 	 */
 	public wipeLocalStorageForSignOut(): void {
 		try {
-			clearLocalStorage([this.explorerAuthEpochKey, legacyMigratedKey]);
-			markLegacySignInMarkersMigrated();
+			clearLocalStorage([this.explorerAuthEpochKey]);
 		} finally {
 			this.retrySignOutWritesAfterWipe();
 		}
@@ -437,7 +427,8 @@ class AuthStore {
 		return undefined;
 	}
 
-	public flagForBasicAuth(id: EntityIds, credentials: null | { username: string; password: string }) {
+	/** `url`: the operations URL the credential was entered for, the only one a sign-out's logout sends it to. */
+	public flagForBasicAuth(id: EntityIds, credentials: null | { username: string; password: string; url?: string }) {
 		if (credentials !== null) {
 			this.writeStoredItem(this.basicAuthKeyPrefix + id, btoa(JSON.stringify(credentials)));
 		} else {
@@ -742,6 +733,17 @@ class AuthStore {
 	}
 
 	public checkForBasicAuth(id: EntityIds): undefined | { username: string; password: string } {
+		const stored = this.readBasicAuth(id);
+		return stored && { username: stored.username, password: stored.password };
+	}
+
+	/** None for a credential stored before it recorded its URL, since that URL can't be told now. */
+	private basicAuthFor(id: EntityIds, url: string | undefined): undefined | { username: string; password: string } {
+		const stored = this.readBasicAuth(id);
+		return stored?.url && stored.url === url ? { username: stored.username, password: stored.password } : undefined;
+	}
+
+	private readBasicAuth(id: EntityIds): undefined | { username: string; password: string; url?: string } {
 		const value = this.readStoredItem(this.basicAuthKeyPrefix + id);
 		return value ? JSON.parse(atob(value)) : undefined;
 	}
@@ -780,6 +782,12 @@ class AuthStore {
 				return null;
 			}
 			const instanceClient = getInstanceClient({ id: entityId, operationsUrl });
+			// Another URL the entity is marked at gets the logout with only that host's cookies, as a cookie sign-in does.
+			if (instanceClient.defaults.auth) {
+				const credential = this.basicAuthFor(entityId, instanceClient.defaults.baseURL);
+				instanceClient.defaults.auth = credential;
+				instanceClient.defaults.withCredentials = !credential;
+			}
 			instanceClient.defaults.timeout = LOGOUT_TIMEOUT_MS;
 			// No gateway-error retries (5s + 10s + 20s) and no token recovery for a best-effort logout.
 			instanceClient.interceptors.response.clear();
@@ -851,17 +859,15 @@ class AuthStore {
 	}
 
 	/**
-	 * This tab's sign-ins, every stored one, and every one a previous-release tab recorded, once per URL: another tab
-	 * may have signed in again at a newer URL, and the older one's session is still open. A sweep that reaches more
-	 * only signs more out.
+	 * This tab's sign-ins and every stored one, once per URL: another tab may have signed in again at a newer URL, and
+	 * the older one's session is still open. A sweep that reaches more only signs more out.
 	 */
 	private rememberedSignIns(): Array<[EntityIds, AuthenticatedConnectionKey]> {
-		const signIns = [
-			...Object.entries(this.potentiallyAuthenticated),
-			...readSignInMarkers(),
-			...Object.entries(readLegacySignInMarkers() ?? {}),
-		];
-		return signIns.filter(([id, key], index) => signIns.findIndex(([i, k]) => i === id && k === key) === index);
+		const signIns = new Map<string, [EntityIds, AuthenticatedConnectionKey]>();
+		for (const signIn of [...Object.entries(this.potentiallyAuthenticated), ...readSignInMarkers()]) {
+			signIns.set(JSON.stringify(signIn), signIn);
+		}
+		return [...signIns.values()];
 	}
 
 	/** Read raw, not through `readStoredItem`, because another tab may have written them. */
@@ -1058,7 +1064,6 @@ class AuthStore {
 			this.unrecordedSignIns.add(id);
 			console.debug('Could not record a sign-in', error);
 		}
-		mirrorLegacySignInMarker(id, key);
 	}
 
 	/** `checkedKey`: the URL a failed check used, which says nothing about a newer one another tab stored. */
@@ -1086,7 +1091,6 @@ class AuthStore {
 				this.unremovedSignInMarkers.set(markerKey, stored);
 			}
 		}
-		mirrorLegacySignInMarker(id, null, checkedKey);
 	}
 
 	private async updateListeners(id: EntityIds): Promise<void> {

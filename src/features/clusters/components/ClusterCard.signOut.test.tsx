@@ -122,23 +122,6 @@ function signedOut(id: string) {
 
 const cleared = { user: null, marker: undefined, fabricConnect: false, basicAuth: undefined };
 
-function signInToClusterAndInstances() {
-	authStore.flagForBasicAuth('clu-a', credential);
-	authStore.setUserForEntity(cluster, user);
-	authStore.flagForFabricConnect('ins-a', true);
-	authStore.setUserForEntity(instance('ins-a', 'node-a.example.test'), user);
-	authStore.flagForBasicAuth('ins-b', credential);
-	authStore.setUserForEntity(instance('ins-b', 'node-b.example.test'), user);
-}
-
-function signInToClusterAndMembersDirectly() {
-	authStore.flagForBasicAuth('clu-a', credential);
-	authStore.setUserForEntity(cluster, user);
-	authStore.setUserForEntity(instance('ins-a', 'node-a.example.test'), user);
-	authStore.flagForBasicAuth('ins-b', credential);
-	authStore.setUserForEntity(instance('ins-b', 'node-b.example.test'), user);
-}
-
 const nodeA = {
 	url: 'https://node-a.example.test:9925/',
 	body: { operation: 'logout' },
@@ -151,6 +134,23 @@ const nodeB = {
 	auth: credential,
 	withCredentials: false,
 };
+
+function signInToClusterAndInstances() {
+	authStore.flagForBasicAuth('clu-a', { ...credential, url: 'https://api.example.test:9925/' });
+	authStore.setUserForEntity(cluster, user);
+	authStore.flagForFabricConnect('ins-a', true);
+	authStore.setUserForEntity(instance('ins-a', 'node-a.example.test'), user);
+	authStore.flagForBasicAuth('ins-b', { ...credential, url: nodeB.url });
+	authStore.setUserForEntity(instance('ins-b', 'node-b.example.test'), user);
+}
+
+function signInToClusterAndMembersDirectly() {
+	authStore.flagForBasicAuth('clu-a', { ...credential, url: 'https://api.example.test:9925/' });
+	authStore.setUserForEntity(cluster, user);
+	authStore.setUserForEntity(instance('ins-a', 'node-a.example.test'), user);
+	authStore.flagForBasicAuth('ins-b', { ...credential, url: nodeB.url });
+	authStore.setUserForEntity(instance('ins-b', 'node-b.example.test'), user);
+}
 
 const openMenu = () =>
 	fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
