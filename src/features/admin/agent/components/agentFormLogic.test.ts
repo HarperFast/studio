@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/config/apiClient', () => ({ apiClient: {} }));
 
 import { rangeFor } from '@/features/admin/agent/components/Activity';
-import { formatDuration, formatUsd, runCostLabel, runDuration } from '@/features/admin/agent/components/AgentBits';
+import { formatUsd, runCostLabel, runDuration } from '@/features/admin/agent/components/AgentBits';
 import {
 	changedSettings,
 	isSettled,
@@ -13,6 +13,7 @@ import {
 	startDraft,
 } from '@/features/admin/agent/components/AgentSettingsForm';
 import { switchedOffReason } from '@/features/admin/agent/index';
+import { formatDuration } from '@/lib/formatDuration';
 
 const entry = (name: string, value: unknown) => ({ name, value, description: 'd', superUserOnly: false });
 
@@ -146,7 +147,7 @@ describe('run display helpers', () => {
 			.toBe('42s');
 		expect(runDuration({ createdAt: '2026-11-17T10:00:00Z', finishedAt: null })).toBe('—');
 		expect(formatDuration(210)).toBe('210 ms');
-		expect(formatDuration(125_000)).toBe('2m 5s');
+		expect(formatDuration(125_000)).toBe('2m 05s');
 	});
 });
 

@@ -183,6 +183,11 @@ describe('runDetailQueryOptions polling', () => {
 		expect(interval(run('completed'))).toBe(false);
 		expect(interval(run('cancelled'))).toBe(false);
 	});
+
+	it('keeps re-reading a finished run every 30 s while it carries open watches, which keep changing', () => {
+		expect(interval({ ...run('completed'), watches: [{ id: 'awt-1' }] })).toBe(SLOW_POLL_MS);
+		expect(interval({ ...run('completed'), watches: [] })).toBe(false);
+	});
 });
 
 describe('saveAgentSettings', () => {

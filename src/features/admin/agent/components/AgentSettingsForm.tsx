@@ -8,7 +8,7 @@ import { parseConfigValue } from '@/features/admin/configuration/index';
 import { AdminConfigurationEntry } from '@/integrations/api/api.patch';
 import { shouldToastOwnFailure } from '@/react-query/queryClient';
 import { LockIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type Kind = 'boolean' | 'number' | 'string' | 'json';
 
@@ -210,6 +210,18 @@ export function AgentSettingsForm(
 	// sent; a draft that merely matches a value someone else saved keeps its baseline, so the next save is refused.
 	const landed = (entry: AdminConfigurationEntry) =>
 		entry.name in unanswered && sameJson(unanswered[entry.name], entry.value);
+	// Once the server is seen holding what an unanswered save sent, that save is done: drop its draft, or a later
+	// revert by someone else would leave the draft out of date, unflagged, and sent with the next save.
+	const landedDrafts = settings.filter((entry) =>
+		drafts[entry.name] && landed(entry) && isSettled(drafts[entry.name], entry)
+	)
+		.map((entry) => entry.name).join(',');
+	useEffect(() => {
+		if (!landedDrafts) { return; }
+		const names = landedDrafts.split(',');
+		setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !names.includes(name))));
+		for (const name of names) { forget(name); }
+	}, [landedDrafts]);
 
 	if (settings.length === 0) {
 		return <p className="text-sm text-muted-foreground">Central manager lists no agent settings.</p>;

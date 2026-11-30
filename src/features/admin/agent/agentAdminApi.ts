@@ -288,7 +288,9 @@ export function runDetailQueryOptions(id: string) {
 		refetchIntervalInBackground: false,
 		refetchInterval: (query) => {
 			const run = query.state.data;
-			if ((run && !isOpenRun(run)) || errorStatus(query.state.error) === 404) { return false; }
+			if (errorStatus(query.state.error) === 404) { return false; }
+			// A finished run is final, but the cluster's open watches it carries keep changing.
+			if (run && !isOpenRun(run)) { return run.watches?.length ? pollUnlessForbidden(SLOW_POLL_MS)(query) : false; }
 			return pollUnlessForbidden(FAST_POLL_MS)(query);
 		},
 	});
@@ -308,7 +310,9 @@ export function agentOverviewQueryOptions() {
 
 /** The data sources the agent reads; every other agent setting is named `AGENT_…`. */
 const AGENT_DATA_SOURCE_KEYS = ['GRAFANA_LOKI_URL', 'GRAFANA_MIMIR_URL', 'HARPER_EYE_URL'];
-export const isAgentSetting = (name: string) => name.startsWith('AGENT_') || AGENT_DATA_SOURCE_KEYS.includes(name);
+const isAgentSetting = (name: string) => name.startsWith('AGENT_') || AGENT_DATA_SOURCE_KEYS.includes(name);
+
+const agentSettingsOf = (rows: AdminConfigurationEntry[]) => rows.filter((row) => isAgentSetting(row.name));
 
 /**
  * The agent's settings are Admin → Configuration's rows (contract v5; needs config:read), read through that page's own
@@ -317,7 +321,7 @@ export const isAgentSetting = (name: string) => name.startsWith('AGENT_') || AGE
 export function agentSettingsQueryOptions() {
 	return queryOptions({
 		...getConfigurationQueryOptions(),
-		select: (rows: AdminConfigurationEntry[]) => rows.filter((row) => isAgentSetting(row.name)),
+		select: agentSettingsOf,
 		meta: { quietErrors: true },
 		refetchIntervalInBackground: false,
 		refetchInterval: pollUnlessForbidden(SLOW_POLL_MS),

@@ -11,7 +11,6 @@ import {
 	CancelRunButton,
 	ConfidenceLabel,
 	EvidenceStatusLabel,
-	formatDuration,
 	LoadFailed,
 	runCostLabel,
 	runDuration,
@@ -24,6 +23,7 @@ import {
 import { WatchTable } from '@/features/admin/agent/components/SpendAndWatches';
 import { DetailRow, RefreshFailed, Timestamp } from '@/features/admin/workflows/components/WorkflowBits';
 import { useStaffPermission } from '@/hooks/useAuth';
+import { formatDuration } from '@/lib/formatDuration';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeftIcon, ChevronRightIcon } from 'lucide-react';

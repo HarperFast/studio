@@ -65,6 +65,8 @@ function RunLink({ run }: { run: RunSummary }) {
 	);
 }
 
+const openRunIds = (rows: RunSummary[]) => rows.map((run) => run.id).sort().join(',');
+
 /**
  * Polls the open runs for the whole page, whichever tab is showing. A run that appears or leaves the list is new or
  * newly finished, which is when spend and the past list change, so both are refetched then rather than on their timers.
@@ -74,7 +76,7 @@ export function useActiveRunChanges() {
 	// Only the set of ids, so a poll that changes nothing but a stage does not re-render the page.
 	const { data: ids = null } = useQuery({
 		...activeRunsQueryOptions(),
-		select: (rows) => rows.map((run) => run.id).sort().join(','),
+		select: openRunIds,
 	});
 	const previous = useRef<string | null>(null);
 

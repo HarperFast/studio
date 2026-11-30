@@ -1,6 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { isOpenRun, RunStage, RunSummary, useCancelRunMutation } from '@/features/admin/agent/agentAdminApi';
+import { formatDuration } from '@/lib/formatDuration';
 import { describeError } from '@/react-query/queryClient';
 import { CircleCheckBigIcon, CircleHelpIcon, OctagonXIcon, TriangleAlertIcon } from 'lucide-react';
 
@@ -88,16 +89,6 @@ export function runCostLabel(run: Pick<RunSummary, 'cost' | 'status'>): string {
 	return isOpenRun(run)
 		? `${formatUsd(cost.reservedUsd)} reserved`
 		: `unreported (up to ${formatUsd(cost.reservedUsd)})`;
-}
-
-export function formatDuration(ms: number): string {
-	if (!Number.isFinite(ms) || ms < 0) { return '—'; }
-	if (ms < 1000) { return `${Math.round(ms)} ms`; }
-	const seconds = Math.round(ms / 1000);
-	if (seconds < 60) { return `${seconds}s`; }
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) { return `${minutes}m ${seconds % 60}s`; }
-	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 export function runDuration(run: Pick<RunSummary, 'startedAt' | 'createdAt' | 'finishedAt'>): string {

@@ -644,15 +644,18 @@ describe('AgentAdminIndex — review regressions', () => {
 		expect(toastError).toHaveBeenCalledTimes(1);
 	});
 
-	it('keeps a JSON draft as JSON when it restarts over a landed save of a key that was null', async () => {
+	it('drops a draft once its unanswered save is seen landed, so a later revert is not overwritten', async () => {
 		const client = renderPage();
 		openTab('Settings');
 		const form = await screen.findByRole('form', { name: 'Agent settings' });
-		const channel = () => within(form).getByLabelText('AGENT_SLACK_CHANNEL (JSON)');
-		fireEvent.change(channel(), { target: { value: '"#ops"' } });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const serverHas = (value: number) => {
+			stored.AGENT_RUN_BUDGET_USD = value;
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
+		};
+		fireEvent.change(budget(), { target: { value: '2' } });
 		patch.mockImplementationOnce(async (url: string) => {
-			stored.AGENT_SLACK_CHANNEL = '#ops';
-			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_SLACK_CHANNEL' ? { ...row, value: '#ops' } : row));
+			serverHas(2);
 			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
 				isAxiosError: true,
 				code: 'ECONNABORTED',
@@ -662,12 +665,47 @@ describe('AgentAdminIndex — review regressions', () => {
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
 		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await waitFor(() => expect(within(form).queryByRole('button', { name: 'Discard' })).toBeNull());
 
+		serverHas(1);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await waitFor(() => expect(budget().value).toBe('1'));
+		patch.mockResolvedValue({ data: {} });
+		fireEvent.click(within(form).getByRole('switch', { name: 'AGENT_ENABLED' }));
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		expect(patch.mock.calls[1][0]).toBe('/Admin/Configuration/AGENT_ENABLED');
+	});
+
+	it('keeps a JSON draft as JSON when it restarts over a landed save of a key that was null', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const channel = () => within(form).getByLabelText('AGENT_SLACK_CHANNEL (JSON)');
+		fireEvent.change(channel(), { target: { value: '"#ops"' } });
+		patch.mockImplementationOnce(async (url: string) => {
+			// It lands, but the list reads keep answering the old row until the replica catches up.
+			stored.AGENT_SLACK_CHANNEL = '#ops';
+			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
+				isAxiosError: true,
+				code: 'ECONNABORTED',
+				config: { method: 'patch', url },
+			});
+		});
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save 1 change' })).toBeTruthy());
+		// Typed on before the landing shows, so the draft is not the landed value and is kept.
 		fireEvent.change(channel(), { target: { value: '"#ops-2"' } });
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_SLACK_CHANNEL' ? { ...row, value: '#ops' } : row));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		expect(await within(form).findByText(/may have landed/)).toBeTruthy();
+
+		fireEvent.change(channel(), { target: { value: '"#ops-3"' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
 		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_SLACK_CHANNEL', {
-			value: '#ops-2',
+			value: '#ops-3',
 			expected: '#ops',
 		});
 	});
