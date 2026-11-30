@@ -93,9 +93,8 @@ test.describe('with the one record releases before v2.199.0 kept every sign-in i
 	const legacyRecord = 'Studio:PotentiallyAuthenticated';
 
 	test('stays signed in on the sign-in it holds, and deletes it', async ({ page }) => {
-		// Top frame only: the page opens same-origin `about:blank` frames after its load has moved the record, and
-		// seeding again in each would delete the marker it wrote and bring the record back. The record's value differs
-		// from `rememberAppSignIn`'s, so the marker read back can only have come from the record.
+		// Top frame only, as in `rememberAppSignIn`: seeding again in a later frame would bring the record back. The
+		// record's value differs from `rememberAppSignIn`'s, so the marker read back can only have come from it.
 		await page.addInitScript(({ marker, legacy }) => {
 			if (window === window.top) {
 				localStorage.removeItem(marker);
