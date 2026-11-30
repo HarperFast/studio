@@ -64,11 +64,14 @@ describe('ClusterSecretsKeySetup', () => {
 		expect(screen.queryByRole('button')).toBeNull();
 	});
 
-	it('reports a delivery in progress, and lets an updater send it again', async () => {
+	it('reports a delivery in progress, and sends it again only after the restart is confirmed', async () => {
 		cmPost.mockResolvedValue({ data: { status: 'DELIVERING', workflowId: 'wf-2' } });
 		renderSetup({ gap: 'delivering', canUpdate: true });
 		expect(screen.getByRole('status').textContent).toContain('The instances restart one at a time to take the key');
 		fireEvent.click(screen.getByRole('button', { name: 'try again' }));
+		expect(await screen.findByText(/does not have the key yet restarts/)).toBeTruthy();
+		expect(created()).toHaveLength(0);
+		fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
 		await waitFor(() => expect(created()).toHaveLength(1));
 	});
 

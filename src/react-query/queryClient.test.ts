@@ -333,10 +333,10 @@ describe('queryErrorHandler', () => {
 		expect(toast.error).toHaveBeenCalledOnce();
 	});
 
-	it('leaves the statuses a query reads as answers alone, and still toasts any other', () => {
+	it('leaves the failures a query reads as answers alone, and still toasts any other', () => {
 		const answered = {
 			queryKey: ['ins-1', 'get_secrets_public_key', 'clu-1'],
-			meta: { answerStatuses: [404, 409] },
+			meta: { isAnswer: (error: AxiosError) => [404, 409].includes(error.response?.status ?? 0) },
 		} as unknown as Parameters<
 			typeof queryErrorHandler
 		>[1];

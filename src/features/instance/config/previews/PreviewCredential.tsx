@@ -6,6 +6,7 @@ import { useSecretsKeySource } from '@/features/instance/secrets/useSecretsKeySo
 import { previewComponentPattern, previewCredentialSecretName } from '@/integrations/api/instance/previews/previews';
 import {
 	clusterSecretsKeyGap,
+	KEY_DELIVERY_POLL_MS,
 	listSecretsQueryOptions,
 	ListSecretsResponse,
 	SecretMetadata,
@@ -14,6 +15,7 @@ import {
 	useSetSecret,
 } from '@/integrations/api/instance/secrets/secrets';
 import { gitHubRepositoryQueryOptions } from '@/integrations/github/lookUpGitHubRepository';
+import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FormEvent, useState } from 'react';
 import { toast } from 'sonner';
@@ -56,6 +58,13 @@ export function PreviewCredential({ app, repository }: { app: string; repository
 	const { isError: noSecretsKey, isSuccess: hasSecretsKey, error: keyError } = useQuery({
 		...secretsPublicKeyQueryOptions(keySource),
 		enabled: known && needsToken,
+		// Until the delivery finishes, or the form stays blocked after the key is ready.
+		refetchInterval: (query) =>
+			pollUnlessForbidden(
+				keySource.managedClusterId && clusterSecretsKeyGap(query.state.error) === 'delivering'
+					? KEY_DELIVERY_POLL_MS
+					: false,
+			)(query),
 	});
 	const keyGap = keySource.managedClusterId ? clusterSecretsKeyGap(keyError) : undefined;
 	const { refetch } = useQuery(listSecretsQueryOptions(instanceParams));

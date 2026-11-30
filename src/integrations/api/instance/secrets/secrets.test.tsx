@@ -335,10 +335,13 @@ describe('a secrets write that got no verdict', () => {
 });
 
 describe("a managed cluster's missing key", () => {
-	const refusal = (status: number) => Object.assign(new Error('refused'), { response: { status } });
+	const refusal = (status: number, error = 'No secrets key exists for cluster: clu-1') =>
+		Object.assign(new Error('refused'), { response: { status, data: { error } } });
 
 	it("reads central-manager's 404 as no key and its 409 as a key still being delivered", () => {
 		expect(clusterSecretsKeyGap(refusal(404))).toBe('missing');
+		expect(clusterSecretsKeyGap(refusal(404, 'Cluster not found: clu-1'))).toBeUndefined();
+		expect(clusterSecretsKeyGap(Object.assign(new Error('refused'), { response: { status: 404 } }))).toBeUndefined();
 		expect(clusterSecretsKeyGap(refusal(409))).toBe('delivering');
 		expect(clusterSecretsKeyGap(refusal(500))).toBeUndefined();
 		expect(clusterSecretsKeyGap(networkError())).toBeUndefined();
@@ -347,9 +350,10 @@ describe("a managed cluster's missing key", () => {
 
 	it("marks central-manager's two answers on a managed read only, so a node's failure is still reported", () => {
 		const { params } = harness();
-		expect(secretsPublicKeyQueryOptions({ ...params, managedClusterId: 'clu-1' }).meta).toEqual({
-			answerStatuses: [404, 409],
-		});
+		const { meta } = secretsPublicKeyQueryOptions({ ...params, managedClusterId: 'clu-1' });
+		const isAnswer = meta!.isAnswer as (error: unknown) => boolean;
+		expect([refusal(404), refusal(409), refusal(404, 'Cluster not found: clu-1'), refusal(500)].map(isAnswer))
+			.toEqual([true, true, false, false]);
 		expect(secretsPublicKeyQueryOptions(params).meta).toBeUndefined();
 	});
 
@@ -405,5 +409,29 @@ describe("a managed cluster's missing key", () => {
 		answers[0](refusal(404));
 		answers[1](refusal(409));
 		await waitFor(() => expect(clusterSecretsKeyGap(read.result.current.error)).toBe('delivering'));
+	});
+
+	it('reads the key again when the create fails, since its answer may be all that was lost', async () => {
+		const { wrapper, params } = harness();
+		let created = false;
+		cmPost.mockImplementation((_url: string, body: { operation: string }) => {
+			if (body.operation === 'create_secrets_key') {
+				created = true;
+				return Promise.reject(networkError());
+			}
+			return Promise.reject(refusal(created ? 409 : 404));
+		});
+		const read = renderHook(
+			() => useQuery(secretsPublicKeyQueryOptions({ ...params, managedClusterId: 'clu-1' })),
+			{ wrapper },
+		);
+		await waitFor(() => expect(clusterSecretsKeyGap(read.result.current.error)).toBe('missing'));
+
+		const onDelivering = vi.fn();
+		const { result } = renderHook(() => useCreateClusterSecretsKey(onDelivering), { wrapper });
+		await expect(result.current.mutateAsync('clu-1')).rejects.toBeTruthy();
+
+		await waitFor(() => expect(clusterSecretsKeyGap(read.result.current.error)).toBe('delivering'));
+		expect(onDelivering).not.toHaveBeenCalled();
 	});
 });

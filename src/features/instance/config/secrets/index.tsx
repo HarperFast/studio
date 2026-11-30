@@ -8,19 +8,18 @@ import { useInstanceManagePermission, useOrganizationClusterPermissions } from '
 import { getComponentsQueryOptions } from '@/integrations/api/instance/applications/getComponents';
 import {
 	clusterSecretsKeyGap,
+	KEY_DELIVERY_POLL_MS,
 	listSecretsQueryOptions,
 	SecretMetadata,
 	secretsPublicKeyQueryOptions,
 	useDeleteSecret,
 	useSetSecret,
 } from '@/integrations/api/instance/secrets/secrets';
-import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
+import { isForbiddenError, pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
-
-const KEY_DELIVERY_POLL_MS = 10_000;
 
 /**
  * Cluster secrets (the replicated `system.hdb_secret` store, harper#1554 / harper-pro#166):
@@ -74,7 +73,9 @@ export function ConfigSecretsIndex() {
 	} else if (managedClusterId && deliverySeen && (publicKeyQuery.isSuccess || settledWithoutKey)) {
 		setDeliveringClusterIds((ids) => new Set([...ids].filter((id) => id !== managedClusterId)));
 	}
-	const keyGap = reportedGap ?? (deliverySeen && publicKeyQuery.isError ? 'delivering' : undefined);
+	// Not after a 403: the poll has stopped there, so the notice would promise a check that never comes.
+	const stillChecking = deliverySeen && publicKeyQuery.isError && !isForbiddenError(publicKeyQuery.error);
+	const keyGap = reportedGap ?? (stillChecking ? 'delivering' : undefined);
 	const { update: canUpdateCluster } = useOrganizationClusterPermissions(organizationId, clusterId);
 
 	const secrets = data?.secrets;

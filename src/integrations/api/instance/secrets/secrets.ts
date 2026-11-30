@@ -117,12 +117,31 @@ async function getSecretsPublicKeyFromClusterManager(clusterId: string): Promise
  */
 export type ClusterSecretsKeyGap = 'missing' | 'delivering';
 
+/** How often a page re-reads a key that is still being delivered. */
+export const KEY_DELIVERY_POLL_MS = 10_000;
+
+/**
+ * central-manager's 404 for a cluster with no key carries this phrase. Its other 404s (no such
+ * cluster, an unknown route) do not, and must not offer to create a key.
+ */
+const NO_KEY_ERROR_PHRASE = 'No secrets key exists';
+
 export function clusterSecretsKeyGap(error: unknown): ClusterSecretsKeyGap | undefined {
-	const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
-	return status === 404 ? 'missing' : status === 409 ? 'delivering' : undefined;
+	const response = (error as { response?: { status?: unknown; data?: unknown } } | null)?.response;
+	if (response?.status === 409) {
+		return 'delivering';
+	}
+	if (response?.status !== 404) {
+		return undefined;
+	}
+	const data = response.data as { error?: unknown; message?: unknown } | string | undefined;
+	const message = typeof data === 'string' ? data : data?.error ?? data?.message;
+	return typeof message === 'string' && message.includes(NO_KEY_ERROR_PHRASE) ? 'missing' : undefined;
 }
 
-export interface CreateClusterSecretsKeyResult {
+const isClusterSecretsKeyAnswer = (error: unknown) => clusterSecretsKeyGap(error) !== undefined;
+
+interface CreateClusterSecretsKeyResult {
 	status: 'READY' | 'DELIVERING';
 	workflowId?: string;
 }
@@ -143,13 +162,14 @@ export function useCreateClusterSecretsKey(onDelivering?: (clusterId: string) =>
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: createClusterSecretsKey,
-		onSuccess: async (result, clusterId) => {
+		// On a failure too: central-manager may have started the delivery and only its answer was lost.
+		onSettled: async (result, _error, clusterId) => {
 			const keyReads = {
 				predicate: ({ queryKey }: Query) => queryKey[1] === 'get_secrets_public_key' && queryKey[2] === clusterId,
 			};
 			// A read sent before the create would answer with the old "no key", and invalidating joins it.
 			await queryClient.cancelQueries(keyReads);
-			if (result.status === 'DELIVERING') {
+			if (result?.status === 'DELIVERING') {
 				onDelivering?.(clusterId);
 			}
 			return queryClient.invalidateQueries(keyReads);
@@ -179,7 +199,7 @@ export function secretsPublicKeyQueryOptions(params: SecretsPublicKeySource) {
 		// Failure is a state, not a blip: without custody the node simply has no key.
 		staleTime: 5 * 60_000,
 		retry: false,
-		meta: params.managedClusterId ? { answerStatuses: [404, 409] } : undefined,
+		meta: params.managedClusterId ? { isAnswer: isClusterSecretsKeyAnswer } : undefined,
 	});
 }
 
