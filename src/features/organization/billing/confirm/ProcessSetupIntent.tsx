@@ -7,7 +7,7 @@ import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { currentUrlIncludingHash } from '@/lib/urls/currentUrlIncludingHash';
 import { useStripe } from '@stripe/react-stripe-js';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 export function ProcessSetupIntent() {
@@ -23,8 +23,10 @@ export function ProcessSetupIntent() {
 
 	const stripe = useStripe();
 	const processStripePaymentMethod = useProcessStripePaymentMethod(organizationId);
+	// Read once for this page, so every run of the effect below (StrictMode runs it twice) goes to the same place
+	// after the first one has forgotten the note.
+	const [changeRequestId] = useState(() => paymentReturnFor(organizationId));
 	const navigateBack = useCallback(() => {
-		const changeRequestId = paymentReturnFor(organizationId);
 		forgetPaymentReturn();
 		const draftClusterId = draftClusterIdOf(savedClusterState);
 		const to = changeRequestId
@@ -36,7 +38,7 @@ export function ProcessSetupIntent() {
 			: '../';
 		window.history.replaceState(null, '', currentUrlIncludingHash());
 		void navigate({ search: undefined, to, replace: true });
-	}, [navigate, organizationId, savedClusterState]);
+	}, [changeRequestId, navigate, savedClusterState]);
 
 	useEffect(() => {
 		if (!stripe || !clientSecret || !processStripePaymentMethod || !organizationId || !navigateBack) {

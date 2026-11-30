@@ -236,6 +236,54 @@ describe('approving', () => {
 		expect(console.error).not.toHaveBeenCalled();
 	});
 
+	it('keeps both buttons off until the page has read where a refused request stands', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 409 });
+		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'CANCELLED';
+		let release!: () => void;
+		const adapter = apiClient.defaults.adapter as (config: { url?: string; method?: string }) => Promise<unknown>;
+		apiClient.defaults.adapter =
+			((config: { url?: string; method?: string }) =>
+				config.url === REQUEST_URL && config.method === 'get'
+					? new Promise((resolve) => {
+						release = () => resolve(adapter(config) as never);
+					})
+					: adapter(config)) as typeof apiClient.defaults.adapter;
+
+		await click('Approve and pay');
+		await waitFor(() => expect(release).toBeDefined());
+
+		expect(button('Approve and pay').disabled).toBe(true);
+		expect(button('Cancel change').disabled).toBe(true);
+		await act(async () => release());
+		await screen.findByRole('heading', { name: 'This change request was cancelled' });
+	});
+
+	it('fails an answer it cannot read, and shows where the request stands', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 200, data: { surprise: true } });
+		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'APPLIED';
+		cm.requests.get(CHANGE_REQUEST_ID)!.result = { clusterId: NEW_CLUSTER_ID };
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+	});
+
+	it('shows the card form after a 402, even for a change priced as free', async () => {
+		open(createRequestFixture({ price: { monthlyUsd: 0 } }));
+		await screen.findByText('Free');
+		expect(screen.queryByTestId('payment-methods')).toBeNull();
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 402 });
+
+		await click('Approve');
+
+		await screen.findByText(/needs a payment method that works/);
+		expect(screen.getByTestId('payment-methods')).toBeTruthy();
+	});
+
 	it('reports an unexpected failure and shows central-manager’s reason', async () => {
 		open(createRequestFixture());
 		await screen.findByText('shop');
@@ -309,6 +357,15 @@ describe('without a payment method', () => {
 		});
 	});
 
+	it('asks for a card when central-manager gives no price, since no price is no proof the change is free', async () => {
+		cm.organization = { ...cm.organization, billing: undefined };
+		open(createRequestFixture({ price: null, hasPaymentMethod: false }));
+
+		await screen.findByText(/gave no price for this change/);
+		expect(screen.getByTestId('payment-methods')).toBeTruthy();
+		expect(button('Approve and pay').disabled).toBe(true);
+	});
+
 	it('tells a member who is not an admin to ask one, with no form', async () => {
 		state.canManageBilling = false;
 		open(noCard());
@@ -352,7 +409,8 @@ describe('a request that has ended', () => {
 		expect(queryButton(/Approve/)).toBeNull();
 	});
 
-	it('turns a pending request expired on screen once its expiry passes, and reads it again', async () => {
+	it('turns a pending request expired on screen once its expiry passes, and reads it again once', async () => {
+		// Central-manager still says PENDING: a clock ahead of its own, or a sweep that expires requests later.
 		open(createRequestFixture({ expiresAt: new Date(Date.now() + 300).toISOString() }));
 		await screen.findByRole('button', { name: 'Approve and pay' });
 		const reads = () => cm.calls.filter(({ method, url }) => method === 'GET' && url === REQUEST_URL).length;
@@ -360,7 +418,9 @@ describe('a request that has ended', () => {
 
 		await screen.findByRole('heading', { name: 'This change request expired' });
 		expect(queryButton(/Approve/)).toBeNull();
-		await waitFor(() => expect(reads()).toBeGreaterThan(before));
+		await waitFor(() => expect(reads()).toBe(before + 1));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+		expect(reads()).toBe(before + 1);
 	});
 
 	it('says a cancelled request was cancelled', async () => {

@@ -9,6 +9,7 @@ import {
 	cancelClusterChangeRequest,
 	changedClusterId,
 	type ChangeRequestLookup,
+	changeRequestQueryKey,
 	type ClusterChangeRequest,
 	clusterChangeRequestQueryOptions,
 } from '@/features/changeRequests/clusterChangeRequest';
@@ -23,7 +24,7 @@ import { describeError } from '@/react-query/queryClient';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 
 const BACK_TO_AGENT = 'You can go back to your agent; it will see this change.';
 
@@ -31,21 +32,25 @@ function formatInstant(at: number) {
 	return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** Statuses central-manager answers for a change that is still waiting, which approving or cancelling may act on. */
 function isWaiting(changeRequest: ClusterChangeRequest, now: number) {
-	return changeRequest.status === 'PENDING'
-		&& !(changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now);
+	return changeRequest.status === 'PENDING' && !isPastExpiry(changeRequest, now);
 }
 
-/** Re-renders once `at` passes, so a pending request turns expired on screen without a reload. */
+function isPastExpiry(changeRequest: ClusterChangeRequest, now: number) {
+	return changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now;
+}
+
+/** A clock that ticks once `at` passes, so a pending request turns expired on screen without a reload. */
 function useNowPassing(at: number | undefined) {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (at === undefined || at <= now) {
 			return;
 		}
-		// setTimeout's delay is a signed 32-bit number; a longer wait would fire at once.
-		const timer = setTimeout(() => setNow(Date.now()), Math.min(at - now + 50, 2 ** 31 - 1));
+		// From the real clock, not `now`, which may date from an earlier render. setTimeout's delay is a signed 32-bit
+		// number; a longer wait would fire at once.
+		const delay = Math.min(Math.max(at - Date.now(), 0) + 50, 2 ** 31 - 1);
+		const timer = setTimeout(() => setNow(Date.now()), delay);
 		return () => clearTimeout(timer);
 	}, [at, now]);
 	return now;
@@ -55,7 +60,7 @@ function useNowPassing(at: number | undefined) {
  * Why approving or cancelling failed, in words for this page. The request is read again after every failure, so the
  * page beneath already shows where it stands; this says what happened to the click.
  */
-export function describeDecisionFailure(error: unknown, action: 'approve' | 'cancel'): string {
+function describeDecisionFailure(error: unknown, action: 'approve' | 'cancel'): string {
 	const status = errorStatus(error);
 	if (status === 402) {
 		return 'Harper Fabric needs a payment method that works before it can apply this change.';
@@ -133,7 +138,7 @@ function AppliedProgress({ clusterId }: { clusterId: string }) {
 	return cluster ? <ClusterProgress cluster={cluster} forceProgressBarVisible={true} /> : null;
 }
 
-function Outcome({ changeRequest, now }: { changeRequest: ClusterChangeRequest; now: number }) {
+function Outcome({ changeRequest }: { changeRequest: ClusterChangeRequest }) {
 	const clusterId = changedClusterId(changeRequest);
 	const creating = changeRequest.kind === 'CREATE';
 	switch (changeRequest.status) {
@@ -194,7 +199,7 @@ function Outcome({ changeRequest, now }: { changeRequest: ClusterChangeRequest; 
 				<div role="status" className="flex flex-col gap-4">
 					<h2 className="text-xl">This change request expired</h2>
 					<p>
-						Nothing was changed or charged.{changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now
+						Nothing was changed or charged.{changeRequest.expiresAt !== undefined
 							&& ` It expired ${formatInstant(changeRequest.expiresAt)}.`} Ask your agent to prepare the change again.
 					</p>
 					<div>
@@ -210,8 +215,9 @@ export function ChangeRequestPage() {
 		strict: false,
 	});
 	const queryClient = useQueryClient();
-	const changeRequestQuery = clusterChangeRequestQueryOptions(changeRequestId);
-	const { data: lookup, error, isPending, refetch, isRefetching } = useQuery(changeRequestQuery);
+	const { data: lookup, error, isPending, refetch, isRefetching } = useQuery(
+		clusterChangeRequestQueryOptions(changeRequestId),
+	);
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	const { update: canManageBilling } = useOrganizationPermissions(organizationId);
 	const [replacingPaymentMethod, setReplacingPaymentMethod] = useState(false);
@@ -221,20 +227,25 @@ export function ChangeRequestPage() {
 	// Back from a bank's authorization page lands here, so a return noted for that payment is moot.
 	useEffect(() => forgetPaymentReturn(), []);
 
+	// Once per expiry: central-manager may still say PENDING for a while (a clock ahead of its own, or a sweep that
+	// expires requests later), and reading again on every render would send one GET after another until it agrees.
+	const readAtExpiry = useRef<string | undefined>(undefined);
+	const expiredHere = changeRequest?.status === 'PENDING' && isPastExpiry(changeRequest, now);
+	const expiryKey = expiredHere ? `${changeRequestId}@${changeRequest.expiresAt}` : undefined;
 	useEffect(function readAgainOnceExpired() {
-		if (
-			changeRequest?.status === 'PENDING' && changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now
-		) {
-			void queryClient.invalidateQueries({ queryKey: changeRequestQuery.queryKey, exact: true });
+		if (expiryKey && readAtExpiry.current !== expiryKey) {
+			readAtExpiry.current = expiryKey;
+			void queryClient.invalidateQueries({ queryKey: changeRequestQueryKey(changeRequestId), exact: true });
 		}
-	}, [changeRequest?.status, changeRequest?.expiresAt, now, queryClient, changeRequestQuery.queryKey]);
+	}, [expiryKey, changeRequestId, queryClient]);
 
-	const settle = (answer: ClusterChangeRequest | undefined) => {
-		if (answer) {
-			const lookup: ChangeRequestLookup = { found: true, changeRequest: answer };
-			queryClient.setQueryData(changeRequestQuery.queryKey, lookup);
-		}
-		void queryClient.invalidateQueries({ queryKey: changeRequestQuery.queryKey, exact: true });
+	// Returned, so the mutation stays pending, with both buttons off, until the page shows where the request stands.
+	const readAgain = () =>
+		queryClient.invalidateQueries({ queryKey: changeRequestQueryKey(changeRequestId), exact: true });
+	const settle = (answer: ClusterChangeRequest) => {
+		const lookup: ChangeRequestLookup = { found: true, changeRequest: answer };
+		queryClient.setQueryData(changeRequestQueryKey(changeRequestId), lookup);
+		return readAgain();
 	};
 	const decisionOptions = {
 		meta: { skipGlobalErrorToast: true },
@@ -242,19 +253,18 @@ export function ChangeRequestPage() {
 			if (!isExpectedRefusal(failure)) {
 				console.error(failure);
 			}
-			void queryClient.invalidateQueries({ queryKey: changeRequestQuery.queryKey, exact: true });
+			return readAgain();
 		},
 	};
 	const approve = useMutation({
 		...decisionOptions,
 		mutationFn: () => approveClusterChangeRequest(changeRequestId),
 		onSuccess: (answer) => {
-			settle(answer);
-			// A new cluster joins the organization's list.
 			void queryClient.invalidateQueries({
 				queryKey: getOrganizationQueryOptions(organizationId).queryKey,
 				exact: true,
 			});
+			return settle(answer);
 		},
 	});
 	const cancel = useMutation({
@@ -290,7 +300,9 @@ export function ChangeRequestPage() {
 		const isEnterprise = organization?.type === ENTERPRISE;
 		const waiting = isWaiting(changeRequest, now);
 		const deciding = approve.isPending || cancel.isPending;
-		const needsPayment = !isEnterprise && (changeRequest.price?.monthlyUsd ?? 0) > 0;
+		// No price is no proof the change is free, and a 402 says it is not: either way the person gets the card form.
+		const needsPayment = !isEnterprise
+			&& (!changeRequest.price || changeRequest.price.monthlyUsd > 0 || errorStatus(approve.error) === 402);
 		const hasPaymentMethod = !needsPayment || hasUsablePaymentMethod(changeRequest, organization);
 		const decisionError = approve.error ?? cancel.error;
 		const creating = changeRequest.kind === 'CREATE';
@@ -357,7 +369,7 @@ export function ChangeRequestPage() {
 							</div>
 						</>
 					)
-					: <Outcome changeRequest={changeRequest} now={now} />}
+					: <Outcome changeRequest={changeRequest} />}
 			</div>
 		);
 	}

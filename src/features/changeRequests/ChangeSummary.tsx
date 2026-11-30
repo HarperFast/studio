@@ -49,7 +49,7 @@ function RegionRows({ regions, showBefore }: { regions: ChangeRequestRegion[]; s
 	);
 }
 
-export function ChangePrice({ price, isEnterprise }: { price: ChangeRequestPrice | null; isEnterprise: boolean }) {
+function ChangePrice({ price, isEnterprise }: { price: ChangeRequestPrice | null; isEnterprise: boolean }) {
 	if (isEnterprise || !price) {
 		return (
 			<p className="text-sm text-muted-foreground">

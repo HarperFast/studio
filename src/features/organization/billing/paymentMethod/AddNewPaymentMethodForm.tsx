@@ -3,6 +3,7 @@ import { useProcessStripePaymentMethod } from '@/integrations/stripe/useProcessS
 
 import { useStripeOptions } from '@/integrations/stripe/useStripeOptions';
 import { AddressElement, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
+import type { SetupIntentResult } from '@stripe/stripe-js';
 import { useParams } from '@tanstack/react-router';
 import { Save } from 'lucide-react';
 import { FormEvent, useCallback, useState } from 'react';
@@ -39,16 +40,26 @@ export function AddNewPaymentMethodForm({
 
 		await elements.submit();
 		onSaveStateForBillingRedirect?.(true);
-		const result = await stripe.confirmSetup({
-			clientSecret: stripeOptions.clientSecret!,
-			elements,
-			redirect: 'if_required',
-			// If you want to test the redirect, this will force it to happen.
-			// redirect: 'always' as 'if_required',
-			confirmParams: {
-				return_url: `${window.location.origin}/#/${organizationId}/billing/confirm`,
-			},
-		});
+		let result: SetupIntentResult;
+		try {
+			result = await stripe.confirmSetup({
+				clientSecret: stripeOptions.clientSecret!,
+				elements,
+				redirect: 'if_required',
+				// If you want to test the redirect, this will force it to happen.
+				// redirect: 'always' as 'if_required',
+				confirmParams: {
+					return_url: `${window.location.origin}/#/${organizationId}/billing/confirm`,
+				},
+			});
+		} catch (error) {
+			// Nothing left the page, so the state saved for a return from Stripe would only mislead a later payment.
+			console.error(error);
+			toast.error('Stripe could not confirm the payment method. Please try again.');
+			setLoading(false);
+			onSaveStateForBillingRedirect?.(false);
+			return;
+		}
 
 		if (result.error) {
 			console.error(result.error.message);

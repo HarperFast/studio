@@ -9,9 +9,9 @@ import { queryOptions } from '@tanstack/react-query';
  * defensively, so a field CM leaves out hides its line instead of breaking the page.
  */
 
-export const changeRequestStatuses = ['PENDING', 'APPLYING', 'APPLIED', 'CANCELLED', 'EXPIRED', 'FAILED'] as const;
-export type ChangeRequestStatus = (typeof changeRequestStatuses)[number];
-export type ChangeRequestKind = 'CREATE' | 'UPDATE';
+const changeRequestStatuses = ['PENDING', 'APPLYING', 'APPLIED', 'CANCELLED', 'EXPIRED', 'FAILED'] as const;
+type ChangeRequestStatus = (typeof changeRequestStatuses)[number];
+type ChangeRequestKind = 'CREATE' | 'UPDATE';
 
 export interface ChangeRequestRegionSide {
 	planId?: string;
@@ -194,7 +194,6 @@ export function parseClusterChangeRequest(data: unknown, expectedId: string): Cl
 	};
 }
 
-/** The cluster the change made or changed, once there is one. */
 export function changedClusterId(changeRequest: ClusterChangeRequest): string | undefined {
 	return changeRequest.result?.clusterId ?? changeRequest.clusterId;
 }
@@ -226,16 +225,32 @@ export async function getClusterChangeRequest(id: string): Promise<ChangeRequest
 /**
  * Approving runs the change (a cluster create or update) inside the request, so it has no timeout, like the cluster
  * form's own save. Central-manager makes a repeated approve answer the first outcome, which is what makes retrying
- * after a lost answer safe. The answer is the request as it now stands, or `undefined` when its body can't be read.
+ * after a lost answer safe. The answer is the request as it now stands.
  */
-export async function approveClusterChangeRequest(id: string): Promise<ClusterChangeRequest | undefined> {
-	const { data } = await apiClient.post(changeRequestPath(id, '/approve'), undefined, { timeout: 0 });
-	return parseClusterChangeRequest(data, id);
+export async function approveClusterChangeRequest(id: string): Promise<ClusterChangeRequest> {
+	const { data } = await apiClient.post(validPath(id, '/approve'), undefined, { timeout: 0 });
+	return readDecision(data, id);
 }
 
-export async function cancelClusterChangeRequest(id: string): Promise<ClusterChangeRequest | undefined> {
-	const { data } = await apiClient.delete(changeRequestPath(id));
-	return parseClusterChangeRequest(data, id);
+export async function cancelClusterChangeRequest(id: string): Promise<ClusterChangeRequest> {
+	const { data } = await apiClient.delete(validPath(id));
+	return readDecision(data, id);
+}
+
+function validPath(id: string, action = '') {
+	if (!isValidChangeRequestId(id)) {
+		throw new Error(`Not a change request id: ${JSON.stringify(id)}`);
+	}
+	return changeRequestPath(id, action);
+}
+
+/** An answer Studio can't read fails the decision like any other failure, so the page reads the request again. */
+function readDecision(data: unknown, id: string): ClusterChangeRequest {
+	const changeRequest = parseClusterChangeRequest(data, id);
+	if (!changeRequest) {
+		throw new UnreadableChangeRequestError();
+	}
+	return changeRequest;
 }
 
 /** While CM applies an approved change, the page follows it closely; a pending one is re-read now and then. */
@@ -253,9 +268,13 @@ export function changeRequestPollInterval(lookup: ChangeRequestLookup | undefine
 	}
 }
 
+export function changeRequestQueryKey(id: string) {
+	return ['ClusterChangeRequest', id] as const;
+}
+
 export function clusterChangeRequestQueryOptions(id: string) {
 	return queryOptions({
-		queryKey: ['ClusterChangeRequest', id],
+		queryKey: changeRequestQueryKey(id),
 		queryFn: () => getClusterChangeRequest(id),
 		// A body Studio can't read won't read better a second later.
 		retry: (failureCount, error) =>

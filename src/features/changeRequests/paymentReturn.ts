@@ -10,7 +10,7 @@ import { setSessionStorage } from '@/lib/storage/setSessionStorage';
  * Session storage, not local: Stripe returns in the same tab, a sign-out clears it, and another tab's payment never
  * picks it up. Only ids are kept, never anything about the change.
  */
-export interface PaymentReturn {
+interface PaymentReturn {
 	organizationId: string;
 	changeRequestId: string;
 	savedAt: number;
@@ -39,7 +39,6 @@ export function forgetPaymentReturn(): void {
 	}
 }
 
-/** The change request to return to for a payment in this organization, if one was noted recently. */
 export function paymentReturnFor(organizationId: string | undefined, now = Date.now()): string | undefined {
 	let saved: unknown;
 	try {

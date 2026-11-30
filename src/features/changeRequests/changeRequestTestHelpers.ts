@@ -13,7 +13,7 @@ export const CHANGE_REQUEST_ID = '86b2f0a4-3c1e-4f7d-9b0e-2a6d5c8e1f43';
 export const NEW_CLUSTER_ID = 'clu-tc9pqw20vrks2zik';
 const HOUR = 60 * 60_000;
 
-export type RawChangeRequest = Record<string, unknown>;
+type RawChangeRequest = Record<string, unknown>;
 
 export function createRequestFixture(overrides: RawChangeRequest = {}): RawChangeRequest {
 	return {

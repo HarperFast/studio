@@ -169,6 +169,21 @@ describe('the change-request client', () => {
 		expect(approved).toMatchObject({ status: 'APPLIED', result: { clusterId: NEW_CLUSTER_ID } });
 	});
 
+	it('fails a decision whose answer it cannot read', async () => {
+		cm.requests.set(CHANGE_REQUEST_ID, createRequestFixture());
+		cm.failNext('POST', `/ClusterChangeRequest/${CHANGE_REQUEST_ID}/approve`, { status: 200, data: { ok: true } });
+
+		await expect(approveClusterChangeRequest(CHANGE_REQUEST_ID)).rejects.toBeInstanceOf(UnreadableChangeRequestError);
+	});
+
+	it.each([
+		['approve', approveClusterChangeRequest],
+		['cancel', cancelClusterChangeRequest],
+	])('refuses to %s a malformed id without asking central-manager', async (_label, decide) => {
+		await expect(decide('../Organization')).rejects.toThrow('Not a change request id');
+		expect(cm.calls).toEqual([]);
+	});
+
 	it('cancels with a DELETE', async () => {
 		cm.requests.set(CHANGE_REQUEST_ID, createRequestFixture());
 
