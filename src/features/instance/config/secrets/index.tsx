@@ -45,16 +45,17 @@ export function ConfigSecretsIndex() {
 	const grantableComponents = useMemo(() => grantableComponentNames(componentsTree), [componentsTree]);
 
 	const { keySource, known: clusterTierKnown, clusterInfoUnavailable } = useSecretsKeySource(instanceParams);
-	// The clusters a key delivery was seen on. While this one is among them, any failed read keeps the poll going: one
-	// failed read must not strand the page. Kept per cluster: the route stays mounted across clusters, and a create
-	// sent for one can answer after the user has moved to another.
-	const [deliveringClusterIds, setDeliveringClusterIds] = useState<ReadonlySet<string>>(new Set());
+	// When a key delivery was seen, per cluster. While this cluster has one, any failed read keeps the poll going, and
+	// only a key answer newer than it ends it. Per cluster: the route stays mounted across clusters, and a create sent
+	// for one can answer after the user has moved to another.
+	const [deliveringSince, setDeliveringSince] = useState<ReadonlyMap<string, number>>(new Map());
 	const markDelivering = useCallback(
-		(id: string) => setDeliveringClusterIds((ids) => ids.has(id) ? ids : new Set(ids).add(id)),
+		(id: string) => setDeliveringSince((seen) => seen.has(id) ? seen : new Map(seen).set(id, Date.now())),
 		[],
 	);
 	const managedClusterId = keySource.managedClusterId;
-	const deliverySeen = !!managedClusterId && deliveringClusterIds.has(managedClusterId);
+	const seenAt = managedClusterId ? deliveringSince.get(managedClusterId) : undefined;
+	const deliverySeen = seenAt !== undefined;
 	const publicKeyQuery = useQuery({
 		...secretsPublicKeyQueryOptions(keySource),
 		enabled: clusterTierKnown,
@@ -67,26 +68,25 @@ export function ConfigSecretsIndex() {
 			)(query),
 	});
 	const answeredGap = managedClusterId ? clusterSecretsKeyGap(publicKeyQuery.error) : undefined;
-	// A read in flight clears the error of a query with no data. The last answer stands until the next one, so the
-	// panel, and a confirmation open in it, stay mounted through a refetch.
+	// A read in flight clears the error of a query with no data. Until a delivery is seen, the last answer stands
+	// through it, so the panel, and a confirmation open in it, stay mounted.
 	const lastAnswer = useRef<{ clusterId?: string; gap?: ClusterSecretsKeyGap }>({});
 	if (!publicKeyQuery.isPending) {
 		lastAnswer.current = { clusterId: managedClusterId, gap: answeredGap };
 	}
-	const reportedGap = publicKeyQuery.isPending && lastAnswer.current.clusterId === managedClusterId
+	const reportedGap = publicKeyQuery.isPending && !deliverySeen && lastAnswer.current.clusterId === managedClusterId
 		? lastAnswer.current.gap
 		: answeredGap;
-	// A 404 only ends the delivery when it is a fresh answer with no read running or waiting: one still out, or one
-	// cached from before the create, may predate it. A disabled query reports nothing stale, so it must be enabled too.
+	// A 404 ends the delivery only when it was answered after the delivery was seen, with no read running or
+	// waiting: one cached from before the create, or still out, may predate it.
 	const settledWithoutKey = answeredGap === 'missing' && publicKeyQuery.fetchStatus === 'idle'
-		&& clusterTierKnown && !publicKeyQuery.isStale;
+		&& seenAt !== undefined && publicKeyQuery.errorUpdatedAt > seenAt;
 	if (managedClusterId && reportedGap === 'delivering' && !deliverySeen) {
 		markDelivering(managedClusterId);
 	} else if (managedClusterId && deliverySeen && (publicKeyQuery.isSuccess || settledWithoutKey)) {
-		setDeliveringClusterIds((ids) => new Set([...ids].filter((id) => id !== managedClusterId)));
+		setDeliveringSince((seen) => new Map([...seen].filter(([id]) => id !== managedClusterId)));
 	}
-	// Through a read in flight too, which clears the error of a query with no data. Not after a 403: the poll has
-	// stopped there, so the notice would promise a check that never comes.
+	// Not after a 403: the poll has stopped there, so the notice would promise a check that never comes.
 	const stillChecking = deliverySeen && !publicKeyQuery.isSuccess && !isForbiddenError(publicKeyQuery.error);
 	const keyGap = reportedGap ?? (stillChecking ? 'delivering' : undefined);
 	const { update: canUpdateCluster } = useOrganizationClusterPermissions(organizationId, clusterId);
