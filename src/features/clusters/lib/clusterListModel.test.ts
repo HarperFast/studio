@@ -146,10 +146,24 @@ describe('cluster list model', () => {
 		},
 	);
 
-	it('says nothing under a provisioning cluster that the status pill does not already say', () => {
-		const item = describeCluster(cluster({ status: 'PROVISIONING', resetPassword: true }));
-		expect(item.label).toBe('Provisioning');
-		expect(item.category).toBe('attention');
+	it.each([
+		'PROVISIONING',
+		'CLONING',
+		'CLONE_READY',
+		'CLONE_PENDING',
+		'UPDATING_HDB_NODES',
+		'DRAINING',
+		'UPDATING',
+		'STARTING',
+		'STOPPING',
+		'RESTARTING',
+		'TERMINATING',
+	])('says nothing under a %s cluster that the status pill does not already say', status => {
+		expect(describeCluster(cluster({ status, resetPassword: true })).notices).toEqual([]);
+	});
+
+	it("holds the setup notice while a running cluster's members are still copying", () => {
+		const item = describeCluster(cluster({ status: 'RUNNING', resetPassword: true }), undefined, { syncing: 1 });
 		expect(item.notices).toEqual([]);
 	});
 
