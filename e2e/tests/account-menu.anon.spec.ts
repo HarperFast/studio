@@ -93,9 +93,13 @@ test.describe('with the one record releases before v2.199.0 kept every sign-in i
 	const legacyRecord = 'Studio:PotentiallyAuthenticated';
 
 	test('stays signed in on the sign-in it holds, and deletes it', async ({ page }) => {
+		// Top frame only: the page opens same-origin `about:blank` frames after its load has moved the record, and
+		// seeding again in each would delete the marker it wrote and bring the record back.
 		await page.addInitScript(({ marker, legacy }) => {
-			localStorage.removeItem(marker);
-			localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture' }));
+			if (window === window.top) {
+				localStorage.removeItem(marker);
+				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture' }));
+			}
 		}, { marker: appSignInMarker, legacy: legacyRecord });
 
 		await page.goto('/#/org-a');
@@ -120,11 +124,11 @@ test.describe('with the one record releases before v2.199.0 kept every sign-in i
 			});
 		});
 		await page.route(/\/Logout\/?$/, route => route.fulfill({ json: {} }));
-		await page.addInitScript(
-			({ legacy, url }) =>
-				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture', 'ins-old': url })),
-			{ legacy: legacyRecord, url: oldTabSignIn },
-		);
+		await page.addInitScript(({ legacy, url }) => {
+			if (window === window.top) {
+				localStorage.setItem(legacy, JSON.stringify({ OverallAppSignIn: 'fixture', 'ins-old': url }));
+			}
+		}, { legacy: legacyRecord, url: oldTabSignIn });
 		await page.goto('/#/org-a');
 		await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
 
