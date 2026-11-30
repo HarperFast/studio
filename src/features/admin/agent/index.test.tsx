@@ -791,16 +791,20 @@ describe('AgentAdminIndex — review regressions', () => {
 		openTab('Settings');
 		const form = await screen.findByRole('form', { name: 'Agent settings' });
 		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const listHas = (value: number) => {
+			stored.AGENT_RUN_BUDGET_USD = value;
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
+		};
 		const base = get.getMockImplementation()!;
-		let stall = false;
-		get.mockImplementation((url: string) =>
-			stall && url === '/Admin/AgentOverview/' ? new Promise(() => {}) : base(url)
-		);
+		let stall: Promise<unknown> | undefined;
+		let release: () => void = () => {};
+		get.mockImplementation((url: string) => (stall && url === '/Admin/AgentOverview/' ? stall : base(url)));
 		fireEvent.change(budget(), { target: { value: '2' } });
 		patch.mockImplementationOnce(async (url: string) => {
-			stored.AGENT_RUN_BUDGET_USD = 2;
-			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 2 } : row));
-			stall = true;
+			listHas(2);
+			stall = new Promise((resolve) => {
+				release = () => resolve({ data: overview });
+			});
 			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
 				isAxiosError: true,
 				code: 'ECONNABORTED',
@@ -812,7 +816,17 @@ describe('AgentAdminIndex — review regressions', () => {
 		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		// The landing is seen while the overview refresh still hangs, so the draft is done.
 		await waitFor(() => expect(within(form).queryByRole('button', { name: 'Discard' })).toBeNull());
-		expect(budget().value).toBe('2');
+
+		// Someone reverts, and only then does the overview answer and the save settle.
+		listHas(1);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await act(async () => release());
+		await waitFor(() => expect(budget().value).toBe('1'));
+		patch.mockResolvedValue({ data: {} });
+		fireEvent.click(within(form).getByRole('switch', { name: 'AGENT_ENABLED' }));
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		expect(patch.mock.calls[1][0]).toBe('/Admin/Configuration/AGENT_ENABLED');
 	});
 
 	it('keeps an unsaved settings edit across a tab switch', async () => {
