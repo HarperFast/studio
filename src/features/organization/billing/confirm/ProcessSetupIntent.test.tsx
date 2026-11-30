@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { paymentReturnFor, rememberPaymentReturn } from '@/features/changeRequests/paymentReturn';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProcessSetupIntent } from './ProcessSetupIntent';
@@ -25,6 +26,7 @@ afterEach(() => {
 	state.navigate.mockReset();
 	state.stripe.retrieveSetupIntent.mockReset();
 	state.saved = null;
+	sessionStorage.clear();
 	window.history.replaceState(null, '', '/');
 });
 
@@ -43,6 +45,28 @@ describe('ProcessSetupIntent', () => {
 		expect(state.navigate).toHaveBeenCalledWith({ search: undefined, to: '../../new-cluster', replace: true });
 		expect(window.location.search).toBe('');
 		expect(window.location.hash).toBe('#/org-a/billing/confirm');
+	});
+
+	it('goes back to the change request that sent the person to authorize, and forgets it', async () => {
+		state.saved = { clusterName: 'Older draft' };
+		rememberPaymentReturn('org-a', 'f2d7a5c0-9d3b-4f1e-8a6c-1b2c3d4e5f60');
+		returnFromStripe({ status: 'succeeded', payment_method: 'pm_card' });
+
+		await waitFor(() => expect(state.navigate).toHaveBeenCalled());
+		expect(state.navigate).toHaveBeenCalledWith({
+			search: undefined,
+			to: '../../change-requests/f2d7a5c0-9d3b-4f1e-8a6c-1b2c3d4e5f60',
+			replace: true,
+		});
+		expect(paymentReturnFor('org-a')).toBeUndefined();
+	});
+
+	it('ignores a change request noted for another organization', async () => {
+		rememberPaymentReturn('org-b', 'f2d7a5c0-9d3b-4f1e-8a6c-1b2c3d4e5f60');
+		returnFromStripe({ status: 'succeeded', payment_method: 'pm_card' });
+
+		await waitFor(() => expect(state.navigate).toHaveBeenCalled());
+		expect(state.navigate).toHaveBeenCalledWith({ search: undefined, to: '../', replace: true });
 	});
 
 	it('replaces itself on the way back to a cluster edit too', async () => {
