@@ -13,8 +13,10 @@ import {
 	cancelClusterChangeRequest,
 	changedClusterId,
 	changeRequestPollInterval,
+	expectedMonthlyUsd,
 	getClusterChangeRequest,
 	isValidChangeRequestId,
+	lacksShownPrice,
 	parseClusterChangeRequest,
 	UnreadableChangeRequestError,
 } from './clusterChangeRequest';
@@ -181,10 +183,11 @@ describe('the change-request client', () => {
 			return adapter(config);
 		}) as typeof apiClient.defaults.adapter;
 
-		const approved = await approveClusterChangeRequest(CHANGE_REQUEST_ID);
+		const approved = await approveClusterChangeRequest(CHANGE_REQUEST_ID, 240);
 
 		expect(cm.calls.at(-1)).toEqual({ method: 'POST', url: `/ClusterChangeRequest/${CHANGE_REQUEST_ID}/approve` });
 		expect(timeout).toBe(0);
+		expect(cm.approveBodies).toEqual([{ expectedMonthlyUsd: 240 }]);
 		expect(approved).toMatchObject({ status: 'APPLIED', result: { clusterId: NEW_CLUSTER_ID } });
 	});
 
@@ -213,6 +216,29 @@ describe('the change-request client', () => {
 	});
 });
 
+describe('the price an approval names', () => {
+	const read = (price: unknown) => parseClusterChangeRequest(createRequestFixture({ price }), CHANGE_REQUEST_ID)!;
+
+	it('is the monthly price shown, for a billed change', () => {
+		expect(expectedMonthlyUsd(read({ monthlyUsd: 83.33, termMonths: 3, termUsd: 250 }))).toBe(83.33);
+	});
+
+	it.each([
+		['a free change', { monthlyUsd: 0 }],
+		['a contracted rate', { currency: 'USD', contractedRate: true, regions: [], note: 'Contracted' }],
+	])('is none for %s', (_label, price) => {
+		expect(expectedMonthlyUsd(read(price))).toBeUndefined();
+		expect(lacksShownPrice(read(price))).toBe(false);
+	});
+
+	it('is missing for a billed change central-manager cannot price, which then cannot be approved here', () => {
+		const unpriced = read({ monthlyUsd: null, termMonths: null });
+
+		expect(expectedMonthlyUsd(unpriced)).toBeUndefined();
+		expect(lacksShownPrice(unpriced)).toBe(true);
+	});
+});
+
 describe('changeRequestPollInterval', () => {
 	const lookup = (status: string) => ({
 		found: true as const,
@@ -222,6 +248,15 @@ describe('changeRequestPollInterval', () => {
 	it('follows an approved change closely and re-reads a pending one now and then', () => {
 		expect(changeRequestPollInterval(lookup('APPLYING'))).toBe(2_000);
 		expect(changeRequestPollInterval(lookup('PENDING'))).toBe(30_000);
+	});
+
+	it('slows down once central-manager says the outcome is not yet known', () => {
+		const changeRequest = parseClusterChangeRequest(
+			createRequestFixture({ status: 'APPLYING', outcomeUnknown: true }),
+			CHANGE_REQUEST_ID,
+		)!;
+
+		expect(changeRequestPollInterval({ found: true, changeRequest })).toBe(30_000);
 	});
 
 	it.each(['APPLIED', 'FAILED', 'CANCELLED', 'EXPIRED'])('stops once the request is %s', (status) => {

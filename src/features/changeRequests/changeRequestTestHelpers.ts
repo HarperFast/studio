@@ -5,7 +5,8 @@ import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 
  * Test-only: a stand-in for central-manager's change-request API (central-manager#1315), installed as `apiClient`'s
  * adapter. It answers the way #1315 specifies: 404 for an id it doesn't hold, an approve or cancel that moves a
  * pending request on, a repeated approve that answers the first outcome, and 409 for a decision on a request that
- * already ended another way.
+ * already ended another way. A billed approve must name the monthly price shown (`expectedMonthlyUsd`): 400 without
+ * it, 409 when the price has changed since, and 409 for a billed change with no price at all.
  */
 
 export const ORGANIZATION_ID = 'org-qpz5akmyrp1d0opj';
@@ -75,6 +76,8 @@ export interface FakeCentralManager {
 	requests: Map<string, RawChangeRequest>;
 	organization: Record<string, unknown>;
 	calls: { method: string; url: string }[];
+	/** Each approve's JSON body, or `undefined` when it sent none. */
+	approveBodies: unknown[];
 	/** The next call to `method url` fails this way, once. */
 	failNext(method: string, url: string, failure: Failure): void;
 	/** What an approve of a pending request ends in. */
@@ -106,6 +109,7 @@ export function installFakeCentralManager(): FakeCentralManager {
 			billing: { paymentMethod: { brand: 'visa', last4: '4242', status: 'pass' } },
 		},
 		calls: [],
+		approveBodies: [],
 		approveOutcome: 'APPLIED',
 		failNext(method, url, failure) {
 			failures.set(`${method.toUpperCase()} ${url}`, failure);
@@ -147,6 +151,12 @@ export function installFakeCentralManager(): FakeCentralManager {
 			return respond(config, 200, record);
 		}
 		if (method === 'POST' && match[2]) {
+			const body: unknown = typeof config.data === 'string' && config.data ? JSON.parse(config.data) : config.data;
+			fake.approveBodies.push(body);
+			const refusal = record.status === 'PENDING' && priceRefusal(record, body);
+			if (refusal) {
+				return respond(config, refusal.status, { title: refusal.title });
+			}
 			if (record.status === 'PENDING') {
 				const applied = fake.approveOutcome !== 'FAILED';
 				Object.assign(record, {
@@ -170,4 +180,28 @@ export function installFakeCentralManager(): FakeCentralManager {
 		return respond(config, 405, { title: 'Method not allowed' });
 	};
 	return fake;
+}
+
+/** Central-manager's check on a billed approve: the body names the monthly price shown, and nothing else. */
+function priceRefusal(record: RawChangeRequest, body: unknown): { status: number; title: string } | undefined {
+	const price = record.price as { monthlyUsd?: number | null; contractedRate?: boolean } | null | undefined;
+	const named = body && typeof body === 'object' ? body as Record<string, unknown> : undefined;
+	if (named && Object.keys(named).some((key) => key !== 'expectedMonthlyUsd')) {
+		return { status: 400, title: 'Only expectedMonthlyUsd may be sent' };
+	}
+	if (!price || price.contractedRate || price.monthlyUsd === 0) {
+		return undefined;
+	}
+	if (price.monthlyUsd === null || price.monthlyUsd === undefined) {
+		return { status: 409, title: 'This change has no price Studio can show' };
+	}
+	if (named?.expectedMonthlyUsd === undefined) {
+		return { status: 400, title: 'expectedMonthlyUsd is required for a billed change' };
+	}
+	return named.expectedMonthlyUsd === price.monthlyUsd
+		? undefined
+		: {
+			status: 409,
+			title: `The price has changed to $${price.monthlyUsd} a month since it was shown; review it again`,
+		};
 }

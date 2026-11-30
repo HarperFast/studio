@@ -163,13 +163,17 @@ describe('a pending change request', () => {
 		expect(screen.getByTestId('payment-methods')).toBeTruthy();
 	});
 
-	it('says an enterprise organization pays its contracted rate, and needs no card', async () => {
+	it('reads an enterprise price, which has no amounts, as a contracted rate, and approves it with no body', async () => {
 		cm.organization = { ...cm.organization, type: 'ENTERPRISE', billing: undefined };
-		open(createRequestFixture({ price: null, hasPaymentMethod: false }));
+		const enterprisePrice = { currency: 'USD', contractedRate: true, regions: [], note: 'Contracted rate' };
+		open(createRequestFixture({ price: enterprisePrice, hasPaymentMethod: true }));
 
 		await screen.findByText('Billed at your contracted rate.');
 		expect(screen.queryByTestId('payment-methods')).toBeNull();
-		await waitFor(() => expect(button('Approve').disabled).toBe(false));
+		await click('Approve');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(cm.approveBodies).toEqual([undefined]);
 	});
 });
 
@@ -228,6 +232,51 @@ describe('approving', () => {
 		await screen.findByRole('heading', { name: 'Your cluster is being updated' });
 		expect(screen.getByRole('link', { name: 'View the update' }).getAttribute('href'))
 			.toBe(`/${ORGANIZATION_ID}/clu-existing0000001/scaling`);
+	});
+
+	it('names the monthly price on screen, so central-manager charges only what the person saw', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(cm.approveBodies).toEqual([{ expectedMonthlyUsd: 240 }]);
+	});
+
+	it('names no price for a free change', async () => {
+		open(createRequestFixture({ price: { monthlyUsd: 0 } }));
+		await screen.findByText('Free');
+
+		await click('Approve');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(cm.approveBodies).toEqual([undefined]);
+	});
+
+	it('shows the new price when it changed since it was shown, and approves only once it is seen', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.requests.get(CHANGE_REQUEST_ID)!.price = { monthlyUsd: 300, termMonths: 12, termUsd: 3600 };
+
+		await click('Approve and pay');
+
+		await screen.findByText('The price has changed to $300 a month since it was shown; review it again');
+		await waitFor(() => expect(screen.getByLabelText('Price summary').textContent).toContain('300'));
+		expect(cm.requests.get(CHANGE_REQUEST_ID)!.status).toBe('PENDING');
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(cm.approveBodies).toEqual([{ expectedMonthlyUsd: 240 }, { expectedMonthlyUsd: 300 }]);
+	});
+
+	it("won't offer to approve a billed change central-manager can't price", async () => {
+		open(createRequestFixture({ price: { monthlyUsd: null, termMonths: null }, hasPaymentMethod: true }));
+
+		await screen.findByText(/has no price it can show for this change/);
+		expect(button(/Approve/).disabled).toBe(true);
+		expect(button('Cancel change').disabled).toBe(false);
 	});
 
 	it('shows the change being applied while central-manager reports it so, and follows it', async () => {
@@ -416,24 +465,6 @@ describe('without a payment method', () => {
 		});
 	});
 
-	it('asks for a card when central-manager gives no price, since no price is no proof the change is free', async () => {
-		cm.organization = { ...cm.organization, billing: undefined };
-		open(createRequestFixture({ price: null, hasPaymentMethod: false }));
-
-		await screen.findByText(/gave no price for this change/);
-		expect(screen.getByTestId('payment-methods')).toBeTruthy();
-		expect(button('Approve and pay').disabled).toBe(true);
-	});
-
-	it('leaves the card to central-manager when it gives no price and does not ask for one', async () => {
-		cm.organization = { ...cm.organization, type: 'SELF_SERVICE', billing: undefined };
-		open(createRequestFixture({ price: null, hasPaymentMethod: true }));
-
-		await screen.findByText(/gave no price for this change/);
-		expect(screen.queryByTestId('payment-methods')).toBeNull();
-		expect(button('Approve').disabled).toBe(false);
-	});
-
 	it('tells a member who is not an admin to ask one, with no form', async () => {
 		state.canManageBilling = false;
 		open(noCard());
@@ -466,6 +497,13 @@ describe('a request that has ended', () => {
 
 		await screen.findByRole('heading', { name: "The change didn't go through" });
 		expect(screen.getByText(/Region us-east is full\./)).toBeTruthy();
+		expect(queryButton(/Approve/)).toBeNull();
+	});
+
+	it('says when a change has been applying for a long time with no sign it finished', async () => {
+		open(createRequestFixture({ status: 'APPLYING', outcomeUnknown: true }));
+
+		await screen.findByRole('heading', { name: 'Applying, outcome not yet known' });
 		expect(queryButton(/Approve/)).toBeNull();
 	});
 

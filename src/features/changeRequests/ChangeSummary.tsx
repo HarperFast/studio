@@ -55,7 +55,7 @@ function ChangePrice({ price, contractedRate }: { price: ChangeRequestPrice | nu
 			<p className="text-sm text-muted-foreground">
 				{contractedRate
 					? 'Billed at your contracted rate.'
-					: 'Harper Fabric gave no price for this change; it is checked again when you approve.'}
+					: "Harper Fabric has no price it can show for this change, so it can't be approved here. Ask your agent to prepare it again."}
 			</p>
 		);
 	}

@@ -1,3 +1,4 @@
+import { ContactUs } from '@/components/ContactUs';
 import { SubNavSimpleLayout } from '@/components/SubNavSimpleLayout';
 import { TextLoadingSkeleton } from '@/components/TextLoadingSkeleton';
 import { Button } from '@/components/ui/button';
@@ -12,13 +13,14 @@ import {
 	changeRequestQueryKey,
 	type ClusterChangeRequest,
 	clusterChangeRequestQueryOptions,
+	expectedMonthlyUsd,
+	lacksShownPrice,
 } from '@/features/changeRequests/clusterChangeRequest';
 import { forgetPaymentReturn } from '@/features/changeRequests/paymentReturn';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ClusterProgress } from '@/features/clusters/components/ClusterProgress';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useOrganizationPermissions } from '@/hooks/usePermissions';
-import { ENTERPRISE } from '@/integrations/api/orgType';
 import { errorStatus } from '@/lib/errorStatus';
 import { describeError } from '@/react-query/queryClient';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -151,14 +153,24 @@ function Outcome({ changeRequest }: { changeRequest: ClusterChangeRequest }) {
 	const creating = changeRequest.kind === 'CREATE';
 	switch (changeRequest.status) {
 		case 'APPLYING':
-			return (
-				<div role="status" className="flex flex-col gap-2">
-					<h2 className="text-xl">Applying the change…</h2>
-					<p className="text-sm text-muted-foreground">
-						This page updates on its own once Harper Fabric has started it.
-					</p>
-				</div>
-			);
+			return changeRequest.outcomeUnknown
+				? (
+					<div role="status" className="flex flex-col gap-2">
+						<h2 className="text-xl">Applying, outcome not yet known</h2>
+						<p className="text-sm text-muted-foreground">
+							Harper Fabric started this change over half an hour ago and hasn't seen it finish. This page keeps
+							checking; <ContactUs /> if it stays this way.
+						</p>
+					</div>
+				)
+				: (
+					<div role="status" className="flex flex-col gap-2">
+						<h2 className="text-xl">Applying the change…</h2>
+						<p className="text-sm text-muted-foreground">
+							This page updates on its own once Harper Fabric has started it.
+						</p>
+					</div>
+				);
 		case 'APPLIED':
 			return (
 				<div role="status" className="flex flex-col gap-4">
@@ -266,7 +278,7 @@ export function ChangeRequestPage() {
 	};
 	const approve = useMutation({
 		...decisionOptions,
-		mutationFn: () => approveClusterChangeRequest(changeRequestId),
+		mutationFn: (shownMonthlyUsd: number | undefined) => approveClusterChangeRequest(changeRequestId, shownMonthlyUsd),
 		onSuccess: (answer) => {
 			void queryClient.invalidateQueries({
 				queryKey: getOrganizationQueryOptions(organizationId).queryKey,
@@ -305,7 +317,8 @@ export function ChangeRequestPage() {
 		// A request under another organization's link would put that organization's billing beside it.
 		content = <NotFound organizationId={organizationId} />;
 	} else {
-		const contractedRate = organization?.type === ENTERPRISE || changeRequest.contractedRate;
+		const { contractedRate } = changeRequest;
+		const unpriced = lacksShownPrice(changeRequest);
 		const waiting = isWaiting(changeRequest, now);
 		const deciding = approve.isPending || cancel.isPending;
 		const refusedForPayment = errorStatus(approve.error) === 402 || changeRequest.errorStatus === 402;
@@ -371,10 +384,10 @@ export function ChangeRequestPage() {
 								<Button
 									type="button"
 									variant="submit"
-									disabled={deciding || !hasPaymentMethod || replacingPaymentMethod}
+									disabled={deciding || unpriced || !hasPaymentMethod || replacingPaymentMethod}
 									onClick={() => {
 										cancel.reset();
-										approve.mutate();
+										approve.mutate(expectedMonthlyUsd(changeRequest));
 									}}
 								>
 									{needsPayment ? 'Approve and pay' : 'Approve'}

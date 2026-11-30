@@ -59,6 +59,8 @@ export interface ClusterChangeRequest {
 	error?: string;
 	/** The HTTP status of that refusal, such as 402 for a missing payment method. */
 	errorStatus?: number;
+	/** Applying for over 30 minutes with no sign the change happened. */
+	outcomeUnknown: boolean;
 }
 
 export type ChangeRequestLookup =
@@ -200,6 +202,7 @@ export function parseClusterChangeRequest(data: unknown, expectedId: string): Cl
 		errorStatus: typeof data.errorStatus === 'number' && Number.isInteger(data.errorStatus)
 			? data.errorStatus
 			: undefined,
+		outcomeUnknown: data.outcomeUnknown === true,
 	};
 }
 
@@ -234,10 +237,15 @@ export async function getClusterChangeRequest(id: string): Promise<ChangeRequest
 /**
  * Approving runs the change (a cluster create or update) inside the request, so it has no timeout, like the cluster
  * form's own save. Central-manager makes a repeated approve answer the first outcome, which is what makes retrying
- * after a lost answer safe. The answer is the request as it now stands.
+ * after a lost answer safe. A billed change names the monthly price the person was shown, and central-manager refuses
+ * it with a 409 if the price has changed since. The answer is the request as it now stands.
  */
-export async function approveClusterChangeRequest(id: string): Promise<ClusterChangeRequest> {
-	const { data } = await apiClient.post(validPath(id, '/approve'), undefined, { timeout: 0 });
+export async function approveClusterChangeRequest(
+	id: string,
+	expectedMonthlyUsd?: number,
+): Promise<ClusterChangeRequest> {
+	const body = expectedMonthlyUsd === undefined ? undefined : { expectedMonthlyUsd };
+	const { data } = await apiClient.post(validPath(id, '/approve'), body, { timeout: 0 });
 	return readDecision(data, id);
 }
 
@@ -268,7 +276,7 @@ export function changeRequestPollInterval(lookup: ChangeRequestLookup | undefine
 	}
 	switch (lookup.changeRequest.status) {
 		case 'APPLYING':
-			return 2_000;
+			return lookup.changeRequest.outcomeUnknown ? 30_000 : 2_000;
 		case 'PENDING':
 			return 30_000;
 		default:
@@ -291,4 +299,18 @@ export function clusterChangeRequestQueryOptions(id: string) {
 		// The page shows every failure itself, with a retry.
 		meta: { reportsOwnFailure: true },
 	});
+}
+
+/**
+ * The monthly price approving commits to: the one on screen, for a billed change. A free change and a contracted rate
+ * send none.
+ */
+export function expectedMonthlyUsd(changeRequest: ClusterChangeRequest): number | undefined {
+	const monthlyUsd = changeRequest.price?.monthlyUsd;
+	return !changeRequest.contractedRate && monthlyUsd !== undefined && monthlyUsd > 0 ? monthlyUsd : undefined;
+}
+
+/** A billed change central-manager can't price: it refuses to approve one, so the page doesn't offer to. */
+export function lacksShownPrice(changeRequest: ClusterChangeRequest): boolean {
+	return !changeRequest.contractedRate && !changeRequest.price;
 }
