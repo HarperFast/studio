@@ -183,7 +183,6 @@ describe('ClusterCard Direct Sign Out', () => {
 		expect(signedOut('clu-a')).toEqual(cleared);
 		expect(clusterClient.post).toHaveBeenCalledExactlyOnceWith('/', { operation: 'logout' });
 		expect(getClusterInfo).toHaveBeenCalledWith('clu-a');
-		// ins-a was reached through the Fabric Connect proxy, which holds no session of the user's to end.
 		await vi.waitFor(() => expect(memberLogouts()).toEqual([nodeB]));
 	});
 
