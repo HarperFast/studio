@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { forgetPaymentReturn } from '@/features/changeRequests/paymentReturn';
 import { useProcessStripePaymentMethod } from '@/integrations/stripe/useProcessStripePaymentMethod';
 
 import { useStripeOptions } from '@/integrations/stripe/useStripeOptions';
@@ -39,6 +40,8 @@ export function AddNewPaymentMethodForm({
 		setLoading(true);
 
 		await elements.submit();
+		// Only the page that starts this redirect may name where it returns to.
+		forgetPaymentReturn();
 		onSaveStateForBillingRedirect?.(true);
 		let result: SetupIntentResult;
 		try {

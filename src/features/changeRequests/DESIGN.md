@@ -22,9 +22,10 @@ which reads the outcome from central-manager.
   own failure is said inline, never as a toast. 402, 404 and 409 are answers and aren't reported to RUM.
 - **A payment method** comes from central-manager's `hasPaymentMethod` or the organization's billing record,
   whichever says yes: the record is fresher right after a card is added here. Approving runs central-manager's
-  billing check again either way. The page asks for one when the price is above zero, missing, or the last
-  approval answered 402; an admin adds it inline with the billing page's own form, and anyone else is told to ask
-  an admin. A contracted rate (an enterprise organization, or `price.contractedRate` from central-manager) needs
+  billing check again either way. The page shows the card form when the change is priced, when central-manager
+  says approving needs a card, or when the last approval answered 402; an admin adds one inline with the billing
+  page's own form, and anyone else is told to ask an admin. The form starts every Stripe redirect by forgetting
+  any return note, so only this page's own redirect comes back here. A contracted rate (an enterprise organization, or `price.contractedRate` from central-manager) needs
   none.
 - **A refused approval leaves the request pending.** Central-manager keeps why in `error` and its status in
   `errorStatus`, and the person can approve again; `FAILED` is final.

@@ -137,7 +137,9 @@ function ClusterLinks({ changeRequest }: { changeRequest: ClusterChangeRequest }
 }
 
 function AppliedProgress({ clusterId }: { clusterId: string }) {
-	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId, 5_000));
+	// Someone who may approve a change need not be able to read the cluster; then there is no bar, and no toast.
+	const options = getClusterInfoQueryOptions(clusterId, 5_000);
+	const { data: cluster } = useQuery({ ...options, meta: { ...options.meta, refusalIsAnAnswer: true } });
 	return cluster ? <ClusterProgress cluster={cluster} forceProgressBarVisible={true} /> : null;
 }
 
@@ -242,7 +244,7 @@ export function ChangeRequestPage() {
 		}
 	}, [expiryKey, changeRequestId, queryClient]);
 
-	// Returned, so the mutation stays pending, with both buttons off, until the page shows where the request stands.
+	// Returned, so both buttons stay off until the page shows where the request stands.
 	const readAgain = () =>
 		queryClient.invalidateQueries({ queryKey: changeRequestQueryKey(changeRequestId), exact: true });
 	const settle = (answer: ClusterChangeRequest) => {
@@ -304,9 +306,9 @@ export function ChangeRequestPage() {
 		const waiting = isWaiting(changeRequest, now);
 		const deciding = approve.isPending || cancel.isPending;
 		const refusedForPayment = errorStatus(approve.error) === 402 || changeRequest.errorStatus === 402;
-		// No price is no proof the change is free, and a 402 says it is not: either way the person gets the card form.
+		// Central-manager says whether approving needs a card; a priced change shows the one that will pay.
 		const needsPayment = !contractedRate
-			&& (!changeRequest.price || changeRequest.price.monthlyUsd > 0 || refusedForPayment);
+			&& ((changeRequest.price?.monthlyUsd ?? 0) > 0 || changeRequest.hasPaymentMethod === false || refusedForPayment);
 		const hasPaymentMethod = !needsPayment || hasUsablePaymentMethod(changeRequest, organization);
 		const decisionError = approve.error ?? cancel.error;
 		// Central-manager keeps why the last approval was refused; a refusal on this page says it in its own words.

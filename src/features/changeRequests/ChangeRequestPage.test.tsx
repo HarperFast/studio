@@ -190,6 +190,20 @@ describe('approving', () => {
 		await waitFor(() => expect(cm.calls).toContainEqual({ method: 'GET', url: `/Cluster/${NEW_CLUSTER_ID}` }));
 	});
 
+	it('shows no progress, and no toast, to someone who may not read the new cluster', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.failNext('GET', `/Cluster/${NEW_CLUSTER_ID}`, { status: 403 });
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		await waitFor(() => expect(cm.calls).toContainEqual({ method: 'GET', url: `/Cluster/${NEW_CLUSTER_ID}` }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		expect(state.toastError).not.toHaveBeenCalled();
+		expect(screen.getByText('You can go back to your agent; it will see this change.')).toBeTruthy();
+	});
+
 	it('links a scale-up to the cluster’s scaling page, which shows the update', async () => {
 		open(updateRequestFixture());
 		await screen.findByText('eu-west');
@@ -394,6 +408,15 @@ describe('without a payment method', () => {
 		await screen.findByText(/gave no price for this change/);
 		expect(screen.getByTestId('payment-methods')).toBeTruthy();
 		expect(button('Approve and pay').disabled).toBe(true);
+	});
+
+	it('leaves the card to central-manager when it gives no price and does not ask for one', async () => {
+		cm.organization = { ...cm.organization, type: 'SELF_SERVICE', billing: undefined };
+		open(createRequestFixture({ price: null, hasPaymentMethod: true }));
+
+		await screen.findByText(/gave no price for this change/);
+		expect(screen.queryByTestId('payment-methods')).toBeNull();
+		expect(button('Approve').disabled).toBe(false);
 	});
 
 	it('tells a member who is not an admin to ask one, with no form', async () => {
