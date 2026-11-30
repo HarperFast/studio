@@ -97,6 +97,19 @@ describe('breadcrumbTrail', () => {
 		}, NAMES)).toEqual(['Acme', 'prod', 'order_items']);
 	});
 
+	it('shows a change request as one crumb, since no page lists change requests', () => {
+		const trail = breadcrumbTrail(
+			`/${ORG}/change-requests/${DEPLOYMENT_ID}`,
+			'/$organizationId/change-requests/$changeRequestId',
+			{ organizationId: ORG, changeRequestId: DEPLOYMENT_ID },
+			NAMES,
+		);
+		expect(trail).toEqual([
+			{ path: `/${ORG}`, label: 'Acme' },
+			{ path: `/${ORG}/change-requests/${DEPLOYMENT_ID}`, label: '4ac92da3', title: DEPLOYMENT_ID },
+		]);
+	});
+
 	it('Title Cases segments no route declares, as before', () => {
 		expect(labels('/profile/api-token', undefined, {}, NAMES)).toEqual(['Profile', 'Api Token']);
 	});

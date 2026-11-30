@@ -1,0 +1,423 @@
+// @vitest-environment jsdom
+import { apiClient } from '@/config/apiClient';
+import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	CHANGE_REQUEST_ID,
+	createRequestFixture,
+	type FakeCentralManager,
+	installFakeCentralManager,
+	NEW_CLUSTER_ID,
+	ORGANIZATION_ID,
+	updateRequestFixture,
+} from './changeRequestTestHelpers';
+
+const state = vi.hoisted(() => ({
+	params: { organizationId: '', changeRequestId: '' },
+	canManageBilling: true,
+	paymentMethodsShown: vi.fn(),
+	toastError: vi.fn(),
+}));
+
+vi.mock('@tanstack/react-router', () => {
+	const useParams = () => state.params;
+	return {
+		useParams,
+		Link: ({ to, params, children }: { to: string; params?: Record<string, string>; children: ReactNode }) => (
+			<a href={to.replace(/\$(\w+)/g, (_, name: string) => params?.[name] ?? '')}>{children}</a>
+		),
+	};
+});
+vi.mock('@/components/SubNavSimpleLayout', () => ({
+	SubNavSimpleLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
+vi.mock('@/hooks/usePermissions', () => ({
+	useOrganizationPermissions: () => ({ update: state.canManageBilling, remove: false }),
+}));
+// Stripe's form needs Stripe; the page's part is which billing UI it shows and what it does around it.
+vi.mock('@/features/organization/billing/paymentMethod/PaymentMethodsDisplay', () => ({
+	PaymentMethodsDisplay: (props: {
+		onSaveStateForBillingRedirect?: (redirecting: boolean) => void;
+		onReplacingPaymentMethod?: (replacing: boolean) => void;
+	}) => {
+		state.paymentMethodsShown(props);
+		return (
+			<div data-testid="payment-methods">
+				<button type="button" onClick={() => props.onSaveStateForBillingRedirect?.(true)}>Authorize with bank</button>
+				<button type="button" onClick={() => props.onReplacingPaymentMethod?.(true)}>Replace card</button>
+			</div>
+		);
+	},
+}));
+vi.mock('sonner', () => ({ toast: { error: state.toastError, success: vi.fn(), warning: vi.fn() } }));
+
+import { ChangeRequestPage } from './ChangeRequestPage';
+
+const originalAdapter = apiClient.defaults.adapter;
+let cm: FakeCentralManager;
+const REQUEST_URL = `/ClusterChangeRequest/${CHANGE_REQUEST_ID}`;
+
+beforeEach(() => {
+	cm = installFakeCentralManager();
+	state.params = { organizationId: ORGANIZATION_ID, changeRequestId: CHANGE_REQUEST_ID };
+	state.canManageBilling = true;
+	sessionStorage.clear();
+	// Without a key, a dev build skips payment altogether, as the cluster form does.
+	vi.stubEnv('VITE_PUBLIC_STRIPE_KEY', 'pk_test_studio');
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	cleanup();
+	apiClient.defaults.adapter = originalAdapter;
+	vi.restoreAllMocks();
+	vi.unstubAllEnvs();
+	state.paymentMethodsShown.mockReset();
+	state.toastError.mockReset();
+});
+
+function open(record?: Record<string, unknown>) {
+	if (record) {
+		cm.requests.set(CHANGE_REQUEST_ID, record);
+	}
+	const client = new QueryClient({
+		queryCache: new QueryCache({ onError: queryErrorHandler }),
+		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+	});
+	render(
+		<QueryClientProvider client={client}>
+			<ChangeRequestPage />
+		</QueryClientProvider>,
+	);
+	return client;
+}
+
+const button = (name: RegExp | string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+const queryButton = (name: RegExp | string) => screen.queryByRole('button', { name });
+const click = (name: RegExp | string) => act(async () => void fireEvent.click(button(name)));
+
+describe('a pending change request', () => {
+	it('shows nothing about the change until central-manager answers', async () => {
+		const held: (() => void)[] = [];
+		const adapter = apiClient.defaults.adapter as (config: unknown) => Promise<unknown>;
+		apiClient.defaults.adapter = (config) =>
+			new Promise((resolve) => {
+				held.push(() => resolve(adapter(config)));
+			}) as never;
+		open(createRequestFixture());
+
+		expect(screen.getByLabelText('Loading the change request')).toBeTruthy();
+		expect(screen.queryByText('shop')).toBeNull();
+		expect(screen.queryByText(/\$240/)).toBeNull();
+		expect(queryButton(/Approve/)).toBeNull();
+
+		await act(async () => held.forEach((answer) => answer()));
+		await screen.findByText('shop');
+	});
+
+	it('shows a new cluster, its regions and its monthly price, with Approve and Cancel', async () => {
+		open(createRequestFixture());
+
+		await screen.findByRole('heading', { name: 'Create a cluster' });
+		expect(screen.getByText('shop')).toBeTruthy();
+		expect(screen.getByText('5.4.2')).toBeTruthy();
+		expect(screen.getByText('us-east')).toBeTruthy();
+		expect(screen.getByText('Pro, 2 instances')).toBeTruthy();
+		expect(screen.getByLabelText('Price summary').textContent).toContain('240');
+		expect(screen.getByText(/Billed as \$2,880\.00 every 12 months/)).toBeTruthy();
+		expect(screen.getByText(/this request expires/)).toBeTruthy();
+		expect(button('Approve and pay').disabled).toBe(false);
+		expect(button('Cancel change').disabled).toBe(false);
+	});
+
+	it('shows a scale-up as each region now and after, and the price it replaces', async () => {
+		open(updateRequestFixture());
+
+		await screen.findByRole('heading', { name: 'Change a cluster' });
+		const rows = screen.getAllByRole('row').map((row) => row.textContent);
+		expect(rows).toEqual([
+			'RegionNowAfter',
+			'us-eastPro, 2 instancesPro, 4 instances',
+			'eu-westNonePro, 2 instances',
+		]);
+		expect(screen.getByText('Now $240.00/mo')).toBeTruthy();
+	});
+
+	it('says an enterprise organization pays its contracted rate, and needs no card', async () => {
+		cm.organization = { ...cm.organization, type: 'ENTERPRISE', billing: undefined };
+		open(createRequestFixture({ price: null, hasPaymentMethod: false }));
+
+		await screen.findByText('Billed at your contracted rate.');
+		expect(screen.queryByTestId('payment-methods')).toBeNull();
+		await waitFor(() => expect(button('Approve').disabled).toBe(false));
+	});
+});
+
+describe('approving', () => {
+	it('applies the change, then links to the new cluster and sends the person back to their agent', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(cm.calls).toContainEqual({ method: 'POST', url: `${REQUEST_URL}/approve` });
+		expect(screen.getByText('You can go back to your agent; it will see this change.')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Open the cluster' }).getAttribute('href'))
+			.toBe(`/${ORGANIZATION_ID}/${NEW_CLUSTER_ID}`);
+		expect(queryButton(/Approve/)).toBeNull();
+		// Its progress, from the new cluster's own record.
+		await waitFor(() => expect(cm.calls).toContainEqual({ method: 'GET', url: `/Cluster/${NEW_CLUSTER_ID}` }));
+	});
+
+	it('links a scale-up to the cluster’s scaling page, which shows the update', async () => {
+		open(updateRequestFixture());
+		await screen.findByText('eu-west');
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being updated' });
+		expect(screen.getByRole('link', { name: 'View the update' }).getAttribute('href'))
+			.toBe(`/${ORGANIZATION_ID}/clu-existing0000001/scaling`);
+	});
+
+	it('shows the change being applied while central-manager reports it so, and follows it', async () => {
+		cm.approveOutcome = 'APPLYING';
+		open(createRequestFixture());
+		await screen.findByText('shop');
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Applying the change…' });
+		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'APPLIED';
+		cm.requests.get(CHANGE_REQUEST_ID)!.result = { clusterId: NEW_CLUSTER_ID };
+		await screen.findByRole('heading', { name: 'Your cluster is being created' }, { timeout: 4_000 });
+	});
+
+	it('shows why the change failed when central-manager could not apply it', async () => {
+		cm.approveOutcome = 'FAILED';
+		open(createRequestFixture());
+		await screen.findByText('shop');
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: "The change didn't go through" });
+		expect(screen.getByText(/The plan is no longer offered in us-east\./)).toBeTruthy();
+	});
+
+	it('says so inline, never as a toast, and reads the request again when the answer is lost', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, 'network');
+		// The approve reached central-manager; only its answer was lost.
+		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'APPLIED';
+		cm.requests.get(CHANGE_REQUEST_ID)!.result = { clusterId: NEW_CLUSTER_ID };
+
+		await click('Approve and pay');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(state.toastError).not.toHaveBeenCalled();
+	});
+
+	it('explains a refusal and offers Approve again while the request still waits', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 402, data: { title: 'Payment method required' } });
+
+		await click('Approve and pay');
+
+		await screen.findByText(/needs a payment method that works/);
+		expect(button('Approve and pay').disabled).toBe(false);
+		expect(state.toastError).not.toHaveBeenCalled();
+		// An expected answer, not a fault, so it isn't reported.
+		expect(console.error).not.toHaveBeenCalled();
+	});
+
+	it('reports an unexpected failure and shows central-manager’s reason', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 400, data: { title: 'Plan plan-pro is not offered' } });
+
+		await click('Approve and pay');
+
+		await screen.findByText('Plan plan-pro is not offered');
+		expect(console.error).toHaveBeenCalled();
+	});
+});
+
+describe('cancelling', () => {
+	it('cancels the request and says nothing was changed or charged', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+
+		await click('Cancel change');
+
+		await screen.findByRole('heading', { name: 'This change request was cancelled' });
+		expect(cm.calls).toContainEqual({ method: 'DELETE', url: REQUEST_URL });
+		expect(screen.getByText(/Nothing was changed or charged/)).toBeTruthy();
+		expect(screen.getByText(/You can go back to your agent; it will see that it was cancelled/)).toBeTruthy();
+	});
+
+	it('shows where the request stands when it ended another way first', async () => {
+		open(createRequestFixture());
+		await screen.findByText('shop');
+		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'APPLIED';
+		cm.requests.get(CHANGE_REQUEST_ID)!.result = { clusterId: NEW_CLUSTER_ID };
+
+		await click('Cancel change');
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+	});
+});
+
+describe('without a payment method', () => {
+	const noCard = () => {
+		cm.organization = { ...cm.organization, billing: undefined };
+		return createRequestFixture({ hasPaymentMethod: false });
+	};
+
+	it('lets an admin add one here, and keeps Approve off until there is one', async () => {
+		open(noCard());
+
+		await screen.findByText('Add a payment method to approve this change.');
+		expect(screen.getByTestId('payment-methods')).toBeTruthy();
+		expect(button('Approve and pay').disabled).toBe(true);
+	});
+
+	it('turns Approve on once the organization has a card that passes', async () => {
+		const client = open(noCard());
+		await screen.findByTestId('payment-methods');
+
+		cm.organization = { ...cm.organization, billing: { paymentMethod: { status: 'pass' } } };
+		await act(() => client.invalidateQueries({ queryKey: [ORGANIZATION_ID] }));
+
+		await waitFor(() => expect(button('Approve and pay').disabled).toBe(false));
+	});
+
+	it('notes this page before a bank redirect, so the billing confirm page sends the person back', async () => {
+		open(noCard());
+		await screen.findByTestId('payment-methods');
+
+		await click('Authorize with bank');
+
+		expect(JSON.parse(sessionStorage.getItem('ChangeRequestPaymentReturn')!)).toMatchObject({
+			organizationId: ORGANIZATION_ID,
+			changeRequestId: CHANGE_REQUEST_ID,
+		});
+	});
+
+	it('tells a member who is not an admin to ask one, with no form', async () => {
+		state.canManageBilling = false;
+		open(noCard());
+
+		await screen.findByText(/only an organization admin\s+can add one/);
+		expect(screen.queryByTestId('payment-methods')).toBeNull();
+		expect(button('Approve and pay').disabled).toBe(true);
+	});
+
+	it('keeps Approve off while a card is being replaced', async () => {
+		open(createRequestFixture());
+		await screen.findByTestId('payment-methods');
+
+		await click('Replace card');
+
+		expect(button('Approve and pay').disabled).toBe(true);
+	});
+});
+
+describe('a request that has ended', () => {
+	it('says an applied change is under way and links to the cluster', async () => {
+		open(createRequestFixture({ status: 'APPLIED', result: { clusterId: NEW_CLUSTER_ID } }));
+
+		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		expect(screen.getByRole('link', { name: 'Open the cluster' })).toBeTruthy();
+	});
+
+	it('says a failed change failed, and why', async () => {
+		open(createRequestFixture({ status: 'FAILED', error: 'Region us-east is full.' }));
+
+		await screen.findByRole('heading', { name: "The change didn't go through" });
+		expect(screen.getByText(/Region us-east is full\./)).toBeTruthy();
+		expect(queryButton(/Approve/)).toBeNull();
+	});
+
+	it('says an expired request changed nothing', async () => {
+		open(createRequestFixture({ status: 'EXPIRED', expiresAt: new Date(Date.now() - 60_000).toISOString() }));
+
+		await screen.findByRole('heading', { name: 'This change request expired' });
+		expect(screen.getByText(/Nothing was changed or charged/)).toBeTruthy();
+		expect(queryButton(/Approve/)).toBeNull();
+	});
+
+	it('turns a pending request expired on screen once its expiry passes, and reads it again', async () => {
+		open(createRequestFixture({ expiresAt: new Date(Date.now() + 300).toISOString() }));
+		await screen.findByRole('button', { name: 'Approve and pay' });
+		const reads = () => cm.calls.filter(({ method, url }) => method === 'GET' && url === REQUEST_URL).length;
+		const before = reads();
+
+		await screen.findByRole('heading', { name: 'This change request expired' });
+		expect(queryButton(/Approve/)).toBeNull();
+		await waitFor(() => expect(reads()).toBeGreaterThan(before));
+	});
+
+	it('says a cancelled request was cancelled', async () => {
+		open(updateRequestFixture({ status: 'CANCELLED', decidedAt: new Date().toISOString() }));
+
+		await screen.findByRole('heading', { name: 'This change request was cancelled' });
+		expect(screen.getByRole('link', { name: 'View the update' })).toBeTruthy();
+	});
+});
+
+describe('a request the person cannot open', () => {
+	it('is not found when central-manager answers 404, as it does for another account’s request', async () => {
+		open();
+
+		await screen.findByRole('heading', { name: 'Change request not found' });
+		expect(screen.getByRole('link', { name: 'Go to your clusters' }).getAttribute('href')).toBe(`/${ORGANIZATION_ID}`);
+		expect(console.error).not.toHaveBeenCalled();
+	});
+
+	it('is not found under another organization’s link, so no other organization’s billing shows beside it', async () => {
+		open(createRequestFixture({ organizationId: 'org-someoneelse0001' }));
+
+		await screen.findByRole('heading', { name: 'Change request not found' });
+		expect(screen.queryByText('shop')).toBeNull();
+		expect(state.paymentMethodsShown).not.toHaveBeenCalled();
+	});
+
+	it('is not found for a malformed id, without asking central-manager', async () => {
+		state.params = { organizationId: ORGANIZATION_ID, changeRequestId: '..' };
+		open();
+
+		await screen.findByRole('heading', { name: 'Change request not found' });
+		expect(cm.calls.some(({ url }) => url.startsWith('/ClusterChangeRequest'))).toBe(false);
+	});
+
+	it('offers a retry when central-manager’s answer can’t be read, and shows nothing of it', async () => {
+		open(createRequestFixture({ status: 'SOMETHING_NEW' }));
+
+		await screen.findByRole('heading', { name: "Studio couldn't load this change request" });
+		expect(screen.queryByText('shop')).toBeNull();
+		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'PENDING';
+
+		await click('Try again');
+
+		await screen.findByText('shop');
+	});
+});
+
+describe('the payment-return note', () => {
+	it('is forgotten when the page opens, so Back from a bank page leaves no stale return', async () => {
+		sessionStorage.setItem(
+			'ChangeRequestPaymentReturn',
+			JSON.stringify({ organizationId: ORGANIZATION_ID, changeRequestId: CHANGE_REQUEST_ID, savedAt: Date.now() }),
+		);
+		open(createRequestFixture());
+
+		await screen.findByText('shop');
+		expect(sessionStorage.getItem('ChangeRequestPaymentReturn')).toBeNull();
+	});
+});

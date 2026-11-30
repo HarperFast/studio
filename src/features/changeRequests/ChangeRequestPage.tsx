@@ -1,0 +1,366 @@
+import { SubNavSimpleLayout } from '@/components/SubNavSimpleLayout';
+import { TextLoadingSkeleton } from '@/components/TextLoadingSkeleton';
+import { Button } from '@/components/ui/button';
+import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessage';
+import { ChangeRequestPayment, hasUsablePaymentMethod } from '@/features/changeRequests/ChangeRequestPayment';
+import { ChangeSummary } from '@/features/changeRequests/ChangeSummary';
+import {
+	approveClusterChangeRequest,
+	cancelClusterChangeRequest,
+	changedClusterId,
+	type ChangeRequestLookup,
+	type ClusterChangeRequest,
+	clusterChangeRequestQueryOptions,
+} from '@/features/changeRequests/clusterChangeRequest';
+import { forgetPaymentReturn } from '@/features/changeRequests/paymentReturn';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { ClusterProgress } from '@/features/clusters/components/ClusterProgress';
+import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
+import { useOrganizationPermissions } from '@/hooks/usePermissions';
+import { ENTERPRISE } from '@/integrations/api/orgType';
+import { errorStatus } from '@/lib/errorStatus';
+import { describeError } from '@/react-query/queryClient';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useParams } from '@tanstack/react-router';
+import { isAxiosError } from 'axios';
+import { ReactNode, useEffect, useState } from 'react';
+
+const BACK_TO_AGENT = 'You can go back to your agent; it will see this change.';
+
+function formatInstant(at: number) {
+	return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Statuses central-manager answers for a change that is still waiting, which approving or cancelling may act on. */
+function isWaiting(changeRequest: ClusterChangeRequest, now: number) {
+	return changeRequest.status === 'PENDING'
+		&& !(changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now);
+}
+
+/** Re-renders once `at` passes, so a pending request turns expired on screen without a reload. */
+function useNowPassing(at: number | undefined) {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (at === undefined || at <= now) {
+			return;
+		}
+		// setTimeout's delay is a signed 32-bit number; a longer wait would fire at once.
+		const timer = setTimeout(() => setNow(Date.now()), Math.min(at - now + 50, 2 ** 31 - 1));
+		return () => clearTimeout(timer);
+	}, [at, now]);
+	return now;
+}
+
+/**
+ * Why approving or cancelling failed, in words for this page. The request is read again after every failure, so the
+ * page beneath already shows where it stands; this says what happened to the click.
+ */
+export function describeDecisionFailure(error: unknown, action: 'approve' | 'cancel'): string {
+	const status = errorStatus(error);
+	if (status === 402) {
+		return 'Harper Fabric needs a payment method that works before it can apply this change.';
+	}
+	if (status === 409) {
+		return 'This change request is no longer waiting for you, so nothing was done. It shows where it stands now.';
+	}
+	if (isAxiosError(error) && !error.response) {
+		return action === 'approve'
+			? "Studio lost Harper Fabric's answer, so the change may or may not have been applied. Studio checks the request again; approving again is safe, since Harper Fabric applies a change only once."
+			: "Studio lost Harper Fabric's answer, so the request may or may not be cancelled. Studio checks it again.";
+	}
+	return describeError(error).message;
+}
+
+/** Statuses that are an answer, not a fault: they are shown on the page and not reported. */
+function isExpectedRefusal(error: unknown) {
+	const status = errorStatus(error);
+	return status === 402 || status === 404 || status === 409;
+}
+
+function Centered({ title, children }: { title: string; children?: ReactNode }) {
+	return (
+		<div className="mx-auto flex max-w-xl flex-col gap-4 py-8">
+			<h1 className="text-2xl">{title}</h1>
+			{children}
+		</div>
+	);
+}
+
+function ClustersLink({ organizationId }: { organizationId: string }) {
+	return (
+		<Link to="/$organizationId" params={{ organizationId }}>
+			<Button type="button" variant="defaultOutline">Go to your clusters</Button>
+		</Link>
+	);
+}
+
+function NotFound({ organizationId }: { organizationId: string }) {
+	return (
+		<Centered title="Change request not found">
+			<p>
+				This link doesn't lead to a change request you can open. It may have been prepared for another account, or the
+				link may be incomplete. Ask your agent for a new link.
+			</p>
+			<div>
+				<ClustersLink organizationId={organizationId} />
+			</div>
+		</Centered>
+	);
+}
+
+/** The new cluster's page, which also has its setup steps; or a changed cluster's scaling page, which shows the update. */
+function ClusterLinks({ changeRequest }: { changeRequest: ClusterChangeRequest }) {
+	const clusterId = changedClusterId(changeRequest);
+	if (!clusterId) {
+		return <ClustersLink organizationId={changeRequest.organizationId} />;
+	}
+	const params = { organizationId: changeRequest.organizationId, clusterId };
+	return changeRequest.kind === 'UPDATE'
+		? (
+			<Link to="/$organizationId/$clusterId/scaling" params={params}>
+				<Button type="button" variant="positiveOutline">View the update</Button>
+			</Link>
+		)
+		: (
+			<Link to="/$organizationId/$clusterId" params={params}>
+				<Button type="button" variant="positiveOutline">Open the cluster</Button>
+			</Link>
+		);
+}
+
+function AppliedProgress({ clusterId }: { clusterId: string }) {
+	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId, 5_000));
+	return cluster ? <ClusterProgress cluster={cluster} forceProgressBarVisible={true} /> : null;
+}
+
+function Outcome({ changeRequest, now }: { changeRequest: ClusterChangeRequest; now: number }) {
+	const clusterId = changedClusterId(changeRequest);
+	const creating = changeRequest.kind === 'CREATE';
+	switch (changeRequest.status) {
+		case 'APPLYING':
+			return (
+				<div role="status" className="flex flex-col gap-2">
+					<h2 className="text-xl">Applying the change…</h2>
+					<p className="text-sm text-muted-foreground">
+						This page updates on its own once Harper Fabric has started it.
+					</p>
+				</div>
+			);
+		case 'APPLIED':
+			return (
+				<div role="status" className="flex flex-col gap-4">
+					<h2 className="text-xl">{creating ? 'Your cluster is being created' : 'Your cluster is being updated'}</h2>
+					{clusterId && <AppliedProgress clusterId={clusterId} />}
+					<p>{BACK_TO_AGENT}</p>
+					<div>
+						<ClusterLinks changeRequest={changeRequest} />
+					</div>
+				</div>
+			);
+		case 'FAILED':
+			return (
+				<div role="status" className="flex flex-col gap-4">
+					<h2 className="text-xl">The change didn't go through</h2>
+					<SubmitErrorMessage
+						message={changeRequest.error ?? 'Harper Fabric did not say why.'}
+						suggestSupport={true}
+					/>
+					<p>Your agent will see that it failed, and can prepare the change again.</p>
+					{clusterId && (
+						<div>
+							<ClusterLinks changeRequest={changeRequest} />
+						</div>
+					)}
+				</div>
+			);
+		case 'CANCELLED':
+			return (
+				<div role="status" className="flex flex-col gap-4">
+					<h2 className="text-xl">This change request was cancelled</h2>
+					<p>
+						Nothing was changed or charged. {changeRequest.decidedAt !== undefined
+							&& `Cancelled ${formatInstant(changeRequest.decidedAt)}. `}You can go back to your agent; it will see that
+						it was cancelled.
+					</p>
+					<div>
+						<ClusterLinks changeRequest={changeRequest} />
+					</div>
+				</div>
+			);
+		case 'EXPIRED':
+		case 'PENDING':
+			// A pending request only reaches here once its expiry has passed on this clock.
+			return (
+				<div role="status" className="flex flex-col gap-4">
+					<h2 className="text-xl">This change request expired</h2>
+					<p>
+						Nothing was changed or charged.{changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now
+							&& ` It expired ${formatInstant(changeRequest.expiresAt)}.`} Ask your agent to prepare the change again.
+					</p>
+					<div>
+						<ClusterLinks changeRequest={changeRequest} />
+					</div>
+				</div>
+			);
+	}
+}
+
+export function ChangeRequestPage() {
+	const { organizationId, changeRequestId }: { organizationId: string; changeRequestId: string } = useParams({
+		strict: false,
+	});
+	const queryClient = useQueryClient();
+	const changeRequestQuery = clusterChangeRequestQueryOptions(changeRequestId);
+	const { data: lookup, error, isPending, refetch, isRefetching } = useQuery(changeRequestQuery);
+	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
+	const { update: canManageBilling } = useOrganizationPermissions(organizationId);
+	const [replacingPaymentMethod, setReplacingPaymentMethod] = useState(false);
+	const changeRequest = lookup?.found ? lookup.changeRequest : undefined;
+	const now = useNowPassing(changeRequest?.status === 'PENDING' ? changeRequest.expiresAt : undefined);
+
+	// Back from a bank's authorization page lands here, so a return noted for that payment is moot.
+	useEffect(() => forgetPaymentReturn(), []);
+
+	useEffect(function readAgainOnceExpired() {
+		if (
+			changeRequest?.status === 'PENDING' && changeRequest.expiresAt !== undefined && changeRequest.expiresAt <= now
+		) {
+			void queryClient.invalidateQueries({ queryKey: changeRequestQuery.queryKey, exact: true });
+		}
+	}, [changeRequest?.status, changeRequest?.expiresAt, now, queryClient, changeRequestQuery.queryKey]);
+
+	const settle = (answer: ClusterChangeRequest | undefined) => {
+		if (answer) {
+			const lookup: ChangeRequestLookup = { found: true, changeRequest: answer };
+			queryClient.setQueryData(changeRequestQuery.queryKey, lookup);
+		}
+		void queryClient.invalidateQueries({ queryKey: changeRequestQuery.queryKey, exact: true });
+	};
+	const decisionOptions = {
+		meta: { skipGlobalErrorToast: true },
+		onError: (failure: unknown) => {
+			if (!isExpectedRefusal(failure)) {
+				console.error(failure);
+			}
+			void queryClient.invalidateQueries({ queryKey: changeRequestQuery.queryKey, exact: true });
+		},
+	};
+	const approve = useMutation({
+		...decisionOptions,
+		mutationFn: () => approveClusterChangeRequest(changeRequestId),
+		onSuccess: (answer) => {
+			settle(answer);
+			// A new cluster joins the organization's list.
+			void queryClient.invalidateQueries({
+				queryKey: getOrganizationQueryOptions(organizationId).queryKey,
+				exact: true,
+			});
+		},
+	});
+	const cancel = useMutation({
+		...decisionOptions,
+		mutationFn: () => cancelClusterChangeRequest(changeRequestId),
+		onSuccess: settle,
+	});
+
+	let content: ReactNode;
+	if (isPending) {
+		// Nothing about the change shows before central-manager has answered for it.
+		content = (
+			<div aria-busy="true" aria-label="Loading the change request" className="py-8">
+				<TextLoadingSkeleton className="w-64" />
+				<TextLoadingSkeleton className="w-48" />
+			</div>
+		);
+	} else if (!lookup) {
+		content = (
+			<Centered title="Studio couldn't load this change request">
+				<SubmitErrorMessage message={describeError(error).message} />
+				<div>
+					<Button type="button" variant="defaultOutline" disabled={isRefetching} onClick={() => void refetch()}>
+						Try again
+					</Button>
+				</div>
+			</Centered>
+		);
+	} else if (!changeRequest || changeRequest.organizationId !== organizationId) {
+		// A request under another organization's link would put that organization's billing beside it.
+		content = <NotFound organizationId={organizationId} />;
+	} else {
+		const isEnterprise = organization?.type === ENTERPRISE;
+		const waiting = isWaiting(changeRequest, now);
+		const deciding = approve.isPending || cancel.isPending;
+		const needsPayment = !isEnterprise && (changeRequest.price?.monthlyUsd ?? 0) > 0;
+		const hasPaymentMethod = !needsPayment || hasUsablePaymentMethod(changeRequest, organization);
+		const decisionError = approve.error ?? cancel.error;
+		const creating = changeRequest.kind === 'CREATE';
+		content = (
+			<div className="mx-auto flex max-w-4xl flex-col gap-8 py-4">
+				<header className="flex flex-col gap-2">
+					<p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+						Prepared by your agent
+					</p>
+					<h1 className="text-2xl">{creating ? 'Create a cluster' : 'Change a cluster'}</h1>
+					{waiting && (
+						<p className="text-sm text-muted-foreground">
+							Review the change and its price. Nothing happens until you approve it
+							{changeRequest.expiresAt !== undefined
+								&& `, and this request expires ${formatInstant(changeRequest.expiresAt)}`}.
+						</p>
+					)}
+				</header>
+				<ChangeSummary changeRequest={changeRequest} isEnterprise={isEnterprise} />
+				{waiting
+					? (
+						<>
+							{needsPayment && (
+								<ChangeRequestPayment
+									canManageBilling={canManageBilling}
+									changeRequest={changeRequest}
+									hasPaymentMethod={hasPaymentMethod}
+									onReplacingPaymentMethod={setReplacingPaymentMethod}
+								/>
+							)}
+							{approve.isPending && (
+								<p role="status" className="text-sm">
+									Applying the change. This can take a minute; keep this page open.
+								</p>
+							)}
+							{decisionError && !deciding && (
+								<SubmitErrorMessage
+									message={describeDecisionFailure(decisionError, approve.error ? 'approve' : 'cancel')}
+								/>
+							)}
+							<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+								<Button
+									type="button"
+									variant="destructiveOutline"
+									disabled={deciding}
+									onClick={() => {
+										approve.reset();
+										cancel.mutate();
+									}}
+								>
+									Cancel change
+								</Button>
+								<Button
+									type="button"
+									variant="submit"
+									disabled={deciding || !hasPaymentMethod || replacingPaymentMethod}
+									onClick={() => {
+										cancel.reset();
+										approve.mutate();
+									}}
+								>
+									{needsPayment ? 'Approve and pay' : 'Approve'}
+								</Button>
+							</div>
+						</>
+					)
+					: <Outcome changeRequest={changeRequest} now={now} />}
+			</div>
+		);
+	}
+
+	return <SubNavSimpleLayout>{content}</SubNavSimpleLayout>;
+}

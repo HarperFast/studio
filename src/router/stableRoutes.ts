@@ -22,6 +22,8 @@ export const stableExternalRoutes = [
 	'/{organizationId}',
 	'/{organizationId}/new-cluster',
 	'/{organizationId}/billing',
+	// The MCP connector: a billed change an agent prepared, for the person to approve and pay for (central-manager#1315).
+	'/{organizationId}/change-requests/{changeRequestId}',
 	// The MCP connector: one cluster.
 	'/{organizationId}/{clusterId}',
 	'/{organizationId}/{clusterId}/instances',
