@@ -323,7 +323,7 @@ export function ChangeRequestPage() {
 		const deciding = approve.isPending || cancel.isPending;
 		const refusedForPayment = errorStatus(approve.error) === 402 || changeRequest.errorStatus === 402;
 		// Central-manager says whether approving needs a card; a priced change shows the one that will pay.
-		const needsPayment = !contractedRate
+		const needsPayment = !contractedRate && !unpriced
 			&& ((changeRequest.price?.monthlyUsd ?? 0) > 0 || changeRequest.hasPaymentMethod === false || refusedForPayment);
 		const hasPaymentMethod = !needsPayment || hasUsablePaymentMethod(changeRequest, organization);
 		const decisionError = approve.error ?? cancel.error;

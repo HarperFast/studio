@@ -271,12 +271,14 @@ describe('approving', () => {
 		expect(cm.approveBodies).toEqual([{ expectedMonthlyUsd: 240 }, { expectedMonthlyUsd: 300 }]);
 	});
 
-	it("won't offer to approve a billed change central-manager can't price", async () => {
-		open(createRequestFixture({ price: { monthlyUsd: null, termMonths: null }, hasPaymentMethod: true }));
+	it("won't offer to approve a billed change central-manager can't price, nor ask for a card toward it", async () => {
+		open(createRequestFixture({ price: { monthlyUsd: null, termMonths: null }, hasPaymentMethod: false }));
 
 		await screen.findByText(/has no price it can show for this change/);
 		expect(button(/Approve/).disabled).toBe(true);
 		expect(button('Cancel change').disabled).toBe(false);
+		expect(screen.queryByTestId('payment-methods')).toBeNull();
+		expect(button('Approve')).toBeTruthy();
 	});
 
 	it('shows the change being applied while central-manager reports it so, and follows it', async () => {
