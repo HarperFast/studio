@@ -177,21 +177,23 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   an expired session — and let still-mounted pages rebuild their queries after the sign-out's cache clear and fetch
   again on the dead session. The guard redirects every signed-out dashboard load, so the spinner only covers the moment
   before it does (`endedSessionRouteFailures.test.tsx`, HarperFast/studio#1546).
-- **App sign-out and cluster removal post `logout` only to an instance that holds a credential of the user's.**
-  `buildLogoutClient`, shared by the app sign-out sweep and by removing a self-hosted cluster (`signOutEntities`),
-  returns no client for a sign-in that `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still
-  post one, HarperFast/studio#1974): the central manager hands a proxied operation to the host manager, which calls the
-  instance over its socket with no cookie or token, so Harper's `logout` has no session of the user's to end and
-  answers 500 (RUM: 16 of 24 proxied logouts at app sign-out in the 30 days to 2026-10-15, each a round trip
-  `/Logout/` waited on). The Fabric Connect flag outlives the tab while the direct token does not, so a second tab sees
-  another tab's direct sign-in as proxied and would post the same doomed logout. On app sign-out the central-manager
-  `/Logout/` ends the only session that path has; on cluster removal there was never one to end. Direct, basic-auth
-  and cookie sign-ins still get their `logout` on both paths (`signOutFromPotentiallyAuthenticatedInstances.test.ts`,
-  `signOutEntities.test.ts`). A stored Basic Auth credential goes only to the URL it was entered for, which the
-  sign-in stores with it; the logout to any other URL the entity is marked at carries that host's cookies instead
-  (`crossTabMarkers.test.ts`, HarperFast/studio#1971). One stored before its URL was recorded rides on none of those
-  logouts, since its URL can't be recovered: a sign-in that falls back to Fabric Connect moves the marker and leaves
-  the credential.
+- **App sign-out, cluster removal and a cluster's Direct Sign Out post `logout` only to an instance that holds a
+  credential of the user's.** `buildLogoutClient`, shared by the app sign-out sweep and by `signOutEntities` (cluster
+  removal, and the cluster card's Direct Sign Out for the cluster's members), returns no client for a sign-in that
+  `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still post one, HarperFast/studio#1974): the
+  central manager hands a proxied operation to the host manager, which calls the instance over its socket with no
+  cookie or token, so Harper's `logout` has no session of the user's to end and answers 500 (RUM: 16 of 24 proxied
+  logouts at app sign-out in the 30 days to 2026-10-15, each a round trip `/Logout/` waited on). The Fabric Connect
+  flag outlives the tab while the direct token does not, so a second tab sees another tab's direct sign-in as proxied
+  and would post the same doomed logout. On app sign-out the central-manager `/Logout/` ends the only session that
+  path has; on the other two there was never one to end. Direct, basic-auth
+  and cookie sign-ins still get their `logout` on every path (`signOutFromPotentiallyAuthenticatedInstances.test.ts`,
+  `signOutEntities.test.ts`, `ClusterCard.signOut.test.tsx`). The card must not only forget a member: that erases the
+  marker app sign-out would log out, and nothing else reaches the member (HarperFast/studio#2185). A stored Basic
+  Auth credential goes only to the URL it was entered for, which the sign-in stores with it; the logout to any other
+  URL the entity is marked at carries that host's cookies instead (`crossTabMarkers.test.ts`, HarperFast/studio#1971).
+  One stored before its URL was recorded rides on none of those logouts, since its URL can't be recovered: a sign-in
+  that falls back to Fabric Connect moves the marker and leaves the credential.
 - **Signing out in one tab signs out every tab.** `signOutAllLocally` rewrites `Studio:AppSignOut`, and each other tab
   holding the app sign-in runs `clearAuthStateAfterSignOutElsewhere` on that `storage` event (`installCrossTabSignOut`).
   Without it, a tab learns the session ended only from its next central-manager request, whose 403 toasts as a

@@ -115,6 +115,9 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 				console.error('Failed to lookup cluster details, proceeding without checking instances.', err);
 				return null;
 			});
+			// Not awaited: it forgets the members before its first await and its logouts never reject, so waiting would
+			// only hold the card's menu on a member that doesn't answer.
+			void authStore.signOutEntities(clusterSignInIds(fullCluster ?? cluster).filter((id) => id !== cluster.id));
 			try {
 				await onInstanceLogoutSubmit({ entityId: cluster.id, instanceClient });
 			} catch (err) {
@@ -122,7 +125,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 				// (#1658), and the whole Axios error carries the request's credentials.
 				console.debug('Cluster logout failed, signing out locally', err instanceof Error ? err.message : err);
 			}
-			authStore.signOutEntitiesLocally(clusterSignInIds(fullCluster ?? cluster));
+			authStore.signOutEntitiesLocally([cluster.id]);
 		} finally {
 			setSigningOut(false);
 		}
