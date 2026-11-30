@@ -73,8 +73,9 @@ export function ConfigSecretsIndex() {
 	} else if (managedClusterId && deliverySeen && (publicKeyQuery.isSuccess || settledWithoutKey)) {
 		setDeliveringClusterIds((ids) => new Set([...ids].filter((id) => id !== managedClusterId)));
 	}
-	// Not after a 403: the poll has stopped there, so the notice would promise a check that never comes.
-	const stillChecking = deliverySeen && publicKeyQuery.isError && !isForbiddenError(publicKeyQuery.error);
+	// Through a read in flight too, which clears the error of a query with no data. Not after a 403: the poll has
+	// stopped there, so the notice would promise a check that never comes.
+	const stillChecking = deliverySeen && !publicKeyQuery.isSuccess && !isForbiddenError(publicKeyQuery.error);
 	const keyGap = reportedGap ?? (stillChecking ? 'delivering' : undefined);
 	const { update: canUpdateCluster } = useOrganizationClusterPermissions(organizationId, clusterId);
 

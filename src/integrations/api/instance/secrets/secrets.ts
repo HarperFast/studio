@@ -117,7 +117,6 @@ async function getSecretsPublicKeyFromClusterManager(clusterId: string): Promise
  */
 export type ClusterSecretsKeyGap = 'missing' | 'delivering';
 
-/** How often a page re-reads a key that is still being delivered. */
 export const KEY_DELIVERY_POLL_MS = 10_000;
 
 /**

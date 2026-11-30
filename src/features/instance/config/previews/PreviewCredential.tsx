@@ -17,7 +17,7 @@ import {
 import { gitHubRepositoryQueryOptions } from '@/integrations/github/lookUpGitHubRepository';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 const NEW_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
@@ -55,18 +55,30 @@ export function PreviewCredential({ app, repository }: { app: string; repository
 	const { data: lookup } = useQuery(gitHubRepositoryQueryOptions(repository));
 	// Only when a token is wanted: a cluster with no secrets key fails this read, and a public repository never needs it.
 	const needsToken = !!lookup && !(lookup.status === 'found' && !lookup.repository.private);
+	const deliveringClusterId = useRef<string | undefined>(undefined);
 	const { isError: noSecretsKey, isSuccess: hasSecretsKey, error: keyError } = useQuery({
 		...secretsPublicKeyQueryOptions(keySource),
 		enabled: known && needsToken,
-		// Until the delivery finishes, or the form stays blocked after the key is ready.
-		refetchInterval: (query) =>
-			pollUnlessForbidden(
-				keySource.managedClusterId && clusterSecretsKeyGap(query.state.error) === 'delivering'
-					? KEY_DELIVERY_POLL_MS
-					: false,
-			)(query),
+		// Until the delivery finishes, or the form stays blocked after the key is ready. Once a delivery was seen, any
+		// failed read keeps the poll going, as on the Secrets page.
+		refetchInterval: (query) => {
+			const gap = clusterSecretsKeyGap(query.state.error);
+			if (gap === 'delivering') {
+				deliveringClusterId.current = keySource.managedClusterId;
+			} else if (query.state.status === 'success' || gap === 'missing') {
+				deliveringClusterId.current = undefined;
+			}
+			const delivering = query.state.status === 'error' && !!keySource.managedClusterId
+				&& deliveringClusterId.current === keySource.managedClusterId;
+			return pollUnlessForbidden(delivering ? KEY_DELIVERY_POLL_MS : false)(query);
+		},
 	});
-	const keyGap = keySource.managedClusterId ? clusterSecretsKeyGap(keyError) : undefined;
+	// A read in flight clears the error of a query with no data; the delivery seen before it still stands.
+	const deliverySeen = !!keySource.managedClusterId && deliveringClusterId.current === keySource.managedClusterId
+		&& !hasSecretsKey;
+	const keyGap = keySource.managedClusterId
+		? clusterSecretsKeyGap(keyError) ?? (deliverySeen ? 'delivering' : undefined)
+		: undefined;
 	const { refetch } = useQuery(listSecretsQueryOptions(instanceParams));
 	const credential = usePreviewCredentialState(app, true);
 	const queryClient = useQueryClient();
@@ -130,7 +142,7 @@ export function PreviewCredential({ app, repository }: { app: string; repository
 						to try again.
 					</p>
 				)
-				: noSecretsKey
+				: noSecretsKey || deliverySeen
 				? (
 					<p className="text-muted-foreground">
 						{keyGap === 'delivering'
