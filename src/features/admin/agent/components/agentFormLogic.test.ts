@@ -53,6 +53,14 @@ describe('settings form logic', () => {
 		expect(errors).toEqual({ AGENT_RUN_BUDGET_USD: 'Enter a number.' });
 	});
 
+	it('refuses an integer JavaScript would round, as Admin → Configuration does', () => {
+		const { changes, errors } = changedSettings([entry('AGENT_RUN_BUDGET_USD', 1)], {
+			AGENT_RUN_BUDGET_USD: { text: '9007199254740993', expected: 1 },
+		});
+		expect(changes).toEqual([]);
+		expect(errors.AGENT_RUN_BUDGET_USD).toBeTruthy();
+	});
+
 	// A refetch after someone else's save must not move the baseline, or the stale draft would overwrite their value.
 	it('keeps the value an edit started from when the row changes underneath it', () => {
 		const draft = startDraft(entry('AGENT_RUN_BUDGET_USD', 1), '2');

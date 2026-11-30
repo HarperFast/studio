@@ -243,7 +243,7 @@ describe('AgentAdminIndex — activity', () => {
 		pastAnswer = async () => ({ data: [{ ...ACTIVE_RUN, status: 'completed', stage: 'finished' }, PAST_RUN] });
 		await act(() =>
 			client.refetchQueries({
-				queryKey: ['fabric-admin', 'agent', 'runs', { range: { kind: 'default' }, status: 'active' }],
+				queryKey: ['fabric-admin', 'agent', 'runs', { range: { kind: 'all' }, status: 'active' }],
 			})
 		);
 
@@ -446,6 +446,31 @@ describe('AgentAdminIndex — settings', () => {
 		expect(toastError).not.toHaveBeenCalled();
 	});
 
+	it('keeps a later value a poll saw over its own save, when the refresh after the save fails', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const input = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const base = get.getMockImplementation()!;
+		let refreshFails = false;
+		get.mockImplementation(async (url: string) => {
+			if (url === '/Admin/Configuration/' && refreshFails) { throw new Error('refresh failed'); }
+			return base(url);
+		});
+		patch.mockImplementation(async () => {
+			// Someone else saves 5 and a poll sees it before this save's answer arrives.
+			stored.AGENT_RUN_BUDGET_USD = 5;
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 5 } : row));
+			await client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] });
+			refreshFails = true;
+			return { data: {} };
+		});
+		fireEvent.change(input(), { target: { value: '2' } });
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeTruthy());
+		expect(input().value).toBe('5');
+	});
+
 	it("shows only the agent's Configuration rows, locks a super-user-only key, and shows each description", async () => {
 		renderPage();
 		openTab('Settings');
@@ -643,7 +668,7 @@ describe('AgentAdminIndex — review regressions', () => {
 		activeRuns = [];
 		await act(() =>
 			client.refetchQueries({
-				queryKey: ['fabric-admin', 'agent', 'runs', { range: { kind: 'default' }, status: 'active' }],
+				queryKey: ['fabric-admin', 'agent', 'runs', { range: { kind: 'all' }, status: 'active' }],
 			})
 		);
 		await waitFor(() => expect(overviewReads()).toBeGreaterThan(before));

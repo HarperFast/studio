@@ -297,7 +297,13 @@ function RunView({ run, canCancel }: { run: RunDetail; canCancel: boolean }) {
 								<span className="font-mono text-xs">{trigger.ref}</span>
 							</DetailRow>
 						)}
-						{trigger.windowMinutes != null && <DetailRow label="Window">{trigger.windowMinutes} minutes</DetailRow>}
+						{run.windowStart && run.windowEnd
+							? (
+								<DetailRow label="Window">
+									<Timestamp value={run.windowStart} /> to <Timestamp value={run.windowEnd} />
+								</DetailRow>
+							)
+							: trigger.windowMinutes != null && <DetailRow label="Window">{trigger.windowMinutes} minutes</DetailRow>}
 						{trigger.by && <DetailRow label="By">{trigger.by}</DetailRow>}
 						{trigger.reason && <DetailRow label="Reason">{trigger.reason}</DetailRow>}
 					</dl>

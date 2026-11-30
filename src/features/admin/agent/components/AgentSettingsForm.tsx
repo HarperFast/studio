@@ -40,7 +40,10 @@ export function parseDraft(kind: Kind, draft: string | boolean): ParsedDraft {
 	if (kind === 'string') { return { ok: true, value: text }; }
 	if (kind === 'number') {
 		const number = text.trim() === '' ? Number.NaN : Number(text);
-		return Number.isFinite(number) ? { ok: true, value: number } : { ok: false, error: 'Enter a number.' };
+		if (!Number.isFinite(number)) { return { ok: false, error: 'Enter a number.' }; }
+		// Configuration's parser too, so an integer JavaScript would round is refused here as it is there.
+		const parsed = parseConfigValue(text);
+		return parsed.ok ? { ok: true, value: number } : { ok: false, error: parsed.error };
 	}
 	const parsed = parseConfigValue(text);
 	return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, error: parsed.error };
@@ -57,11 +60,11 @@ export function settingGroup(name: string): string {
 const GROUP_ORDER = ['Switches', 'Budgets', 'Other', 'Slack', 'Data sources'];
 
 /** An edit in progress, pinned to the value it started from so a refetch never moves the concurrent-edit baseline. */
-export interface SettingDraft {
+interface SettingDraft {
 	text: string | boolean;
 	expected: unknown;
 }
-export type SettingDrafts = Record<string, SettingDraft>;
+type SettingDrafts = Record<string, SettingDraft>;
 
 export function startDraft(entry: AdminConfigurationEntry, text: string | boolean): SettingDraft {
 	return { text, expected: entry.value ?? null };
@@ -181,7 +184,7 @@ export function useAgentSettingsEditor() {
 	};
 	return { drafts, setDrafts, unanswered, forget, discard, save };
 }
-export type AgentSettingsEditor = ReturnType<typeof useAgentSettingsEditor>;
+type AgentSettingsEditor = ReturnType<typeof useAgentSettingsEditor>;
 
 /**
  * The agent's Configuration rows as one form. Saves go through Admin → Configuration's write, one changed key at a
@@ -227,7 +230,6 @@ export function AgentSettingsForm(
 			{!canWrite && (
 				<p className="mb-4 text-sm text-muted-foreground">Changing these needs the config:write permission.</p>
 			)}
-			{/* One column: groups differ a lot in height, so two columns left ragged gaps, and a form reads top to bottom. */}
 			<div className="max-w-3xl space-y-6">
 				{ordered.map(([group, entries]) => (
 					<fieldset key={group} className="min-w-0 rounded-lg border bg-card p-4 sm:p-5">

@@ -117,7 +117,8 @@ export function ActiveRuns({ canCancel }: { canCancel: boolean }) {
 							{data.length >= RUN_MAX_PAGE && (
 								<p className="mb-2 text-sm text-muted-foreground">
 									Showing the newest {RUN_MAX_PAGE}{' '}
-									open runs. To find an older one, set Past runs to Open and filter by cluster or organization.
+									open runs. To find an older one, set Past runs to Open with a time range, and filter by cluster or
+									organization.
 								</p>
 							)}
 							{data.length === 0
@@ -220,7 +221,7 @@ function StatusSelect({ value, onChange }: { value: StatusChoice; onChange: (val
 			<SelectContent>
 				<SelectItem value="terminal">Any finished status</SelectItem>
 				{PAST_RUN_STATUSES.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
-				<SelectItem value="active">Open (any age)</SelectItem>
+				<SelectItem value="active">Open</SelectItem>
 			</SelectContent>
 		</Select>
 	);

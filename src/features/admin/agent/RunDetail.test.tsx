@@ -133,6 +133,18 @@ describe('RunDetailPage', () => {
 		expect(evidence.getAllByText('cluster_context')).toHaveLength(1);
 	});
 
+	it("shows the window the reads covered from the run's own timestamps", async () => {
+		get.mockResolvedValue({
+			data: { ...RUN, windowStart: '2026-11-17T04:00:00.000Z', windowEnd: '2026-11-17T10:00:00.000Z' },
+		});
+		renderPage();
+		await screen.findByText('One member is not serving.');
+		const trigger = within(screen.getByRole('region', { name: 'Trigger' }));
+		expect(trigger.getByText('Window')).toBeTruthy();
+		const times = trigger.getAllByRole('time' as never).map((element) => element.getAttribute('datetime'));
+		expect(times).toEqual(expect.arrayContaining(['2026-11-17T04:00:00.000Z', '2026-11-17T10:00:00.000Z']));
+	});
+
 	it('offers Cancel only on an open run and only with agent:run', async () => {
 		granted.add('agent:run');
 		get.mockResolvedValue({ data: { ...RUN, status: 'running', stage: 'gathering', finishedAt: null, finding: null } });

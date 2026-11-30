@@ -100,14 +100,19 @@ describe('run list paging', () => {
 	it('asks for the largest page for the top open-run list only; other views page at 50', () => {
 		expect(activeRunsQueryOptions().queryKey.at(-1)).toBe(200);
 		expect(runListQueryOptions({ range: { kind: 'default' }, status: 'active' }).queryKey.at(-1)).toBe(50);
-		expect(runListQueryString({ range: { kind: 'default' }, status: 'active' }, 0, NOW, 200)).toBe(
+		expect(runListQueryString({ range: { kind: 'all' }, status: 'active' }, 0, NOW, 200)).toBe(
 			'status=active&limit(0,200)',
 		);
 	});
 
-	it('sends no range for open runs, which the server answers whatever their age', () => {
+	// Unbounded, the server answers open runs of any age, so Past runs set to Open sends the range it shows.
+	it('bounds Past runs set to Open by its range, the default included', () => {
+		const iso = (ms: number) => encodeURIComponent(new Date(ms).toISOString());
 		expect(runListQueryString({ range: { kind: 'last', hours: 24 }, status: 'active' }, 0, NOW)).toBe(
-			'status=active&limit(0,50)',
+			`status=active&from=${iso(NOW - 86_400_000)}&limit(0,50)`,
+		);
+		expect(runListQueryString({ range: { kind: 'default' }, status: 'active' }, 0, NOW)).toBe(
+			`status=active&from=${iso(NOW - 30 * 86_400_000)}&limit(0,50)`,
 		);
 	});
 });

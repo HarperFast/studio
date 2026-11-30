@@ -14,11 +14,11 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import { toast } from 'sonner';
 
 const RUN_STATUSES = ['pending', 'running', 'completed', 'error', 'cancelled', 'expired'] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
+type RunStatus = (typeof RUN_STATUSES)[number];
 const OPEN_RUN_STATUSES: readonly string[] = ['pending', 'running'];
 export const PAST_RUN_STATUSES = ['completed', 'error', 'cancelled', 'expired'] as const;
 /** Contract v4: `terminal` is every finished status, filtered on the server; `active` is pending or running. */
-export type RunStatusFilter = RunStatus | 'active' | 'terminal';
+type RunStatusFilter = RunStatus | 'active' | 'terminal';
 
 export const TRIGGER_KINDS = ['manual', 'failed_operation', 'version_upgrade', 'bulk_upgrade'] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
@@ -26,10 +26,10 @@ export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 export const VERDICTS = ['healthy', 'degraded', 'down', 'unknown'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-export type Confidence = 'high' | 'medium' | 'low';
+type Confidence = 'high' | 'medium' | 'low';
 export type RunStage = 'admitted' | 'gathering' | 'model' | 'finding' | 'finished';
 
-export interface RunTrigger {
+interface RunTrigger {
 	kind?: string;
 	ref?: string | null;
 	windowMinutes?: number | null;
@@ -38,7 +38,7 @@ export interface RunTrigger {
 	by?: string | null;
 }
 
-export interface RunCost {
+interface RunCost {
 	reservedUsd?: number | null;
 	spentUsd?: number | null;
 	spendKnown?: boolean | null;
@@ -82,7 +82,7 @@ export interface EvidenceEntry {
 	text?: string | null;
 }
 
-export interface FindingHypothesis {
+interface FindingHypothesis {
 	cause: string;
 	confidence: Confidence | string;
 	evidence?: string[];
@@ -117,13 +117,16 @@ export interface AgentWatch {
 }
 
 export interface RunDetail extends RunSummary {
+	/** The span the reads covered: the look-back before the run started. */
+	windowStart?: string | null;
+	windowEnd?: string | null;
 	evidence?: EvidenceEntry[] | null;
 	brief?: string | null;
 	finding?: Finding | null;
 	watches?: AgentWatch[] | null;
 }
 
-export interface RoleSpend {
+interface RoleSpend {
 	role: string;
 	enabled: boolean;
 	monthlyBudgetUsd: number | null;
@@ -140,8 +143,12 @@ export interface AgentOverview {
 	roles: RoleSpend[];
 }
 
-/** A time range the server resolves: the contract's 30-day default, a span ending now, or explicit dates. */
+/**
+ * A time range: the contract's 30-day default, a span ending now, explicit dates, or `all` (no bounds, which the
+ * server allows only for open statuses: the top open-run list).
+ */
 export type RunRange =
+	| { kind: 'all' }
 	| { kind: 'default' }
 	| { kind: 'last'; hours: number }
 	| { kind: 'between'; from: string; to: string };
@@ -156,6 +163,8 @@ export interface RunFilters {
 }
 
 export const RUN_PAGE_SIZE = 50;
+/** Contract: a list with no `from` or `to` covers the last 30 days (open statuses excepted). */
+const DEFAULT_RANGE_DAYS = 30;
 /** The server's largest page; the top open-run list asks for all of it, since it is not paged. */
 export const RUN_MAX_PAGE = 200;
 /** Contract (central-manager#1201): "`end` at most 2,000 (`400` beyond: narrow the range instead of paging deeper)". */
@@ -190,9 +199,11 @@ export function runListQueryString(
 	set('verdict', filters.verdict);
 	set('clusterId', filters.clusterId);
 	set('organizationId', filters.organizationId);
-	// The server answers every open run whatever its age; a range would hide the old ones.
-	const range: RunRange = filters.status === 'active' ? { kind: 'default' } : filters.range;
-	if (range.kind === 'last') {
+	const { range } = filters;
+	// Unbounded, the server answers every open run whatever its age, so the default must be sent to mean 30 days.
+	if (range.kind === 'default' && filters.status === 'active') {
+		set('from', new Date(now - DEFAULT_RANGE_DAYS * 86_400_000).toISOString());
+	} else if (range.kind === 'last') {
 		set('from', new Date(now - range.hours * 3_600_000).toISOString());
 	} else if (range.kind === 'between') {
 		set('from', range.from);
@@ -313,7 +324,7 @@ export function agentSettingsQueryOptions() {
 	});
 }
 
-const ACTIVE_FILTERS: RunFilters = { range: { kind: 'default' }, status: 'active' };
+const ACTIVE_FILTERS: RunFilters = { range: { kind: 'all' }, status: 'active' };
 
 /** The page's top open-run list: one unpaged request for the server's largest page. */
 export const activeRunsQueryOptions = () => runListQueryOptions(ACTIVE_FILTERS, 0, RUN_MAX_PAGE);
@@ -358,7 +369,7 @@ export function useCancelRunMutation() {
 export const LOOK_BACK_CHOICES = [60, 360, 1_440, 10_080] as const;
 export const RUN_REF_MAX = 200;
 
-export interface StartRunRequest {
+interface StartRunRequest {
 	clusterId: string;
 	lookBackMinutes: number;
 	/** Free text kept on the run's trigger: why staff started it. */
@@ -366,7 +377,7 @@ export interface StartRunRequest {
 }
 
 /** `attached`: the cluster already had an open run, which is answered instead of starting a second one. */
-export interface StartedRun {
+interface StartedRun {
 	id: string;
 	clusterId: string;
 	status: string;
@@ -447,10 +458,13 @@ export function useSaveAgentSettingsMutation(
 			await queryClient.cancelQueries({ queryKey: configurationQueryKey });
 			// A confirmed write is the server's value now. Holding it in the cache keeps the next edit's baseline right
 			// even when the refetch below fails; a successful refetch replaces it with the stored row.
+			// Only over the value the save replaced: a poll may already hold a later save by someone else.
 			queryClient.setQueryData<AdminConfigurationEntry[]>(configurationQueryKey, (current) =>
 				current?.map((entry) => {
 					const change = acknowledged.includes(entry.name) && changes.find(({ name }) => name === entry.name);
-					return change ? { ...entry, value: change.value } : entry;
+					return change && JSON.stringify(entry.value ?? null) === JSON.stringify(change.expected ?? null)
+						? { ...entry, value: change.value }
+						: entry;
 				}));
 			await Promise.allSettled([
 				queryClient.invalidateQueries({ queryKey: agentOverviewQueryKey }),
