@@ -131,7 +131,6 @@ function signInToClusterAndInstances() {
 	authStore.setUserForEntity(instance('ins-b', 'node-b.example.test'), user);
 }
 
-/** ins-a by session cookie, ins-b by Basic Auth: both directly, so both are owed a logout. */
 function signInToClusterAndMembersDirectly() {
 	authStore.flagForBasicAuth('clu-a', credential);
 	authStore.setUserForEntity(cluster, user);
