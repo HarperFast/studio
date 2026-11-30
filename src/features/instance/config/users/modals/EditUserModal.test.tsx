@@ -31,7 +31,11 @@ vi.mock('@/integrations/api/instance/auth/getListRoles', () => ({
 	getListRolesQueryOptions: () => ({ queryKey: ['roles'], queryFn: async () => roles.value }),
 }));
 vi.mock('@/integrations/api/instance/status/getRegistrationInfo', () => ({
-	getHarperVersionProbeOptions: () => ({ queryKey: ['registration_info'], queryFn: () => probe.fetch(), retry: false }),
+	getRegistrationInfoQueryOptions: () => ({
+		queryKey: ['registration_info'],
+		queryFn: () => probe.fetch(),
+		retry: false,
+	}),
 }));
 vi.mock('@/integrations/api/instance/auth/alterUser', () => ({
 	useAlterUser: () => ({ mutate: alterUser, isPending: false }),
