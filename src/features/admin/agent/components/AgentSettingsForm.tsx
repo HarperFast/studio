@@ -169,17 +169,24 @@ function SettingControl(
  */
 export function useAgentSettingsEditor({ canRead }: { canRead: boolean }) {
 	const [drafts, setDrafts] = useState<SettingDrafts>({});
-	// What each save that got no answer sent, by key, kept until that key saves again or the drafts are discarded: a
-	// later save of another key must not forget it.
+	// What each save whose outcome is unknown sent, by key: from the moment it is sent, since a poll can see it land
+	// before the answer comes, until that key saves again, is refused, or the drafts are discarded. A later save of
+	// another key must not forget it.
 	const [unanswered, setUnanswered] = useState<Record<string, unknown>>({});
 	const save = useSaveAgentSettingsMutation({
-		// Recorded at once, so the landing watcher knows of an unanswered save while the refreshes are still out.
-		onOutcome: ({ saved, failed }) =>
+		onSend: (changes) =>
+			setUnanswered((current) => ({
+				...current,
+				...Object.fromEntries(changes.map(({ name, value }) => [name, value])),
+			})),
+		// Settled at once, before the refreshes: only an unanswered key stays unknown. A saved, refused or never-tried
+		// key is known. Failures toast through the global handler; an unanswered one is only "outcome unknown".
+		onOutcome: ({ sent, failed }) =>
 			setUnanswered((current) => {
-				const next = Object.fromEntries(Object.entries(current).filter(([name]) => !saved.includes(name)));
-				// Failures toast through the global handler; an unanswered one is only "outcome unknown".
-				if (failed && !shouldToastOwnFailure(failed.error)) { next[failed.change.name] = failed.change.value; }
-				return next;
+				const stillUnknown = failed && !shouldToastOwnFailure(failed.error) ? failed.change.name : undefined;
+				return Object.fromEntries(
+					Object.entries(current).filter(([name]) => !sent.includes(name) || name === stillUnknown),
+				);
 			}),
 		// A refused key keeps its draft so the operator sees what did not land.
 		onSettledSave: ({ saved }) =>

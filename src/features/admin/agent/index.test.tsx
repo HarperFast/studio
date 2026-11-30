@@ -829,6 +829,46 @@ describe('AgentAdminIndex — review regressions', () => {
 		expect(patch.mock.calls[1][0]).toBe('/Admin/Configuration/AGENT_ENABLED');
 	});
 
+	it('knows of a save from the moment it is sent, so a landing seen before its answer counts', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const listHas = (value: number) => {
+			stored.AGENT_RUN_BUDGET_USD = value;
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
+		};
+		let timeOut: () => void = () => {};
+		fireEvent.change(budget(), { target: { value: '2' } });
+		patch.mockImplementationOnce((url: string) =>
+			new Promise((_resolve, reject) => {
+				listHas(2);
+				timeOut = () =>
+					reject(Object.assign(new Error('timeout of 60000ms exceeded'), {
+						isAxiosError: true,
+						code: 'ECONNABORTED',
+						config: { method: 'patch', url },
+					}));
+			})
+		);
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+		// Polls while the PATCH still waits: it landed, then someone reverted.
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		listHas(1);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await act(async () => timeOut());
+		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
+		await waitFor(() => expect(budget().value).toBe('1'));
+
+		patch.mockResolvedValue({ data: {} });
+		fireEvent.click(within(form).getByRole('switch', { name: 'AGENT_ENABLED' }));
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		expect(patch.mock.calls[1][0]).toBe('/Admin/Configuration/AGENT_ENABLED');
+	});
+
 	it('keeps an unsaved settings edit across a tab switch', async () => {
 		renderPage();
 		openTab('Settings');

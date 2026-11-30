@@ -438,6 +438,8 @@ export async function saveAgentSettings(changes: SettingChange[]): Promise<strin
 }
 
 export interface SettledSave {
+	/** Every key the save set out to write. */
+	sent: string[];
 	/** The keys that were saved, on success and on a partial failure alike. */
 	saved: string[];
 	/** The change the save stopped at, and why; absent when every key was saved. */
@@ -445,11 +447,13 @@ export interface SettledSave {
 }
 
 /**
- * `onOutcome` hears what the save did as soon as it is known, before the refreshes; `onSettledSave` hears it again once
- * they are done, which is when drafts may be cleared without an edit starting from the old values.
+ * `onSend` hears what a save is about to write; `onOutcome` hears what it did as soon as that is known, before the
+ * refreshes; `onSettledSave` hears it again once they are done, which is when drafts may be cleared without an edit
+ * starting from the old values.
  */
 export function useSaveAgentSettingsMutation(
-	{ onOutcome, onSettledSave }: {
+	{ onSend, onOutcome, onSettledSave }: {
+		onSend?: (changes: SettingChange[]) => void;
 		onOutcome?: (result: SettledSave) => void;
 		onSettledSave?: (result: SettledSave) => void;
 	} = {},
@@ -458,6 +462,7 @@ export function useSaveAgentSettingsMutation(
 	return useMutation({
 		networkMode: 'always',
 		mutationFn: saveAgentSettings,
+		onMutate: (changes) => onSend?.(changes),
 		onSuccess: (saved) =>
 			toast.success(saved.length === 1 ? `${saved[0]} updated` : `${saved.length} settings updated`),
 		// Awaited, so the save stays pending until the form holds the saved values and an edit cannot start from old ones.
@@ -466,6 +471,7 @@ export function useSaveAgentSettingsMutation(
 			const failedName = (failure as { failed?: string } | null)?.failed;
 			const failedChange = failedName ? changes.find(({ name }) => name === failedName) : undefined;
 			const result: SettledSave = {
+				sent: changes.map(({ name }) => name),
 				saved: acknowledged,
 				...(failedChange ? { failed: { change: failedChange, error: failure } } : {}),
 			};
