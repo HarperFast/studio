@@ -13,7 +13,7 @@ import { AdminConfigurationEntry } from '@/integrations/api/api.patch';
 import { shouldToastOwnFailure } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { LockIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 type Kind = 'boolean' | 'number' | 'string' | 'json';
 
@@ -173,20 +173,37 @@ export function useAgentSettingsEditor({ canRead }: { canRead: boolean }) {
 	// before the answer comes, until that key saves again, is refused, or the drafts are discarded. A later save of
 	// another key must not forget it.
 	const [unanswered, setUnanswered] = useState<Record<string, unknown>>({});
+	const unansweredNow = useRef(unanswered);
+	unansweredNow.current = unanswered;
+	// One save runs at a time, so one snapshot of what the keys it sends had recorded before it.
+	const beforeSend = useRef<Record<string, { had: boolean; value: unknown }>>({});
 	const save = useSaveAgentSettingsMutation({
-		onSend: (changes) =>
+		onSend: (changes) => {
+			beforeSend.current = Object.fromEntries(
+				changes.map(({ name }) => [name, { had: name in unansweredNow.current, value: unansweredNow.current[name] }]),
+			);
 			setUnanswered((current) => ({
 				...current,
 				...Object.fromEntries(changes.map(({ name, value }) => [name, value])),
-			})),
-		// Settled at once, before the refreshes: only an unanswered key stays unknown. A saved, refused or never-tried
-		// key is known. Failures toast through the global handler; an unanswered one is only "outcome unknown".
-		onOutcome: ({ sent, failed }) =>
+			}));
+		},
+		// Settled at once, before the refreshes. A saved or refused key is known; an unanswered one stays unknown; a key
+		// the batch never reached goes back to what an earlier save left. Failures toast through the global handler; an
+		// unanswered one is only "outcome unknown".
+		onOutcome: ({ sent, saved, failed }) =>
 			setUnanswered((current) => {
-				const stillUnknown = failed && !shouldToastOwnFailure(failed.error) ? failed.change.name : undefined;
-				return Object.fromEntries(
-					Object.entries(current).filter(([name]) => !sent.includes(name) || name === stillUnknown),
-				);
+				const unknown = failed && !shouldToastOwnFailure(failed.error) ? failed.change.name : undefined;
+				const next = { ...current };
+				for (const name of sent) {
+					if (name === unknown) { continue; }
+					const earlier = beforeSend.current[name];
+					if (saved.includes(name) || name === failed?.change.name || !earlier?.had) {
+						delete next[name];
+					} else {
+						next[name] = earlier.value;
+					}
+				}
+				return next;
 			}),
 		// A refused key keeps its draft so the operator sees what did not land.
 		onSettledSave: ({ saved }) =>

@@ -869,6 +869,44 @@ describe('AgentAdminIndex — review regressions', () => {
 		expect(patch.mock.calls[1][0]).toBe('/Admin/Configuration/AGENT_ENABLED');
 	});
 
+	it('keeps an earlier unanswered save in view when a later batch stops before reaching its key', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const listHas = (value: number) => {
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
+		};
+		fireEvent.change(budget(), { target: { value: '2' } });
+		patch.mockImplementationOnce(async (url: string) => {
+			stored.AGENT_RUN_BUDGET_USD = 2;
+			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
+				isAxiosError: true,
+				code: 'ECONNABORTED',
+				config: { method: 'patch', url },
+			});
+		});
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save 1 change' })).toBeTruthy());
+
+		// A second batch, Enabled then Budget, is refused at Enabled and never reaches Budget.
+		stored.AGENT_ENABLED = false;
+		fireEvent.click(within(form).getByRole('switch', { name: 'AGENT_ENABLED' }));
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 2 changes' }));
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+		expect(patch).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save 2 changes' })).toBeTruthy());
+
+		// The first budget write shows up, then someone reverts it.
+		listHas(2);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		listHas(1);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		await waitFor(() => expect(budget().value).toBe('1'));
+		expect(within(form).getByRole('button', { name: 'Save 1 change' })).toBeTruthy();
+	});
+
 	it('keeps an unsaved settings edit across a tab switch', async () => {
 		renderPage();
 		openTab('Settings');
