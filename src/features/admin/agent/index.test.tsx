@@ -786,6 +786,35 @@ describe('AgentAdminIndex — review regressions', () => {
 		expect(within(form).queryByRole('button', { name: /Save \d/ })).toBeNull();
 	});
 
+	it('knows of an unanswered save while the refreshes after it are still out', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const base = get.getMockImplementation()!;
+		let stall = false;
+		get.mockImplementation((url: string) =>
+			stall && url === '/Admin/AgentOverview/' ? new Promise(() => {}) : base(url)
+		);
+		fireEvent.change(budget(), { target: { value: '2' } });
+		patch.mockImplementationOnce(async (url: string) => {
+			stored.AGENT_RUN_BUDGET_USD = 2;
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 2 } : row));
+			stall = true;
+			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
+				isAxiosError: true,
+				code: 'ECONNABORTED',
+				config: { method: 'patch', url },
+			});
+		});
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		// The landing is seen while the overview refresh still hangs, so the draft is done.
+		await waitFor(() => expect(within(form).queryByRole('button', { name: 'Discard' })).toBeNull());
+		expect(budget().value).toBe('2');
+	});
+
 	it('keeps an unsaved settings edit across a tab switch', async () => {
 		renderPage();
 		openTab('Settings');

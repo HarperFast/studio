@@ -444,8 +444,15 @@ export interface SettledSave {
 	failed?: { change: SettingChange; error: unknown };
 }
 
+/**
+ * `onOutcome` hears what the save did as soon as it is known, before the refreshes; `onSettledSave` hears it again once
+ * they are done, which is when drafts may be cleared without an edit starting from the old values.
+ */
 export function useSaveAgentSettingsMutation(
-	{ onSettledSave }: { onSettledSave?: (result: SettledSave) => void } = {},
+	{ onOutcome, onSettledSave }: {
+		onOutcome?: (result: SettledSave) => void;
+		onSettledSave?: (result: SettledSave) => void;
+	} = {},
 ) {
 	const queryClient = useQueryClient();
 	return useMutation({
@@ -458,6 +465,11 @@ export function useSaveAgentSettingsMutation(
 			const acknowledged = saved ?? (failure as { saved?: string[] } | null)?.saved ?? [];
 			const failedName = (failure as { failed?: string } | null)?.failed;
 			const failedChange = failedName ? changes.find(({ name }) => name === failedName) : undefined;
+			const result: SettledSave = {
+				saved: acknowledged,
+				...(failedChange ? { failed: { change: failedChange, error: failure } } : {}),
+			};
+			onOutcome?.(result);
 			// A poll that started before this save could still answer with the old value after the seed below.
 			await queryClient.cancelQueries({ queryKey: configurationQueryKey });
 			// A confirmed write is the server's value now. Holding it in the cache keeps the next edit's baseline right
@@ -474,10 +486,7 @@ export function useSaveAgentSettingsMutation(
 				queryClient.invalidateQueries({ queryKey: agentOverviewQueryKey }),
 				queryClient.invalidateQueries({ queryKey: configurationQueryKey }),
 			]);
-			onSettledSave?.({
-				saved: acknowledged,
-				...(failedChange ? { failed: { change: failedChange, error: failure } } : {}),
-			});
+			onSettledSave?.(result);
 		},
 	});
 }

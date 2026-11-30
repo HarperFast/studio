@@ -173,18 +173,17 @@ export function useAgentSettingsEditor({ canRead }: { canRead: boolean }) {
 	// later save of another key must not forget it.
 	const [unanswered, setUnanswered] = useState<Record<string, unknown>>({});
 	const save = useSaveAgentSettingsMutation({
-		onSettledSave: ({ saved, failed }) => {
-			const without = <T,>(record: Record<string, T>) =>
-				Object.fromEntries(Object.entries(record).filter(([name]) => !saved.includes(name)));
-			// A refused key keeps its draft so the operator sees what did not land.
-			setDrafts(without);
+		// Recorded at once, so the landing watcher knows of an unanswered save while the refreshes are still out.
+		onOutcome: ({ saved, failed }) =>
 			setUnanswered((current) => {
-				const next = without(current);
+				const next = Object.fromEntries(Object.entries(current).filter(([name]) => !saved.includes(name)));
 				// Failures toast through the global handler; an unanswered one is only "outcome unknown".
 				if (failed && !shouldToastOwnFailure(failed.error)) { next[failed.change.name] = failed.change.value; }
 				return next;
-			});
-		},
+			}),
+		// A refused key keeps its draft so the operator sees what did not land.
+		onSettledSave: ({ saved }) =>
+			setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !saved.includes(name)))),
 	});
 	const forget = (name: string) =>
 		setUnanswered((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== name)));
