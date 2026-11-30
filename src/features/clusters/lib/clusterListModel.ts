@@ -59,8 +59,9 @@ export function describeCluster(
 	if (status === 'PARTIAL') { notices.push('Some instances are not running'); }
 	if (status === 'UPDATED') { notices.push('Waiting for running status'); }
 	if (status === 'STOPPED') { notices.push('Cluster stopped'); }
-	// Setup cannot start until the operation in flight ends.
-	if (cluster.resetPassword && !updating) { notices.push('Setup required'); }
+	// Setup cannot start while an operation is in flight or members are still copying.
+	const settled = !updating && status !== 'TERMINATING' && !syncSummary?.syncing;
+	if (cluster.resetPassword && settled) { notices.push('Setup required'); }
 	// A plan counting down, ended or failed to upgrade needs the customer even while the cluster runs.
 	// Not a notice: the card already shows it as the expiry pill.
 	const planNeedsAttention = (describeGrantExpiry(cluster)?.severity ?? 'info') !== 'info';
