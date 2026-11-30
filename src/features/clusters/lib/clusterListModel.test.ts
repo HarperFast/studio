@@ -146,6 +146,17 @@ describe('cluster list model', () => {
 		},
 	);
 
+	it('says nothing under a provisioning cluster that the status pill does not already say', () => {
+		const item = describeCluster(cluster({ status: 'PROVISIONING', resetPassword: true }));
+		expect(item.label).toBe('Provisioning');
+		expect(item.category).toBe('attention');
+		expect(item.notices).toEqual([]);
+	});
+
+	it('asks for setup once the cluster is running', () => {
+		expect(describeCluster(cluster({ status: 'RUNNING', resetPassword: true })).notices).toEqual(['Setup required']);
+	});
+
 	it('ignores retired instances for failures, regions, versions and counts', () => {
 		const item = describeCluster(cluster({
 			instances: [
