@@ -3,10 +3,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { SettingChange, useSaveAgentSettingsMutation } from '@/features/admin/agent/agentAdminApi';
+import {
+	agentSettingsQueryOptions,
+	SettingChange,
+	useSaveAgentSettingsMutation,
+} from '@/features/admin/agent/agentAdminApi';
 import { parseConfigValue } from '@/features/admin/configuration/index';
 import { AdminConfigurationEntry } from '@/integrations/api/api.patch';
 import { shouldToastOwnFailure } from '@/react-query/queryClient';
+import { useQuery } from '@tanstack/react-query';
 import { LockIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -161,7 +166,7 @@ function SettingControl(
  * Drafts and the save, held by the page rather than the form: the Settings tab unmounts when another tab is shown,
  * and a save that settles after that must still clear the drafts it saved.
  */
-export function useAgentSettingsEditor() {
+export function useAgentSettingsEditor({ canRead }: { canRead: boolean }) {
 	const [drafts, setDrafts] = useState<SettingDrafts>({});
 	// What each save that got no answer sent, by key, kept until that key saves again or the drafts are discarded: a
 	// later save of another key must not forget it.
@@ -182,6 +187,20 @@ export function useAgentSettingsEditor() {
 	});
 	const forget = (name: string) =>
 		setUnanswered((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== name)));
+	// Once the server is seen holding what an unanswered save sent, that save is done: drop its draft, or a later
+	// revert by someone else would leave the draft out of date, unflagged, and sent with the next save. Watched here,
+	// at page level, so a landing seen while another tab is open counts too.
+	const { data: settings } = useQuery({ ...agentSettingsQueryOptions(), enabled: canRead });
+	const landedDrafts = (settings ?? []).filter((entry) =>
+		drafts[entry.name] && entry.name in unanswered && sameJson(unanswered[entry.name], entry.value)
+		&& isSettled(drafts[entry.name], entry)
+	).map((entry) => entry.name).join(',');
+	useEffect(() => {
+		if (!landedDrafts) { return; }
+		const names = landedDrafts.split(',');
+		setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !names.includes(name))));
+		setUnanswered((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !names.includes(name))));
+	}, [landedDrafts]);
 	const discard = () => {
 		setDrafts({});
 		setUnanswered({});
@@ -210,18 +229,6 @@ export function AgentSettingsForm(
 	// sent; a draft that merely matches a value someone else saved keeps its baseline, so the next save is refused.
 	const landed = (entry: AdminConfigurationEntry) =>
 		entry.name in unanswered && sameJson(unanswered[entry.name], entry.value);
-	// Once the server is seen holding what an unanswered save sent, that save is done: drop its draft, or a later
-	// revert by someone else would leave the draft out of date, unflagged, and sent with the next save.
-	const landedDrafts = settings.filter((entry) =>
-		drafts[entry.name] && landed(entry) && isSettled(drafts[entry.name], entry)
-	)
-		.map((entry) => entry.name).join(',');
-	useEffect(() => {
-		if (!landedDrafts) { return; }
-		const names = landedDrafts.split(',');
-		setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !names.includes(name))));
-		for (const name of names) { forget(name); }
-	}, [landedDrafts]);
 
 	if (settings.length === 0) {
 		return <p className="text-sm text-muted-foreground">Central manager lists no agent settings.</p>;
@@ -281,9 +288,9 @@ export function AgentSettingsForm(
 															: { ...startDraft(entry, next), kind: current[entry.name]?.kind ?? kindOf(entry.value) }),
 														text: next,
 													};
-													// Typed back to where it started: nothing is pending, so a later change elsewhere shows.
-													const parsed = parseDraft(draftKind(draft), next);
-													return parsed.ok && sameJson(parsed.value, draft.expected)
+													// Typed back to exactly where it started, with the server still there: nothing is pending, so
+													// a later change elsewhere shows. Text, not value, so `1.0` on the way to `1.05` is kept.
+													return next === draftOf(draft.expected) && sameJson(entry.value, draft.expected)
 														? Object.fromEntries(
 															Object.entries(current).filter(([name]) =>
 																name !== entry.name

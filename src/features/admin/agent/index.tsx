@@ -49,7 +49,7 @@ export function AgentAdminIndex() {
 	const isCoreSuperUser = user !== null && 'fabricRole' in user && user.fabricRole === 'super_user';
 	const overview = useQuery(agentOverviewQueryOptions());
 	const offReason = overview.data ? switchedOffReason(overview.data) : null;
-	const settingsEditor = useAgentSettingsEditor();
+	const settingsEditor = useAgentSettingsEditor({ canRead: canReadConfig });
 	useActiveRunChanges();
 
 	return (

@@ -724,6 +724,68 @@ describe('AgentAdminIndex — review regressions', () => {
 		expect(within(form).queryByText(/Changed by someone else/)).toBeNull();
 	});
 
+	it('keeps decimal text on its way to a value, even when it matches the start', async () => {
+		renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		fireEvent.change(budget(), { target: { value: '1.0' } });
+		expect(budget().value).toBe('1.0');
+		fireEvent.change(budget(), { target: { value: '1.05' } });
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+		expect(patch).toHaveBeenCalledWith('/Admin/Configuration/AGENT_RUN_BUDGET_USD', { value: 1.05, expected: 1 });
+	});
+
+	it('keeps the conflict note when an edit returns to its start after the server moved', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		fireEvent.change(budget(), { target: { value: '2' } });
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 5 } : row));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		expect(await within(form).findByText(/Changed by someone else/)).toBeTruthy();
+		fireEvent.change(budget(), { target: { value: '1' } });
+		expect(within(form).getByText(/Changed by someone else/)).toBeTruthy();
+		expect(budget().value).toBe('1');
+	});
+
+	it('drops a landed draft even when the landing shows while another tab is open', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		let form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD') as HTMLInputElement;
+		const listHas = (value: number) => {
+			settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value } : row));
+		};
+		fireEvent.change(budget(), { target: { value: '2' } });
+		patch.mockImplementationOnce(async (url: string) => {
+			stored.AGENT_RUN_BUDGET_USD = 2;
+			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
+				isAxiosError: true,
+				code: 'ECONNABORTED',
+				config: { method: 'patch', url },
+			});
+		});
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save 1 change' })).toBeTruthy());
+
+		openTab('Activity');
+		await screen.findByRole('region', { name: 'Active runs' });
+		listHas(2);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		// A render with the landing in view, as a poll while on Activity would give.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		listHas(1);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+
+		openTab('Settings');
+		form = await screen.findByRole('form', { name: 'Agent settings' });
+		await waitFor(() => expect(budget().value).toBe('1'));
+		expect(within(form).queryByRole('button', { name: /Save \d/ })).toBeNull();
+	});
+
 	it('keeps an unsaved settings edit across a tab switch', async () => {
 		renderPage();
 		openTab('Settings');
