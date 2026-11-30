@@ -146,6 +146,23 @@ describe('a pending change request', () => {
 		expect(screen.getByText('Now $240.00/mo')).toBeTruthy();
 	});
 
+	it('says a contracted rate when central-manager sends one, and needs no card', async () => {
+		cm.organization = { ...cm.organization, billing: undefined };
+		open(createRequestFixture({ price: { contractedRate: true }, hasPaymentMethod: true }));
+
+		await screen.findByText('Billed at your contracted rate.');
+		expect(screen.queryByTestId('payment-methods')).toBeNull();
+		expect(button('Approve').disabled).toBe(false);
+	});
+
+	it('says why the last approval was refused, and offers the card form after a 402', async () => {
+		cm.organization = { ...cm.organization, billing: undefined };
+		open(createRequestFixture({ hasPaymentMethod: false, error: 'A payment method is required', errorStatus: 402 }));
+
+		await screen.findByText("The last approval didn't go through: A payment method is required");
+		expect(screen.getByTestId('payment-methods')).toBeTruthy();
+	});
+
 	it('says an enterprise organization pays its contracted rate, and needs no card', async () => {
 		cm.organization = { ...cm.organization, type: 'ENTERPRISE', billing: undefined };
 		open(createRequestFixture({ price: null, hasPaymentMethod: false }));
@@ -282,6 +299,19 @@ describe('approving', () => {
 
 		await screen.findByText(/needs a payment method that works/);
 		expect(screen.getByTestId('payment-methods')).toBeTruthy();
+	});
+
+	it('shows central-manager’s reason for a 409, such as a cluster that changed since the request was prepared', async () => {
+		open(updateRequestFixture());
+		await screen.findByText('eu-west');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, {
+			status: 409,
+			data: { title: 'The cluster has changed since this change was prepared' },
+		});
+
+		await click('Approve and pay');
+
+		await screen.findByText('The cluster has changed since this change was prepared');
 	});
 
 	it('reports an unexpected failure and shows central-manager’s reason', async () => {

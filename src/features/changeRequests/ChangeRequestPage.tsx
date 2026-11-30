@@ -66,7 +66,10 @@ function describeDecisionFailure(error: unknown, action: 'approve' | 'cancel'): 
 		return 'Harper Fabric needs a payment method that works before it can apply this change.';
 	}
 	if (status === 409) {
-		return 'This change request is no longer waiting for you, so nothing was done. It shows where it stands now.';
+		// Central-manager says why when it can, such as a cluster that changed since the request was prepared.
+		return isAxiosError(error) && error.response?.data
+			? describeError(error).message
+			: 'This change request is no longer waiting for you, so nothing was done. It shows where it stands now.';
 	}
 	if (isAxiosError(error) && !error.response) {
 		return action === 'approve'
@@ -297,14 +300,19 @@ export function ChangeRequestPage() {
 		// A request under another organization's link would put that organization's billing beside it.
 		content = <NotFound organizationId={organizationId} />;
 	} else {
-		const isEnterprise = organization?.type === ENTERPRISE;
+		const contractedRate = organization?.type === ENTERPRISE || changeRequest.contractedRate;
 		const waiting = isWaiting(changeRequest, now);
 		const deciding = approve.isPending || cancel.isPending;
+		const refusedForPayment = errorStatus(approve.error) === 402 || changeRequest.errorStatus === 402;
 		// No price is no proof the change is free, and a 402 says it is not: either way the person gets the card form.
-		const needsPayment = !isEnterprise
-			&& (!changeRequest.price || changeRequest.price.monthlyUsd > 0 || errorStatus(approve.error) === 402);
+		const needsPayment = !contractedRate
+			&& (!changeRequest.price || changeRequest.price.monthlyUsd > 0 || refusedForPayment);
 		const hasPaymentMethod = !needsPayment || hasUsablePaymentMethod(changeRequest, organization);
 		const decisionError = approve.error ?? cancel.error;
+		// Central-manager keeps why the last approval was refused; a refusal on this page says it in its own words.
+		const lastRefusal = !decisionError && changeRequest.error
+			? `The last approval didn't go through: ${changeRequest.error}`
+			: undefined;
 		const creating = changeRequest.kind === 'CREATE';
 		content = (
 			<div className="mx-auto flex max-w-4xl flex-col gap-8 py-4">
@@ -321,7 +329,7 @@ export function ChangeRequestPage() {
 						</p>
 					)}
 				</header>
-				<ChangeSummary changeRequest={changeRequest} isEnterprise={isEnterprise} />
+				<ChangeSummary changeRequest={changeRequest} contractedRate={contractedRate} />
 				{waiting
 					? (
 						<>
@@ -338,6 +346,7 @@ export function ChangeRequestPage() {
 									Applying the change. This can take a minute; keep this page open.
 								</p>
 							)}
+							{lastRefusal && !deciding && <SubmitErrorMessage message={lastRefusal} />}
 							{decisionError && !deciding && (
 								<SubmitErrorMessage
 									message={describeDecisionFailure(decisionError, approve.error ? 'approve' : 'cancel')}

@@ -82,6 +82,25 @@ describe('parseClusterChangeRequest', () => {
 		expect(parseClusterChangeRequest(body, CHANGE_REQUEST_ID)).toBeUndefined();
 	});
 
+	it('reads a contracted rate as no list price', () => {
+		const parsed = parseClusterChangeRequest(
+			createRequestFixture({ price: { contractedRate: true } }),
+			CHANGE_REQUEST_ID,
+		)!;
+
+		expect(parsed.price).toBeNull();
+		expect(parsed.contractedRate).toBe(true);
+	});
+
+	it('reads why the last approval of a pending request was refused, with its status', () => {
+		const parsed = parseClusterChangeRequest(
+			createRequestFixture({ error: 'A payment method is required', errorStatus: 402 }),
+			CHANGE_REQUEST_ID,
+		)!;
+
+		expect(parsed).toMatchObject({ status: 'PENDING', error: 'A payment method is required', errorStatus: 402 });
+	});
+
 	it('drops what it cannot read and keeps the rest', () => {
 		const parsed = parseClusterChangeRequest(
 			createRequestFixture({

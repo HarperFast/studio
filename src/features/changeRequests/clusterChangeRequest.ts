@@ -49,11 +49,17 @@ export interface ClusterChangeRequest {
 	clusterName?: string;
 	version?: string;
 	regions: ChangeRequestRegion[];
-	/** `null` when central-manager gives no price: an enterprise organization pays its contracted rate. */
+	/** `null` when central-manager gives no price, as for an organization on a contracted rate. */
 	price: ChangeRequestPrice | null;
+	/** The organization pays a contracted rate, so the request carries no list price. */
+	contractedRate: boolean;
+	/** While pending: whether approving needs no further payment method (free, contracted, or a card that passes). */
 	hasPaymentMethod?: boolean;
 	result?: { clusterId?: string; workflowId?: string };
+	/** Why it failed; or, while still pending, why the last approval was refused before anything changed. */
 	error?: string;
+	/** The HTTP status of that refusal, such as 402 for a missing payment method. */
+	errorStatus?: number;
 }
 
 export type ChangeRequestLookup =
@@ -188,9 +194,13 @@ export function parseClusterChangeRequest(data: unknown, expectedId: string): Cl
 			? summary.regions.map(region).filter((entry): entry is ChangeRequestRegion => !!entry)
 			: [],
 		price: price(data.price),
+		contractedRate: isRecord(data.price) && data.price.contractedRate === true,
 		hasPaymentMethod: typeof data.hasPaymentMethod === 'boolean' ? data.hasPaymentMethod : undefined,
 		result,
 		error: text(data.error),
+		errorStatus: typeof data.errorStatus === 'number' && Number.isInteger(data.errorStatus)
+			? data.errorStatus
+			: undefined,
 	};
 }
 

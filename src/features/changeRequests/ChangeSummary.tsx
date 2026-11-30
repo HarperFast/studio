@@ -49,11 +49,11 @@ function RegionRows({ regions, showBefore }: { regions: ChangeRequestRegion[]; s
 	);
 }
 
-function ChangePrice({ price, isEnterprise }: { price: ChangeRequestPrice | null; isEnterprise: boolean }) {
-	if (isEnterprise || !price) {
+function ChangePrice({ price, contractedRate }: { price: ChangeRequestPrice | null; contractedRate: boolean }) {
+	if (contractedRate || !price) {
 		return (
 			<p className="text-sm text-muted-foreground">
-				{isEnterprise
+				{contractedRate
 					? 'Billed at your contracted rate.'
 					: 'Harper Fabric gave no price for this change; it is checked again when you approve.'}
 			</p>
@@ -86,9 +86,9 @@ function ChangePrice({ price, isEnterprise }: { price: ChangeRequestPrice | null
 	);
 }
 
-export function ChangeSummary({ changeRequest, isEnterprise }: {
+export function ChangeSummary({ changeRequest, contractedRate }: {
 	changeRequest: ClusterChangeRequest;
-	isEnterprise: boolean;
+	contractedRate: boolean;
 }) {
 	const { kind, clusterName, version, regions, price } = changeRequest;
 	const creating = kind === 'CREATE';
@@ -113,8 +113,8 @@ export function ChangeSummary({ changeRequest, isEnterprise }: {
 				aria-label="Price summary"
 				className="min-w-0 rounded-2xl border border-primary/15 bg-primary/5 p-6"
 			>
-				<ChangePrice price={price} isEnterprise={isEnterprise} />
-				{!isEnterprise && price && price.monthlyUsd > 0 && (
+				<ChangePrice price={price} contractedRate={contractedRate} />
+				{!contractedRate && price && price.monthlyUsd > 0 && (
 					<div className="mt-5 border-t border-primary/15 pt-5">
 						<Badge variant="warning">Beta pricing subject to change.</Badge>
 					</div>
