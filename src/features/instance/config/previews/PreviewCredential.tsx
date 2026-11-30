@@ -15,7 +15,7 @@ import {
 	useSetSecret,
 } from '@/integrations/api/instance/secrets/secrets';
 import { gitHubRepositoryQueryOptions } from '@/integrations/github/lookUpGitHubRepository';
-import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
+import { isForbiddenError, pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FormEvent, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -75,7 +75,7 @@ export function PreviewCredential({ app, repository }: { app: string; repository
 	});
 	// A read in flight clears the error of a query with no data; the delivery seen before it still stands.
 	const deliverySeen = !!keySource.managedClusterId && deliveringClusterId.current === keySource.managedClusterId
-		&& !hasSecretsKey;
+		&& !hasSecretsKey && !isForbiddenError(keyError);
 	const keyGap = keySource.managedClusterId
 		? clusterSecretsKeyGap(keyError) ?? (deliverySeen ? 'delivering' : undefined)
 		: undefined;

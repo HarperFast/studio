@@ -7,6 +7,7 @@ import { useSecretsKeySource } from '@/features/instance/secrets/useSecretsKeySo
 import { useInstanceManagePermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { getComponentsQueryOptions } from '@/integrations/api/instance/applications/getComponents';
 import {
+	ClusterSecretsKeyGap,
 	clusterSecretsKeyGap,
 	KEY_DELIVERY_POLL_MS,
 	listSecretsQueryOptions,
@@ -19,7 +20,7 @@ import { isForbiddenError, pollUnlessForbidden } from '@/react-query/pollUnlessF
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { TriangleAlertIcon } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 /**
  * Cluster secrets (the replicated `system.hdb_secret` store, harper#1554 / harper-pro#166):
@@ -65,9 +66,20 @@ export function ConfigSecretsIndex() {
 					: false,
 			)(query),
 	});
-	const reportedGap = managedClusterId ? clusterSecretsKeyGap(publicKeyQuery.error) : undefined;
-	// A 404 only ends the delivery once no read is running or waiting: one still out may predate the create.
-	const settledWithoutKey = reportedGap === 'missing' && publicKeyQuery.fetchStatus === 'idle';
+	const answeredGap = managedClusterId ? clusterSecretsKeyGap(publicKeyQuery.error) : undefined;
+	// A read in flight clears the error of a query with no data. The last answer stands until the next one, so the
+	// panel, and a confirmation open in it, stay mounted through a refetch.
+	const lastAnswer = useRef<{ clusterId?: string; gap?: ClusterSecretsKeyGap }>({});
+	if (!publicKeyQuery.isPending) {
+		lastAnswer.current = { clusterId: managedClusterId, gap: answeredGap };
+	}
+	const reportedGap = publicKeyQuery.isPending && lastAnswer.current.clusterId === managedClusterId
+		? lastAnswer.current.gap
+		: answeredGap;
+	// A 404 only ends the delivery when it is a fresh answer with no read running or waiting: one still out, or one
+	// cached from before the create, may predate it.
+	const settledWithoutKey = answeredGap === 'missing' && publicKeyQuery.fetchStatus === 'idle'
+		&& !publicKeyQuery.isStale;
 	if (managedClusterId && reportedGap === 'delivering' && !deliverySeen) {
 		markDelivering(managedClusterId);
 	} else if (managedClusterId && deliverySeen && (publicKeyQuery.isSuccess || settledWithoutKey)) {
