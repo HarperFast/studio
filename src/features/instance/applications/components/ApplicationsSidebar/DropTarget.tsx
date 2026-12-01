@@ -144,7 +144,6 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 				if (encodingIndex === -1) {
 					throw new Error(`Invalid data URL format for file: ${file.name}`);
 				}
-				// Each file waits out a rename of its path, or of a folder, in any tab, and Cancel ends that wait.
 				const sent = !cancellation.signal.aborted && await setComponentFileHeld({
 					...instanceParams,
 					file: filePath,

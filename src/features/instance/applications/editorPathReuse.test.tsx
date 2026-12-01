@@ -1437,6 +1437,29 @@ describe('another tab on the same instance', () => {
 		},
 	);
 
+	it('sends nothing for a New File whose dialog is closed while it waits for that tab', async () => {
+		const reported = vi.spyOn(toast, 'error');
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		const endRename = (await startRename(anotherTab(), 'ins-1', 'instance'))!;
+		await otherWrites[0][2]();
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		await waitFor(async () => expect(await waiting()).toBe(0));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		act(() => endRename());
+		await waitFor(async () => expect(await lockCount()).toBe(0));
+		await act(async () => {});
+		expect(writesOf('app/lib/y.js')).toEqual([]);
+		expect(view.openedEntry?.path).toBe('app/lib');
+		// Settled as not sent, so the app's global failure toast never fires.
+		expect(queryClient.getMutationCache().getAll().map(mutation => mutation.state.status)).toEqual(['success']);
+		expect(reported).not.toHaveBeenCalled();
+	});
+
 	it('sends nothing for an upload cancelled while it waits for that tab, and says so', async () => {
 		const progress = vi.spyOn(toast, 'loading');
 		const reported = vi.spyOn(toast, 'error');

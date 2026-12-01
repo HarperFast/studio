@@ -30,6 +30,7 @@ export function refuseRenameDuringSave() {
 
 interface RenameOptions {
 	startedByCaller?: boolean;
+	/** Gives the rename up like the toast's Cancel: before it writes anything, or once moving, before its next step. */
 	signal?: AbortSignal;
 }
 
@@ -114,7 +115,6 @@ export function useRenameFiles() {
 				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
 				return false;
 			}
-			// The toast's Cancel, or the caller's signal (closing the Rename dialog), stops it before its next step.
 			for (const change of actualChanges) {
 				if (cancellation.signal.aborted) {
 					break;

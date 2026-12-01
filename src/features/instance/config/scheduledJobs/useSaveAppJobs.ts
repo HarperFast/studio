@@ -36,17 +36,18 @@ export function saveAppJobs(
 	variables: SaveAppJobsVariables,
 ): Promise<{ file: string }> {
 	const { app } = variables;
-	// Held like an editor save, so a rename of the file in another tab can't land between the check and the write.
+	// Held from the check through the write, so a rename can't land between them.
 	return holdForWrite(
 		params.entityId,
 		`${app.name}/${app.configFile ?? 'config.yaml'}`,
-		() => checkAndSave(params, variables),
+		assertSession => checkAndSave(params, variables, assertSession),
 	);
 }
 
 async function checkAndSave(
 	params: InstanceClientIdConfig & InstanceTypeConfig,
 	{ app, baseText, change, handlerFile }: SaveAppJobsVariables,
+	assertSession: () => void,
 ): Promise<{ file: string }> {
 	const fresh = schedulerApps(await getComponents(params)).find((candidate) => candidate.name === app.name);
 	if (!fresh || fresh.configFile !== app.configFile) {
@@ -68,6 +69,7 @@ async function checkAndSave(
 			throw new ConfigChangedError(app.configFile);
 		}
 	}
+	assertSession();
 	await setComponentFile({ ...params, project: app.name, file, payload: change(baseText), encoding: 'utf8' });
 	return { file };
 }

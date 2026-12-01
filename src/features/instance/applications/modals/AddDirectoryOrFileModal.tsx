@@ -26,10 +26,12 @@ import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import z from 'zod';
 import { confirmOverwrite } from './confirmOverwrite';
+
+const notSent = Symbol('not sent');
 
 export function AddDirectoryOrFileModal() {
 	const { value: type, trigger } = useWatchedValue('ShowAddDirectoryOrFileModalType', false);
@@ -40,7 +42,10 @@ export function AddDirectoryOrFileModal() {
 		}
 	}, [type, canWrite]);
 
+	// Closing the dialog gives up a write still waiting for a rename in another tab.
+	const cancelOnClose = useRef<AbortController>(undefined);
 	const closeModal = useCallback(() => {
+		cancelOnClose.current?.abort();
 		setWatchedValue('ShowAddDirectoryOrFileModalType', false);
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
@@ -56,12 +61,19 @@ export function AddDirectoryOrFileModal() {
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
 	const { mutate: addFolderFile, isPending } = useSetComponentFile({
-		// Waits out a rename of its path, or of a folder, in any tab: the folder's drop would take the new entry.
-		mutationFn: request => setComponentFileHeld(request),
+		mutationFn: request => {
+			const signal = cancelOnClose.current?.signal;
+			return setComponentFileHeld(request, signal).catch((error: unknown) => {
+				if (signal?.aborted && error === signal.reason) {
+					return notSent;
+				}
+				throw error;
+			});
+		},
 		// Here rather than in `mutate()`'s `onSuccess`, which is dropped if the modal unmounts first. The
 		// instance comes from the request, since the page can have moved to another one by then.
-		onSuccess: (_data, { entityId, project, file, payload }) => {
-			if (payload !== undefined) {
+		onSuccess: (written, { entityId, project, file, payload }) => {
+			if (written !== notSent && payload !== undefined) {
 				forgetReplacedPath(queryClient, entityId, `${project}/${file}`);
 			}
 		},
@@ -107,6 +119,7 @@ export function AddDirectoryOrFileModal() {
 				return;
 			}
 		}
+		cancelOnClose.current = new AbortController();
 		addFolderFile(
 			{
 				file,
@@ -115,7 +128,10 @@ export function AddDirectoryOrFileModal() {
 				...instanceParams,
 			},
 			{
-				onSuccess: () => {
+				onSuccess: written => {
+					if (written === notSent) {
+						return;
+					}
 					void reloadRootEntries();
 					closeModal();
 					form.reset();

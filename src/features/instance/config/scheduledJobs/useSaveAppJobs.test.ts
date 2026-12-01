@@ -1,3 +1,4 @@
+import { authStore } from '@/features/auth/store/authStore';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
 import { APIDirectoryEntry } from '@/integrations/api/instance/applications/getComponents';
 import { FakeLockManager } from '@/test/fakeWebLocks';
@@ -106,6 +107,26 @@ describe('saveAppJobs', () => {
 describe('saveAppJobs beside the Applications editor', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it('sends nothing when the instance is signed out of while it re-reads the file', async () => {
+		const { post, params } = fakeInstance({ files: ['config.yaml'], text: ORIGINAL });
+		const [app] = schedulerApps(tree(['config.yaml']));
+		let generation = 0;
+		vi.spyOn(authStore, 'getSignOutGeneration').mockImplementation(() => generation);
+		const answer = post.getMockImplementation()!;
+		post.mockImplementation((url, body) => {
+			if (body.operation === 'get_component_file') {
+				generation += 1;
+			}
+			return answer(url, body);
+		});
+
+		await expect(saveAppJobs(params, { app, baseText: ORIGINAL, change: () => 'x' })).rejects.toThrow(
+			'The session ended before app/config.yaml was written.',
+		);
+		expect(writes(post)).toEqual([]);
 	});
 
 	it("checks and writes the file only once another tab's rename of it is done", async () => {

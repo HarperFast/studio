@@ -112,11 +112,12 @@ about overwriting before they waited, not after.
 A save waits inside its mutation, so it reads as saving meanwhile. A file rename or move waits under its progress toast,
 and a folder rename in its pending dialog. While a rename waits for another tab, or a folder rename lists its files, the
 toast's Cancel or closing the dialog gives it up before it writes anything, and this tab's saves go ahead again. Once it
-is moving files, either of them, or leaving the page, stops it before its next step (#2176): a file it read but hadn't
-copied stays where it was, one it copied but hadn't dropped is at both paths, and the toast counts the steps that were
-done. A folder whose files didn't all move keeps its old folder. An upload's Cancel ends a file's wait the same way. A
-write of any kind whose instance was signed out of while it waited sends nothing, since the next session's credentials
-would carry it. A save that waited out another tab's rename of its file still writes the path it was sent for, so the
+is moving files, the toast's Cancel stops it before its next step, and so does closing the Rename dialog or leaving the
+page while the dialog is open (#2176); a move dragged in the tree has only the toast. A file it read but hadn't copied
+stays where it was, one it copied but hadn't dropped is at both paths, and the toast counts the steps that were done. A
+folder whose files didn't all move keeps its old folder. An upload's Cancel, or closing New File's dialog, gives up a
+write still waiting the same way. A write of any kind whose instance was signed out of while it waited sends nothing,
+since the next session's credentials would carry it; the Scheduled jobs page checks again after its re-read. A save that waited out another tab's rename of its file still writes the path it was sent for, so the
 file comes back there with what was saved, beside the renamed copy, rather than being lost. Without Web Locks (an
 insecure context, an older browser), or when they refuse a request (logged with `console.debug`, which RUM doesn't
 collect), only the tab's own interlock holds, and the other writes wait for nothing. Another browser can still

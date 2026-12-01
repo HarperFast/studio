@@ -19,7 +19,6 @@ export async function execute(
 		const parts = path.split('/');
 		const project = parts.shift()!;
 		const file = parts.join('/');
-		// Waits out a rename of the path, or of a folder, in any tab: the folder's drop would take the file.
 		const data = await setComponentFileHeld({ ...instanceClientParams, file, project, payload, encoding });
 
 		await queryClient.invalidateQueries({
