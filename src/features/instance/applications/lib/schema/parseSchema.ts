@@ -378,7 +378,6 @@ function skipInlineWhitespace(src: string, i: number): number {
 	return j;
 }
 
-/** True when a line break (`\n`, or the `\r` of a CRLF) is at `i`. */
 function lineEndsAt(src: string, i: number): boolean {
 	return src[i] === '\n' || src[i] === '\r';
 }
