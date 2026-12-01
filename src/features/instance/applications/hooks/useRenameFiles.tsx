@@ -111,6 +111,13 @@ export function useRenameFiles() {
 		}
 		try {
 			await readEnvFilesBeforeMoving(instanceParams, actualChanges);
+			if (
+				cancellation.signal.aborted
+				|| authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration
+			) {
+				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
+				return false;
+			}
 			for (const change of actualChanges) {
 				const oldParts = change.from.split('/');
 				const oldProject = oldParts.shift()!;

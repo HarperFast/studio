@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { authStore } from '@/features/auth/store/authStore';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
@@ -24,7 +25,10 @@ vi.mock('@/integrations/api/instance/applications/setComponentFile', () => ({
 	setComponentFile: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('@/integrations/api/instance/applications/dropComponent', () => ({ dropComponent: vi.fn() }));
-vi.mock('sonner', () => ({ toast: { loading: vi.fn(() => 'rename-toast'), error: vi.fn(), success: vi.fn() } }));
+vi.mock(
+	'sonner',
+	() => ({ toast: { loading: vi.fn(() => 'rename-toast'), error: vi.fn(), success: vi.fn(), warning: vi.fn() } }),
+);
 
 const dropSent = {
 	method: 'post',
@@ -142,6 +146,42 @@ describe('useRenameFiles', () => {
 		expect(toast.error).toHaveBeenCalledWith(
 			'Rename Failed',
 			expect.objectContaining({ description: expect.stringContaining('app/.env is a protected .env file.') }),
+		);
+	});
+
+	it.each([
+		['the rename is given up', (giveUp: () => void) => giveUp()],
+		['the instance is signed out of', () => vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(99)],
+	])('writes nothing when %s while the batch reads its .env files', async (_, interrupt) => {
+		let finishRead!: () => void;
+		vi.mocked(getComponentFile).mockImplementationOnce(() =>
+			new Promise(resolve => {
+				finishRead = () =>
+					resolve({ project: 'app', file: '.env', birthtime: '', size: 12, message: 'QVBJX0tFWT1yZWFs' });
+			})
+		);
+		const queryClient = new QueryClient();
+		const { result } = renderHook(() => useRenameFiles(), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		const giveUp = new AbortController();
+
+		try {
+			const renaming = result.current([{ from: 'app/.env', to: 'other/.env' }], { signal: giveUp.signal });
+			await vi.waitFor(() => expect(getComponentFile).toHaveBeenCalledTimes(1));
+			interrupt(() => giveUp.abort());
+			finishRead();
+
+			await expect(renaming).resolves.toBe(false);
+		} finally {
+			vi.restoreAllMocks();
+		}
+		expect(getComponentFile).toHaveBeenCalledTimes(1);
+		expect(setComponentFile).not.toHaveBeenCalled();
+		expect(dropComponent).not.toHaveBeenCalled();
+		expect(toast.warning).toHaveBeenCalledWith(
+			'Rename Cancelled',
+			expect.objectContaining({ id: 'rename-toast', description: 'Nothing was renamed.' }),
 		);
 	});
 
