@@ -90,7 +90,7 @@ import {
 	describeIncompleteUpdate,
 	useUpdateTableRecords,
 } from '@/integrations/api/instance/database/updateTableRecords';
-import { getHarperVersionProbeOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
+import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
@@ -220,7 +220,7 @@ export function DatabaseTableView({
 	// 5.4.2. Both are offered only from the version, read here rather than discovered by a failure. A role
 	// Harper won't tell gets a settled answer at once, not retries: neither gate blocks on it.
 	const { data: registrationInfo, isPending: isVersionPending } = useQuery(
-		getHarperVersionProbeOptions(instanceParams),
+		getRegistrationInfoQueryOptions(instanceParams),
 	);
 	// Not `canEditRecords && canAddRecords`: those fold in the `update`/`insert` operation allowlists,
 	// which Harper doesn't require for `put`, and they stay true for an attribute-scoped role that
