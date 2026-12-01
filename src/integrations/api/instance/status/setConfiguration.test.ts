@@ -103,7 +103,6 @@ describe('describePeerRefusal', () => {
 			expect(describePeerRefusal(failed(reason, statusCode))).toBe(expected);
 		});
 
-		// Studio's own write is held to the same two: any other status says nothing about the setting.
 		it.each([401, 403, 404, 408, 413, 422, 429, 499, 500, 502, 503, 599])(
 			'reads %s as no refusal, even beside a refusal message',
 			statusCode => {

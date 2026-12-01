@@ -658,15 +658,14 @@ describe('useRollingConfigUpdate, for a peer the fan-out did not reach or that r
 				data: { error },
 			} as never);
 
-		/** The fan-out answers with `fanOut`, and Studio's own write to each of `refusing` is refused with a 400. */
-		function answer(fanOut: () => unknown, refusing: string[] = []) {
+		function answer(fanOut: () => unknown, failing: Record<string, Error> = {}) {
 			vi.mocked(setConfiguration).mockImplementation(async ({ instanceClient, ...changes }) => {
 				events.push(`${changes.replicated ? 'replicate' : 'write'} ${targetOf(instanceClient)}`);
 				if (changes.replicated) {
 					return fanOut() as never;
 				}
-				if (refusing.includes(targetOf(instanceClient))) {
-					throw refusedWrite(400);
+				if (failing[targetOf(instanceClient)]) {
+					throw failing[targetOf(instanceClient)];
 				}
 				return { message: 'ok' };
 			});
@@ -708,7 +707,7 @@ describe('useRollingConfigUpdate, for a peer the fan-out did not reach or that r
 			answer(() => ({
 				message: CONFIGURED,
 				replicated: [...acknowledging('ins-a-repl.example.com').replicated, unreachable('ins-b-repl.example.com')],
-			}), ['ins-b']);
+			}), { 'ins-b': refusedWrite(400) });
 
 			await save();
 
@@ -740,7 +739,7 @@ describe('useRollingConfigUpdate, for a peer the fan-out did not reach or that r
 					unreachable('ins-b-repl.example.com'),
 					unreachable('ins-c-repl.example.com'),
 				],
-			}), ['ins-b', 'ins-c']);
+			}), { 'ins-b': refusedWrite(400), 'ins-c': refusedWrite(400) });
 			const onRefused = vi.fn();
 
 			await save({ onRefused });
@@ -815,7 +814,7 @@ describe('useRollingConfigUpdate, for a peer the fan-out did not reach or that r
 			useCluster([instance('ins-a', '5.2.0'), instance('ins-b', '5.2.0'), instance('ins-c', '5.2.0')]);
 			answer(() => {
 				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK);
-			}, ['ins-b']);
+			}, { 'ins-b': refusedWrite(400) });
 
 			await save();
 
@@ -832,6 +831,39 @@ describe('useRollingConfigUpdate, for a peer the fan-out did not reach or that r
 			]);
 			expect(finalError().description).toContain(`Harper refused the change: ${PINNED}`);
 			expect(finalError().description).toContain(`\n${BESIDE_REFUSAL}`);
+		});
+
+		it("keeps it when Studio's own write to a member the fan-out refused gets no answer", async () => {
+			useCluster([instance('ins-a', '5.2.0'), instance('ins-b', '5.2.0'), instance('ins-c', '5.2.0')]);
+			answer(() => ({
+				message: CONFIGURED,
+				replicated: [...acknowledging('ins-a-repl.example.com').replicated, refused('ins-b-repl.example.com', 409)],
+			}), {
+				'ins-b': new AxiosError(
+					'Request failed with status code 503',
+					AxiosError.ERR_BAD_RESPONSE,
+					{
+						method: 'post',
+						data: '{"operation":"set_configuration"}',
+					} as InternalAxiosRequestConfig,
+					undefined,
+					{ status: 503, data: {} } as never,
+				),
+			});
+
+			await save();
+
+			expect(events).toEqual([
+				'check ins-c',
+				'write ins-c',
+				'restart ins-c',
+				'replicate ins-c',
+				'check ins-b',
+				'write ins-b',
+				'check ins-a',
+				'restart ins-a',
+			]);
+			expect(finalError().description).toContain(`\nInstances that were not restarted ${PENDING}`);
 		});
 
 		it('keeps it when the fan-out leaves the name of a node it reached out', async () => {

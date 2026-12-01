@@ -54,8 +54,8 @@ const MAY_BE_PENDING_BESIDE_REFUSAL =
 interface PendingConfigurationParams {
 	allInstances: Instance[];
 	restartedIds: ReadonlySet<string>;
-	/** Instances whose own write Harper refused. */
-	refusedIds: ReadonlySet<string>;
+	/** Whether it was a refusal, per instance Studio's own write failed on. Being later, it outranks the fan-out. */
+	ownWriteRefused: ReadonlyMap<string, boolean>;
 	/** Lower-cased nodes whose refusal of the fan-out stands. */
 	refusingNodes: ReadonlySet<string>;
 	/** Lower-cased nodes the fan-out reported on; undefined when it may have reached others too. */
@@ -68,16 +68,15 @@ interface PendingConfigurationParams {
  * reported on that the cluster does not list. A fan-out that may have reached nodes it did not name keeps the note.
  */
 function describePendingConfiguration(
-	{ allInstances, restartedIds, refusedIds, refusingNodes, fanOutNodes }: PendingConfigurationParams,
+	{ allInstances, restartedIds, ownWriteRefused, refusingNodes, fanOutNodes }: PendingConfigurationParams,
 ): string | undefined {
-	// Whether each member Studio did not restart refused the change.
 	const refused: boolean[] = [];
 	for (const instance of allInstances) {
 		if (restartedIds.has(instance.id) || (instance.status && deletedClusterStatuses.includes(instance.status))) {
 			continue;
 		}
 		const node = instance.replicationFqdn?.toLowerCase();
-		refused.push(refusedIds.has(instance.id) || (!!node && refusingNodes.has(node)));
+		refused.push(ownWriteRefused.get(instance.id) ?? (!!node && refusingNodes.has(node)));
 	}
 	const listedNodes = new Set(allInstances.map(instance => instance.replicationFqdn?.toLowerCase()));
 	for (const node of new Set([...fanOutNodes ?? [], ...refusingNodes])) {
@@ -204,7 +203,8 @@ export function useRollingConfigUpdate(
 			// write landed, and is already said once it refused too.
 			const answeredNodes = new Set<string>();
 			const restartedIds = new Set<string>();
-			const refusedIds = new Set<string>();
+			const ownWriteRefused = new Map<string, boolean>();
+			// No node is reached until a fan-out runs.
 			let fanOutNodes: ReadonlySet<string> | undefined = new Set<string>();
 			let instancesRestarted = 0;
 			let instancesUnanswered = 0;
@@ -300,9 +300,8 @@ export function useRollingConfigUpdate(
 						if (ownRefusal && !refusal && replicationFqdn) {
 							answeredNodes.add(replicationFqdn.toLowerCase());
 						}
-						if (ownRefusal) {
-							refusedIds.add(entityId);
-						}
+						// Anything but a refusal may have saved it, whatever the fan-out said for this node.
+						ownWriteRefused.set(entityId, !!ownRefusal);
 						refusal ??= ownRefusal;
 					}
 					if (unanswered && restartSent) {
@@ -375,7 +374,7 @@ export function useRollingConfigUpdate(
 				? describePendingConfiguration({
 					allInstances,
 					restartedIds,
-					refusedIds,
+					ownWriteRefused,
 					refusingNodes: new Set(standingPeerRefusals.map(([node]) => node)),
 					fanOutNodes,
 				})
