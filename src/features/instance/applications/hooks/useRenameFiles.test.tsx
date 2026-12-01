@@ -42,6 +42,13 @@ function rename(from = 'app/old.js', to = 'app/new.js') {
 describe('useRenameFiles', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		vi.mocked(getComponentFile).mockResolvedValue({
+			project: 'app',
+			file: 'old.js',
+			birthtime: '',
+			size: 8,
+			message: 'Y29udGVudHM=',
+		});
 	});
 
 	it('says a rename whose last write got no answer may have gone through', async () => {
@@ -68,6 +75,24 @@ describe('useRenameFiles', () => {
 		);
 	});
 
+	it('stops at any file Harper answers protected, even one whose name the batch check skips', async () => {
+		vi.mocked(getComponentFile).mockResolvedValue({
+			project: 'app',
+			file: 'secrets.env',
+			birthtime: '',
+			size: 20,
+			protected: true,
+			keys: ['API_KEY'],
+			message: 'API_KEY=********\n',
+		});
+
+		await expect(rename('app/secrets.env', 'app/old.env')).resolves.toBe(false);
+
+		expect(getComponentFile).toHaveBeenCalledTimes(1);
+		expect(setComponentFile).not.toHaveBeenCalled();
+		expect(dropComponent).not.toHaveBeenCalled();
+	});
+
 	it('stops at a protected .env, before writing the copy or dropping the original', async () => {
 		vi.mocked(getComponentFile).mockResolvedValueOnce({
 			project: 'app',
@@ -92,8 +117,36 @@ describe('useRenameFiles', () => {
 		);
 	});
 
+	it('moves nothing in a batch whose later .env turns out protected', async () => {
+		vi.mocked(getComponentFile).mockImplementation(async ({ file }) => ({
+			project: 'app',
+			file: file!,
+			birthtime: '',
+			size: 20,
+			...(file === '.env'
+				? { protected: true, keys: ['API_KEY'], message: 'API_KEY=********\n' }
+				: { message: 'Y29udGVudHM=' }),
+		}));
+		const queryClient = new QueryClient();
+		const { result } = renderHook(() => useRenameFiles(), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		await expect(result.current([
+			{ from: 'app/index.js', to: 'other/index.js' },
+			{ from: 'app/.env', to: 'other/.env' },
+		])).resolves.toBe(false);
+
+		expect(setComponentFile).not.toHaveBeenCalled();
+		expect(dropComponent).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith(
+			'Rename Failed',
+			expect.objectContaining({ description: expect.stringContaining('app/.env is a protected .env file.') }),
+		);
+	});
+
 	it('still copies and drops an .env file Harper returned in full, as before 5.2', async () => {
-		vi.mocked(getComponentFile).mockResolvedValueOnce({
+		vi.mocked(getComponentFile).mockResolvedValue({
 			project: 'app',
 			file: '.env',
 			birthtime: '',

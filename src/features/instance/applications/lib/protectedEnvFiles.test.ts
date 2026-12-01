@@ -2,7 +2,7 @@ import type { DirectoryEntry } from '@/features/instance/applications/context/di
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { protectedMoveRefusal, readFileToMove } from './protectedEnvFiles';
+import { protectedMoveRefusal, readEnvFilesBeforeMoving, readFileToMove } from './protectedEnvFiles';
 
 vi.mock('@/integrations/api/instance/applications/getComponentFile', () => ({ getComponentFile: vi.fn() }));
 
@@ -73,6 +73,28 @@ describe('readFileToMove', () => {
 				+ "can't copy them. It wasn't moved.",
 		);
 		expect(getComponentFile).toHaveBeenCalledWith(request);
+	});
+
+	it('reads only the files Harper could protect before a batch moves, and stops at a protected one', async () => {
+		vi.mocked(getComponentFile).mockImplementation(async ({ file }) => ({
+			project: 'my-app',
+			file: file!,
+			birthtime: '',
+			size: 20,
+			message: 'masked',
+			protected: file === 'config/.env.production',
+		}));
+
+		await expect(readEnvFilesBeforeMoving(request, [
+			{ from: 'my-app/index.js' },
+			{ from: 'my-app/.env.example' },
+			{ from: 'my-app/.env' },
+			{ from: 'my-app/config/.env.production' },
+		])).rejects.toThrow('my-app/config/.env.production is a protected .env file.');
+		expect(vi.mocked(getComponentFile).mock.calls.map(([{ project, file }]) => `${project}/${file}`)).toEqual([
+			'my-app/.env',
+			'my-app/config/.env.production',
+		]);
 	});
 
 	it('hands back the contents of any other file', async () => {
