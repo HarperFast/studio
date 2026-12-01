@@ -136,7 +136,12 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 				params: { ...PARAMS, instanceId: 'ins-1' },
 			}),
 		).resolves.toBeUndefined();
-		expect(establishSpy).toHaveBeenCalledWith({ id: 'ins-1', operationsUrl: 'https://ins-1.example.com:9925/' });
+		// With its cluster, which the sign-in records for that cluster's sign-out (#2200).
+		expect(establishSpy).toHaveBeenCalledWith({
+			id: 'ins-1',
+			operationsUrl: 'https://ins-1.example.com:9925/',
+			clusterId: CLUSTER_ID,
+		});
 	});
 
 	it.each([

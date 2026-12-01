@@ -76,6 +76,23 @@ describe('authStore.establishFabricConnectAuth', () => {
 		expect(authStore.checkForFabricConnect('ins-1')).toBe(true);
 	});
 
+	it.each([
+		['directly', () => directUser],
+		[
+			'through the proxy',
+			({ instanceClient }: { instanceClient: { defaults: { baseURL: string } } }) =>
+				instanceClient.defaults.baseURL === DIRECT_URL ? Promise.reject(new Error('CORS')) : proxyUser,
+		],
+	])('records the cluster it is given with a sign-in made %s (#2200)', async (_, answer) => {
+		getInstanceUserInfo.mockImplementation(answer);
+
+		await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, clusterId: 'clu-1' });
+
+		expect(authStore.signInsOfCluster('clu-1')).toEqual(['ins-1']);
+		expect(localStorage.getItem('Studio:SignInCluster:ins-1')).toBe('clu-1');
+		authStore.signOutLocally('ins-1');
+	});
+
 	it('shares one in-flight request for concurrent calls', async () => {
 		getInstanceUserInfo.mockResolvedValue(directUser);
 

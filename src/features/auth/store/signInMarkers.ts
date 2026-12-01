@@ -8,11 +8,29 @@ const signInMarkerPrefix = 'Studio:PotentiallyAuthenticated:';
 /** Every marker in one record, as releases before v2.199.0 keep them (DESIGN.md). */
 export const legacySignInMarkersKey = 'Studio:PotentiallyAuthenticated';
 const legacyMigratedKey = 'Studio:PotentiallyAuthenticatedMigrated';
+/**
+ * The cluster an instance's sign-in belongs to, under a key of its own beside the marker, since earlier releases read
+ * the marker's whole value as its URL (HarperFast/studio#2200).
+ */
+const signInClusterPrefix = 'Studio:SignInCluster:';
 
 type SignIns = Record<EntityIds, AuthenticatedConnectionKey>;
 
 export function signInMarkerKey(id: EntityIds): string {
 	return signInMarkerPrefix + id;
+}
+
+export function signInClusterKey(id: EntityIds): string {
+	return signInClusterPrefix + id;
+}
+
+/** Raw, since other tabs write it too. Null when none is stored or storage can't be read. */
+export function readSignInCluster(id: EntityIds): string | null {
+	try {
+		return localStorage.getItem(signInClusterKey(id));
+	} catch {
+		return null;
+	}
 }
 
 /** Raw, since other tabs write them too. */

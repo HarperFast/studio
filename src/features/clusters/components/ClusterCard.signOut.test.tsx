@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { authStore } from '@/features/auth/store/authStore';
-import { storedSignInMarkers } from '@/features/auth/store/signInMarkersTestHelpers';
+import { signInClusterKey } from '@/features/auth/store/signInMarkers';
+import { seedSignInMarkers, storedSignInMarkers } from '@/features/auth/store/signInMarkersTestHelpers';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { describeCluster } from '@/features/clusters/lib/clusterListModel';
 import type { Cluster, Instance, LocalUser } from '@/integrations/api/api.patch';
@@ -101,7 +102,7 @@ afterEach(() => {
 	cleanup();
 	queryClient.clear();
 	axios.defaults.adapter = defaultAdapter;
-	for (const id of ['clu-a', 'ins-a', 'ins-b']) {
+	for (const id of ['clu-a', 'ins-a', 'ins-b', 'ins-c', 'ins-d']) {
 		authStore.signOutLocally(id);
 	}
 	localStorage.clear();
@@ -319,5 +320,84 @@ describe('ClusterCard Direct Sign Out', () => {
 		expect(storedSignInMarkers()).toEqual({ 'ins-b': 'https://node-b.example.test:9925/' });
 		expect(memberLogout).not.toHaveBeenCalled();
 		expect(consoleError).not.toHaveBeenCalled();
+	});
+});
+
+describe('ClusterCard Direct Sign Out, for the sign-ins made under the cluster (#2200)', () => {
+	const signInUnder = (clusterId: string, id: string, host: string) =>
+		authStore.setUserForEntity(instance(id, host), user, { clusterId });
+
+	function signInToClusterAndTaggedMembers() {
+		authStore.setUserForEntity(cluster, user);
+		signInUnder('clu-a', 'ins-a', 'node-a.example.test');
+		authStore.flagForBasicAuth('ins-b', { ...credential, url: nodeB.url });
+		signInUnder('clu-a', 'ins-b', 'node-b.example.test');
+	}
+
+	beforeEach(() => {
+		clusterClient.post.mockResolvedValue({ data: { message: 'Logout successful' } });
+	});
+
+	it.each([
+		['its cached details predate', () => [instance('ins-a')]],
+		['nothing is cached', null],
+	])('signs out an instance signed into under it, when its lookup fails and %s', async (_, cachedInstances) => {
+		signInToClusterAndTaggedMembers();
+		if (cachedInstances) {
+			queryClient.setQueryData(getClusterInfoQueryOptions('clu-a').queryKey, {
+				...cluster,
+				instances: cachedInstances(),
+			});
+		}
+		getClusterInfo.mockRejectedValue(new Error('Request failed with status code 503'));
+
+		await signOutOfCluster();
+
+		await vi.waitFor(() => expect(memberLogouts()).toEqual([nodeA, nodeB]));
+		for (const id of ['clu-a', 'ins-a', 'ins-b']) {
+			expect(signedOut(id), id).toEqual(cleared);
+		}
+		expect(localStorage.getItem(signInClusterKey('ins-b'))).toBeNull();
+	});
+
+	it("signs out another tab's sign-in made under it, when its lookup fails", async () => {
+		authStore.setUserForEntity(cluster, user);
+		seedSignInMarkers({ 'ins-a': nodeA.url });
+		localStorage.setItem(signInClusterKey('ins-a'), 'clu-a');
+		getClusterInfo.mockRejectedValue(new Error('offline'));
+
+		await signOutOfCluster();
+
+		await vi.waitFor(() => expect(memberLogouts()).toEqual([nodeA]));
+		expect(storedSignInMarkers()).toEqual({});
+	});
+
+	it('leaves a sign-in recorded without a cluster, and one made under another cluster, when its lookup fails', async () => {
+		authStore.setUserForEntity(cluster, user);
+		// An earlier release's marker, and one of this release that knew no cluster.
+		seedSignInMarkers({ 'ins-c': 'https://node-c.example.test:9925/' });
+		authStore.setUserForEntity(instance('ins-a', 'node-a.example.test'), user);
+		signInUnder('clu-b', 'ins-d', 'node-d.example.test');
+		getClusterInfo.mockRejectedValue(new Error('offline'));
+
+		await signOutOfCluster();
+
+		expect(storedSignInMarkers()).toEqual({
+			'ins-a': nodeA.url,
+			'ins-c': 'https://node-c.example.test:9925/',
+			'ins-d': 'https://node-d.example.test:9925/',
+		});
+		expect(localStorage.getItem(signInClusterKey('ins-d'))).toBe('clu-b');
+		expect(memberLogout).not.toHaveBeenCalled();
+	});
+
+	it('leaves the instances to a lookup that answers', async () => {
+		signInToClusterAndTaggedMembers();
+		getClusterInfo.mockResolvedValue({ ...cluster, instances: [instance('ins-a', 'node-a.example.test')] });
+
+		await signOutOfCluster();
+
+		await vi.waitFor(() => expect(memberLogouts()).toEqual([nodeA]));
+		expect(storedSignInMarkers()).toEqual({ 'ins-b': nodeB.url });
 	});
 });
