@@ -31,6 +31,7 @@ explorer on one log entry and the minute around it. The bare `/logs` path, with 
 - **`thread`**: the entry's `thread`, or `''` when it has none. At most 256 characters.
 - **`fingerprint`**: 32-bit FNV-1a over the UTF-16 code units of `JSON.stringify([level, message])`, unsigned, in base
   36, from the entry's raw `level` and `message` (before any masking or truncation). At most 32 characters.
+  `logFingerprint` in [`logView.ts`](logView.ts) computes it.
 - **`source`**: the log file the entry was read from, `'hdb.log'` or `'system.log'`. It becomes `read_log`'s
   `log_name`.
 
@@ -107,15 +108,16 @@ Nobody yet. Checked on 2026-11-25:
   only the e2e spec.
 
 Anything that holds a `read_log` entry exactly as Harper returned it, and knows the file it came from, can build one.
-Build it the way `buildLogLink` does, in JavaScript: the fingerprint hashes JavaScript's `JSON.stringify` output by
-UTF-16 code unit, which another language would have to reproduce exactly.
+Inside Studio, call `logFingerprint` the way `test/logLinks.ts` does. Outside Studio, reproduce `logFingerprint` and
+check it against the fixed entries in `logView.test.ts`: it hashes JavaScript's `JSON.stringify` output by UTF-16
+code unit, which another language would have to reproduce exactly.
 
 Changing the format:
 
 - **The five keys, what they mean, and the fingerprint are the format.** Changing any of them breaks every link
-  already built. `test/logLinks.ts` copies `fingerprint` from `logView.ts` because production exports no builder,
-  and the round trip in `logView.test.ts` fails if the two drift. A production producer should share one
-  implementation rather than add a third copy.
+  already built. `logMatchesTarget` and `test/logLinks.ts` both call `logFingerprint`, and a producer inside Studio
+  should import it too rather than keep a copy. `logView.test.ts` pins its output for fixed entries, the two the e2e
+  spec writes by hand among them, so a change to the hash fails there before it reaches a bookmark.
 - `stableRoutes.ts` pins the bare path, not the `log` parameter, because no system outside Studio sends it. When one
   does, pin that producer's output with a test the way `stableRoutes.test.ts` pins the paths.
 

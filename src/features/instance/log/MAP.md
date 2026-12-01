@@ -6,7 +6,8 @@
 - `components/LogDetails.tsx` → selectable full message and metadata; `components/LogTimestamp.tsx` formats local timestamps with a live relative age and exact UTC on hover.
 - `components/DownloadLogsMenu.tsx`, `lib/exportLogs.ts` → existing Text/JSON exports for the visible slice.
 - `components/LogsFiltersForm.tsx` → server-side source, limit, severity and absolute-date controls.
-- `logView.ts` → time-range conversion, validated link targets.
+- `logView.ts` → time-range conversion, validated link targets, the bookmark fingerprint (`logFingerprint`).
+- `test/logLinks.ts` → `buildLogLink`, the tests' bookmark builder; it uses `logFingerprint`, never a copy.
 - `routes.ts` → logs route and search validation for local, cluster and instance layouts.
 - `hooks/useLogViewport.ts` → retains reading context while live rows keep arriving, preserves a visible row anchor, and follows the live edge or jumps back to it.
 - `hooks/useInstanceLogs.ts` → existing SSE transport with polling fallback; snapshots and streamed entries share deduplication.

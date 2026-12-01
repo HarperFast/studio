@@ -56,7 +56,7 @@ const targetSchema = z.object({
 });
 type LogTarget = z.infer<typeof targetSchema>;
 
-function fingerprint(log: ReadLogItem): string {
+export function logFingerprint(log: Pick<ReadLogItem, 'level' | 'message'>): string {
 	let hash = 2166136261;
 	const text = JSON.stringify([log.level, log.message]);
 	for (let i = 0; i < text.length; i++) { hash = Math.imul(hash ^ text.charCodeAt(i), 16777619); }
@@ -82,5 +82,5 @@ export function validateLogSearch(search: Record<string, unknown>): { log?: LogT
 
 export function logMatchesTarget(log: ReadLogItem, target: LogTarget): boolean {
 	return Date.parse(log.timestamp) === Date.parse(target.timestamp) && (log.node ?? '') === target.node
-		&& (log.thread ?? '') === target.thread && fingerprint(log) === target.fingerprint;
+		&& (log.thread ?? '') === target.thread && logFingerprint(log) === target.fingerprint;
 }
