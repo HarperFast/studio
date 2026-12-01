@@ -1,9 +1,11 @@
 /** @vitest-environment jsdom */
 import { authStore } from '@/features/auth/store/authStore';
 import { storedSignInMarkers } from '@/features/auth/store/signInMarkersTestHelpers';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { describeCluster } from '@/features/clusters/lib/clusterListModel';
 import type { Cluster, Instance, LocalUser } from '@/integrations/api/api.patch';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import axios, { type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,13 +20,6 @@ vi.mock('@/features/cluster/queries/getClusterInfoQuery', async importOriginal =
 	getClusterInfo,
 }));
 vi.mock('@/config/useInstanceClient', () => ({ useInstanceClient: () => clusterClient }));
-vi.mock(
-	'@tanstack/react-query',
-	async importOriginal => ({
-		...await importOriginal<typeof import('@tanstack/react-query')>(),
-		useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-	}),
-);
 vi.mock('@tanstack/react-router', () => {
 	const router = { navigate: vi.fn(), invalidate: vi.fn() };
 	return {
@@ -94,6 +89,8 @@ function memberLogouts() {
 	}));
 }
 
+const queryClient = new QueryClient();
+
 beforeEach(() => {
 	memberLogout.mockImplementation(async (config) => loggedOut(config));
 	axios.defaults.adapter = memberLogout as AxiosAdapter;
@@ -102,6 +99,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	queryClient.clear();
 	axios.defaults.adapter = defaultAdapter;
 	for (const id of ['clu-a', 'ins-a', 'ins-b']) {
 		authStore.signOutLocally(id);
@@ -156,10 +154,17 @@ const openMenu = () =>
 	fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
 
 async function signOutOfCluster() {
-	render(<ClusterCard item={describeCluster(cluster)} />);
+	render(
+		<QueryClientProvider client={queryClient}>
+			<ClusterCard item={describeCluster(cluster)} />
+		</QueryClientProvider>,
+	);
 	openMenu();
-	fireEvent.click(screen.getByRole('menuitem', { name: 'Direct Sign Out' }));
-	await vi.waitFor(() => expect(authStore.getConnectionById('clu-a').user).toBeNull());
+	// In act, or the card's own updates after the click print act() warnings through console.error.
+	await act(async () => {
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Direct Sign Out' }));
+		await vi.waitFor(() => expect(authStore.getConnectionById('clu-a').user).toBeNull());
+	});
 }
 
 describe('ClusterCard Direct Sign Out', () => {
@@ -262,15 +267,57 @@ describe('ClusterCard Direct Sign Out', () => {
 		expect(screen.getByRole('menuitem', { name: 'Instances' }).getAttribute('aria-disabled')).toBeNull();
 	});
 
-	it('signs out only the cluster when its instances cannot be read', async () => {
+	it('signs out the instances cached for the cluster when its lookup fails, without filing that in RUM (#2179)', async () => {
+		signInToClusterAndMembersDirectly();
+		queryClient.setQueryData(getClusterInfoQueryOptions('clu-a').queryKey, {
+			...cluster,
+			instances: [instance('ins-a'), instance('ins-b', 'node-b.example.test')],
+		});
+		const lookupFailure = new Error('Request failed with status code 503');
+		getClusterInfo.mockRejectedValue(lookupFailure);
+		clusterClient.post.mockResolvedValue({ data: { message: 'Logout successful' } });
+		const consoleError = vi.spyOn(console, 'error');
+
+		await signOutOfCluster();
+
+		await vi.waitFor(() => expect(memberLogouts()).toEqual([nodeA, nodeB]));
+		for (const id of ['clu-a', 'ins-a', 'ins-b']) {
+			expect(signedOut(id), id).toEqual(cleared);
+		}
+		expect(clusterClient.post).toHaveBeenCalledExactlyOnceWith('/', { operation: 'logout' });
+		expect(consoleError).not.toHaveBeenCalled();
+		expect(console.debug).toHaveBeenCalledWith(expect.any(String), lookupFailure.message);
+	});
+
+	it('reads the cluster before trusting the instances cached for it', async () => {
+		signInToClusterAndMembersDirectly();
+		queryClient.setQueryData(getClusterInfoQueryOptions('clu-a').queryKey, {
+			...cluster,
+			instances: [instance('ins-a')],
+		});
+		getClusterInfo.mockResolvedValue({
+			...cluster,
+			instances: [instance('ins-a'), instance('ins-b', 'node-b.example.test')],
+		});
+		clusterClient.post.mockResolvedValue({ data: { message: 'Logout successful' } });
+
+		await signOutOfCluster();
+
+		await vi.waitFor(() => expect(memberLogouts()).toEqual([nodeA, nodeB]));
+		expect(signedOut('ins-b')).toEqual(cleared);
+	});
+
+	it('signs out only the cluster when its instances cannot be read and none are cached', async () => {
 		authStore.setUserForEntity(cluster, user);
 		authStore.setUserForEntity(instance('ins-b', 'node-b.example.test'), user);
 		getClusterInfo.mockRejectedValue(new Error('offline'));
 		clusterClient.post.mockResolvedValue({ data: { message: 'Logout successful' } });
+		const consoleError = vi.spyOn(console, 'error');
 
 		await signOutOfCluster();
 
 		expect(storedSignInMarkers()).toEqual({ 'ins-b': 'https://node-b.example.test:9925/' });
 		expect(memberLogout).not.toHaveBeenCalled();
+		expect(consoleError).not.toHaveBeenCalled();
 	});
 });
