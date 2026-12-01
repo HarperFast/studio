@@ -99,15 +99,19 @@ URL, a request to the other address carries no credential.
 - **A client for another URL goes on that host's cookies**, as a cookie sign-in does, so with no cookie session there its
   requests fail as signed out and the sign-in page asks again. Signing in stores the new URL. The credential still
   outranks a held Fabric Connect token there, as it did before, so such a client sends neither; that keeps
-  `connectsThroughProxy`, which reads only whether a credential is stored, in step.
+  `connectsThroughProxy`, which reads only whether a credential is stored, in step. It costs nothing today: a finished
+  connect sets the Fabric Connect flag with its token (`resolveFabricConnectAuth`), and with a credential stored, that
+  flag sends the client through the proxy whatever the credential's URL.
 - **"Its URL" is the same URL, not the same origin.** Both sides are compared parsed, so `https://h:9925` and
   `https://h:9925/`, or `https://h:443/` and `https://h/`, match, while another port, scheme or path does not. Today
   both sides come from the same place (the `getOperationsUrlFor…` helpers' `URL.toString()`, `getInstanceClient`'s port
   and scheme overrides, or Local Studio's configured URL) and agree anyway; parsing only keeps a caller that spells one
-  differently from signing someone out. A relative URL, such as the bundled Local Studio's `/`, matches only as written.
+  differently from signing someone out of every request, where a mismatch used to cost one logout. A relative URL, such
+  as the bundled Local Studio's `/`, matches only as written.
 - **Decision: a credential stored before #2167 still goes to every URL a live client is built for**, as before
   (`basicAuthFor`'s `unscoped: 'send'`, `getInstanceClient.test.ts`). It has no URL to hold it to, and withholding it
-  would sign every such user out once; it gets its URL at its next Basic sign-in. A sign-out's logout sends it nowhere
+  would sign every such user out once. The cost is that #2177 stays open for it until its user signs in with Basic again,
+  which stores the URL, or signs out. A sign-out's logout sends it nowhere
   (`unscoped: 'withhold'`, below), so the two paths differ on purpose. To hold it to no URL instead, pass `'withhold'`
   in both clients: each such user signs in again once.
 

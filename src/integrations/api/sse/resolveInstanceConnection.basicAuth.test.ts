@@ -1,0 +1,55 @@
+/** @vitest-environment jsdom */
+import { authStore } from '@/features/auth/store/authStore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveInstanceConnection } from './resolveInstanceConnection';
+
+const ID = 'ins-sse';
+const AT = 'https://host.example.com:9925/';
+const credential = { username: 'admin', password: 'pw' };
+const BASIC = `Basic ${btoa('admin:pw')}`;
+
+beforeEach(() => {
+	vi.spyOn(authStore, 'getOperationsUrl').mockReturnValue(AT);
+	vi.spyOn(authStore, 'checkForFabricConnect').mockReturnValue(false);
+	vi.spyOn(authStore, 'getOperationToken').mockReturnValue(undefined);
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	localStorage.clear();
+});
+
+describe('an SSE stream with a stored Basic Auth credential', () => {
+	it.each([
+		['as the stream is', AT],
+		['without its trailing slash', 'https://host.example.com:9925'],
+		['in capitals', 'HTTPS://HOST.EXAMPLE.COM:9925/'],
+	])('sends it to the URL it was entered for, spelled %s', (_, enteredFor) => {
+		authStore.flagForBasicAuth(ID, { ...credential, url: enteredFor });
+
+		const { headers, credentials } = resolveInstanceConnection({ id: ID });
+
+		expect(headers.Authorization).toBe(BASIC);
+		expect(credentials).toBe('same-origin');
+	});
+
+	it.each([
+		['another host', 'https://old-host.example.com:9925/'],
+		['another path on its host', 'https://host.example.com:9925/other/'],
+	])("sends that host's cookies instead to a URL on %s", (_, enteredFor) => {
+		authStore.flagForBasicAuth(ID, { ...credential, url: enteredFor });
+
+		const { headers, credentials } = resolveInstanceConnection({ id: ID });
+
+		expect(headers.Authorization).toBeUndefined();
+		expect(credentials).toBe('include');
+	});
+
+	it('sends one stored before its URL was recorded to any URL', () => {
+		authStore.flagForBasicAuth(ID, credential);
+
+		const { headers } = resolveInstanceConnection({ id: ID, operationsUrl: 'https://elsewhere.example.com:9925/' });
+
+		expect(headers.Authorization).toBe(BASIC);
+	});
+});

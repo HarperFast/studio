@@ -28,7 +28,6 @@ beforeEach(() => {
 	mockAuthStore.getOperationToken.mockReturnValue(undefined);
 });
 
-/** A credential stored for the entity, which `basicAuthFor` hands over only for `enteredFor`. */
 function storeBasicAuth(enteredFor: string) {
 	const credential = { username: 'admin', password: 'pw' };
 	mockAuthStore.checkForBasicAuth.mockReturnValue(credential);
@@ -49,7 +48,6 @@ describe('resolveInstanceConnection', () => {
 		// Direct + basic auth → no cookies needed.
 		expect(credentials).toBe('same-origin');
 		expect(mode).toBe('direct');
-		// The rule live clients use, which still sends a credential stored before its URL was recorded.
 		expect(mockAuthStore.basicAuthFor).toHaveBeenCalledWith('ins-1', 'https://host:9925', { unscoped: 'send' });
 	});
 

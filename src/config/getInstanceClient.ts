@@ -50,9 +50,7 @@ export function getInstanceClient(
 	}
 
 	const basicAuth = authStore.checkForBasicAuth(id);
-	// Only to the URL it was entered for. A client built for any other URL goes out without it, on that host's cookies,
-	// so after an address change it fails as signed out. One stored without its URL still goes anywhere (DESIGN.md).
-	const sendableBasicAuth = authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
+	const sendableBasicAuth = basicAuth && authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
 
 	// In Fabric Connect mode we obtain a JWT via the proxy (see authStore.establishFabricConnectAuth)
 	// and then talk to the instance directly with a Bearer token instead of routing every operation

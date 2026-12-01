@@ -794,8 +794,7 @@ class AuthStore {
 				return null;
 			}
 			const instanceClient = getInstanceClient({ id: entityId, operationsUrl });
-			// The client already leaves off a credential entered for another URL. A logout also leaves off one stored without
-			// its URL, which live clients still send, and goes with that host's cookies instead, as a cookie sign-in does.
+			// Unlike live requests, a logout sends a credential stored without its URL nowhere (DESIGN.md).
 			if (instanceClient.defaults.auth) {
 				const credential = this.basicAuthFor(entityId, instanceClient.defaults.baseURL, { unscoped: 'withhold' });
 				instanceClient.defaults.auth = credential;

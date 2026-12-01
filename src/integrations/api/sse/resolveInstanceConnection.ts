@@ -64,8 +64,7 @@ export function resolveInstanceConnection({
 	}
 
 	const basicAuth = authStore.checkForBasicAuth(id);
-	// Sent only to the URL it was entered for, as getInstanceClient does.
-	const sendableBasicAuth = authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
+	const sendableBasicAuth = basicAuth && authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
 	// Prefer a direct operation token (Bearer) unless basic auth is present or the proxy is
 	// forced — matching getInstanceClient's precedence. When the Fabric Connect flag is set
 	// and no token has been minted yet, the proxy still wins over any stale basic-auth entry
