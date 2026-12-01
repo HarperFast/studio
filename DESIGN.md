@@ -87,6 +87,34 @@ The wide hero artwork spans both columns beneath the form card in three independ
 
 Every `getInstanceClient` client replays a 502/503/504 up to three times (5s/10s/20s), but only for a request [`isReadRequest`](src/integrations/api/isReadOperation.ts) accepts: a GET, or a POST whose body's `operation` is a read by Harper's naming — the restart gate's rule, one predicate for both ([`retryGatewayErrors.ts`](src/integrations/api/retryGatewayErrors.ts)). A write is sent once and its first 5xx is final, because no gateway status proves the write was not applied: Harper itself answers 503 after handing an operation to a worker that exits or overruns. Do not add an exemption for a "usually safe" status or a write that looks idempotent; a caller whose write is safe to repeat retries it itself, where it can say why.
 
+## Instance clients send a stored Basic Auth credential only to its own URL
+
+A Basic sign-in stores the operations URL it was entered for beside the credential (HarperFast/studio#2167), and every
+client [`getInstanceClient`](src/config/getInstanceClient.ts) builds, like the SSE streams'
+[`resolveInstanceConnection`](src/integrations/api/sse/resolveInstanceConnection.ts), attaches the credential only when
+its own base URL is that one ([`basicAuthFor`](src/features/auth/store/authStore.ts), the rule the sign-out logouts use
+too; HarperFast/studio#2177). So once a cluster's or instance's address changes, or another tab signs in again at another
+URL, a request to the other address carries no credential.
+
+- **A client for another URL goes on that host's cookies**, as a cookie sign-in does, so with no cookie session there its
+  requests fail as signed out and the sign-in page asks again. Signing in stores the new URL. The credential still
+  outranks a held Fabric Connect token there, as it did before, so such a client sends neither; that keeps
+  `connectsThroughProxy`, which reads only whether a credential is stored, in step. It costs nothing today: a finished
+  connect sets the Fabric Connect flag with its token (`resolveFabricConnectAuth`), and with a credential stored, that
+  flag sends the client through the proxy whatever the credential's URL.
+- **"Its URL" is the same URL, not the same origin.** Both sides are compared parsed, so `https://h:9925` and
+  `https://h:9925/`, or `https://h:443/` and `https://h/`, match, while another port, scheme or path does not. Today
+  both sides come from the same place (the `getOperationsUrlFor…` helpers' `URL.toString()`, `getInstanceClient`'s port
+  and scheme overrides, or Local Studio's configured URL) and agree anyway; parsing only keeps a caller that spells one
+  differently from signing someone out of every request, where a mismatch used to cost one logout. A relative URL, such
+  as the bundled Local Studio's `/`, matches only as written.
+- **Decision: a credential stored before #2167 still goes to every URL a live client is built for**, as before
+  (`basicAuthFor`'s `unscoped: 'send'`, `getInstanceClient.test.ts`). It has no URL to hold it to, and withholding it
+  would sign every such user out once. The cost is that #2177 stays open for it until its user signs in with Basic again,
+  which stores the URL, or signs out. A sign-out's logout sends it nowhere
+  (`unscoped: 'withhold'`, below), so the two paths differ on purpose. To hold it to no URL instead, pass `'withhold'`
+  in both clients: each such user signs in again once.
+
 ## A write with no verdict never reads as failed
 
 The same rule decides what a failure says. [`isUnansweredWrite`](src/integrations/api/unansweredWrite.ts) is a request `isReadRequest` rejects, answered 502/503/504 or not at all (`ERR_NETWORK`, a timeout). [`describeError`](src/react-query/queryClient.ts) checks it before reading any body and returns "Outcome unknown … check whether it took effect before you try again", so the global mutation toast and every `describeError` caller say so with no copy of their own. Gate on status, never body (a gateway's body describes the gateway), and keep it to display: rewriting `error.message` would defeat `shouldKeepEvent`, which recognises timeouts and `Network Error` by message.
@@ -195,7 +223,8 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   Auth credential goes only to the URL it was entered for, which the sign-in stores with it; the logout to any other
   URL the entity is marked at carries that host's cookies instead (`crossTabMarkers.test.ts`, HarperFast/studio#1971).
   One stored before its URL was recorded rides on none of those logouts, since its URL can't be recovered: a sign-in
-  that falls back to Fabric Connect moves the marker and leaves the credential.
+  that falls back to Fabric Connect moves the marker and leaves the credential. Live requests still send that one
+  ([Instance clients send a stored Basic Auth credential only to its own URL](#instance-clients-send-a-stored-basic-auth-credential-only-to-its-own-url)).
 - **Signing out in one tab signs out every tab.** `signOutAllLocally` rewrites `Studio:AppSignOut`, and each other tab
   holding the app sign-in runs `clearAuthStateAfterSignOutElsewhere` on that `storage` event (`installCrossTabSignOut`).
   Without it, a tab learns the session ended only from its next central-manager request, whose 403 toasts as a
