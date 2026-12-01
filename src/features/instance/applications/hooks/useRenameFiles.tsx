@@ -110,11 +110,11 @@ export function useRenameFiles() {
 			return false;
 		}
 		try {
-			await readEnvFilesBeforeMoving(instanceParams, actualChanges);
-			if (
+			const givenUp = () =>
 				cancellation.signal.aborted
-				|| authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration
-			) {
+				|| authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+			await readEnvFilesBeforeMoving(instanceParams, actualChanges, givenUp);
+			if (givenUp()) {
 				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
 				return false;
 			}

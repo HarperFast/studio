@@ -52,8 +52,12 @@ export async function readFileToMove(request: Parameters<typeof getComponentFile
 export async function readEnvFilesBeforeMoving(
 	instanceParams: InstanceClientIdConfig,
 	changes: ReadonlyArray<{ from: string }>,
+	givenUp: () => boolean,
 ) {
 	for (const { from } of changes) {
+		if (givenUp()) {
+			return;
+		}
 		if (isProtectedEnvFile(from)) {
 			const [project, ...file] = from.split('/');
 			await readFileToMove({ ...instanceParams, project, file: file.join('/') });

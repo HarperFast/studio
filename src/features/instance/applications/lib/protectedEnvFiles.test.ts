@@ -90,7 +90,7 @@ describe('readFileToMove', () => {
 			{ from: 'my-app/.env.example' },
 			{ from: 'my-app/.env' },
 			{ from: 'my-app/config/.env.production' },
-		])).rejects.toThrow('my-app/config/.env.production is a protected .env file.');
+		], () => false)).rejects.toThrow('my-app/config/.env.production is a protected .env file.');
 		expect(vi.mocked(getComponentFile).mock.calls.map(([{ project, file }]) => `${project}/${file}`)).toEqual([
 			'my-app/.env',
 			'my-app/config/.env.production',

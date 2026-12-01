@@ -167,7 +167,10 @@ describe('useRenameFiles', () => {
 		const giveUp = new AbortController();
 
 		try {
-			const renaming = result.current([{ from: 'app/.env', to: 'other/.env' }], { signal: giveUp.signal });
+			const renaming = result.current([
+				{ from: 'app/.env', to: 'other/.env' },
+				{ from: 'app/config/.env.production', to: 'other/config/.env.production' },
+			], { signal: giveUp.signal });
 			await vi.waitFor(() => expect(getComponentFile).toHaveBeenCalledTimes(1));
 			interrupt(() => giveUp.abort());
 			finishRead();
