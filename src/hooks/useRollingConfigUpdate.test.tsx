@@ -647,6 +647,209 @@ describe('useRollingConfigUpdate, for a peer the fan-out did not reach or that r
 			}),
 		);
 	});
+
+	describe('and the note that members not restarted may have the configuration', () => {
+		const PENDING = 'may already have the new configuration saved';
+		const BESIDE_REFUSAL = 'Instances that were not restarted and did not refuse the change may already have the new '
+			+ 'configuration saved, and will apply it the next time they restart.';
+		const refusedWrite = (status: number, error = PINNED) =>
+			new AxiosError(`Request failed with status code ${status}`, AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+				status,
+				data: { error },
+			} as never);
+
+		/** The fan-out answers with `fanOut`, and Studio's own write to each of `refusing` is refused with a 400. */
+		function answer(fanOut: () => unknown, refusing: string[] = []) {
+			vi.mocked(setConfiguration).mockImplementation(async ({ instanceClient, ...changes }) => {
+				events.push(`${changes.replicated ? 'replicate' : 'write'} ${targetOf(instanceClient)}`);
+				if (changes.replicated) {
+					return fanOut() as never;
+				}
+				if (refusing.includes(targetOf(instanceClient))) {
+					throw refusedWrite(400);
+				}
+				return { message: 'ok' };
+			});
+		}
+
+		it('leaves it out when the only node not restarted is a peer that refused', async () => {
+			fanOutAnswers(refused('outside-peer.example.com'));
+
+			await save();
+
+			expect(events).toEqual([
+				'check ins-b',
+				'write ins-b',
+				'restart ins-b',
+				'replicate ins-b',
+				'check ins-a',
+				'restart ins-a',
+			]);
+			expect(finalError().title).toBe('Error');
+			expect(finalError().description).toContain(`Harper refused the change: outside-peer.example.com: ${PINNED}`);
+			expect(finalError().description).not.toContain(PENDING);
+		});
+
+		it('leaves it out when a listed member the fan-out reached refused, and Studio does not restart it', async () => {
+			useCluster([instance('ins-a', '5.2.0'), instance('ins-b', '5.2.0', { status: 'STOPPED' })]);
+			fanOutAnswers(refused('INS-B-REPL.example.com', 400));
+
+			await save();
+
+			expect(events).toEqual(['check ins-a', 'write ins-a', 'restart ins-a', 'replicate ins-a']);
+			expect(finalError().description).toBe(
+				'Failed to fully update cluster.\nOnly 1 "RUNNING" instance was restarted of 2 instances.\n'
+					+ `Harper refused the change: INS-B-REPL.example.com: ${PINNED}`,
+			);
+		});
+
+		it('leaves it out when the only member not restarted refused its own write', async () => {
+			useCluster([instance('ins-a', '5.2.0'), instance('ins-b', '5.2.0'), instance('ins-c', '5.2.0')]);
+			answer(() => ({
+				message: CONFIGURED,
+				replicated: [...acknowledging('ins-a-repl.example.com').replicated, unreachable('ins-b-repl.example.com')],
+			}), ['ins-b']);
+
+			await save();
+
+			expect(events).toEqual([
+				'check ins-c',
+				'write ins-c',
+				'restart ins-c',
+				'replicate ins-c',
+				'check ins-b',
+				'write ins-b',
+				'check ins-a',
+				'restart ins-a',
+			]);
+			expect(finalError().description).toContain(`Harper refused the change: ${PINNED}`);
+			expect(finalError().description).not.toContain(PENDING);
+		});
+
+		it('counts every member whose own write was refused, not only the one it names', async () => {
+			useCluster([
+				instance('ins-a', '5.2.0'),
+				instance('ins-b', '5.2.0'),
+				instance('ins-c', '5.2.0'),
+				instance('ins-d', '5.2.0'),
+			]);
+			answer(() => ({
+				message: CONFIGURED,
+				replicated: [
+					...acknowledging('ins-a-repl.example.com').replicated,
+					unreachable('ins-b-repl.example.com'),
+					unreachable('ins-c-repl.example.com'),
+				],
+			}), ['ins-b', 'ins-c']);
+			const onRefused = vi.fn();
+
+			await save({ onRefused });
+
+			expect(events).toEqual([
+				'check ins-d',
+				'write ins-d',
+				'restart ins-d',
+				'replicate ins-d',
+				'check ins-c',
+				'write ins-c',
+				'check ins-b',
+				'write ins-b',
+				'check ins-a',
+				'restart ins-a',
+			]);
+			expect(onRefused).toHaveBeenCalledExactlyOnceWith(PINNED);
+			expect(finalError().description).not.toContain(PENDING);
+		});
+
+		it('leaves out a member that is leaving the cluster', async () => {
+			useCluster([
+				instance('ins-a', '5.2.0'),
+				instance('ins-b', '5.2.0'),
+				instance('ins-c', '5.2.0', { status: 'TERMINATED' }),
+			]);
+			fanOutAnswers(refused('outside-peer.example.com'));
+
+			await save();
+
+			expect(finalError().description).toContain(`Harper refused the change: outside-peer.example.com: ${PINNED}`);
+			expect(finalError().description).not.toContain(PENDING);
+		});
+
+		it('keeps it, without the refusing members, when a member Cancel left may have the configuration', async () => {
+			vi.mocked(setConfiguration).mockImplementation(async ({ instanceClient, ...changes }) => {
+				events.push(`${changes.replicated ? 'replicate' : 'write'} ${targetOf(instanceClient)}`);
+				if (!changes.replicated) {
+					return { message: 'ok' };
+				}
+				cancel();
+				const { message, replicated } = acknowledging('ins-a-repl.example.com');
+				return { message, replicated: [...replicated, refused('outside-peer.example.com')] };
+			});
+
+			await save();
+
+			expect(events).toEqual(['check ins-b', 'write ins-b', 'restart ins-b', 'replicate ins-b']);
+			expect(finalError()).toEqual({
+				title: 'Cancelled',
+				description: `The config update was partially cancelled. ${BESIDE_REFUSAL}\n`
+					+ `Harper refused the change: outside-peer.example.com: ${PINNED}`,
+			});
+		});
+
+		it('keeps it, without the refusing members, when a node the cluster does not list applied it', async () => {
+			answer(() => ({
+				message: CONFIGURED,
+				replicated: [
+					...acknowledging('ins-a-repl.example.com', 'far-peer.example.com').replicated,
+					refused('outside-peer.example.com'),
+				],
+			}));
+
+			await save();
+
+			expect(finalError().description).toContain(`Harper refused the change: outside-peer.example.com: ${PINNED}`);
+			expect(finalError().description).toContain(`\n${BESIDE_REFUSAL}`);
+		});
+
+		it('keeps it when the fan-out got no answer, since it may have reached any peer', async () => {
+			useCluster([instance('ins-a', '5.2.0'), instance('ins-b', '5.2.0'), instance('ins-c', '5.2.0')]);
+			answer(() => {
+				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK);
+			}, ['ins-b']);
+
+			await save();
+
+			expect(events).toEqual([
+				'check ins-c',
+				'write ins-c',
+				'restart ins-c',
+				'replicate ins-c',
+				'check ins-b',
+				'write ins-b',
+				'check ins-a',
+				'write ins-a',
+				'restart ins-a',
+			]);
+			expect(finalError().description).toContain(`Harper refused the change: ${PINNED}`);
+			expect(finalError().description).toContain(`\n${BESIDE_REFUSAL}`);
+		});
+
+		it('keeps it when the fan-out leaves the name of a node it reached out', async () => {
+			answer(() => ({
+				message: CONFIGURED,
+				replicated: [
+					...acknowledging('ins-a-repl.example.com').replicated,
+					refused('outside-peer.example.com'),
+					{ status: 'failed', reason: 'Error: connect ECONNREFUSED 10.0.3.7:9933' },
+				],
+			}));
+
+			await save();
+
+			expect(finalError().description).toContain(`Harper refused the change: outside-peer.example.com: ${PINNED}`);
+			expect(finalError().description).toContain(`\n${BESIDE_REFUSAL}`);
+		});
+	});
 });
 
 describe('useRollingConfigUpdate on clusters that must not replicate', () => {

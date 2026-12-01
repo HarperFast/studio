@@ -79,7 +79,7 @@ describe('isConfigurationRefusalStatus', () => {
 		expect(isConfigurationRefusalStatus(status)).toBe(true);
 	});
 
-	it.each([undefined, 200, 401, 403, 404, 500, 502, '400'])('does not count %s', status => {
+	it.each([undefined, 200, 401, 403, 404, 408, 429, 500, 502, '400'])('does not count %s', status => {
 		expect(isConfigurationRefusalStatus(status)).toBe(false);
 	});
 });
@@ -96,17 +96,21 @@ describe('describePeerRefusal', () => {
 				'HdbError: Unable to update config, unrecognized config parameter: x',
 				'Unable to update config, unrecognized config parameter: x',
 			],
-			[404, 'Error: Error: a message of a kind Studio has not seen', 'a message of a kind Studio has not seen'],
-			[422, 'a reason with no prefix', 'a reason with no prefix'],
-			[499, '', 'status 499'],
+			[400, 'Error: Error: a message of a kind Studio has not seen', 'a message of a kind Studio has not seen'],
+			[409, 'a reason with no prefix', 'a reason with no prefix'],
+			[400, '', 'status 400'],
 		])('reads %s as a refusal, whatever the reason says', (statusCode, reason, expected) => {
 			expect(describePeerRefusal(failed(reason, statusCode))).toBe(expected);
 		});
 
-		it.each([500, 502, 503, 599])('reads %s as no refusal, even beside a refusal message', statusCode => {
-			expect(describePeerRefusal(failed(REFUSED.unrecognized, statusCode))).toBeUndefined();
-			expect(describePeerRefusal(failed(REFUSED.pinned, statusCode))).toBeUndefined();
-		});
+		// Studio's own write is held to the same two: any other status says nothing about the setting.
+		it.each([401, 403, 404, 408, 413, 422, 429, 499, 500, 502, 503, 599])(
+			'reads %s as no refusal, even beside a refusal message',
+			statusCode => {
+				expect(describePeerRefusal(failed(REFUSED.unrecognized, statusCode))).toBeUndefined();
+				expect(describePeerRefusal(failed(REFUSED.pinned, statusCode))).toBeUndefined();
+			},
+		);
 	});
 
 	describe('without a statusCode (an origin before harper-pro 5.5, or an answer that carried none)', () => {
@@ -183,6 +187,7 @@ describe('refusingReplicationPeers', () => {
 				{ node: 'ins-c.example.com', status: 'failed', reason: NOT_REFUSED.closedFirst },
 				{ node: 'ins-d.example.com', status: 'failed', reason: NOT_REFUSED.unparsableConfig, statusCode: 500 },
 				{ node: 'ins-e.example.com', status: 'failed', reason: REFUSED.unrecognized, statusCode: 400 },
+				{ node: 'ins-f.example.com', status: 'failed', reason: REFUSED.pinned, statusCode: 429 },
 			],
 		});
 

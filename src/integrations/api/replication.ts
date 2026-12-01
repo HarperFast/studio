@@ -69,6 +69,26 @@ export function acknowledgedReplicationNodes(response: unknown): Set<string> {
 	return acknowledged;
 }
 
+/**
+ * The lower-cased name of every peer a replicated operation reports on, whether or not it applied the operation, or
+ * undefined when the response may leave one out: no `replicated` array, or an entry without a node name.
+ */
+export function reportedReplicationNodes(response: unknown): Set<string> | undefined {
+	const replicated: unknown = (response as ReplicatedResponse | null | undefined)?.replicated;
+	if (!Array.isArray(replicated)) {
+		return undefined;
+	}
+	const nodes = new Set<string>();
+	for (const entry of replicated) {
+		const node: unknown = (entry as Partial<ReplicatedResponseFailure> | null)?.node;
+		if (typeof node !== 'string' || !node) {
+			return undefined;
+		}
+		nodes.add(node.toLowerCase());
+	}
+	return nodes;
+}
+
 export function rejectReplicationFailures(
 	response: Pick<AxiosResponse<ReplicatedResponse>, 'data'> & { config?: { keepReplicationFailures?: boolean } },
 ) {

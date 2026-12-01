@@ -47,20 +47,14 @@ export async function setConfiguration(
 
 /**
  * Whether a status is Harper refusing the change itself: 400, a setting it rejects, or 409, one an environment
- * variable defines. A 401 or 403 is about who sent the write, and a 5xx about the node failing to make it.
+ * variable defines or a restore in progress holds back. Those are the only statuses harper's `set_configuration`
+ * refuses with (`setConfiguration` in `config/configUtils.ts`, `fenceMembershipChange` in
+ * `server/replicationMembership.ts`). Any other says nothing about the setting: a 401 or 403 is about who sent the
+ * write, a 408 or 429 about when, and a 5xx about the node failing to make it. A peer's `statusCode` is read the same
+ * way, so a peer that answers with one of those reads as an unknown outcome, as an unreachable one does.
  */
 export function isConfigurationRefusalStatus(status: unknown): boolean {
 	return status === 400 || status === 409;
-}
-
-/**
- * Whether a peer's own answer turned the change down: any 4xx. harper-pro sets a failed peer's `statusCode` only from
- * that peer's answer, never for a connection failure, and a peer runs an operation forwarded by an authenticated node
- * without checking its permissions (`replication/replicationConnection.ts`, `OPERATION_REQUEST`), so a 4xx there is
- * about the request. Studio's own write is held to 400 and 409, because its 403 is the signed-in user's permission.
- */
-function isPeerRefusalStatus(statusCode: number): boolean {
-	return statusCode >= 400 && statusCode < 500;
 }
 
 // What may come before a peer's own error message: the `Error: ` harper-pro's origin wraps it in, then its class.
@@ -92,8 +86,9 @@ const UNCODED_PEER_REFUSALS = [
 /**
  * Harper's own reason when a peer refused a fanned-out `set_configuration`, or undefined when the entry does not
  * show one: a peer that was unreachable, timed out, or failed some other way, or a reason Studio does not know.
- * A `statusCode` decides it when the peer reported one. Without one the outcome is unknown, so only the reason's
- * text is read.
+ * A `statusCode` decides it when the peer reported one, by the rule Studio's own write follows: harper-pro sets it only
+ * from the peer's own answer, never for a connection failure. Without one the outcome is unknown, so only the reason's
+ * text is read; those patterns can go once every harper-pro Studio supports sends `statusCode` (5.5 and later).
  */
 export function describePeerRefusal(entry: unknown): string | undefined {
 	const { status, reason, statusCode } = (entry ?? {}) as Partial<ReplicatedResponseFailure>;
@@ -101,7 +96,7 @@ export function describePeerRefusal(entry: unknown): string | undefined {
 		return undefined;
 	}
 	if (typeof statusCode === 'number') {
-		return isPeerRefusalStatus(statusCode)
+		return isConfigurationRefusalStatus(statusCode)
 			? reason.replace(PEER_ERROR_PREFIX, '').trim() || `status ${statusCode}`
 			: undefined;
 	}

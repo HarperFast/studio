@@ -7,6 +7,7 @@ import {
 	type ReplicatedResponseFailure,
 	type ReplicatedResponseSuccess,
 	replicationFailed,
+	reportedReplicationNodes,
 } from '@/integrations/api/replication';
 import { describe, expect, it } from 'vitest';
 
@@ -166,6 +167,34 @@ describe('acknowledgedReplicationNodes', () => {
 		}],
 	])('reads %s as reaching no one', (_label, response) => {
 		expect(acknowledgedReplicationNodes(response)).toEqual(new Set());
+	});
+});
+
+describe('reportedReplicationNodes', () => {
+	it('names every peer it reports on, lower-cased, whether it applied the operation or failed', () => {
+		expect(reportedReplicationNodes({
+			message: 'ok',
+			replicated: [answered('Node-A.example.com'), failure('NODE-B', 'timeout'), { node: 'node-c' }],
+		}))
+			.toEqual(new Set(['node-a.example.com', 'node-b', 'node-c']));
+	});
+
+	it('reads an empty list as reporting on no peer', () => {
+		expect(reportedReplicationNodes({ message: 'ok', replicated: [] })).toEqual(new Set());
+	});
+
+	it.each([
+		['no replicated array', { message: 'ok' }],
+		['a non-array replicated', { message: 'ok', replicated: 'yes' }],
+		['a bare string', 'Configuration successfully set.'],
+		['undefined', undefined],
+		['null', null],
+		['a null entry', { message: 'ok', replicated: [answered('node-a'), null] }],
+		['an entry with no node', { message: 'ok', replicated: [answered('node-a'), { status: 'failed', reason: 'x' }] }],
+		['an empty node name', { message: 'ok', replicated: [answered('node-a'), failure('', 'x')] }],
+		['a node name that is not text', { message: 'ok', replicated: [{ node: 42, message: 'ok' }] }],
+	])('reads %s as not naming every peer', (_label, response) => {
+		expect(reportedReplicationNodes(response)).toBeUndefined();
 	});
 });
 
