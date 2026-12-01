@@ -11,6 +11,7 @@ export interface PendingConfigurationParams {
 	restartedIds: ReadonlySet<string>;
 	/** Whether it was a refusal, per instance Studio's own write failed on. Being later, it outranks the fan-out. */
 	ownWriteRefused: ReadonlyMap<string, boolean>;
+	/** Lower-cased nodes whose refusal of the fan-out stands. */
 	refusingNodes: ReadonlySet<string>;
 	/** Lower-cased nodes the fan-out reported on; undefined when it may have reached others too. */
 	fanOutNodes: ReadonlySet<string> | undefined;

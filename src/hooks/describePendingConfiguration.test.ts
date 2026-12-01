@@ -10,7 +10,6 @@ import {
 const member = (id: string, status = 'RUNNING') => ({ id, status, replicationFqdn: `${id}-repl.example.com` });
 const node = (id: string) => `${id}-repl.example.com`;
 
-// ins-a was restarted; ins-b and ins-c were not.
 function pending(overrides: Partial<PendingConfigurationParams> = {}) {
 	return describePendingConfiguration({
 		allInstances: [member('ins-a'), member('ins-b'), member('ins-c')],
@@ -41,7 +40,7 @@ describe('describePendingConfiguration', () => {
 			expect(pending(overrides)).toBeUndefined();
 		});
 
-		it('matching a refusing node to its member whatever the case of either', () => {
+		it("matching a refusing node to its member whatever the case of the member's name", () => {
 			expect(pending({
 				allInstances: [member('ins-a'), { ...member('ins-b'), replicationFqdn: 'INS-B-REPL.example.com' }],
 				refusingNodes: new Set([node('ins-b')]),
