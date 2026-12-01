@@ -369,10 +369,13 @@ function parseTypeRef(src: string, i: number): { type: TypeRef; end: number } | 
 	return { type: { kind: 'named', name, nonNull }, end: i };
 }
 
-/** Skip only spaces/tabs (not newlines), so field parsing stays on one logical line. */
+/**
+ * Skip what `skipWhitespace` skips except line breaks, so field parsing stays on one logical line. The two agree on
+ * every other character, a non-breaking space included, so a comment after one still ends its own field's line.
+ */
 function skipInlineWhitespace(src: string, i: number): number {
 	let j = i;
-	while (j < src.length && (src[j] === ' ' || src[j] === '\t' || src[j] === ',')) {
+	while (j < src.length && /[^\S\r\n]|,/.test(src[j])) {
 		j++;
 	}
 	return j;
@@ -391,7 +394,7 @@ function skipInlineWhitespace(src: string, i: number): number {
 function skipToContinuedDirective(src: string, i: number, comments?: string[]): number {
 	const inline = skipInlineWhitespace(src, i);
 	let ahead = skipWhitespace(src, inline);
-	const crossedLineBreak = src.slice(inline, ahead).includes('\n');
+	const crossedLineBreak = src[inline] === '\n' || src[inline] === '\r';
 	const skipped: string[] = [];
 	while (comments && crossedLineBreak && src[ahead] === '#') {
 		const end = skipLineComment(src, ahead);

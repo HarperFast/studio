@@ -315,6 +315,16 @@ describe('full-text fields', () => {
 		expect(table.fields.map(field => [field.name, field.lineComment])).toEqual([['id', '# key'], ['name', undefined]]);
 	});
 
+	it('keeps a comment after a non-breaking space on the field line with that field', () => {
+		const source = 'type T @table {\n\tid: ID @primaryKey\n\ttitle: String\u00a0# note\n\tprice: Float\n}\n';
+		const table = firstTable(parse(source));
+		expect(table.fields.map(field => [field.name, field.lineComment, field.leadingComments])).toEqual([
+			['id', undefined, []],
+			['title', '# note', []],
+			['price', undefined, []],
+		]);
+	});
+
 	it('writes an edited @fullText as a block below its field, and reads it back the same', () => {
 		const doc = parse(DOCS_LAYOUT);
 		const table = firstTable(doc);
@@ -552,7 +562,7 @@ describe('a comment between a field and its continued directive', () => {
 		['on the field line', ['\tsearch: FullText # searches the id', '\t\t@fullText(fields: [{ name: "id" }])']],
 		[
 			'on the field line after a non-breaking space',
-			['\tsearch: FullText # searches the id', '\t\t@fullText(fields: [{ name: "id" }])'],
+			['\tsearch: FullText\u00a0# searches the id', '\t\t@fullText(fields: [{ name: "id" }])'],
 		],
 		['after a directive in the run', ['\tname: String @indexed', '\t\t# the owner', '\t\t@relationship(from: "id")']],
 	])('still keeps the table as text for a comment %s, which the model has no place for', (_, fieldLines) => {
