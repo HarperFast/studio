@@ -75,12 +75,19 @@ describe('SecretsManager delivery tier — Add', () => {
 		renderManager();
 		await openAddWithKeyValue();
 
-		// Scoped is the default: the example reads the live accessor and subscribes for rotations,
-		// never touching process.env.
+		// Scoped is the default: the example reads the live accessor, never touching process.env.
 		expect(exampleText()).toContain("import { secrets } from 'harper';");
+		expect(exampleText()).toContain('const value = secrets.NEW_KEY;');
+		expect(exampleText()).not.toContain('subscribe');
+		expect(exampleText()).not.toContain('process.env');
+
+		// The rotation subscription is one click away.
+		const rotationToggle = screen.getByRole('button', { name: /handle rotations/i });
+		expect(rotationToggle.getAttribute('aria-expanded')).toBe('false');
+		fireEvent.click(rotationToggle);
 		expect(exampleText()).toContain('let value = secrets.NEW_KEY;');
 		expect(exampleText()).toContain("secrets.subscribe('NEW_KEY')");
-		expect(exampleText()).not.toContain('process.env');
+		expect(screen.getByRole('button', { name: /hide rotation handling/i }).getAttribute('aria-expanded')).toBe('true');
 
 		// The example links out to the Harper secrets docs for deeper reading.
 		const docsLink = screen.getByRole('link', { name: /learn more about secrets/i });
@@ -149,7 +156,7 @@ describe('SecretsManager delivery tier — Edit', () => {
 			selectedName: 'DB_PASSWORD',
 			renderEditExtras: () => <div data-testid="live-grants">grants</div>,
 		});
-		await waitFor(() => expect(exampleText()).toContain('let value = secrets.DB_PASSWORD;'));
+		await waitFor(() => expect(exampleText()).toContain('const value = secrets.DB_PASSWORD;'));
 		// Tier matches what's stored (scoped, unchanged), so the live grant_secret editor is safe.
 		expect(screen.getByTestId('live-grants')).toBeTruthy();
 	});
@@ -167,7 +174,7 @@ describe('SecretsManager delivery tier — Edit', () => {
 		// Flip to scoped without saving: the secret is still processEnv server-side, so a live
 		// grant_secret would be rejected — show the "save first" hint instead of the editor.
 		fireEvent.click(screen.getAllByRole('radio')[0]);
-		await waitFor(() => expect(exampleText()).toContain('let value = secrets.TOKEN;'));
+		await waitFor(() => expect(exampleText()).toContain('const value = secrets.TOKEN;'));
 		expect(screen.queryByTestId('live-grants')).toBeNull();
 		expect(screen.getByText(/save this as a scoped secret first/i)).toBeTruthy();
 	});

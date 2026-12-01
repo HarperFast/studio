@@ -36,9 +36,14 @@ function quote(name: string): string {
 /**
  * The code a component uses to read a secret of the given tier. `name` is the stored secret name;
  * an empty/whitespace name falls back to {@link SECRET_NAME_PLACEHOLDER} so the example still reads
- * sensibly while the user is typing.
+ * sensibly while the user is typing. `rotation: false` gives the scoped tier's read alone, without
+ * the subscription; the global tier has no rotation stream, so it ignores the option.
  */
-export function buildSecretAccessExample(name: string, tier: SecretTier): string {
+export function buildSecretAccessExample(
+	name: string,
+	tier: SecretTier,
+	{ rotation = true }: { rotation?: boolean } = {},
+): string {
 	const key = name.trim() || SECRET_NAME_PLACEHOLDER;
 	const identifier = isJsIdentifier(key);
 
@@ -55,6 +60,14 @@ export function buildSecretAccessExample(name: string, tier: SecretTier): string
 	// `secrets.subscribe(name)` streams the current value then each rotation (harper#1787) — so read
 	// the value immediately, then subscribe in a fire-and-forget task that never blocks module load.
 	const read = identifier ? `secrets.${key}` : `secrets[${quote(key)}]`;
+	if (!rotation) {
+		return [
+			"import { secrets } from 'harper';",
+			'',
+			"// Read at your module's top level, while the component loads.",
+			`const value = ${read};`,
+		].join('\n');
+	}
 	return [
 		"import { secrets } from 'harper';",
 		'',

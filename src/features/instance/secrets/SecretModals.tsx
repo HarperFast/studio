@@ -5,6 +5,7 @@
  * injected — the dialogs own the form shell, validation, toasts, and the deliberate
  * click-to-reveal affordance.
  */
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
 	Dialog,
@@ -23,11 +24,12 @@ import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { revealFieldErrorOnEnter } from '@/components/ui/form/revealFieldErrorOnEnter';
 import { Input } from '@/components/ui/input';
+import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { ENV_KEY_REGEX, ENV_VALUE_MASK } from '@/lib/env/envFile';
 import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { EyeIcon, Save, Trash2 } from 'lucide-react';
+import { EyeIcon, Save, Trash2, TriangleAlertIcon } from 'lucide-react';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -141,7 +143,7 @@ export function AddSecretModal({
 						name="add-secret-form"
 						onSubmit={form.handleSubmit(onSubmitClick)}
 						onKeyDown={revealFieldErrorOnEnter(form)}
-						className="grid gap-4 my-4"
+						className="grid gap-5"
 					>
 						<DialogHeader>
 							<DialogTitle>Add Secret</DialogTitle>
@@ -153,9 +155,18 @@ export function AddSecretModal({
 							name="key"
 							render={({ field }) => (
 								<FormItem>
-									<FormLabel className="pb-1">Key</FormLabel>
+									<FormLabel>Key</FormLabel>
 									<FormControl>
-										<Input type="text" autoComplete="off" autoCapitalize="off" autoFocus={true} {...field} />
+										<Input
+											type="text"
+											autoComplete="off"
+											autoCapitalize="off"
+											spellCheck={false}
+											autoFocus={true}
+											placeholder="e.g. STRIPE_API_KEY"
+											className="font-mono"
+											{...field}
+										/>
 									</FormControl>
 									<FormMessage />
 								</FormItem>
@@ -167,15 +178,24 @@ export function AddSecretModal({
 							name="value"
 							render={({ field }) => (
 								<FormItem>
-									<FormLabel className="pb-1">Value</FormLabel>
-									{valueDescription && <FormDescription>{valueDescription}</FormDescription>}
+									<FormLabel>Value</FormLabel>
 									<FormControl>
-										<Textarea autoComplete="off" autoCapitalize="off" rows={3} {...field} />
+										<Textarea
+											autoComplete="off"
+											autoCapitalize="off"
+											spellCheck={false}
+											rows={3}
+											className="font-mono text-sm"
+											{...field}
+										/>
 									</FormControl>
+									{valueDescription && <FormDescription className="text-xs">{valueDescription}</FormDescription>}
 									<FormMessage />
 								</FormItem>
 							)}
 						/>
+
+						{delivery && <Separator />}
 
 						{delivery && (
 							<SecretDeliveryPicker
@@ -317,9 +337,9 @@ export function EditSecretModal({
 		<Dialog onOpenChange={closeModal} open={true}>
 			<DialogContent aria-describedby={undefined}>
 				<Form {...form}>
-					<form onSubmit={form.handleSubmit(onSubmitClick)} className="grid gap-4 my-4">
+					<form onSubmit={form.handleSubmit(onSubmitClick)} className="grid gap-5">
 						<DialogHeader>
-							<DialogTitle>{name}</DialogTitle>
+							<DialogTitle className="font-mono break-all">{name}</DialogTitle>
 							<DialogDescription>{description}</DialogDescription>
 						</DialogHeader>
 
@@ -328,23 +348,33 @@ export function EditSecretModal({
 							name="value"
 							render={({ field }) => (
 								<FormItem>
-									<FormLabel className="pb-1">{currentValue !== undefined ? 'Value' : 'New value'}</FormLabel>
-									{valueDescription && <FormDescription>{valueDescription}</FormDescription>}
+									<div className="flex min-h-7 items-center justify-between gap-2">
+										<FormLabel>{currentValue !== undefined ? 'Value' : 'New value'}</FormLabel>
+										{currentValue !== undefined && !revealed && (
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+												onClick={onRevealClick}
+											>
+												<EyeIcon /> Reveal current value
+											</Button>
+										)}
+									</div>
 									<FormControl>
 										<Textarea
 											autoComplete="off"
 											autoCapitalize="off"
+											spellCheck={false}
 											autoFocus={true}
 											rows={3}
+											className="font-mono text-sm"
 											placeholder={currentValue !== undefined && !revealed ? ENV_VALUE_MASK : undefined}
 											{...field}
 										/>
 									</FormControl>
-									{currentValue !== undefined && !revealed && (
-										<Button type="button" variant="defaultOutline" size="sm" onClick={onRevealClick}>
-											<EyeIcon /> Reveal current value
-										</Button>
-									)}
+									{valueDescription && <FormDescription className="text-xs">{valueDescription}</FormDescription>}
 									<FormMessage />
 								</FormItem>
 							)}
@@ -353,11 +383,21 @@ export function EditSecretModal({
 						{delivery
 							? (
 								<>
+									<Separator />
 									<SecretDeliveryPicker
 										name={name}
 										tier={tier}
 										onTierChange={setTier}
 										disabled={busy}
+										notice={tierChanged && !isDirty && (
+											<Alert variant="warning">
+												<TriangleAlertIcon />
+												<AlertDescription>
+													Re-enter the value above to save this change — a stored secret can’t be read back to
+													re-encrypt automatically.
+												</AlertDescription>
+											</Alert>
+										)}
 										// The live grants editor (grant_secret/revoke_secret) only applies to scoped
 										// secrets — the picker shows it under the scoped option and hides it for env vars.
 										// On an *unsaved* switch to scoped the secret is still processEnv server-side, so
@@ -371,12 +411,6 @@ export function EditSecretModal({
 											)
 											: children}
 									/>
-									{tierChanged && !isDirty && (
-										<p className="text-sm text-amber-600 dark:text-amber-500">
-											Re-enter the value above to save this change — a stored secret can’t be read back to re-encrypt
-											automatically.
-										</p>
-									)}
 								</>
 							)
 							: children}
