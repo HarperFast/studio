@@ -1,7 +1,7 @@
 import { ProgressBar } from '@/components/ProgressBar';
-import { deletedClusterStatuses } from '@/config/clusterStatuses';
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { describePendingConfiguration } from '@/hooks/describePendingConfiguration';
 import { getClusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import { Instance } from '@/integrations/api/api.patch';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
@@ -44,48 +44,6 @@ interface RollingConfigUpdateResponse {
 	/** Settles once the attempt is over, whatever its outcome; `onRestartedSuccessfully` says it reached every instance. */
 	onConfigUpdate: (params: Record<string, unknown>) => Promise<void>;
 	isPending: boolean;
-}
-
-const MAY_BE_PENDING =
-	'Instances that were not restarted may already have the new configuration saved, and will apply it the next time they restart.';
-const MAY_BE_PENDING_BESIDE_REFUSAL =
-	'Instances that were not restarted and did not refuse the change may already have the new configuration saved, and will apply it the next time they restart.';
-
-interface PendingConfigurationParams {
-	allInstances: Instance[];
-	restartedIds: ReadonlySet<string>;
-	/** Whether it was a refusal, per instance Studio's own write failed on. Being later, it outranks the fan-out. */
-	ownWriteRefused: ReadonlyMap<string, boolean>;
-	refusingNodes: ReadonlySet<string>;
-	/** Lower-cased nodes the fan-out reported on; undefined when it may have reached others too. */
-	fanOutNodes: ReadonlySet<string> | undefined;
-}
-
-/**
- * The note that members Studio did not restart may hold the change unapplied, or undefined when every one of them
- * refused it. `DESIGN.md` says which members count.
- */
-function describePendingConfiguration(
-	{ allInstances, restartedIds, ownWriteRefused, refusingNodes, fanOutNodes }: PendingConfigurationParams,
-): string | undefined {
-	const refused: boolean[] = [];
-	for (const instance of allInstances) {
-		if (restartedIds.has(instance.id) || (instance.status && deletedClusterStatuses.includes(instance.status))) {
-			continue;
-		}
-		const node = instance.replicationFqdn?.toLowerCase();
-		refused.push(ownWriteRefused.get(instance.id) ?? (!!node && refusingNodes.has(node)));
-	}
-	const listedNodes = new Set(allInstances.map(instance => instance.replicationFqdn?.toLowerCase()));
-	for (const node of new Set([...fanOutNodes ?? [], ...refusingNodes])) {
-		if (!listedNodes.has(node)) {
-			refused.push(refusingNodes.has(node));
-		}
-	}
-	if (fanOutNodes && refused.every(Boolean)) {
-		return undefined;
-	}
-	return refused.some(Boolean) ? MAY_BE_PENDING_BESIDE_REFUSAL : MAY_BE_PENDING;
 }
 
 // 400 is a setting Harper rejects; 409 one an environment variable defines (`Cannot set …: HARPER_SET_CONFIG defines it`,
