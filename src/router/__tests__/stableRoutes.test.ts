@@ -4,6 +4,7 @@ import { ResetPassword } from '@/features/auth/ResetPassword';
 import { SignIn } from '@/features/auth/SignIn';
 import { SignUp } from '@/features/auth/SignUp';
 import { VerifyEmail } from '@/features/auth/VerifyEmail';
+import { ChangeRequestPage } from '@/features/changeRequests/ChangeRequestPage';
 import { ClusterHome } from '@/features/cluster/ClusterHome';
 import { Instances } from '@/features/cluster/Instances';
 import { Scaling } from '@/features/cluster/Scaling';
@@ -30,6 +31,7 @@ const params: Record<string, string> = {
 	clusterId: 'clu-tc9pqw20vrks2zik',
 	instanceId: 'ins-tc9pqw20vrks2zik-1',
 	deploymentId: 'v3',
+	changeRequestId: '86b2f0a4-3c1e-4f7d-9b0e-2a6d5c8e1f43',
 };
 
 const pages = {
@@ -38,6 +40,7 @@ const pages = {
 	'/{organizationId}': ClustersList,
 	'/{organizationId}/new-cluster': UpsertCluster,
 	'/{organizationId}/billing': PaymentMethodsDisplay,
+	'/{organizationId}/change-requests/{changeRequestId}': ChangeRequestPage,
 	'/{organizationId}/{clusterId}': ClusterHome,
 	'/{organizationId}/{clusterId}/instances': Instances,
 	'/{organizationId}/{clusterId}/usage': UsagePage,

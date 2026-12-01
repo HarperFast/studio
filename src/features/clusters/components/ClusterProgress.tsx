@@ -19,14 +19,17 @@ import { useEffect, useMemo, useState } from 'react';
  * 	2. Updating (Provisioning or Cloning)
  * 	3. Running (Running or Updated)
  */
-export function ClusterProgress({ cluster, forceProgressBarVisible }: {
+export function ClusterProgress({ cluster, forceProgressBarVisible, refusalIsAnAnswer }: {
 	cluster: Pick<Cluster, 'status' | 'id'>;
 	forceProgressBarVisible?: boolean;
+	/** For a viewer who may not be able to read the cluster: a 403 on its poll is neither toasted nor reported. */
+	refusalIsAnAnswer?: boolean;
 }) {
 	const [showProgress, setShowProgress] = useState(forceProgressBarVisible || false);
 
+	const clusterQuery = getClusterInfoQueryOptions(showProgress && cluster.id, 2_000);
 	const { data: clusterById } = useQuery(
-		getClusterInfoQueryOptions(showProgress && cluster.id, 2_000),
+		refusalIsAnAnswer ? { ...clusterQuery, meta: { ...clusterQuery.meta, refusalIsAnAnswer: true } } : clusterQuery,
 	);
 
 	useEffect(function showProgressIfPendingOrUpdating() {
