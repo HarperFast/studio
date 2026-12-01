@@ -74,7 +74,6 @@ describe('logs view contracts', () => {
 	it('still opens bookmarks built with the fingerprint DESIGN.md documents', () => {
 		const built: [ReadLogItem['level'], string, string][] = [
 			['error', 'secret token: abc', '1243htu'],
-			// The two e2e/tests/logs.anon.spec.ts writes by hand.
 			['error', 'Error: request failed\n    at handler (api.ts:83:12)', '1f8qa9i'],
 			['error', 'Server clock ahead', '1rdd1kz'],
 			// UTF-16 code units: hashing code points gives alho8k, UTF-8 bytes 1ecvc98.
