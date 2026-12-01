@@ -118,7 +118,6 @@ export function useRenameFiles() {
 				const newProject = newParts.shift()!;
 				const newFile = newParts.join('/');
 
-				// Throws for a protected `.env`, whose values Harper withholds, before this file is written or dropped.
 				const fileContents = await readFileToMove({
 					...instanceParams,
 					file: oldFile,

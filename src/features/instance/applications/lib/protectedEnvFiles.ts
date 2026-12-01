@@ -24,7 +24,6 @@ function firstProtectedFile(entry: DirectoryEntry | FileEntry): FileEntry | unde
 	return undefined;
 }
 
-/** Why the entry, or a file under it, can't be renamed or moved; undefined when it can. */
 export function protectedMoveRefusal(entry: DirectoryEntry | FileEntry): string | undefined {
 	const file = firstProtectedFile(entry);
 	if (!file) {
@@ -38,7 +37,6 @@ export function protectedMoveRefusal(entry: DirectoryEntry | FileEntry): string 
 		+ 'lose them.';
 }
 
-/** Reads a file to copy it to its new path, and throws before anything is written if Harper withheld its contents. */
 export async function readFileToMove(request: Parameters<typeof getComponentFile>[0]) {
 	const contents = await getComponentFile(request);
 	if (contents.protected) {

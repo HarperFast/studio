@@ -98,7 +98,11 @@ export function RenameFileModal() {
 
 	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile } = useEditorView();
 	const { canRename } = useEntryActions(openedEntry);
-	const refusal = useMemo(() => openedEntry && protectedMoveRefusal(openedEntry), [openedEntry]);
+	const refusal = useMemo(
+		() => isModalOpen && openedEntry ? protectedMoveRefusal(openedEntry) : undefined,
+		[isModalOpen, openedEntry],
+	);
+	const cancelButton = useRef<HTMLButtonElement>(null);
 	// Shortcuts set the flag without checking; left set, it would open the dialog on a later entry.
 	useEffect(() => {
 		if (isModalOpen && !canRename) {
@@ -136,7 +140,7 @@ export function RenameFileModal() {
 	}, [form, openedEntry?.name]);
 
 	const submitForm = useCallback(async (data: z.infer<typeof RenameFileSchema>) => {
-		if (!openedEntry || protectedMoveRefusal(openedEntry)) {
+		if (!openedEntry || refusal) {
 			return;
 		}
 		const to = renameFileInPath(openedEntry.path, data.name);
@@ -238,6 +242,7 @@ export function RenameFileModal() {
 		instanceParams,
 		openedEntry,
 		queryClient,
+		refusal,
 		reloadRootEntries,
 		renameFiles,
 		setIsPending,
@@ -256,10 +261,13 @@ export function RenameFileModal() {
 				// The bare `autoFocus` attribute loses a focus race here: the context menu
 				// is closing as this dialog opens, and its focus teardown lands on <body>
 				// after the input would have been focused. Drive focus explicitly on open
-				// (deferred a frame so it wins), selecting the pre-filled name to retype.
+				// (deferred a frame so it wins), selecting the pre-filled name to retype, or
+				// on Cancel when a protected file leaves the name disabled.
 				onOpenAutoFocus={event => {
 					event.preventDefault();
-					requestAnimationFrame(() => form.setFocus('name', { shouldSelect: true }));
+					requestAnimationFrame(() =>
+						refusal ? cancelButton.current?.focus() : form.setFocus('name', { shouldSelect: true })
+					);
 				}}
 			>
 				<Form {...form}>
@@ -301,7 +309,7 @@ export function RenameFileModal() {
 
 						<DialogFooter>
 							<div className="flex justify-between w-full">
-								<Button type="button" variant="ghostOutline" onClick={onCancelClick}>
+								<Button ref={cancelButton} type="button" variant="ghostOutline" onClick={onCancelClick}>
 									Cancel
 								</Button>
 								<Button

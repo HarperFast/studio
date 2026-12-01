@@ -174,6 +174,19 @@ describe('RenameFileModal', () => {
 			expect(state.renameFiles).not.toHaveBeenCalled();
 		});
 
+		it('puts focus on Cancel, since the name it would focus is disabled', async () => {
+			state.openedEntry = env;
+			renderWithQueryClient(<RenameFileModal />);
+
+			await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' })));
+		});
+
+		it('still focuses the name for a file it can rename', async () => {
+			renderWithQueryClient(<RenameFileModal />);
+
+			await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Name')));
+		});
+
 		it('sends nothing when the file turns out protected after a new name was typed', async () => {
 			state.openedEntry = { ...env, protected: undefined };
 			const client = new QueryClient();
@@ -186,7 +199,6 @@ describe('RenameFileModal', () => {
 			await typeName('.env.old');
 			await waitFor(() => expect(renameButton().disabled).toBe(false));
 
-			// The tree reloads with the flag while the dialog is open.
 			state.openedEntry = env;
 			rerender(ui());
 			expect((screen.getByLabelText('Name') as HTMLInputElement).disabled).toBe(true);
