@@ -31,7 +31,7 @@ const cluster = {
 } as Cluster;
 
 afterEach(() => {
-	for (const id of ['clu-1', 'ins-1', 'ins-2']) {
+	for (const id of ['clu-1', 'ins-1', 'ins-2', 'ins-9']) {
 		authStore.signOutLocally(id);
 	}
 	localStorage.clear();
@@ -70,12 +70,20 @@ describe(useClusterInstanceSignIn, () => {
 		expect(readSignInCluster('clu-1')).toBeNull();
 	});
 
-	it("gives the login no cluster for an instance the cluster doesn't list", async () => {
+	it("gives the login no cluster for an instance the route names that the cluster doesn't list", async () => {
 		await signIn(undefined, 'ins-elsewhere');
 
 		expect(mutate).toHaveBeenCalledWith(
 			expect.objectContaining({ entityId: 'ins-elsewhere', clusterId: undefined }),
 			expect.anything(),
 		);
+	});
+
+	it("records no cluster with the sign-in of an instance the cluster doesn't list", async () => {
+		await signIn(member('ins-9'));
+
+		expect(storedSignInMarkers()).toEqual({ 'ins-9': 'https://ins-9.example.test:9925/' });
+		expect(readSignInCluster('ins-9')).toBeNull();
+		expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ clusterId: undefined }), expect.anything());
 	});
 });

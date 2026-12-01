@@ -28,7 +28,9 @@ export function useClusterInstanceSignIn({
 	const submitForm = useCallback(async (formData: z.infer<typeof UsernameSignInSchema>) => {
 		// Recorded with an instance's sign-in, so the cluster's sign-out reaches it when it can't list the instances. Only
 		// for an instance the cluster lists: the route's instance id can name any.
-		const signIn = { clusterId: instance && cluster?.id };
+		const signIn = {
+			clusterId: cluster?.instances?.some((candidate) => candidate.id === instance?.id) ? cluster.id : undefined,
+		};
 		submitInstanceLogin(
 			{
 				...formData,
