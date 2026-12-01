@@ -50,12 +50,16 @@ export function getInstanceClient(
 	}
 
 	const basicAuth = authStore.checkForBasicAuth(id);
+	// Only to the URL it was entered for. A client built for any other URL goes out without it, on that host's cookies,
+	// so after an address change it fails as signed out. One stored without its URL still goes anywhere (DESIGN.md).
+	const sendableBasicAuth = authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
 
 	// In Fabric Connect mode we obtain a JWT via the proxy (see authStore.establishFabricConnectAuth)
 	// and then talk to the instance directly with a Bearer token instead of routing every operation
 	// through the proxy. Basic auth and explicit proxy requests (forceFabricConnect) take precedence —
 	// except when forceOperationToken is set (the establish probe, which must verify the JWT it just
-	// minted even if a stale basic-auth entry exists for this id).
+	// minted even if a stale basic-auth entry exists for this id). A credential entered for another URL takes precedence
+	// too, so such a client sends neither it nor the token, as `connectsThroughProxy` assumes.
 	const operationToken = forceFabricConnect || disableFabricConnect || (basicAuth && !forceOperationToken)
 		? undefined
 		: authStore.getOperationToken(id);
@@ -71,8 +75,8 @@ export function getInstanceClient(
 	}
 
 	const client = axios.create({
-		auth: fabricConnect || operationToken ? undefined : basicAuth,
-		withCredentials: fabricConnect || (!basicAuth && !operationToken),
+		auth: fabricConnect || operationToken ? undefined : sendableBasicAuth,
+		withCredentials: fabricConnect || (!sendableBasicAuth && !operationToken),
 		timeout: 60000,
 		headers: {
 			'Content-Type': 'application/json',

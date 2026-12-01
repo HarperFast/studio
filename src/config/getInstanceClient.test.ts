@@ -10,26 +10,42 @@ function stubAuthStore({
 	operationToken,
 	fabricConnect = false,
 	basicAuth,
+	basicAuthUrl = DIRECT_URL,
 }: {
 	operationToken?: string;
 	fabricConnect?: boolean;
 	basicAuth?: { username: string; password: string };
+	/** The URL the stored credential was entered for; `null` stores it without one, as sign-ins did before #2167. */
+	basicAuthUrl?: string | null;
 }) {
 	vi.spyOn(authStore, 'getOperationToken').mockReturnValue(operationToken);
 	vi.spyOn(authStore, 'checkForFabricConnect').mockReturnValue(fabricConnect);
-	vi.spyOn(authStore, 'checkForBasicAuth').mockReturnValue(basicAuth);
 	vi.spyOn(authStore, 'getOperationsUrl').mockReturnValue(DIRECT_URL);
+	const url = basicAuthUrl === null ? {} : { url: basicAuthUrl };
+	authStore.flagForBasicAuth(INSTANCE_ID, basicAuth ? { ...basicAuth, ...url } : null);
 }
 
 function authHeader(client: ReturnType<typeof getInstanceClient>): unknown {
 	return (client.defaults.headers as Record<string, unknown>).Authorization;
 }
 
-describe('getInstanceClient', () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-	});
+/** The request `client` puts on the wire: axios's own fetch adapter builds it, and only `fetch` is stubbed. */
+async function sentRequest(client: ReturnType<typeof getInstanceClient>): Promise<Request> {
+	const fetch = vi.fn((_input: URL | Request | string, _init?: RequestInit) =>
+		Promise.resolve(new Response('{}', { headers: { 'Content-Type': 'application/json' } }))
+	);
+	client.defaults.adapter = 'fetch';
+	client.defaults.env = { fetch };
+	await client.post('/', { operation: 'user_info' });
+	return fetch.mock.calls[0][0] as Request;
+}
 
+afterEach(() => {
+	vi.restoreAllMocks();
+	localStorage.clear();
+});
+
+describe('getInstanceClient', () => {
 	it('connects directly with a Bearer token when a Fabric Connect JWT is held', () => {
 		stubAuthStore({ operationToken: 'jwt-abc', fabricConnect: true });
 
@@ -112,11 +128,90 @@ describe('getInstanceClient', () => {
 	});
 });
 
-describe('connectsThroughProxy', () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
+describe('a stored Basic Auth credential', () => {
+	const basicAuth = { username: 'admin', password: 'pw' };
+	const BASIC = `Basic ${btoa('admin:pw')}`;
+	const OLD_URL = 'https://old-address.example.com:9925/';
+
+	it('goes to the URL it was entered for', async () => {
+		stubAuthStore({ basicAuth });
+
+		const request = await sentRequest(getInstanceClient({ id: INSTANCE_ID }));
+
+		expect(request.url).toBe(DIRECT_URL);
+		expect(request.headers.get('Authorization')).toBe(BASIC);
+		expect(request.credentials).toBe('omit');
 	});
 
+	it.each([
+		['the stored sign-in URL', {}, OLD_URL],
+		['a URL its caller names', { operationsUrl: 'https://my-instance.example.com:9926/' }, DIRECT_URL],
+		['another port', { port: 9926 }, DIRECT_URL],
+		['another scheme', { secure: false }, DIRECT_URL],
+		['another path on its host', { operationsUrl: 'https://my-instance.example.com:9925/other/' }, DIRECT_URL],
+	])("stays off a client built for %s it was not entered for, which goes on that host's cookies", async (
+		_,
+		params,
+		enteredFor,
+	) => {
+		stubAuthStore({ basicAuth, basicAuthUrl: enteredFor });
+
+		const request = await sentRequest(getInstanceClient({ id: INSTANCE_ID, ...params }));
+
+		expect(request.headers.get('Authorization')).toBeNull();
+		expect(request.credentials).toBe('include');
+	});
+
+	it.each([
+		['without its trailing slash', 'https://my-instance.example.com:9925'],
+		['in capitals', 'HTTPS://MY-INSTANCE.EXAMPLE.COM:9925/'],
+	])('goes to the URL it was entered for when that was spelled %s', async (_, enteredFor) => {
+		stubAuthStore({ basicAuth, basicAuthUrl: enteredFor });
+
+		const request = await sentRequest(getInstanceClient({ id: INSTANCE_ID }));
+
+		expect(request.headers.get('Authorization')).toBe(BASIC);
+	});
+
+	it('goes to a default port however either side spells it', async () => {
+		stubAuthStore({ basicAuth, basicAuthUrl: 'https://my-instance.example.com:443/' });
+
+		const request = await sentRequest(
+			getInstanceClient({ id: INSTANCE_ID, operationsUrl: 'https://my-instance.example.com' }),
+		);
+
+		expect(request.headers.get('Authorization')).toBe(BASIC);
+	});
+
+	it("goes to a relative URL, such as Local Studio's, only as it was entered", () => {
+		stubAuthStore({ basicAuth, basicAuthUrl: '/' });
+
+		expect(getInstanceClient({ id: INSTANCE_ID, operationsUrl: '/' }).defaults.auth).toEqual(basicAuth);
+		expect(getInstanceClient({ id: INSTANCE_ID }).defaults.auth).toBeUndefined();
+	});
+
+	it.each([DIRECT_URL, OLD_URL])('stored before its URL was recorded, still goes to %s', async (operationsUrl) => {
+		stubAuthStore({ basicAuth, basicAuthUrl: null });
+		expect(localStorage.getItem(`Studio:BasicAuth:${INSTANCE_ID}`)).toBe(btoa(JSON.stringify(basicAuth)));
+
+		const request = await sentRequest(getInstanceClient({ id: INSTANCE_ID, operationsUrl }));
+
+		expect(request.headers.get('Authorization')).toBe(BASIC);
+		expect(request.credentials).toBe('omit');
+	});
+
+	it('entered for another URL still outranks a Fabric Connect token, so neither goes', async () => {
+		stubAuthStore({ basicAuth, basicAuthUrl: OLD_URL, operationToken: 'jwt-abc' });
+
+		const request = await sentRequest(getInstanceClient({ id: INSTANCE_ID }));
+
+		expect(request.url).toBe(DIRECT_URL);
+		expect(request.headers.get('Authorization')).toBeNull();
+		expect(request.credentials).toBe('include');
+	});
+});
+
+describe('connectsThroughProxy', () => {
 	const basicAuth = { username: 'admin', password: 'pw' };
 
 	it.each([
@@ -124,6 +219,11 @@ describe('connectsThroughProxy', () => {
 		['the Fabric Connect flag with no token', { fabricConnect: true }, true],
 		['basic auth under the Fabric Connect flag', { operationToken: 'jwt-abc', fabricConnect: true, basicAuth }, true],
 		['basic auth alone', { operationToken: 'jwt-abc', basicAuth }, false],
+		[
+			'basic auth for another URL under the Fabric Connect flag',
+			{ operationToken: 'jwt-abc', fabricConnect: true, basicAuth, basicAuthUrl: 'https://old.example.com:9925/' },
+			true,
+		],
 		['no token, flag, or basic auth', {}, false],
 	])('agrees with the client getInstanceClient builds for %s', (_name, auth, expected) => {
 		stubAuthStore(auth);

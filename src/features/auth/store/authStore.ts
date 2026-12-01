@@ -427,7 +427,7 @@ class AuthStore {
 		return undefined;
 	}
 
-	/** `url`: the operations URL the credential was entered for, the only one a sign-out's logout sends it to. */
+	/** `url`: the operations URL the credential was entered for, the only one any client sends it to (`basicAuthFor`). */
 	public flagForBasicAuth(id: EntityIds, credentials: null | { username: string; password: string; url?: string }) {
 		if (credentials !== null) {
 			this.writeStoredItem(this.basicAuthKeyPrefix + id, btoa(JSON.stringify(credentials)));
@@ -738,10 +738,21 @@ class AuthStore {
 		return stored && { username: stored.username, password: stored.password };
 	}
 
-	/** None for a credential stored before it recorded its URL, since that URL can't be told now. */
-	private basicAuthFor(id: EntityIds, url: string | undefined): undefined | { username: string; password: string } {
+	/**
+	 * The stored credential, for a request to `url`, only if it was entered for that URL. One stored before the sign-in
+	 * recorded its URL has nothing to hold it to: `unscoped` says whether it goes everywhere or nowhere (DESIGN.md).
+	 */
+	public basicAuthFor(
+		id: EntityIds,
+		url: string | undefined,
+		{ unscoped }: { unscoped: 'send' | 'withhold' },
+	): undefined | { username: string; password: string } {
 		const stored = this.readBasicAuth(id);
-		return stored?.url && stored.url === url ? { username: stored.username, password: stored.password } : undefined;
+		if (!stored) {
+			return undefined;
+		}
+		const sendable = stored.url ? isSameUrl(stored.url, url) : unscoped === 'send';
+		return sendable ? { username: stored.username, password: stored.password } : undefined;
 	}
 
 	private readBasicAuth(id: EntityIds): undefined | { username: string; password: string; url?: string } {
@@ -783,9 +794,10 @@ class AuthStore {
 				return null;
 			}
 			const instanceClient = getInstanceClient({ id: entityId, operationsUrl });
-			// Another URL the entity is marked at gets the logout with only that host's cookies, as a cookie sign-in does.
+			// The client already leaves off a credential entered for another URL. A logout also leaves off one stored without
+			// its URL, which live clients still send, and goes with that host's cookies instead, as a cookie sign-in does.
 			if (instanceClient.defaults.auth) {
-				const credential = this.basicAuthFor(entityId, instanceClient.defaults.baseURL);
+				const credential = this.basicAuthFor(entityId, instanceClient.defaults.baseURL, { unscoped: 'withhold' });
 				instanceClient.defaults.auth = credential;
 				instanceClient.defaults.withCredentials = !credential;
 			}
@@ -1211,6 +1223,22 @@ function signedOutUser(announcement: string): unknown {
 		return (JSON.parse(announcement) as { user?: unknown } | null)?.user;
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * The same URL however it is spelled (`https://h:9925` and `https://h:9925/`, `https://h:443/` and `https://h/`), never
+ * just the same origin. A relative one, such as Local Studio's `/`, matches only as written.
+ */
+function isSameUrl(stored: string, url: string | undefined): boolean {
+	return url !== undefined && canonicalUrl(stored) === canonicalUrl(url);
+}
+
+function canonicalUrl(url: string): string {
+	try {
+		return new URL(url).href;
+	} catch {
+		return url;
 	}
 }
 
