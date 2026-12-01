@@ -56,7 +56,6 @@ const targetSchema = z.object({
 });
 type LogTarget = z.infer<typeof targetSchema>;
 
-// Producers of bookmark links in Studio import this rather than copy it (DESIGN.md).
 export function logFingerprint(log: Pick<ReadLogItem, 'level' | 'message'>): string {
 	let hash = 2166136261;
 	const text = JSON.stringify([log.level, log.message]);
