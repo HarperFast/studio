@@ -391,9 +391,9 @@ function skipInlineWhitespace(src: string, i: number): number {
 function skipToContinuedDirective(src: string, i: number, comments?: string[]): number {
 	const inline = skipInlineWhitespace(src, i);
 	let ahead = skipWhitespace(src, inline);
+	const crossedLineBreak = src.slice(inline, ahead).includes('\n');
 	const skipped: string[] = [];
-	// Only a line break moves `ahead` past `inline`, so a comment on this line is never collected.
-	while (comments && ahead > inline && src[ahead] === '#') {
+	while (comments && crossedLineBreak && src[ahead] === '#') {
 		const end = skipLineComment(src, ahead);
 		skipped.push(src.slice(ahead, end).trim());
 		ahead = skipWhitespace(src, end);

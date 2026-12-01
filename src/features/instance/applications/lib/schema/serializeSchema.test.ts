@@ -550,6 +550,10 @@ describe('a comment between a field and its continued directive', () => {
 
 	it.each([
 		['on the field line', ['\tsearch: FullText # searches the id', '\t\t@fullText(fields: [{ name: "id" }])']],
+		[
+			'on the field line after a non-breaking space',
+			['\tsearch: FullText # searches the id', '\t\t@fullText(fields: [{ name: "id" }])'],
+		],
 		['after a directive in the run', ['\tname: String @indexed', '\t\t# the owner', '\t\t@relationship(from: "id")']],
 	])('still keeps the table as text for a comment %s, which the model has no place for', (_, fieldLines) => {
 		const source = tableLines(fieldLines).join('\n');
