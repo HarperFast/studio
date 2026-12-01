@@ -112,8 +112,8 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 		setSigningOut(true);
 		try {
 			const fullCluster = await getClusterInfo(cluster.id).catch((err: unknown) => {
-				// Debug, as the logout below. The card's own record comes from the organization, which lists its clusters
-				// without their instances, so they come from the cluster's details last read, while those are still cached.
+				// Not console.error, which RUM files as an error (#1658). The card's own record, from the organization,
+				// lists no instances, so they come from the cluster's details last read, if still cached.
 				console.debug('Cluster lookup failed, using its cached details', err instanceof Error ? err.message : err);
 				return queryClient.getQueryData(getClusterInfoQueryOptions(cluster.id).queryKey);
 			});

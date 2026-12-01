@@ -89,10 +89,9 @@ function memberLogouts() {
 	}));
 }
 
-let queryClient: QueryClient;
+const queryClient = new QueryClient();
 
 beforeEach(() => {
-	queryClient = new QueryClient();
 	memberLogout.mockImplementation(async (config) => loggedOut(config));
 	axios.defaults.adapter = memberLogout as AxiosAdapter;
 	vi.spyOn(console, 'debug').mockImplementation(() => undefined);
@@ -286,7 +285,6 @@ describe('ClusterCard Direct Sign Out', () => {
 			expect(signedOut(id), id).toEqual(cleared);
 		}
 		expect(clusterClient.post).toHaveBeenCalledExactlyOnceWith('/', { operation: 'logout' });
-		// The RUM SDK files every console.error as an error; debug isn't collected, and gets the message only.
 		expect(consoleError).not.toHaveBeenCalled();
 		expect(console.debug).toHaveBeenCalledWith(expect.any(String), lookupFailure.message);
 	});
