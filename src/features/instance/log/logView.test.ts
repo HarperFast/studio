@@ -4,6 +4,7 @@ import { logKey, mergeReadLogs } from './hooks/mergeReadLogs';
 import {
 	DEFAULT_LOG_FILTERS,
 	localDateTime,
+	logFingerprint,
 	logMatchesTarget,
 	parseLogTarget,
 	surroundingFilters,
@@ -58,11 +59,33 @@ describe('logs view contracts', () => {
 		expect(href).not.toContain('secret');
 		expect(href).not.toContain('private');
 		const target = parseLogTarget(new URLSearchParams(new URL(href).hash.split('?')[1]).get('log'))!;
-		expect(target.source).toBe('system.log');
+		expect(target).toStrictEqual({
+			timestamp: log.timestamp,
+			node: 'node-a',
+			thread: 'http/2',
+			fingerprint: '1243htu',
+			source: 'system.log',
+		});
 		expect(validateLogSearch({ log: target })).toEqual({ log: target });
 		expect(validateLogSearch({ log: JSON.stringify(target) })).toEqual({ log: target });
 		expect(logMatchesTarget(log, target)).toBe(true);
 		expect(logMatchesTarget({ ...log, message: 'different' }, target)).toBe(false);
+	});
+	it('still opens bookmarks built with the fingerprint DESIGN.md documents', () => {
+		const built: [ReadLogItem['level'], string, string][] = [
+			['error', 'secret token: abc', '1243htu'],
+			// The two e2e/tests/logs.anon.spec.ts writes by hand.
+			['error', 'Error: request failed\n    at handler (api.ts:83:12)', '1f8qa9i'],
+			['error', 'Server clock ahead', '1rdd1kz'],
+			// UTF-16 code units: hashing code points gives alho8k, UTF-8 bytes 1ecvc98.
+			['warn', 'café \u{1F680}', 'o53jff'],
+		];
+		for (const [level, message, fingerprint] of built) {
+			const entry = { ...log, level, message };
+			expect(logFingerprint(entry)).toBe(fingerprint);
+			const bookmark = { timestamp: log.timestamp, node: 'node-a', thread: 'http/2', fingerprint, source: 'hdb.log' };
+			expect(logMatchesTarget(entry, parseLogTarget(JSON.stringify(bookmark))!)).toBe(true);
+		}
 	});
 	it('ignores malformed, overlong, and out-of-range link targets', () => {
 		for (
