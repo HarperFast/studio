@@ -56,7 +56,6 @@ interface PendingConfigurationParams {
 	restartedIds: ReadonlySet<string>;
 	/** Whether it was a refusal, per instance Studio's own write failed on. Being later, it outranks the fan-out. */
 	ownWriteRefused: ReadonlyMap<string, boolean>;
-	/** Lower-cased nodes whose refusal of the fan-out stands. */
 	refusingNodes: ReadonlySet<string>;
 	/** Lower-cased nodes the fan-out reported on; undefined when it may have reached others too. */
 	fanOutNodes: ReadonlySet<string> | undefined;
@@ -64,8 +63,7 @@ interface PendingConfigurationParams {
 
 /**
  * The note that members Studio did not restart may hold the change unapplied, or undefined when every one of them
- * refused it. They are each listed instance not restarted and not leaving the cluster, and each node the fan-out
- * reported on that the cluster does not list. A fan-out that may have reached nodes it did not name keeps the note.
+ * refused it. `DESIGN.md` says which members count.
  */
 function describePendingConfiguration(
 	{ allInstances, restartedIds, ownWriteRefused, refusingNodes, fanOutNodes }: PendingConfigurationParams,
@@ -204,7 +202,7 @@ export function useRollingConfigUpdate(
 			const answeredNodes = new Set<string>();
 			const restartedIds = new Set<string>();
 			const ownWriteRefused = new Map<string, boolean>();
-			// No node is reached until a fan-out runs.
+			// Empty rather than unknown: without a fan-out, Studio wrote no node it does not list.
 			let fanOutNodes: ReadonlySet<string> | undefined = new Set<string>();
 			let instancesRestarted = 0;
 			let instancesUnanswered = 0;
