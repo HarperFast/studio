@@ -369,10 +369,7 @@ function parseTypeRef(src: string, i: number): { type: TypeRef; end: number } | 
 	return { type: { kind: 'named', name, nonNull }, end: i };
 }
 
-/**
- * Skip what `skipWhitespace` skips except line breaks, so field parsing stays on one logical line. The two agree on
- * every other character, a non-breaking space included, so a comment after one still ends its own field's line.
- */
+/** Skip what `skipWhitespace` skips except line breaks, so field parsing stays on one logical line. */
 function skipInlineWhitespace(src: string, i: number): number {
 	let j = i;
 	while (j < src.length && /[^\S\r\n]|,/.test(src[j])) {
@@ -381,8 +378,13 @@ function skipInlineWhitespace(src: string, i: number): number {
 	return j;
 }
 
+/** True when a line break (`\n`, or the `\r` of a CRLF) is at `i`. */
+function lineEndsAt(src: string, i: number): boolean {
+	return src[i] === '\n' || src[i] === '\r';
+}
+
 /**
- * Skip spaces/tabs, and also line breaks when the next thing after them is a directive, so a field's
+ * Skip inline whitespace, and also line breaks when the next thing after them is a directive, so a field's
  * directives may continue onto following lines. Otherwise stops at the end of the line, which keeps
  * an inline `# …` comment attached to the field.
  *
@@ -394,9 +396,8 @@ function skipInlineWhitespace(src: string, i: number): number {
 function skipToContinuedDirective(src: string, i: number, comments?: string[]): number {
 	const inline = skipInlineWhitespace(src, i);
 	let ahead = skipWhitespace(src, inline);
-	const crossedLineBreak = src[inline] === '\n' || src[inline] === '\r';
 	const skipped: string[] = [];
-	while (comments && crossedLineBreak && src[ahead] === '#') {
+	while (comments && lineEndsAt(src, inline) && src[ahead] === '#') {
 		const end = skipLineComment(src, ahead);
 		skipped.push(src.slice(ahead, end).trim());
 		ahead = skipWhitespace(src, end);
