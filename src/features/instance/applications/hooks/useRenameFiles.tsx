@@ -14,8 +14,8 @@ import {
 	moveEditedPath,
 } from '@/features/instance/applications/lib/editorPathState';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { readFileToMove } from '@/features/instance/applications/lib/protectedEnvFiles';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
-import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
@@ -118,7 +118,8 @@ export function useRenameFiles() {
 				const newProject = newParts.shift()!;
 				const newFile = newParts.join('/');
 
-				const fileContents = await getComponentFile({
+				// Throws for a protected `.env`, whose values Harper withholds, before this file is written or dropped.
+				const fileContents = await readFileToMove({
 					...instanceParams,
 					file: oldFile,
 					project: oldProject,

@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
+import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
+import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { OUTCOME_UNKNOWN_TITLE, UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook } from '@testing-library/react';
@@ -29,12 +31,12 @@ const dropSent = {
 	data: JSON.stringify({ operation: 'drop_component' }),
 } as InternalAxiosRequestConfig;
 
-function rename() {
+function rename(from = 'app/old.js', to = 'app/new.js') {
 	const queryClient = new QueryClient();
 	const { result } = renderHook(() => useRenameFiles(), {
 		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
 	});
-	return result.current([{ from: 'app/old.js', to: 'app/new.js' }]);
+	return result.current([{ from, to }]);
 }
 
 describe('useRenameFiles', () => {
@@ -64,5 +66,47 @@ describe('useRenameFiles', () => {
 			'Rename Failed',
 			expect.objectContaining({ id: 'rename-toast', description: 'Unable to locate project' }),
 		);
+	});
+
+	it('stops at a protected .env, before writing the copy or dropping the original', async () => {
+		vi.mocked(getComponentFile).mockResolvedValueOnce({
+			project: 'app',
+			file: '.env',
+			birthtime: '',
+			size: 20,
+			protected: true,
+			keys: ['API_KEY'],
+			message: 'API_KEY=********\n',
+		});
+
+		await expect(rename('app/.env', 'app/.env.old')).resolves.toBe(false);
+
+		expect(setComponentFile).not.toHaveBeenCalled();
+		expect(dropComponent).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith(
+			'Rename Failed',
+			expect.objectContaining({
+				id: 'rename-toast',
+				description: expect.stringContaining('app/.env is a protected .env file.'),
+			}),
+		);
+	});
+
+	it('still copies and drops an .env file Harper returned in full, as before 5.2', async () => {
+		vi.mocked(getComponentFile).mockResolvedValueOnce({
+			project: 'app',
+			file: '.env',
+			birthtime: '',
+			size: 12,
+			message: 'QVBJX0tFWT1yZWFs',
+		});
+		vi.mocked(dropComponent).mockResolvedValue({ message: 'dropped' });
+
+		await expect(rename('app/.env', 'app/.env.old')).resolves.toBe(true);
+
+		expect(setComponentFile).toHaveBeenCalledWith(
+			expect.objectContaining({ project: 'app', file: '.env.old', payload: 'QVBJX0tFWT1yZWFs' }),
+		);
+		expect(dropComponent).toHaveBeenCalledWith(expect.objectContaining({ project: 'app', file: '.env' }));
 	});
 });

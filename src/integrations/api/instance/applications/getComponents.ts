@@ -47,6 +47,11 @@ export interface APIFileEntry {
 	 * `measureProjectPackage`.
 	 */
 	size?: number;
+	/**
+	 * Harper >= 5.2 sets it on a secret-bearing `.env` file, whose values `get_component_file` never returns (harper
+	 * `v5.4.2:components/operations.ts:1576`). Older versions don't send it.
+	 */
+	protected?: boolean;
 }
 
 export async function getComponents({ instanceClient }: InstanceClientIdConfig) {

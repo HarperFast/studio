@@ -4,6 +4,7 @@ import { isDirectory } from '@/features/instance/applications/context/isDirector
 import { isProtectedPath } from '@/features/instance/applications/context/isProtectedComponentPackage';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { useRenameFiles } from '@/features/instance/applications/hooks/useRenameFiles';
+import { protectedMoveRefusal } from '@/features/instance/applications/lib/protectedEnvFiles';
 import { confirmOverwrite } from '@/features/instance/applications/modals/confirmOverwrite';
 import { useGlobalShortcutKeys } from '@/features/instance/applications/shortcuts';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
@@ -85,6 +86,14 @@ export function ApplicationsSidebar() {
 					description: 'That component is managed by Harper and keeps this instance in the load balancer.',
 				});
 				return;
+			}
+			for (const item of droppedItems) {
+				const entry = items[String(item.index)]?.data;
+				const refusal = entry && protectedMoveRefusal(entry);
+				if (refusal) {
+					toast.error('Move refused', { description: refusal });
+					return;
+				}
 			}
 			switch (target.targetType) {
 				case 'item': {

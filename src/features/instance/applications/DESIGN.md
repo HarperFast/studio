@@ -57,6 +57,16 @@ session storage persisted and from the keys the store holds only in memory (`ref
 The assistant's `setComponentFile` tool leaves the buffer alone: it writes to a file the person may be editing, which
 is a conflict between two editors rather than a path naming a different file.
 
+## A protected `.env` file can't be renamed or moved
+
+A rename or move copies each file and drops the old path, and from Harper 5.2 the copy of a protected `.env` file
+would be its masked rendering: `get_component_file` never returns its values, and `set_component_file` writes whatever
+it is sent (#2204). So [`protectedEnvFiles`](lib/protectedEnvFiles.ts) refuses one, or a folder holding one, before
+anything is written: the Rename dialog says why and offers no Rename, a drag in the tree is refused with a toast, and a
+folder rename checks again in the listing it moves from. The copy itself refuses a read that answers `protected`, in
+case the tree didn't know. Older Harper flags nothing and returns the raw text, so its `.env` files move as before. A
+real rename needs a move operation in Harper.
+
 ## Saving a file
 
 The editor's save settles in the mutation's own `onSuccess`, from the request alone
