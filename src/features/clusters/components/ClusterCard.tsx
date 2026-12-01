@@ -9,7 +9,7 @@ import { isLocalStudio } from '@/config/constants';
 import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { describeSyncSummary } from '@/features/cluster/cloneProgress';
-import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
+import { getClusterInfo, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { clusterSignInIds } from '@/features/cluster/terminatedClusterSignIns';
 import { CardLinkAffordance, ClusterCardAction } from '@/features/clusters/components/ClusterCardAction';
 import { ClusterContainerOpModals } from '@/features/clusters/components/ClusterContainerOpModals';
@@ -111,9 +111,11 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 	const onSignOutClick = useCallback(async () => {
 		setSigningOut(true);
 		try {
-			const fullCluster = await getClusterInfo(cluster.id).catch((err) => {
-				console.error('Failed to lookup cluster details, proceeding without checking instances.', err);
-				return null;
+			const fullCluster = await getClusterInfo(cluster.id).catch((err: unknown) => {
+				// Debug, as the logout below. The card's own record comes from the organization, which lists its clusters
+				// without their instances, so they come from the cluster's details last read, while those are still cached.
+				console.debug('Cluster lookup failed, using its cached details', err instanceof Error ? err.message : err);
+				return queryClient.getQueryData(getClusterInfoQueryOptions(cluster.id).queryKey);
 			});
 			// Not awaited: it forgets the members before its first await and its logouts never reject, so waiting would
 			// only hold the card's menu on a member that doesn't answer.
@@ -129,7 +131,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 		} finally {
 			setSigningOut(false);
 		}
-	}, [cluster, instanceClient]);
+	}, [cluster, instanceClient, queryClient]);
 
 	const onTryAgainClick = useCallback(() => {
 		setSavedClusterState(cluster);
