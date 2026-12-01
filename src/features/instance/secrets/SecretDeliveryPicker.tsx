@@ -52,7 +52,7 @@ export function SecretDeliveryPicker({
 	tier: SecretTier;
 	onTierChange: (tier: SecretTier) => void;
 	disabled?: boolean;
-	/** Shown right under the tier cards, so it appears below the choice that caused it. */
+	/** Rendered below the cards, so the card just clicked doesn't move under the pointer. */
 	notice?: ReactNode;
 	/** Grants editor to show under the scoped option (pending-grants on add, live editor on edit). */
 	grantsSlot?: ReactNode;

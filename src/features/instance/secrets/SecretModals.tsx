@@ -394,7 +394,7 @@ export function EditSecretModal({
 												<TriangleAlertIcon />
 												<AlertDescription>
 													Re-enter the value above to save this change — a stored secret can’t be read back to
-													re-encrypt automatically.
+													re‑encrypt automatically.
 												</AlertDescription>
 											</Alert>
 										)}

@@ -1,8 +1,4 @@
-/**
- * The shared frame of both grants editors — PendingGrantsInput (add flow, collected locally) and
- * SecretGrantsEditor (edit flow, applied live) — so the two read the same: heading, guidance, the
- * granted applications as removable chips, then the picker passed as `children`.
- */
+/** Shared by the add flow's PendingGrantsInput and the edit flow's live SecretGrantsEditor. */
 import { Badge } from '@/components/ui/badge';
 import { XIcon } from 'lucide-react';
 import { ReactNode } from 'react';
@@ -18,7 +14,6 @@ export function GrantedApplications({
 	description: ReactNode;
 	grants: string[];
 	onRemove: (granted: string) => void;
-	/** The remove button's verb, e.g. "Remove" before the secret exists, "Revoke" once grants are live. */
 	removeLabel: string;
 	disabled?: boolean;
 	children: ReactNode;

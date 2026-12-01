@@ -88,17 +88,17 @@ async function serve(page: Page) {
 	});
 }
 
-/**
- * Fails when the dialog scrolls sideways or anything in it reaches past its right edge, unless an ancestor inside the
- * dialog clips it within that edge. The report names the outermost such elements and the preformatted text among them,
- * which is usually what widened the rest.
- */
+/** Only a scroll container may hold content wider than the dialog; hidden overflow would hide a clipped control. */
 async function expectNoHorizontalOverflow(dialog: Locator) {
 	const report = await dialog.evaluate((root) => {
-		const rootRight = root.getBoundingClientRect().right;
+		const rootRect = root.getBoundingClientRect();
+		const rootRight = rootRect.right;
 		const clippedInside = (element: Element) => {
 			for (let parent = element.parentElement; parent && parent !== root; parent = parent.parentElement) {
-				if (getComputedStyle(parent).overflowX !== 'visible' && parent.getBoundingClientRect().right <= rootRight + 1) {
+				if (
+					['auto', 'scroll'].includes(getComputedStyle(parent).overflowX)
+					&& parent.getBoundingClientRect().right <= rootRight + 1
+				) {
 					return true;
 				}
 			}
@@ -119,7 +119,9 @@ async function expectNoHorizontalOverflow(dialog: Locator) {
 			text: (element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60),
 		});
 		return {
+			dialogLeft: Math.round(rootRect.left),
 			dialogRight: Math.round(rootRight),
+			viewportWidth: window.innerWidth,
 			dialogScrollWidth: root.scrollWidth,
 			dialogClientWidth: root.clientWidth,
 			offendingCount: offending.length,
@@ -131,6 +133,8 @@ async function expectNoHorizontalOverflow(dialog: Locator) {
 	const details = JSON.stringify(report, null, 2);
 	expect.soft(report.offendingCount, details).toBe(0);
 	expect.soft(report.dialogScrollWidth, details).toBeLessThanOrEqual(report.dialogClientWidth);
+	expect.soft(report.dialogLeft, details).toBeGreaterThanOrEqual(0);
+	expect.soft(report.dialogRight, details).toBeLessThanOrEqual(report.viewportWidth);
 }
 
 async function openAddDialog(page: Page) {
@@ -155,7 +159,6 @@ test('add dialog fits its content in both delivery tiers', async ({ page }, test
 	await page.screenshot({ path: testInfo.outputPath('add-scoped-light-page.png') });
 	await expectNoHorizontalOverflow(dialog);
 
-	// The rotation-handling example carries the longest lines, so it must fit too.
 	await dialog.getByRole('button', { name: /handle rotations/i }).click();
 	await expect(dialog.getByText('secrets.subscribe', { exact: false })).toBeVisible();
 	await dialog.screenshot({ path: testInfo.outputPath('add-scoped-rotation-light.png') });
@@ -187,6 +190,7 @@ test('add dialog fits its content on a narrow viewport', async ({ page }, testIn
 
 	await dialog.getByRole('button', { name: /handle rotations/i }).click();
 	await expect(dialog.getByText('secrets.subscribe', { exact: false })).toBeVisible();
+	await dialog.screenshot({ path: testInfo.outputPath('add-scoped-rotation-narrow.png') });
 	await expectNoHorizontalOverflow(dialog);
 });
 
@@ -200,5 +204,10 @@ test('edit dialog for a scoped secret fits its content', async ({ page }, testIn
 	await expect(dialog.getByText('billing-service')).toBeVisible();
 	await dialog.screenshot({ path: testInfo.outputPath('edit-scoped-light.png') });
 	await page.screenshot({ path: testInfo.outputPath('edit-scoped-light-page.png') });
+	await expectNoHorizontalOverflow(dialog);
+
+	await dialog.getByRole('radio', { name: /Environment variable/ }).click();
+	await expect(dialog.getByText(/Re-enter the value above/)).toBeVisible();
+	await dialog.screenshot({ path: testInfo.outputPath('edit-tier-change-light.png') });
 	await expectNoHorizontalOverflow(dialog);
 });

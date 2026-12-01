@@ -1,7 +1,6 @@
 /**
  * A copyable, syntax-free code snippet showing how a component reads a secret of a given delivery
  * tier. The example is name-aware (dot vs bracket access) — see {@link buildSecretAccessExample}.
- * The scoped tier opens on the plain read; its rotation subscription is one click away.
  */
 import { Button } from '@/components/ui/button';
 import { writeToClipboard } from '@/hooks/useCopyToClipboard';
@@ -35,9 +34,9 @@ export function SecretAccessExample({ name, tier }: { name: string; tier: Secret
 	// around it — every grid above it would otherwise grow to the longest line.
 	return (
 		<div className="contain-inline-size overflow-hidden rounded-lg border border-border bg-muted/40">
-			<div className="flex h-9 items-center justify-between gap-2 border-b border-border pr-1 pl-3">
+			<div className="flex min-h-9 flex-wrap items-center justify-between gap-x-2 border-b border-border py-1 pr-1 pl-3">
 				<span className="text-xs font-medium text-muted-foreground">In your component</span>
-				<div className="flex items-center gap-0.5">
+				<div className="ml-auto flex shrink-0 items-center gap-0.5">
 					{rotatable && (
 						<Button
 							type="button"
@@ -48,7 +47,7 @@ export function SecretAccessExample({ name, tier }: { name: string; tier: Secret
 							aria-controls={codeId}
 							onClick={() => setShowRotation((current) => !current)}
 						>
-							{showRotation ? 'Hide rotation handling' : 'Handle rotations'}
+							Handle rotations
 							<ChevronDownIcon className={cn('size-3.5 transition-transform', showRotation && 'rotate-180')} />
 						</Button>
 					)}

@@ -1,8 +1,7 @@
 /**
  * A local, API-free grants collector for the Add-secret flow: the secret doesn't exist yet, so
  * grants can't be persisted with grant_secret (as the edit flow's live SecretGrantsEditor does) —
- * they're gathered here and submitted in the initial set_secret call. It shares GrantedApplications
- * and ComponentGrantCombobox with SecretGrantsEditor, so the two read the same.
+ * they're gathered here and submitted in the initial set_secret call.
  */
 import { useCallback } from 'react';
 import { ComponentGrantCombobox } from './ComponentGrantCombobox';

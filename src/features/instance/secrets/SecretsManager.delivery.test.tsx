@@ -81,13 +81,12 @@ describe('SecretsManager delivery tier — Add', () => {
 		expect(exampleText()).not.toContain('subscribe');
 		expect(exampleText()).not.toContain('process.env');
 
-		// The rotation subscription is one click away.
 		const rotationToggle = screen.getByRole('button', { name: /handle rotations/i });
 		expect(rotationToggle.getAttribute('aria-expanded')).toBe('false');
 		fireEvent.click(rotationToggle);
 		expect(exampleText()).toContain('let value = secrets.NEW_KEY;');
 		expect(exampleText()).toContain("secrets.subscribe('NEW_KEY')");
-		expect(screen.getByRole('button', { name: /hide rotation handling/i }).getAttribute('aria-expanded')).toBe('true');
+		expect(rotationToggle.getAttribute('aria-expanded')).toBe('true');
 
 		// The example links out to the Harper secrets docs for deeper reading.
 		const docsLink = screen.getByRole('link', { name: /learn more about secrets/i });
