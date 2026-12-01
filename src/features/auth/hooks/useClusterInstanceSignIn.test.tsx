@@ -38,11 +38,11 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-async function signIn(instance: Instance | undefined) {
+async function signIn(instance: Instance | undefined, entityId = instance?.id ?? cluster.id) {
 	mutate.mockImplementation((_, { onSuccess }) => onSuccess({ message: 'Login successful', user }));
 	const instanceParams = {
-		entityId: instance?.id ?? cluster.id,
-		entityType: instance ? 'instance' : 'cluster',
+		entityId,
+		entityType: entityId === cluster.id ? 'cluster' : 'instance',
 		instanceClient: {} as AxiosInstance,
 	} as const;
 	const { result } = renderHook(() => useClusterInstanceSignIn({ cluster, instance, instanceParams }));
@@ -68,5 +68,14 @@ describe(useClusterInstanceSignIn, () => {
 		expect(readSignInCluster('ins-1')).toBe('clu-1');
 		expect(readSignInCluster('ins-2')).toBe('clu-1');
 		expect(readSignInCluster('clu-1')).toBeNull();
+	});
+
+	it("gives the login no cluster for an instance the cluster doesn't list", async () => {
+		await signIn(undefined, 'ins-elsewhere');
+
+		expect(mutate).toHaveBeenCalledWith(
+			expect.objectContaining({ entityId: 'ins-elsewhere', clusterId: undefined }),
+			expect.anything(),
+		);
 	});
 });

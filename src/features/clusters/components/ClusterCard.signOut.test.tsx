@@ -374,7 +374,6 @@ describe('ClusterCard Direct Sign Out, for the sign-ins made under the cluster (
 
 	it('leaves a sign-in recorded without a cluster, and one made under another cluster, when its lookup fails', async () => {
 		authStore.setUserForEntity(cluster, user);
-		// An earlier release's marker, and one of this release that knew no cluster.
 		seedSignInMarkers({ 'ins-c': 'https://node-c.example.test:9925/' });
 		authStore.setUserForEntity(instance('ins-a', 'node-a.example.test'), user);
 		signInUnder('clu-b', 'ins-d', 'node-d.example.test');

@@ -202,12 +202,14 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   they copied it only once; each load deletes it, since nothing reads it now, and without it one of those releases,
   rolled back to, copies a written-back record once, as this one does.
 - **An instance's sign-in records the cluster it was made under, in `Studio:SignInCluster:<instanceId>` beside its
-  marker** (`signInMarkers.ts`, HarperFast/studio#2200). Only a cluster card's Direct Sign Out reads it, and only when
-  it can't read the cluster's details: it then also signs out every remembered sign-in recorded under exactly that
-  cluster, since the cached details it falls back on can predate one. A read that answers still decides alone. A
-  marker recorded without a cluster, as every marker before this release was, is never signed out on a cluster's
-  behalf: an instance id carries no cluster id, and a host under the cluster's name can belong to a torn-down cluster
-  of the same name, or follow no pattern at all for a self-hosted one, so a match would send that host a `logout`.
+  marker** (`signInMarkers.ts`, HarperFast/studio#2200). A sign-in records it only when the cluster's details list the
+  instance, since a link can pair any cluster id with any instance id. Only a cluster card's Direct Sign Out reads it,
+  and only when it can't read the cluster's details: it then also signs out every remembered sign-in recorded under
+  exactly that cluster, since the cached details it falls back on can predate one. A read that answers still decides
+  alone. A marker recorded without a cluster, as every marker before this release was, is never signed out on a
+  cluster's behalf: an instance id carries no cluster id, and a host under the cluster's name can belong to a torn-down
+  cluster of the same name, or follow no pattern at all for a self-hosted one, so a match would send that host a
+  `logout`.
   It is a key of its own, not part of the marker, because earlier releases read the marker's whole value as its URL,
   and a tab still open on one, or a rollback, must still read it. A sign-in writes it after the marker, only once the
   marker is stored, and a sign-out removes it before the marker, so a sign-out racing another tab's sign-in can leave

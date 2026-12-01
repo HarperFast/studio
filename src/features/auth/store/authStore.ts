@@ -1143,7 +1143,7 @@ class AuthStore {
 		try {
 			localStorage.removeItem(signInClusterKey(id));
 		} catch {
-			// One left behind tags no sign-in once the marker goes, and the full sign-out wipe takes it.
+			// One left behind tags no sign-in once the marker goes, and `wipeLocalStorageForSignOut` takes it.
 		}
 	}
 

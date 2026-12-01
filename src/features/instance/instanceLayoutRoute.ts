@@ -80,7 +80,7 @@ export async function checkClusterInstanceAuthenticationBeforeLoad({
 		attemptedEstablish = true;
 		const reloadingUser = (context.authentication[OverallAppSignIn] as AuthenticatedCloudConnection | undefined)?.user;
 		const readOnly = !!reloadingUser && connectionAccess(reloadingUser, params).readOnly;
-		if (await tryEstablishFabricConnect(params, context.cluster, readOnly && !preload)) {
+		if (await tryEstablishFabricConnect(entityId, context.cluster, params.instanceId, readOnly && !preload)) {
 			return;
 		}
 	}
@@ -114,7 +114,7 @@ export async function checkClusterInstanceAuthenticationBeforeLoad({
 	const { update, readOnly } = connectionAccess(overallAuth.user, params);
 	if (
 		!attemptedEstablish && (update || readOnly)
-		&& await tryEstablishFabricConnect(params, context.cluster, readOnly && !preload)
+		&& await tryEstablishFabricConnect(entityId, context.cluster, params.instanceId, readOnly && !preload)
 	) {
 		return;
 	}
@@ -140,15 +140,17 @@ function connectionAccess(
  * left to the sign-in redirect, unless a hover preload caused it: the click that follows tries again.
  */
 async function tryEstablishFabricConnect(
-	{ clusterId, instanceId }: { clusterId: string; instanceId?: string },
+	entityId: string,
 	cluster: Cluster | undefined,
+	instanceId: string | undefined,
 	reportFailure = false,
 ): Promise<boolean> {
 	try {
 		await authStore.establishFabricConnectAuth({
-			id: instanceId || clusterId,
+			id: entityId,
 			operationsUrl: resolveDirectOperationsUrl(cluster, instanceId),
-			clusterId,
+			// Only a cluster that lists the instance shows it is a member: a link can name any cluster.
+			clusterId: cluster?.instances?.some((candidate) => candidate.id === instanceId) ? cluster.id : undefined,
 		});
 		return true;
 	} catch (err) {
