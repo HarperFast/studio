@@ -100,16 +100,36 @@ folder's files from the instance, since this tab's tree can lack one another tab
 then its paths in sorted order, all before sending anything, so two tabs can never each hold what the other waits for.
 Lock names carry the instance id and the path and nothing more, since any script on the page can list them.
 
+The other writes of a path hold what a save holds ([`holdForWrite`](lib/holdForWrite.ts), #2176): New File and New
+Folder, each file of an upload, the assistant's `setComponentFile` tool, the `.env` view's key writes to a protected
+file, and the Scheduled jobs page's rewrite of an app's config file, which holds them through its check that the file is
+unchanged. So a folder rename's drop can't take a file another tab made in the folder while the rest moved. They wait
+within a tab too, since Web Locks don't tell one tab from another. An upload holds each file only while writing it, so a
+folder rename can land between two of its files, which then end up on either side of it, neither lost. Like a save, one
+that waited out a rename onto its path still writes it, over what the rename put there: New File and an upload asked
+about overwriting before they waited, not after.
+
 A save waits inside its mutation, so it reads as saving meanwhile. A file rename or move waits under its progress toast,
 and a folder rename in its pending dialog. While a rename waits for another tab, or a folder rename lists its files, the
 toast's Cancel or closing the dialog gives it up before it writes anything, and this tab's saves go ahead again. Once it
-is moving files, only the toast's Cancel stops it, between files, as before. A save or rename whose instance was signed
-out of while it waited sends nothing, since the next session's credentials would carry it. A save that waited out
-another tab's rename of its file still writes the path it was sent for, so the file comes back there with what was
-saved, beside the renamed copy, rather than being lost. Without Web Locks (an insecure context, an older browser), or
-when they refuse a request (logged with `console.debug`, which RUM doesn't collect), only the tab's own interlock holds.
-Another browser can still interleave, as can a write that isn't an editor save: New File, an upload, the assistant's
-`setComponentFile` tool. Closing that needs renames the server makes atomic.
+is moving files, either of them, or leaving the page, stops it before its next step (#2176): a file it read but hadn't
+copied stays where it was, one it copied but hadn't dropped is at both paths, and the toast counts the steps that were
+done. A folder whose files didn't all move keeps its old folder. An upload's Cancel ends a file's wait the same way. A
+write of any kind whose instance was signed out of while it waited sends nothing, since the next session's credentials
+would carry it. A save that waited out another tab's rename of its file still writes the path it was sent for, so the
+file comes back there with what was saved, beside the renamed copy, rather than being lost. Without Web Locks (an
+insecure context, an older browser), or when they refuse a request (logged with `console.debug`, which RUM doesn't
+collect), only the tab's own interlock holds, and the other writes wait for nothing. Another browser can still
+interleave; closing that needs renames the server makes atomic. So can three kinds of write that take none of these
+locks:
+
+- A delete (the delete dialog, the assistant's `dropComponentFile`). Ordering it against another write can't change
+  what it takes: a file made in a folder just before the folder is deleted goes with it either way. At worst a file
+  deleted during a rename survives under the name the rename gave it.
+- A deploy, which replaces a whole application on every node and can run for minutes. With no lock on a prefix it
+  would have to hold the instance, and every save in every tab with it, for that long. A rename that overlaps one can
+  drop a file the deploy just wrote.
+- Creating an application (`add_component`), which writes an application root, and no rename moves or drops one.
 
 ## When a deploy is done
 

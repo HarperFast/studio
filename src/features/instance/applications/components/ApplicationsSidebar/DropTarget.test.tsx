@@ -34,7 +34,7 @@ vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({ entityId: 'instance-1', entityType: 'instance' }),
 }));
 vi.mock('@/features/auth/store/authStore', () => ({
-	authStore: { checkForFabricConnect: () => false },
+	authStore: { checkForFabricConnect: () => false, getSignOutGeneration: () => 0 },
 }));
 vi.mock('@/integrations/api/instance/applications/setComponentFile', () => ({
 	setComponentFile: mocks.setComponentFile,

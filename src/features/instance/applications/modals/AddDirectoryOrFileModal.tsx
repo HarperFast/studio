@@ -17,6 +17,7 @@ import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { forgetReplacedPath } from '@/features/instance/applications/lib/editorPathState';
+import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useSetComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
@@ -55,6 +56,8 @@ export function AddDirectoryOrFileModal() {
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
 	const { mutate: addFolderFile, isPending } = useSetComponentFile({
+		// Waits out a rename of its path, or of a folder, in any tab: the folder's drop would take the new entry.
+		mutationFn: request => setComponentFileHeld(request),
 		// Here rather than in `mutate()`'s `onSuccess`, which is dropped if the modal unmounts first. The
 		// instance comes from the request, since the page can have moved to another one by then.
 		onSuccess: (_data, { entityId, project, file, payload }) => {

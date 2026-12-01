@@ -47,7 +47,6 @@ export function useRenameFiles() {
 		changes: { from: string; to: string }[],
 		{ startedByCaller = false, signal }: RenameOptions = {},
 	): Promise<boolean> => {
-		let canceled = false;
 		const actualChanges = changes.filter(change => change.from !== change.to);
 
 		if (actualChanges.length === 0) {
@@ -74,10 +73,7 @@ export function useRenameFiles() {
 			duration: 60_000,
 			action: {
 				label: 'Cancel',
-				onClick: () => {
-					canceled = true;
-					cancellation.abort();
-				},
+				onClick: () => cancellation.abort(),
 			},
 		};
 
@@ -118,7 +114,11 @@ export function useRenameFiles() {
 				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
 				return false;
 			}
+			// The toast's Cancel, or the caller's signal (closing the Rename dialog), stops it before its next step.
 			for (const change of actualChanges) {
+				if (cancellation.signal.aborted) {
+					break;
+				}
 				const oldParts = change.from.split('/');
 				const oldProject = oldParts.shift()!;
 				const oldFile = oldParts.join('/');
@@ -132,10 +132,10 @@ export function useRenameFiles() {
 					project: oldProject,
 					encoding: 'base64',
 				});
-				if (canceled) {
+				stepForward();
+				if (cancellation.signal.aborted) {
 					break;
 				}
-				stepForward();
 
 				await setComponentFile({
 					...instanceParams,
@@ -145,10 +145,10 @@ export function useRenameFiles() {
 					payload: fileContents.message,
 				});
 				forgetReplacedPath(queryClient, instanceParams.entityId, change.to);
-				if (canceled) {
+				stepForward();
+				if (cancellation.signal.aborted) {
 					break;
 				}
-				stepForward();
 
 				copyEditorFileContent(instanceParams.entityId, change.from, change.to);
 				const destination = editorFileContentKey(instanceParams.entityId, change.to);
@@ -170,9 +170,6 @@ export function useRenameFiles() {
 					moveEditedPath(queryClient, instanceParams.entityId, change.from, change.to);
 				} else {
 					forgetDeletedPath(queryClient, instanceParams.entityId, change.from);
-				}
-				if (canceled) {
-					break;
 				}
 				stepForward();
 			}

@@ -24,6 +24,7 @@ import {
 	useEditorFileContent,
 } from '@/features/instance/applications/context/editorFileContent';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
+import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
 import { SecretRow, SecretsManager } from '@/features/instance/secrets/SecretsManager';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useDeleteEnvValue, useSetEnvValue } from '@/integrations/api/instance/applications/envValues';
@@ -80,7 +81,8 @@ export function EnvEditorView() {
 	/*
 	 Persistence, per mode. Plaintext-mode writes are the editor's own save, which settles the query
 	 cache (the EditorViewProvider derives the opened contents from it) and waits for renames. Protected-
-	 mode writes go through the key-level operations, whose responses carry the resulting key list.
+	 mode writes go through the key-level operations, whose responses carry the resulting key list, and wait for
+	 renames the same way.
 	 */
 	const { mutateAsync: setEnvValueAsync } = useSetEnvValue();
 	const { mutateAsync: deleteEnvValueAsync } = useDeleteEnvValue();
@@ -103,21 +105,39 @@ export function EnvEditorView() {
 
 	const onSet = useCallback(async (key: string, value: string) => {
 		if (isProtected) {
-			const response = await setEnvValueAsync({ ...instanceParams, project, file, key, value });
+			const response = await holdForWrite(
+				instanceParams.entityId,
+				path,
+				() => setEnvValueAsync({ ...instanceParams, project, file, key, value }),
+			);
 			applyProtectedKeys(response.keys);
 		} else {
 			await writeWholeFile(upsertEnvValues(rawText ?? '', { [key]: value }));
 		}
-	}, [isProtected, setEnvValueAsync, instanceParams, project, file, applyProtectedKeys, writeWholeFile, rawText]);
+	}, [isProtected, setEnvValueAsync, instanceParams, path, project, file, applyProtectedKeys, writeWholeFile, rawText]);
 
 	const onDelete = useCallback(async (key: string) => {
 		if (isProtected) {
-			const response = await deleteEnvValueAsync({ ...instanceParams, project, file, key });
+			const response = await holdForWrite(
+				instanceParams.entityId,
+				path,
+				() => deleteEnvValueAsync({ ...instanceParams, project, file, key }),
+			);
 			applyProtectedKeys(response.keys);
 		} else {
 			await writeWholeFile(removeEnvKeys(rawText ?? '', key));
 		}
-	}, [isProtected, deleteEnvValueAsync, instanceParams, project, file, applyProtectedKeys, writeWholeFile, rawText]);
+	}, [
+		isProtected,
+		deleteEnvValueAsync,
+		instanceParams,
+		path,
+		project,
+		file,
+		applyProtectedKeys,
+		writeWholeFile,
+		rawText,
+	]);
 
 	const [selectedName, setSelectedName] = useState<string | undefined>(undefined);
 	const onRefresh = useCallback(() => refetch(), [refetch]);

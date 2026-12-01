@@ -5,8 +5,8 @@ import { useDraggingHook } from '@/features/instance/applications/components/App
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { forgetReplacedPath } from '@/features/instance/applications/lib/editorPathState';
+import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
 import { confirmOverwrite } from '@/features/instance/applications/modals/confirmOverwrite';
-import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { humanFileSize } from '@/lib/humanFileSize';
 import { pluralize } from '@/lib/pluralize';
 import { readAsDataURL } from '@/lib/storage/readAsDataURL';
@@ -100,14 +100,12 @@ export function DropTarget() {
 			}
 		}
 
-		let canceled = false;
+		const cancellation = new AbortController();
 
 		const id = 'uploading-files';
 		const toastCancelAction = {
 			label: 'Cancel',
-			onClick: () => {
-				canceled = true;
-			},
+			onClick: () => cancellation.abort(),
 		};
 		const toastOKAction = {
 			label: 'OK',
@@ -146,14 +144,20 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 				if (encodingIndex === -1) {
 					throw new Error(`Invalid data URL format for file: ${file.name}`);
 				}
-				if (!canceled) {
-					await setComponentFile({
-						...instanceParams,
-						file: filePath,
-						project: targetProject,
-						encoding: 'base64',
-						payload: dataURLResult.slice(encodingIndex + demarcation.length),
-					});
+				// Each file waits out a rename of its path, or of a folder, in any tab, and Cancel ends that wait.
+				const sent = !cancellation.signal.aborted && await setComponentFileHeld({
+					...instanceParams,
+					file: filePath,
+					project: targetProject,
+					encoding: 'base64',
+					payload: dataURLResult.slice(encodingIndex + demarcation.length),
+				}, cancellation.signal).then(() => true, (error: unknown) => {
+					if (error === cancellation.signal.reason) {
+						return false;
+					}
+					throw error;
+				});
+				if (sent) {
 					forgetReplacedPath(queryClient, instanceParams.entityId, `${targetProject}/${filePath}`);
 					uploadedBytes += file.size;
 				} else {
@@ -194,7 +198,7 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 			} else {
 				// Note: this console.log is deliberate. It lets developers know all the files that were rejected.
 				console.log(filesRejected);
-				toast.error(canceled ? 'Cancelled uploads' : 'Rejected uploads', {
+				toast.error(cancellation.signal.aborted ? 'Cancelled uploads' : 'Rejected uploads', {
 					id,
 					action: toastOKAction,
 					descriptionClassName: 'whitespace-pre-line overflow-y-auto',

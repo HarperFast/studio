@@ -211,6 +211,24 @@ describe.each([
 		(await rename(tabA, ['app/a.js', 'app/c.js']))();
 	});
 
+	it("gives up a save aborted while it waits for another tab's rename, sending nothing and holding nothing", async () => {
+		const endRename = await rename(tabB, ['app/a.js', 'app/c.js']);
+		const cancellation = new AbortController();
+		const send = vi.fn(() => Promise.resolve('saved'));
+		const saving = tabA.interlock.holdForSave('ins-1', 'app/a.js', send, cancellation.signal);
+		await vi.waitFor(async () => expect(await queued()).toBe(1));
+		const logged = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+
+		cancellation.abort();
+
+		await expect(saving).rejects.toBe(cancellation.signal.reason);
+		expect(send).not.toHaveBeenCalled();
+		expect(logged).not.toHaveBeenCalled();
+		logged.mockRestore();
+		endRename();
+		await vi.waitFor(async () => expect(await held()).toEqual([]));
+	});
+
 	it("marks a rename in its own tab at once, while it waits for another tab's save", async () => {
 		const landed = deferred();
 		const saving = tabB.interlock.holdForSave('ins-1', 'app/a.js', () => landed.promise);

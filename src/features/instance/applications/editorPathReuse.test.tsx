@@ -264,6 +264,7 @@ vi.mock('react-complex-tree', () => ({
 }));
 
 import { ApplicationsSidebar } from '@/features/instance/applications/components/ApplicationsSidebar';
+import { execute as setComponentFileTool } from '@/features/instance/applications/components/Chat/tools/setComponentFile/execute';
 import { ContentViewer } from '@/features/instance/applications/components/ContentViewer';
 import { EditorViewProvider } from '@/features/instance/applications/context/EditorViewProvider';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
@@ -1352,6 +1353,171 @@ describe('another tab on the same instance', () => {
 			expect(files.has(to)).toBe(false);
 		},
 	);
+
+	// The writes that aren't an editor save, each of `app/lib/y.js` with the folder `app/lib` open.
+	const otherWrites = [
+		['New File', '', async () => {
+			act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
+			fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'y.js' } });
+			fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		}],
+		['an upload', 'uploaded y', async () => {
+			const input = document.getElementById('dropTarget') as HTMLInputElement;
+			await act(async () => {
+				fireEvent.change(input, { target: { files: [new File(['uploaded y'], 'y.js')] } });
+			});
+		}],
+		["the assistant's setComponentFile tool", 'from the assistant', async () => {
+			void setComponentFileTool({
+				input: { path: 'app/lib/y.js', payload: 'from the assistant', encoding: 'utf8' },
+				instanceClientParams: harness.instanceParams,
+				baseURL: null,
+				params: {},
+			});
+		}],
+	] as const;
+
+	it.each(otherWrites)(
+		"holds %s in a folder until that tab's rename of the folder has dropped it, so the drop can't take it",
+		async (_, written, write) => {
+			seed({ 'app/lib/x.js': 'saved x' });
+			renderEditor();
+			await open('app/lib');
+			const endRename = (await startRename(anotherTab(), 'ins-1', 'instance'))!;
+
+			await write();
+			await waitFor(async () => expect(await waiting()).toBe(1));
+
+			expect(writesOf('app/lib/y.js')).toEqual([]);
+			// That tab moves the folder's one file and drops the folder.
+			files.set('app/src/x.js', 'saved x');
+			answer({ operation: 'drop_component', project: 'app', file: 'lib' });
+			act(() => endRename());
+			await waitFor(() => expect(files.get('app/lib/y.js')).toBe(written));
+		},
+	);
+
+	it.each(otherWrites)("holds that tab's rename of a folder while %s is written in it", async (_, written, write) => {
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		const landed = hold('set_component_file', 'app/lib/y.js');
+		await write();
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		let started = false;
+		const starting = startRename(anotherTab(), 'ins-1', 'instance')!.then(end => {
+			started = true;
+			return end;
+		});
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		expect(started).toBe(false);
+		await landed();
+		(await starting)!();
+		expect(files.get('app/lib/y.js')).toBe(written);
+	});
+
+	it.each(otherWrites)(
+		'does not send %s that waited for that tab through a sign-out of the instance',
+		async (_, _written, write) => {
+			seed({ 'app/lib/x.js': 'saved x' });
+			renderEditor();
+			await open('app/lib');
+			const endRename = (await startRename(anotherTab(), 'ins-1', 'instance'))!;
+			await write();
+			await waitFor(async () => expect(await waiting()).toBe(1));
+
+			vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+			act(() => endRename());
+
+			await waitFor(async () => expect(await lockCount()).toBe(0));
+			await act(async () => {});
+			expect(writesOf('app/lib/y.js')).toEqual([]);
+		},
+	);
+
+	it('sends nothing for an upload cancelled while it waits for that tab, and says so', async () => {
+		const progress = vi.spyOn(toast, 'loading');
+		const reported = vi.spyOn(toast, 'error');
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		const endRename = (await startRename(anotherTab(), 'ins-1', 'instance'))!;
+		await otherWrites[1][2]();
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		const cancel = progress.mock.calls.at(-1)![1]!.action as unknown as { onClick: () => void };
+		act(() => cancel.onClick());
+
+		// It stops waiting at once, before that tab is done.
+		await waitFor(async () => expect(await waiting()).toBe(0));
+		await waitFor(() =>
+			expect(reported).toHaveBeenCalledWith(
+				'Cancelled uploads',
+				expect.objectContaining({ description: 'lib/y.js cancelled' }),
+			)
+		);
+		act(() => endRename());
+		await waitFor(async () => expect(await lockCount()).toBe(0));
+		expect(writesOf('app/lib/y.js')).toEqual([]);
+	});
+});
+
+describe('a rename whose dialog is closed while it moves files', () => {
+	const sent = (operation: string) =>
+		harness.post.mock.calls.filter(([, body]) => (body as OperationBody).operation === operation);
+
+	async function submitRename(name: string) {
+		act(() => setWatchedValue('ShowRenameFileModal', true));
+		const input = await screen.findByLabelText('Name');
+		fireEvent.change(input, { target: { value: name } });
+		fireEvent.submit(input.closest('form')!);
+	}
+
+	it('stops before its next step, keeps the old folder, and counts the steps it did', async () => {
+		const cancelled = vi.spyOn(toast, 'warning');
+		seed({ 'app/lib/a.js': 'saved a', 'app/lib/b.js': 'saved b' });
+		renderEditor();
+		await open('app/lib');
+		const copied = hold('set_component_file', 'app/src/a.js');
+		await submitRename('src');
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await copied();
+
+		await waitFor(() =>
+			expect(cancelled).toHaveBeenCalledWith(
+				'Rename Cancelled',
+				expect.objectContaining({ description: '2 of 6 steps completed.' }),
+			)
+		);
+		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
+		expect(files.get('app/src/a.js')).toBe('saved a');
+		expect(files.get('app/lib/a.js')).toBe('saved a');
+		expect(files.get('app/lib/b.js')).toBe('saved b');
+		expect(files.has('app/src/b.js')).toBe(false);
+		expect(sent('drop_component')).toEqual([]);
+	});
+
+	it('finishes, dropping the old folder, when its last file was already being dropped', async () => {
+		const renamed = vi.spyOn(toast, 'success');
+		seed({ 'app/lib/a.js': 'saved a' });
+		renderEditor();
+		await open('app/lib');
+		const dropped = hold('drop_component', 'app/lib/a.js');
+		await submitRename('src');
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await dropped();
+
+		await waitFor(() => expect(renamed).toHaveBeenCalledWith('Renamed 1 File', expect.anything()));
+		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
+		expect([...files.keys()]).toEqual(['app/src/a.js']);
+		expect([...directories].filter(directory => isAtOrUnder(directory, 'app/lib'))).toEqual([]);
+	});
 });
 
 describe('a renamed file', () => {

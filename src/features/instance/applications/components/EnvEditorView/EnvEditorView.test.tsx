@@ -3,10 +3,12 @@
  */
 import { discardEditorFileContentIfSaved } from '@/features/instance/applications/context/editorFileContent';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
+import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { FakeLockManager } from '@/test/fakeWebLocks';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AxiosInstance } from 'axios';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EnvEditorView } from './index';
 
 /*
@@ -359,5 +361,44 @@ describe('EnvEditorView (protected mode — Harper >= 5.2 masks values)', () => 
 		await waitFor(() => expect(operationCalls('delete_env_value')).toHaveLength(1));
 		expect(operationCalls('delete_env_value')[0]).toMatchObject({ key: 'API_KEY', replicated: false });
 		await waitFor(() => expect(screen.queryByText('API_KEY')).toBeNull());
+	});
+
+	describe('with Web Locks, as a browser has them', () => {
+		beforeEach(() => {
+			Object.defineProperty(navigator, 'locks', { value: new FakeLockManager(), configurable: true });
+		});
+		afterEach(() => {
+			Reflect.deleteProperty(navigator, 'locks');
+		});
+
+		it.each([
+			['set_env_value', async () => {
+				fireEvent.click(screen.getByRole('button', { name: /add/i }));
+				fireEvent.change(await screen.findByLabelText('Key'), { target: { value: 'NEW_KEY' } });
+				fireEvent.change(screen.getByLabelText('Value'), { target: { value: 's3cret' } });
+				const submit = screen.getByRole('button', { name: /add secret/i });
+				await waitFor(() => expect(submit.hasAttribute('disabled')).toBe(false));
+				fireEvent.click(submit);
+			}],
+			['delete_env_value', async () => {
+				fireEvent.click(screen.getByText('API_KEY'));
+				fireEvent.click(await screen.findByRole('button', { name: /delete/i }));
+				fireEvent.click(screen.getByRole('button', { name: /confirm delete/i }));
+			}],
+		])("holds %s until another tab's rename of the file is done", async (operation, write) => {
+			mockProtected();
+			renderView();
+			await screen.findByText('API_KEY');
+			const endRename = (await startRename(new QueryClient(), 'test-instance', {
+				paths: ['myapp/.env', 'myapp/.env.local'],
+			}))!;
+
+			await write();
+			await waitFor(async () => expect((await navigator.locks.query()).pending).toHaveLength(1));
+
+			expect(operationCalls(operation)).toHaveLength(0);
+			endRename();
+			await waitFor(() => expect(operationCalls(operation)).toHaveLength(1));
+		});
 	});
 });

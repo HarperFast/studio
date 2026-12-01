@@ -54,11 +54,20 @@ export function startRename(
 	});
 }
 
-export function holdForSave<T>(entityId: string, path: string, save: () => Promise<T>): Promise<T> {
+/** Rejects with `signal`'s reason, without calling `save`, once it aborts before `save` starts. */
+export function holdForSave<T>(
+	entityId: string,
+	path: string,
+	save: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
 	return whileHeldAcrossTabs([
 		{ name: instanceLockName(entityId), mode: 'shared' },
 		{ name: fileLockName(entityId, path), mode: 'shared' },
-	], save);
+	], async () => {
+		signal?.throwIfAborted();
+		return save();
+	}, signal);
 }
 
 interface LockSpec {

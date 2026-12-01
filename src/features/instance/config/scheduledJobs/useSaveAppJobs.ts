@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
 import { componentFilesAtOrUnder, getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { getComponents } from '@/integrations/api/instance/applications/getComponents';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
@@ -30,7 +31,20 @@ interface SaveAppJobsVariables {
  * checking it still holds what the change was made against. Nothing else stops two people's edits overwriting each other.
  * A new file is `config.yaml`, created only if the app still has none of the files Harper would read instead.
  */
-export async function saveAppJobs(
+export function saveAppJobs(
+	params: InstanceClientIdConfig & InstanceTypeConfig,
+	variables: SaveAppJobsVariables,
+): Promise<{ file: string }> {
+	const { app } = variables;
+	// Held like an editor save, so a rename of the file in another tab can't land between the check and the write.
+	return holdForWrite(
+		params.entityId,
+		`${app.name}/${app.configFile ?? 'config.yaml'}`,
+		() => checkAndSave(params, variables),
+	);
+}
+
+async function checkAndSave(
 	params: InstanceClientIdConfig & InstanceTypeConfig,
 	{ app, baseText, change, handlerFile }: SaveAppJobsVariables,
 ): Promise<{ file: string }> {

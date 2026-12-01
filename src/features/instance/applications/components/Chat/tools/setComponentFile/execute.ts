@@ -1,4 +1,4 @@
-import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
+import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
 import { emitToListeners } from '@/lib/events/listener';
 import { queryClient } from '@/react-query/queryClient';
 import { inputSchema } from '@harperfast/agent-tools/tools/setComponentFile/inputSchema';
@@ -19,7 +19,8 @@ export async function execute(
 		const parts = path.split('/');
 		const project = parts.shift()!;
 		const file = parts.join('/');
-		const data = await setComponentFile({ ...instanceClientParams, file, project, payload, encoding });
+		// Waits out a rename of the path, or of a folder, in any tab: the folder's drop would take the file.
+		const data = await setComponentFileHeld({ ...instanceClientParams, file, project, payload, encoding });
 
 		await queryClient.invalidateQueries({
 			queryKey: [instanceClientParams.entityId, 'get_component_file', project, file],
