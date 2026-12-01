@@ -42,7 +42,6 @@ export function AddDirectoryOrFileModal() {
 		}
 	}, [type, canWrite]);
 
-	// Closing the dialog gives up a write still waiting for a rename in another tab.
 	const cancelOnClose = useRef<AbortController>(undefined);
 	const closeModal = useCallback(() => {
 		cancelOnClose.current?.abort();

@@ -36,7 +36,6 @@ export function saveAppJobs(
 	variables: SaveAppJobsVariables,
 ): Promise<{ file: string }> {
 	const { app } = variables;
-	// Held from the check through the write, so a rename can't land between them.
 	return holdForWrite(
 		params.entityId,
 		`${app.name}/${app.configFile ?? 'config.yaml'}`,
