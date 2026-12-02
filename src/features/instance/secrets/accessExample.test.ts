@@ -48,6 +48,23 @@ describe('buildSecretAccessExample', () => {
 		expect(code).not.toContain('secrets.my.key'); // never dot-access a non-identifier name
 	});
 
+	it('scoped without rotation is the top-level read alone', () => {
+		const code = buildSecretAccessExample('DB_PASSWORD', 'scoped', { rotation: false });
+		expect(code).toContain("import { secrets } from 'harper';");
+		expect(code).toContain('const value = secrets.DB_PASSWORD;');
+		expect(code).toContain('top level');
+		expect(code).not.toContain('subscribe');
+		expect(buildSecretAccessExample('my.key', 'scoped', { rotation: false })).toContain(
+			"const value = secrets['my.key'];",
+		);
+	});
+
+	it('processEnv ignores the rotation option', () => {
+		expect(buildSecretAccessExample('API_KEY', 'processEnv', { rotation: false })).toBe(
+			buildSecretAccessExample('API_KEY', 'processEnv'),
+		);
+	});
+
 	it('falls back to a placeholder name when empty or whitespace', () => {
 		expect(buildSecretAccessExample('', 'scoped')).toContain(`let value = secrets.${SECRET_NAME_PLACEHOLDER};`);
 		expect(buildSecretAccessExample('', 'scoped')).toContain(`secrets.subscribe('${SECRET_NAME_PLACEHOLDER}')`);

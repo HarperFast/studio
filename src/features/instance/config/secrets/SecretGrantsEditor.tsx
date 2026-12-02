@@ -5,12 +5,11 @@
  * part of the value form). The target application is chosen through the shared
  * ComponentGrantCombobox, seeded with the components the cluster reports.
  */
-import { Badge } from '@/components/ui/badge';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { ComponentGrantCombobox } from '@/features/instance/secrets/ComponentGrantCombobox';
+import { GrantedApplications } from '@/features/instance/secrets/GrantedApplications';
 import { useGrantSecret, useRevokeSecret } from '@/integrations/api/instance/secrets/secrets';
 import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
-import { XIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -62,31 +61,18 @@ export function SecretGrantsEditor({
 	}, [revokeSecret, instanceParams, name, onChanged]);
 
 	return (
-		<div className="grid gap-2">
-			<span className="text-sm font-medium">Granted applications</span>
-			<p className="text-sm text-muted-foreground">
-				Only granted applications can read this secret through the <code className="font-mono">secrets</code>{' '}
-				accessor. Changes apply immediately.
-			</p>
-			{grants.length > 0 && (
-				<div className="flex flex-wrap gap-1">
-					{grants.map((granted) => (
-						<Badge key={granted} variant="secondary">
-							{granted}
-							<button
-								type="button"
-								onClick={() => void onRevokeClick(granted)}
-								disabled={busy}
-								title={`Revoke ${granted}`}
-								className="cursor-pointer disabled:cursor-default"
-							>
-								<XIcon />
-								<span className="sr-only">Revoke {granted}</span>
-							</button>
-						</Badge>
-					))}
-				</div>
-			)}
+		<GrantedApplications
+			description={
+				<>
+					Only granted applications can read this secret through the <code className="font-mono">secrets</code>{' '}
+					accessor. Changes apply immediately.
+				</>
+			}
+			grants={grants}
+			onRemove={(granted) => void onRevokeClick(granted)}
+			removeLabel="Revoke"
+			disabled={busy}
+		>
 			<ComponentGrantCombobox
 				components={components}
 				granted={grants}
@@ -94,6 +80,6 @@ export function SecretGrantsEditor({
 				disabled={busy}
 				actionLabel="Grant"
 			/>
-		</div>
+		</GrantedApplications>
 	);
 }
