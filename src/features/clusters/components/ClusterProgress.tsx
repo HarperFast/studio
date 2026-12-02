@@ -19,11 +19,13 @@ import { useEffect, useMemo, useState } from 'react';
  * 	2. Updating (Provisioning, Cloning, Draining Traffic, or Removing on a scale-down)
  * 	3. Running (Running or Updated)
  */
-export function ClusterProgress({ cluster, forceProgressBarVisible, expectedInstances }: {
+export function ClusterProgress({ cluster, forceProgressBarVisible, expectedInstances, refusalIsAnAnswer }: {
 	cluster: Pick<Cluster, 'status' | 'id'>;
 	forceProgressBarVisible?: boolean;
 	/** What the cluster's plans add up to; instances not created yet show as pending. */
 	expectedInstances?: number;
+	/** For a viewer who may not be able to read the cluster: a 403 on its poll is neither toasted nor reported. */
+	refusalIsAnAnswer?: boolean;
 }) {
 	const [showProgress, setShowProgress] = useState(forceProgressBarVisible || false);
 

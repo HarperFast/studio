@@ -53,7 +53,14 @@ afterEach(cleanup);
 
 function renderForm(
 	defaultValues: Partial<UpsertClusterSchemaType>,
-	{ clusterId, currentPlanId, currentRegions = [], organizationRegions = [], canUseCustomRegions = false }: {
+	{
+		clusterId,
+		currentPlanId,
+		currentRegions = [],
+		organizationRegions = [],
+		canUseCustomRegions = false,
+		lockedOrganizationRegionIds = [],
+	}: {
 		clusterId?: string;
 		currentPlanId?: string;
 		currentRegions?: RegionCohort[];
