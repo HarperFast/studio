@@ -669,8 +669,26 @@ function createImportScannerShim(): unknown {
 	return {
 		libMap: new Map<string, string>(),
 		preProcessFile(code: string) {
+			// ata collapses each specifier to its package name only after de-duplicating
+			// specifiers, so `pkg/a` and `pkg/b` would each fetch `pkg@latest` in the
+			// same pass. Keep the first specifier per package and `// types:` pin, which
+			// ata reads from the rest of the specifier's line.
+			const seenPackages = new Set<string>();
 			const importedFiles = scanSpecifiers(code)
-				.filter(({ specifier }) => isAcquirablePackage(specifier))
+				.filter(({ specifier, end }) => {
+					if (!isAcquirablePackage(specifier)) {
+						return false;
+					}
+					const lineEnd = code.indexOf('\n', end);
+					const restOfLine = code.slice(end, lineEnd < 0 ? undefined : lineEnd);
+					const pin = restOfLine.includes('// types:') ? restOfLine.split('// types: ')[1]?.trim() : '';
+					const key = `${packageNameOf(specifier)}@${pin}`;
+					if (seenPackages.has(key)) {
+						return false;
+					}
+					seenPackages.add(key);
+					return true;
+				})
 				.map(({ specifier, pos, end }) => ({ fileName: specifier, pos, end }));
 			const referencedFiles: Array<{ fileName: string; pos: number; end: number }> = [];
 			for (const match of code.matchAll(REFERENCE_PATH)) {
