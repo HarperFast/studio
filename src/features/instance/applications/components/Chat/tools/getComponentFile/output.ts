@@ -3,5 +3,6 @@ import { GetComponentFileResponse } from '@/integrations/api/instance/applicatio
 export interface Output {
 	success: boolean;
 	message?: string;
+	note?: string;
 	data?: GetComponentFileResponse;
 }
