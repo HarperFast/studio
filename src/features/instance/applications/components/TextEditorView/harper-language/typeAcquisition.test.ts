@@ -677,6 +677,7 @@ describe('acquireApplicationTypes', () => {
 		const declarations = addExtraLib.mock.calls.map(([, uri]) => uri).filter((uri) => uri?.endsWith('.d.ts'));
 		expect(declarations).toHaveLength(3);
 	});
+
 	it('resolves a package once however many of its subpaths a project imports', async () => {
 		const resolveRequests: string[] = [];
 		vi.stubGlobal('fetch', async (input: string) => {
@@ -690,11 +691,13 @@ describe('acquireApplicationTypes', () => {
 		await acquireApplicationTypes([
 			`import { Button } from '@acme/ui/button';\nimport { Card } from '@acme/ui/card';`,
 			`import { Dialog } from '@acme/ui/dialog';\nimport get from 'lodash/get';\nimport set from 'lodash/set';`,
+			`import merge from 'lodash/merge'; // types: next\nimport pick from 'lodash/pick'; // types: next`,
 		]);
 
 		expect([...resolveRequests].sort()).toEqual([
 			'https://data.jsdelivr.com/v1/package/resolve/npm/@acme/ui@latest',
 			'https://data.jsdelivr.com/v1/package/resolve/npm/lodash@latest',
+			'https://data.jsdelivr.com/v1/package/resolve/npm/lodash@next',
 		]);
 	});
 });
