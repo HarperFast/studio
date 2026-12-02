@@ -97,6 +97,11 @@ async function mountOpen() {
 }
 
 describe('ClusterPromoCode', () => {
+	it('moves focus to the promo code field when opened', async () => {
+		const input = await mountOpen();
+		expect(document.activeElement).toBe(input);
+	});
+
 	it('selects a redeemed voucher once the organization holding it is reloaded', async () => {
 		redeem.mockReturnValue({ ok: true, kind: 'voucher', grantId: 'cgr-p1' });
 		const input = await mountOpen();

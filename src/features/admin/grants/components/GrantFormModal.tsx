@@ -270,8 +270,8 @@ export function GrantFormModal(
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-lg">
-				<DialogTitle>Edit grant</DialogTitle>
+			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-lg max-h-[calc(100%-2rem)] lg:max-w-lg">
+				<DialogTitle className="pr-8">Edit grant</DialogTitle>
 				<DialogDescription>
 					{grant?.id} · {grant?.source}
 					{grant?.clusterId ? ` · ${grant.clusterId}` : ' · unbound voucher'}

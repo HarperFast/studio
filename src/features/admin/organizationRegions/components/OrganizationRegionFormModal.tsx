@@ -170,8 +170,8 @@ export function OrganizationRegionFormModal(
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-2xl">
-				<DialogTitle>{isEdit ? 'Edit custom region' : 'Create custom region'}</DialogTitle>
+			<DialogContent className="pricing-dialog max-w-2xl">
+				<DialogTitle className="pr-8">{isEdit ? 'Edit custom region' : 'Create custom region'}</DialogTitle>
 				<DialogDescription>
 					{isEdit
 						? 'Update this custom region.'

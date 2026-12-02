@@ -82,12 +82,12 @@ export function ClusterBillingDetail({ usage, organizationId }: { usage: FleetUs
 	}
 
 	return (
-		<div className="flex max-w-4xl flex-col gap-5 py-3 pr-4 pl-6">
+		<div className="flex max-w-4xl flex-col gap-5 px-2 py-2 sm:px-4">
 			{usage.regions.map((region) => (
 				<div key={region.regionIds.find(isOrganizationRegionId) ?? region.region ?? region.regionIds.join()}>
 					<div className="mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
 						<span className="text-sm font-medium">{region.region ?? region.regionIds.join(', ')}</span>
-						<Badge variant={STATUS_VARIANT[region.status]} className="text-[10px]">{region.status}</Badge>
+						<Badge variant={STATUS_VARIANT[region.status]} className="text-xs">{region.status}</Badge>
 						<span className="font-mono text-xs text-muted-foreground">{region.planId ?? '—'}</span>
 						<span className="text-xs text-muted-foreground">renews {fmtIso(region.expiresAt)}</span>
 					</div>

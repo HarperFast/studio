@@ -30,8 +30,8 @@ export function GrantCreatedModal({
 
 	return (
 		<Dialog open={!!first} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-md">
-				<DialogTitle>{batch ? `${grants?.length} grants created` : 'Grant created'}</DialogTitle>
+			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-md max-h-[calc(100%-2rem)] lg:max-w-md">
+				<DialogTitle className="pr-8">{batch ? `${grants?.length} grants created` : 'Grant created'}</DialogTitle>
 				<DialogDescription>
 					{first?.clusterId
 						? `Applies now to ${first.clusterId}.`
@@ -43,7 +43,12 @@ export function GrantCreatedModal({
 				<div className="flex max-h-60 flex-col gap-1 overflow-y-auto">
 					{grants?.map((grant) => (
 						<div key={grant.id} className="flex items-center gap-2 rounded-md border bg-muted/60 p-2">
-							<code className="flex-1 truncate font-mono text-sm" data-testid="created-grant-id">{grant.id}</code>
+							<code
+								className="min-w-0 flex-1 [overflow-wrap:anywhere] font-mono text-sm"
+								data-testid="created-grant-id"
+							>
+								{grant.id}
+							</code>
 							<Button
 								type="button"
 								variant="ghost"
@@ -70,7 +75,7 @@ export function GrantCreatedModal({
 					</Button>
 				)}
 
-				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+				<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
 					<dt className="text-muted-foreground">Organization</dt>
 					<dd className="truncate">{first?.organizationId}</dd>
 					<dt className="text-muted-foreground">Source</dt>

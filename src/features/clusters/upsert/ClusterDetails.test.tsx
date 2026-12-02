@@ -208,7 +208,7 @@ describe('ClusterDetails — the frozen region set', () => {
 	it('disables region and distribution while the cluster is on a region-frozen plan', async () => {
 		await mountEditor({ clusterId: 'clu-test', regionSetFrozen: true });
 		expect(isLocked(selectFor(/^Region/))).toBe(true);
-		expect(isLocked(selectFor(/Latency, Distribution/))).toBe(true);
+		expect(isLocked(screen.getByRole('combobox', { name: /Estimated P90 Latency, Distribution/ }))).toBe(true);
 	});
 
 	it('leaves them editable once the plan no longer freezes them', async () => {

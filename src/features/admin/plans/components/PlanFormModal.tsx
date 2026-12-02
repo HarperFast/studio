@@ -126,8 +126,8 @@ export function PlanFormModal(
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-2xl">
-				<DialogTitle>Edit plan</DialogTitle>
+			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-2xl max-h-[calc(100%-2rem)] lg:max-w-2xl">
+				<DialogTitle className="pr-8">Edit plan</DialogTitle>
 				<DialogDescription>
 					<span className="font-mono">{plan?.id}</span> — {plan?.name}
 				</DialogDescription>

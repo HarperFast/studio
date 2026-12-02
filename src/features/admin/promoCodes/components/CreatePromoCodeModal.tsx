@@ -95,15 +95,15 @@ export function CreatePromoCodeModal({ kinds, onClose, onCreated }: {
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !isPending && !inFlight.current && onClose()}>
-			<DialogContent className="max-w-lg">
-				<DialogTitle>Create promo code</DialogTitle>
+			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-lg max-h-[calc(100%-2rem)] lg:max-w-lg">
+				<DialogTitle className="pr-8">Create promo code</DialogTitle>
 				<DialogDescription>
 					A code an organization admin redeems under Billing, for money off its bills or a free cluster. What it gives
 					cannot change later; disable it and create another instead.
 				</DialogDescription>
 				<Form {...form}>
 					<form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
-						<div className="grid grid-cols-2 items-start gap-3">
+						<div className="grid sm:grid-cols-2 items-start gap-3">
 							<FormField
 								control={form.control}
 								name="kind"
@@ -141,7 +141,7 @@ export function CreatePromoCodeModal({ kinds, onClose, onCreated }: {
 
 						{kind === 'credit'
 							? (
-								<div className="grid grid-cols-2 items-start gap-3">
+								<div className="grid sm:grid-cols-2 items-start gap-3">
 									<FormField
 										control={form.control}
 										name="creditDollars"
@@ -197,7 +197,7 @@ export function CreatePromoCodeModal({ kinds, onClose, onCreated }: {
 								</>
 							)}
 
-						<div className="grid grid-cols-2 items-start gap-3">
+						<div className="grid sm:grid-cols-2 items-start gap-3">
 							<FormField
 								control={form.control}
 								name="redeemBy"

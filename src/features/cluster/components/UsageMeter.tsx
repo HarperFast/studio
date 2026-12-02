@@ -80,11 +80,15 @@ export function UsageMeter({ label, used, limit, unlimited, limitKnown, format, 
 	return (
 		<div>
 			<div className="flex items-baseline justify-between gap-2 text-sm">
-				<span className="flex items-center gap-1.5 text-foreground">
+				<span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-foreground">
 					{label}
-					{note && <span className="rounded-full bg-yellow/10 px-1.5 py-0.5 text-[11px] text-yellow">{note}</span>}
+					{note && (
+						<span className="rounded-full bg-yellow/10 px-1.5 py-0.5 text-xs text-amber-800 dark:text-yellow">
+							{note}
+						</span>
+					)}
 				</span>
-				<span className="text-muted-foreground tabular-nums">
+				<span className="text-right text-muted-foreground tabular-nums">
 					<span className="text-foreground">{format(used)}</span>
 					{isKnown ? <>/ {format(limit)}</> : ' used'}
 				</span>

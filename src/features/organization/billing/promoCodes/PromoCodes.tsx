@@ -1,6 +1,5 @@
 import { ContactUs } from '@/components/ContactUs';
 import { Loading } from '@/components/Loading';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form/Form';
 import { FormControl } from '@/components/ui/form/FormControl';
@@ -17,6 +16,7 @@ import { isUnrestrictedOrgType } from '@/integrations/api/orgType';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
+import { ArrowUpRight } from 'lucide-react';
 import { useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -69,7 +69,7 @@ export function PromoCodes() {
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	const unrestricted = isUnrestrictedOrgType(organization?.type);
 	const isAdmin = useIsOrganizationAdmin(organizationId ?? '');
-	const { data: redemptions, isLoading, isError } = useQuery({
+	const { data: redemptions, isLoading, isError, isFetching, refetch } = useQuery({
 		...getPromoRedemptionsQueryOptions(organizationId),
 		enabled: !!organizationId && !!organization && !unrestricted,
 	});
@@ -117,20 +117,20 @@ export function PromoCodes() {
 
 	if (unrestricted) {
 		return (
-			<span>
+			<p className="max-w-prose rounded-xl border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
 				Your organization is billed by contract, so promo codes don&rsquo;t apply. <ContactUs /> with any questions.
-			</span>
+			</p>
 		);
 	}
 
 	return (
 		<div className="flex flex-col gap-8">
-			<section className="flex flex-col gap-2 max-w-xl">
+			<section className="max-w-xl space-y-3">
 				<h2 className="text-lg">Redeem a code</h2>
 				{isAdmin
 					? (
 						<Form {...form}>
-							<form onSubmit={form.handleSubmit(onSubmit)} className="flex items-start gap-3">
+							<form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-3 sm:flex-row sm:items-start">
 								<FormField
 									control={form.control}
 									name="code"
@@ -138,19 +138,28 @@ export function PromoCodes() {
 										<FormItem className="min-w-0 flex-1">
 											<FormLabel className="sr-only">Promo code</FormLabel>
 											<FormControl>
-												<Input {...field} placeholder="e.g. WELCOME100" autoComplete="off" disabled={isPending} />
+												<Input
+													{...field}
+													placeholder="e.g. WELCOME100"
+													autoCapitalize="characters"
+													autoComplete="off"
+													spellCheck={false}
+													disabled={isPending}
+												/>
 											</FormControl>
 											<FormMessage />
 										</FormItem>
 									)}
 								/>
-								<Button type="submit" disabled={isPending}>{isPending ? 'Redeeming…' : 'Redeem'}</Button>
+								<Button type="submit" variant="default" disabled={isPending}>
+									{isPending ? 'Redeeming…' : 'Redeem'}
+								</Button>
 							</form>
 						</Form>
 					)
 					: (
 						<p className="text-sm text-muted-foreground">
-							Only an organization admin can redeem a code. Codes already redeemed are listed below.
+							Only an organization admin can redeem a code.
 						</p>
 					)}
 				<p className="text-xs text-muted-foreground">
@@ -159,20 +168,36 @@ export function PromoCodes() {
 				</p>
 			</section>
 
-			<section className="flex flex-col gap-2">
-				<h2 className="text-lg">Your codes</h2>
+			<section aria-labelledby="redeemed-codes" className="flex min-w-0 flex-col gap-3">
+				<h2 id="redeemed-codes" className="text-lg font-semibold">Your codes</h2>
 				{isLoading
-					? <Loading />
+					? <Loading role="status" text="Loading codes…" />
 					: isError
-					? <p className="text-sm text-destructive">Your codes couldn&rsquo;t be loaded. Try again shortly.</p>
+					? (
+						<div className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-4">
+							<p role="alert" className="text-sm text-destructive">Your codes couldn&rsquo;t be loaded.</p>
+							<Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+								{isFetching ? 'Retrying…' : 'Try again'}
+							</Button>
+						</div>
+					)
 					: !redemptions?.length
-					? <p className="text-sm text-muted-foreground">You haven&rsquo;t redeemed a code yet.</p>
+					? (
+						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+							You haven&rsquo;t redeemed a code yet.
+						</p>
+					)
 					: (
-						<Table>
+						<Table
+							aria-labelledby="redeemed-codes"
+							containerTabIndex={0}
+							containerClassName="focus-visible:outline-2 focus-visible:outline-ring"
+							className="[&_th]:pr-4 [&_td]:pr-4"
+						>
 							<TableHeader>
 								<TableRow>
 									<TableHead>Code</TableHead>
-									<TableHead>Gives</TableHead>
+									<TableHead>Value</TableHead>
 									<TableHead>Remaining</TableHead>
 									<TableHead>Use by</TableHead>
 									<TableHead>Redeemed</TableHead>
@@ -182,12 +207,17 @@ export function PromoCodes() {
 								{redemptions.map((redemption) => (
 									<TableRow key={redemption.code}>
 										<TableCell className="font-mono">{redemption.code}</TableCell>
-										<TableCell>{describeValue(redemption)}</TableCell>
+										<TableCell className="min-w-40 max-w-64 whitespace-normal [overflow-wrap:anywhere]">
+											{describeValue(redemption)}
+										</TableCell>
 										<TableCell>
 											{voucherReady(redemption)
 												? (
-													<Link to={`/${organizationId}/new-cluster`}>
-														<Badge variant="outline">Ready to use</Badge>
+													<Link
+														to={`/${organizationId}/new-cluster`}
+														className="inline-flex items-center gap-1.5 rounded-sm font-medium text-primary dark:text-grey-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+													>
+														Ready to use <ArrowUpRight className="size-3.5" aria-hidden="true" />
 													</Link>
 												)
 												: describeBalance(redemption)}
