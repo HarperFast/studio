@@ -14,8 +14,8 @@ import {
 	moveEditedPath,
 } from '@/features/instance/applications/lib/editorPathState';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { readEnvFilesBeforeMoving, readFileToMove } from '@/features/instance/applications/lib/protectedEnvFiles';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
-import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
@@ -110,6 +110,14 @@ export function useRenameFiles() {
 			return false;
 		}
 		try {
+			const givenUp = () =>
+				cancellation.signal.aborted
+				|| authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+			await readEnvFilesBeforeMoving(instanceParams, actualChanges, givenUp);
+			if (givenUp()) {
+				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
+				return false;
+			}
 			for (const change of actualChanges) {
 				const oldParts = change.from.split('/');
 				const oldProject = oldParts.shift()!;
@@ -118,7 +126,7 @@ export function useRenameFiles() {
 				const newProject = newParts.shift()!;
 				const newFile = newParts.join('/');
 
-				const fileContents = await getComponentFile({
+				const fileContents = await readFileToMove({
 					...instanceParams,
 					file: oldFile,
 					project: oldProject,

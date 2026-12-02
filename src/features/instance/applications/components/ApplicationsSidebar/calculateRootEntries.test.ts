@@ -61,6 +61,18 @@ describe('calculateRootEntries', () => {
 		expect(at(rootEntries, 'my-app/mystery.bin')?.size).toBeUndefined();
 	});
 
+	it('carries the protected flag Harper sets on a secret-bearing .env file, so a rename can refuse it', () => {
+		const { rootEntries } = calculateRootEntries([
+			{
+				name: 'my-app',
+				entries: [{ name: '.env', protected: true }, { name: 'index.js' }],
+			} as APIDirectoryEntry,
+		]);
+
+		expect(at(rootEntries, 'my-app/.env')?.protected).toBe(true);
+		expect(at(rootEntries, 'my-app/index.js')).not.toHaveProperty('protected');
+	});
+
 	it('builds nested paths and attributes every entry to its top-level project', () => {
 		const { rootEntries, pathsRegistry } = calculateRootEntries(TREE);
 

@@ -28,6 +28,7 @@ import { useEntryActions } from '@/features/instance/applications/hooks/useEntry
 import { refuseRenameDuringSave, useRenameFiles } from '@/features/instance/applications/hooks/useRenameFiles';
 import { forgetDeletedPath } from '@/features/instance/applications/lib/editorPathState';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { protectedMoveRefusal } from '@/features/instance/applications/lib/protectedEnvFiles';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
 import { getComponents } from '@/integrations/api/instance/applications/getComponents';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
@@ -39,7 +40,7 @@ import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { PencilIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import z from 'zod';
@@ -76,6 +77,11 @@ async function folderMoves(instanceParams: InstanceClientIdConfig, from: string,
 	if (!folder || !isDirectory(folder)) {
 		throw new Error(`${from} is no longer on the instance.`);
 	}
+	// The tree that offered the rename can predate a protected file another tab or tool added.
+	const refusal = protectedMoveRefusal(folder);
+	if (refusal) {
+		throw new Error(refusal);
+	}
 	return collectFiles(folder).map(file => ({ from: file.path, to: to + file.path.slice(from.length) }));
 }
 
@@ -92,6 +98,11 @@ export function RenameFileModal() {
 
 	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile } = useEditorView();
 	const { canRename } = useEntryActions(openedEntry);
+	const refusal = useMemo(
+		() => isModalOpen && openedEntry ? protectedMoveRefusal(openedEntry) : undefined,
+		[isModalOpen, openedEntry],
+	);
+	const cancelButton = useRef<HTMLButtonElement>(null);
 	// Shortcuts set the flag without checking; left set, it would open the dialog on a later entry.
 	useEffect(() => {
 		if (isModalOpen && !canRename) {
@@ -129,7 +140,7 @@ export function RenameFileModal() {
 	}, [form, openedEntry?.name]);
 
 	const submitForm = useCallback(async (data: z.infer<typeof RenameFileSchema>) => {
-		if (!openedEntry) {
+		if (!openedEntry || refusal) {
 			return;
 		}
 		const to = renameFileInPath(openedEntry.path, data.name);
@@ -231,6 +242,7 @@ export function RenameFileModal() {
 		instanceParams,
 		openedEntry,
 		queryClient,
+		refusal,
 		reloadRootEntries,
 		renameFiles,
 		setIsPending,
@@ -249,10 +261,13 @@ export function RenameFileModal() {
 				// The bare `autoFocus` attribute loses a focus race here: the context menu
 				// is closing as this dialog opens, and its focus teardown lands on <body>
 				// after the input would have been focused. Drive focus explicitly on open
-				// (deferred a frame so it wins), selecting the pre-filled name to retype.
+				// (deferred a frame so it wins), selecting the pre-filled name to retype, or
+				// on Cancel when a protected file leaves the name disabled.
 				onOpenAutoFocus={event => {
 					event.preventDefault();
-					requestAnimationFrame(() => form.setFocus('name', { shouldSelect: true }));
+					requestAnimationFrame(() =>
+						refusal ? cancelButton.current?.focus() : form.setFocus('name', { shouldSelect: true })
+					);
 				}}
 			>
 				<Form {...form}>
@@ -276,7 +291,7 @@ export function RenameFileModal() {
 								<FormItem className="my-2">
 									<FormLabel>Name</FormLabel>
 									<LengthLimitedInput
-										disabled={isPending}
+										disabled={isPending || !!refusal}
 										type="text"
 										autoComplete="off"
 										autoCapitalize="off"
@@ -287,19 +302,20 @@ export function RenameFileModal() {
 								</FormItem>
 							)}
 						/>
+						{refusal && <p className="text-sm text-muted-foreground">{refusal}</p>}
 						{isSavingAnyFile && (
 							<p className="text-sm text-muted-foreground">Rename once the save in progress finishes.</p>
 						)}
 
 						<DialogFooter>
 							<div className="flex justify-between w-full">
-								<Button type="button" variant="ghostOutline" onClick={onCancelClick}>
+								<Button ref={cancelButton} type="button" variant="ghostOutline" onClick={onCancelClick}>
 									Cancel
 								</Button>
 								<Button
 									variant="positiveOutline"
 									type="submit"
-									disabled={isPending || isSavingAnyFile || !isDirty || !isValid}
+									disabled={isPending || isSavingAnyFile || !!refusal || !isDirty || !isValid}
 								>
 									<PencilIcon /> Rename
 								</Button>

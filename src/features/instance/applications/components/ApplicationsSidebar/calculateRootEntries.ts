@@ -23,6 +23,7 @@ export function calculateRootEntries(entries: Array<APIDirectoryEntry | APIFileE
 				// package by summing these off the tree (see measureProjectPackage), and this
 				// transformer rebuilds each node from scratch, so anything not named here is lost.
 				size: node.size,
+				...(node.protected ? { protected: true } : {}),
 				project: (parents[0] || node)?.name,
 				package: (parents[0] || node)?.package,
 				overviewEntry: readMeAPIFile && !isDirectory(readMeAPIFile) && {
