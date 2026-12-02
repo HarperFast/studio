@@ -21,8 +21,8 @@ import {
  * only the pages the account holds, and holding any of them grants entry. The
  * dashboard route guard already handles the unauthenticated redirect.
  */
-// Order matters: /admin redirects to the first item's route (see adminIndexRoute);
-// anyone not permitted there is bounced to their first visible page below.
+// Sorted by label; a test keeps it so. /admin lands on Notifications (adminIndexRoute) whatever the order, and
+// anyone not permitted on a page is bounced to their first visible one here.
 const items: Array<
 	SubNavItem & {
 		permission: StaffPermission;
@@ -31,30 +31,8 @@ const items: Array<
 		needsPermissionsField?: boolean;
 	}
 > = [
-	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
-	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
-	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
-	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
-	// A central manager that predates staffPermissions predates the workflow endpoints too.
-	{
-		to: '/admin/workflows',
-		label: 'Workflows',
-		icon: WorkflowIcon,
-		permission: 'workflow:read',
-		needsPermissionsField: true,
-	},
 	// A central manager that predates staffPermissions predates the agent endpoints too.
 	{ to: '/admin/agent', label: 'Agent', icon: BotIcon, permission: 'agent:read', needsPermissionsField: true },
-	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
-	{
-		to: '/admin/users',
-		label: 'Users',
-		icon: UsersIcon,
-		permission: 'user:status',
-		alsoNeeds: ['user:read', 'cluster:read'],
-	},
-	// Gated on write, not read: every staff role can read Configuration, but the page is for editing it.
-	{ to: '/admin/configuration', label: 'Configuration', icon: SlidersHorizontalIcon, permission: 'config:write' },
 	// Only an API that sends apiToken:self has the token endpoints this page drives (DESIGN.md);
 	// super_user cannot mint a staff credential.
 	{
@@ -63,6 +41,28 @@ const items: Array<
 		icon: KeyRoundIcon,
 		permission: 'apiToken:self',
 		ssoAccountOnly: true,
+		needsPermissionsField: true,
+	},
+	// Gated on write, not read: every staff role can read Configuration, but the page is for editing it.
+	{ to: '/admin/configuration', label: 'Configuration', icon: SlidersHorizontalIcon, permission: 'config:write' },
+	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
+	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
+	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
+	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
+	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
+	{
+		to: '/admin/users',
+		label: 'Users',
+		icon: UsersIcon,
+		permission: 'user:status',
+		alsoNeeds: ['user:read', 'cluster:read'],
+	},
+	// A central manager that predates staffPermissions predates the workflow endpoints too.
+	{
+		to: '/admin/workflows',
+		label: 'Workflows',
+		icon: WorkflowIcon,
+		permission: 'workflow:read',
 		needsPermissionsField: true,
 	},
 ];
