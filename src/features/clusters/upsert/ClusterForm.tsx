@@ -279,7 +279,7 @@ export function ClusterForm({
 							message: 'This custom region is not covered by the selected voucher.',
 						});
 					}
-					if (!canUseCustomRegions && !preexistingOrganizationRegionIds.has(region.id)) {
+					if (!canUseCustomRegions && !alreadyDeployed) {
 						ctx.addIssue({
 							code: 'custom',
 							path: [`regionPlans.${i}.regionId`],

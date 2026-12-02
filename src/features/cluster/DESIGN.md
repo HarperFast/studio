@@ -76,8 +76,15 @@ Setup runs, that is the provisioning `HDB_ADMIN`, which setup then drops. A toke
 that, but resolves to a user with no role, so every operation through it answers 403 "not authorized due to role
 restrictions", with `User <name> has no role or permissions` naming that user.
 
-So the in-cluster pages' guard, `checkClusterInstanceAuthenticationBeforeLoad`, sends a cluster whose `resetPassword` is
-still set to its overview, which routes on to Starting-up or Finish-setup, before it restores or mints any connection.
+A direct connection's token recovery ([`retryExpiredOperationToken.ts`](../../integrations/api/retryExpiredOperationToken.ts))
+treats that refusal like an expired token, but only when it names the user the token was minted for. Harper refuses
+that user's refresh token too, since the record holding its hash is gone, so recovery re-mints through the proxy for
+whichever super user Harper resolves to now, and replays the request once. That covers a user dropped from the Users
+page or another client ([HarperFast/studio#1981](https://github.com/HarperFast/studio/issues/1981)).
+
+Before setup, though, Fabric Connect can only connect as the account setup deletes. So the in-cluster pages' guard,
+`checkClusterInstanceAuthenticationBeforeLoad`, sends a cluster whose `resetPassword` is still set to its overview, which
+routes on to Starting-up or Finish-setup, before it restores or mints any connection.
 A `STOPPED` cluster that `isStartBlocked` refuses stays on its overview, which offers no connection.
 The setup flow ([`useInstanceResetPasswordMutation`](../../integrations/api/instance/auth/useInstanceResetPasswordMutation.ts))
 also forgets the cluster's and its instances' connections (`clusterSignInIds`) first and runs on a fresh direct
