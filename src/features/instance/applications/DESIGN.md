@@ -300,3 +300,19 @@ The editor never rewrites what it can't show. A `"""block"""` string is read the
 it. Decision values that one per line can't hold (an empty value, a space at either end, a line
 break, a block string) are shown as written, for editing as text. Arguments left by a change of
 field type (`values` on an `Int` field, say) block Save and get a button that removes only them.
+
+## The assistant can't write a protected `.env` file
+
+From Harper 5.2 a read of a protected `.env` file is a masked rendering of its key names, and `set_component_file`
+writes whatever it is sent, so an assistant that reads the file, adds a line and writes it back replaces every value
+(#2207). The assistant's `getComponentFile` tool says so beside the masked text, and its `setComponentFile` tool
+refuses the write ([`protectedEnvFile`](components/Chat/tools/protectedEnvFile.ts)). Like the `.env` view, it asks the
+instance rather than its version: it reads a file whose name Harper protects before writing it, and refuses when the
+read answers `protected`. Older Harper flags nothing and returns the raw text, so the write goes ahead as before. A
+file the read didn't find is written, since there was nothing to lose; one created between the read and the write is
+overwritten, as any write outside the editor can interleave. A read that fails some other way, or that a sign-out of
+the instance overtakes, refuses. Both tools read and check a file by its plain name, without `.` or empty segments:
+the file the instance resolves the path to, so the protected-name check always sees the real name. The model is told
+to ask the person to change the value in the `.env` view, because the assistant has no tool that sets one key: its
+tools come from `@harperfast/agent-tools`, which has none. Deleting the file is another matter: `dropComponentFile`
+asks the person first, like any delete.

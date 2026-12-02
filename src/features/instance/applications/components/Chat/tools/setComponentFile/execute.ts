@@ -5,12 +5,17 @@ import { inputSchema } from '@harperfast/agent-tools/tools/setComponentFile/inpu
 import { z } from 'zod';
 import { ExecuteParams } from '../../types/executeParams';
 import { describeToolError } from '../describeToolError';
+import { protectedEnvWriteRefusal } from '../protectedEnvFile';
 import { Output } from './output';
 
 export async function execute(
 	{ input: { path, encoding, payload }, instanceClientParams }: ExecuteParams<z.infer<typeof inputSchema>>,
 ): Promise<Output> {
 	try {
+		const refusal = await protectedEnvWriteRefusal(instanceClientParams, path);
+		if (refusal) {
+			return { success: false, message: refusal };
+		}
 		const parts = path.split('/');
 		const project = parts.shift()!;
 		const file = parts.join('/');
