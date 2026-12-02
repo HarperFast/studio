@@ -145,7 +145,7 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 
 	it("records no cluster for an instance the link's cluster doesn't list (#2200)", async () => {
 		permissions = { update: true };
-		const cluster = { id: CLUSTER_ID, organizationId: 'org-1', instances: [] } as Cluster;
+		const cluster = { id: CLUSTER_ID, organizationId: 'org-1', instances: [] as Cluster['instances'] } as Cluster;
 
 		await expect(
 			checkClusterInstanceAuthenticationBeforeLoad({
