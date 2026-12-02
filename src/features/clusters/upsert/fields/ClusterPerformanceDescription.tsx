@@ -46,7 +46,7 @@ export function ClusterPerformanceDescription({
 								}}
 								disabled={disabled || !availablePerformanceDescriptions?.length}
 							>
-								<SelectTrigger className="w-full h-auto">
+								<SelectTrigger className="h-auto min-h-16 w-full text-left">
 									<SelectValue placeholder="Choose Tier" />
 								</SelectTrigger>
 								<SelectContent>

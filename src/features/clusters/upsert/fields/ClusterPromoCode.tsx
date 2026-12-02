@@ -41,6 +41,10 @@ export function ClusterPromoCode({
 	const router = useRouter();
 	const { mutate } = useRedeemPromoCode();
 	const inputId = useId();
+	const inputRef = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		if (open) { inputRef.current?.focus(); }
+	}, [open]);
 	const promoCodesPage = <Link to={`/${organizationId}/billing/promo-codes`} className="underline">Promo Codes</Link>;
 
 	const setBusy = (value: boolean) => {
@@ -163,7 +167,12 @@ export function ClusterPromoCode({
 	if (!open) {
 		return (
 			<div className={className}>
-				<Button type="button" variant="link" className="h-auto p-0 text-muted-foreground" onClick={() => setOpen(true)}>
+				<Button
+					type="button"
+					variant="link"
+					className="h-auto min-h-8 p-0 dark:text-grey-200"
+					onClick={() => setOpen(true)}
+				>
 					Have a promo code?
 				</Button>
 			</div>
@@ -171,11 +180,15 @@ export function ClusterPromoCode({
 	}
 
 	return (
-		<div className={className}>
-			<label htmlFor={inputId} className="pb-1 text-sm font-medium">Promo code</label>
-			<div className="flex items-start gap-3">
+		<div className={`${className} min-w-0 max-w-lg space-y-2 rounded-lg border border-border bg-muted/30 p-3`}>
+			<label htmlFor={inputId} className="block text-sm font-medium">Promo code</label>
+			<div className="flex items-start gap-2">
 				<Input
 					id={inputId}
+					ref={inputRef}
+					className="min-w-0 bg-background"
+					autoCapitalize="characters"
+					spellCheck={false}
 					value={code}
 					onChange={(event) => setCode(event.target.value)}
 					onKeyDown={onKeyDown}
@@ -193,7 +206,7 @@ export function ClusterPromoCode({
 				<p
 					id={`${inputId}-outcome`}
 					role={outcome.tone === 'error' ? 'alert' : 'status'}
-					className={`pt-1 text-xs ${outcome.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
+					className={`text-sm ${outcome.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
 				>
 					{outcome.message}
 				</p>

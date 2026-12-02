@@ -118,11 +118,11 @@ export function CycleCostChart(
 		if (endsAt) { onSelect(endsAt); }
 	};
 	return (
-		<figure className="rounded-xl border border-border px-4 pb-3 pt-4">
+		<figure className="rounded-xl border border-border bg-card px-2 pb-3 pt-4 sm:px-4">
 			<div role="img" aria-label={describeCostChart(cycles)} className="h-48 w-full">
 				<div aria-hidden="true" className="h-full w-full">
 					<ResponsiveContainer width="100%" height="100%">
-						<BarChart data={rows}>
+						<BarChart data={rows} accessibilityLayer={false}>
 							<CartesianGrid stroke={gridColor} strokeDasharray="3 3" vertical={false} />
 							<XAxis dataKey="endsAt" tickFormatter={endMonth} stroke={axisColor} tick={{ fontSize: 11 }} />
 							<YAxis
@@ -162,7 +162,7 @@ export function CycleCostChart(
 					</ResponsiveContainer>
 				</div>
 			</div>
-			<figcaption className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+			<figcaption className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-2 text-xs text-muted-foreground sm:px-0">
 				<span className="inline-flex items-center gap-1.5">
 					<span aria-hidden="true" className="size-2.5 rounded-sm" style={{ backgroundColor: PLAN_COLOR }} />
 					Plan

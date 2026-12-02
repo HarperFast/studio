@@ -40,8 +40,8 @@ export function ClusterExpiryBanner({
 			variant={expiry.severity === 'critical' ? 'destructive' : expiry.severity === 'warning' ? 'warning' : 'default'}
 			className="mb-4"
 		>
-			<Icon className={expiry.stage === 'AWAITING_PLAN' ? 'animate-spin' : undefined} />
-			<AlertTitle>{expiry.title}</AlertTitle>
+			<Icon className={expiry.stage === 'AWAITING_PLAN' ? 'motion-safe:animate-spin' : undefined} />
+			<AlertTitle className="line-clamp-none">{expiry.title}</AlertTitle>
 			{(expiry.detail || offerUpgrade) && (
 				<AlertDescription>
 					{expiry.detail && <p>{expiry.detail}</p>}

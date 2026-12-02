@@ -1,6 +1,5 @@
 import { EstimatedProgressBar } from '@/components/EstimatedProgressBar';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Form } from '@/components/ui/form/Form';
 import { isFailed } from '@/components/ui/utils/badgeStatus';
 import { defaultOperationsApiPort } from '@/config/constants';
@@ -35,7 +34,7 @@ import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
-import { CreditCard, Server } from 'lucide-react';
+import { Server } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -894,44 +893,46 @@ export function ClusterForm({
 		? (
 			<aside
 				aria-label="Price summary"
-				className="min-w-0 rounded-2xl border border-primary/15 bg-primary/5 p-6 xl:order-2"
+				className={`flex min-w-0 flex-col justify-between gap-5 rounded-2xl border border-primary/15 bg-primary/5 p-5 text-foreground dark:border-grey-500 dark:bg-card sm:p-6 ${
+					confirmingPaymentDetails ? '' : 'xl:sticky xl:top-[calc(9rem+var(--notification-banner-height,0px))]'
+				}`}
 			>
-				<p className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Your plan</p>
 				<dl>
-					<dt className="text-sm text-muted-foreground">{termMonths ? 'Monthly Price' : 'Total Price'}</dt>
+					<dt className="text-sm text-muted-foreground">{termMonths ? 'Monthly price' : 'Total price'}</dt>
 					<dd className="mt-2 font-bold">
 						{grantLabel
-							? <span className="text-3xl text-green">{grantLabel}</span>
+							? <span className="text-2xl text-foreground">{grantLabel}</span>
 							: totalPrice > 0
 							? (
-								<span className="inline-flex items-baseline">
+								<span className="inline-flex items-baseline gap-1 tabular-nums">
 									<PriceDisplay price={monthlyPrice} />
 									{!!termMonths && (
 										<span className="text-base font-normal text-muted-foreground">
-											/mo{termMonths > 1 && <sup>*</sup>}
+											/mo
 										</span>
 									)}
 								</span>
 							)
-							: <span className="text-4xl text-green">Free</span>}
+							: <span className="text-3xl text-foreground">Free</span>}
 					</dd>
 				</dl>
 				{!grantLabel && !!termMonths && termMonths > 1 && totalPrice > 0 && (
 					<p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-						* Billed as {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalPrice)}{' '}
-						every {pluralize(termMonths, 'month', 'months')}. Usage beyond that is added to your next bill.
+						Billed as {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalPrice)} every
+						{' '}
+						{pluralize(termMonths, 'month', 'months')}. Usage beyond that is added to your next bill.
 					</p>
 				)}
-				<div className="mt-5 border-t border-primary/15 pt-5">
-					<Badge variant="warning">Beta pricing subject to change.</Badge>
+				<div className="border-t border-border pt-4">
+					<Badge variant="warning">Beta pricing may change</Badge>
 				</div>
 			</aside>
 		)
 		: null;
 	return (
-		<div className="space-y-7 py-5">
+		<div className="space-y-7 py-5 dark:[--input:var(--grey)]">
 			<header className="flex items-start gap-4">
-				<div className="flex size-14 shrink-0 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary">
+				<div className="flex size-14 shrink-0 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary dark:text-grey-300">
 					<Server className="size-6" aria-hidden="true" />
 				</div>
 				<div className="min-w-0">
@@ -1001,30 +1002,17 @@ export function ClusterForm({
 						</>
 					)
 					: (
-						<>
-							<div className={priceSummary ? 'grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]' : ''}>
-								{priceSummary}
-								<Card className="min-w-0 xl:order-1">
-									<CardHeader>
-										<h2 className="flex items-center gap-2 text-base font-semibold">
-											<CreditCard className="size-4 text-primary" aria-hidden="true" />Payment review
-										</h2>
-									</CardHeader>
-									<CardContent>
-										<ClusterBilling
-											clusterId={clusterId}
-											isPending={isCreatePending || isEditPending}
-											onGoBackToDetails={onGoBackToDetails}
-											onSaveStateForBillingRedirect={onSaveStateForBillingRedirect}
-											onSubmit={executeChangesToCluster}
-											organizationId={organizationId}
-											selectedPlan={selectedPlan}
-											submitError={editFailure}
-										/>
-									</CardContent>
-								</Card>
-							</div>
-						</>
+						<ClusterBilling
+							priceSummary={priceSummary}
+							clusterId={clusterId}
+							isPending={isCreatePending || isEditPending}
+							onGoBackToDetails={onGoBackToDetails}
+							onSaveStateForBillingRedirect={onSaveStateForBillingRedirect}
+							onSubmit={executeChangesToCluster}
+							organizationId={organizationId}
+							selectedPlan={selectedPlan}
+							submitError={editFailure}
+						/>
 					)}
 			</Form>
 		</div>

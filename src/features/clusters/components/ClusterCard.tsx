@@ -509,13 +509,15 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 							)}
 						</div>
 						{expiry && (
-							<span className="inline-flex items-center gap-2">
+							<span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
 								<Badge
 									variant="outline"
 									className={cn(STATUS_PILL, PILL_TONE[expiry.severity])}
 									title={expiry.detail ?? expiry.title}
 								>
-									{expiry.stage === 'AWAITING_PLAN' && <Loader2 className="animate-spin" />}
+									{expiry.stage === 'AWAITING_PLAN' && (
+										<Loader2 className="motion-safe:animate-spin" aria-hidden="true" />
+									)}
 									{expiry.badgeLabel}
 								</Badge>
 								{expiry.endsOn && <span className={PILL_DATE}>{expiry.endsOn}</span>}
@@ -523,7 +525,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 						)}
 						{trial && (
 							// One flex item, so the row's justify-between keeps the date beside its pill.
-							<span className="inline-flex items-center gap-2">
+							<span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
 								<Badge
 									variant="outline"
 									className={cn(STATUS_PILL, trial.pill === 'Comped' ? COMPED_PILL : PILL_TONE.info)}

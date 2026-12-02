@@ -144,8 +144,8 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-2xl">
-				<DialogTitle>Create plan</DialogTitle>
+			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-2xl max-h-[calc(100%-2rem)] lg:max-w-2xl">
+				<DialogTitle className="pr-8">Create plan</DialogTitle>
 				<DialogDescription>
 					What a customer gets and what it costs. A plan created here lives only in this deployment — add it to
 					central-manager's <code>src/models/plan.json</code> for it to exist in the others.
@@ -153,7 +153,7 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 
 				<Form {...form}>
 					<form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
-						<div className="grid grid-cols-2 gap-3">
+						<div className="grid sm:grid-cols-2 gap-3">
 							<FormField
 								control={form.control}
 								name="id"
@@ -182,7 +182,7 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 							/>
 						</div>
 
-						<div className="grid grid-cols-3 gap-3">
+						<div className="grid sm:grid-cols-3 gap-3">
 							<FormField
 								control={form.control}
 								name="deploymentType"
@@ -227,7 +227,7 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 							/>
 						</div>
 
-						<div className="grid grid-cols-2 gap-3">
+						<div className="grid sm:grid-cols-2 gap-3">
 							<FormField
 								control={form.control}
 								name="deploymentDescription"
@@ -258,7 +258,7 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 							/>
 						</div>
 
-						<div className="grid grid-cols-3 gap-3">
+						<div className="grid sm:grid-cols-3 gap-3">
 							<NumberField form={form} name="priceUsd" label="Price (USD per period)" />
 							<FormField
 								control={form.control}
@@ -308,7 +308,7 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 
 						<fieldset className="rounded-md border p-3">
 							<legend className="px-1 text-sm font-medium">Per instance</legend>
-							<div className="grid grid-cols-3 gap-3">
+							<div className="grid sm:grid-cols-3 gap-3">
 								{RESOURCE_FIELDS.map((f) => (
 									<NumberField key={f.name} form={form} name={`resourcesPerInstance.${f.name}`} label={f.label} />
 								))}
@@ -321,7 +321,7 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 								{LIMIT_GROUPS.map((group) => (
 									<div key={group.heading}>
 										<p className="mb-1 text-xs font-medium text-muted-foreground">{group.heading}</p>
-										<div className="grid grid-cols-4 gap-3">
+										<div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
 											{group.fields.map((f) => (
 												<NumberField key={f.name} form={form} name={`planLimits.${f.name}`} label={f.label} />
 											))}

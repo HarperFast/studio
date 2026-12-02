@@ -201,8 +201,8 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-lg">
-				<DialogTitle>{replacing ? 'Replace with comp' : 'Create grant'}</DialogTitle>
+			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-lg max-h-[calc(100%-2rem)] lg:max-w-lg">
+				<DialogTitle className="pr-8">{replacing ? 'Replace with comp' : 'Create grant'}</DialogTitle>
 				<DialogDescription>
 					{replacing
 						? `A comp for ${replacing.grant.clusterId} that takes over from ${replacing.grant.source} grant ${replacing.grant.id} in one step. The cluster keeps running.`
@@ -323,7 +323,7 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 							</>
 						)}
 
-						<div className={replacing ? 'grid gap-3' : 'grid grid-cols-2 gap-3'}>
+						<div className={replacing ? 'grid gap-3' : 'grid sm:grid-cols-2 gap-3'}>
 							{!replacing && (
 								<FormField
 									control={form.control}

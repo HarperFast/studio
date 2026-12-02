@@ -357,10 +357,10 @@ describe('UsagePage', () => {
 		expect(screen.getAllByText('Compute').length).toBe(1);
 	});
 
-	it('shows a spinner while loading', () => {
+	it('announces that usage is loading', () => {
 		mockUseClusterUsage.mockReturnValue({ data: undefined, isLoading: true });
-		const { container } = render(<UsagePage />);
-		expect(container.querySelector('.animate-spin')).toBeTruthy();
+		render(<UsagePage />);
+		expect(screen.getByRole('status').textContent).toContain('Loading usage');
 	});
 });
 

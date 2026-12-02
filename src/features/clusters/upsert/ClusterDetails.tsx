@@ -271,7 +271,7 @@ export function ClusterDetails({
 				<Card className="min-w-0 gap-0 overflow-hidden py-0">
 					<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 						<h2 className="flex items-center gap-2 text-base font-semibold">
-							<Server className="size-4 text-primary" aria-hidden="true" />Cluster details
+							<Server className="size-4 text-primary dark:text-grey-300" aria-hidden="true" />Cluster details
 						</h2>
 						<CardDescription>
 							Choose the Harper version for your cluster.
@@ -324,7 +324,7 @@ export function ClusterDetails({
 						<Card className="min-w-0 gap-0 overflow-hidden py-0">
 							<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 								<h2 className="flex items-center gap-2 text-base font-semibold">
-									<Sparkles className="size-4 text-primary" />What is this cluster for?
+									<Sparkles className="size-4 text-primary dark:text-grey-300" />What is this cluster for?
 								</h2>
 								<CardDescription>
 									Pick a job and Studio sets the cluster up for it once you have signed in.
@@ -338,7 +338,7 @@ export function ClusterDetails({
 					<Card className="min-w-0 gap-0 overflow-hidden py-0">
 						<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 							<h2 className="flex items-center gap-2 text-base font-semibold">
-								<Server className="size-4 text-primary" aria-hidden="true" />Cluster details
+								<Server className="size-4 text-primary dark:text-grey-300" aria-hidden="true" />Cluster details
 							</h2>
 							<CardDescription>
 								Your cluster’s identity, version, and address.
@@ -372,7 +372,8 @@ export function ClusterDetails({
 					<Card className="min-w-0 gap-0 overflow-hidden py-0">
 						<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 							<h2 className="flex items-center gap-2 text-base font-semibold">
-								<Layers3 className="size-4 text-primary" aria-hidden="true" />Deployment &amp; capacity
+								<Layers3 className="size-4 text-primary dark:text-grey-300" aria-hidden="true" />Deployment &amp;
+								capacity
 							</h2>
 							<CardDescription>Choose your infrastructure and the capacity your workload needs.</CardDescription>
 						</CardHeader>

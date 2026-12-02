@@ -32,10 +32,10 @@ export function ClusterExpiryStrip() {
 		<div
 			role="status"
 			className={cn(
-				'flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 px-4 py-1.5 text-sm md:px-12',
+				'flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-current/15 px-4 py-2 text-center text-sm md:px-12',
 				expiry.severity === 'critical'
 					? 'bg-red-50 text-destructive dark:bg-red-950/30'
-					: 'bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400',
+					: 'bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-400',
 			)}
 		>
 			<span className="font-medium">{expiry.title}</span>
@@ -43,7 +43,7 @@ export function ClusterExpiryStrip() {
 				<Link
 					to={`/${organizationId}/${clusterId}/edit`}
 					search={{ upgrade: HOBBYIST_UPGRADE }}
-					className="underline underline-offset-2 hover:no-underline"
+					className="rounded-sm font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
 				>
 					Choose a plan
 				</Link>

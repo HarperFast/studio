@@ -1,6 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PricingTable } from '@/features/admin/components/PricingTable';
 import { CreatePromoCodeModal } from '@/features/admin/promoCodes/components/CreatePromoCodeModal';
 import { PromoCodeRedemptions } from '@/features/admin/promoCodes/components/PromoCodeRedemptions';
 import { getPromoCodesQueryOptions, useSetPromoCodeDisabled } from '@/features/admin/promoCodes/promoCodeAdminApi';
@@ -61,12 +62,11 @@ export function PromoCodesAdminIndex() {
 
 	return (
 		<div className="max-w-6xl">
-			<div className="flex items-start justify-between gap-4">
+			<div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
 				<div>
 					<h1 className="text-2xl font-light">Promo codes</h1>
-					<p className="mt-2 text-sm text-muted-foreground">
-						Codes an organization admin redeems under Billing. A credit code puts money on the organization&rsquo;s
-						bill, used by every invoice until its use-by date; a voucher code gives a free cluster of a fixed shape.
+					<p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
+						Create invoice credits or vouchers for a free cluster. Organization admins redeem codes under Billing.
 					</p>
 				</div>
 				{creatable.length > 0 && (
@@ -87,9 +87,13 @@ export function PromoCodesAdminIndex() {
 					: isError
 					? <p className="text-sm text-destructive">Could not load promo codes.</p>
 					: !codes?.length
-					? <p className="text-sm text-muted-foreground">No promo codes yet.</p>
+					? (
+						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+							No promo codes yet.
+						</p>
+					)
 					: (
-						<Table>
+						<PricingTable aria-label="Promo codes">
 							<TableHeader>
 								<TableRow>
 									<TableHead className="w-0" />
@@ -115,9 +119,13 @@ export function PromoCodesAdminIndex() {
 														aria-expanded={isOpen}
 														disabled={code.redemptions === 0}
 														onClick={() => setExpanded(isOpen ? null : code.id)}
-														className="flex cursor-pointer items-center text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+														className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-25"
 													>
-														<ChevronRightIcon className={`size-4 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+														<ChevronRightIcon
+															className={`size-4 transition-transform motion-reduce:transition-none ${
+																isOpen ? 'rotate-90' : ''
+															}`}
+														/>
 													</button>
 												</TableCell>
 												<TableCell className="font-mono">
@@ -138,7 +146,9 @@ export function PromoCodesAdminIndex() {
 														<div className="text-xs text-muted-foreground font-sans">{code.campaign}</div>
 													)}
 												</TableCell>
-												<TableCell>{gives(code)}</TableCell>
+												<TableCell className="min-w-44 max-w-72 whitespace-normal [overflow-wrap:anywhere]">
+													{gives(code)}
+												</TableCell>
 												<TableCell>{formatDay(code.redeemBy)}</TableCell>
 												<TableCell>
 													{redeemed(code)}
@@ -169,7 +179,7 @@ export function PromoCodesAdminIndex() {
 											</TableRow>
 											{isOpen && (
 												<TableRow>
-													<TableCell colSpan={8} className="p-0">
+													<TableCell colSpan={8} className="whitespace-normal bg-muted/25">
 														<PromoCodeRedemptions code={code.id} kind={code.kind} />
 													</TableCell>
 												</TableRow>
@@ -178,7 +188,7 @@ export function PromoCodesAdminIndex() {
 									);
 								})}
 							</TableBody>
-						</Table>
+						</PricingTable>
 					)}
 			</div>
 

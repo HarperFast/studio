@@ -2,8 +2,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PricingTable } from '@/features/admin/components/PricingTable';
 import { formatOrgLabel, getOrganizationsQueryOptions } from '@/features/admin/regions/queries/getOrganizations';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { AdminClusterGrant, ClusterGrant } from '@/integrations/api/api.patch';
@@ -74,13 +75,13 @@ function SortableHead(
 	{ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode },
 ) {
 	return (
-		<TableHead className={active ? 'text-foreground' : undefined}>
+		<TableHead aria-sort={active ? 'ascending' : undefined} className={active ? 'text-foreground' : undefined}>
 			<button
 				type="button"
 				onClick={onClick}
 				aria-pressed={active}
 				title={active ? 'Sorted by this column' : 'Sort by this column'}
-				className="group inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
+				className="group inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 			>
 				{children}
 				{
@@ -156,13 +157,12 @@ export function GrantsAdminIndex() {
 
 	return (
 		<div className="max-w-6xl">
-			<div className="flex items-start justify-between gap-4">
+			<div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
 				<div>
 					<h1 className="text-2xl font-light">Grants</h1>
-					<p className="mt-2 text-sm text-muted-foreground">
-						Why each cluster may run and on what terms. Every grant across the fleet — its source, when it ends, and the
-						next thing the expiry runner will do to it. A grant with no cluster is a voucher waiting for cluster
-						creation to claim it.
+					<p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
+						Manage cluster coverage and expiry. Grants without a cluster are vouchers that an organization can claim
+						when it creates a cluster.
 					</p>
 				</div>
 				{canWriteGrants && (
@@ -183,16 +183,20 @@ export function GrantsAdminIndex() {
 						</p>
 					)
 					: (!grants || grants.length === 0) && source === ANY && status === ANY
-					? <p className="text-sm text-muted-foreground">No grants yet.</p>
+					? (
+						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+							No grants yet.
+						</p>
+					)
 					: (
 						<>
-							<div className="mb-4 flex flex-wrap items-center gap-2">
+							<div className="mb-3 flex flex-wrap items-center gap-2">
 								<Input
 									value={search}
 									onChange={(e) => setSearch(e.target.value)}
 									placeholder="Filter by grant, cluster, organization, or reason…"
 									aria-label="Filter grants"
-									className="max-w-md"
+									className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
 								/>
 								<Select value={source} onValueChange={setSource}>
 									<SelectTrigger className="w-36" aria-label="Filter by source">
@@ -249,128 +253,126 @@ export function GrantsAdminIndex() {
 									</p>
 								)
 								: (
-									<div className="overflow-x-auto">
-										<Table className="[&_th]:pr-4 [&_td]:pr-4">
-											<TableHeader>
-												<TableRow>
-													{/* First, not last: at the far right it sat past the scroll edge on most screens. */}
-													<TableHead className="w-0" />
-													<TableHead>Grant</TableHead>
-													<TableHead>Status</TableHead>
-													<TableHead>Reason</TableHead>
-													<TableHead>Organization</TableHead>
-													<TableHead>Cluster</TableHead>
-													<TableHead>Source</TableHead>
-													<SortableHead active={order === 'next-due'} onClick={() => setOrder('next-due')}>
-														Next due
-													</SortableHead>
-													<TableHead
-														className="whitespace-nowrap"
-														// A renewal, not a bill: comp and gift grants renew too, they are simply never
-														// invoiced — so the column can't be called "Next bill".
-														title="When the cluster's earliest live usage block renews. Comp and gift grants renew like any other; they are just never invoiced."
-													>
-														Renews
-													</TableHead>
-													<SortableHead active={order === 'ends-at'} onClick={() => setOrder('ends-at')}>
-														Ends
-													</SortableHead>
-												</TableRow>
-											</TableHeader>
-											<TableBody>
-												{filtered.map((grant) => {
-													// No row dimming here, unlike the regions table: most grants are settled, so
-													// fading them faded the whole table and washed out the status colours. The
-													// badge carries the state instead.
-													const badge = stateBadge(grant);
-													return (
-														<TableRow key={grant.id}>
-															<TableCell className="w-0">
-																{
-																	/* The button's own height sets the row's, so the space is reserved whether or
-																    not this row has one — otherwise a settled grant's row is 14px shorter than
-																    an editable one, and a mixed list comes out ragged.
-																    Only an ACTIVE grant is editable: central-manager answers 409 for a settled
-																    one, since its terms are history rather than knobs. */
-																}
-																<div className="flex h-9 items-center">
-																	{canWriteGrants && grant.status === 'ACTIVE' && (
-																		<Button
-																			variant="ghost"
-																			size="icon"
-																			aria-label={`Edit ${grant.id}`}
-																			onClick={() => setEditing(grant)}
-																		>
-																			<PencilIcon />
-																		</Button>
-																	)}
-																</div>
-															</TableCell>
-															<TableCell className="font-mono font-medium">{grant.id}</TableCell>
-															<TableCell>
-																{
-																	/* Fixed width so the column reads as one edge: the variants' labels differ in
-																    length, and w-fit badges left it ragged. */
-																}
-																<Badge variant={badge.variant} className="w-20 text-[10px]">{badge.label}</Badge>
-															</TableCell>
-															<TableCell className="max-w-44 text-muted-foreground">
-																{grant.reason
-																	? (
-																		<Tooltip>
-																			{
-																				/* The cell truncates, so the tooltip is the only way to read a long
-																			    reason — the native title attribute was too slow to discover. */
-																			}
-																			<TooltipTrigger asChild>
-																				<span className="block truncate">{grant.reason}</span>
-																			</TooltipTrigger>
-																			<TooltipContent className="max-w-96">{grant.reason}</TooltipContent>
-																		</Tooltip>
-																	)
-																	: '—'}
-															</TableCell>
-															<TableCell className="max-w-48 truncate">
-																<Link
-																	className="underline underline-offset-2 hover:no-underline"
-																	to={`/${grant.organizationId}`}
-																	title={formatOrgLabel(grant.organizationId, orgNameById.get(grant.organizationId))}
-																>
-																	{orgNameById.get(grant.organizationId) ?? grant.organizationId}
-																</Link>
-															</TableCell>
-															<TableCell>
-																{grant.clusterId
-																	? (
-																		<Link
-																			className="font-mono underline underline-offset-2 hover:no-underline"
-																			to={`/${grant.organizationId}/${grant.clusterId}`}
-																		>
-																			{grant.clusterId}
-																		</Link>
-																	)
-																	: <Badge variant="secondary" className="text-[10px]">Unbound</Badge>}
-															</TableCell>
-															<TableCell>
-																{grant.source}
-																{grant.cadence === 'calendar' && (
-																	<span
-																		className="text-xs text-muted-foreground"
-																		title="Bills on the 1st of the month from its next renewal; until then Renews shows the anniversary"
+									<PricingTable aria-label="Grants">
+										<TableHeader>
+											<TableRow>
+												{/* First, not last: at the far right it sat past the scroll edge on most screens. */}
+												<TableHead className="w-0" />
+												<TableHead>Grant</TableHead>
+												<TableHead>Status</TableHead>
+												<TableHead>Reason</TableHead>
+												<TableHead>Organization</TableHead>
+												<TableHead>Cluster</TableHead>
+												<TableHead>Source</TableHead>
+												<SortableHead active={order === 'next-due'} onClick={() => setOrder('next-due')}>
+													Next due
+												</SortableHead>
+												<TableHead
+													className="whitespace-nowrap"
+													// A renewal, not a bill: comp and gift grants renew too, they are simply never
+													// invoiced — so the column can't be called "Next bill".
+													title="When the cluster's earliest live usage block renews. Comp and gift grants renew like any other; they are just never invoiced."
+												>
+													Renews
+												</TableHead>
+												<SortableHead active={order === 'ends-at'} onClick={() => setOrder('ends-at')}>
+													Ends
+												</SortableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{filtered.map((grant) => {
+												// No row dimming here, unlike the regions table: most grants are settled, so
+												// fading them faded the whole table and washed out the status colours. The
+												// badge carries the state instead.
+												const badge = stateBadge(grant);
+												return (
+													<TableRow key={grant.id}>
+														<TableCell className="w-0">
+															{
+																/* The button's own height sets the row's, so the space is reserved whether or
+															    not this row has one — otherwise a settled grant's row is 14px shorter than
+															    an editable one, and a mixed list comes out ragged.
+															    Only an ACTIVE grant is editable: central-manager answers 409 for a settled
+															    one, since its terms are history rather than knobs. */
+															}
+															<div className="flex h-9 items-center">
+																{canWriteGrants && grant.status === 'ACTIVE' && (
+																	<Button
+																		variant="ghost"
+																		size="icon"
+																		aria-label={`Edit ${grant.id}`}
+																		onClick={() => setEditing(grant)}
 																	>
-																		{' '}· calendar
-																	</span>
+																		<PencilIcon />
+																	</Button>
 																)}
-															</TableCell>
-															<TableCell className="whitespace-nowrap">{nextDue(grant)}</TableCell>
-															<TableCell className="whitespace-nowrap">{fmtDate(grant.nextCycleAt)}</TableCell>
-															<TableCell className="whitespace-nowrap">{fmtDate(grant.endsAt)}</TableCell>
-														</TableRow>
-													);
-												})}
-											</TableBody>
-										</Table>
-									</div>
+															</div>
+														</TableCell>
+														<TableCell className="font-mono font-medium">{grant.id}</TableCell>
+														<TableCell>
+															{
+																/* Fixed width so the column reads as one edge: the variants' labels differ in
+															    length, and w-fit badges left it ragged. */
+															}
+															<Badge variant={badge.variant}>{badge.label}</Badge>
+														</TableCell>
+														<TableCell className="max-w-44 text-muted-foreground">
+															{grant.reason
+																? (
+																	<Tooltip>
+																		{
+																			/* The cell truncates, so the tooltip is the only way to read a long
+																		    reason — the native title attribute was too slow to discover. */
+																		}
+																		<TooltipTrigger asChild>
+																			<span className="block truncate">{grant.reason}</span>
+																		</TooltipTrigger>
+																		<TooltipContent className="max-w-96">{grant.reason}</TooltipContent>
+																	</Tooltip>
+																)
+																: '—'}
+														</TableCell>
+														<TableCell className="max-w-48 truncate">
+															<Link
+																className="underline underline-offset-2 hover:no-underline"
+																to={`/${grant.organizationId}`}
+																title={formatOrgLabel(grant.organizationId, orgNameById.get(grant.organizationId))}
+															>
+																{orgNameById.get(grant.organizationId) ?? grant.organizationId}
+															</Link>
+														</TableCell>
+														<TableCell>
+															{grant.clusterId
+																? (
+																	<Link
+																		className="font-mono underline underline-offset-2 hover:no-underline"
+																		to={`/${grant.organizationId}/${grant.clusterId}`}
+																	>
+																		{grant.clusterId}
+																	</Link>
+																)
+																: <Badge variant="secondary" className="text-[10px]">Unbound</Badge>}
+														</TableCell>
+														<TableCell>
+															{grant.source}
+															{grant.cadence === 'calendar' && (
+																<span
+																	className="text-xs text-muted-foreground"
+																	title="Bills on the 1st of the month from its next renewal; until then Renews shows the anniversary"
+																>
+																	{' '}· calendar
+																</span>
+															)}
+														</TableCell>
+														<TableCell className="whitespace-nowrap">{nextDue(grant)}</TableCell>
+														<TableCell className="whitespace-nowrap">{fmtDate(grant.nextCycleAt)}</TableCell>
+														<TableCell className="whitespace-nowrap">{fmtDate(grant.endsAt)}</TableCell>
+													</TableRow>
+												);
+											})}
+										</TableBody>
+									</PricingTable>
 								)}
 						</>
 					)}

@@ -2,7 +2,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PricingTable } from '@/features/admin/components/PricingTable';
 import { CreatePlanModal } from '@/features/admin/plans/components/CreatePlanModal';
 import { PlanFormModal } from '@/features/admin/plans/components/PlanFormModal';
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
@@ -64,13 +65,11 @@ export function PlansAdminIndex() {
 
 	return (
 		<div>
-			<div className="flex items-start justify-between gap-4">
+			<div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
 				<div>
 					<h1 className="text-2xl font-light">Plans</h1>
-					<p className="mt-2 text-sm text-muted-foreground">
-						The catalogue a cluster's region plans point at — what each tier gets per instance, the usage block it
-						mints, and what it costs. An existing plan's definition lives in central-manager's{' '}
-						<code>plan.json</code>; what can be changed here is whether it is offered, to whom, and its Stripe price.
+					<p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
+						Manage which plans are available, which organizations can use them, and their Stripe prices.
 					</p>
 				</div>
 				{canWritePlans && (
@@ -92,13 +91,13 @@ export function PlansAdminIndex() {
 					)
 					: (
 						<>
-							<div className="mb-4 flex flex-wrap items-center gap-2">
+							<div className="mb-3 flex flex-wrap items-center gap-2">
 								<Input
 									value={search}
 									onChange={(e) => setSearch(e.target.value)}
 									placeholder="Filter by ID, name, or tier…"
 									aria-label="Filter plans"
-									className="max-w-md"
+									className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
 								/>
 								<Select value={deployment} onValueChange={setDeployment}>
 									<SelectTrigger className="w-44" aria-label="Deployment type">
@@ -130,62 +129,64 @@ export function PlansAdminIndex() {
 							</p>
 
 							{filtered.length === 0
-								? <p className="text-sm text-muted-foreground">No plans match those filters.</p>
+								? (
+									<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+										No plans match those filters.
+									</p>
+								)
 								: (
-									<div className="overflow-x-auto">
-										<Table className="[&_th]:pr-4 [&_td]:pr-4">
-											<TableHeader>
-												<TableRow>
-													<TableHead>Plan</TableHead>
-													<TableHead>Name</TableHead>
-													<TableHead>Deployment</TableHead>
-													<TableHead>Performance</TableHead>
-													<TableHead className="text-right">Price</TableHead>
-													<TableHead>Term</TableHead>
-													<TableHead>Scope</TableHead>
-													<TableHead className="w-0 sticky right-0 bg-background" />
-												</TableRow>
-											</TableHeader>
-											<TableBody>
-												{filtered.map((plan) => (
-													<TableRow key={plan.id} className={plan.status === 'INACTIVE' ? 'opacity-60' : undefined}>
-														<TableCell className="font-mono font-medium">
-															<span className="inline-flex items-center gap-2">
-																{plan.id}
-																{plan.status === 'INACTIVE' && (
-																	<Badge variant="secondary" className="text-[10px]">Inactive</Badge>
-																)}
-															</span>
-														</TableCell>
-														<TableCell className="whitespace-nowrap">{plan.name}</TableCell>
-														<TableCell className="whitespace-nowrap">{plan.deploymentDescription}</TableCell>
-														<TableCell className="whitespace-nowrap text-muted-foreground">
-															{plan.performanceDescription}
-														</TableCell>
-														<TableCell className="text-right tabular-nums whitespace-nowrap">
-															{price.format(plan.priceUsd)}
-														</TableCell>
-														<TableCell className="whitespace-nowrap text-muted-foreground">{term(plan)}</TableCell>
-														<TableCell>
-															<RegionScope organizationIds={plan.organizationIds} orgNameById={orgNameById} />
-														</TableCell>
-														<TableCell className="sticky right-0 bg-background text-right">
-															{canWritePlans && (
-																<Button
-																	variant="ghost"
-																	size="icon"
-																	aria-label={`Edit ${plan.id}`}
-																	onClick={() => setEditing(plan)}
-																>
-																	<PencilIcon />
-																</Button>
+									<PricingTable aria-label="Plans">
+										<TableHeader>
+											<TableRow>
+												<TableHead>Plan</TableHead>
+												<TableHead>Name</TableHead>
+												<TableHead>Deployment</TableHead>
+												<TableHead>Performance</TableHead>
+												<TableHead className="text-right">Price</TableHead>
+												<TableHead>Term</TableHead>
+												<TableHead>Scope</TableHead>
+												<TableHead className="w-0 sticky right-0 z-1 bg-background" />
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{filtered.map((plan) => (
+												<TableRow key={plan.id}>
+													<TableCell className="font-mono font-medium">
+														<span className="inline-flex items-center gap-2">
+															{plan.id}
+															{plan.status === 'INACTIVE' && (
+																<Badge variant="secondary" className="text-[10px]">Inactive</Badge>
 															)}
-														</TableCell>
-													</TableRow>
-												))}
-											</TableBody>
-										</Table>
-									</div>
+														</span>
+													</TableCell>
+													<TableCell className="whitespace-nowrap">{plan.name}</TableCell>
+													<TableCell className="whitespace-nowrap">{plan.deploymentDescription}</TableCell>
+													<TableCell className="whitespace-nowrap text-muted-foreground">
+														{plan.performanceDescription}
+													</TableCell>
+													<TableCell className="text-right tabular-nums whitespace-nowrap">
+														{price.format(plan.priceUsd)}
+													</TableCell>
+													<TableCell className="whitespace-nowrap text-muted-foreground">{term(plan)}</TableCell>
+													<TableCell>
+														<RegionScope organizationIds={plan.organizationIds} orgNameById={orgNameById} />
+													</TableCell>
+													<TableCell className="sticky right-0 z-1 bg-background text-right">
+														{canWritePlans && (
+															<Button
+																variant="ghost"
+																size="icon"
+																aria-label={`Edit ${plan.id}`}
+																onClick={() => setEditing(plan)}
+															>
+																<PencilIcon />
+															</Button>
+														)}
+													</TableCell>
+												</TableRow>
+											))}
+										</TableBody>
+									</PricingTable>
 								)}
 						</>
 					)}

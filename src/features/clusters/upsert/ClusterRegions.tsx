@@ -199,7 +199,7 @@ export function ClusterRegions({
 			)}
 
 			{(nextAvailableRegionToAdd || (canDefineCustomRegions && !disabled)) && (
-				<div className="md:col-span-6 col-span-3 flex flex-wrap gap-3">
+				<div className="md:col-span-6 col-span-3 grid gap-3 sm:flex sm:flex-wrap">
 					{nextAvailableRegionToAdd && (
 						<Button
 							type="button"

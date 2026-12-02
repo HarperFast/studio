@@ -322,12 +322,12 @@ describe('ClusterCard — upgrade badge', () => {
 				})}
 			/>,
 		);
-		expect(screen.getByText('Upgrading').querySelector('.animate-spin')).not.toBeNull();
+		expect(screen.getByText('Upgrading').querySelector('[class~="motion-safe:animate-spin"]')).not.toBeNull();
 	});
 
 	it('does not spin once the upgrade has failed', () => {
 		render(<ClusterCard cluster={trialCluster({}, { conversionState: 'FAILED' })} />);
-		expect(screen.getByText('Upgrade failed').querySelector('.animate-spin')).toBeNull();
+		expect(screen.getByText('Upgrade failed').querySelector('[class~="motion-safe:animate-spin"]')).toBeNull();
 	});
 });
 
@@ -380,6 +380,6 @@ describe('ClusterCard — stopped over a failed payment', () => {
 
 	it('does not spin the payment pill while a conversion is marked as applying', () => {
 		render(<ClusterCard cluster={{ ...paymentStopped, conversionState: 'APPLYING' }} />);
-		expect(screen.getByText('Payment failed').querySelector('.animate-spin')).toBeNull();
+		expect(screen.getByText('Payment failed').querySelector('[class~="motion-safe:animate-spin"]')).toBeNull();
 	});
 });

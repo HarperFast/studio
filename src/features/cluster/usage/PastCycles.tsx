@@ -33,18 +33,21 @@ export function PastCycles({ clusterId }: { clusterId: string }) {
 	const selectCycle = (endsAt: string) => {
 		setCycleOpen(endsAt, true);
 		requestAnimationFrame(() =>
-			document.getElementById(cycleElementId(endsAt))?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+			document.getElementById(cycleElementId(endsAt))?.scrollIntoView?.({
+				behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'instant' : 'smooth',
+				block: 'nearest',
+			})
 		);
 	};
 
 	return (
 		<section aria-label="Billing history" className="mt-10">
-			<h2 className="text-lg font-light text-foreground">Billing history</h2>
+			<h2 className="text-lg font-semibold text-foreground">Billing history</h2>
 			<p className="mt-0.5 text-sm text-muted-foreground">Plan charges and overages by cycle</p>
 			{isLoading
 				? (
-					<div className="flex justify-center py-8 text-muted-foreground">
-						<Loader2 className="size-5 animate-spin" />
+					<div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+						<Loader2 className="size-5 motion-safe:animate-spin" aria-hidden="true" /> Loading billing history…
 					</div>
 				)
 				: !data
@@ -52,7 +55,9 @@ export function PastCycles({ clusterId }: { clusterId: string }) {
 				: (
 					<div className="mt-3 space-y-3">
 						{cycles.length === 0 && !hasNextPage && unplacedBlockCount === 0 && (
-							<p className="text-sm text-muted-foreground">No billing cycle has ended yet.</p>
+							<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+								No billing cycle has ended yet.
+							</p>
 						)}
 						{showsCostChart(cycles) && <CycleCostChart cycles={cycles} onSelect={selectCycle} />}
 						{cycles.map((cycle) => (

@@ -208,6 +208,15 @@
 		--shadow-deep: 0 2px 8px 0 rgba(0,0,0,0.4), 0 1px 2px 0 rgba(0,0,0,0.3);
 }
 
+.dark .pricing-dialog {
+	--popover: var(--secondary);
+	--input: var(--grey);
+}
+
+.dark [data-slot="dialog-overlay"]:has(+ .pricing-dialog) {
+	background-color: color-mix(in srgb, var(--black-dark) 45%, transparent);
+}
+
 @theme inline {
 	--font-radioGrotesk: "RadioGroteskBold", "sans-serif";
 	--font-ubuntu: "Ubuntu", "sans-serif";

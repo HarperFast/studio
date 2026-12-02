@@ -28,9 +28,9 @@ export function UsagePage() {
 	if (isLoading) {
 		return (
 			<ClusterContentWithSubNavMenu className="max-w-4xl pb-20">
-				<h1 className="text-2xl font-light text-foreground">Usage</h1>
-				<div className="flex justify-center py-16 text-muted-foreground">
-					<Loader2 className="size-6 animate-spin" />
+				<h1 className="text-2xl font-semibold tracking-tight text-foreground">Usage</h1>
+				<div role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+					<Loader2 className="size-5 motion-safe:animate-spin" aria-hidden="true" /> Loading usage…
 				</div>
 			</ClusterContentWithSubNavMenu>
 		);
@@ -47,7 +47,7 @@ export function UsagePage() {
 
 	return (
 		<ClusterContentWithSubNavMenu className="max-w-4xl pb-20">
-			<h1 className="text-2xl font-light text-foreground">Usage</h1>
+			<h1 className="text-2xl font-semibold tracking-tight text-foreground">Usage</h1>
 			{showClusterCost && data && <ClusterCycleCost usage={data} />}
 			{!data
 				? <LoadError />
@@ -236,7 +236,11 @@ function rateRowsFrom(
 }
 
 function Empty({ children }: { children: ReactNode }) {
-	return <p className="mt-3 text-sm text-muted-foreground">{children}</p>;
+	return (
+		<p className="mt-4 rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+			{children}
+		</p>
+	);
 }
 
 // Shown whenever loading finished and left us with no data at all. Keyed on `!data` rather than

@@ -56,7 +56,7 @@ export function NewOrgForm() {
 		);
 		return {
 			suggestedSubdomain,
-			fullHostName: `future-cluster-names.${subdomain || suggestedSubdomain}.harperfabric.com`,
+			fullHostName: `my-cluster.${subdomain || suggestedSubdomain}.harperfabric.com`,
 		};
 	}, [subdomainSource, subdomain]);
 
@@ -83,7 +83,7 @@ export function NewOrgForm() {
 					id="org-add-form"
 					name="org-add-form"
 					onSubmit={form.handleSubmit(submitForm)}
-					className="grid items-start gap-6 text-foreground lg:grid-cols-[1.2fr_1fr]"
+					className="grid gap-6 text-foreground lg:grid-cols-[1.2fr_1fr]"
 				>
 					<Card className="min-w-0 gap-0 overflow-hidden py-0">
 						<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/20 py-5 dark:from-primary/20 dark:to-primary/5">
@@ -140,35 +140,39 @@ export function NewOrgForm() {
 								)}
 							/>
 						</CardContent>
-						<div className="border-t border-border/60 bg-muted/20 px-6 py-5">
+						<div className="mt-auto border-t border-border/60 bg-muted/20 px-6 py-5">
 							<Button type="submit" variant="submit" disabled={isPending} className="w-full sm:w-auto">
 								{isPending ? 'Creating organization…' : 'Create organization'} <ArrowRight aria-hidden="true" />
 							</Button>
 						</div>
 					</Card>
 					<aside
-						className="min-w-0 rounded-2xl border border-primary/15 bg-primary/5 p-6"
+						className="flex min-w-0 flex-col gap-6 rounded-2xl bg-primary/5 px-6 py-5 text-sm ring-1 ring-inset ring-primary/15"
 						aria-labelledby="org-address-heading"
 					>
-						<div className="mb-4 flex items-center gap-3">
-							<div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary dark:text-violet-300">
-								<Globe2 className="size-5" aria-hidden="true" />
+						<div className="space-y-1.5">
+							<div className="flex items-center gap-2">
+								<Globe2 className="size-4 shrink-0 text-primary dark:text-violet-300" aria-hidden="true" />
+								<h2 id="org-address-heading" className="text-base font-semibold">Your cluster addresses</h2>
 							</div>
-							<h2 id="org-address-heading" className="text-base font-semibold">Your cluster addresses</h2>
+							<p className="text-muted-foreground">
+								Your subdomain is part of the address for Harper-hosted clusters you create in this organization.
+							</p>
 						</div>
-						<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-							Your subdomain is part of the address for Harper-hosted clusters you create in this organization.
-						</p>
-						<div className="my-5">
-							<p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">Address preview</p>
-							<HostnamePreview hostname={calculatedNames.fullHostName} testId="org-hostname-preview" />
+						<div className="space-y-2">
+							<p id="org-address-preview-label" className="font-medium">Address preview</p>
+							<HostnamePreview
+								hostname={calculatedNames.fullHostName}
+								labelledBy="org-address-preview-label"
+								testId="org-hostname-preview"
+							/>
+							<p className="text-muted-foreground">
+								You’ll choose the cluster name when you create your first cluster.
+							</p>
 						</div>
-						<p className="text-xs leading-relaxed text-muted-foreground">
-							The cluster name here is a placeholder. After creating your organization, you’ll name your first cluster!
-						</p>
-						<div className="mt-5 border-t border-primary/15 pt-5">
-							<h3 className="text-sm font-medium">Prefer your own domain?</h3>
-							<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+						<div className="mt-auto border-t border-primary/15 pt-5">
+							<h3 className="font-medium">Prefer your own domain?</h3>
+							<p className="mt-2 text-muted-foreground">
 								You can also bind a domain you own to a Harper-hosted cluster after creating it.
 							</p>
 							<a

@@ -137,7 +137,7 @@ export function ResourcesPerInstance({ selectedPlan, selectedRegion, usageScale,
 	}
 
 	if (!isPositive(planLimits.totalReadCount)) {
-		return 'This plan has no usage limits.';
+		return <p className="text-sm text-muted-foreground">This plan has no usage limits.</p>;
 	}
 
 	const forThePriceAbove = isEnterprise
@@ -178,7 +178,7 @@ export function ResourcesPerInstance({ selectedPlan, selectedRegion, usageScale,
 	] satisfies Array<boolean | { icon: LucideIcon; label: string; value: string; fill?: number }>).filter(excludeFalsy);
 
 	return (
-		<FormItem className="basis-full">
+		<FormItem className="min-w-0">
 			<div className="flex flex-wrap items-center justify-between gap-x-2">
 				<FormLabel onClick={onUsageLimitsClick} className="cursor-pointer">
 					Usage block included with this plan

@@ -65,29 +65,32 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 		return (
 			<>
 				{contractNote}
-				<div className="mt-2">
-					{paymentMethod.brand?.toUpperCase() ?? 'Card'} ending in {paymentMethod.last4 ?? '••••'}
-					{(paymentMethod.expMonth && paymentMethod.expYear)
-						? <>(exp {formatMonthAndYear(paymentMethod.expMonth, paymentMethod.expYear)})</>
-						: null}
-					{paymentMethod.status
-						? (
-							<>
-								—{' '}
+				<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
+					<div className="min-w-0 space-y-1">
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="font-medium">
+								{paymentMethod.brand?.toUpperCase() ?? 'Card'} ending in {paymentMethod.last4 ?? '••••'}
+							</span>
+							{paymentMethod.status && (
 								<Badge variant={translateStripePaymentMethodStatusToVariant(paymentMethod.status)}>
 									{translateStripePaymentMethodStatusToText(paymentMethod.status)}
 								</Badge>
-							</>
-						)
-						: null}
-				</div>
-				{manage && (
-					<div className="mt-2 mb-6">
-						<Button variant="defaultOutline" type="button" onClick={onReplacePaymentMethodClicked}>
+							)}
+						</div>
+						{paymentMethod.expMonth && paymentMethod.expYear
+							? (
+								<p className="text-sm text-muted-foreground">
+									Expires {formatMonthAndYear(paymentMethod.expMonth, paymentMethod.expYear)}
+								</p>
+							)
+							: null}
+					</div>
+					{manage && (
+						<Button variant="outline" type="button" onClick={onReplacePaymentMethodClicked}>
 							Replace Payment Method
 						</Button>
-					</div>
-				)}
+					)}
+				</div>
 			</>
 		);
 	}

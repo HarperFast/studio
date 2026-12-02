@@ -96,13 +96,13 @@ export function AddNewPaymentMethodForm({
 			<PaymentElement />
 			<AddressElement options={{ mode: 'billing' }} />
 
-			<div className="mt-4 flex gap-8 items-center">
+			<div className="mt-4 flex flex-wrap items-center gap-3">
 				<Button disabled={!stripe || !elements || loading} variant="submit">
 					<Save /> Add Payment Method
 				</Button>
 				{hasExistingBilling && (
 					<>
-						<div className="text-xs text-gray-600">Your existing payment method will be overwritten.</div>
+						<div className="text-xs text-muted-foreground">Your existing payment method will be overwritten.</div>
 						<Button variant="defaultOutline" type="button" onClick={onCancelClicked}>Cancel</Button>
 					</>
 				)}

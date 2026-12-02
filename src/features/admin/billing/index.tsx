@@ -1,12 +1,13 @@
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ClusterBillingDetail } from '@/features/admin/billing/components/ClusterBillingDetail';
 import { UsageCell } from '@/features/admin/billing/components/UsageCell';
 import { getBillingClustersQueryOptions } from '@/features/admin/billing/queries/getBillingClusters';
 import { getFleetUsageQueryOptions } from '@/features/admin/billing/queries/getFleetUsage';
+import { PricingTable } from '@/features/admin/components/PricingTable';
 import { getGrantsQueryOptions } from '@/features/admin/grants/queries/getGrants';
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
 import { getRegionsQueryOptions } from '@/features/admin/regions/queries/getRegions';
@@ -204,8 +205,7 @@ export function BillingAdminIndex() {
 			<div>
 				<h1 className="text-2xl font-light">Billing</h1>
 				<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-					What the fleet costs and what it is consuming — spend per period, how close each cluster is to its tightest
-					ceiling, and the grant covering it. A cluster with no live grant is running on nothing.
+					Review fleet spend, regional usage limits, and the grants that cover each cluster.
 				</p>
 			</div>
 
@@ -220,13 +220,13 @@ export function BillingAdminIndex() {
 					)
 					: (
 						<>
-							<div className="mb-4 flex flex-wrap items-center gap-2">
+							<div className="mb-3 flex flex-wrap items-center gap-2">
 								<Input
 									value={search}
 									onChange={(e) => setSearch(e.target.value)}
 									placeholder="Filter by cluster or organization…"
 									aria-label="Filter clusters"
-									className="max-w-md"
+									className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
 								/>
 								<Select value={cover} onValueChange={setCover}>
 									<SelectTrigger className="w-44" aria-label="Coverage">
@@ -254,12 +254,15 @@ export function BillingAdminIndex() {
 								</Select>
 							</div>
 
-							<div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm" aria-live="polite">
+							<div
+								className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm"
+								aria-live="polite"
+							>
 								<span className="text-muted-foreground">
 									{rows.length} {rows.length === 1 ? 'cluster' : 'clusters'}
 								</span>
 								<span className="text-foreground">
-									<span className="tabular-nums">{price.format(spend.total)}</span>
+									<span className="font-semibold tabular-nums">{price.format(spend.total)}</span>
 									<span className="text-muted-foreground">
 										{' '}per period{spend.counted === rows.length ? '' : ` across ${spend.counted} priced`}
 									</span>
@@ -277,115 +280,119 @@ export function BillingAdminIndex() {
 							)}
 
 							{rows.length === 0
-								? <p className="text-sm text-muted-foreground">No clusters match those filters.</p>
+								? (
+									<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+										No clusters match those filters.
+									</p>
+								)
 								: (
-									<div className="overflow-x-auto">
-										<Table className="[&_th]:pr-4 [&_td]:pr-4">
-											<TableHeader>
-												<TableRow>
-													<TableHead className="w-0" />
-													<TableHead>Cluster</TableHead>
-													<TableHead>Organization</TableHead>
-													<TableHead>Status</TableHead>
-													<TableHead>Plans</TableHead>
-													<TableHead className="text-right">Spend</TableHead>
-													<TableHead title="How close the cluster is to its tightest per-region ceiling. Quota is enforced per region, so this is the single most constrained region and metric, not a cluster-wide average.">
-														Usage
-													</TableHead>
-													<TableHead>Covered by</TableHead>
-													<TableHead>Renews</TableHead>
-													<TableHead>Ends</TableHead>
-												</TableRow>
-											</TableHeader>
-											<TableBody>
-												{rows.map(({ cluster, grant }) => {
-													const badge = coverage(grant, cluster.status);
-													const regions = cluster.plans ?? [];
-													const usage = usageByCluster.get(cluster.id);
-													const isOpen = expanded === cluster.id;
-													return (
-														<Fragment key={cluster.id}>
-															<TableRow>
-																<TableCell className="w-0 align-middle">
-																	<button
-																		type="button"
-																		aria-label={`${isOpen ? 'Hide' : 'Show'} usage for ${cluster.id}`}
-																		aria-expanded={isOpen}
-																		disabled={!usage}
-																		onClick={() => setExpanded(isOpen ? null : cluster.id)}
-																		className="flex cursor-pointer items-center text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
-																	>
-																		<ChevronRightIcon
-																			className={`size-4 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-																		/>
-																	</button>
-																</TableCell>
-																<TableCell className="font-medium">
-																	<div className="flex h-9 flex-col justify-center">
-																		<Link
-																			className="font-mono underline underline-offset-2 hover:no-underline"
-																			to={`/${cluster.organizationId}/${cluster.id}`}
-																		>
-																			{cluster.id}
-																		</Link>
-																		<span className="text-xs font-normal text-muted-foreground">{cluster.name}</span>
-																	</div>
-																</TableCell>
-																<TableCell className="max-w-48 truncate">
+									<PricingTable aria-label="Fleet billing">
+										<TableHeader>
+											<TableRow>
+												<TableHead className="w-0" />
+												<TableHead>Cluster</TableHead>
+												<TableHead>Organization</TableHead>
+												<TableHead>Status</TableHead>
+												<TableHead>Plans</TableHead>
+												<TableHead className="text-right">Spend</TableHead>
+												<TableHead title="How close the cluster is to its tightest per-region ceiling. Quota is enforced per region, so this is the single most constrained region and metric, not a cluster-wide average.">
+													Usage
+												</TableHead>
+												<TableHead>Covered by</TableHead>
+												<TableHead>Renews</TableHead>
+												<TableHead>Ends</TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{rows.map(({ cluster, grant }) => {
+												const badge = coverage(grant, cluster.status);
+												const regions = cluster.plans ?? [];
+												const usage = usageByCluster.get(cluster.id);
+												const isOpen = expanded === cluster.id;
+												return (
+													<Fragment key={cluster.id}>
+														<TableRow>
+															<TableCell className="w-0 align-middle">
+																<button
+																	type="button"
+																	aria-label={`${isOpen ? 'Hide' : 'Show'} usage for ${cluster.id}`}
+																	aria-expanded={isOpen}
+																	disabled={!usage}
+																	onClick={() => setExpanded(isOpen ? null : cluster.id)}
+																	className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-25"
+																>
+																	<ChevronRightIcon
+																		className={`size-4 transition-transform motion-reduce:transition-none ${
+																			isOpen ? 'rotate-90' : ''
+																		}`}
+																	/>
+																</button>
+															</TableCell>
+															<TableCell className="font-medium">
+																<div className="flex h-9 flex-col justify-center">
 																	<Link
-																		className="underline underline-offset-2 hover:no-underline"
-																		to={`/${cluster.organizationId}`}
-																		title={cluster.organizationId}
+																		className="font-mono underline underline-offset-2 hover:no-underline"
+																		to={`/${cluster.organizationId}/${cluster.id}`}
 																	>
-																		{cluster.organizationName ?? cluster.organizationId}
+																		{cluster.id}
 																	</Link>
-																</TableCell>
-																<TableCell className="whitespace-nowrap text-muted-foreground">
-																	{cluster.status ?? '—'}
-																	{cluster.suspendedReason && (
-																		<Tooltip>
-																			<TooltipTrigger asChild>
-																				<Badge variant="warning" className="ml-2 text-[10px]">suspended</Badge>
-																			</TooltipTrigger>
-																			<TooltipContent>{cluster.suspendedReason}</TooltipContent>
-																		</Tooltip>
-																	)}
-																</TableCell>
-																<TableCell className="whitespace-nowrap text-muted-foreground">
-																	{regions.length === 0
-																		? '—'
-																		: `${regions.length} × ${[...new Set(regions.map((r) => r.planId))].join(', ')}`}
-																</TableCell>
-																<TableCell className="text-right tabular-nums whitespace-nowrap">
-																	{monthly(regions, grant)}
-																</TableCell>
-																<TableCell>
-																	<UsageCell usage={usage} />
-																</TableCell>
-																<TableCell>
+																	<span className="text-xs font-normal text-muted-foreground">{cluster.name}</span>
+																</div>
+															</TableCell>
+															<TableCell className="max-w-48 truncate">
+																<Link
+																	className="underline underline-offset-2 hover:no-underline"
+																	to={`/${cluster.organizationId}`}
+																	title={cluster.organizationId}
+																>
+																	{cluster.organizationName ?? cluster.organizationId}
+																</Link>
+															</TableCell>
+															<TableCell className="whitespace-nowrap text-muted-foreground">
+																{cluster.status ?? '—'}
+																{cluster.suspendedReason && (
 																	<Tooltip>
 																		<TooltipTrigger asChild>
-																			<Badge variant={badge.variant} className="w-24 text-[10px]">{badge.label}</Badge>
+																			<Badge variant="warning" className="ml-2 text-[10px]">suspended</Badge>
 																		</TooltipTrigger>
-																		<TooltipContent>{badge.title}</TooltipContent>
+																		<TooltipContent>{cluster.suspendedReason}</TooltipContent>
 																	</Tooltip>
+																)}
+															</TableCell>
+															<TableCell className="whitespace-nowrap text-muted-foreground">
+																{regions.length === 0
+																	? '—'
+																	: `${regions.length} × ${[...new Set(regions.map((r) => r.planId))].join(', ')}`}
+															</TableCell>
+															<TableCell className="text-right tabular-nums whitespace-nowrap">
+																{monthly(regions, grant)}
+															</TableCell>
+															<TableCell>
+																<UsageCell usage={usage} />
+															</TableCell>
+															<TableCell>
+																<Tooltip>
+																	<TooltipTrigger asChild>
+																		<Badge variant={badge.variant} tabIndex={0}>{badge.label}</Badge>
+																	</TooltipTrigger>
+																	<TooltipContent>{badge.title}</TooltipContent>
+																</Tooltip>
+															</TableCell>
+															<TableCell className="whitespace-nowrap">{fmtDate(grant?.nextCycleAt)}</TableCell>
+															<TableCell className="whitespace-nowrap">{fmtDate(grant?.endsAt)}</TableCell>
+														</TableRow>
+														{isOpen && usage && (
+															<TableRow>
+																<TableCell colSpan={10} className="whitespace-normal bg-muted/25">
+																	<ClusterBillingDetail usage={usage} organizationId={cluster.organizationId} />
 																</TableCell>
-																<TableCell className="whitespace-nowrap">{fmtDate(grant?.nextCycleAt)}</TableCell>
-																<TableCell className="whitespace-nowrap">{fmtDate(grant?.endsAt)}</TableCell>
 															</TableRow>
-															{isOpen && usage && (
-																<TableRow>
-																	<TableCell colSpan={9} className="p-0">
-																		<ClusterBillingDetail usage={usage} organizationId={cluster.organizationId} />
-																	</TableCell>
-																</TableRow>
-															)}
-														</Fragment>
-													);
-												})}
-											</TableBody>
-										</Table>
-									</div>
+														)}
+													</Fragment>
+												);
+											})}
+										</TableBody>
+									</PricingTable>
 								)}
 						</>
 					)}
