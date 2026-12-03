@@ -1,4 +1,5 @@
-import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
+import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
+import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { emitToListeners } from '@/lib/events/listener';
 import { queryClient } from '@/react-query/queryClient';
 import { inputSchema } from '@harperfast/agent-tools/tools/setComponentFile/inputSchema';
@@ -12,14 +13,22 @@ export async function execute(
 	{ input: { path, encoding, payload }, instanceClientParams }: ExecuteParams<z.infer<typeof inputSchema>>,
 ): Promise<Output> {
 	try {
-		const refusal = await protectedEnvWriteRefusal(instanceClientParams, path);
-		if (refusal) {
-			return { success: false, message: refusal };
-		}
 		const parts = path.split('/');
 		const project = parts.shift()!;
 		const file = parts.join('/');
-		const data = await setComponentFileHeld({ ...instanceClientParams, file, project, payload, encoding });
+		// The check runs under the lock too, so it reads the file the write would replace.
+		const written = await holdForWrite(instanceClientParams.entityId, `${project}/${file}`, async (assertSession) => {
+			const refusal = await protectedEnvWriteRefusal(instanceClientParams, path);
+			if (refusal) {
+				return { refusal };
+			}
+			assertSession();
+			const data: unknown = await setComponentFile({ ...instanceClientParams, file, project, payload, encoding });
+			return { data };
+		});
+		if ('refusal' in written) {
+			return { success: false, message: written.refusal };
+		}
 
 		await queryClient.invalidateQueries({
 			queryKey: [instanceClientParams.entityId, 'get_component_file', project, file],
@@ -28,7 +37,7 @@ export async function execute(
 
 		return {
 			success: true,
-			data,
+			data: written.data,
 		};
 	} catch (err) {
 		return {

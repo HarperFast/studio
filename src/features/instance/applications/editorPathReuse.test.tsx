@@ -1437,6 +1437,24 @@ describe('another tab on the same instance', () => {
 		},
 	);
 
+	it("checks whether the assistant's write is to a protected .env only once that tab's rename of it is done", async () => {
+		seed({ 'app/.env': 'A=1' });
+		const endRename = (await startRename(anotherTab(), 'ins-1', { paths: ['app/.env'] }))!;
+		const writing = setComponentFileTool({
+			input: { path: 'app/.env', payload: 'A=2', encoding: 'utf8' },
+			instanceClientParams: harness.instanceParams,
+			baseURL: null,
+			params: {},
+		});
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		expect(readsOf('app/.env')).toBe(0);
+		act(() => endRename());
+		await expect(writing).resolves.toMatchObject({ success: true });
+		expect(readsOf('app/.env')).toBe(1);
+		expect(writesOf('app/.env')).toEqual(['A=2']);
+	});
+
 	it('sends nothing for a New File whose dialog is closed while it waits for that tab', async () => {
 		const reported = vi.spyOn(toast, 'error');
 		seed({ 'app/lib/x.js': 'saved x' });
