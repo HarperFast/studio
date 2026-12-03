@@ -175,6 +175,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 				transitiveVerb="Terminate"
 				presentParticiple="Terminating"
 				nameOfThingBeingDeleted={cluster.name}
+				requireTypedName
 				isModalOpen={terminateOpen}
 				setIsModalOpen={setTerminateOpen}
 				deletionConfirmed={onTerminate}

@@ -479,6 +479,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 					nameOfThingBeingDeleted={cluster.name}
 					isModalOpen={isTerminateClusterModalOpen}
 					hideDataLossWarning={isSelfManaged}
+					requireTypedName
 					setIsModalOpen={(isOpen: boolean) => setIsTerminateClusterModalOpen(isOpen)}
 					deletionConfirmed={handleTerminatedCluster}
 					deletionPending={isTerminateClusterPending}
