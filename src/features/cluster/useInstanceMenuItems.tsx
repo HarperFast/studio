@@ -31,6 +31,7 @@ import {
 	LogOutIcon,
 	PlayIcon,
 	RotateCwIcon,
+	Route,
 	ServerIcon,
 	ShieldCheckIcon,
 	ShieldXIcon,
@@ -135,7 +136,7 @@ export function useInstanceMenuItems(
 		hasAuth && !isDirectlyLoggedIn && (canManage || canReadOnlyConnect) && !isSelfManaged && {
 			key: 'fabric-connect',
 			to: instanceHref,
-			icon: <ServerIcon className="text-green" />,
+			icon: <Route aria-hidden="true" className="text-green" />,
 			label: 'Fabric Connect',
 		},
 		hasAuth && !isDirectlyLoggedIn && {

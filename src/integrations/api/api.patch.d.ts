@@ -428,6 +428,8 @@ export type LocalRoleAttributePermissionAction = keyof Omit<LocalRoleAttributePe
 
 export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceFqdn' | 'recordLocks'> {
 	cluster: Cluster;
+	/** Reported disk usage on a managed instance. */
+	usedStorageGb?: number;
 	// Central manager writes null, not false, when it turns record locks off on a member.
 	recordLocks?: boolean | null;
 	// The generated schema marks this required, but central manager can list an instance without one.
