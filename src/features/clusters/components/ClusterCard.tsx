@@ -350,180 +350,183 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 	].filter(excludeFalsy);
 
 	return (
-		<EntityContextMenu items={isTerminated ? [] : menuItems}>
-			<Card
-				className={`group/cluster relative isolate min-w-0 h-full overflow-hidden border border-border bg-card/30 py-0 gap-0 shadow-sm transition-[background-color,border-color,box-shadow] duration-200 motion-reduce:transition-none ${
-					cardHref
-						? 'cursor-pointer hover:border-primary hover:bg-card/70 hover:shadow-xl hover:shadow-primary/20 hover:ring-2 hover:ring-primary/70 dark:hover:border-violet-400 dark:hover:ring-violet-400/70'
-						: ''
-				}`}
-			>
-				{cardHref && (
-					<Link
-						to={cardHref}
-						aria-label={opensProgress
-							? `View progress for ${cluster.name}`
-							: `${isSelfManaged || cluster.fqdn ? 'Open' : 'View'} ${cluster.name}`}
-						className="absolute inset-0 z-1 cursor-pointer rounded-[inherit] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
-					/>
-				)}
-				<CardHeader className="gap-3 bg-linear-to-br from-transparent via-primary/5 to-primary/15 dark:from-primary/15 dark:to-transparent px-5 py-5">
-					<div className="flex items-start justify-between gap-3">
-						<div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
-							<Badge
-								variant={summary.category === 'failed'
-									? 'destructive'
-									: summary.category === 'attention'
-									? 'warning'
-									: summary.category === 'running'
-									? 'success'
-									: 'secondary'}
-								className="rounded-full"
-							>
-								<span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-								{summary.label}
-							</Badge>
-							{syncLabel && (
-								<Badge variant="warning" className="rounded-full">
-									<RefreshCwIcon
-										aria-hidden="true"
-										className="animate-[spin_2.5s_linear_infinite] motion-reduce:animate-none"
-									/>
-									{syncLabel}
-								</Badge>
-							)}
-							{preset && (
-								<Badge variant="outline" className="rounded-full" title="What this cluster was created for">
-									<ExtensionIcon name={preset.icon} className="size-3" />
-									{preset.name}
-								</Badge>
-							)}
-							<span className="text-xs text-muted-foreground">{summary.hosting}</span>
-						</div>
-						{!isTerminated && (
-							<DropdownMenu>
-								<DropdownMenuTrigger
-									aria-label="Cluster options"
-									onClick={(e) => e.stopPropagation()}
-									className="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-md border border-primary/25 bg-background/60 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/60 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring"
+		<>
+			<EntityContextMenu items={isTerminated ? [] : menuItems}>
+				<Card
+					className={`group/cluster relative isolate min-w-0 h-full overflow-hidden border border-border bg-card/30 py-0 gap-0 shadow-sm transition-[background-color,border-color,box-shadow] duration-200 motion-reduce:transition-none ${
+						cardHref
+							? 'cursor-pointer hover:border-primary hover:bg-card/70 hover:shadow-xl hover:shadow-primary/20 hover:ring-2 hover:ring-primary/70 dark:hover:border-violet-400 dark:hover:ring-violet-400/70'
+							: ''
+					}`}
+				>
+					{cardHref && (
+						<Link
+							to={cardHref}
+							aria-label={opensProgress
+								? `View progress for ${cluster.name}`
+								: `${isSelfManaged || cluster.fqdn ? 'Open' : 'View'} ${cluster.name}`}
+							className="absolute inset-0 z-1 cursor-pointer rounded-[inherit] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
+						/>
+					)}
+					<CardHeader className="gap-3 bg-linear-to-br from-transparent via-primary/5 to-primary/15 dark:from-primary/15 dark:to-transparent px-5 py-5">
+						<div className="flex items-start justify-between gap-3">
+							<div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
+								<Badge
+									variant={summary.category === 'failed'
+										? 'destructive'
+										: summary.category === 'attention'
+										? 'warning'
+										: summary.category === 'running'
+										? 'success'
+										: 'secondary'}
+									className="rounded-full"
 								>
-									Options <ChevronDown className="size-3.5" aria-hidden="true" />
-								</DropdownMenuTrigger>
-								<DropdownMenuContent align="end">
-									{renderEntityMenuItems(menuItems, 'dropdown')}
-								</DropdownMenuContent>
-							</DropdownMenu>
-						)}
-					</div>
-					<CardTitle>
-						<h2 className="break-words text-xl font-semibold leading-snug">{cluster.name}</h2>
-					</CardTitle>
-					<CardDescription className="flex min-w-0 items-center gap-3 justify-between">
-						{clusterFQDN
-							? (
-								<>
-									<span className="min-w-0 truncate" title={clusterFQDN}>{clusterFQDN}</span>
-									<button
-										type="button"
-										aria-label="Copy host name"
-										onClick={(e) => {
-											e.stopPropagation();
-											onCopyFQDNClick();
-										}}
-										className="relative z-10 -m-1.5 p-1.5 rounded-md text-muted-foreground cursor-pointer hover:bg-accent/60 hover:text-foreground"
-									>
-										<CopyIcon size={16} />
-									</button>
-									<span className="grow"></span>
-								</>
-							)
-							: <span>{isSelfManaged ? 'Self-hosted endpoint' : 'Hostname not assigned'}</span>}
-					</CardDescription>
-				</CardHeader>
-				<CardContent className="mt-auto flex flex-col gap-3 border-t border-border px-5 py-4">
-					<ClusterProgress cluster={cluster} />
-					<div className="flex flex-wrap items-center justify-between gap-3">
-						<div className="min-w-0 flex-1 text-xs">
-							{summary.notices.length
-								? (
-									<ul
-										className={`space-y-1 ${
-											summary.category === 'failed' ? 'text-destructive' : 'text-amber-800 dark:text-yellow'
-										}`}
-									>
-										{summary.notices.map(notice => <li key={notice}>{notice}</li>)}
-									</ul>
-								)
-								: (
-									<span className="text-muted-foreground">
-										{isSelfManaged
-											? 'Monitoring managed externally'
-											: summary.category === 'running'
-											? 'Cluster is running'
-											: summary.label}
-									</span>
+									<span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+									{summary.label}
+								</Badge>
+								{syncLabel && (
+									<Badge variant="warning" className="rounded-full">
+										<RefreshCwIcon
+											aria-hidden="true"
+											className="animate-[spin_2.5s_linear_infinite] motion-reduce:animate-none"
+										/>
+										{syncLabel}
+									</Badge>
 								)}
-							{clusterHasFailed && create && (
-								<p className="mt-1 text-muted-foreground">Open cluster options to retry or manage this cluster.</p>
+								{preset && (
+									<Badge variant="outline" className="rounded-full" title="What this cluster was created for">
+										<ExtensionIcon name={preset.icon} className="size-3" />
+										{preset.name}
+									</Badge>
+								)}
+								<span className="text-xs text-muted-foreground">{summary.hosting}</span>
+							</div>
+							{!isTerminated && (
+								<DropdownMenu>
+									<DropdownMenuTrigger
+										aria-label="Cluster options"
+										onClick={(e) => e.stopPropagation()}
+										className="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-md border border-primary/25 bg-background/60 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/60 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring"
+									>
+										Options <ChevronDown className="size-3.5" aria-hidden="true" />
+									</DropdownMenuTrigger>
+									<DropdownMenuContent align="end">
+										{renderEntityMenuItems(menuItems, 'dropdown')}
+									</DropdownMenuContent>
+								</DropdownMenu>
 							)}
 						</div>
-						{opensProgress && <CardLinkAffordance>View progress</CardLinkAffordance>}
-						{isActive && view && <ClusterCardAction cluster={cluster} hasCardLink={!!cardHref} />}
-					</div>
-				</CardContent>
+						<CardTitle>
+							<h2 className="break-words text-xl font-semibold leading-snug">{cluster.name}</h2>
+						</CardTitle>
+						<CardDescription className="flex min-w-0 items-center gap-3 justify-between">
+							{clusterFQDN
+								? (
+									<>
+										<span className="min-w-0 truncate" title={clusterFQDN}>{clusterFQDN}</span>
+										<button
+											type="button"
+											aria-label="Copy host name"
+											onClick={(e) => {
+												e.stopPropagation();
+												onCopyFQDNClick();
+											}}
+											className="relative z-10 -m-1.5 p-1.5 rounded-md text-muted-foreground cursor-pointer hover:bg-accent/60 hover:text-foreground"
+										>
+											<CopyIcon size={16} />
+										</button>
+										<span className="grow"></span>
+									</>
+								)
+								: <span>{isSelfManaged ? 'Self-hosted endpoint' : 'Hostname not assigned'}</span>}
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="mt-auto flex flex-col gap-3 border-t border-border px-5 py-4">
+						<ClusterProgress cluster={cluster} />
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<div className="min-w-0 flex-1 text-xs">
+								{summary.notices.length
+									? (
+										<ul
+											className={`space-y-1 ${
+												summary.category === 'failed' ? 'text-destructive' : 'text-amber-800 dark:text-yellow'
+											}`}
+										>
+											{summary.notices.map(notice => <li key={notice}>{notice}</li>)}
+										</ul>
+									)
+									: (
+										<span className="text-muted-foreground">
+											{isSelfManaged
+												? 'Monitoring managed externally'
+												: summary.category === 'running'
+												? 'Cluster is running'
+												: summary.label}
+										</span>
+									)}
+								{clusterHasFailed && create && (
+									<p className="mt-1 text-muted-foreground">Open cluster options to retry or manage this cluster.</p>
+								)}
+							</div>
+							{opensProgress && <CardLinkAffordance>View progress</CardLinkAffordance>}
+							{isActive && view && <ClusterCardAction cluster={cluster} hasCardLink={!!cardHref} />}
+						</div>
+					</CardContent>
+				</Card>
+			</EntityContextMenu>
 
-				<ConfirmDeletionModal
-					typeOfThingBeingDeleted="cluster"
-					transitiveVerb={isSelfManaged ? 'Remove' : 'Terminate'}
-					presentParticiple={isSelfManaged ? 'Removing' : 'Terminating'}
-					nameOfThingBeingDeleted={cluster.name}
-					isModalOpen={isTerminateClusterModalOpen}
-					hideDataLossWarning={isSelfManaged}
-					requireTypedName
-					setIsModalOpen={(isOpen: boolean) => setIsTerminateClusterModalOpen(isOpen)}
-					deletionConfirmed={handleTerminatedCluster}
-					deletionPending={isTerminateClusterPending}
-				/>
+			{/* Outside the context menu: React bubbles a right-click in a portaled dialog up to its trigger. */}
+			<ConfirmDeletionModal
+				typeOfThingBeingDeleted="cluster"
+				transitiveVerb={isSelfManaged ? 'Remove' : 'Terminate'}
+				presentParticiple={isSelfManaged ? 'Removing' : 'Terminating'}
+				nameOfThingBeingDeleted={cluster.name}
+				isModalOpen={isTerminateClusterModalOpen}
+				hideDataLossWarning={isSelfManaged}
+				requireTypedName
+				setIsModalOpen={(isOpen: boolean) => setIsTerminateClusterModalOpen(isOpen)}
+				deletionConfirmed={handleTerminatedCluster}
+				deletionPending={isTerminateClusterPending}
+			/>
 
-				<ClusterContainerOpModals
-					clusterName={cluster.name}
-					isPending={isClusterOpPending}
-					stopOpen={stopConfirmOpen}
-					setStopOpen={setStopConfirmOpen}
-					onConfirmStop={() => {
-						setStopConfirmOpen(false);
-						void runClusterOp('stop', { strategy: 'parallel' });
-					}}
-					restartOpen={restartDialogOpen}
-					setRestartOpen={setRestartDialogOpen}
-					onConfirmRestart={(strategy: ContainerStrategy) => {
-						setRestartDialogOpen(false);
-						void runClusterOp('restart', { safeMode: false, strategy });
-					}}
-				/>
+			<ClusterContainerOpModals
+				clusterName={cluster.name}
+				isPending={isClusterOpPending}
+				stopOpen={stopConfirmOpen}
+				setStopOpen={setStopConfirmOpen}
+				onConfirmStop={() => {
+					setStopConfirmOpen(false);
+					void runClusterOp('stop', { strategy: 'parallel' });
+				}}
+				restartOpen={restartDialogOpen}
+				setRestartOpen={setRestartDialogOpen}
+				onConfirmRestart={(strategy: ContainerStrategy) => {
+					setRestartDialogOpen(false);
+					void runClusterOp('restart', { safeMode: false, strategy });
+				}}
+			/>
 
-				<SafeModeConfirmDialog
-					open={safeModeAction !== null}
-					setOpen={(isOpen) => {
-						if (!isOpen) { setSafeModeAction(null); }
-					}}
-					action={safeModeAction ?? 'restart'}
-					targetName={cluster.name}
-					scope="cluster"
-					isPending={isClusterOpPending}
-					onConfirm={() => {
-						const action = safeModeAction;
-						setSafeModeAction(null);
-						if (action) {
-							void runClusterOp(action, {
-								safeMode: true,
-								strategy: 'parallel',
-								label: action === 'start' ? 'Starting in safe mode' : 'Restarting in safe mode',
-							});
-						}
-					}}
-				/>
-			</Card>
-		</EntityContextMenu>
+			<SafeModeConfirmDialog
+				open={safeModeAction !== null}
+				setOpen={(isOpen) => {
+					if (!isOpen) { setSafeModeAction(null); }
+				}}
+				action={safeModeAction ?? 'restart'}
+				targetName={cluster.name}
+				scope="cluster"
+				isPending={isClusterOpPending}
+				onConfirm={() => {
+					const action = safeModeAction;
+					setSafeModeAction(null);
+					if (action) {
+						void runClusterOp(action, {
+							safeMode: true,
+							strategy: 'parallel',
+							label: action === 'start' ? 'Starting in safe mode' : 'Restarting in safe mode',
+						});
+					}
+				}}
+			/>
+		</>
 	);
 }

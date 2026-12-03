@@ -166,6 +166,16 @@ describe('ClusterCard', () => {
 		expect(screen.getByRole('button', { name: 'Confirm terminate' }).dataset.typedName).toBe('Production');
 	});
 
+	it('leaves a right-click inside the delete dialog to the browser, not the card menu', () => {
+		render(<ClusterCard cluster={cluster()} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+
+		const notCancelled = fireEvent.contextMenu(screen.getByRole('button', { name: 'Confirm terminate' }));
+		expect(notCancelled).toBe(true);
+		expect(screen.queryByRole('menu')).toBeNull();
+	});
+
 	it('offers no progress link for other non-active statuses', () => {
 		for (const status of ['FAILED', 'STARTING', 'RESTARTING']) {
 			render(<ClusterCard cluster={cluster({ status })} />);
