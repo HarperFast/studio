@@ -87,28 +87,22 @@ describe(ConfirmDeletionModal, () => {
 			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
 		});
 
-		it('confirms on Enter only once the name matches, and ignores a held Enter', () => {
+		it('confirms only on a click, never on Enter in the field', () => {
 			const deletionConfirmed = vi.fn();
 			renderModal({ requireTypedName: true, deletionConfirmed });
-			const input = screen.getByRole('textbox');
-
-			typeName('prod');
-			fireEvent.keyDown(input, { key: 'Enter' });
-			expect(deletionConfirmed).not.toHaveBeenCalled();
 
 			typeName('prod-east');
-			fireEvent.keyDown(input, { key: 'Enter' });
-			fireEvent.keyDown(input, { key: 'Enter', repeat: true });
+			fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+			expect(deletionConfirmed).not.toHaveBeenCalled();
+
+			fireEvent.click(terminateButton());
 			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
 		});
 
 		it('stays disabled while the deletion is pending, even with the name typed', () => {
-			const deletionConfirmed = vi.fn();
-			renderModal({ requireTypedName: true, deletionPending: true, deletionConfirmed });
+			renderModal({ requireTypedName: true, deletionPending: true });
 			typeName('prod-east');
 			expect(terminateButton().disabled).toBe(true);
-			fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-			expect(deletionConfirmed).not.toHaveBeenCalled();
 		});
 
 		it('still lets a whitespace-only name be typed', () => {

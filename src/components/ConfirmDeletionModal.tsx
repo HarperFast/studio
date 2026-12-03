@@ -92,11 +92,6 @@ function ConfirmDeletionContent({
 						aria-labelledby={promptId}
 						value={typedName}
 						onChange={(event) => setTypedName(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing) { return; }
-							event.preventDefault();
-							if (canConfirm) { deletionConfirmed(); }
-						}}
 						autoComplete="off"
 						autoCapitalize="none"
 						autoCorrect="off"
