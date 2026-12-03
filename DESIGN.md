@@ -217,8 +217,10 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   keeps another tab's newer marker keeps its cluster too. An earlier release's sign-out leaves the cluster behind,
   which is still true of that instance: central manager gives every instance a new random id (central-manager
   `src/resources/cluster/addCluster.js:731`, `src/lib/sharedHelpers.js:62`) and never moves one to another cluster.
-  This tab also keeps the clusters of its own sign-ins in memory, as it keeps their markers, until each sign-in ends
-  (`signInClusters.test.ts`, `ClusterCard.signOut.test.tsx`).
+  This tab also keeps in memory the cluster of each sign-in it holds, as it keeps their markers, until each sign-in
+  ends: the one the sign-in named, or, for a marker loaded at startup or a sign-in that names none, such as a reload
+  whose cluster did not load, the one stored then. Such a sign-in never removes a stored cluster, which stays true,
+  and never writes back one another tab removed (`signInClusters.test.ts`, `ClusterCard.signOut.test.tsx`).
 - **`Dashboard` renders nothing under it without a signed-in user.** Route data loads in parallel with the page load's
   `/User/current` check (waiting for it costs +262/680 ms p75 on live org/cluster cold loads), and central manager
   answers a request with no session with 403, so a deep link on an expired session has its route data fail before the

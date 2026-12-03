@@ -150,6 +150,34 @@ describe("an instance sign-in's cluster", () => {
 		expect(storedCluster('ins-1')).toBeNull();
 		expect(authStore.signInsOfCluster('clu-1')).toEqual([]);
 	});
+
+	it('stays stored through a later sign-in that names none, such as a reload whose cluster did not load', () => {
+		signIn('ins-1', 'clu-1');
+
+		signIn('ins-1');
+
+		expect(storedCluster('ins-1')).toBe('clu-1');
+	});
+
+	it('is not written back by a later sign-in that names none once another tab removed it', () => {
+		signIn('ins-1', 'clu-1');
+		localStorage.removeItem(signInClusterKey('ins-1'));
+
+		signIn('ins-1');
+
+		expect(storedCluster('ins-1')).toBeNull();
+		expect(authStore.signInsOfCluster('clu-1')).toEqual([]);
+	});
+
+	it('is held from storage by a sign-in that names none, past another tab removing its marker and cluster', () => {
+		signInInAnotherTab('ins-1', 'clu-1');
+		signIn('ins-1');
+
+		localStorage.removeItem(signInClusterKey('ins-1'));
+		localStorage.removeItem(signInMarkerKey('ins-1'));
+
+		expect(authStore.signInsOfCluster('clu-1')).toEqual(['ins-1']);
+	});
 });
 
 describe('authStore.signInsOfCluster', () => {
@@ -190,5 +218,16 @@ describe('authStore.signInsOfCluster', () => {
 		localStorage.removeItem(signInMarkerKey('ins-1'));
 
 		expect(authStore.signInsOfCluster('clu-1')).toEqual(['ins-1']);
+	});
+
+	it('keeps a sign-in loaded at startup after another tab removed its marker and cluster', async () => {
+		signInInAnotherTab('ins-1', 'clu-1');
+		vi.resetModules();
+		const { authStore: loaded } = await import('./authStore');
+
+		localStorage.removeItem(signInClusterKey('ins-1'));
+		localStorage.removeItem(signInMarkerKey('ins-1'));
+
+		expect(loaded.signInsOfCluster('clu-1')).toEqual(['ins-1']);
 	});
 });

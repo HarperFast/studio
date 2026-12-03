@@ -96,7 +96,8 @@ class AuthStore {
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
-	// The cluster each of this tab's instance sign-ins was made under. Another tab's are read from storage.
+	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
+	// Another tab's sign-ins are read from storage.
 	private readonly signInClusters = new Map<EntityIds, string>();
 	private readonly checkedAuthentication: Record<EntityIds, boolean> = {};
 	private readonly allConnections: Record<EntityIds, AuthenticatedConnection> = {};
@@ -142,6 +143,9 @@ class AuthStore {
 	constructor() {
 		const unmigrated = migrateLegacySignInMarkers();
 		this.potentiallyAuthenticated = { ...unmigrated, ...Object.fromEntries(readSignInMarkers()) };
+		for (const id of Object.keys(this.potentiallyAuthenticated)) {
+			this.holdSignInCluster(id);
+		}
 	}
 
 	private readExplorerGenerations(): Record<string, number> {
@@ -394,9 +398,7 @@ class AuthStore {
 				removeEntityQueries(queryClient, id);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
-			if (clusterId && clusterId !== id && id !== OverallAppSignIn) {
-				this.signInClusters.set(id, clusterId);
-			}
+			this.holdSignInCluster(id, clusterId);
 			this.flagKeyAsSignedIn(id, key);
 			this.updateConnectionIfChanged(id, false, user);
 		} else {
@@ -1119,6 +1121,19 @@ class AuthStore {
 			return;
 		}
 		this.recordSignInCluster(id);
+	}
+
+	/**
+	 * Without a cluster of its own, a sign-in holds the stored one, still true as an instance never changes cluster, and
+	 * never one only this tab held, which another tab's sign-out removed and `recordSignInCluster` would write back.
+	 */
+	private holdSignInCluster(id: EntityIds, clusterId?: string): void {
+		const held = id === OverallAppSignIn ? null : clusterId && clusterId !== id ? clusterId : readSignInCluster(id);
+		if (held) {
+			this.signInClusters.set(id, held);
+		} else {
+			this.signInClusters.delete(id);
+		}
 	}
 
 	/**
