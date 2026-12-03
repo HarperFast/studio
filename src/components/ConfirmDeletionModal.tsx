@@ -59,8 +59,8 @@ function ConfirmDeletionContent({
 }: Omit<ConfirmDeletionModalProps, 'isModalOpen' | 'trigger'>) {
 	const inputId = useId();
 	const [typedName, setTypedName] = useState('');
-	const expectedName = nameOfThingBeingDeleted?.trim();
-	const typedNameMatches = !!expectedName && typedName.trim() === expectedName;
+	const expectedName = nameOfThingBeingDeleted?.trim() || nameOfThingBeingDeleted;
+	const typedNameMatches = !!expectedName && (typedName === expectedName || typedName.trim() === expectedName);
 	const canConfirm = !deletionPending && (!requireTypedName || typedNameMatches);
 
 	return (
@@ -86,7 +86,8 @@ function ConfirmDeletionContent({
 			{requireTypedName && (
 				<div className="flex flex-col gap-2">
 					<Label htmlFor={inputId} className="leading-normal">
-						To confirm, type <span className="font-mono font-semibold whitespace-pre-wrap">{expectedName}</span> below.
+						To confirm, type{' '}
+						<span className="font-mono font-semibold whitespace-pre-wrap select-text">{expectedName}</span> below.
 					</Label>
 					<Input
 						id={inputId}
