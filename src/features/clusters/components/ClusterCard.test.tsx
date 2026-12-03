@@ -50,8 +50,25 @@ vi.mock(
 );
 vi.mock('@/features/clusters/components/ClusterProgress', () => ({ ClusterProgress: () => null }));
 vi.mock('@/components/ConfirmDeletionModal', () => ({
-	ConfirmDeletionModal: ({ isModalOpen, deletionConfirmed }: { isModalOpen: boolean; deletionConfirmed: () => void }) =>
-		isModalOpen ? <button type="button" onClick={deletionConfirmed}>Confirm terminate</button> : null,
+	ConfirmDeletionModal: (
+		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted }: {
+			isModalOpen: boolean;
+			deletionConfirmed: () => void;
+			requireTypedName?: boolean;
+			nameOfThingBeingDeleted?: string;
+		},
+	) =>
+		isModalOpen
+			? (
+				<button
+					type="button"
+					data-typed-name={requireTypedName ? nameOfThingBeingDeleted : undefined}
+					onClick={deletionConfirmed}
+				>
+					Confirm terminate
+				</button>
+			)
+			: null,
 }));
 vi.mock('@/features/clusters/components/ClusterContainerOpModals', () => ({ ClusterContainerOpModals: () => null }));
 vi.mock('@/features/clusters/components/SafeModeConfirmDialog', () => ({ SafeModeConfirmDialog: () => null }));
@@ -136,6 +153,27 @@ describe('ClusterCard', () => {
 		await vi.waitFor(() =>
 			expect(state.toast).toHaveBeenCalledWith('Success', expect.objectContaining({ description }))
 		);
+	});
+
+	it.each([
+		['terminating a managed cluster', 'shared', 'Terminate'],
+		['removing a self-hosted cluster', 'self-hosted', 'Remove'],
+	])('makes the user type the cluster name before %s', (_which, planId, action) => {
+		render(<ClusterCard cluster={cluster({ plans: [{ planId, region: 'US East' }] })} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+		fireEvent.click(screen.getByRole('menuitem', { name: action }));
+
+		expect(screen.getByRole('button', { name: 'Confirm terminate' }).dataset.typedName).toBe('Production');
+	});
+
+	it('leaves a right-click inside the delete dialog to the browser, not the card menu', () => {
+		render(<ClusterCard cluster={cluster()} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+
+		const notCancelled = fireEvent.contextMenu(screen.getByRole('button', { name: 'Confirm terminate' }));
+		expect(notCancelled).toBe(true);
+		expect(screen.queryByRole('menu')).toBeNull();
 	});
 
 	it('offers no progress link for other non-active statuses', () => {
