@@ -46,7 +46,7 @@ does not expose.
 ## The cluster card's sync chip comes from central manager
 
 The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card
-polling. So the card can't derive sync state from instances the way the Instances table and the Starting-up and
+polling. So the card can't derive sync state from instances the way the Instances page and the Starting-up and
 Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead — computed by central manager
 and keyed by cluster id ([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) —
 which `buildClusterList` attaches to each list item. A cluster with no entry, or a response without the map, shows no
