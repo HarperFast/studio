@@ -26,10 +26,16 @@ export function useClusterInstanceSignIn({
 	const { mutate: submitInstanceLogin, isPending } = useInstanceLoginMutation();
 
 	const submitForm = useCallback(async (formData: z.infer<typeof UsernameSignInSchema>) => {
+		// Recorded with an instance's sign-in, so the cluster's sign-out reaches it when it can't list the instances. Only
+		// for an instance the cluster lists: the route's instance id can name any.
+		const signIn = {
+			clusterId: cluster?.instances?.some((candidate) => candidate.id === instance?.id) ? cluster.id : undefined,
+		};
 		submitInstanceLogin(
 			{
 				...formData,
 				...instanceParams,
+				...signIn,
 			},
 			{
 				onSuccess: async ({ message, user }) => {
@@ -37,14 +43,14 @@ export function useClusterInstanceSignIn({
 					// If we sign in to the cluster, we've authenticated against all of its instances too.
 					if (cluster?.instances?.length && !instance) {
 						for (const clusterInstance of cluster.instances) {
-							authStore.setUserForEntity(clusterInstance, user);
+							authStore.setUserForEntity(clusterInstance, user, { clusterId: cluster.id });
 						}
 					}
 					const entity = isLocalStudio ? OverallAppSignIn : instance || cluster;
 					if (!entity) {
 						throw new Error('Sign in failed due to missing cluster or instance.');
 					}
-					authStore.setUserForEntity(entity, user);
+					authStore.setUserForEntity(entity, user, signIn);
 					void router.invalidate();
 					const target = appRedirectTarget(redirect);
 					await (target

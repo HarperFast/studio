@@ -111,15 +111,20 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 	const onSignOutClick = useCallback(async () => {
 		setSigningOut(true);
 		try {
-			const fullCluster = await getClusterInfo(cluster.id).catch((err: unknown) => {
-				// The card's own record, from the organization, lists no instances, so they come from the cluster's
-				// details last read, if still cached.
-				console.debug('Cluster lookup failed, using its cached details', err instanceof Error ? err.message : err);
-				return queryClient.getQueryData(getClusterInfoQueryOptions(cluster.id).queryKey);
-			});
+			const members = await getClusterInfo(cluster.id).then(
+				(details) => clusterSignInIds(details ?? cluster),
+				(err: unknown) => {
+					// The card's own record, from the organization, lists no instances, so they come from the cluster's
+					// details last read, if still cached, and from the sign-ins made under this cluster, which those
+					// details may predate (HarperFast/studio#2200).
+					console.debug('Cluster lookup failed, using its cached details', err instanceof Error ? err.message : err);
+					const cached = queryClient.getQueryData(getClusterInfoQueryOptions(cluster.id).queryKey);
+					return [...clusterSignInIds(cached ?? cluster), ...authStore.signInsOfCluster(cluster.id)];
+				},
+			);
 			// Not awaited: it forgets the members before its first await and its logouts never reject, so waiting would
 			// only hold the card's menu on a member that doesn't answer.
-			void authStore.signOutEntities(clusterSignInIds(fullCluster ?? cluster).filter((id) => id !== cluster.id));
+			void authStore.signOutEntities(members.filter((id) => id !== cluster.id));
 			try {
 				await onInstanceLogoutSubmit({ entityId: cluster.id, instanceClient });
 			} catch (err) {

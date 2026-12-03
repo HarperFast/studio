@@ -2,13 +2,13 @@ import { forceBasicAuth, isLocalStudio } from '@/config/constants';
 import { getInstanceClient } from '@/config/getInstanceClient';
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { failFastOffline, toastsAuthFailures } from '@/features/auth/failFastOffline';
-import { authStore } from '@/features/auth/store/authStore';
+import { authStore, type SignInOptions } from '@/features/auth/store/authStore';
 import { LocalUser } from '@/integrations/api/api.patch';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import { useMutation } from '@tanstack/react-query';
 import { AxiosInstance } from 'axios';
 
-interface InstanceLoginCredentials extends InstanceClientIdConfig {
+interface InstanceLoginCredentials extends InstanceClientIdConfig, SignInOptions {
 	username: string;
 	password: string;
 }
@@ -24,6 +24,7 @@ export async function onInstanceLoginSubmit({
 	password,
 	instanceClient,
 	entityId,
+	clusterId,
 }: InstanceLoginCredentials): Promise<LoginInfoResponse> {
 	const auth = {
 		username,
@@ -98,6 +99,7 @@ export async function onInstanceLoginSubmit({
 	const user = await authStore.establishFabricConnectAuth({
 		id: entityId,
 		operationsUrl: instanceClient.defaults.baseURL,
+		clusterId,
 	});
 	return {
 		message,

@@ -136,7 +136,24 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 				params: { ...PARAMS, instanceId: 'ins-1' },
 			}),
 		).resolves.toBeUndefined();
-		expect(establishSpy).toHaveBeenCalledWith({ id: 'ins-1', operationsUrl: 'https://ins-1.example.com:9925/' });
+		expect(establishSpy).toHaveBeenCalledWith({
+			id: 'ins-1',
+			operationsUrl: 'https://ins-1.example.com:9925/',
+			clusterId: CLUSTER_ID,
+		});
+	});
+
+	it("records no cluster for an instance the link's cluster doesn't list (#2200)", async () => {
+		permissions = { update: true };
+		const cluster = { id: CLUSTER_ID, organizationId: 'org-1', instances: [] as Cluster['instances'] } as Cluster;
+
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({
+				context: { authentication: overallAuthReady, cluster },
+				params: { ...PARAMS, instanceId: 'ins-elsewhere' },
+			}),
+		).resolves.toBeUndefined();
+		expect(establishSpy).toHaveBeenCalledWith({ id: 'ins-elsewhere', operationsUrl: undefined, clusterId: undefined });
 	});
 
 	it.each([

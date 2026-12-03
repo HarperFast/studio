@@ -29,7 +29,13 @@ import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInsta
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
 import { queryClient } from '@/react-query/queryClient';
 import { removeEntityQueries } from '@/react-query/removeEntityQueries';
-import { migrateLegacySignInMarkers, readSignInMarkers, signInMarkerKey } from './signInMarkers';
+import {
+	migrateLegacySignInMarkers,
+	readSignInCluster,
+	readSignInMarkers,
+	signInClusterKey,
+	signInMarkerKey,
+} from './signInMarkers';
 
 type AuthStoreListenerCleanup = () => void;
 
@@ -59,6 +65,14 @@ type OverallAppSignInType = typeof OverallAppSignIn;
 export type EntityIds = OverallAppSignInType | Instance['id'] | Cluster['id'];
 type EntityTypes = OverallAppSignInType | Instance | Cluster | null;
 
+export interface SignInOptions {
+	/**
+	 * The cluster the instance being signed into belongs to, which its cluster's sign-out reads when it can't list the
+	 * cluster's instances. Ignored for the app sign-in and for the cluster itself.
+	 */
+	clusterId?: string;
+}
+
 // A best-effort logout must not hold the sign-out for getInstanceClient's default 60s per unreachable instance.
 const LOGOUT_TIMEOUT_MS = 10_000;
 
@@ -82,6 +96,11 @@ class AuthStore {
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
+	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
+	// Another tab's sign-ins are read from storage.
+	private readonly signInClusters = new Map<EntityIds, string>();
+	// Sign-ins whose cluster storage refused to record, written again at this tab's next sign-in, check or sign-out.
+	private readonly unrecordedSignInClusters = new Set<EntityIds>();
 	private readonly checkedAuthentication: Record<EntityIds, boolean> = {};
 	private readonly allConnections: Record<EntityIds, AuthenticatedConnection> = {};
 
@@ -126,6 +145,9 @@ class AuthStore {
 	constructor() {
 		const unmigrated = migrateLegacySignInMarkers();
 		this.potentiallyAuthenticated = { ...unmigrated, ...Object.fromEntries(readSignInMarkers()) };
+		for (const id of Object.keys(this.potentiallyAuthenticated)) {
+			this.holdSignInCluster(id);
+		}
 	}
 
 	private readExplorerGenerations(): Record<string, number> {
@@ -353,19 +375,24 @@ class AuthStore {
 		};
 	}
 
-	public setUserForEntity(entity: EntityTypes, user: AuthenticatedConnection['user']): void {
+	public setUserForEntity(
+		entity: EntityTypes,
+		user: AuthenticatedConnection['user'],
+		options?: SignInOptions,
+	): void {
 		const id = this.calculateIdFromEntity(entity);
 		const key = this.calculateKeyFromEntity(entity);
 		if (!id || !key) {
 			return;
 		}
-		return this.setUserForIdAndKey(id, key, user);
+		return this.setUserForIdAndKey(id, key, user, options);
 	}
 
 	public setUserForIdAndKey(
 		id: EntityIds,
 		key: AuthenticatedConnectionKey,
 		user: AuthenticatedConnection['user'],
+		{ clusterId }: SignInOptions = {},
 	): void {
 		if (user) {
 			if (!this.allConnections[id]?.user) {
@@ -373,6 +400,7 @@ class AuthStore {
 				removeEntityQueries(queryClient, id);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
+			this.holdSignInCluster(id, clusterId);
 			this.flagKeyAsSignedIn(id, key);
 			this.updateConnectionIfChanged(id, false, user);
 		} else {
@@ -634,13 +662,13 @@ class AuthStore {
 	 * Concurrent calls for the same id share one in-flight request.
 	 */
 	public establishFabricConnectAuth(
-		{ id, operationsUrl }: { id: EntityIds; operationsUrl?: string | null },
+		{ id, operationsUrl, clusterId }: { id: EntityIds; operationsUrl?: string | null } & SignInOptions,
 	): Promise<LocalUser> {
 		const inFlight = this.fabricConnectInFlight.get(id);
 		if (inFlight) {
 			return inFlight;
 		}
-		const promise = this.resolveFabricConnectAuth(id, operationsUrl);
+		const promise = this.resolveFabricConnectAuth(id, operationsUrl, { clusterId });
 		this.fabricConnectInFlight.set(id, promise);
 		return promise.finally(() => {
 			// A sign-out empties the map, so a replacement may already be registered under this id.
@@ -653,6 +681,7 @@ class AuthStore {
 	private async resolveFabricConnectAuth(
 		id: EntityIds,
 		operationsUrl: string | null | undefined,
+		signIn: SignInOptions,
 	): Promise<LocalUser> {
 		const signOutGeneration = this.getSignOutGeneration(id);
 		const throwIfSignedOut = (cause?: unknown) => {
@@ -696,7 +725,7 @@ class AuthStore {
 				if (directUser) {
 					this.flagForFabricConnect(id, true);
 					this.setLastConnectMode(id, 'fabric');
-					this.setUserForIdAndKey(id, operationsUrl, directUser);
+					this.setUserForIdAndKey(id, operationsUrl, directUser, signIn);
 					return directUser;
 				}
 			}
@@ -714,7 +743,7 @@ class AuthStore {
 			throwIfSignedOut();
 			this.flagForFabricConnect(id, true);
 			this.setLastConnectMode(id, 'fabric');
-			this.setUserForIdAndKey(id, operationsUrl || proxyClient.defaults.baseURL!, user);
+			this.setUserForIdAndKey(id, operationsUrl || proxyClient.defaults.baseURL!, user, signIn);
 			return user;
 		} catch (err) {
 			// Couldn't establish either mode — clear the half-resolved state so we retry next time. Only
@@ -882,6 +911,21 @@ class AuthStore {
 		return [...signIns.values()];
 	}
 
+	/**
+	 * The remembered sign-ins, this tab's and every stored one, made under `clusterId`. Only those recorded with exactly
+	 * this cluster: one recorded without a cluster, as every sign-in before HarperFast/studio#2200 was, is never counted,
+	 * since nothing else here can prove an instance belongs to a cluster.
+	 */
+	public signInsOfCluster(clusterId: string): EntityIds[] {
+		const ids = new Set<EntityIds>();
+		for (const [id] of this.rememberedSignIns()) {
+			if ((this.signInClusters.get(id) ?? readSignInCluster(id)) === clusterId) {
+				ids.add(id);
+			}
+		}
+		return [...ids];
+	}
+
 	/** Read raw, not through `readStoredItem`, because another tab may have written them. */
 	private signInSnapshot(id: EntityIds): string {
 		const stored = (key: string) => {
@@ -998,6 +1042,8 @@ class AuthStore {
 		for (const id of Object.keys(this.potentiallyAuthenticated)) {
 			delete this.potentiallyAuthenticated[id];
 		}
+		this.signInClusters.clear();
+		this.unrecordedSignInClusters.clear();
 		this.dropFabricConnectState();
 		for (const id of entityIds) {
 			this.updateConnectionIfChanged(id, false, null);
@@ -1057,6 +1103,7 @@ class AuthStore {
 	 * marker another tab's sign-out removed. A sign-in itself always writes.
 	 */
 	private flagKeyAsSignedIn(id: EntityIds, key: AuthenticatedConnectionKey, checked = false) {
+		this.retryUnrecordedSignInClusters();
 		if (checked && this.potentiallyAuthenticated[id] === key && !this.unrecordedSignIns.has(id)) {
 			return;
 		}
@@ -1075,14 +1122,78 @@ class AuthStore {
 			// Not thrown: the sign-in itself worked, and unrecorded it only looks signed out on the next load.
 			this.unrecordedSignIns.add(id);
 			console.debug('Could not record a sign-in', error);
+			return;
+		}
+		this.recordSignInCluster(id);
+	}
+
+	/**
+	 * Without a cluster of its own, a sign-in holds the stored one, still true as an instance never changes cluster, and
+	 * never one only this tab held, which another tab's sign-out removed and `recordSignInCluster` would write back.
+	 */
+	private holdSignInCluster(id: EntityIds, clusterId?: string): void {
+		const held = id === OverallAppSignIn ? null : clusterId && clusterId !== id ? clusterId : readSignInCluster(id);
+		if (held) {
+			this.signInClusters.set(id, held);
+		} else {
+			this.signInClusters.delete(id);
+		}
+	}
+
+	/**
+	 * After the marker, as a sign-out that finds the marker removes it first and one that finds none leaves it, so
+	 * whatever order another tab's sign-out lands in, what it leaves is a cluster with no marker, which tags no sign-in,
+	 * never this marker without its cluster.
+	 */
+	private recordSignInCluster(id: EntityIds): void {
+		const clusterId = this.signInClusters.get(id);
+		if (!clusterId) {
+			this.unrecordedSignInClusters.delete(id);
+			return;
+		}
+		try {
+			localStorage.setItem(signInClusterKey(id), clusterId);
+			this.unrecordedSignInClusters.delete(id);
+		} catch (error) {
+			this.unrecordedSignInClusters.add(id);
+			console.debug('Could not record the cluster of a sign-in', error);
+		}
+	}
+
+	/** Only onto this tab's own marker: one another tab replaced or removed is not this sign-in's to tag. */
+	private retryUnrecordedSignInClusters(): void {
+		for (const id of this.unrecordedSignInClusters) {
+			let stored: string | null;
+			try {
+				stored = localStorage.getItem(signInMarkerKey(id));
+			} catch {
+				continue;
+			}
+			if (stored && stored === this.potentiallyAuthenticated[id]) {
+				this.recordSignInCluster(id);
+			} else {
+				this.unrecordedSignInClusters.delete(id);
+			}
+		}
+	}
+
+	/** Before the marker: see `recordSignInCluster`. */
+	private forgetSignInCluster(id: EntityIds): void {
+		try {
+			localStorage.removeItem(signInClusterKey(id));
+		} catch {
+			// One left behind tags no sign-in once the marker goes, and `wipeLocalStorageForSignOut` takes it.
 		}
 	}
 
 	/** `checkedKey`: the URL a failed check used, which says nothing about a newer one another tab stored. */
 	private flagKeyAsSignedOut(id: EntityIds, checkedKey?: AuthenticatedConnectionKey) {
 		delete this.potentiallyAuthenticated[id];
+		this.signInClusters.delete(id);
+		this.unrecordedSignInClusters.delete(id);
 		this.unrecordedSignIns.delete(id);
 		this.retryUnremovedSignInMarkers();
+		this.retryUnrecordedSignInClusters();
 		const markerKey = signInMarkerKey(id);
 		let stored: string | null = null;
 		let unreadable = false;
@@ -1096,6 +1207,9 @@ class AuthStore {
 			return;
 		}
 		if (stored || unreadable) {
+			// Only with a marker: with none, another tab can sign in before the removal lands, and its cluster is that
+			// sign-in's.
+			this.forgetSignInCluster(id);
 			// Blanks or hides a marker storage won't remove: one left behind makes the next page load probe this
 			// entity with its cookies, and a session that outlived the sign-out would sign it back in.
 			this.removeStoredItem(markerKey);

@@ -38,6 +38,28 @@ afterEach(() => {
 	localStorage.clear();
 });
 
+it('hands the cluster to a Fabric Connect fallback, which records it with the sign-in (#2200)', async () => {
+	getInstanceUserInfo.mockRejectedValue(new Error('no session'));
+	vi.spyOn(console, 'error').mockImplementation(() => undefined);
+	const establish = vi.spyOn(authStore, 'establishFabricConnectAuth').mockResolvedValue(owner);
+
+	await onInstanceLoginSubmit({
+		username: 'owner@example.com',
+		password: 'secret',
+		instanceClient: clientSigningOutDuring(() => {}),
+		entityId: 'ins-login',
+		clusterId: ENTITY,
+	});
+
+	expect(establish).toHaveBeenCalledWith({
+		id: 'ins-login',
+		operationsUrl: 'https://clu-login.example.com:9925/',
+		clusterId: ENTITY,
+	});
+	establish.mockRestore();
+	vi.mocked(console.error).mockRestore();
+});
+
 describe('a sign-out while signing in', () => {
 	it.each([
 		['the cookie check answers', () => getInstanceUserInfo.mockResolvedValue(owner)],

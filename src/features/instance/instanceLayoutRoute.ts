@@ -149,6 +149,8 @@ async function tryEstablishFabricConnect(
 		await authStore.establishFabricConnectAuth({
 			id: entityId,
 			operationsUrl: resolveDirectOperationsUrl(cluster, instanceId),
+			// Only a cluster that lists the instance shows it is a member: a link can name any cluster.
+			clusterId: cluster?.instances?.some((candidate) => candidate.id === instanceId) ? cluster.id : undefined,
 		});
 		return true;
 	} catch (err) {
