@@ -111,13 +111,18 @@ describe(ConfirmDeletionModal, () => {
 			expect(terminateButton().disabled).toBe(true);
 		});
 
-		it('still lets a whitespace-only name be typed', () => {
-			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: '   ' });
-			typeName('');
-			expect(terminateButton().disabled).toBe(true);
-			typeName('   ');
-			expect(terminateButton().disabled).toBe(false);
-		});
+		it.each(['   ', '\r\n', ' \t '])(
+			'still lets a whitespace-only name (%j) be confirmed with any spacing',
+			(storedName) => {
+				renderModal({ requireTypedName: true, nameOfThingBeingDeleted: storedName });
+				typeName('');
+				expect(terminateButton().disabled).toBe(true);
+				typeName(' ');
+				expect(terminateButton().disabled).toBe(false);
+				typeName('x');
+				expect(terminateButton().disabled).toBe(true);
+			},
+		);
 
 		it('never enables when there is no name to type', () => {
 			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: undefined });

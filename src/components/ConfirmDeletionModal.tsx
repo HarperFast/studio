@@ -63,10 +63,9 @@ function ConfirmDeletionContent({
 }: Omit<ConfirmDeletionModalProps, 'isModalOpen' | 'trigger'>) {
 	const promptId = useId();
 	const [typedName, setTypedName] = useState('');
-	const expectedName = nameOfThingBeingDeleted
-		&& (collapseWhitespace(nameOfThingBeingDeleted) || nameOfThingBeingDeleted);
-	const typedNameMatches = !!expectedName
-		&& (typedName === expectedName || collapseWhitespace(typedName) === expectedName);
+	const expectedName = collapseWhitespace(nameOfThingBeingDeleted ?? '');
+	const typedNameMatches = !!nameOfThingBeingDeleted && typedName !== ''
+		&& collapseWhitespace(typedName) === expectedName;
 	const canConfirm = !deletionPending && (!requireTypedName || typedNameMatches);
 
 	return (
@@ -93,7 +92,11 @@ function ConfirmDeletionContent({
 				<div className="flex flex-col gap-2">
 					{/* Not a Label: Radix's Label cancels double-click selection, and the name should be copyable. */}
 					<p id={promptId} className="text-sm font-medium">
-						To confirm, type <span className="font-mono font-semibold whitespace-pre-wrap">{expectedName}</span> below.
+						To confirm, type{' '}
+						<span className="font-mono font-semibold whitespace-pre-wrap">
+							{expectedName || nameOfThingBeingDeleted}
+						</span>{' '}
+						below.
 					</p>
 					<Input
 						aria-labelledby={promptId}
