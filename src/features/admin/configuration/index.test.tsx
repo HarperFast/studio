@@ -120,7 +120,10 @@ describe('ConfigurationIndex', () => {
 		await act(async () => {
 			fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		});
-		expect(mockedPatch).toHaveBeenCalledWith('/Admin/Configuration/OVERALLOCATED_CPU_MULTIPLIER', { value: 25 });
+		expect(mockedPatch).toHaveBeenCalledWith('/Admin/Configuration/OVERALLOCATED_CPU_MULTIPLIER', {
+			value: 25,
+			expected: 20,
+		});
 		await waitFor(() => expect(listReads()).toBe(2));
 	});
 

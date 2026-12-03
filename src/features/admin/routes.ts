@@ -8,10 +8,10 @@ export const adminLayoutRoute = createRoute({
 	component: AdminShell,
 });
 
-// /admin itself has no page of its own — send it to whatever sits at the top of AdminShell's rail.
-// A redirect rather than a second component mount, so each section keeps exactly one URL (links
-// shared before Regions existed still point at /admin/notifications). Keep in step when reordering.
-// Accounts that can't see the target page are bounced onward by AdminShell's permission filter.
+// /admin itself has no page of its own: it lands on Notifications, chosen here rather than by the rail's
+// (alphabetical) order. A redirect rather than a second component mount, so each section keeps exactly one
+// URL (links shared before Regions existed still point at /admin/notifications). Accounts that can't see
+// the target page are bounced onward by AdminShell's permission filter.
 const adminIndexRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: '/',
@@ -98,6 +98,20 @@ const workflowDetailRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/workflows/WorkflowDetail'), 'WorkflowDetailPage'),
 });
 
+const agentRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'agent',
+	head: () => ({ meta: [{ title: 'Agent — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/agent/index'), 'AgentAdminIndex'),
+});
+
+const agentRunRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'agent/$runId',
+	head: () => ({ meta: [{ title: 'Agent run — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/agent/RunDetail'), 'RunDetailPage'),
+});
+
 // Parent: adminLayoutRoute (keep in lockstep with rootRouteTree's addChildren).
 export const adminRoutes = [
 	adminIndexRoute,
@@ -110,4 +124,6 @@ export const adminRoutes = [
 	apiTokenRoute,
 	workflowsRoute,
 	workflowDetailRoute,
+	agentRoute,
+	agentRunRoute,
 ];

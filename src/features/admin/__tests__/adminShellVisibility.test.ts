@@ -20,7 +20,7 @@ describe('admin section visibility', () => {
 			'apiToken:create',
 			'apiToken:self',
 		]);
-		expect(labels(admin)).toEqual(['Notifications', 'Regions', 'Hosts', 'Monitoring', 'Configuration', 'API Tokens']);
+		expect(labels(admin)).toEqual(['API Tokens', 'Configuration', 'Hosts', 'Monitoring', 'Notifications', 'Regions']);
 	});
 
 	it('shows only the pages a narrower role holds', () => {
@@ -30,11 +30,11 @@ describe('admin section visibility', () => {
 		]);
 		expect(labels(user('fabric_readonly', ['region:read']))).toEqual(['Regions']);
 		expect(labels(user('fabric_readonly', ['region:read', 'config:read']))).toEqual(['Regions']);
-		expect(labels(user('fabric_readonly', ['region:read', 'host:read']))).toEqual(['Regions', 'Hosts']);
+		expect(labels(user('fabric_readonly', ['region:read', 'host:read']))).toEqual(['Hosts', 'Regions']);
 	});
 
 	it('shows the API Tokens page to staff who can only manage their own tokens', () => {
-		expect(labels(user('fabric_readonly', ['region:read', 'apiToken:self']))).toEqual(['Regions', 'API Tokens']);
+		expect(labels(user('fabric_readonly', ['region:read', 'apiToken:self']))).toEqual(['API Tokens', 'Regions']);
 	});
 
 	it('hides the API Tokens page from an admin whose API sends only apiToken:create', () => {
@@ -43,8 +43,17 @@ describe('admin section visibility', () => {
 
 	// Reading the policy is cluster:read, which every staff role holds; changing it is gated inside the page.
 	it('shows Monitoring to every role that can read clusters', () => {
-		expect(labels(user('fabric_readonly', ['cluster:read', 'region:read']))).toEqual(['Regions', 'Monitoring']);
+		expect(labels(user('fabric_readonly', ['cluster:read', 'region:read']))).toEqual(['Monitoring', 'Regions']);
 		expect(labels(user('fabric_staff', ['cluster:read', 'monitoringPolicy:write']))).toEqual(['Monitoring']);
+	});
+
+	it('shows the Agent page only to staff holding agent:read', () => {
+		expect(labels(user('fabric_readonly', ['agent:read']))).toEqual(['Agent']);
+		expect(labels(user('fabric_staff', ['agent:run', 'config:write']))).toEqual(['Configuration']);
+	});
+
+	it('hides the Agent page from a central manager that predates staffPermissions', () => {
+		expect(labels(user('fabric_admin'))).not.toContain('Agent');
 	});
 
 	it('hides the section entirely from customers', () => {
@@ -60,26 +69,26 @@ describe('admin section visibility', () => {
 			'apiToken:create',
 			'apiToken:self',
 		]);
-		expect(labels(withField)).toEqual(['Notifications', 'Regions', 'Hosts']);
+		expect(labels(withField)).toEqual(['Hosts', 'Notifications', 'Regions']);
 		// Legacy API without staffPermissions: same carve-out via the fallback.
 		expect(labels(user('super_user'))).toEqual([
-			'Notifications',
-			'Regions',
+			'Configuration',
 			'Hosts',
 			'Monitoring',
+			'Notifications',
+			'Regions',
 			'Users',
-			'Configuration',
 		]);
 	});
 
 	it('keeps the older pages, not API Tokens, for a legacy-API fabric_admin', () => {
 		expect(labels(user('fabric_admin'))).toEqual([
-			'Notifications',
-			'Regions',
+			'Configuration',
 			'Hosts',
 			'Monitoring',
+			'Notifications',
+			'Regions',
 			'Users',
-			'Configuration',
 		]);
 	});
 
@@ -106,5 +115,25 @@ describe('admin section visibility', () => {
 
 	it('hides Workflows from a legacy-API fabric_admin', () => {
 		expect(labels(user('fabric_admin'))).not.toContain('Workflows');
+	});
+});
+
+describe('admin rail order', () => {
+	// Sorted so a new page has one obvious place; /admin's landing page is chosen in routes.ts, not by this order.
+	it('lists the pages alphabetically by label', () => {
+		const rail = visibleAdminItems(user('fabric_admin', [
+			'agent:read',
+			'apiToken:self',
+			'cluster:read',
+			'config:write',
+			'host:read',
+			'region:read',
+			'systemStatus:write',
+			'user:read',
+			'user:status',
+			'workflow:read',
+		])).map((item) => item.label);
+		expect(rail).toHaveLength(9);
+		expect(rail).toEqual([...rail].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
 	});
 });
