@@ -74,20 +74,26 @@ describe(ConfirmDeletionModal, () => {
 			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
 		});
 
-		it('asks for the name as it reads, whatever whitespace is stored around or inside it', () => {
+		it.each([
+			['spaces around and inside it', '  my  cluster '],
+			['a line break inside it', 'my\r\ncluster'],
+			['a tab inside it', 'my\tcluster'],
+		])('asks for the name with its whitespace collapsed when the stored name has %s', (_which, storedName) => {
 			const deletionConfirmed = vi.fn();
-			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: '  my  cluster ', deletionConfirmed });
-			expect(screen.getByText(/To confirm, type/).textContent).toBe('To confirm, type my  cluster below.');
+			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: storedName, deletionConfirmed });
+			expect(screen.getByText(/To confirm, type/).textContent).toBe('To confirm, type my cluster below.');
 
-			typeName('my cluster');
+			typeName('mycluster');
 			expect(terminateButton().disabled).toBe(true);
+			typeName('my cluster');
+			expect(terminateButton().disabled).toBe(false);
 			typeName('my  cluster');
 			expect(terminateButton().disabled).toBe(false);
 			fireEvent.click(terminateButton());
 			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
 		});
 
-		it('confirms only on a click, never on Enter in the field', () => {
+		it('does not confirm on an Enter keypress in the field, only on a click', () => {
 			const deletionConfirmed = vi.fn();
 			renderModal({ requireTypedName: true, deletionConfirmed });
 

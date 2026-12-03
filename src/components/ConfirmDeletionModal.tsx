@@ -43,6 +43,11 @@ export function ConfirmDeletionModal(
 	);
 }
 
+// A text field can't hold a line break, and a tab can't be typed into one, so whitespace never decides the match.
+function collapseWhitespace(name: string) {
+	return name.replace(/\s+/g, ' ').trim();
+}
+
 // Callers keep the modal mounted and toggle it, so the typed name lives here, inside the dialog content that
 // unmounts on close: reopening always starts from an empty field.
 function ConfirmDeletionContent({
@@ -58,8 +63,10 @@ function ConfirmDeletionContent({
 }: Omit<ConfirmDeletionModalProps, 'isModalOpen' | 'trigger'>) {
 	const promptId = useId();
 	const [typedName, setTypedName] = useState('');
-	const expectedName = nameOfThingBeingDeleted?.trim() || nameOfThingBeingDeleted;
-	const typedNameMatches = !!expectedName && (typedName === expectedName || typedName.trim() === expectedName);
+	const expectedName = nameOfThingBeingDeleted
+		&& (collapseWhitespace(nameOfThingBeingDeleted) || nameOfThingBeingDeleted);
+	const typedNameMatches = !!expectedName
+		&& (typedName === expectedName || collapseWhitespace(typedName) === expectedName);
 	const canConfirm = !deletionPending && (!requireTypedName || typedNameMatches);
 
 	return (
@@ -105,6 +112,7 @@ function ConfirmDeletionContent({
 						<ArrowLeft /> Cancel
 					</Button>
 					<Button
+						type="button"
 						variant="destructive"
 						onClick={deletionConfirmed}
 						disabled={!canConfirm}
