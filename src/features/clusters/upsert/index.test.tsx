@@ -16,6 +16,7 @@ const route = vi.hoisted(() => ({
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => route.params,
 	useRouteContext: () => route.context,
+	useSearch: () => ({}),
 }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: () => true }));
 vi.mock('@/hooks/usePermissions', () => ({

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describeCluster } from '@/features/clusters/lib/clusterListModel';
-import type { Cluster, ClusterSyncSummary } from '@/integrations/api/api.patch';
+import type { Cluster, ClusterGrant, ClusterSyncSummary } from '@/integrations/api/api.patch';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -88,6 +88,8 @@ describe('ClusterCard', () => {
 		render(<ClusterCard cluster={cluster()} />);
 		expect(screen.getByRole('heading', { name: 'Production' })).toBeTruthy();
 		expect(screen.getByText('Running')).toBeTruthy();
+		// The status is said once, in the header pill: no "Cluster is running" filler under it.
+		expect(screen.queryByText('Cluster is running')).toBeNull();
 		expect(screen.getByRole('link', { name: 'Open Production' }).getAttribute('href')).toBe('/org-a/clu-a');
 		fireEvent.click(screen.getByRole('button', { name: 'Copy host name' }));
 		expect(state.copy).toHaveBeenCalledOnce();
@@ -209,5 +211,137 @@ describe('ClusterCard', () => {
 		expect(screen.queryByText('Open cluster options to retry or manage this cluster.')).toBeNull();
 		view.rerender(<ClusterCard cluster={cluster({ status: 'PENDING_UPGRADE' })} />);
 		expect(screen.getByText('Upgrade pending')).toBeTruthy();
+	});
+});
+
+// The epic's grant-aware pills, rendered through stage's summary model like everything else above.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysFromNow = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString();
+const trialCluster = (grant: Partial<ClusterGrant> | null, overrides: Partial<Cluster> = {}): Cluster =>
+	cluster({
+		id: 'clu-test',
+		name: 'Test Cluster',
+		organizationId: 'org-test',
+		fqdn: 'test.example.harperfabric.com',
+		plans: [{ planId: 'fabric-block-trial', regionId: 'us-1' }],
+		grant: grant && {
+			id: 'cgr-test',
+			source: 'trial',
+			status: 'ACTIVE',
+			isActive: true,
+			startsAt: daysFromNow(-1),
+			endsAt: daysFromNow(29),
+			cycleAnchor: null,
+			expiryPolicy: 'consumer-trial',
+			currentStage: null,
+			stageUpdatedAt: null,
+			allowedPlanIds: null,
+			allowedRegionIds: null,
+			timeline: null,
+			...grant,
+		},
+		...overrides,
+	} as Partial<Cluster>);
+
+describe('ClusterCard — trial reminder', () => {
+	it('shows a Trial pill and its end date for a healthy trial', () => {
+		render(<ClusterCard cluster={trialCluster({})} />);
+		expect(screen.getByText('Trial').getAttribute('title')).toMatch(/^Trial ends /);
+		expect(screen.getByText(/^Ends [A-Z][a-z]{2} \d{1,2}$/)).toBeTruthy();
+	});
+
+	it('shows a green Comped pill and its end date for a comp that ends', () => {
+		render(<ClusterCard cluster={trialCluster({ source: 'comped', expiryPolicy: 'comped' })} />);
+		const pill = screen.getByText('Comped');
+		expect(pill.getAttribute('title')).toMatch(/^Comped ends /);
+		expect(pill.className).toContain('green');
+		expect(screen.getByText(/^Ends [A-Z][a-z]{2} \d{1,2}$/)).toBeTruthy();
+		expect(screen.queryByText('Trial')).toBeNull();
+	});
+
+	it('shows nothing extra for a purchased plan', () => {
+		render(<ClusterCard cluster={trialCluster({ source: 'purchased', expiryPolicy: null })} />);
+		expect(screen.queryByText(/^Trial/)).toBeNull();
+	});
+
+	// The reminder and the countdown share a slot; once the runner stages the grant, only the
+	// countdown is shown.
+	it('gives way to the expiry countdown once the trial is staged', () => {
+		render(<ClusterCard cluster={trialCluster({ currentStage: 'WARNED', endsAt: daysFromNow(5) })} />);
+		expect(screen.queryByText(/^Trial/)).toBeNull();
+		expect(screen.getByText('Ends in 5 days')).toBeTruthy();
+		expect(screen.getByText(/^[A-Z][a-z]{2} \d{1,2}$/), 'the end date beside the countdown').toBeTruthy();
+	});
+});
+
+// Both upgrade states share the AWAITING_PLAN stage; only the one still in flight may spin.
+describe('ClusterCard — upgrade badge', () => {
+	it('spins while the upgrade is applying', () => {
+		render(
+			<ClusterCard
+				cluster={trialCluster({ source: 'purchased', expiryPolicy: 'conversion-pending' }, {
+					conversionState: 'APPLYING',
+				})}
+			/>,
+		);
+		expect(screen.getByText('Upgrading').querySelector('[class~="motion-safe:animate-spin"]')).not.toBeNull();
+	});
+
+	it('does not spin once the upgrade has failed', () => {
+		render(<ClusterCard cluster={trialCluster({}, { conversionState: 'FAILED' })} />);
+		expect(screen.getByText('Upgrade failed').querySelector('[class~="motion-safe:animate-spin"]')).toBeNull();
+	});
+});
+
+// Same gate as ClusterStateMenu, keyed on the server's: a plan-ended cluster refuses Start (402) but
+// still admits Stop and Restart while it is up.
+describe('ClusterCard — container actions once the plan has ended', () => {
+	const lapsed = { isActive: false, status: 'EXPIRED', source: 'trial' } as Cluster['grant'];
+	const menuFor = (c: Cluster) => {
+		render(<ClusterCard cluster={c} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+		return screen.getAllByRole('menuitem').map(node => (node.textContent ?? '').trim());
+	};
+
+	it('drops the container group from a stopped cluster whose plan has ended', () => {
+		const items = menuFor(cluster({ status: 'STOPPED', suspendedReason: 'PLAN_ENDED', grant: lapsed }));
+		expect(screen.queryByText('Container')).toBeNull();
+		expect(items).not.toContain('Start');
+	});
+
+	it('keeps Stop on a running cluster whose plan has ended, but never Start', () => {
+		const items = menuFor(cluster({ status: 'RUNNING', suspendedReason: 'PLAN_ENDED', grant: lapsed }));
+		expect(items).toContain('Stop');
+		expect(items).not.toContain('Start');
+	});
+});
+
+describe('ClusterCard — stopped over a failed payment', () => {
+	const purchased = { isActive: true, status: 'ACTIVE', source: 'purchased' } as Cluster['grant'];
+	const paymentStopped = cluster({
+		status: 'STOPPED',
+		resetPassword: true,
+		suspendedReason: 'PAYMENT_FAILED',
+		lastContainerActionBy: 'unpaid-invoices',
+		grant: purchased,
+	});
+
+	it('names the payment in its own pill', () => {
+		render(<ClusterCard cluster={paymentStopped} />);
+		const pill = screen.getByText('Payment failed');
+		expect(pill.getAttribute('title')).toContain('starts again automatically');
+	});
+
+	it('offers no Start', () => {
+		render(<ClusterCard cluster={paymentStopped} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+		const items = screen.getAllByRole('menuitem').map(node => (node.textContent ?? '').trim());
+		expect(items).not.toContain('Start');
+		expect(items).not.toContain('Start in safe mode');
+	});
+
+	it('does not spin the payment pill while a conversion is marked as applying', () => {
+		render(<ClusterCard cluster={{ ...paymentStopped, conversionState: 'APPLYING' }} />);
+		expect(screen.getByText('Payment failed').querySelector('[class~="motion-safe:animate-spin"]')).toBeNull();
 	});
 });

@@ -1,5 +1,4 @@
 import { TextLoadingSkeleton } from '@/components/TextLoadingSkeleton';
-import { Badge } from '@/components/ui/badge';
 import { FormControl } from '@/components/ui/form/FormControl';
 import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
@@ -13,14 +12,16 @@ import { z } from 'zod';
 
 export function ClusterPerformanceDescription({
 	availablePerformanceDescriptions,
+	disabled,
 	form,
 	selectedDeployment,
 }: {
+	disabled?: boolean;
 	availablePerformanceDescriptions: {
 		name: string;
 		performanceTier: string;
 		description?: string;
-		isPremium?: boolean;
+		disabledReason?: string;
 	}[];
 	form: UseFormReturn<z.infer<typeof UpsertClusterSchema>>;
 	selectedDeployment: string;
@@ -43,9 +44,9 @@ export function ClusterPerformanceDescription({
 									field.onChange(performanceDescription);
 									void form.trigger();
 								}}
-								disabled={!availablePerformanceDescriptions?.length}
+								disabled={disabled || !availablePerformanceDescriptions?.length}
 							>
-								<SelectTrigger className="w-full h-auto">
+								<SelectTrigger className="h-auto min-h-16 w-full text-left">
 									<SelectValue placeholder="Choose Tier" />
 								</SelectTrigger>
 								<SelectContent>
@@ -54,13 +55,16 @@ export function ClusterPerformanceDescription({
 											<SelectItem
 												key={performanceDescription.name}
 												value={performanceDescription.performanceTier}
+												disabled={!!performanceDescription.disabledReason}
 											>
 												<dt className="text-left font-bold text-sm/6 flex items-center gap-2">
 													{performanceDescription.name}
-													{performanceDescription.isPremium && <Badge>Premium</Badge>}
 												</dt>
 												{performanceDescription.description && (
 													<dd className="truncate text-left font-light">{performanceDescription.description}</dd>
+												)}
+												{performanceDescription.disabledReason && (
+													<dd className="text-left text-xs">{performanceDescription.disabledReason}</dd>
 												)}
 											</SelectItem>
 										))}

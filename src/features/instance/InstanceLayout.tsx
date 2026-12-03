@@ -1,5 +1,6 @@
 import { isLocalStudio } from '@/config/constants';
 import { OverallAppSignIn } from '@/features/auth/store/authStore';
+import { ClusterExpiryStrip } from '@/features/cluster/components/ClusterExpiryStrip';
 import { InstanceNavBar } from '@/features/instance/InstanceNavBar';
 import { RestartingNotice } from '@/features/restart/RestartingNotice';
 import { useChatPermission } from '@/hooks/usePermissions';
@@ -29,6 +30,7 @@ export function InstanceLayout() {
 				<InstanceNavBar />
 			</div>
 			<div className="mt-32 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">
+				<ClusterExpiryStrip />
 				<RestartingNotice
 					entityId={isLocalStudio ? OverallAppSignIn : instanceId ?? clusterId}
 					clusterId={clusterId}

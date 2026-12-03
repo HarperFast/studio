@@ -26,6 +26,10 @@ describe('admin section routes', () => {
 	it.each([
 		['/admin/notifications', '/notifications'],
 		['/admin/regions', '/regions'],
+		['/admin/plans', '/plans'],
+		['/admin/grants', '/grants'],
+		['/admin/promo-codes', '/promo-codes'],
+		['/admin/billing', '/billing'],
 		['/admin/hosts', '/hosts'],
 		['/admin/monitoring', '/monitoring'],
 		['/admin/users', '/users'],

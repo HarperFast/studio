@@ -1,0 +1,452 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The create form with an organization voucher: picking (or defaulting to) a comp with a shape must
+ * fill deployment, performance and regions from that shape, not leave the catalogue defaults.
+ */
+import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
+import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
+import { TestProvider } from '@/lib/test/TestProvider';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClusterForm } from './ClusterForm';
+import { UpsertClusterSchemaType } from './upsertClusterSchema';
+
+vi.mock('@/features/clusters/hooks/useCreateNewCluster', () => ({
+	useCreateNewClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock('@/features/clusters/hooks/useUpdateCluster', () => ({
+	useEditClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock('@/hooks/useAuth', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	useStaffPermission: () => false,
+}));
+
+afterEach(cleanup);
+
+const plan = (id: string, priceUsd: number, performance: string, deployment = 'Colocated'): SchemaPlan =>
+	({
+		id,
+		priceUsd,
+		planLevel: 0,
+		performanceDescription: performance,
+		deploymentDescription: deployment,
+		deploymentType: deployment.toLowerCase(),
+	}) as SchemaPlan;
+const TRIAL = plan('fabric-block-trial', 0, '30-day trial (1K read/min)');
+const HOBBYIST = plan('fabric-block-hobbyist', 20, 'Hobbyist (1K read/min)');
+const LEVEL_1 = plan('fabric-block-level-1', 85, 'Medium (10K read/min)');
+const SELF_HOSTED = plan('fabric-self-hosted-basic', 10, 'Basic support', 'Self-Hosted');
+const PLANS = [TRIAL, HOBBYIST, LEVEL_1, SELF_HOSTED];
+const CATALOGUE: Record<string, Record<string, SchemaPlan>> = {
+	Colocated: Object.fromEntries([TRIAL, HOBBYIST, LEVEL_1].map((p) => [p.performanceDescription!, p])),
+	'Self-Hosted': { [SELF_HOSTED.performanceDescription!]: SELF_HOSTED },
+};
+const region = (id: string, name: string, latency: string): SchemaRegion =>
+	({ id, region: name, latencyDescription: latency, instanceCount: 2 }) as SchemaRegion;
+const REGIONS = [region('south-america-1', 'South America', 'narrow'), region('us-1', 'US', 'narrow')];
+
+const comped = (id: string, regionId: string, planId = HOBBYIST.id): ClusterGrant =>
+	({
+		id,
+		organizationId: 'org-1',
+		source: 'comped',
+		status: 'ACTIVE',
+		isActive: true,
+		shape: [{ planId, regionId }],
+	}) as unknown as ClusterGrant;
+const COMPED = comped('cgr-1', 'us-1');
+const COMPED_SA = comped('cgr-2', 'south-america-1', LEVEL_1.id);
+
+// What the create page hands the form for an org holding one voucher: the catalogue defaults for
+// the pickers (the trial, first region) and the voucher pre-selected — index.tsx:241.
+const defaults: UpsertClusterSchemaType = {
+	clusterName: 'Test Cluster',
+	abbreviatedName: 'test',
+	version: '4.6.0',
+	deploymentDescription: 'Colocated',
+	performanceDescription: TRIAL.performanceDescription!,
+	fqdn: '',
+	instances: [],
+	regionPlans: [{ regionId: 'south-america-1' }],
+	grantId: COMPED.id,
+} as UpsertClusterSchemaType;
+
+async function mountCreate(grants: ClusterGrant[] = [COMPED, COMPED_SA], grantId: string = COMPED.id) {
+	render(
+		<TestProvider>
+			<ClusterForm
+				currentRegions={[]}
+				alreadyUsingFree={false}
+				defaultValues={{ ...defaults, grantId }}
+				deploymentToPerformanceToPlan={CATALOGUE}
+				harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+				mode={undefined}
+				organization={{
+					id: 'org-1',
+					type: 'SELF_SERVICE',
+					unboundGrants: grants,
+				} as unknown as Organization}
+				organizationId="org-1"
+				organizationRegions={[]}
+				canUseCustomRegions={false}
+				canDefineCustomRegions={false}
+				lockedOrganizationRegionIds={[]}
+				partialUpgrade={null}
+				planTypes={PLANS}
+				regionLocationsColocated={REGIONS}
+				regionLocationsDedicated={[]}
+				setSavedClusterState={() => {}}
+				startOffOnBilling={false}
+			/>
+		</TestProvider>,
+	);
+	await act(() => null);
+	await act(() => null);
+}
+
+/** The trigger inside the form item whose label matches, as ClusterDetails.test does. */
+function selectFor(labelText: RegExp): HTMLElement {
+	const label = screen.getAllByText(labelText).find((node) => node.closest('[data-slot="form-item"]'));
+	const trigger = label?.closest('[data-slot="form-item"]')?.querySelector('[data-slot="select-trigger"]');
+	if (!trigger) { throw new Error(`no select found for label ${String(labelText)}`); }
+	return trigger as HTMLElement;
+}
+
+function regionRows(): string[] {
+	return [...document.querySelectorAll('[data-slot="form-item"]')]
+		.filter((item) => (item.querySelector('[data-slot="form-label"]')?.textContent?.trim() ?? '').startsWith('Region'))
+		.map((item) => item.querySelector('[data-slot="select-trigger"]')?.textContent?.trim() ?? '');
+}
+
+function latencyTrigger(): HTMLElement {
+	const label = screen.getAllByText(/Latency, Distribution/)[0];
+	return label.parentElement!.querySelector('[data-slot="select-trigger"]') as HTMLElement;
+}
+
+/** What the form would submit: Radix mirrors the value into a hidden native select. */
+function nativeValue(name: string): string {
+	return (document.querySelector(`select[name="${name}"]`) as HTMLSelectElement | null)?.value ?? '';
+}
+
+describe('ClusterForm — a shaped voucher fills the pickers', () => {
+	it('shows the voucher plan and region, not the catalogue defaults', async () => {
+		await mountCreate();
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/Performance/).textContent).not.toContain('30-day trial');
+		expect(selectFor(/^Region/).textContent).toContain('US');
+		expect(selectFor(/^Region/).textContent).not.toContain('South America');
+	});
+
+	it('follows a switch to another grant, and unlocks on None keeping the last shape', async () => {
+		await mountCreate();
+		await pick('Available grants', /cgr-2/);
+		expect(nativeValue('performanceDescription')).toBe(LEVEL_1.performanceDescription);
+		expect(selectFor(/^Region/).textContent).toContain('South America');
+
+		await pick('Available grants', /cgr-1/);
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/^Region/).textContent).toContain('US');
+
+		await pick('Available grants', /^None$/);
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/Performance/).getAttribute('data-disabled')).toBeNull();
+	});
+});
+
+describe('ClusterForm — two vouchers on the same plan, different regions (the rig case)', () => {
+	it('switching only moves the region', async () => {
+		const SA = comped('cgr-sa', 'south-america-1');
+		const US = comped('cgr-us', 'us-1');
+		render(
+			<TestProvider>
+				<ClusterForm
+					currentRegions={[]}
+					alreadyUsingFree={false}
+					defaultValues={{ ...defaults, grantId: SA.id }}
+					deploymentToPerformanceToPlan={CATALOGUE}
+					harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+					mode={undefined}
+					organization={{ id: 'org-1', type: 'SELF_SERVICE', unboundGrants: [SA, US] } as unknown as Organization}
+					organizationId="org-1"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={PLANS}
+					regionLocationsColocated={REGIONS}
+					regionLocationsDedicated={[]}
+					setSavedClusterState={() => {}}
+					startOffOnBilling={false}
+				/>
+			</TestProvider>,
+		);
+		await act(() => null);
+		await act(() => null);
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/^Region/).textContent).toContain('South America');
+		await pick('Available grants', /cgr-us/);
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/^Region/).textContent).toContain('US');
+		expect(selectFor(/^Region/).textContent).not.toContain('South America');
+		await pick('Available grants', /cgr-sa/);
+		expect(selectFor(/^Region/).textContent).toContain('South America');
+	});
+});
+
+describe('ClusterForm — from a two-region dedicated voucher to a one-region hosted one (seen on the rig)', () => {
+	it('drops to the one region the new shape names', async () => {
+		const DEDICATED_HIGH = plan('fabric-block-dedicated-2', 1500, 'High (100K read/min)', 'Dedicated');
+		const DEDICATED_REGIONS = [region('europe-d', 'Europe', 'narrow'), region('canada-d', 'Canada', 'narrow')];
+		const TWO = {
+			...comped('cgr-two', 'europe-d', DEDICATED_HIGH.id),
+			shape: [{ planId: DEDICATED_HIGH.id, regionId: 'europe-d' }, { planId: DEDICATED_HIGH.id, regionId: 'canada-d' }],
+		} as ClusterGrant;
+		const ONE = comped('cgr-one', 'us-1');
+		render(
+			<TestProvider>
+				<ClusterForm
+					currentRegions={[]}
+					alreadyUsingFree={false}
+					defaultValues={{
+						...defaults,
+						deploymentDescription: 'Dedicated',
+						performanceDescription: DEDICATED_HIGH.performanceDescription!,
+						regionPlans: [
+							{ regionId: 'europe-d' },
+							{ regionId: 'canada-d' },
+						],
+						grantId: TWO.id,
+					}}
+					deploymentToPerformanceToPlan={{
+						...CATALOGUE,
+						Dedicated: { [DEDICATED_HIGH.performanceDescription!]: DEDICATED_HIGH },
+					}}
+					harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+					mode={undefined}
+					organization={{ id: 'org-1', type: 'SELF_SERVICE', unboundGrants: [TWO, ONE] } as unknown as Organization}
+					organizationId="org-1"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={[...PLANS, DEDICATED_HIGH]}
+					regionLocationsColocated={REGIONS}
+					regionLocationsDedicated={DEDICATED_REGIONS}
+					setSavedClusterState={() => {}}
+					startOffOnBilling={false}
+				/>
+			</TestProvider>,
+		);
+		await act(() => null);
+		await act(() => null);
+		expect(nativeValue('deploymentDescription')).toBe('Dedicated');
+		expect(regionRows()).toHaveLength(2);
+
+		await pick('Available grants', /cgr-one/);
+		expect(nativeValue('deploymentDescription')).toBe('Colocated');
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(regionRows()).toEqual(['US']);
+		expect(latencyTrigger().textContent).toContain('narrow');
+	});
+});
+
+async function pick(labelText: string, option: RegExp) {
+	fireEvent.keyDown(selectFor(new RegExp(labelText)), { key: 'ArrowDown' });
+	await act(() => null);
+	fireEvent.keyDown(screen.getByRole('option', { name: option }), { key: 'Enter' });
+	await act(() => null);
+	await act(() => null);
+}
+
+describe('ClusterForm — the price summary when editing a cluster on a grant', () => {
+	const trial = { id: 'cgr-t', source: 'trial', status: 'ACTIVE', isActive: true } as unknown as ClusterGrant;
+
+	async function mountEdit(currentGrant: ClusterGrant | null, plan = TRIAL) {
+		render(
+			<TestProvider>
+				<ClusterForm
+					currentRegions={[]}
+					alreadyUsingFree={false}
+					clusterId="clu-1"
+					currentPlanId={plan.id}
+					currentGrant={currentGrant}
+					defaultValues={{
+						...defaults,
+						performanceDescription: plan.performanceDescription!,
+						grantId: undefined,
+					} as UpsertClusterSchemaType}
+					deploymentToPerformanceToPlan={CATALOGUE}
+					harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+					mode={undefined}
+					organization={{ id: 'org-1', type: 'SELF_SERVICE' } as unknown as Organization}
+					organizationId="org-1"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={PLANS}
+					regionLocationsColocated={REGIONS}
+					regionLocationsDedicated={[]}
+					setSavedClusterState={() => {}}
+					startOffOnBilling={false}
+				/>
+			</TestProvider>,
+		);
+		await act(() => null);
+		await act(() => null);
+	}
+
+	const summary = () => screen.getByRole('complementary', { name: 'Price summary' }).textContent ?? '';
+
+	it('names the trial the cluster runs on instead of calling it free', async () => {
+		await mountEdit(trial);
+		expect(summary()).toContain('Trial');
+		expect(summary()).not.toContain('Free');
+	});
+
+	it('shows the price of a priced plan even on a comped cluster', async () => {
+		const comp = { id: 'cgr-c', source: 'comped', status: 'ACTIVE', isActive: true } as unknown as ClusterGrant;
+		await mountEdit(comp, HOBBYIST);
+		expect(summary()).not.toContain('Complimentary');
+	});
+
+	it('still says free for a free plan with no grant behind it', async () => {
+		await mountEdit(null);
+		expect(summary()).toContain('Free');
+	});
+});
+
+describe('ClusterForm — a trial voucher’s allow-lists narrow the pickers', () => {
+	// central-manager refuses a claim outside the lists, so the form does not offer one.
+	const scopedTrial = {
+		id: 'cgr-trial',
+		organizationId: 'org-1',
+		source: 'trial',
+		status: 'ACTIVE',
+		isActive: true,
+		allowedPlanIds: [HOBBYIST.id],
+		allowedRegionIds: ['us-1'],
+	} as unknown as ClusterGrant;
+
+	it('moves onto the one allowed plan and region', async () => {
+		await mountCreate([scopedTrial], scopedTrial.id);
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/^Region/).textContent).toContain('US');
+		expect(selectFor(/^Region/).textContent).not.toContain('South America');
+	});
+
+	it('keeps the regions outside the list unpickable', async () => {
+		await mountCreate([scopedTrial], scopedTrial.id);
+		fireEvent.keyDown(selectFor(/^Region/), { key: 'ArrowDown' });
+		await act(() => null);
+		const byName = Object.fromEntries(
+			screen.getAllByRole('option').map((o) => [o.textContent?.trim(), o.getAttribute('aria-disabled') === 'true']),
+		);
+		expect(byName).toMatchObject({ US: false, 'South America': true });
+	});
+
+	it('keeps the tiers outside the list visible but unpickable, and says why', async () => {
+		await mountCreate([scopedTrial], scopedTrial.id);
+		fireEvent.keyDown(selectFor(/Performance/), { key: 'ArrowDown' });
+		await act(() => null);
+		const blocked = screen.getAllByRole('option').filter((o) => o.getAttribute('aria-disabled') === 'true');
+		expect(blocked.map((o) => o.textContent)).toEqual([
+			expect.stringMatching(/^30-day trial.*Not covered by the grant chosen above/),
+			expect.stringMatching(/^Medium.*Not covered by the grant chosen above/),
+		]);
+	});
+});
+
+describe('ClusterForm — editing a comped cluster', () => {
+	const comp = (regionId: string) =>
+		({
+			id: 'cgr-c',
+			source: 'comped',
+			status: 'ACTIVE',
+			isActive: true,
+			shape: [{ planId: HOBBYIST.id, regionId }],
+		}) as unknown as ClusterGrant;
+
+	async function mountCompEdit(grant: ClusterGrant, values: Partial<UpsertClusterSchemaType> = {}) {
+		render(
+			<TestProvider>
+				<ClusterForm
+					currentRegions={[]}
+					alreadyUsingFree={false}
+					clusterId="clu-1"
+					currentPlanId={HOBBYIST.id}
+					currentGrant={grant}
+					defaultValues={{
+						...defaults,
+						performanceDescription: HOBBYIST.performanceDescription!,
+						grantId: undefined,
+						...values,
+					} as UpsertClusterSchemaType}
+					deploymentToPerformanceToPlan={CATALOGUE}
+					harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+					mode={undefined}
+					organization={{ id: 'org-1', type: 'SELF_SERVICE' } as unknown as Organization}
+					organizationId="org-1"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={PLANS}
+					regionLocationsColocated={REGIONS}
+					regionLocationsDedicated={[]}
+					setSavedClusterState={() => {}}
+					startOffOnBilling={false}
+				/>
+			</TestProvider>,
+		);
+		await act(() => null);
+		await act(() => null);
+	}
+	const summary = () => screen.getByRole('complementary', { name: 'Price summary' }).textContent ?? '';
+
+	// The form opens on the comp's own plan and region (South America), so the request still matches
+	// the shape: central-manager waives the card, and so does the form.
+	it('needs no card while the edit keeps exactly what the comp covers', async () => {
+		await mountCompEdit(comp('south-america-1'));
+		expect(summary()).toContain('Complimentary');
+		expect(screen.getByRole('button', { name: /Edit Cluster/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /Confirm Payment Details/ })).toBeNull();
+	});
+
+	// central-manager counts one pair per instance, so a comp for one self-hosted instance does not
+	// stretch to two.
+	it('counts self-hosted instances against the comp, one pair each', async () => {
+		const selfHostedComp = {
+			...comp('us-1'),
+			shape: [{ planId: SELF_HOSTED.id, regionId: null }],
+		} as unknown as ClusterGrant;
+		const instance = (fqdn: string) => ({ fqdn, port: 9925, secure: 'true' });
+		const selfHosted = {
+			deploymentDescription: 'Self-Hosted',
+			performanceDescription: SELF_HOSTED.performanceDescription!,
+			regionPlans: [],
+		} as Partial<UpsertClusterSchemaType>;
+		await mountCompEdit(selfHostedComp, { ...selfHosted, instances: [instance('a.example')] } as never);
+		expect(screen.getByRole('button', { name: /Edit Cluster/ })).toBeTruthy();
+		cleanup();
+		await mountCompEdit(selfHostedComp, {
+			...selfHosted,
+			instances: [instance('a.example'), instance('b.example')],
+		} as never);
+		expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy();
+	});
+
+	it('asks for payment once the request leaves the shape', async () => {
+		await mountCompEdit(comp('us-1'));
+		expect(summary()).toContain('$20.00');
+		expect(summary()).not.toContain('Complimentary');
+		expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy();
+	});
+});

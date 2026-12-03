@@ -4,11 +4,15 @@ import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
 import { Navigate, Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
+	CreditCardIcon,
 	GlobeIcon,
 	KeyRoundIcon,
+	LayersIcon,
+	ReceiptTextIcon,
 	ServerIcon,
 	SirenIcon,
 	SlidersHorizontalIcon,
+	TicketIcon,
 	UsersIcon,
 	WorkflowIcon,
 } from 'lucide-react';
@@ -32,6 +36,12 @@ const items: Array<
 > = [
 	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
+	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
+	{ to: '/admin/grants', label: 'Grants', icon: ReceiptTextIcon, permission: 'grant:read' },
+	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
+	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
+	// Reads the fleet through the org collection, so org:read is the gate that actually matters.
+	{ to: '/admin/billing', label: 'Billing', icon: CreditCardIcon, permission: 'org:read' },
 	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
 	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
 	// A central manager that predates staffPermissions predates the workflow endpoints too.

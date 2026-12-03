@@ -21,6 +21,7 @@ vi.mock('@tanstack/react-router', () => {
 		Navigate: ({ to }: { to: string }) => <div>redirected to {to}</div>,
 		useNavigate: () => vi.fn(),
 		useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1' }),
+		useRouteContext: () => ({}),
 		useRouter: () => router,
 	};
 });
@@ -32,8 +33,9 @@ vi.mock('@/features/cluster/components/ClusterPageLayout', () => ({
 }));
 vi.mock('@/features/cluster/components/ClusterUsageCard', () => ({ ClusterUsageCard: () => null }));
 vi.mock('@/features/clusters/components/ClusterStateMenu', () => ({ ClusterStateMenu: () => null }));
+const useInstanceAuth = vi.fn(() => ({ user: viewer.user, isLoading: false }));
 vi.mock('@/hooks/useAuth', () => ({
-	useInstanceAuth: () => ({ user: viewer.user, isLoading: false }),
+	useInstanceAuth: () => useInstanceAuth(),
 	useStaffPermission: () => viewer.readOnlyConnect,
 }));
 vi.mock('@/hooks/usePermissions', () => ({
@@ -64,6 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	useInstanceAuth.mockClear();
 	apiGet.mockReset();
 	toastError.mockReset();
 	vi.restoreAllMocks();
@@ -173,6 +176,35 @@ describe(ClusterHome, () => {
 		await renderHome({ ...base, status: 'RUNNING' });
 		expect(screen.getByRole('button', { name: 'Direct sign-in' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Cluster Terminated' })).toBeNull();
+	});
+
+	const paymentStoppedPendingSetup = {
+		...base,
+		status: 'STOPPED',
+		resetPassword: true,
+		suspendedReason: 'PAYMENT_FAILED',
+		grant: { isActive: true, source: 'purchased' } as Cluster['grant'],
+	};
+
+	it('keeps a stopped cluster whose start is refused off the setup pages, with nothing to connect', async () => {
+		await renderHome(paymentStoppedPendingSetup);
+		expect(screen.queryByText(/redirected to/)).toBeNull();
+		expect(screen.getByRole('heading', { name: 'prod-east' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Direct sign-in' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Fabric Connect' })).toBeNull();
+		expect(useInstanceAuth).not.toHaveBeenCalled();
+	});
+
+	it('still shows Pending Owner Setup to a view-only member of such a cluster', async () => {
+		viewer.update = false;
+		await renderHome(paymentStoppedPendingSetup);
+		expect(screen.getByRole('heading', { name: 'Pending Owner Setup' })).toBeTruthy();
+		expect(useInstanceAuth).not.toHaveBeenCalled();
+	});
+
+	it('still holds an ordinary stopped cluster with setup pending on starting-up', async () => {
+		await renderHome({ ...base, status: 'STOPPED', resetPassword: true });
+		expect(screen.getByText('redirected to /org-1/clu-1/starting-up')).toBeTruthy();
 	});
 
 	it('offers Fabric Connect to staff who may connect read-only without update rights', async () => {

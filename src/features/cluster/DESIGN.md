@@ -46,7 +46,7 @@ does not expose.
 ## The cluster card's sync chip comes from central manager
 
 The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card
-polling. So the card can't derive sync state from instances the way the Instances table and the Starting-up and
+polling. So the card can't derive sync state from instances the way the Instances page and the Starting-up and
 Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead — computed by central manager
 and keyed by cluster id ([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) —
 which `buildClusterList` attaches to each list item. A cluster with no entry, or a response without the map, shows no
@@ -85,6 +85,7 @@ page or another client ([HarperFast/studio#1981](https://github.com/HarperFast/s
 Before setup, though, Fabric Connect can only connect as the account setup deletes. So the in-cluster pages' guard,
 `checkClusterInstanceAuthenticationBeforeLoad`, sends a cluster whose `resetPassword` is still set to its overview, which
 routes on to Starting-up or Finish-setup, before it restores or mints any connection.
+A `STOPPED` cluster that `isStartBlocked` refuses stays on its overview, which offers no connection.
 The setup flow ([`useInstanceResetPasswordMutation`](../../integrations/api/instance/auth/useInstanceResetPasswordMutation.ts))
 also forgets the cluster's and its instances' connections (`clusterSignInIds`) first and runs on a fresh direct
 client. Otherwise every step would run as the Bearer's account, whatever credentials it presented, because Harper reads

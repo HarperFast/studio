@@ -34,6 +34,34 @@ const regionsRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/regions/index'), 'RegionsIndex'),
 });
 
+const billingRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'billing',
+	head: () => ({ meta: [{ title: 'Billing — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/billing/index'), 'BillingAdminIndex'),
+});
+
+const plansRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'plans',
+	head: () => ({ meta: [{ title: 'Plans — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/plans/index'), 'PlansAdminIndex'),
+});
+
+const grantsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'grants',
+	head: () => ({ meta: [{ title: 'Grants — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/grants/index'), 'GrantsAdminIndex'),
+});
+
+const promoCodesRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'promo-codes',
+	head: () => ({ meta: [{ title: 'Promo Codes — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/promoCodes/index'), 'PromoCodesAdminIndex'),
+});
+
 const hostsRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'hosts',
@@ -103,6 +131,10 @@ export const adminRoutes = [
 	adminIndexRoute,
 	notificationsAdminRoute,
 	regionsRoute,
+	plansRoute,
+	grantsRoute,
+	promoCodesRoute,
+	billingRoute,
 	hostsRoute,
 	monitoringRoute,
 	usersRoute.addChildren([usersIndexRoute, userDetailsRoute]),

@@ -13,6 +13,12 @@ import { ClusterUsageCard } from '@/features/cluster/components/ClusterUsageCard
 import { PendingOwnerSetup } from '@/features/cluster/components/PendingOwnerSetup';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMenu';
+import {
+	describeGrantReminder,
+	GrantReminder,
+	HOBBYIST_UPGRADE,
+	isStartBlocked,
+} from '@/features/clusters/lib/grantExpiry';
 import { useOwedPresetSetup } from '@/features/clusters/presets/usePresetSetup';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
@@ -79,6 +85,17 @@ export function ClusterHome() {
 			return (
 				<ClusterHomeShell>
 					<PendingOwnerSetup />
+				</ClusterHomeShell>
+			);
+		}
+		// Nothing connects before setup.
+		if (cluster.status === 'STOPPED' && isStartBlocked(cluster)) {
+			return (
+				<ClusterHomeShell>
+					<div className="flex items-start justify-between gap-4 mb-6">
+						<h1 className="text-2xl font-light text-foreground">{cluster.name}</h1>
+						<ClusterStateMenu cluster={cluster} />
+					</div>
 				</ClusterHomeShell>
 			);
 		}
@@ -167,6 +184,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 		&& activeClusterStatuses.includes(cluster.status)
 		&& clusterInstances.length > 0
 		&& clusterInstances.every((instance) => instance.safeMode);
+	const trial = describeGrantReminder(cluster);
 
 	return (
 		<ClusterHomeShell>
@@ -179,6 +197,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 						<h1 className="text-2xl font-light text-foreground">{cluster.name}</h1>
 						<StatusPill status={cluster.status} />
 						{allInSafeMode && <SafeModePill />}
+						{trial && <ReminderPill reminder={trial} upgradeHref={update ? `${base}/edit` : undefined} />}
 					</div>
 					<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
 						<span>{instanceCount} {instanceCount === 1 ? 'instance' : 'instances'}</span>
@@ -291,7 +310,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 					</div>
 				)}
 
-			<ClusterUsageCard clusterId={cluster.id} base={base} />
+			<ClusterUsageCard clusterId={cluster.id} base={base} trial={cluster.grant?.source === 'trial'} />
 		</ClusterHomeShell>
 	);
 }
@@ -468,6 +487,34 @@ function SafeModePill() {
 		>
 			<LifeBuoy className="size-3" />
 			Safe mode
+		</span>
+	);
+}
+
+// The Self-Hosted pill's grey, in full foreground so it reads at a glance. The expiry banner takes
+// over once there is a countdown to show, and this disappears with it. For someone who can manage
+// the cluster it is also the shortest path to a plan: a trial's opens the scaling editor on Hobbyist
+// like the expiry CTAs; a comp's opens it on the plan the comp already runs.
+function ReminderPill({ reminder, upgradeHref }: { reminder: GrantReminder; upgradeHref?: string }) {
+	const className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full text-foreground bg-muted';
+	if (upgradeHref) {
+		const action = reminder.pill === 'Trial' ? 'Upgrade' : 'Change plan';
+		return (
+			<Link
+				to={upgradeHref}
+				search={reminder.pill === 'Trial' ? { upgrade: HOBBYIST_UPGRADE } : {}}
+				title={`${reminder.detail} · ${action}`}
+				aria-label={`${reminder.label} — ${action.toLowerCase()}`}
+				className={`${className} hover:bg-accent hover:underline`}
+			>
+				{reminder.label}
+				<ArrowRight className="size-3" />
+			</Link>
+		);
+	}
+	return (
+		<span title={reminder.detail} className={className}>
+			{reminder.label}
 		</span>
 	);
 }

@@ -20,7 +20,7 @@ import { SchemaCloudInstanceTypes, SchemaPlan, SchemaRegion } from '@/integratio
 import { sortByNumberPrefix } from '@/lib/arrays/sort/byNumberPrefix';
 import { pluralize } from '@/lib/pluralize';
 import { MapPinIcon, TrashIcon } from 'lucide-react';
-import { Ref, useCallback, useMemo, useState } from 'react';
+import { Ref, useCallback, useId, useMemo, useState } from 'react';
 import { Control, UseFieldArrayReturn, UseFormReturn } from 'react-hook-form';
 import { PremiumOnlyRegions } from '../lib/calculatePremiumOnlyRegions';
 import { UsageScale } from '../lib/calculateUsageScale';
@@ -35,17 +35,22 @@ import { ResourcesPerInstance } from './ResourcesPerInstance';
 
 type RegionFormInputsProps = {
 	control: Control<UpsertClusterSchemaType>;
+	/** The plan fixes the region and distribution, so both selects are read-only. */
+	disabled?: boolean;
 	fieldArray: UseFieldArrayReturn<UpsertClusterSchemaType, 'regionPlans'>;
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	index: number;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
+	/** Regions this row may pick; falls back to the plan's own list. */
+	allowedRegionIds?: string[];
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
 	selectedPlan: SchemaPlan | undefined;
 	isEnterprise: boolean;
 	cloudProvider: keyof SchemaCloudInstanceTypes | undefined;
-	organizationId: string;
+	/** A trial voucher's region allow-list. It bounds custom regions too, unlike the plan's catalog list. */
+	grantRegionIds?: string[] | null;
 	canUseCustomRegions: boolean;
 	lockedOrganizationRegionIds: string[];
 	/** Every row's region id, this row's included; a custom region already on another row cannot be picked twice. */
@@ -97,20 +102,24 @@ function pickLatencyDescription(options: readonly string[], preferred: string | 
 
 export function RegionFormInputs({
 	control,
+	disabled,
 	fieldArray,
 	form,
 	index,
 	regionLookup,
 	regionNameToLatencyToRegion,
+	allowedRegionIds: allowedRegionIdsProp,
 	premiumOnlyRegions,
 	usageScale,
 	selectedPlan,
 	isEnterprise,
 	cloudProvider,
+	grantRegionIds,
 	canUseCustomRegions,
 	lockedOrganizationRegionIds,
 	selectedRegionIds,
 }: RegionFormInputsProps) {
+	const latencyId = useId();
 	const availableRegionNames = useMemo(() => Object.keys(regionNameToLatencyToRegion).sort(), [
 		regionNameToLatencyToRegion,
 	]);
@@ -140,7 +149,7 @@ export function RegionFormInputs({
 	const lockedToOrganizationRegion = !!organizationSelection && !canUseCustomRegions
 		&& lockedOrganizationRegionIds.includes(organizationSelection.id);
 
-	const allowedRegionIds = selectedPlan?.allowedRegionIds;
+	const allowedRegionIds = allowedRegionIdsProp ?? selectedPlan?.allowedRegionIds;
 	const isRegionAllowedByPlan = useCallback(
 		(regionName: string) =>
 			!allowedRegionIds?.length
@@ -194,149 +203,162 @@ export function RegionFormInputs({
 	]);
 
 	return (
-		<div className="md:col-span-6 col-span-3 py-2 pl-4 border-l-4 border-border gap-6 flex flex-wrap items-start">
-			<FormField
-				control={control}
-				name={`regionPlans.${index}.regionId`}
-				render={() => (
-					<FormItem className="min-w-0 basis-full sm:flex-1">
-						<FormLabel className="flex items-center gap-1.5">
-							<MapPinIcon className="size-4 shrink-0" />
-							Region {fieldArray.fields.length > 1 ? index + 1 : ''}
-						</FormLabel>
-						<FormControl>
+		<div className="col-span-full grid min-w-0 gap-3 border-t border-border pt-4">
+			<div className="grid min-w-0 gap-x-6 gap-y-2 sm:auto-cols-fr sm:grid-flow-col sm:grid-rows-[auto_auto_auto]">
+				<FormField
+					control={control}
+					name={`regionPlans.${index}.regionId`}
+					render={() => (
+						<FormItem className="min-w-0 content-start sm:row-span-3 sm:grid-rows-subgrid">
+							<FormLabel className="flex items-center gap-1.5">
+								<MapPinIcon className="size-4 shrink-0" />
+								Region {fieldArray.fields.length > 1 ? index + 1 : ''}
+							</FormLabel>
+							<FormControl>
+								<Select
+									value={organizationSelection?.id ?? selectedRegionName}
+									onValueChange={onRegionValueChange}
+									disabled={disabled || lockedToOrganizationRegion}
+								>
+									<SelectTrigger className="w-full">
+										<SelectValue placeholder="Choose Region" />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectGroup>
+											{showCustomGroup && <SelectLabel>Regions</SelectLabel>}
+											{availableRegionNames.map((regionName) => (
+												<SelectItem key={regionName} value={regionName} disabled={!isRegionAllowedByPlan(regionName)}>
+													<span className="flex items-center gap-2">
+														{regionName}
+														{premiumOnlyRegions.regionNames.has(regionName) && <Badge>Premium</Badge>}
+													</span>
+												</SelectItem>
+											))}
+										</SelectGroup>
+										{showCustomGroup && (
+											<SelectGroup>
+												<SelectLabel>Custom regions</SelectLabel>
+												{organizationRegions.map((region) => {
+													const onAnotherRow = region.id !== entryRegionId && selectedRegionIds.includes(region.id);
+													// Listed rather than hidden, so a region placed on the other provider is explained, not lost.
+													const noDatacenters = region.instanceCount === 0;
+													const outsideVoucher = !!grantRegionIds && !grantRegionIds.includes(region.id);
+													return (
+														<SelectItem
+															key={region.id}
+															value={region.id}
+															disabled={onAnotherRow || noDatacenters || outsideVoucher}
+														>
+															<span className="flex items-center gap-2">
+																{region.name}
+																<Badge variant="secondary">Custom</Badge>
+																{!region.active && <Badge variant="secondary">Inactive</Badge>}
+																{noDatacenters && (
+																	<span className="text-xs text-muted-foreground">
+																		lists no {cloudProvider === 'linode' ? 'Linode' : 'GCP'} datacenters
+																	</span>
+																)}
+																{outsideVoucher && (
+																	<span className="text-xs text-muted-foreground">
+																		not covered by the selected voucher
+																	</span>
+																)}
+																{onAnotherRow && (
+																	<span className="text-xs text-muted-foreground">
+																		already on this cluster — change its units
+																	</span>
+																)}
+															</span>
+														</SelectItem>
+													);
+												})}
+											</SelectGroup>
+										)}
+									</SelectContent>
+								</Select>
+							</FormControl>
+							<FormMessage />
+						</FormItem>
+					)}
+				/>
+
+				{organizationSelection
+					? (
+						<>
+							<div className="grid min-w-0 content-start gap-2 sm:row-span-3 sm:grid-rows-subgrid">
+								<span className="text-sm leading-none font-medium">Datacenters per unit</span>
+								<p className="font-mono text-sm leading-9">
+									{organizationSelection.shape.length
+										? describeShape(organizationSelection.shape)
+										: 'No datacenters on this provider'}
+								</p>
+							</div>
+							<FormField
+								control={control}
+								name={`regionPlans.${index}.quantity`}
+								render={({ field }) => (
+									<FormItem className="min-w-0 content-start sm:row-span-3 sm:grid-rows-subgrid">
+										<FormLabel>Units</FormLabel>
+										<FormControl>
+											<UnitsInput
+												value={field.value}
+												onChange={value => {
+													field.onChange(value);
+													void form.trigger();
+												}}
+												onBlur={field.onBlur}
+												name={field.name}
+												inputRef={field.ref}
+												disabled={disabled || !canUseCustomRegions}
+											/>
+										</FormControl>
+										<p className="text-xs text-muted-foreground">
+											{pluralize(organizationSelection.instanceCount * (entryQuantity ?? 1), 'instance', 'instances')}
+										</p>
+										<FormMessage />
+									</FormItem>
+								)}
+							/>
+						</>
+					)
+					: (
+						<div className="grid min-w-0 content-start gap-2 sm:row-span-3 sm:grid-rows-subgrid">
+							<label htmlFor={latencyId} className="text-sm leading-none font-medium">
+								Estimated {isDedicated ? 'P95' : 'P90'} Latency, Distribution
+							</label>
 							<Select
-								value={organizationSelection?.id ?? selectedRegionName}
-								onValueChange={onRegionValueChange}
-								disabled={lockedToOrganizationRegion}
+								value={selectedLatencyDescription}
+								onValueChange={onLatencyValueChange}
+								disabled={disabled || !availableLatencyDescriptions?.length}
 							>
-								<SelectTrigger className="w-full">
-									<SelectValue placeholder="Choose Region" />
+								<SelectTrigger id={latencyId} className="w-full">
+									<SelectValue placeholder="Choose Latency Tier" />
 								</SelectTrigger>
 								<SelectContent>
 									<SelectGroup>
-										{showCustomGroup && <SelectLabel>Regions</SelectLabel>}
-										{availableRegionNames.map((regionName) => (
-											<SelectItem key={regionName} value={regionName} disabled={!isRegionAllowedByPlan(regionName)}>
+										{availableLatencyDescriptions.map((latencyDescription) => (
+											<SelectItem
+												key={latencyDescription}
+												value={latencyDescription}
+												disabled={!isLatencyAllowedByPlan(latencyDescription)}
+											>
 												<span className="flex items-center gap-2">
-													{regionName}
-													{premiumOnlyRegions.regionNames.has(regionName) && <Badge>Premium</Badge>}
+													{latencyDescription}
+													{(() => {
+														const id = regionNameToLatencyToRegion[selectedRegionName]?.[latencyDescription]?.id;
+														return id && premiumOnlyRegions.regionIds.has(id) && <Badge>Premium</Badge>;
+													})()}
 												</span>
 											</SelectItem>
 										))}
 									</SelectGroup>
-									{showCustomGroup && (
-										<SelectGroup>
-											<SelectLabel>Custom regions</SelectLabel>
-											{organizationRegions.map((region) => {
-												const onAnotherRow = region.id !== entryRegionId && selectedRegionIds.includes(region.id);
-												// Listed rather than hidden, so a region placed on the other provider is explained, not lost.
-												const noDatacenters = region.instanceCount === 0;
-												return (
-													<SelectItem key={region.id} value={region.id} disabled={onAnotherRow || noDatacenters}>
-														<span className="flex items-center gap-2">
-															{region.name}
-															<Badge variant="secondary">Custom</Badge>
-															{!region.active && <Badge variant="secondary">Inactive</Badge>}
-															{noDatacenters && (
-																<span className="text-xs text-muted-foreground">
-																	lists no {cloudProvider === 'linode' ? 'Linode' : 'GCP'} datacenters
-																</span>
-															)}
-															{onAnotherRow && (
-																<span className="text-xs text-muted-foreground">
-																	already on this cluster — change its units
-																</span>
-															)}
-														</span>
-													</SelectItem>
-												);
-											})}
-										</SelectGroup>
-									)}
 								</SelectContent>
 							</Select>
-						</FormControl>
-						<FormMessage />
-					</FormItem>
-				)}
-			/>
-
-			{organizationSelection
-				? (
-					<>
-						<div className="min-w-0 basis-full sm:flex-1 space-y-2">
-							<FormLabel>Datacenters per unit</FormLabel>
-							<p className="font-mono text-sm leading-9">
-								{organizationSelection.shape.length
-									? describeShape(organizationSelection.shape)
-									: 'No datacenters on this provider'}
-							</p>
 						</div>
-						<FormField
-							control={control}
-							name={`regionPlans.${index}.quantity`}
-							render={({ field }) => (
-								<FormItem className="w-28">
-									<FormLabel>Units</FormLabel>
-									<FormControl>
-										<UnitsInput
-											value={field.value}
-											onChange={value => {
-												field.onChange(value);
-												void form.trigger();
-											}}
-											onBlur={field.onBlur}
-											name={field.name}
-											inputRef={field.ref}
-											disabled={!canUseCustomRegions}
-										/>
-									</FormControl>
-									<p className="text-xs text-muted-foreground">
-										{pluralize(organizationSelection.instanceCount * (entryQuantity ?? 1), 'instance', 'instances')}
-									</p>
-									<FormMessage />
-								</FormItem>
-							)}
-						/>
-					</>
-				)
-				: (
-					<div className="min-w-0 basis-full sm:flex-1 space-y-2">
-						<FormLabel>Estimated {isDedicated ? 'P95' : 'P90'} Latency, Distribution</FormLabel>
-						<Select
-							value={selectedLatencyDescription}
-							onValueChange={onLatencyValueChange}
-							disabled={!availableLatencyDescriptions?.length}
-						>
-							<SelectTrigger className="w-full">
-								<SelectValue placeholder="Choose Latency Tier" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectGroup>
-									{availableLatencyDescriptions.map((latencyDescription) => (
-										<SelectItem
-											key={latencyDescription}
-											value={latencyDescription}
-											disabled={!isLatencyAllowedByPlan(latencyDescription)}
-										>
-											<span className="flex items-center gap-2">
-												{latencyDescription}
-												{(() => {
-													const id = regionNameToLatencyToRegion[selectedRegionName]?.[latencyDescription]?.id;
-													return id && premiumOnlyRegions.regionIds.has(id) && <Badge>Premium</Badge>;
-												})()}
-											</span>
-										</SelectItem>
-									))}
-								</SelectGroup>
-							</SelectContent>
-						</Select>
-					</div>
-				)}
-
-			{fieldArray?.fields?.length && fieldArray?.fields?.length > 1 && !lockedToOrganizationRegion && (
-				<div className="flex-none mt-6">
+					)}
+			</div>
+			{!disabled && fieldArray.fields.length > 1 && !lockedToOrganizationRegion && (
+				<div className="justify-self-end">
 					<Button
 						type="button"
 						variant="destructiveOutline"

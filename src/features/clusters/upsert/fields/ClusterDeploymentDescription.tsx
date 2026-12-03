@@ -43,7 +43,7 @@ export function ClusterDeploymentDescription({
 									void form.trigger();
 								}}
 							>
-								<SelectTrigger className="w-full h-auto">
+								<SelectTrigger className="h-auto min-h-16 w-full text-left">
 									<SelectValue placeholder="Choose Tier" />
 								</SelectTrigger>
 								<SelectContent>

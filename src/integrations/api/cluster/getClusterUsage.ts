@@ -76,6 +76,38 @@ export interface ClusterUsageRegion {
 	status: 'active' | 'exhausted' | 'lapsed';
 	activeBlockCount: number;
 	metrics: UsageMetrics;
+	/**
+	 * Every block in this region group's cohort that carries one — historical, not just the live
+	 * blocks, because "what was this charged" is a question about the past. Joins to GET
+	 * /Invoice/{organizationId}. Empty wherever invoicing has never run.
+	 */
+	stripeInvoiceIds?: string[];
+	/**
+	 * Blocks stamped `nonBillableReason` — covered by a non-Stripe grant at the time, and never to be
+	 * invoiced. Per block and historical, so a cluster that converted to paid still reports its
+	 * comped past here rather than as pending. Read THIS, never the cluster's current grant source,
+	 * to say whether an empty invoice list is "never billable" or "not yet".
+	 */
+	nonBillableBlockCount?: number;
+	/** Blocks with no invoice id and no stamp: billable, invoicing simply has not run yet. */
+	uninvoicedBlockCount?: number;
+	/**
+	 * What the region costs for the period in force, in USD (HarperFast/central-manager#895): the plan's
+	 * blocks, the overage its top-ups have drawn so far, and the two together. A block that is never
+	 * billed (comped, contracted, trial) counts nothing, so 0 means there is nothing to charge. Absent
+	 * from a server that predates them.
+	 */
+	planUsd?: number;
+	overageUsd?: number;
+	cycleUsd?: number;
+	/** This cycle's top-ups: blocks minted after the plan's own ran out, billed at renewal. */
+	topUpCount?: number;
+	/** When the first of them was minted. */
+	overageSince?: string | null;
+	/** The meter that ran the plan's allowance out, and when; null without overage. */
+	overageCause?: { metric: UsageMetricKey | null; ranOutAt: string | null } | null;
+	/** Each top-up in mint order: the share of it used and its charge, which sum to `overageUsd`. */
+	topUps?: Array<{ createdAt: string | null; usedShare: number; chargeUsd: number }>;
 	rateLimits: UsageRateLimits | null;
 	resourcesPerInstance: UsageResourcesPerInstance | null;
 }
@@ -99,6 +131,10 @@ export interface ClusterUsage {
 	totals: UsageTotals | null;
 	mostConstrained: MostConstrained | null;
 	regions: ClusterUsageRegion[];
+	/** The regions' amounts summed; see ClusterUsageRegion. */
+	planUsd?: number;
+	overageUsd?: number;
+	cycleUsd?: number;
 }
 
 export function getClusterUsageQueryOptions(clusterId?: string) {
@@ -128,16 +164,21 @@ export function useClusterUsage(clusterId?: string) {
  * every region names the same one, and with more than one region the date is labelled "next renewal"
  * rather than asserting the whole cluster renews then. The per-region truth is on the Usage tab.
  */
-export function usageSubtitle(data: ClusterUsage): string {
+export function usageSubtitle(data: ClusterUsage, { trial = false }: { trial?: boolean } = {}): string {
 	const { regions } = data;
 	const uniformPlanName = regions.every((r) => r.planName === regions[0]?.planName) ? regions[0]?.planName : null;
-	const renewal = regions.length > 1 ? 'next renewal' : 'renews';
+	// A trial's block expiry is the trial's end, and nothing is bought after it: "renews" would imply
+	// a charge the server deliberately does not project for trials.
+	const renewal = trial ? 'ends' : regions.length > 1 ? 'next renewal' : 'renews';
 	return [
 		uniformPlanName ? `${uniformPlanName} plan` : null,
 		data.renewsAt ? `${renewal} ${formatCycleDate(data.renewsAt)}` : null,
 	].filter(Boolean).join(' · ');
 }
 
-function formatCycleDate(iso: string): string {
-	return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(iso));
+const CYCLE_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+export function formatCycleDate(iso: string): string {
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime()) ? '—' : CYCLE_DAY.format(date);
 }
