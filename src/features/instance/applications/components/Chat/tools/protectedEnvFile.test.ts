@@ -121,14 +121,15 @@ describe("the assistant's setComponentFile tool on a .env file", () => {
 	});
 
 	it.each([
-		[
-			'found nothing',
-			() => vi.mocked(getComponentFile).mockRejectedValue(harperError(500, "Component file not found 'app/.env'")),
-		],
-		['returned the raw text', () => vi.mocked(getComponentFile).mockResolvedValue(raw)],
+		['found nothing', () => Promise.reject(harperError(500, "Component file not found 'app/.env'"))],
+		['returned the raw text', () => Promise.resolve(raw)],
 	])('writes nothing when the instance was signed out of while the read %s', async (_, answer) => {
-		answer();
-		const generation = vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValueOnce(3).mockReturnValue(4);
+		let signOuts = 3;
+		const generation = vi.spyOn(authStore, 'getSignOutGeneration').mockImplementation(() => signOuts);
+		vi.mocked(getComponentFile).mockImplementation(() => {
+			signOuts = 4;
+			return answer();
+		});
 
 		const output = await write('app/.env');
 

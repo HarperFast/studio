@@ -1,4 +1,5 @@
 /** The rules are in `../DESIGN.md`, under "Saving a file". */
+import { plainPath } from '@/features/instance/applications/lib/plainPath';
 import type { SetComponentFileRequest } from '@/integrations/api/instance/applications/setComponentFile';
 import type { QueryClient } from '@tanstack/react-query';
 
@@ -54,11 +55,20 @@ export function startRename(
 	});
 }
 
-export function holdForSave<T>(entityId: string, path: string, save: () => Promise<T>): Promise<T> {
+/** Rejects with `signal`'s reason, without calling `save`, once it aborts before `save` starts. */
+export function holdForSave<T>(
+	entityId: string,
+	path: string,
+	save: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
 	return whileHeldAcrossTabs([
 		{ name: instanceLockName(entityId), mode: 'shared' },
 		{ name: fileLockName(entityId, path), mode: 'shared' },
-	], save);
+	], async () => {
+		signal?.throwIfAborted();
+		return save();
+	}, signal);
 }
 
 interface LockSpec {
@@ -71,7 +81,7 @@ function instanceLockName(entityId: string) {
 }
 
 function fileLockName(entityId: string, path: string) {
-	return `Studio:EditorFile:${encodeURIComponent(entityId)}:${path}`;
+	return `Studio:EditorFile:${encodeURIComponent(entityId)}:${plainPath(path)}`;
 }
 
 function renameLocks(entityId: string, scope: RenameScope): LockSpec[] {
@@ -80,8 +90,8 @@ function renameLocks(entityId: string, scope: RenameScope): LockSpec[] {
 	}
 	return [
 		{ name: instanceLockName(entityId), mode: 'shared' },
-		...[...new Set(scope.paths)].sort().map(path => ({
-			name: fileLockName(entityId, path),
+		...[...new Set(scope.paths.map(path => fileLockName(entityId, path)))].sort().map(name => ({
+			name,
 			mode: 'exclusive' as const,
 		})),
 	];

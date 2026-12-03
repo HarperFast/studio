@@ -118,6 +118,40 @@ describe.each([
 		},
 	);
 
+	it.each(['app/./a.js', 'app//a.js'])(
+		'holds a save of %s, which the instance resolves to app/a.js, while another tab renames app/a.js',
+		async path => {
+			const endRename = await rename(tabB, ['app/a.js', 'app/c.js']);
+			const send = vi.fn(() => Promise.resolve('saved'));
+
+			const saving = tabA.interlock.holdForSave('ins-1', path, send);
+			await vi.waitFor(async () => expect(await queued()).toBe(1));
+
+			expect(send).not.toHaveBeenCalled();
+			endRename();
+			await expect(saving).resolves.toBe('saved');
+		},
+	);
+
+	it('takes one lock for a file its rename names twice, spelled two ways', async () => {
+		const endRename = await rename(tabA, ['app/./a.js', 'app/a.js', 'app/b.js']);
+
+		expect(await held()).toEqual([
+			'exclusive Studio:EditorFile:ins-1:app/a.js',
+			'exclusive Studio:EditorFile:ins-1:app/b.js',
+			'shared Studio:EditorFiles:ins-1',
+		]);
+		endRename();
+	}, 5_000);
+
+	it('finishes two renames of one pair of files, spelled differently, in two tabs, one after the other', async () => {
+		const first = rename(tabA, ['app/./b.js', 'app/a.js']);
+		const second = rename(tabB, ['app/a.js', 'app/b.js']);
+
+		(await first)();
+		(await second)();
+	}, 5_000);
+
 	it('lets a save of another file through during a rename', async () => {
 		const endRename = await rename(tabB, ['app/a.js', 'app/c.js']);
 
@@ -209,6 +243,24 @@ describe.each([
 		landed.resolve();
 		await saving;
 		(await rename(tabA, ['app/a.js', 'app/c.js']))();
+	});
+
+	it("gives up a save aborted while it waits for another tab's rename, sending nothing and holding nothing", async () => {
+		const endRename = await rename(tabB, ['app/a.js', 'app/c.js']);
+		const cancellation = new AbortController();
+		const send = vi.fn(() => Promise.resolve('saved'));
+		const saving = tabA.interlock.holdForSave('ins-1', 'app/a.js', send, cancellation.signal);
+		await vi.waitFor(async () => expect(await queued()).toBe(1));
+		const logged = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+
+		cancellation.abort();
+
+		await expect(saving).rejects.toBe(cancellation.signal.reason);
+		expect(send).not.toHaveBeenCalled();
+		expect(logged).not.toHaveBeenCalled();
+		logged.mockRestore();
+		endRename();
+		await vi.waitFor(async () => expect(await held()).toEqual([]));
 	});
 
 	it("marks a rename in its own tab at once, while it waits for another tab's save", async () => {

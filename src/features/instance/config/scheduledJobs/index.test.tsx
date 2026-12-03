@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { authStore } from '@/features/auth/store/authStore';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -159,8 +160,9 @@ function answer(body: Record<string, unknown>) {
 	}
 }
 
+let client: QueryClient;
 function renderPage() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={client}>
 			<ConfigScheduledJobsIndex />
@@ -407,6 +409,29 @@ describe('ConfigScheduledJobsIndex', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
 		expect(await screen.findByText(/changed on the instance since this page loaded it/)).toBeTruthy();
 		expect(state.files['metrics-app/config.yaml']).toBe(inserted);
+	});
+
+	it('sends nothing for a removal clicked offline once back online after a sign-out of the instance', async () => {
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Remove sync-rates' }));
+		const remove = await screen.findByRole('button', { name: 'Remove' });
+		const mutations = () => client.getMutationCache().getAll().map((mutation) => mutation.state);
+		onlineManager.setOnline(false);
+		const signOuts = vi.spyOn(authStore, 'getSignOutGeneration');
+		try {
+			fireEvent.click(remove);
+			await waitFor(() => expect(mutations().map((mutation) => mutation.isPaused)).toEqual([true]));
+
+			signOuts.mockReturnValue(-1);
+			act(() => onlineManager.setOnline(true));
+
+			await waitFor(() => expect(mutations().map((mutation) => mutation.status)).toEqual(['error']));
+		} finally {
+			onlineManager.setOnline(true);
+			signOuts.mockRestore();
+		}
+		expect(operationsSent()).not.toContain('set_component_file');
+		expect(state.files['metrics-app/config.yaml']).toBe(METRICS_CONFIG);
 	});
 
 	it('still offers the restart when a removal’s answer is lost, since it may have landed', async () => {

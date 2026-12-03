@@ -1,3 +1,5 @@
+import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
+import { plainPath } from '@/features/instance/applications/lib/plainPath';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { emitToListeners } from '@/lib/events/listener';
 import { queryClient } from '@/react-query/queryClient';
@@ -12,14 +14,22 @@ export async function execute(
 	{ input: { path, encoding, payload }, instanceClientParams }: ExecuteParams<z.infer<typeof inputSchema>>,
 ): Promise<Output> {
 	try {
-		const refusal = await protectedEnvWriteRefusal(instanceClientParams, path);
-		if (refusal) {
-			return { success: false, message: refusal };
+		const [project, ...rest] = path.split('/');
+		const file = plainPath(rest.join('/'));
+		const target = `${project}/${file}`;
+		// The check runs under the lock too, so it reads the file the write would replace.
+		const written = await holdForWrite(instanceClientParams.entityId, target, async (assertSession) => {
+			const refusal = await protectedEnvWriteRefusal(instanceClientParams, target);
+			if (refusal) {
+				return { refusal };
+			}
+			assertSession();
+			const data: unknown = await setComponentFile({ ...instanceClientParams, file, project, payload, encoding });
+			return { data };
+		});
+		if ('refusal' in written) {
+			return { success: false, message: written.refusal };
 		}
-		const parts = path.split('/');
-		const project = parts.shift()!;
-		const file = parts.join('/');
-		const data = await setComponentFile({ ...instanceClientParams, file, project, payload, encoding });
 
 		await queryClient.invalidateQueries({
 			queryKey: [instanceClientParams.entityId, 'get_component_file', project, file],
@@ -28,7 +38,7 @@ export async function execute(
 
 		return {
 			success: true,
-			data,
+			data: written.data,
 		};
 	} catch (err) {
 		return {

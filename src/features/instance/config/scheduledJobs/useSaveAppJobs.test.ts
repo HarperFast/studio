@@ -1,6 +1,10 @@
+import { authStore } from '@/features/auth/store/authStore';
+import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
 import { APIDirectoryEntry } from '@/integrations/api/instance/applications/getComponents';
+import { FakeLockManager } from '@/test/fakeWebLocks';
+import { QueryClient } from '@tanstack/react-query';
 import type { AxiosInstance } from 'axios';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { schedulerApps } from './schedulerApps';
 import { ConfigChangedError, saveAppJobs } from './useSaveAppJobs';
 
@@ -97,5 +101,49 @@ describe('saveAppJobs', () => {
 		expect(writes(post)).toEqual([
 			expect.objectContaining({ file: 'config.yaml', payload: 'new\n', replicated: true }),
 		]);
+	});
+});
+
+describe('saveAppJobs beside the Applications editor', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it('sends nothing when the instance is signed out of while it re-reads the file', async () => {
+		const { post, params } = fakeInstance({ files: ['config.yaml'], text: ORIGINAL });
+		const [app] = schedulerApps(tree(['config.yaml']));
+		let generation = 0;
+		vi.spyOn(authStore, 'getSignOutGeneration').mockImplementation(() => generation);
+		const answer = post.getMockImplementation()!;
+		post.mockImplementation((url, body) => {
+			if (body.operation === 'get_component_file') {
+				generation += 1;
+			}
+			return answer(url, body);
+		});
+
+		await expect(saveAppJobs(params, { app, baseText: ORIGINAL, change: () => 'x' })).rejects.toThrow(
+			'The session ended before app/config.yaml was written.',
+		);
+		expect(writes(post)).toEqual([]);
+	});
+
+	it("checks and writes the file only once another tab's rename of it is done", async () => {
+		const locks = new FakeLockManager();
+		vi.stubGlobal('navigator', { locks });
+		const { post, params } = fakeInstance({ files: ['config.yaml'], text: ORIGINAL });
+		const [app] = schedulerApps(tree(['config.yaml']));
+		const endRename = (await startRename(new QueryClient(), 'instance-1', {
+			paths: ['app/config.yaml', 'app/old-config.yaml'],
+		}))!;
+
+		const saving = saveAppJobs(params, { app, baseText: ORIGINAL, change: (text) => `${text}more: 1\n` });
+		await vi.waitFor(async () => expect((await locks.query()).pending).toHaveLength(1));
+
+		expect(post).not.toHaveBeenCalled();
+		endRename();
+		await expect(saving).resolves.toEqual({ file: 'config.yaml' });
+		expect(writes(post)).toHaveLength(1);
 	});
 });

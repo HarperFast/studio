@@ -7,7 +7,6 @@
  * echo values back.
  */
 import { InstanceClientConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
-import { useMutation } from '@tanstack/react-query';
 
 /** Both operations respond with the resulting key list (names only — never values). */
 export interface EnvValueResponse {
@@ -41,10 +40,6 @@ export async function setEnvValue({
 	return data;
 }
 
-export function useSetEnvValue() {
-	return useMutation({ mutationFn: setEnvValue });
-}
-
 export interface DeleteEnvValueRequest extends InstanceClientConfig, InstanceTypeConfig {
 	project: string;
 	file: string;
@@ -66,8 +61,4 @@ export async function deleteEnvValue({
 		replicated: entityType === 'cluster',
 	});
 	return data;
-}
-
-export function useDeleteEnvValue() {
-	return useMutation({ mutationFn: deleteEnvValue });
 }
