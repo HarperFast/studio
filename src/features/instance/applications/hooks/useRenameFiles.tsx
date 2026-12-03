@@ -188,7 +188,8 @@ export function useRenameFiles() {
 			endRename();
 		}
 
-		if (currentStep >= totalSteps) {
+		const sessionEnded = signedOut();
+		if (currentStep >= totalSteps && !sessionEnded) {
 			toast.success(`Renamed ${pluralize(actualChanges.length, 'File', 'Files')}`, {
 				id: toastConfig.id,
 				description: 'All done!',
@@ -203,7 +204,9 @@ export function useRenameFiles() {
 		} else {
 			toast.warning(`Rename Cancelled`, {
 				id: toastConfig.id,
-				description: `${currentStep} of ${totalSteps} steps completed.`,
+				description: sessionEnded
+					? `The session ended after ${currentStep} of ${totalSteps} steps.`
+					: `${currentStep} of ${totalSteps} steps completed.`,
 				duration: 10000,
 				action: {
 					label: 'OK',
@@ -214,9 +217,10 @@ export function useRenameFiles() {
 			});
 		}
 
-		// The tree is the signed-out session's, so the reload would refuse and there is nothing to select in it.
-		if (signedOut()) {
-			return currentStep >= totalSteps;
+		// Even with every file moved: the tree is the ended session's, so the reload would refuse and there is nothing to
+		// select in it, and a caller's next step (a folder rename dropping its old folder) mustn't run in another session.
+		if (sessionEnded) {
+			return false;
 		}
 		void reloadRootEntries();
 
@@ -242,8 +246,7 @@ export function useRenameFiles() {
 			return focusedItem;
 		});
 
-		// false when it stopped partway, on Cancel or a sign-out, so callers don't
-		// treat a partial move as a completed rename.
+		// false when Cancel stopped it partway, so callers don't treat a partial move as a completed rename.
 		return currentStep >= totalSteps;
 	}, [instanceParams, queryClient, reloadRootEntries, setFocusedItem, setSelectedItems]);
 }

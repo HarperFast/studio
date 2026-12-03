@@ -6,9 +6,12 @@ import {
 	type SetComponentFileRequest,
 } from '@/integrations/api/instance/applications/setComponentFile';
 
-export interface HoldForWriteOptions {
+interface HoldForWriteOptions {
 	signal?: AbortSignal;
-	/** The instance's sign-out generation the write belongs to, if it began before this call. */
+	/**
+	 * The instance's sign-out generation the write belongs to, if it began before this call. Read it when the person
+	 * asks for the write: a mutation paused offline runs only once back online, maybe in another session.
+	 */
 	signOutGeneration?: number;
 }
 

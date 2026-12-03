@@ -158,7 +158,7 @@ vi.mock('@/features/instance/applications/shortcuts', () => ({
 }));
 // Every overwrite in these tests is one the user confirmed.
 vi.mock('@/features/instance/applications/modals/confirmOverwrite', () => ({
-	confirmOverwrite: () => Promise.resolve(true),
+	confirmOverwrite: vi.fn(() => Promise.resolve(true)),
 }));
 vi.mock('@monaco-editor/react', () => ({ loader: { __getMonacoInstance: () => harness.monaco } }));
 // A textarea over the path's model, with @monaco-editor/react 4.7.0's rules: an existing model is reused
@@ -269,6 +269,7 @@ import { ContentViewer } from '@/features/instance/applications/components/Conte
 import { EditorViewProvider } from '@/features/instance/applications/context/EditorViewProvider';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { AddDirectoryOrFileModal } from '@/features/instance/applications/modals/AddDirectoryOrFileModal';
+import { confirmOverwrite } from '@/features/instance/applications/modals/confirmOverwrite';
 import { DeleteDirectoryOrFileModal } from '@/features/instance/applications/modals/DeleteDirectoryOrFileModal';
 import { RenameFileModal } from '@/features/instance/applications/modals/RenameFileModal';
 const writeAccess = vi.hoisted(() => ({ denied: false }));
@@ -1653,7 +1654,7 @@ describe('a rename signed out of while it moves files', () => {
 		await waitFor(() =>
 			expect(cancelled).toHaveBeenCalledWith(
 				'Rename Cancelled',
-				expect.objectContaining({ description: '2 of 6 steps completed.' }),
+				expect.objectContaining({ description: 'The session ended after 2 of 6 steps.' }),
 			)
 		);
 		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
@@ -1662,6 +1663,39 @@ describe('a rename signed out of while it moves files', () => {
 		expect(operations.filter(body => body.file === 'lib/b.js' || body.file === 'src/b.js')).toEqual([]);
 		expect(files.get('app/lib/a.js')).toBe('saved a');
 		expect(files.get('app/lib/b.js')).toBe('saved b');
+	});
+
+	it('keeps the old folder when the session ends during its last step, and says the rename stopped', async () => {
+		const cancelled = vi.spyOn(toast, 'warning');
+		const renamed = vi.spyOn(toast, 'success');
+		seed({ 'app/lib/a.js': 'saved a', 'app/lib/b.js': 'saved b' });
+		renderEditor();
+		await open('app/lib');
+		const dropped = hold('drop_component', 'app/lib/b.js');
+		act(() => setWatchedValue('ShowRenameFileModal', true));
+		const input = await screen.findByLabelText('Name');
+		fireEvent.change(input, { target: { value: 'src' } });
+		fireEvent.submit(input.closest('form')!);
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await dropped();
+
+		await waitFor(() =>
+			expect(cancelled).toHaveBeenCalledWith(
+				'Rename Cancelled',
+				expect.objectContaining({ description: 'The session ended after 6 of 6 steps.' }),
+			)
+		);
+		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
+		const operations = harness.post.mock.calls.map(([, body]) => body as OperationBody);
+		expect(operations.filter(body => body.operation === 'drop_component').map(body => body.file)).toEqual([
+			'lib/a.js',
+			'lib/b.js',
+		]);
+		expect(renamed).not.toHaveBeenCalled();
+		expect(files.get('app/src/a.js')).toBe('saved a');
+		expect(files.get('app/src/b.js')).toBe('saved b');
 	});
 
 	it('reports a step that fails after the sign-out without reloading the tree it left', async () => {
@@ -1710,6 +1744,32 @@ describe('a New File clicked while offline', () => {
 
 		await waitFor(() => expect(mutations().map(mutation => mutation.status)).toEqual(['error']));
 		expect(writesOf('app/lib/y.js')).toEqual([]);
+	});
+});
+
+describe('a New File asking whether to overwrite', () => {
+	it('sends nothing once confirmed if its dialog closed on lost write access meanwhile', async () => {
+		let answer!: (confirmed: boolean) => void;
+		vi.mocked(confirmOverwrite).mockImplementationOnce(() =>
+			new Promise(resolve => {
+				answer = resolve;
+			})
+		);
+		seed({ 'app/lib/x.js': 'saved x' });
+		const { rerender } = renderEditor();
+		await open('app/lib');
+		act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
+		fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'x.js' } });
+		fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		await waitFor(() => expect(answer).toBeDefined());
+
+		writeAccess.denied = true;
+		rerender(editorTree());
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await act(async () => answer(true));
+
+		expect(writesOf('app/lib/x.js')).toEqual([]);
+		expect(queryClient.getMutationCache().getAll()).toEqual([]);
 	});
 });
 
@@ -2022,6 +2082,38 @@ describe('an upload', () => {
 		);
 		expect(reported).not.toHaveBeenCalledWith('Cancelled uploads', expect.anything());
 		expect(writesOf('app/a.js')).toEqual(['uploaded a']);
+	});
+
+	it('takes no lock for a file whose read a Cancel overtook, and lists it cancelled', async () => {
+		const progress = vi.spyOn(toast, 'loading');
+		const reported = vi.spyOn(toast, 'error');
+		const read = FileReader.prototype.readAsDataURL;
+		let finishRead!: () => void;
+		vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function(this: FileReader, blob: Blob) {
+			finishRead = () => read.call(this, blob);
+		});
+		seed({ 'app/x.js': 'saved x' });
+		renderEditor();
+		await openFile('app/x.js', 'saved x');
+		const input = document.getElementById('dropTarget') as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, { target: { files: [new File(['uploaded a'], 'a.js')] } });
+		});
+		await waitFor(() => expect(finishRead).toBeDefined());
+		const requested = vi.spyOn(locks, 'request');
+
+		const cancel = progress.mock.calls.at(-1)![1]!.action as unknown as { onClick: () => void };
+		act(() => cancel.onClick());
+		await act(async () => finishRead());
+
+		await waitFor(() =>
+			expect(reported).toHaveBeenCalledWith(
+				'Cancelled uploads',
+				expect.objectContaining({ description: 'a.js cancelled' }),
+			)
+		);
+		expect(requested).not.toHaveBeenCalled();
+		expect(writesOf('app/a.js')).toEqual([]);
 	});
 });
 

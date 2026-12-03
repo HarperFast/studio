@@ -80,7 +80,6 @@ function instanceLockName(entityId: string) {
 	return `Studio:EditorFiles:${encodeURIComponent(entityId)}`;
 }
 
-// By the file the instance resolves the path to, so every spelling of a file takes the same lock.
 function fileLockName(entityId: string, path: string) {
 	return `Studio:EditorFile:${encodeURIComponent(entityId)}:${plainPath(path)}`;
 }

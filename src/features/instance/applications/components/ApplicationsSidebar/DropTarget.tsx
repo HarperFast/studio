@@ -59,7 +59,6 @@ export function DropTarget() {
 		if (targetProject === false || targetProject === undefined || targetPath === false || targetPath === undefined) {
 			return;
 		}
-		// Every file belongs to the session the upload began in, not to one signed into since.
 		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
 
 		const filesToUpload: FileWithPath[] = [];
@@ -143,6 +142,10 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 				});
 
 				const dataURLResponse = await readAsDataURL(file);
+				if (cancellation.signal.aborted) {
+					cancelled();
+					continue;
+				}
 				const dataURLResult = dataURLResponse.target?.result as string | undefined;
 				if (!dataURLResult) {
 					throw new Error(`Failed to read file: ${file.name}`);

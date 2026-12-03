@@ -37,7 +37,6 @@ import { confirmOverwrite } from './confirmOverwrite';
 
 const notSent = Symbol('not sent');
 
-/** `signOutGeneration` is read at the click, since a write paused offline runs only once back online. */
 type NewEntryRequest = SetComponentFileRequest & { signOutGeneration: number };
 
 export function AddDirectoryOrFileModal() {
@@ -117,6 +116,8 @@ export function AddDirectoryOrFileModal() {
 		).join('/');
 		const file = filePath ? `${filePath}/${data.name}` : data.name;
 		const fullPath = `${openedEntry.project}/${file}`;
+		const cancellation = new AbortController();
+		cancelOnClose.current = cancellation;
 		// A name collision is no longer a hard error: let the user confirm overwriting the
 		// existing file (or merging into the existing directory) instead.
 		if (entryExists(fullPath)) {
@@ -124,11 +125,10 @@ export function AddDirectoryOrFileModal() {
 				files: type === 'file' ? [fullPath] : [],
 				directories: type === 'directory' ? [fullPath] : [],
 			});
-			if (!confirmed) {
+			if (!confirmed || cancellation.signal.aborted) {
 				return;
 			}
 		}
-		cancelOnClose.current = new AbortController();
 		addFolderFile(
 			{
 				file,

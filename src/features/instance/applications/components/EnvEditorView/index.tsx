@@ -200,11 +200,9 @@ export function EnvEditorView() {
 }
 
 interface HeldKeyWrite extends Pick<InstanceClientIdConfig, 'entityId'> {
-	/** The instance's sign-out generation when the person asked for the write, so a sign-out while offline drops it. */
 	signOutGeneration: number;
 }
 
-/** A key write held like a save, inside its mutation, so one paused offline holds nothing until it runs. */
 function useHeldKeyWrite<T extends { project: string; file: string }>(send: (request: T) => Promise<EnvValueResponse>) {
 	return useMutation({
 		mutationFn: (request: T & HeldKeyWrite) =>
