@@ -60,7 +60,7 @@ describe(ConfirmDeletionModal, () => {
 		it('keeps the destructive button disabled until the exact name is typed', () => {
 			const deletionConfirmed = vi.fn();
 			renderModal({ requireTypedName: true, deletionConfirmed });
-			expect(screen.getByText(/To confirm, type/).textContent).toBe('To confirm, type prod-east below.');
+			expect(screen.getByRole('textbox', { name: 'To confirm, type prod-east below.' })).toBeTruthy();
 			expect(terminateButton().disabled).toBe(true);
 
 			for (const nearMiss of ['prod-eas', 'prod-east-2', 'Prod-East', 'prod east']) {

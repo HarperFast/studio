@@ -9,7 +9,6 @@ import {
 	DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { ArrowLeft, OctagonAlert, Trash } from 'lucide-react';
 import { ReactNode, useId, useState } from 'react';
 
@@ -57,7 +56,7 @@ function ConfirmDeletionContent({
 	presentParticiple = 'Deleting',
 	transitiveVerb = 'Delete',
 }: Omit<ConfirmDeletionModalProps, 'isModalOpen' | 'trigger'>) {
-	const inputId = useId();
+	const promptId = useId();
 	const [typedName, setTypedName] = useState('');
 	const expectedName = nameOfThingBeingDeleted?.trim() || nameOfThingBeingDeleted;
 	const typedNameMatches = !!expectedName && (typedName === expectedName || typedName.trim() === expectedName);
@@ -85,12 +84,12 @@ function ConfirmDeletionContent({
 			)}
 			{requireTypedName && (
 				<div className="flex flex-col gap-2">
-					<Label htmlFor={inputId} className="leading-normal">
-						To confirm, type{' '}
-						<span className="font-mono font-semibold whitespace-pre-wrap select-text">{expectedName}</span> below.
-					</Label>
+					{/* Not a Label: Radix's Label cancels double-click selection, and the name should be copyable. */}
+					<p id={promptId} className="text-sm font-medium">
+						To confirm, type <span className="font-mono font-semibold whitespace-pre-wrap">{expectedName}</span> below.
+					</p>
 					<Input
-						id={inputId}
+						aria-labelledby={promptId}
 						value={typedName}
 						onChange={(event) => setTypedName(event.target.value)}
 						onKeyDown={(event) => {
