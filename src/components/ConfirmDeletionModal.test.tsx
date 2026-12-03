@@ -124,11 +124,13 @@ describe(ConfirmDeletionModal, () => {
 			},
 		);
 
-		it('never enables when there is no name to type', () => {
-			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: undefined });
+		it.each([undefined, ''])('never enables when there is no name to type (%j)', (storedName) => {
+			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: storedName });
 			expect(terminateButton().disabled).toBe(true);
-			typeName('');
-			expect(terminateButton().disabled).toBe(true);
+			for (const typed of ['', ' ', 'x']) {
+				typeName(typed);
+				expect(terminateButton().disabled).toBe(true);
+			}
 		});
 
 		it('starts empty again when the modal is reopened', () => {
