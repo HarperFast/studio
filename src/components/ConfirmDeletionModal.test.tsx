@@ -74,7 +74,20 @@ describe(ConfirmDeletionModal, () => {
 			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
 		});
 
-		it('confirms on Enter only once the name matches', () => {
+		it('asks for the name as it reads, whatever whitespace is stored around or inside it', () => {
+			const deletionConfirmed = vi.fn();
+			renderModal({ requireTypedName: true, nameOfThingBeingDeleted: '  my  cluster ', deletionConfirmed });
+			expect(screen.getByText(/To confirm, type/).textContent).toBe('To confirm, type my  cluster below.');
+
+			typeName('my cluster');
+			expect(terminateButton().disabled).toBe(true);
+			typeName('my  cluster');
+			expect(terminateButton().disabled).toBe(false);
+			fireEvent.click(terminateButton());
+			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
+		});
+
+		it('confirms on Enter only once the name matches, and ignores a held Enter', () => {
 			const deletionConfirmed = vi.fn();
 			renderModal({ requireTypedName: true, deletionConfirmed });
 			const input = screen.getByRole('textbox');
@@ -85,6 +98,7 @@ describe(ConfirmDeletionModal, () => {
 
 			typeName('prod-east');
 			fireEvent.keyDown(input, { key: 'Enter' });
+			fireEvent.keyDown(input, { key: 'Enter', repeat: true });
 			expect(deletionConfirmed).toHaveBeenCalledTimes(1);
 		});
 
