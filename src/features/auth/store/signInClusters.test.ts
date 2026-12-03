@@ -12,8 +12,8 @@ const ENTITIES = ['clu-1', 'ins-1', 'ins-2', 'ins-3', OverallAppSignIn];
 const url = (id: string) => `https://${id}.example.com:9925/`;
 const newer = 'https://ins-1-2.example.com:9925/';
 
-function signIn(id: string, clusterId?: string) {
-	authStore.setUserForIdAndKey(id as SetArgs[0], url(id) as SetArgs[1], { username: 'admin' } as SetArgs[2], {
+function signIn(id: string, clusterId?: string, store = authStore) {
+	store.setUserForIdAndKey(id as SetArgs[0], url(id) as SetArgs[1], { username: 'admin' } as SetArgs[2], {
 		clusterId,
 	});
 }
@@ -177,6 +177,80 @@ describe("an instance sign-in's cluster", () => {
 		localStorage.removeItem(signInMarkerKey('ins-1'));
 
 		expect(authStore.signInsOfCluster('clu-1')).toEqual(['ins-1']);
+	});
+});
+
+describe('a sign-out that finds no marker', () => {
+	it("leaves the cluster of another tab's sign-in that lands before it finishes", async () => {
+		vi.resetModules();
+		const { authStore: otherTab } = await import('./authStore');
+		const getItem = Storage.prototype.getItem;
+		let interleaved = false;
+		vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key) {
+			const value = getItem.call(this, key);
+			if (key === signInMarkerKey('ins-1') && !interleaved) {
+				interleaved = true;
+				signIn('ins-1', 'clu-1', otherTab);
+			}
+			return value;
+		});
+
+		authStore.signOutLocally('ins-1');
+
+		expect(interleaved).toBe(true);
+		expect(storedSignInMarkers()).toEqual({ 'ins-1': url('ins-1') });
+		expect(storedCluster('ins-1')).toBe('clu-1');
+	});
+});
+
+describe('a cluster storage refused to record', () => {
+	function signInRefused() {
+		const refused = refuseWritesTo(signInClusterKey('ins-1'));
+		signIn('ins-1', 'clu-1');
+		refused.mockRestore();
+		expect(storedCluster('ins-1')).toBeNull();
+	}
+
+	it.each([
+		['sign-in', () => signIn('ins-2')],
+		['sign-out', () => authStore.signOutLocally('ins-2')],
+		['check', async () => {
+			getInstanceUserInfo.mockResolvedValue({ username: 'admin' });
+			await authStore.reloadUser('ins-1');
+		}],
+	])("is written at this tab's next %s", async (_, next) => {
+		signInRefused();
+
+		await next();
+
+		expect(storedCluster('ins-1')).toBe('clu-1');
+	});
+
+	it.each([
+		['replaced', () => seedSignInMarkers({ 'ins-1': newer })],
+		['removed', () => localStorage.removeItem(signInMarkerKey('ins-1'))],
+	])('is not written onto a marker another tab %s', (_, change) => {
+		signInRefused();
+		change();
+
+		signIn('ins-2');
+
+		expect(storedCluster('ins-1')).toBeNull();
+	});
+
+	it.each([
+		['a sign-out', () => {
+			authStore.signOutLocally('ins-1');
+			signInInAnotherTab('ins-1');
+		}],
+		['a sign-in that names none', () => signIn('ins-1')],
+	])('is not written once %s replaced its sign-in', (_, replace) => {
+		signInRefused();
+		replace();
+
+		signIn('ins-2');
+
+		expect(storedCluster('ins-1')).toBeNull();
 	});
 });
 

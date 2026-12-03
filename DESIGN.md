@@ -204,16 +204,18 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
 - **An instance's sign-in records the cluster it was made under, in `Studio:SignInCluster:<instanceId>` beside its
   marker** (`signInMarkers.ts`, HarperFast/studio#2200). A sign-in records it only when the cluster's details list the
   instance, since a link can pair any cluster id with any instance id. Only a cluster card's Direct Sign Out reads it,
-  and only when it can't read the cluster's details: it then also signs out every remembered sign-in recorded under
-  exactly that cluster, since the cached details it falls back on can predate one. A read that answers still decides
-  alone. A marker recorded without a cluster, as every marker before this release was, is never signed out on a
-  cluster's behalf: an instance id carries no cluster id, and a host under the cluster's name can belong to a torn-down
-  cluster of the same name, or follow no pattern at all for a self-hosted one, so a match would send that host a
-  `logout`.
+  and only when it can't read the cluster's details: it then signs out the instances its cached details list, and also
+  every remembered sign-in recorded under exactly that cluster, since those details can predate one. A read that
+  answers still decides alone. Those additions never include a marker recorded without a cluster, as every marker
+  before this release was, so such a sign-in goes only when the details, read or cached, list it: an instance id
+  carries no cluster id, and a host under the cluster's name can belong to a torn-down cluster of the same name, or
+  follow no pattern at all for a self-hosted one, so matching by host would send that host a `logout`.
   It is a key of its own, not part of the marker, because earlier releases read the marker's whole value as its URL,
   and a tab still open on one, or a rollback, must still read it. A sign-in writes it after the marker, only once the
-  marker is stored, and a sign-out removes it before the marker, so a sign-out racing another tab's sign-in can leave
-  a cluster with no marker, which tags nothing, but never that tab's marker without its cluster. A failed check that
+  marker is stored, and if storage refuses it, writes it again at this tab's next sign-in, check or sign-out while the
+  stored marker is still this sign-in's. A sign-out removes it before the marker, and only when it finds a marker, since
+  with none another tab's sign-in can land before the removal does. So a sign-out racing another tab's sign-in can
+  leave a cluster with no marker, which tags nothing, but never that tab's marker without its cluster. A failed check that
   keeps another tab's newer marker keeps its cluster too. An earlier release's sign-out leaves the cluster behind,
   which is still true of that instance: central manager gives every instance a new random id (central-manager
   `src/resources/cluster/addCluster.js:731`, `src/lib/sharedHelpers.js:62`) and never moves one to another cluster.

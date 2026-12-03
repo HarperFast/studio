@@ -99,6 +99,8 @@ class AuthStore {
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
 	private readonly signInClusters = new Map<EntityIds, string>();
+	// Sign-ins whose cluster storage refused to record, written again at this tab's next sign-in, check or sign-out.
+	private readonly unrecordedSignInClusters = new Set<EntityIds>();
 	private readonly checkedAuthentication: Record<EntityIds, boolean> = {};
 	private readonly allConnections: Record<EntityIds, AuthenticatedConnection> = {};
 
@@ -1041,6 +1043,7 @@ class AuthStore {
 			delete this.potentiallyAuthenticated[id];
 		}
 		this.signInClusters.clear();
+		this.unrecordedSignInClusters.clear();
 		this.dropFabricConnectState();
 		for (const id of entityIds) {
 			this.updateConnectionIfChanged(id, false, null);
@@ -1100,6 +1103,7 @@ class AuthStore {
 	 * marker another tab's sign-out removed. A sign-in itself always writes.
 	 */
 	private flagKeyAsSignedIn(id: EntityIds, key: AuthenticatedConnectionKey, checked = false) {
+		this.retryUnrecordedSignInClusters();
 		if (checked && this.potentiallyAuthenticated[id] === key && !this.unrecordedSignIns.has(id)) {
 			return;
 		}
@@ -1137,19 +1141,39 @@ class AuthStore {
 	}
 
 	/**
-	 * After the marker, as a sign-out removes it before the marker, so whatever order another tab's sign-out lands in,
-	 * what it leaves is a cluster with no marker, which tags no sign-in, never this marker without its cluster.
+	 * After the marker, as a sign-out that finds the marker removes it first and one that finds none leaves it, so
+	 * whatever order another tab's sign-out lands in, what it leaves is a cluster with no marker, which tags no sign-in,
+	 * never this marker without its cluster.
 	 */
 	private recordSignInCluster(id: EntityIds): void {
 		const clusterId = this.signInClusters.get(id);
 		if (!clusterId) {
+			this.unrecordedSignInClusters.delete(id);
 			return;
 		}
 		try {
 			localStorage.setItem(signInClusterKey(id), clusterId);
+			this.unrecordedSignInClusters.delete(id);
 		} catch (error) {
-			// Untagged, the sign-in still reaches an app sign-out and its cluster's sign-out when that lists it.
+			this.unrecordedSignInClusters.add(id);
 			console.debug('Could not record the cluster of a sign-in', error);
+		}
+	}
+
+	/** Only onto this tab's own marker: one another tab replaced or removed is not this sign-in's to tag. */
+	private retryUnrecordedSignInClusters(): void {
+		for (const id of this.unrecordedSignInClusters) {
+			let stored: string | null;
+			try {
+				stored = localStorage.getItem(signInMarkerKey(id));
+			} catch {
+				continue;
+			}
+			if (stored && stored === this.potentiallyAuthenticated[id]) {
+				this.recordSignInCluster(id);
+			} else {
+				this.unrecordedSignInClusters.delete(id);
+			}
 		}
 	}
 
@@ -1166,8 +1190,10 @@ class AuthStore {
 	private flagKeyAsSignedOut(id: EntityIds, checkedKey?: AuthenticatedConnectionKey) {
 		delete this.potentiallyAuthenticated[id];
 		this.signInClusters.delete(id);
+		this.unrecordedSignInClusters.delete(id);
 		this.unrecordedSignIns.delete(id);
 		this.retryUnremovedSignInMarkers();
+		this.retryUnrecordedSignInClusters();
 		const markerKey = signInMarkerKey(id);
 		let stored: string | null = null;
 		let unreadable = false;
@@ -1180,8 +1206,10 @@ class AuthStore {
 		if (checkedKey !== undefined && (unreadable || (stored && stored !== checkedKey))) {
 			return;
 		}
-		this.forgetSignInCluster(id);
 		if (stored || unreadable) {
+			// Only with a marker: with none, another tab can sign in before the removal lands, and its cluster is that
+			// sign-in's.
+			this.forgetSignInCluster(id);
 			// Blanks or hides a marker storage won't remove: one left behind makes the next page load probe this
 			// entity with its cookies, and a session that outlived the sign-out would sign it back in.
 			this.removeStoredItem(markerKey);
