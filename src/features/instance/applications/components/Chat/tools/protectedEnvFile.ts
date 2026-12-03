@@ -2,6 +2,7 @@
 // `utility/envFile.ts:57` (the names).
 import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { authStore } from '@/features/auth/store/authStore';
+import { plainPath } from '@/features/instance/applications/lib/plainPath';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { isProtectedEnvFile } from '@/lib/env/envFile';
 import { describeError } from '@/react-query/queryClient';
@@ -19,18 +20,13 @@ export function protectedEnvReadNote(path: string): string {
 // throws a plain Error, which goes out as `{ error }` (`server/serverHelpers/operationErrorResponse.ts:47`).
 const NOT_FOUND = /^Component file not found\b/;
 
-// The file the instance resolves the path to, without `.` or empty segments, so the protected-name check sees its real
-// name. Harper refuses `..` outright (`components/operationsValidation.ts:114`).
-export function plainFile(file: string): string {
-	return file.split('/').filter((segment) => segment !== '' && segment !== '.').join('/');
-}
-
 export async function protectedEnvWriteRefusal(
 	instanceParams: InstanceClientIdConfig,
 	path: string,
 ): Promise<string | undefined> {
 	const [project, ...rest] = path.split('/');
-	const file = plainFile(rest.join('/'));
+	// So the protected-name check sees the file's real name.
+	const file = plainPath(rest.join('/'));
 	if (!isProtectedEnvFile(file)) {
 		return undefined;
 	}

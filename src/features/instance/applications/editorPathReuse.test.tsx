@@ -21,7 +21,7 @@ import { clearSessionStorage } from '@/lib/storage/clearSessionStorage';
 import { readSessionValue } from '@/lib/storage/sessionStorageStore';
 import { FakeLockManager } from '@/test/fakeWebLocks';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, type RenderResult, screen, waitFor } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -1354,7 +1354,6 @@ describe('another tab on the same instance', () => {
 		},
 	);
 
-	// The writes that aren't an editor save, each of `app/lib/y.js` with the folder `app/lib` open.
 	const otherWrites = [
 		['New File', '', async () => {
 			act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
@@ -1389,7 +1388,6 @@ describe('another tab on the same instance', () => {
 			await waitFor(async () => expect(await waiting()).toBe(1));
 
 			expect(writesOf('app/lib/y.js')).toEqual([]);
-			// That tab moves the folder's one file and drops the folder.
 			files.set('app/src/x.js', 'saved x');
 			answer({ operation: 'drop_component', project: 'app', file: 'lib' });
 			act(() => endRename());
@@ -1455,6 +1453,23 @@ describe('another tab on the same instance', () => {
 		expect(writesOf('app/.env')).toEqual(['A=2']);
 	});
 
+	it("holds the assistant's write to app/./old.js until that tab's rename of app/old.js is done", async () => {
+		seed({ 'app/old.js': 'saved old' });
+		const endRename = (await startRename(anotherTab(), 'ins-1', { paths: ['app/new.js', 'app/old.js'] }))!;
+		const writing = setComponentFileTool({
+			input: { path: 'app/./old.js', payload: 'from the assistant', encoding: 'utf8' },
+			instanceClientParams: harness.instanceParams,
+			baseURL: null,
+			params: {},
+		});
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		expect(sent('set_component_file')).toEqual([]);
+		act(() => endRename());
+		await expect(writing).resolves.toMatchObject({ success: true });
+		expect(writesOf('app/old.js')).toEqual(['from the assistant']);
+	});
+
 	it('sends nothing for a New File whose dialog is closed while it waits for that tab', async () => {
 		const reported = vi.spyOn(toast, 'error');
 		seed({ 'app/lib/x.js': 'saved x' });
@@ -1478,6 +1493,32 @@ describe('another tab on the same instance', () => {
 		expect(reported).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		['the page is left', ({ unmount }: RenderResult) => unmount()],
+		['the session loses write access', ({ rerender }: RenderResult) => {
+			writeAccess.denied = true;
+			rerender(editorTree());
+		}],
+	])('sends nothing for a New File still waiting for that tab when %s', async (_, leave) => {
+		const reported = vi.spyOn(toast, 'error');
+		seed({ 'app/lib/x.js': 'saved x' });
+		const rendered = renderEditor();
+		await open('app/lib');
+		const endRename = (await startRename(anotherTab(), 'ins-1', 'instance'))!;
+		await otherWrites[0][2]();
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		leave(rendered);
+
+		await waitFor(async () => expect(await waiting()).toBe(0));
+		act(() => endRename());
+		await waitFor(async () => expect(await lockCount()).toBe(0));
+		await act(async () => {});
+		expect(writesOf('app/lib/y.js')).toEqual([]);
+		expect(queryClient.getMutationCache().getAll().map(mutation => mutation.state.status)).toEqual(['success']);
+		expect(reported).not.toHaveBeenCalled();
+	});
+
 	it('sends nothing for an upload cancelled while it waits for that tab, and says so', async () => {
 		const progress = vi.spyOn(toast, 'loading');
 		const reported = vi.spyOn(toast, 'error');
@@ -1491,7 +1532,6 @@ describe('another tab on the same instance', () => {
 		const cancel = progress.mock.calls.at(-1)![1]!.action as unknown as { onClick: () => void };
 		act(() => cancel.onClick());
 
-		// It stops waiting at once, before that tab is done.
 		await waitFor(async () => expect(await waiting()).toBe(0));
 		await waitFor(() =>
 			expect(reported).toHaveBeenCalledWith(
@@ -1814,6 +1854,35 @@ describe('an upload', () => {
 		await upload('a.js', 'uploaded a');
 
 		await waitFor(() => expect(editor().value).toBe('uploaded a'));
+	});
+
+	it('sends none of its later files once the instance is signed out of and into again', async () => {
+		const reported = vi.spyOn(toast, 'error');
+		const uploaded = vi.spyOn(toast, 'success');
+		seed({ 'app/x.js': 'saved x' });
+		renderEditor();
+		await openFile('app/x.js', 'saved x');
+		const firstLanded = hold('set_component_file', 'app/a.js');
+		const input = document.getElementById('dropTarget') as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, {
+				target: { files: [new File(['uploaded a'], 'a.js'), new File(['uploaded b'], 'b.js')] },
+			});
+		});
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await firstLanded();
+
+		await waitFor(() =>
+			expect(reported).toHaveBeenCalledWith(
+				expect.anything(),
+				expect.objectContaining({ description: 'The session ended before app/b.js was written.' }),
+			)
+		);
+		expect(writesOf('app/a.js')).toEqual(['uploaded a']);
+		expect(writesOf('app/b.js')).toEqual([]);
+		expect(uploaded).not.toHaveBeenCalled();
 	});
 });
 

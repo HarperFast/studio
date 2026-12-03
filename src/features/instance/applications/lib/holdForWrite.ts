@@ -6,18 +6,24 @@ import {
 	type SetComponentFileRequest,
 } from '@/integrations/api/instance/applications/setComponentFile';
 
+export interface HoldForWriteOptions {
+	signal?: AbortSignal;
+	/** The instance's sign-out generation the write belongs to, if it began before this call. */
+	signOutGeneration?: number;
+}
+
 /**
  * Runs `write`, a write of `path` that isn't an editor save, under the locks an editor save of `path` takes. It
- * rejects without running `write` once `signal` aborts the wait, or when the instance was signed out of meanwhile.
- * `write` gets that check, to run again before it sends anything after an `await` of its own.
+ * rejects without running `write` once `signal` aborts the wait, or when the instance was signed out of since
+ * `signOutGeneration`, by default since this call. `write` gets that check, to run again before it sends anything after
+ * an `await` of its own.
  */
 export function holdForWrite<T>(
 	entityId: string,
 	path: string,
 	write: (assertSession: () => void) => Promise<T>,
-	signal?: AbortSignal,
+	{ signal, signOutGeneration = authStore.getSignOutGeneration(entityId) }: HoldForWriteOptions = {},
 ): Promise<T> {
-	const signOutGeneration = authStore.getSignOutGeneration(entityId);
 	const assertSession = () => {
 		if (authStore.getSignOutGeneration(entityId) !== signOutGeneration) {
 			throw new Error(`The session ended before ${path} was written.`);
@@ -29,6 +35,9 @@ export function holdForWrite<T>(
 	}, signal);
 }
 
-export function setComponentFileHeld(request: SetComponentFileRequest, signal?: AbortSignal): Promise<unknown> {
-	return holdForWrite(request.entityId, `${request.project}/${request.file}`, () => setComponentFile(request), signal);
+export function setComponentFileHeld(
+	request: SetComponentFileRequest,
+	options?: HoldForWriteOptions,
+): Promise<unknown> {
+	return holdForWrite(request.entityId, `${request.project}/${request.file}`, () => setComponentFile(request), options);
 }

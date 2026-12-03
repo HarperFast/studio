@@ -17,7 +17,9 @@
  * plain text editor (see ContentViewer).
  */
 import { Button } from '@/components/ui/button';
+import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import {
 	discardEditorFileContentIfSaved,
 	editorFileContentKey,
@@ -27,14 +29,14 @@ import { useEditorView } from '@/features/instance/applications/hooks/useEditorV
 import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
 import { SecretRow, SecretsManager } from '@/features/instance/secrets/SecretsManager';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
-import { useDeleteEnvValue, useSetEnvValue } from '@/integrations/api/instance/applications/envValues';
+import { deleteEnvValue, type EnvValueResponse, setEnvValue } from '@/integrations/api/instance/applications/envValues';
 import {
 	getComponentFileQueryKey,
 	getComponentFileQueryOptions,
 	GetComponentFileResponse,
 } from '@/integrations/api/instance/applications/getComponentFile';
 import { parseEnv, removeEnvKeys, renderMaskedEnv, upsertEnvValues } from '@/lib/env/envFile';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CodeIcon, ShieldCheckIcon, Table2Icon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { TextEditorView } from '../TextEditorView';
@@ -81,11 +83,10 @@ export function EnvEditorView() {
 	/*
 	 Persistence, per mode. Plaintext-mode writes are the editor's own save, which settles the query
 	 cache (the EditorViewProvider derives the opened contents from it) and waits for renames. Protected-
-	 mode writes go through the key-level operations, whose responses carry the resulting key list, and wait for
-	 renames the same way.
+	 mode writes go through the key-level operations, whose responses carry the resulting key list.
 	 */
-	const { mutateAsync: setEnvValueAsync } = useSetEnvValue();
-	const { mutateAsync: deleteEnvValueAsync } = useDeleteEnvValue();
+	const setEnvValueAsync = useHeldKeyWrite(setEnvValue);
+	const deleteEnvValueAsync = useHeldKeyWrite(deleteEnvValue);
 
 	const writeWholeFile = useCallback(async (next: string) => {
 		const included = updatedFileContent;
@@ -105,39 +106,23 @@ export function EnvEditorView() {
 
 	const onSet = useCallback(async (key: string, value: string) => {
 		if (isProtected) {
-			const response = await holdForWrite(
-				instanceParams.entityId,
-				path,
-				() => setEnvValueAsync({ ...instanceParams, project, file, key, value }),
-			);
+			const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+			const response = await setEnvValueAsync({ ...instanceParams, project, file, key, value, signOutGeneration });
 			applyProtectedKeys(response.keys);
 		} else {
 			await writeWholeFile(upsertEnvValues(rawText ?? '', { [key]: value }));
 		}
-	}, [isProtected, setEnvValueAsync, instanceParams, path, project, file, applyProtectedKeys, writeWholeFile, rawText]);
+	}, [isProtected, setEnvValueAsync, instanceParams, project, file, applyProtectedKeys, writeWholeFile, rawText]);
 
 	const onDelete = useCallback(async (key: string) => {
 		if (isProtected) {
-			const response = await holdForWrite(
-				instanceParams.entityId,
-				path,
-				() => deleteEnvValueAsync({ ...instanceParams, project, file, key }),
-			);
+			const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+			const response = await deleteEnvValueAsync({ ...instanceParams, project, file, key, signOutGeneration });
 			applyProtectedKeys(response.keys);
 		} else {
 			await writeWholeFile(removeEnvKeys(rawText ?? '', key));
 		}
-	}, [
-		isProtected,
-		deleteEnvValueAsync,
-		instanceParams,
-		path,
-		project,
-		file,
-		applyProtectedKeys,
-		writeWholeFile,
-		rawText,
-	]);
+	}, [isProtected, deleteEnvValueAsync, instanceParams, project, file, applyProtectedKeys, writeWholeFile, rawText]);
 
 	const [selectedName, setSelectedName] = useState<string | undefined>(undefined);
 	const onRefresh = useCallback(() => refetch(), [refetch]);
@@ -212,4 +197,19 @@ export function EnvEditorView() {
 			</SecretsManager>
 		</div>
 	);
+}
+
+interface HeldKeyWrite extends Pick<InstanceClientIdConfig, 'entityId'> {
+	/** The instance's sign-out generation when the person asked for the write, so a sign-out while offline drops it. */
+	signOutGeneration: number;
+}
+
+/** A key write held like a save, inside its mutation, so one paused offline holds nothing until it runs. */
+function useHeldKeyWrite<T extends { project: string; file: string }>(send: (request: T) => Promise<EnvValueResponse>) {
+	return useMutation({
+		mutationFn: (request: T & HeldKeyWrite) =>
+			holdForWrite(request.entityId, `${request.project}/${request.file}`, () => send(request), {
+				signOutGeneration: request.signOutGeneration,
+			}),
+	}).mutateAsync;
 }

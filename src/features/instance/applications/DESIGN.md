@@ -98,16 +98,25 @@ goes ahead. A folder rename holds the instance exclusively from its first move u
 that drop takes every file under it and Web Locks have no lock on a prefix. Once it holds that lock it lists the
 folder's files from the instance, since this tab's tree can lack one another tab made. Each takes the instance first and
 then its paths in sorted order, all before sending anything, so two tabs can never each hold what the other waits for.
-Lock names carry the instance id and the path and nothing more, since any script on the page can list them.
+Lock names carry the instance id and the path and nothing more, since any script on the page can list them. The path is
+the file the instance resolves it to, without `.` or empty segments ([`plainPath`](lib/plainPath.ts)), so `app/./a.js`
+and `app/a.js` take one lock. Harper refuses any file path containing `..` (harper
+`v5.4.1:components/operationsValidation.ts:114`), so no lock needs to resolve one.
+
+A write holds its locks until its answer comes back. One that gets no verdict (no response, as after a timeout or a
+dropped connection, or a 502, 503 or 504: `isUnansweredWrite`) lets go of them when it fails, though the instance may
+still apply it later. A folder rename that starts then can drop the file it writes, or the write can land after the drop
+and bring the old folder back holding just that file. So what this section promises about a write assumes the write
+was answered.
 
 The other writes of a path hold what a save holds ([`holdForWrite`](lib/holdForWrite.ts), #2176): New File and New
 Folder, each file of an upload, the assistant's `setComponentFile` tool, the `.env` view's key writes to a protected
 file, and the Scheduled jobs page's rewrite of an app's config file, which holds them through its check that the file is
-unchanged. So a folder rename's drop can't take a file another tab made in the folder while the rest moved. They wait
-within a tab too, since Web Locks don't tell one tab from another. An upload holds each file only while writing it, so a
-folder rename can land between two of its files, which then end up on either side of it, neither lost. Like a save, one
-that waited out a rename onto its path still writes it, over what the rename put there: New File and an upload asked
-about overwriting before they waited, not after.
+unchanged. So a folder rename's drop can't take a file another tab made in the folder while the rest moved, once that
+write was answered. They wait within a tab too, since Web Locks don't tell one tab from another. An upload holds each
+file only while writing it, so a folder rename can land between two of its files, which then end up on either side of
+it, neither lost. Like a save, one that waited out a rename onto its path still writes it, over what the rename put
+there: New File and an upload asked about overwriting before they waited, not after.
 
 A save waits inside its mutation, so it reads as saving meanwhile. A file rename or move waits under its progress toast,
 and a folder rename in its pending dialog. While a rename waits for another tab, or a folder rename lists its files, the
@@ -115,10 +124,14 @@ toast's Cancel or closing the dialog gives it up before it writes anything, and 
 is moving files, the toast's Cancel stops it before its next step, and so does closing the Rename dialog or leaving the
 page while the dialog is open (#2176); a move dragged in the tree has only the toast. A file it read but hadn't copied
 stays where it was, one it copied but hadn't dropped is at both paths, and the toast counts the steps that were done. A
-folder whose files didn't all move keeps its old folder. An upload's Cancel, or closing New File's dialog, gives up a
-write still waiting the same way. A write of any kind whose instance was signed out of while it waited sends nothing,
-since the next session's credentials would carry it; the Scheduled jobs page checks again after its re-read. A save that waited out another tab's rename of its file still writes the path it was sent for, so the
-file comes back there with what was saved, beside the renamed copy, rather than being lost. Without Web Locks (an
+folder whose files didn't all move keeps its old folder. An upload's Cancel gives up a write still waiting the same way,
+and so does closing New File's dialog, or leaving the page while it waits. A write of any kind whose instance was signed
+out of while it waited sends nothing, since the next session's credentials would carry it. The Scheduled jobs page
+checks again after its re-read. An upload checks each file against the session it began in, so a sign-out and sign-in
+between two of its files stops it there, with the error toast and the rest unsent. A `.env` key write checks against the
+session it was asked for in, and takes its locks inside its mutation like a save, so one paused for a lost connection
+holds nothing meanwhile. A save that waited out another tab's rename of its file still writes the path it was sent for,
+so the file comes back there with what was saved, beside the renamed copy, rather than being lost. Without Web Locks (an
 insecure context, an older browser), or when they refuse a request (logged with `console.debug`, which RUM doesn't
 collect), only the tab's own interlock holds, and the other writes wait for nothing. Another browser can still
 interleave; closing that needs renames the server makes atomic. So can three kinds of write that take none of these

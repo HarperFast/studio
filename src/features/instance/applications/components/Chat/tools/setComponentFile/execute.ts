@@ -1,4 +1,5 @@
 import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
+import { plainPath } from '@/features/instance/applications/lib/plainPath';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { emitToListeners } from '@/lib/events/listener';
 import { queryClient } from '@/react-query/queryClient';
@@ -13,12 +14,12 @@ export async function execute(
 	{ input: { path, encoding, payload }, instanceClientParams }: ExecuteParams<z.infer<typeof inputSchema>>,
 ): Promise<Output> {
 	try {
-		const parts = path.split('/');
-		const project = parts.shift()!;
-		const file = parts.join('/');
+		const [project, ...rest] = path.split('/');
+		const file = plainPath(rest.join('/'));
+		const target = `${project}/${file}`;
 		// The check runs under the lock too, so it reads the file the write would replace.
-		const written = await holdForWrite(instanceClientParams.entityId, `${project}/${file}`, async (assertSession) => {
-			const refusal = await protectedEnvWriteRefusal(instanceClientParams, path);
+		const written = await holdForWrite(instanceClientParams.entityId, target, async (assertSession) => {
+			const refusal = await protectedEnvWriteRefusal(instanceClientParams, target);
 			if (refusal) {
 				return { refusal };
 			}

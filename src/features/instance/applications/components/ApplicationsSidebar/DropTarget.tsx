@@ -59,6 +59,8 @@ export function DropTarget() {
 		if (targetProject === false || targetProject === undefined || targetPath === false || targetPath === undefined) {
 			return;
 		}
+		// Every file belongs to the session the upload began in, not to one signed into since.
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
 
 		const filesToUpload: FileWithPath[] = [];
 		const filesRejected: FileRejection[] = rawRejectedFiles.slice();
@@ -150,7 +152,7 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 					project: targetProject,
 					encoding: 'base64',
 					payload: dataURLResult.slice(encodingIndex + demarcation.length),
-				}, cancellation.signal).then(() => true, (error: unknown) => {
+				}, { signal: cancellation.signal, signOutGeneration }).then(() => true, (error: unknown) => {
 					if (error === cancellation.signal.reason) {
 						return false;
 					}

@@ -1,4 +1,5 @@
 /** The rules are in `../DESIGN.md`, under "Saving a file". */
+import { plainPath } from '@/features/instance/applications/lib/plainPath';
 import type { SetComponentFileRequest } from '@/integrations/api/instance/applications/setComponentFile';
 import type { QueryClient } from '@tanstack/react-query';
 
@@ -79,8 +80,9 @@ function instanceLockName(entityId: string) {
 	return `Studio:EditorFiles:${encodeURIComponent(entityId)}`;
 }
 
+// By the file the instance resolves the path to, so every spelling of a file takes the same lock.
 function fileLockName(entityId: string, path: string) {
-	return `Studio:EditorFile:${encodeURIComponent(entityId)}:${path}`;
+	return `Studio:EditorFile:${encodeURIComponent(entityId)}:${plainPath(path)}`;
 }
 
 function renameLocks(entityId: string, scope: RenameScope): LockSpec[] {
@@ -89,8 +91,9 @@ function renameLocks(entityId: string, scope: RenameScope): LockSpec[] {
 	}
 	return [
 		{ name: instanceLockName(entityId), mode: 'shared' },
-		...[...new Set(scope.paths)].sort().map(path => ({
-			name: fileLockName(entityId, path),
+		// Deduplicated and sorted by name, so two spellings of one file take it once, in the order every tab does.
+		...[...new Set(scope.paths.map(path => fileLockName(entityId, path)))].sort().map(name => ({
+			name,
 			mode: 'exclusive' as const,
 		})),
 	];

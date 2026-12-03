@@ -36,13 +36,16 @@ const notSent = Symbol('not sent');
 export function AddDirectoryOrFileModal() {
 	const { value: type, trigger } = useWatchedValue('ShowAddDirectoryOrFileModalType', false);
 	const canWrite = useInstanceOperationPermission('set_component_file');
+	const cancelOnClose = useRef<AbortController>(undefined);
 	useEffect(() => {
 		if (type && !canWrite) {
+			cancelOnClose.current?.abort();
 			setWatchedValue('ShowAddDirectoryOrFileModalType', false);
 		}
 	}, [type, canWrite]);
+	// Leaving the page gives up a write still waiting, as closing the dialog does.
+	useEffect(() => () => cancelOnClose.current?.abort(), []);
 
-	const cancelOnClose = useRef<AbortController>(undefined);
 	const closeModal = useCallback(() => {
 		cancelOnClose.current?.abort();
 		setWatchedValue('ShowAddDirectoryOrFileModalType', false);
@@ -62,7 +65,7 @@ export function AddDirectoryOrFileModal() {
 	const { mutate: addFolderFile, isPending } = useSetComponentFile({
 		mutationFn: request => {
 			const signal = cancelOnClose.current?.signal;
-			return setComponentFileHeld(request, signal).catch((error: unknown) => {
+			return setComponentFileHeld(request, { signal }).catch((error: unknown) => {
 				if (signal?.aborted && error === signal.reason) {
 					return notSent;
 				}
