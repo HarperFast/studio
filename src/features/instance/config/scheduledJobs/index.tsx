@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import { PageNotice } from '@/features/instance/config/PageNotice';
 import { useLoadedInstanceVersion } from '@/features/instance/useLoadedInstanceVersion';
 import { useInstanceManagePermission } from '@/hooks/usePermissions';
@@ -272,23 +273,28 @@ function ScheduledJobsPage() {
 		}
 		const { app, job, baseText } = dialog.target;
 		const handlerFile = handlerModulePath(draft.handler);
-		save.mutate({ app, baseText, handlerFile, change: (text) => writeJob(text, job?.index, draft) }, {
-			onSuccess: ({ file }) => {
-				closeDialog();
-				wrote();
-				toast.success(`${job ? 'Saved' : 'Added'} ${draft.name}`, {
-					description: `${app.name}/${file} is saved. Restart for Harper to run the change.`,
-				});
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		save.mutate(
+			{ app, baseText, handlerFile, signOutGeneration, change: (text) => writeJob(text, job?.index, draft) },
+			{
+				onSuccess: ({ file }) => {
+					closeDialog();
+					wrote();
+					toast.success(`${job ? 'Saved' : 'Added'} ${draft.name}`, {
+						description: `${app.name}/${file} is saved. Restart for Harper to run the change.`,
+					});
+				},
+				onError: onWriteError,
 			},
-			onError: onWriteError,
-		});
+		);
 	};
 	const onRemove = () => {
 		if (!removing?.open) {
 			return;
 		}
 		const { app, job, baseText } = removing.target;
-		save.mutate({ app, baseText, change: (text) => removeJob(text ?? '', job.index) }, {
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		save.mutate({ app, baseText, signOutGeneration, change: (text) => removeJob(text ?? '', job.index) }, {
 			onSuccess: () => {
 				closeRemoving();
 				wrote();

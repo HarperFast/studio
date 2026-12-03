@@ -121,6 +121,13 @@ export function DropTarget() {
 			let uploadedBytes = 0;
 			let counter = 0;
 			for (const file of filesToUpload) {
+				const filePath = getFilePath(targetPath, file);
+				const cancelled = () =>
+					filesRejected.push({ file, errors: [{ message: `${filePath} cancelled`, code: 'cancelled' }] });
+				if (cancellation.signal.aborted) {
+					cancelled();
+					continue;
+				}
 				counter += 1;
 
 				toast.loading(`Upload in progress...`, {
@@ -135,7 +142,6 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 					action: toastCancelAction,
 				});
 
-				const filePath = getFilePath(targetPath, file);
 				const dataURLResponse = await readAsDataURL(file);
 				const dataURLResult = dataURLResponse.target?.result as string | undefined;
 				if (!dataURLResult) {
@@ -146,7 +152,7 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 				if (encodingIndex === -1) {
 					throw new Error(`Invalid data URL format for file: ${file.name}`);
 				}
-				const sent = !cancellation.signal.aborted && await setComponentFileHeld({
+				const sent = await setComponentFileHeld({
 					...instanceParams,
 					file: filePath,
 					project: targetProject,
@@ -162,15 +168,7 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 					forgetReplacedPath(queryClient, instanceParams.entityId, `${targetProject}/${filePath}`);
 					uploadedBytes += file.size;
 				} else {
-					filesRejected.push({
-						file,
-						errors: [
-							{
-								message: `${filePath} cancelled`,
-								code: 'cancelled',
-							},
-						],
-					});
+					cancelled();
 				}
 			}
 
@@ -199,7 +197,8 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 			} else {
 				// Note: this console.log is deliberate. It lets developers know all the files that were rejected.
 				console.log(filesRejected);
-				toast.error(cancellation.signal.aborted ? 'Cancelled uploads' : 'Rejected uploads', {
+				const anyCancelled = filesRejected.some(rejected => rejected.errors.some(error => error.code === 'cancelled'));
+				toast.error(anyCancelled ? 'Cancelled uploads' : 'Rejected uploads', {
 					id,
 					action: toastOKAction,
 					descriptionClassName: 'whitespace-pre-line overflow-y-auto',

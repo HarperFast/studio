@@ -24,6 +24,8 @@ interface SaveAppJobsVariables {
 	change: (text: string | undefined) => string;
 	/** The handler's module, for a change that writes a job: it must still be in the app. */
 	handlerFile?: string;
+	/** The instance's sign-out generation when the person asked for the save; by default, when it starts. */
+	signOutGeneration?: number;
 }
 
 /**
@@ -35,11 +37,12 @@ export function saveAppJobs(
 	params: InstanceClientIdConfig & InstanceTypeConfig,
 	variables: SaveAppJobsVariables,
 ): Promise<{ file: string }> {
-	const { app } = variables;
+	const { app, signOutGeneration } = variables;
 	return holdForWrite(
 		params.entityId,
 		`${app.name}/${app.configFile ?? 'config.yaml'}`,
 		assertSession => checkAndSave(params, variables, assertSession),
+		{ signOutGeneration },
 	);
 }
 
@@ -76,7 +79,8 @@ async function checkAndSave(
 export function useSaveAppJobs(params: InstanceClientIdConfig & InstanceTypeConfig) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (variables: SaveAppJobsVariables) => saveAppJobs(params, variables),
+		// The session is the one the person clicked in: a save paused offline runs only once back online.
+		mutationFn: (variables: SaveAppJobsVariables & { signOutGeneration: number }) => saveAppJobs(params, variables),
 		// The dialog shows the failure beside the change it refused.
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {

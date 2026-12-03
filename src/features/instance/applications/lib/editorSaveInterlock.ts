@@ -91,7 +91,6 @@ function renameLocks(entityId: string, scope: RenameScope): LockSpec[] {
 	}
 	return [
 		{ name: instanceLockName(entityId), mode: 'shared' },
-		// Deduplicated and sorted by name, so two spellings of one file take it once, in the order every tab does.
 		...[...new Set(scope.paths.map(path => fileLockName(entityId, path)))].sort().map(name => ({
 			name,
 			mode: 'exclusive' as const,

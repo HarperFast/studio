@@ -59,6 +59,8 @@ export function useRenameFiles() {
 			cancellation.abort();
 		}
 		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		const signedOut = () => authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+		const givenUp = () => cancellation.signal.aborted || signedOut();
 		const starting = startedByCaller
 			? Promise.resolve(() => undefined)
 			: startRename(queryClient, instanceParams.entityId, {
@@ -98,25 +100,19 @@ export function useRenameFiles() {
 		}
 
 		const endRename = await starting;
-		if (
-			!endRename || cancellation.signal.aborted
-			|| authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration
-		) {
+		if (!endRename || givenUp()) {
 			endRename?.();
 			toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
 			return false;
 		}
 		try {
-			const givenUp = () =>
-				cancellation.signal.aborted
-				|| authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
 			await readEnvFilesBeforeMoving(instanceParams, actualChanges, givenUp);
 			if (givenUp()) {
 				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
 				return false;
 			}
 			for (const change of actualChanges) {
-				if (cancellation.signal.aborted) {
+				if (givenUp()) {
 					break;
 				}
 				const oldParts = change.from.split('/');
@@ -133,7 +129,7 @@ export function useRenameFiles() {
 					encoding: 'base64',
 				});
 				stepForward();
-				if (cancellation.signal.aborted) {
+				if (givenUp()) {
 					break;
 				}
 
@@ -146,7 +142,7 @@ export function useRenameFiles() {
 				});
 				forgetReplacedPath(queryClient, instanceParams.entityId, change.to);
 				stepForward();
-				if (cancellation.signal.aborted) {
+				if (givenUp()) {
 					break;
 				}
 
@@ -184,7 +180,9 @@ export function useRenameFiles() {
 				duration: 10000,
 				action: { label: 'OK', onClick: () => undefined },
 			});
-			void reloadRootEntries();
+			if (!signedOut()) {
+				void reloadRootEntries();
+			}
 			return false;
 		} finally {
 			endRename();
@@ -216,6 +214,10 @@ export function useRenameFiles() {
 			});
 		}
 
+		// The tree is the signed-out session's, so the reload would refuse and there is nothing to select in it.
+		if (signedOut()) {
+			return currentStep >= totalSteps;
+		}
 		void reloadRootEntries();
 
 		setSelectedItems(selectedItems => {
@@ -240,8 +242,8 @@ export function useRenameFiles() {
 			return focusedItem;
 		});
 
-		// false when the user cancelled partway, so callers don't treat a partial
-		// move as a completed rename.
+		// false when it stopped partway, on Cancel or a sign-out, so callers don't
+		// treat a partial move as a completed rename.
 		return currentStep >= totalSteps;
 	}, [instanceParams, queryClient, reloadRootEntries, setFocusedItem, setSelectedItems]);
 }

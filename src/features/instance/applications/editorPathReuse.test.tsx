@@ -20,7 +20,7 @@ import { setWatchedValue } from '@/lib/events/watcher';
 import { clearSessionStorage } from '@/lib/storage/clearSessionStorage';
 import { readSessionValue } from '@/lib/storage/sessionStorageStore';
 import { FakeLockManager } from '@/test/fakeWebLocks';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, configure, fireEvent, render, type RenderResult, screen, waitFor } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import type { ReactNode } from 'react';
@@ -1543,6 +1543,39 @@ describe('another tab on the same instance', () => {
 		await waitFor(async () => expect(await lockCount()).toBe(0));
 		expect(writesOf('app/lib/y.js')).toEqual([]);
 	});
+
+	it('reads none of the files after an upload cancelled while it waits for that tab, and lists them cancelled', async () => {
+		const progress = vi.spyOn(toast, 'loading');
+		const reported = vi.spyOn(toast, 'error');
+		const read = vi.spyOn(FileReader.prototype, 'readAsDataURL');
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		const endRename = (await startRename(anotherTab(), 'ins-1', 'instance'))!;
+		const first = new File(['uploaded y'], 'y.js');
+		const second = new File(['uploaded z'], 'z.js');
+		const input = document.getElementById('dropTarget') as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, { target: { files: [first, second] } });
+		});
+		await waitFor(async () => expect(await waiting()).toBe(1));
+
+		const cancel = progress.mock.calls.at(-1)![1]!.action as unknown as { onClick: () => void };
+		act(() => cancel.onClick());
+
+		await waitFor(() =>
+			expect(reported).toHaveBeenCalledWith(
+				'Cancelled uploads',
+				expect.objectContaining({ description: 'lib/y.js cancelled\nlib/z.js cancelled' }),
+			)
+		);
+		expect(read.mock.calls.map(([file]) => file)).toEqual([first]);
+		expect(progress.mock.calls.filter(([, options]) => String(options?.description).includes('z.js'))).toEqual([]);
+		act(() => endRename());
+		await waitFor(async () => expect(await lockCount()).toBe(0));
+		expect(writesOf('app/lib/y.js')).toEqual([]);
+		expect(writesOf('app/lib/z.js')).toEqual([]);
+	});
 });
 
 describe('a rename whose dialog is closed while it moves files', () => {
@@ -1598,6 +1631,85 @@ describe('a rename whose dialog is closed while it moves files', () => {
 		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
 		expect([...files.keys()]).toEqual(['app/src/a.js']);
 		expect([...directories].filter(directory => isAtOrUnder(directory, 'app/lib'))).toEqual([]);
+	});
+});
+
+describe('a rename signed out of while it moves files', () => {
+	it('sends no step after the one in flight, keeps the old folder, and counts the steps it did', async () => {
+		const cancelled = vi.spyOn(toast, 'warning');
+		seed({ 'app/lib/a.js': 'saved a', 'app/lib/b.js': 'saved b' });
+		renderEditor();
+		await open('app/lib');
+		const copied = hold('set_component_file', 'app/src/a.js');
+		act(() => setWatchedValue('ShowRenameFileModal', true));
+		const input = await screen.findByLabelText('Name');
+		fireEvent.change(input, { target: { value: 'src' } });
+		fireEvent.submit(input.closest('form')!);
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await copied();
+
+		await waitFor(() =>
+			expect(cancelled).toHaveBeenCalledWith(
+				'Rename Cancelled',
+				expect.objectContaining({ description: '2 of 6 steps completed.' }),
+			)
+		);
+		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
+		const operations = harness.post.mock.calls.map(([, body]) => body as OperationBody);
+		expect(operations.filter(body => body.operation === 'drop_component')).toEqual([]);
+		expect(operations.filter(body => body.file === 'lib/b.js' || body.file === 'src/b.js')).toEqual([]);
+		expect(files.get('app/lib/a.js')).toBe('saved a');
+		expect(files.get('app/lib/b.js')).toBe('saved b');
+	});
+
+	it('reports a step that fails after the sign-out without reloading the tree it left', async () => {
+		const failed = vi.spyOn(toast, 'error');
+		seed({ 'app/lib/a.js': 'saved a', 'app/lib/b.js': 'saved b' });
+		renderEditor();
+		await open('app/lib');
+		const copied = hold('set_component_file', 'app/src/a.js');
+		harness.refused.add('set_component_file:app/src/a.js');
+		act(() => setWatchedValue('ShowRenameFileModal', true));
+		const input = await screen.findByLabelText('Name');
+		fireEvent.change(input, { target: { value: 'src' } });
+		fireEvent.submit(input.closest('form')!);
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+		const sentBefore = harness.post.mock.calls.length;
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await copied();
+
+		await waitFor(() => expect(failed).toHaveBeenCalledWith('Rename Failed', expect.anything()));
+		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
+		const sentAfter = harness.post.mock.calls.slice(sentBefore).map(([, body]) => (body as OperationBody).operation);
+		expect(sentAfter).toEqual([]);
+		expect(files.get('app/lib/a.js')).toBe('saved a');
+	});
+});
+
+describe('a New File clicked while offline', () => {
+	afterEach(() => {
+		onlineManager.setOnline(true);
+	});
+
+	it('sends nothing once back online if the instance was signed out of meanwhile', async () => {
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		const mutations = () => queryClient.getMutationCache().getAll().map(mutation => mutation.state);
+		onlineManager.setOnline(false);
+		act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
+		fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'y.js' } });
+		fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		await waitFor(() => expect(mutations().map(mutation => mutation.isPaused)).toEqual([true]));
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		act(() => onlineManager.setOnline(true));
+
+		await waitFor(() => expect(mutations().map(mutation => mutation.status)).toEqual(['error']));
+		expect(writesOf('app/lib/y.js')).toEqual([]);
 	});
 });
 
@@ -1883,6 +1995,33 @@ describe('an upload', () => {
 		expect(writesOf('app/a.js')).toEqual(['uploaded a']);
 		expect(writesOf('app/b.js')).toEqual([]);
 		expect(uploaded).not.toHaveBeenCalled();
+	});
+
+	it('reports its skipped files as rejected, not cancelled, when a Cancel came too late to stop any file', async () => {
+		const progress = vi.spyOn(toast, 'loading');
+		const reported = vi.spyOn(toast, 'error');
+		seed({ 'app/x.js': 'saved x' });
+		renderEditor();
+		await openFile('app/x.js', 'saved x');
+		const landed = hold('set_component_file', 'app/a.js');
+		const input = document.getElementById('dropTarget') as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, { target: { files: [new File(['A=1'], '.env'), new File(['uploaded a'], 'a.js')] } });
+		});
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		const cancel = progress.mock.calls.at(-1)![1]!.action as unknown as { onClick: () => void };
+		act(() => cancel.onClick());
+		await landed();
+
+		await waitFor(() =>
+			expect(reported).toHaveBeenCalledWith(
+				'Rejected uploads',
+				expect.objectContaining({ description: 'Sensitive files and folders starting with . are skipped.' }),
+			)
+		);
+		expect(reported).not.toHaveBeenCalledWith('Cancelled uploads', expect.anything());
+		expect(writesOf('app/a.js')).toEqual(['uploaded a']);
 	});
 });
 

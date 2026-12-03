@@ -14,12 +14,16 @@ import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { LengthLimitedInput } from '@/components/ui/form/LengthLimitedInput';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { forgetReplacedPath } from '@/features/instance/applications/lib/editorPathState';
 import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
-import { useSetComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
+import {
+	type SetComponentFileRequest,
+	useSetComponentFile,
+} from '@/integrations/api/instance/applications/setComponentFile';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
@@ -33,6 +37,9 @@ import { confirmOverwrite } from './confirmOverwrite';
 
 const notSent = Symbol('not sent');
 
+/** `signOutGeneration` is read at the click, since a write paused offline runs only once back online. */
+type NewEntryRequest = SetComponentFileRequest & { signOutGeneration: number };
+
 export function AddDirectoryOrFileModal() {
 	const { value: type, trigger } = useWatchedValue('ShowAddDirectoryOrFileModalType', false);
 	const canWrite = useInstanceOperationPermission('set_component_file');
@@ -43,7 +50,6 @@ export function AddDirectoryOrFileModal() {
 			setWatchedValue('ShowAddDirectoryOrFileModalType', false);
 		}
 	}, [type, canWrite]);
-	// Leaving the page gives up a write still waiting, as closing the dialog does.
 	useEffect(() => () => cancelOnClose.current?.abort(), []);
 
 	const closeModal = useCallback(() => {
@@ -62,10 +68,10 @@ export function AddDirectoryOrFileModal() {
 	} = useEditorView();
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
-	const { mutate: addFolderFile, isPending } = useSetComponentFile({
-		mutationFn: request => {
+	const { mutate: addFolderFile, isPending } = useSetComponentFile<NewEntryRequest>({
+		mutationFn: ({ signOutGeneration, ...request }) => {
 			const signal = cancelOnClose.current?.signal;
-			return setComponentFileHeld(request, { signal }).catch((error: unknown) => {
+			return setComponentFileHeld(request, { signal, signOutGeneration }).catch((error: unknown) => {
 				if (signal?.aborted && error === signal.reason) {
 					return notSent;
 				}
@@ -102,6 +108,7 @@ export function AddDirectoryOrFileModal() {
 		if (!openedEntry || !type) {
 			return;
 		}
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
 		const splitPath = openedEntry.path.split('/');
 		const filePath = (
 			isDirectory(openedEntry)
@@ -128,6 +135,7 @@ export function AddDirectoryOrFileModal() {
 				project: openedEntry.project,
 				payload: type === 'directory' ? undefined : '',
 				...instanceParams,
+				signOutGeneration,
 			},
 			{
 				onSuccess: written => {
