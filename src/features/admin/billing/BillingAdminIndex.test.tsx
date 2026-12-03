@@ -12,6 +12,7 @@ import { BillingCluster } from './queries/getBillingClusters';
 let clusterRows: BillingCluster[] = [];
 let grantRows: AdminClusterGrant[] = [];
 let clustersTruncated = false;
+let grantsTruncated = false;
 let usageRows: Array<Record<string, unknown>> = [];
 
 vi.mock('./queries/getBillingClusters', () => ({
@@ -25,7 +26,7 @@ vi.mock('./queries/getBillingClusters', () => ({
 vi.mock('@/features/admin/grants/queries/getGrants', () => ({
 	getGrantsQueryOptions: () => ({
 		queryKey: ['test-grants', JSON.stringify(grantRows.map((g) => g.id))],
-		queryFn: async () => ({ grants: grantRows, returned: grantRows.length, truncated: false, limit: 500 }),
+		queryFn: async () => ({ grants: grantRows, returned: grantRows.length, truncated: grantsTruncated, limit: 500 }),
 		retry: false,
 	}),
 }));
@@ -120,6 +121,18 @@ describe('BillingAdminIndex', () => {
 	it('flags a running cluster with no grant', async () => {
 		await mount([cluster()], []);
 		expect(coverOf('clu-a')).toBe('None');
+	});
+
+	// A capped grants list cannot show an absence: the missing grant may be one the server left out.
+	it('reads a missing grant as unknown coverage and spend when the grants list was cut short', async () => {
+		grantsTruncated = true;
+		try {
+			await mount([cluster()], []);
+			expect(coverOf('clu-a')).toBe('Unknown');
+			expect(cellOf('clu-a', 4)).toBe('—');
+		} finally {
+			grantsTruncated = false;
+		}
 	});
 
 	// Expected end state, not a problem — the same alarm here would train the reader to ignore it.

@@ -6,8 +6,16 @@ import { isOrganizationRegionId } from '@/features/clusters/upsert/lib/regionLoo
 import { ClusterUsageRegion } from '@/integrations/api/cluster/getClusterUsage';
 import { useQuery } from '@tanstack/react-query';
 
-const money = (amount: number, currency: string) =>
-	new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() }).format(amount / 100);
+/** Stripe amounts are in the currency's smallest unit, which is not always a hundredth (JPY has none). */
+function money(amount: number, currency: string) {
+	try {
+		const format = new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() });
+		return format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+	} catch {
+		// Not a currency code Intl knows: show the raw amount rather than fail the whole panel.
+		return `${amount} ${currency}`;
+	}
+}
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 /** Stripe timestamps are seconds, not milliseconds. */
@@ -130,7 +138,9 @@ export function ClusterBillingDetail({ usage, organizationId }: { usage: FleetUs
 															// Said out loud rather than rendered as a blank amount: the block records an
 															// invoice that this organization's Stripe account does not return.
 															<span className="text-muted-foreground">
-																{invoicesQuery.data?.unavailable
+																{invoicesQuery.isError
+																	? "couldn't load this organization's invoices"
+																	: invoicesQuery.data?.noAccount
 																	? 'no billing account for this organization'
 																	: 'not found in Stripe'}
 															</span>

@@ -3,6 +3,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrganizationPicker } from './OrganizationPicker';
 
@@ -29,12 +30,30 @@ const pastDebounce = async () => {
 	await settle();
 };
 
+/** Holds the value the way a form field does, so the box is read back from it. */
+function Field({ initial, onChange }: { initial: string; onChange: (organizationId: string) => void }) {
+	const [value, setValue] = useState(initial);
+	return (
+		<>
+			<label htmlFor="org">Organization</label>
+			<OrganizationPicker
+				id="org"
+				value={value}
+				onChange={(organizationId) => {
+					setValue(organizationId);
+					onChange(organizationId);
+				}}
+			/>
+			<button type="button" onClick={() => setValue('')}>Reset form</button>
+		</>
+	);
+}
+
 function renderPicker(value = '') {
 	const onChange = vi.fn();
 	render(
 		<QueryClientProvider client={new QueryClient()}>
-			<label htmlFor="org">Organization</label>
-			<OrganizationPicker id="org" value={value} onChange={onChange} />
+			<Field initial={value} onChange={onChange} />
 		</QueryClientProvider>,
 	);
 	return { onChange, box: screen.getByLabelText('Organization') };
@@ -81,6 +100,21 @@ describe('OrganizationPicker', () => {
 		const { box, onChange } = renderPicker('org-1');
 		fireEvent.change(box, { target: { value: 'x' } });
 		expect(onChange).toHaveBeenCalledWith('');
+	});
+
+	it('shows a value it did not choose itself, so a remounted box is never blank over a held org', () => {
+		const { box } = renderPicker('org-1');
+		expect((box as HTMLInputElement).value).toBe('org-1');
+	});
+
+	it('empties the box when the form clears the value', async () => {
+		const { box } = renderPicker();
+		await settle();
+		fireEvent.keyDown(box, { key: 'ArrowDown' });
+		fireEvent.click(screen.getByRole('option', { name: 'org-2 (Beta)' }));
+		expect((box as HTMLInputElement).value).toBe('org-2 (Beta)');
+		fireEvent.click(screen.getByRole('button', { name: 'Reset form' }));
+		expect((box as HTMLInputElement).value).toBe('');
 	});
 
 	it('says when more organizations match than it lists', async () => {

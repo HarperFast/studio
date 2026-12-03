@@ -75,7 +75,6 @@ export function PlanFormModal(
 	const orgOptions = useMemo<MultiSelectOption[]>(
 		() =>
 			(orgResult?.organizations ?? [])
-				.slice(0, ORGANIZATION_OPTIONS_RENDERED)
 				.map((o) => ({ value: o.id, label: formatOrgLabel(o.id, o.name) })),
 		[orgResult],
 	);
@@ -174,6 +173,7 @@ export function PlanFormModal(
 										onChange={field.onChange}
 										placeholder="Every organization"
 										emptyText="No organizations"
+										maxVisibleOptions={ORGANIZATION_OPTIONS_RENDERED}
 									/>
 								</FormItem>
 							)}
