@@ -12,8 +12,9 @@ const SEARCH_DEBOUNCE_MS = 250;
 /**
  * Picks an organization by searching the server as you type, so it works at any number of orgs.
  * Backed by the admin organizations search: relevance-ranked over name and subdomain, and a pasted
- * org or cluster id resolves straight to its organization. Typing after a choice clears it, so the
- * box never shows one org while the form holds another.
+ * org or cluster id resolves straight to its organization. The box shows the form's `value` whenever
+ * one stands (by label when it was chosen here, by id otherwise) and typing clears it, so the box
+ * never shows one org while the form holds another.
  */
 export function OrganizationPicker({ value, onChange, placeholder, ...inputProps }:
 	& { value: string; onChange: (organizationId: string) => void }
@@ -21,6 +22,7 @@ export function OrganizationPicker({ value, onChange, placeholder, ...inputProps
 {
 	const listId = useId();
 	const [text, setText] = useState('');
+	const [chosen, setChosen] = useState<{ id: string; label: string } | null>(null);
 	const [open, setOpen] = useState(false);
 	const [active, setActive] = useState(0);
 	// While a choice stands, its label is in the box; search the default list rather than that label.
@@ -32,7 +34,8 @@ export function OrganizationPicker({ value, onChange, placeholder, ...inputProps
 		const org = organizations[index];
 		if (!org) { return; }
 		onChange(org.id);
-		setText(formatOrgLabel(org.id, org.name));
+		setChosen({ id: org.id, label: formatOrgLabel(org.id, org.name) });
+		setText('');
 		setOpen(false);
 	};
 
@@ -69,7 +72,7 @@ export function OrganizationPicker({ value, onChange, placeholder, ...inputProps
 					aria-activedescendant={open && organizations[active] ? optionId(active) : undefined}
 					autoComplete="off"
 					placeholder={placeholder ?? 'Search by name, subdomain or id'}
-					value={text}
+					value={value ? (chosen?.id === value ? chosen.label : value) : text}
 					onChange={(event) => {
 						setText(event.target.value);
 						setOpen(true);

@@ -9,16 +9,21 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClusterBillingDetail } from './ClusterBillingDetail';
 
+let invoiceRead: () => Promise<unknown> = async () => ({ invoices: [], noAccount: true });
 vi.mock('@/features/admin/billing/queries/getClusterInvoices', () => ({
 	getClusterInvoicesQueryOptions: (organizationId: string, enabled: boolean) => ({
 		queryKey: ['test-invoices', organizationId],
-		queryFn: async () => ({ invoices: [], unavailable: true }),
+		queryFn: () => invoiceRead(),
 		enabled,
 		retry: false,
+		meta: { reportsOwnFailure: true },
 	}),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	invoiceRead = async () => ({ invoices: [], noAccount: true });
+});
 
 const value: UsageValue = { used: 0, limit: 100, unlimited: false, limitKnown: true };
 const metrics = Object.fromEntries(
@@ -109,5 +114,50 @@ describe('ClusterBillingDetail regions', () => {
 		consoleError.mockRestore();
 		expect(screen.getAllByText('US')).toHaveLength(2);
 		expect(logged).not.toMatch(/same key/);
+	});
+});
+
+describe('ClusterBillingDetail invoices', () => {
+	const invoice = (currency: string, amountPaid: number) => ({
+		id: 'in_1',
+		number: 'INV-1',
+		currency,
+		amountPaid,
+		amountDue: amountPaid,
+		periodStart: 1_780_000_000,
+		periodEnd: 1_782_000_000,
+	});
+	const invoiced = region({ stripeInvoiceIds: ['in_1'] });
+
+	it('says an organization without a Stripe account has no billing account', async () => {
+		await mount(invoiced);
+		expect(screen.getByText('no billing account for this organization')).toBeTruthy();
+	});
+
+	it('says a failed read failed, rather than that the organization has no billing account', async () => {
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+		invoiceRead = async () => {
+			throw new Error('Request failed with status code 500');
+		};
+		await mount(invoiced);
+		consoleError.mockRestore();
+		expect(screen.getByText("couldn't load this organization's invoices")).toBeTruthy();
+		expect(screen.queryByText('no billing account for this organization')).toBeNull();
+	});
+
+	it('reads a two-decimal currency in hundredths and a zero-decimal one whole', async () => {
+		invoiceRead = async () => ({ invoices: [invoice('usd', 5000)], noAccount: false });
+		const first = await mount(invoiced);
+		expect(first.container.textContent).toMatch(/50\.00\s+paid/);
+		first.unmount();
+		invoiceRead = async () => ({ invoices: [invoice('jpy', 5000)], noAccount: false });
+		const second = await mount(region({ stripeInvoiceIds: ['in_1'], regionIds: ['global-2'] }));
+		expect(second.container.textContent).toMatch(/5,000\s+paid/);
+	});
+
+	it('shows the raw amount for a currency code it cannot format', async () => {
+		invoiceRead = async () => ({ invoices: [invoice('not-a-currency', 5000)], noAccount: false });
+		const { container } = await mount(invoiced);
+		expect(container.textContent).toContain('5000 not-a-currency paid');
 	});
 });

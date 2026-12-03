@@ -38,13 +38,25 @@ type Cover = { label: string; variant: 'success' | 'warning' | 'destructive' | '
  * with no live grant at all, and one whose grant has lapsed but that the expiry runner has not acted
  * on yet — both mean service is being given away without a decision behind it.
  */
-function coverage(grant: AdminClusterGrant | undefined, status: string | null | undefined): Cover {
+function coverage(
+	grant: AdminClusterGrant | undefined,
+	status: string | null | undefined,
+	grantsCapped = false,
+): Cover {
 	// A terminated cluster having no grant is the expected end state, not a problem — raising the
 	// same alarm there would train the reader to ignore it on the rows that matter.
 	if (TERMINAL.has(status ?? '')) {
 		return { label: '—', variant: 'secondary', title: 'Gone — nothing left to cover' };
 	}
 	if (!grant) {
+		// A capped grants list cannot show an absence: the cluster's grant may be one of the omitted.
+		if (grantsCapped) {
+			return {
+				label: 'Unknown',
+				variant: 'secondary',
+				title: "The grants list was cut short, so this cluster's grant may be missing from it",
+			};
+		}
 		return { label: 'None', variant: 'destructive', title: 'No grant covers this cluster' };
 	}
 	if (grant.isActive === false) {
@@ -117,6 +129,7 @@ export function BillingAdminIndex() {
 		}
 		return map;
 	}, [grantsQuery.data]);
+	const grantsCapped = grantsQuery.data?.truncated === true;
 
 	const planById = useMemo(() => new Map((plans ?? []).map((p) => [p.id, p])), [plans]);
 
@@ -131,7 +144,9 @@ export function BillingAdminIndex() {
 			.filter((cluster) => {
 				if (showTerminated !== 'true' && TERMINAL.has(cluster.status ?? '')) { return false; }
 				const grant = grantByCluster.get(cluster.id);
-				if (cover !== ANY && coverage(grant, cluster.status).label.toLowerCase() !== cover) { return false; }
+				if (cover !== ANY && coverage(grant, cluster.status, grantsCapped).label.toLowerCase() !== cover) {
+					return false;
+				}
 				if (!q) { return true; }
 				return cluster.id.toLowerCase().includes(q)
 					|| cluster.name.toLowerCase().includes(q)
@@ -139,7 +154,7 @@ export function BillingAdminIndex() {
 					|| (cluster.organizationName ?? '').toLowerCase().includes(q);
 			})
 			.map((cluster) => ({ cluster, grant: grantByCluster.get(cluster.id) }));
-	}, [clustersQuery.data, grantByCluster, search, cover, showTerminated]);
+	}, [clustersQuery.data, grantByCluster, grantsCapped, search, cover, showTerminated]);
 
 	/**
 	 * Only a live Stripe- or contract-billed grant turns a cluster's plans into spend. `isActive` is
@@ -175,6 +190,8 @@ export function BillingAdminIndex() {
 		plansOnCluster: { planId: string; regionId?: string | null }[] | null | undefined,
 		grant: AdminClusterGrant | undefined,
 	) => {
+		// With the grants list capped, a missing grant is unknown coverage, not a known $0.
+		if (!grant && grantsCapped) { return '—'; }
 		if (!billable(grant)) { return price.format(0); }
 		const cost = periodCost(plansOnCluster);
 		return cost == null ? '—' : price.format(cost);
@@ -305,7 +322,7 @@ export function BillingAdminIndex() {
 										</TableHeader>
 										<TableBody>
 											{rows.map(({ cluster, grant }) => {
-												const badge = coverage(grant, cluster.status);
+												const badge = coverage(grant, cluster.status, grantsCapped);
 												const regions = cluster.plans ?? [];
 												const usage = usageByCluster.get(cluster.id);
 												const isOpen = expanded === cluster.id;
