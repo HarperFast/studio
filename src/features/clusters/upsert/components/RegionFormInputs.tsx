@@ -316,10 +316,13 @@ export function RegionFormInputs({
 												disabled={disabled || !canUseCustomRegions}
 											/>
 										</FormControl>
-										<p className="text-xs text-muted-foreground">
-											{pluralize(organizationSelection.instanceCount * (entryQuantity ?? 1), 'instance', 'instances')}
-										</p>
-										<FormMessage />
+										{/* One element: the subgrid has three rows, and a fourth child lands on top of the third. */}
+										<div data-slot="units-notes" className="grid gap-1">
+											<p className="text-xs text-muted-foreground">
+												{pluralize(organizationSelection.instanceCount * (entryQuantity ?? 1), 'instance', 'instances')}
+											</p>
+											<FormMessage />
+										</div>
 									</FormItem>
 								)}
 							/>

@@ -333,6 +333,15 @@ describe('ClusterForm — region rows', () => {
 		);
 	}
 
+	// The Units item is a three-row subgrid; a fourth child would be placed on top of the helper.
+	it('keeps the Units error beside its instance count, not on top of it', async () => {
+		const { findByText } = renderRows([{ regionId: 'oreg-1', quantity: 1 }]);
+		const message = await findByText('A cluster needs at least 2 instances in total.');
+		const unitsItem = message.closest('[data-slot="form-item"]')!;
+		expect(unitsItem.children).toHaveLength(3);
+		expect(message.parentElement!.textContent).toContain('1 instance');
+	});
+
 	it("does not count a custom row against the plan's one catalog region", async () => {
 		put.mockReturnValue(new Promise(() => {}));
 		const { findByRole } = renderRows([{ regionId: 'oreg-1', quantity: 1 }, { regionId: 'us-1' }], {
