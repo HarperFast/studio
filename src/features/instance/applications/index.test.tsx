@@ -24,6 +24,23 @@ vi.mock('./modals/OverwriteConfirmModal', () => ({ OverwriteConfirmModal: () => 
 vi.mock('./modals/RedeployApplicationModal', () => ({ RedeployApplicationModal: () => null }));
 vi.mock('./modals/RenameFileModal', () => ({ RenameFileModal: () => null }));
 
+// The expiry strip and restart notice sit in flow under the sub-nav; a pane fixed at the sub-nav's edge covered them.
+describe('ApplicationsEditor below the instance notices', () => {
+	afterEach(cleanup);
+
+	it('starts the file tray and the content pane below them', () => {
+		const { container } = render(<ApplicationsEditor />);
+		for (
+			const pane of [
+				container.querySelector('#file-explorer-sidebar'),
+				container.querySelector('.applications-content'),
+			]
+		) {
+			expect(pane!.className).toContain('top-[calc(--spacing(32)+var(--instance-notices-height,0px))]');
+		}
+	});
+});
+
 describe('ApplicationsEditor sidebar resizing', () => {
 	beforeEach(() => localStorage.clear());
 	afterEach(cleanup);
