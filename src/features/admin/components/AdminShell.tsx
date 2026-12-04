@@ -1,7 +1,7 @@
 import { SubNavItem, SubNavRail } from '@/components/SubNavRail';
 import { hasStaffPermission, useCloudAuth } from '@/hooks/useAuth';
 import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
-import { Navigate, Outlet, useLocation } from '@tanstack/react-router';
+import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
 	CreditCardIcon,
@@ -112,18 +112,24 @@ export function canSeeAdminSection(user: User | LocalUser | null): boolean {
 	return visibleAdminItems(user).length > 0;
 }
 
+/**
+ * Where an /admin URL sends this account instead, or null to stay: home without any admin page,
+ * else its first visible page when a deep link (or the /admin index redirect) names one it doesn't hold.
+ */
+export function adminRedirectFor(user: User | LocalUser | null, pathname: string): string | null {
+	const visible = visibleAdminItems(user);
+	if (!visible.length) { return '/'; }
+	const current = items.find((item) => pathname.startsWith(item.to));
+	return current && !visible.includes(current) ? visible[0].to : null;
+}
+
 export function AdminShell() {
 	const { isLoading, user } = useCloudAuth();
 	const { pathname } = useLocation();
 
-	if (isLoading) { return null; }
+	// The route's beforeLoad redirects; rendering nothing here keeps a page from flashing until it does.
+	if (isLoading || adminRedirectFor(user, pathname)) { return null; }
 	const visible = visibleAdminItems(user);
-	if (!visible.length) { return <Navigate to="/" replace />; }
-
-	// Deep links (and the /admin index redirect) may point at a page this account
-	// doesn't hold — send it to its first visible page instead of a broken one.
-	const current = items.find((item) => pathname.startsWith(item.to));
-	if (current && !visible.includes(current)) { return <Navigate to={visible[0].to} replace />; }
 
 	return (
 		<div className="mt-32 px-4 pt-4 md:px-12 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">

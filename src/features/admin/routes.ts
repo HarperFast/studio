@@ -1,11 +1,20 @@
-import { AdminShell } from '@/features/admin/components/AdminShell';
+import { adminRedirectFor, AdminShell } from '@/features/admin/components/AdminShell';
 import { dashboardLayout } from '@/router/dashboardRoute';
+import { guardedAppSignIn } from '@/router/guardedAppSignIn';
 import { createRoute, lazyRouteComponent, redirect } from '@tanstack/react-router';
 
 export const adminLayoutRoute = createRoute({
 	getParentRoute: () => dashboardLayout,
 	path: 'admin',
 	component: AdminShell,
+	// A thrown redirect happens once per load. A <Navigate> rendered by the shell re-navigated on every
+	// render of the pending location and froze the tab.
+	beforeLoad: ({ context, location }) => {
+		const auth = guardedAppSignIn(context);
+		if (!auth || auth.isLoading) { return; }
+		const to = adminRedirectFor(auth.user, location.pathname);
+		if (to) { throw redirect({ to, replace: true }); }
+	},
 });
 
 // /admin itself has no page of its own: it lands on Notifications, chosen here rather than by the rail's
