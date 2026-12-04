@@ -205,13 +205,13 @@ describe('GrantFormModal — switchover', () => {
 		expect(screen.getByRole('alertdialog')).toBeTruthy();
 	});
 
-	it('says when the organization has no card to charge', async () => {
-		switchFailure = {
-			response: {
-				status: 402,
-				data: { title: 'Error with Organization org-1 payment method: No default payment method found for customer' },
-			},
-		};
+	// A card on file that fails its check, and an unpaid invoice, answer 402 too: the server's reason says which.
+	it.each([
+		'Error with Organization org-1 payment method: No default payment method found for customer',
+		'Error with Organization org-1 payment method: Payment method check failed',
+		'The organization has an unpaid invoice. Pay it before moving a cluster onto paid terms.',
+	])('says the organization cannot be charged, then why: %s', async (reason) => {
+		switchFailure = { response: { status: 402, data: { title: reason } } };
 		await mount(grant());
 		await typeReason('contract ended');
 		fireEvent.click(switchButton()!);
@@ -221,7 +221,7 @@ describe('GrantFormModal — switchover', () => {
 		expect(toastError).toHaveBeenCalledTimes(1);
 		const [title, { description }] = toastError.mock.calls[0];
 		expect(title).toBe('Could not switch to paid');
-		expect(description).toMatch(/^The organization has no valid card on file\. /);
-		expect(description).toContain('No default payment method found for customer');
+		expect(description).toBe(`The organization can't be moved onto paid terms. ${reason}`);
+		expect(description).not.toContain('no valid card');
 	});
 });

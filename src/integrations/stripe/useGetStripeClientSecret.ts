@@ -11,8 +11,8 @@ interface Params {
 
 export function useGetStripeClientSecret(params: Params) {
 	const { enabled, existingStripeId, organizationId } = params;
-	const { mutate: addStripeToOrganizationAndGetIntent } = useAddStripeToOrganizationAndGetIntent();
-	const { mutate: getNewStripeIntentForOrganization } = useGetNewStripeIntentForOrganization();
+	const { mutate: addStripeToOrganizationAndGetIntent, error: addError } = useAddStripeToOrganizationAndGetIntent();
+	const { mutate: getNewStripeIntentForOrganization, error: intentError } = useGetNewStripeIntentForOrganization();
 	const [clientSecret, setClientSecret] = useState<string | undefined>(undefined);
 
 	const gotClientSecret = useCallback((data: SchemaStripeAccount) => {
@@ -36,5 +36,5 @@ export function useGetStripeClientSecret(params: Params) {
 		organizationId,
 	]);
 
-	return clientSecret;
+	return { clientSecret, error: addError ?? intentError };
 }

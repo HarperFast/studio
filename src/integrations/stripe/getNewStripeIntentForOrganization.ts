@@ -14,6 +14,8 @@ export async function getNewStripeIntentForOrganization(params: Params): Promise
 
 export function useGetNewStripeIntentForOrganization() {
 	return useMutation<SchemaStripeAccount, Error, Params>({
+		// StripeWrapper shows the failure in place of the payment form it was loading.
+		meta: { skipGlobalErrorToast: true },
 		mutationFn: (params: Params) => getNewStripeIntentForOrganization(params),
 	});
 }

@@ -65,7 +65,10 @@ function useNowPassing(at: number | undefined) {
 function describeDecisionFailure(error: unknown, action: 'approve' | 'cancel'): string {
 	const status = errorStatus(error);
 	if (status === 402) {
-		return 'Harper Fabric needs a payment method that works before it can apply this change.';
+		// Not always the card: an organization with an unpaid invoice is refused too, and central-manager says which.
+		return isAxiosError(error) && error.response?.data
+			? describeError(error).message
+			: 'Harper Fabric needs a payment method that works before it can apply this change.';
 	}
 	if (status === 409) {
 		// Central-manager says why when it can, such as a cluster that changed since the request was prepared.

@@ -66,11 +66,14 @@ function sameIds(next: string[], before: string[]): boolean {
 	return next.length === before.length && [...next].sort().join() === [...before].sort().join();
 }
 
-/** A 402 means the organization has no usable card; that comes before the server's wording. */
+/**
+ * A 402 is about payment, but not always a missing card: a card that fails its check and an unpaid invoice
+ * answer it too, and the server's wording says which.
+ */
 function switchToPaidError(error: Error): string {
 	const { message } = describeError(error);
 	const status = (error as { response?: { status?: number } }).response?.status;
-	return status === 402 ? `The organization has no valid card on file. ${message}` : message;
+	return status === 402 ? `The organization can't be moved onto paid terms. ${message}` : message;
 }
 
 /** The server compares shapes as multisets of (plan, region), so order is not a change either. */

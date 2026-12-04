@@ -13,6 +13,8 @@ export async function addStripeToOrganizationAndGetIntent(params: Params): Promi
 
 export function useAddStripeToOrganizationAndGetIntent() {
 	return useMutation<SchemaStripeAccount, Error, Params>({
+		// StripeWrapper shows the failure in place of the payment form it was loading.
+		meta: { skipGlobalErrorToast: true },
 		mutationFn: (params: Params) => addStripeToOrganizationAndGetIntent(params),
 	});
 }
