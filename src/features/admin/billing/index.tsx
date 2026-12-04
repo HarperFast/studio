@@ -7,6 +7,7 @@ import { ClusterBillingDetail } from '@/features/admin/billing/components/Cluste
 import { UsageCell } from '@/features/admin/billing/components/UsageCell';
 import { getBillingClustersQueryOptions } from '@/features/admin/billing/queries/getBillingClusters';
 import { getFleetUsageQueryOptions } from '@/features/admin/billing/queries/getFleetUsage';
+import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { PricingTable } from '@/features/admin/components/PricingTable';
 import { getGrantsQueryOptions } from '@/features/admin/grants/queries/getGrants';
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
@@ -231,9 +232,11 @@ export function BillingAdminIndex() {
 					? <p className="text-sm text-muted-foreground">Loading clusters…</p>
 					: isError
 					? (
-						<p className="text-sm text-destructive">
-							Couldn't load the fleet. This needs <code>org:read</code> and <code>grant:read</code>.
-						</p>
+						<AdminLoadError
+							what="the fleet"
+							error={clustersQuery.error ?? grantsQuery.error}
+							permissions={['org:read', 'grant:read']}
+						/>
 					)
 					: (
 						<>

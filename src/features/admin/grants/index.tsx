@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { PricingTable } from '@/features/admin/components/PricingTable';
 import { formatOrgLabel, getOrganizationsQueryOptions } from '@/features/admin/regions/queries/getOrganizations';
 import { useStaffPermission } from '@/hooks/useAuth';
@@ -124,7 +125,7 @@ export function GrantsAdminIndex() {
 	// Switching a cluster to paid charges the customer's card, so it also needs billing:write.
 	const canBill = useStaffPermission('billing:write');
 	// Source and status narrow on the server, so the page stops fetching the world at fleet scale.
-	const { data: report, isLoading, isError } = useQuery(getGrantsQueryOptions({
+	const { data: report, isLoading, isError, error } = useQuery(getGrantsQueryOptions({
 		source: source === ANY ? undefined : source,
 		status: status === ANY ? undefined : status,
 		order,
@@ -177,11 +178,7 @@ export function GrantsAdminIndex() {
 				{isLoading
 					? <p className="text-sm text-muted-foreground">Loading grants…</p>
 					: isError
-					? (
-						<p className="text-sm text-destructive">
-							Couldn't load grants. Viewing this page needs the <code>grant:read</code> permission.
-						</p>
-					)
+					? <AdminLoadError what="grants" error={error} permissions={['grant:read']} />
 					: (!grants || grants.length === 0) && source === ANY && status === ANY
 					? (
 						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
@@ -238,7 +235,7 @@ export function GrantsAdminIndex() {
 									role="alert"
 								>
 									<span className="font-medium">This list is incomplete.</span> {report.matched != null
-										? `Showing the ${report.returned} soonest-ending of ${report.matched} matching grants.`
+										? `Showing ${report.returned} of ${report.matched} matching grants.`
 										: `The server returned ${report.returned} grants and stopped there.`}{' '}
 									The filter box only searches the ones that loaded, so a grant that exists can look missing. Narrow the
 									source or status filters to see the rest.

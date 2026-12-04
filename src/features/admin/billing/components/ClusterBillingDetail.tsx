@@ -31,6 +31,18 @@ const STATUS_VARIANT = { active: 'success', exhausted: 'destructive', lapsed: 's
 const blocks = (n: number) => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 
 /**
+ * Stripe's default list page. central manager's `GET /Invoice/{org}` returns only the first page, newest
+ * first, and takes no cursor; a full page means older invoices exist that this panel was never sent.
+ */
+const STRIPE_LIST_PAGE = 10;
+
+function missingInvoiceNote(loaded: number): string {
+	return loaded >= STRIPE_LIST_PAGE
+		? `older than the ${loaded} newest invoices loaded here`
+		: 'not found in Stripe';
+}
+
+/**
  * Why this region's invoice list looks the way it does, from the per-block record rather than the
  * cluster's current grant. A cluster's grant source says what covers it NOW; a block's stamp says
  * what covered it THEN, and only the latter can tell "never billable" from "not yet billed". A
@@ -142,7 +154,7 @@ export function ClusterBillingDetail({ usage, organizationId }: { usage: FleetUs
 																	? "couldn't load this organization's invoices"
 																	: invoicesQuery.data?.noAccount
 																	? 'no billing account for this organization'
-																	: 'not found in Stripe'}
+																	: missingInvoiceNote(invoicesQuery.data?.invoices.length ?? 0)}
 															</span>
 														)}
 												</li>

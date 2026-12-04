@@ -2,6 +2,7 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
+import { adminLoadFailure } from '@/features/admin/components/AdminLoadError';
 import { MultiSelect, MultiSelectOption } from '@/features/admin/components/MultiSelect';
 import { narrowsScope } from '@/features/admin/grants/lib/grantScopeRules';
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
@@ -18,9 +19,13 @@ interface ScopeFieldValues {
 }
 
 /** Why the menu is empty — a failed read and an empty table are not the same thing to an admin. */
-function emptyText(query: { isLoading: boolean; isError: boolean }, noun: string, permission: string): string {
+function emptyText(
+	query: { isLoading: boolean; isError: boolean; error: unknown },
+	noun: string,
+	permission: string,
+): string {
 	if (query.isLoading) { return `Loading ${noun}…`; }
-	if (query.isError) { return `Could not load ${noun} — needs ${permission}.`; }
+	if (query.isError) { return `Could not load ${noun}. ${adminLoadFailure(query.error, [permission])}`; }
 	return `No ${noun} exist`;
 }
 

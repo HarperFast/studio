@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { PricingTable } from '@/features/admin/components/PricingTable';
 import { CreatePlanModal } from '@/features/admin/plans/components/CreatePlanModal';
 import { PlanFormModal } from '@/features/admin/plans/components/PlanFormModal';
@@ -33,7 +34,7 @@ function term(plan: SchemaPlan): string {
  * region plans point at these, so a plan is retired by going INACTIVE rather than deleted.
  */
 export function PlansAdminIndex() {
-	const { data: plans, isLoading, isError } = useQuery(getPlansQueryOptions());
+	const { data: plans, isLoading, isError, error } = useQuery(getPlansQueryOptions());
 	const { data: orgResult } = useQuery(getOrganizationsQueryOptions());
 	const [search, setSearch] = useState('');
 	const [deployment, setDeployment] = useState(ANY);
@@ -84,11 +85,7 @@ export function PlansAdminIndex() {
 				{isLoading
 					? <p className="text-sm text-muted-foreground">Loading plans…</p>
 					: isError
-					? (
-						<p className="text-sm text-destructive">
-							Couldn't load plans. You need <code>plan:read</code> to view them.
-						</p>
-					)
+					? <AdminLoadError what="plans" error={error} permissions={['plan:read']} />
 					: (
 						<>
 							<div className="mb-3 flex flex-wrap items-center gap-2">

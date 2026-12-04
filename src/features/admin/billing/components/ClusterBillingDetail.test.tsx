@@ -155,6 +155,21 @@ describe('ClusterBillingDetail invoices', () => {
 		expect(second.container.textContent).toMatch(/5,000\s+paid/);
 	});
 
+	// central manager returns only Stripe's newest page, so a block's older invoice is missing from it, not from Stripe.
+	it('says an invoice outside a full page is older than what was loaded, not missing from Stripe', async () => {
+		const page = Array.from({ length: 10 }, (_, index) => ({ ...invoice('usd', 5000), id: `in_new_${index}` }));
+		invoiceRead = async () => ({ invoices: page, noAccount: false });
+		await mount(invoiced);
+		expect(screen.getByText('older than the 10 newest invoices loaded here')).toBeTruthy();
+		expect(screen.queryByText('not found in Stripe')).toBeNull();
+	});
+
+	it('says not found in Stripe when the whole list came back without it', async () => {
+		invoiceRead = async () => ({ invoices: [{ ...invoice('usd', 5000), id: 'in_other' }], noAccount: false });
+		await mount(invoiced);
+		expect(screen.getByText('not found in Stripe')).toBeTruthy();
+	});
+
 	it('shows the raw amount for a currency code it cannot format', async () => {
 		invoiceRead = async () => ({ invoices: [invoice('not-a-currency', 5000)], noAccount: false });
 		const { container } = await mount(invoiced);

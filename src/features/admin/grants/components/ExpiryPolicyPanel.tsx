@@ -1,5 +1,6 @@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { INTERNAL_EXPIRY_POLICIES } from '@/features/admin/grants/GrantFormSchema';
 import { getExpiryPoliciesQueryOptions } from '@/features/admin/grants/queries/getExpiryPolicies';
 import { AdminExpiryPolicyStage } from '@/integrations/api/api.patch';
@@ -23,7 +24,7 @@ function offsetLabel(stage: AdminExpiryPolicyStage): string {
 export function ExpiryPolicyPanel() {
 	const [open, setOpen] = useState(false);
 	// Fetched only once opened: reference data most visits never need.
-	const { data, isLoading, isError } = useQuery({ ...getExpiryPoliciesQueryOptions(), enabled: open });
+	const { data, isLoading, isError, error } = useQuery({ ...getExpiryPoliciesQueryOptions(), enabled: open });
 
 	return (
 		<div className="rounded-lg border">
@@ -40,11 +41,7 @@ export function ExpiryPolicyPanel() {
 			{open && (
 				<div className="flex flex-col gap-4 p-4 pt-1">
 					{isLoading && <p className="text-sm text-muted-foreground">Loading policies…</p>}
-					{isError && (
-						<p className="text-sm text-destructive">
-							Could not load the policy tables. You need <code>grant:read</code> to view them.
-						</p>
-					)}
+					{isError && <AdminLoadError what="the policy tables" error={error} permissions={['grant:read']} />}
 					{/* conversion-pending is excluded: central-manager mints and clears it on its own. */}
 					{data
 						&& Object.entries(data.policies)

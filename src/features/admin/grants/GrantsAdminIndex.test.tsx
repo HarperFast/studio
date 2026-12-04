@@ -259,6 +259,8 @@ describe('GrantsAdminIndex', () => {
 		matchedTotal = 3412;
 		await mount([grant({})]);
 		expect(screen.getByRole('alert').textContent).toContain('of 3412 matching grants');
+		// The page can be sorted other ways, so the notice doesn't say which grants these are.
+		expect(screen.getByRole('alert').textContent).not.toContain('soonest-ending');
 	});
 
 	// An older central-manager omits `matched`; the notice must still be true without it.
