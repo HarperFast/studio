@@ -151,6 +151,9 @@ export function GrantFormModal(
 	// A comp's shape is the cluster it was for. Once bound, the server refuses any change to it
 	// (409) — the right move is a replacement — so the editor locks rather than invites a save.
 	const isComped = grant?.source === 'comped';
+	// A staged policy stops a paying cluster and, for a trial's, deletes it; central-manager refuses one on a
+	// purchased or contracted grant, so only `none` is offered.
+	const isPaid = grant?.source === 'purchased' || grant?.source === 'contracted';
 	const boundComp = isComped && grant?.clusterId != null;
 	// The edit form carries no source, so the schema's comped rule never runs here. Only once Ends is
 	// edited: a save that changes nothing else must not restate the stored policy.
@@ -320,6 +323,7 @@ export function GrantFormModal(
 														// A trial requires a staged policy; the server refuses `none` for one, and
 														// central-manager refuses every internal policy from an admin outright.
 														disabled={(isTrial && policy === NO_EXPIRY_POLICY)
+															|| (isPaid && policy !== NO_EXPIRY_POLICY)
 															|| INTERNAL_EXPIRY_POLICIES.includes(policy)}
 													>
 														{policy}
@@ -330,6 +334,11 @@ export function GrantFormModal(
 									</FormControl>
 									{isComped && (
 										<p className="text-xs text-muted-foreground">Set by the end date: comped with one, none without.</p>
+									)}
+									{isPaid && (
+										<p className="text-xs text-muted-foreground">
+											A paid grant runs while it is paid for, so it takes no expiry policy.
+										</p>
 									)}
 									<FormMessage />
 								</FormItem>

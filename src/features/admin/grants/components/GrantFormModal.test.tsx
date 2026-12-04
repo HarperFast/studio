@@ -368,4 +368,14 @@ describe('GrantFormModal', () => {
 		expect(none?.getAttribute('data-disabled')).not.toBeNull();
 		expect(screen.getByText(/must stay time-boxed/)).toBeTruthy();
 	});
+
+	// R3-F07: a staged policy put a paying cluster on the trial stop-and-delete timeline.
+	it.each(['purchased', 'contracted'])('offers only no policy on a %s grant', async (source) => {
+		await mount(grant({ source, expiryPolicy: 'none' }));
+		fireEvent.keyDown(screen.getByLabelText('Expiry policy'), { key: 'ArrowDown' });
+		await act(() => null);
+		const pickable = screen.getAllByRole('option').filter((o) => o.getAttribute('data-disabled') === null);
+		expect(pickable.map((o) => o.textContent)).toEqual(['none']);
+		expect(screen.getByText(/takes no expiry policy/)).toBeTruthy();
+	});
 });
