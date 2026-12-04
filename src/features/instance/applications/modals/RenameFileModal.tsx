@@ -14,15 +14,23 @@ import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { LengthLimitedInput } from '@/components/ui/form/LengthLimitedInput';
 import { revealFieldErrorOnEnter } from '@/components/ui/form/revealFieldErrorOnEnter';
+import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
+import {
+	calculateRootEntries,
+} from '@/features/instance/applications/components/ApplicationsSidebar/calculateRootEntries';
 import type { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
-import { useRenameFiles } from '@/features/instance/applications/hooks/useRenameFiles';
+import { useEntryActions } from '@/features/instance/applications/hooks/useEntryActions';
+import { refuseRenameDuringSave, useRenameFiles } from '@/features/instance/applications/hooks/useRenameFiles';
 import { forgetDeletedPath } from '@/features/instance/applications/lib/editorPathState';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { protectedMoveRefusal } from '@/features/instance/applications/lib/protectedEnvFiles';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
+import { getComponents } from '@/integrations/api/instance/applications/getComponents';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
@@ -32,7 +40,7 @@ import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { PencilIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import z from 'zod';
@@ -43,15 +51,64 @@ function collectFiles(entry: DirectoryEntry | FileEntry): FileEntry[] {
 	return isDirectory(entry) ? entry.entries.flatMap(collectFiles) : [entry];
 }
 
+function entryAt(entries: Array<DirectoryEntry | FileEntry>, path: string): DirectoryEntry | FileEntry | undefined {
+	for (const entry of entries) {
+		if (entry.path === path) {
+			return entry;
+		}
+		if (isDirectory(entry) && path.startsWith(`${entry.path}/`)) {
+			return entryAt(entry.entries, path);
+		}
+	}
+	return undefined;
+}
+
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+	return new Promise((resolve, reject) => {
+		const abort = () => reject(signal.reason);
+		signal.addEventListener('abort', abort, { once: true });
+		void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+	});
+}
+
+async function folderMoves(instanceParams: InstanceClientIdConfig, from: string, to: string, signal: AbortSignal) {
+	const { entries } = await untilAborted(getComponents(instanceParams), signal);
+	const folder = entryAt(calculateRootEntries(entries).rootEntries, from);
+	if (!folder || !isDirectory(folder)) {
+		throw new Error(`${from} is no longer on the instance.`);
+	}
+	// The tree that offered the rename can predate a protected file another tab or tool added.
+	const refusal = protectedMoveRefusal(folder);
+	if (refusal) {
+		throw new Error(refusal);
+	}
+	return collectFiles(folder).map(file => ({ from: file.path, to: to + file.path.slice(from.length) }));
+}
+
 export function RenameFileModal() {
 	const { value: isModalOpen, trigger } = useWatchedValue('ShowRenameFileModal', false);
+	const cancelOnClose = useRef<AbortController>(undefined);
+	useEffect(() => () => cancelOnClose.current?.abort(), []);
 
 	const closeModal = useCallback(() => {
+		cancelOnClose.current?.abort();
 		setWatchedValue('ShowRenameFileModal', false);
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
 
 	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile } = useEditorView();
+	const { canRename } = useEntryActions(openedEntry);
+	const refusal = useMemo(
+		() => isModalOpen && openedEntry ? protectedMoveRefusal(openedEntry) : undefined,
+		[isModalOpen, openedEntry],
+	);
+	const cancelButton = useRef<HTMLButtonElement>(null);
+	// Shortcuts set the flag without checking; left set, it would open the dialog on a later entry.
+	useEffect(() => {
+		if (isModalOpen && !canRename) {
+			setWatchedValue('ShowRenameFileModal', false);
+		}
+	}, [isModalOpen, canRename]);
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
 	const RenameFileSchema = z.object({
@@ -83,7 +140,7 @@ export function RenameFileModal() {
 	}, [form, openedEntry?.name]);
 
 	const submitForm = useCallback(async (data: z.infer<typeof RenameFileSchema>) => {
-		if (!openedEntry) {
+		if (!openedEntry || refusal) {
 			return;
 		}
 		const to = renameFileInPath(openedEntry.path, data.name);
@@ -102,46 +159,73 @@ export function RenameFileModal() {
 			}
 		}
 
-		const changes = isDir
-			? collectFiles(openedEntry).map(file => ({
-				from: file.path,
-				to: to + file.path.slice(openedEntry.path.length),
-			}))
-			: [{ from: openedEntry.path, to }];
-
+		const cancellation = new AbortController();
+		const folderRename = isDir
+			? startRename(queryClient, instanceParams.entityId, 'instance', cancellation.signal)
+			: undefined;
+		if (isDir && !folderRename) {
+			refuseRenameDuringSave();
+			return;
+		}
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		const givenUp = () =>
+			cancellation.signal.aborted || authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
 		setIsPending(true);
-		const renamed = await renameFiles(changes);
-
-		// Moving the files leaves the original (now-empty) directory behind, so once
-		// the move fully succeeds recreate the renamed shell (for empty folders) and
-		// drop the old one. `relative` strips the leading project segment.
-		if (renamed && isDir) {
-			const relative = (path: string) => path.split('/').slice(1).join('/');
-			// Saves still wait while the old folder is dropped: that drop is part of the rename.
-			const endRename = startRename(instanceParams.entityId);
-			try {
-				if (changes.length === 0) {
-					await setComponentFile({
-						...instanceParams,
-						project: openedEntry.project,
-						file: relative(to),
-						payload: undefined,
-					});
+		cancelOnClose.current = cancellation;
+		const endFolderRename = await folderRename;
+		let renamed: boolean;
+		try {
+			let changes = [{ from: openedEntry.path, to }];
+			if (endFolderRename && !givenUp()) {
+				try {
+					changes = await folderMoves(instanceParams, openedEntry.path, to, cancellation.signal);
+				} catch (error) {
+					if (!givenUp()) {
+						toast.error('Rename Failed', {
+							description: error instanceof Error ? error.message : 'Could not list the folder.',
+						});
+						setIsPending(false);
+						return;
+					}
 				}
-				await dropComponent({ ...instanceParams, project: openedEntry.project, file: relative(openedEntry.path) });
-				forgetDeletedPath(queryClient, instanceParams.entityId, openedEntry.path);
-				await reloadRootEntries();
-			} catch (error) {
-				const { title, description } = isUnansweredWrite(error) ? describeError(error) : {
-					title: 'Rename Failed',
-					description: error instanceof Error ? error.message : 'Could not remove the original directory.',
-				};
-				toast.error(title, { description });
+			}
+			if (givenUp()) {
+				toast.warning('Rename Cancelled', { description: 'Nothing was renamed.', duration: 10000 });
 				setIsPending(false);
 				return;
-			} finally {
-				endRename();
 			}
+			renamed = await renameFiles(changes, { startedByCaller: isDir, signal: cancellation.signal });
+
+			// Moving the files leaves the original (now-empty) directory behind, so once
+			// the move fully succeeds recreate the renamed shell (for empty folders) and
+			// drop the old one. `relative` strips the leading project segment.
+			if (renamed && isDir) {
+				const relative = (path: string) => path.split('/').slice(1).join('/');
+				try {
+					if (changes.length === 0) {
+						await setComponentFile({
+							...instanceParams,
+							project: openedEntry.project,
+							file: relative(to),
+							payload: undefined,
+						});
+					}
+					await dropComponent({ ...instanceParams, project: openedEntry.project, file: relative(openedEntry.path) });
+					forgetDeletedPath(queryClient, instanceParams.entityId, openedEntry.path);
+					await reloadRootEntries();
+				} catch (error) {
+					const { title, description } = isUnansweredWrite(error) ? describeError(error) : {
+						title: 'Rename Failed',
+						description: error instanceof Error ? error.message : 'Could not remove the original directory.',
+					};
+					toast.error(title, { description });
+					setIsPending(false);
+					return;
+				}
+			}
+		} finally {
+			cancelOnClose.current = undefined;
+			endFolderRename?.();
 		}
 
 		setIsPending(false);
@@ -158,6 +242,7 @@ export function RenameFileModal() {
 		instanceParams,
 		openedEntry,
 		queryClient,
+		refusal,
 		reloadRootEntries,
 		renameFiles,
 		setIsPending,
@@ -169,17 +254,20 @@ export function RenameFileModal() {
 	}, [closeModal, form]);
 
 	return (
-		<Dialog onOpenChange={closeModal} open={isModalOpen}>
+		<Dialog onOpenChange={closeModal} open={!!isModalOpen && canRename}>
 			<DialogContent
 				aria-describedby={undefined}
 				className="text-popover-foreground"
 				// The bare `autoFocus` attribute loses a focus race here: the context menu
 				// is closing as this dialog opens, and its focus teardown lands on <body>
 				// after the input would have been focused. Drive focus explicitly on open
-				// (deferred a frame so it wins), selecting the pre-filled name to retype.
+				// (deferred a frame so it wins), selecting the pre-filled name to retype, or
+				// on Cancel when a protected file leaves the name disabled.
 				onOpenAutoFocus={event => {
 					event.preventDefault();
-					requestAnimationFrame(() => form.setFocus('name', { shouldSelect: true }));
+					requestAnimationFrame(() =>
+						refusal ? cancelButton.current?.focus() : form.setFocus('name', { shouldSelect: true })
+					);
 				}}
 			>
 				<Form {...form}>
@@ -203,7 +291,7 @@ export function RenameFileModal() {
 								<FormItem className="my-2">
 									<FormLabel>Name</FormLabel>
 									<LengthLimitedInput
-										disabled={isPending}
+										disabled={isPending || !!refusal}
 										type="text"
 										autoComplete="off"
 										autoCapitalize="off"
@@ -214,19 +302,20 @@ export function RenameFileModal() {
 								</FormItem>
 							)}
 						/>
+						{refusal && <p className="text-sm text-muted-foreground">{refusal}</p>}
 						{isSavingAnyFile && (
 							<p className="text-sm text-muted-foreground">Rename once the save in progress finishes.</p>
 						)}
 
 						<DialogFooter>
 							<div className="flex justify-between w-full">
-								<Button type="button" variant="ghostOutline" onClick={onCancelClick}>
+								<Button ref={cancelButton} type="button" variant="ghostOutline" onClick={onCancelClick}>
 									Cancel
 								</Button>
 								<Button
 									variant="positiveOutline"
 									type="submit"
-									disabled={isPending || isSavingAnyFile || !isDirty || !isValid}
+									disabled={isPending || isSavingAnyFile || !!refusal || !isDirty || !isValid}
 								>
 									<PencilIcon /> Rename
 								</Button>

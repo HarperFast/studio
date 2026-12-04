@@ -1,5 +1,6 @@
 import { ProgressBar } from '@/components/ProgressBar';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import {
 	copyEditorFileContent,
 	discardEditorFileContent,
@@ -12,9 +13,9 @@ import {
 	forgetReplacedPath,
 	moveEditedPath,
 } from '@/features/instance/applications/lib/editorPathState';
-import { editorSavesInFlight, startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { readEnvFilesBeforeMoving, readFileToMove } from '@/features/instance/applications/lib/protectedEnvFiles';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
-import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
@@ -22,6 +23,16 @@ import { describeError } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { ExternalToast, toast } from 'sonner';
+
+export function refuseRenameDuringSave() {
+	toast.info('Nothing was renamed', { description: 'A save is in progress. Rename again once it finishes.' });
+}
+
+interface RenameOptions {
+	startedByCaller?: boolean;
+	/** Gives the rename up like the toast's Cancel: before it writes anything, or once moving, before its next step. */
+	signal?: AbortSignal;
+}
 
 export function useRenameFiles() {
 	const {
@@ -33,15 +44,30 @@ export function useRenameFiles() {
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
 
-	return useCallback(async (changes: { from: string; to: string }[]): Promise<boolean> => {
-		let canceled = false;
+	return useCallback(async (
+		changes: { from: string; to: string }[],
+		{ startedByCaller = false, signal }: RenameOptions = {},
+	): Promise<boolean> => {
 		const actualChanges = changes.filter(change => change.from !== change.to);
 
 		if (actualChanges.length === 0) {
 			return true;
 		}
-		if (editorSavesInFlight(queryClient).some(saving => saving.entityId === instanceParams.entityId)) {
-			toast.info('Nothing was renamed', { description: 'A save is in progress. Rename again once it finishes.' });
+		const cancellation = new AbortController();
+		signal?.addEventListener('abort', () => cancellation.abort(), { once: true });
+		if (signal?.aborted) {
+			cancellation.abort();
+		}
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		const signedOut = () => authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+		const givenUp = () => cancellation.signal.aborted || signedOut();
+		const starting = startedByCaller
+			? Promise.resolve(() => undefined)
+			: startRename(queryClient, instanceParams.entityId, {
+				paths: actualChanges.flatMap(change => [change.from, change.to]),
+			}, cancellation.signal);
+		if (!starting) {
+			refuseRenameDuringSave();
 			return false;
 		}
 
@@ -50,9 +76,7 @@ export function useRenameFiles() {
 			duration: 60_000,
 			action: {
 				label: 'Cancel',
-				onClick: () => {
-					canceled = true;
-				},
+				onClick: () => cancellation.abort(),
 			},
 		};
 
@@ -75,9 +99,22 @@ export function useRenameFiles() {
 			});
 		}
 
-		const endRename = startRename(instanceParams.entityId);
+		const endRename = await starting;
+		if (!endRename || givenUp()) {
+			endRename?.();
+			toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
+			return false;
+		}
 		try {
+			await readEnvFilesBeforeMoving(instanceParams, actualChanges, givenUp);
+			if (givenUp()) {
+				toast.warning('Rename Cancelled', { id: toastConfig.id, description: 'Nothing was renamed.', duration: 10000 });
+				return false;
+			}
 			for (const change of actualChanges) {
+				if (givenUp()) {
+					break;
+				}
 				const oldParts = change.from.split('/');
 				const oldProject = oldParts.shift()!;
 				const oldFile = oldParts.join('/');
@@ -85,16 +122,16 @@ export function useRenameFiles() {
 				const newProject = newParts.shift()!;
 				const newFile = newParts.join('/');
 
-				const fileContents = await getComponentFile({
+				const fileContents = await readFileToMove({
 					...instanceParams,
 					file: oldFile,
 					project: oldProject,
 					encoding: 'base64',
 				});
-				if (canceled) {
+				stepForward();
+				if (givenUp()) {
 					break;
 				}
-				stepForward();
 
 				await setComponentFile({
 					...instanceParams,
@@ -104,10 +141,10 @@ export function useRenameFiles() {
 					payload: fileContents.message,
 				});
 				forgetReplacedPath(queryClient, instanceParams.entityId, change.to);
-				if (canceled) {
+				stepForward();
+				if (givenUp()) {
 					break;
 				}
-				stepForward();
 
 				copyEditorFileContent(instanceParams.entityId, change.from, change.to);
 				const destination = editorFileContentKey(instanceParams.entityId, change.to);
@@ -130,9 +167,6 @@ export function useRenameFiles() {
 				} else {
 					forgetDeletedPath(queryClient, instanceParams.entityId, change.from);
 				}
-				if (canceled) {
-					break;
-				}
 				stepForward();
 			}
 		} catch (error) {
@@ -146,13 +180,16 @@ export function useRenameFiles() {
 				duration: 10000,
 				action: { label: 'OK', onClick: () => undefined },
 			});
-			void reloadRootEntries();
+			if (!signedOut()) {
+				void reloadRootEntries();
+			}
 			return false;
 		} finally {
 			endRename();
 		}
 
-		if (currentStep >= totalSteps) {
+		const sessionEnded = signedOut();
+		if (currentStep >= totalSteps && !sessionEnded) {
 			toast.success(`Renamed ${pluralize(actualChanges.length, 'File', 'Files')}`, {
 				id: toastConfig.id,
 				description: 'All done!',
@@ -167,7 +204,9 @@ export function useRenameFiles() {
 		} else {
 			toast.warning(`Rename Cancelled`, {
 				id: toastConfig.id,
-				description: `${currentStep} of ${totalSteps} steps completed.`,
+				description: sessionEnded
+					? `The session ended after ${currentStep} of ${totalSteps} steps.`
+					: `${currentStep} of ${totalSteps} steps completed.`,
 				duration: 10000,
 				action: {
 					label: 'OK',
@@ -178,6 +217,11 @@ export function useRenameFiles() {
 			});
 		}
 
+		// Even with every file moved: the tree is the ended session's, so the reload would refuse and there is nothing to
+		// select in it, and a caller's next step (a folder rename dropping its old folder) mustn't run in another session.
+		if (sessionEnded) {
+			return false;
+		}
 		void reloadRootEntries();
 
 		setSelectedItems(selectedItems => {
@@ -202,8 +246,7 @@ export function useRenameFiles() {
 			return focusedItem;
 		});
 
-		// false when the user cancelled partway, so callers don't treat a partial
-		// move as a completed rename.
+		// false when Cancel stopped it partway, so callers don't treat a partial move as a completed rename.
 		return currentStep >= totalSteps;
 	}, [instanceParams, queryClient, reloadRootEntries, setFocusedItem, setSelectedItems]);
 }

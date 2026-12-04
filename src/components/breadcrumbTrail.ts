@@ -118,6 +118,13 @@ export function breadcrumbTrail(
 			// A component's page: `ext` has no page of its own, so the pair is one crumb named for the page.
 			trail.push({ path: `${path}/${segments[index + 1]}`, label: names.extension || valueAt(index + 1) });
 			index += 1;
+		} else if (segment === 'change-requests' && paramNames[index + 1] === 'changeRequestId') {
+			// No list of change requests exists to link to, so the pair is one crumb, the request's id.
+			trail.push({
+				path: `${path}/${segments[index + 1]}`,
+				...paramLabel('changeRequestId', valueAt(index + 1), names),
+			});
+			index += 1;
 		} else if (segment === 'databases' && segments.length === index + 3) {
 			trail.push({ path, label: valueAt(index + 2) });
 			index += 2;

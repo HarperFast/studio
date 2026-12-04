@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authStore, OverallAppSignIn } from './authStore';
-import { legacySignInMarkersKey, signInMarkerKey } from './signInMarkers';
+import { signInMarkerKey } from './signInMarkers';
 import { seedSignInMarkers, storedSignInMarkers } from './signInMarkersTestHelpers';
 
 const { fetchCurrentUser, getInstanceUserInfo, onInstanceLogoutSubmit } = vi.hoisted(() => ({
@@ -95,13 +95,13 @@ describe('sign-in markers another tab added', () => {
 });
 
 describe("a sign-in's marker", () => {
-	it('is the only one its sign-in writes, beside the legacy record', () => {
+	it('is the only one its sign-in writes', () => {
 		signInInAnotherTab('ins-other-tab');
 		const setItem = vi.spyOn(Storage.prototype, 'setItem');
 
 		signInHere('ins-here');
 
-		expect(setItem.mock.calls.map(([key]) => key)).toEqual([signInMarkerKey('ins-here'), legacySignInMarkersKey]);
+		expect(setItem.mock.calls.map(([key]) => key)).toEqual([signInMarkerKey('ins-here')]);
 	});
 
 	it('is the only one its sign-out removes', () => {
@@ -223,6 +223,42 @@ describe('a sign-in another tab made again at a newer URL', () => {
 		await authStore.signOutEntities(['ins-here']);
 
 		expect(loggedOutAt()).toEqual([url('ins-here'), newer]);
+	});
+
+	describe.each([
+		['an app sign-out', () => authStore.signOutFromPotentiallyAuthenticatedInstances()],
+		['signOutEntities', () => authStore.signOutEntities(['ins-here'])],
+	])('with a Basic Auth credential, at %s', (_, signOut) => {
+		const credential = { username: 'admin', password: 'hunter2' };
+
+		function loggedOutWith() {
+			return onInstanceLogoutSubmit.mock.calls.map(([{ instanceClient }]) => [
+				instanceClient.defaults.baseURL,
+				instanceClient.defaults.auth,
+				instanceClient.defaults.withCredentials,
+			]);
+		}
+
+		it.each([
+			['this tab', url('ins-here')],
+			['the other tab', newer],
+		])('sends it only to the URL %s entered it for, and the cookies to the other', async (_, enteredFor) => {
+			authStore.flagForBasicAuth('ins-here', { ...credential, url: enteredFor });
+
+			await signOut();
+
+			expect(loggedOutWith()).toEqual(
+				[url('ins-here'), newer].map((at) => at === enteredFor ? [at, credential, false] : [at, undefined, true]),
+			);
+		});
+
+		it('sends one stored without its URL to neither', async () => {
+			authStore.flagForBasicAuth('ins-here', credential);
+
+			await signOut();
+
+			expect(loggedOutWith()).toEqual([[url('ins-here'), undefined, true], [newer, undefined, true]]);
+		});
 	});
 });
 

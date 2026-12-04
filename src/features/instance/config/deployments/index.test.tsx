@@ -17,6 +17,16 @@ const state = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	releasesAsked: [] as Record<string, unknown>[],
 	releases: undefined as object | undefined,
+	canListReleases: true,
+	retryReleases: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('@/hooks/useInstanceOperationPermission', () => ({
+	useInstanceOperationPermission: (operation: string) => operation !== 'list_releases' || state.canListReleases,
+	useInstanceOperationAccess: (operation: string) => operation !== 'list_releases' || state.canListReleases,
+}));
+vi.mock('./hooks/useComponentReleases', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./hooks/useComponentReleases')>()),
+	useRetryReleases: () => state.retryReleases,
 }));
 vi.mock('@tanstack/react-router', () => ({
 	Link: ({ children, to }: { children?: ReactNode; to?: string }) => <a href={to}>{children}</a>,
@@ -92,6 +102,8 @@ afterEach(() => {
 	state.navigate.mockClear();
 	state.releasesAsked = [];
 	state.releases = undefined;
+	state.canListReleases = true;
+	state.retryReleases.mockClear();
 });
 
 function renderPage(version: string | undefined) {
@@ -241,6 +253,23 @@ describe('ConfigDeploymentsIndex filters and paging', () => {
 			.toContain('config/deployments/5c12b89e-0000-4000-8000-000000000002');
 	});
 
+	it('shows an activated staged release as being replaced while a later deploy rolls out', () => {
+		state.search = { status: 'staged' };
+		const staged = row('4ac92da3-d8a0-423e-b145-5df107957dd4', { status: 'staged', started_at: 100 });
+		state.listData = { deployments: [staged], total: 1 };
+		state.historyData = {
+			deployments: [
+				row('ab0de000-0000-4000-8000-000000000003', { started_at: 300, status: 'rolling_out' }),
+				row('5c12b89e-0000-4000-8000-000000000002', { started_at: 200, activated_from: staged.deployment_id }),
+				staged,
+			],
+			total: 3,
+		};
+		renderPage('5.3.0');
+		expect(screen.queryByText(/live, activated by/)).toBeNull();
+		expect(screen.getByText(/being replaced by/).textContent).toBe('activated by 5c12b89e, being replaced by ab0de000');
+	});
+
 	it('asks no history when the page holds no staged record', () => {
 		state.listData = { deployments: [row('e5f6a7b8-0000-4000-8000-000000000002')], total: 1 };
 		renderPage('5.3.0');
@@ -368,5 +397,22 @@ describe('ConfigDeploymentsIndex on Harper 5.4', () => {
 		renderPage('5.4.0-beta.2');
 		expect(state.releasesAsked).toEqual([]);
 		expect(screen.queryByRole('region', { name: /Releases of/ })).toBeNull();
+	});
+});
+
+describe('ConfigDeploymentsIndex refresh', () => {
+	it('rechecks no releases on Refresh for a token that cannot list them, such as a read-only one', async () => {
+		state.canListReleases = false;
+		renderPage('5.4.0');
+		fireEvent.click(screen.getByRole('button', { name: /refresh/i }));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(state.retryReleases).not.toHaveBeenCalled();
+	});
+
+	it('rechecks releases too where the token can list them', async () => {
+		renderPage('5.4.0');
+		fireEvent.click(screen.getByRole('button', { name: /refresh/i }));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(state.retryReleases).toHaveBeenCalled();
 	});
 });

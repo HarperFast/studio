@@ -2,6 +2,11 @@ import { isLocalStudio, localStudioDevUrl } from '@/config/constants';
 import { connectsThroughProxy, getInstanceClient } from '@/config/getInstanceClient';
 import { fetchCurrentUser } from '@/features/auth/queries/getCurrentUser';
 import {
+	DirectConnectionRequiredError,
+	isScopedOperationToken,
+	withScopedTokenRole,
+} from '@/features/auth/scopedOperationToken';
+import {
 	forgetAllEntitySettings,
 	forgetEntitySettings,
 	pruneStaleEntitySettings,
@@ -23,13 +28,13 @@ import { isInstance } from '@/lib/types/isInstance';
 import { getOperationsUrlForCluster } from '@/lib/urls/getOperationsUrlForCluster';
 import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInstance';
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
+import { queryClient } from '@/react-query/queryClient';
+import { removeEntityQueries } from '@/react-query/removeEntityQueries';
 import {
-	legacyMigratedKey,
-	markLegacySignInMarkersMigrated,
 	migrateLegacySignInMarkers,
-	mirrorLegacySignInMarker,
-	readLegacySignInMarkers,
+	readSignInCluster,
 	readSignInMarkers,
+	signInClusterKey,
 	signInMarkerKey,
 } from './signInMarkers';
 
@@ -61,6 +66,14 @@ type OverallAppSignInType = typeof OverallAppSignIn;
 export type EntityIds = OverallAppSignInType | Instance['id'] | Cluster['id'];
 type EntityTypes = OverallAppSignInType | Instance | Cluster | null;
 
+export interface SignInOptions {
+	/**
+	 * The cluster the instance being signed into belongs to, which its cluster's sign-out reads when it can't list the
+	 * cluster's instances. Ignored for the app sign-in and for the cluster itself.
+	 */
+	clusterId?: string;
+}
+
 // A best-effort logout must not hold the sign-out for getInstanceClient's default 60s per unreachable instance.
 const LOGOUT_TIMEOUT_MS = 10_000;
 
@@ -84,6 +97,11 @@ class AuthStore {
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
+	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
+	// Another tab's sign-ins are read from storage.
+	private readonly signInClusters = new Map<EntityIds, string>();
+	// Sign-ins whose cluster storage refused to record, written again at this tab's next sign-in, check or sign-out.
+	private readonly unrecordedSignInClusters = new Set<EntityIds>();
 	private readonly checkedAuthentication: Record<EntityIds, boolean> = {};
 	private readonly allConnections: Record<EntityIds, AuthenticatedConnection> = {};
 
@@ -126,9 +144,11 @@ class AuthStore {
 	private signOutHeardDuringCheck: string | null = null;
 
 	constructor() {
-		// Until a migration lands (a full quota refuses one), the previous release's record still holds the sign-ins.
-		const unmigrated = migrateLegacySignInMarkers() ? {} : readLegacySignInMarkers();
+		const unmigrated = migrateLegacySignInMarkers();
 		this.potentiallyAuthenticated = { ...unmigrated, ...Object.fromEntries(readSignInMarkers()) };
+		for (const id of Object.keys(this.potentiallyAuthenticated)) {
+			this.holdSignInCluster(id);
+		}
 	}
 
 	private readExplorerGenerations(): Record<string, number> {
@@ -202,13 +222,12 @@ class AuthStore {
 
 	/**
 	 * Keeps the explorer's sign-out generation: a tab that missed the sign-out compares its stored explorer
-	 * credential against it when it reloads, so removing it would make that credential current again. Keeps the
-	 * sign-in markers' migration flag too (`signInMarkers.ts`). Then, with room made, writes what a full store refused.
+	 * credential against it when it reloads, so removing it would make that credential current again. Then,
+	 * with room made, writes what a full store refused.
 	 */
 	public wipeLocalStorageForSignOut(): void {
 		try {
-			clearLocalStorage([this.explorerAuthEpochKey, legacyMigratedKey]);
-			markLegacySignInMarkersMigrated();
+			clearLocalStorage([this.explorerAuthEpochKey]);
 		} finally {
 			this.retrySignOutWritesAfterWipe();
 		}
@@ -357,22 +376,32 @@ class AuthStore {
 		};
 	}
 
-	public setUserForEntity(entity: EntityTypes, user: AuthenticatedConnection['user']): void {
+	public setUserForEntity(
+		entity: EntityTypes,
+		user: AuthenticatedConnection['user'],
+		options?: SignInOptions,
+	): void {
 		const id = this.calculateIdFromEntity(entity);
 		const key = this.calculateKeyFromEntity(entity);
 		if (!id || !key) {
 			return;
 		}
-		return this.setUserForIdAndKey(id, key, user);
+		return this.setUserForIdAndKey(id, key, user, options);
 	}
 
 	public setUserForIdAndKey(
 		id: EntityIds,
 		key: AuthenticatedConnectionKey,
 		user: AuthenticatedConnection['user'],
+		{ clusterId }: SignInOptions = {},
 	): void {
 		if (user) {
+			if (!this.allConnections[id]?.user) {
+				// A page mounted at the sign-out kept its reads past that sweep; they are inactive by now.
+				removeEntityQueries(queryClient, id);
+			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
+			this.holdSignInCluster(id, clusterId);
 			this.flagKeyAsSignedIn(id, key);
 			this.updateConnectionIfChanged(id, false, user);
 		} else {
@@ -427,7 +456,8 @@ class AuthStore {
 		return undefined;
 	}
 
-	public flagForBasicAuth(id: EntityIds, credentials: null | { username: string; password: string }) {
+	/** `url`: the operations URL the credential was entered for, the only one any client sends it to (`basicAuthFor`). */
+	public flagForBasicAuth(id: EntityIds, credentials: null | { username: string; password: string; url?: string }) {
 		if (credentials !== null) {
 			this.writeStoredItem(this.basicAuthKeyPrefix + id, btoa(JSON.stringify(credentials)));
 		} else {
@@ -539,8 +569,9 @@ class AuthStore {
 
 	/**
 	 * Recovers a fresh operation token for a direct-connect id whose token was rejected (typically 401
-	 * from mid-session expiry — Harper operation tokens default to ~1 day). Prefers exchanging the
-	 * refresh token directly at the instance; falls back to re-minting a fresh pair through the proxy.
+	 * from mid-session expiry — Harper operation tokens default to ~1 day — or 403 for a dropped user,
+	 * whose refresh token Harper refuses too). Prefers exchanging the refresh token directly at the
+	 * instance; falls back to re-minting a fresh pair through the proxy.
 	 * Returns the new token, or null if recovery failed or the id isn't in direct mode. Concurrent
 	 * callers for the same id share one recovery.
 	 */
@@ -636,17 +667,15 @@ class AuthStore {
 	 * Concurrent calls for the same id otherwise share one in-flight request.
 	 */
 	public establishFabricConnectAuth(
-		{ id, operationsUrl, tokens }: {
-			id: EntityIds;
-			operationsUrl?: string | null;
-			tokens?: InstanceAuthenticationTokens;
-		},
+		{ id, operationsUrl, clusterId, tokens }:
+			& { id: EntityIds; operationsUrl?: string | null; tokens?: InstanceAuthenticationTokens }
+			& SignInOptions,
 	): Promise<LocalUser> {
 		const inFlight = this.fabricConnectInFlight.get(id);
 		if (inFlight && !tokens) {
 			return inFlight;
 		}
-		const promise = this.resolveFabricConnectAuth(id, operationsUrl, tokens);
+		const promise = this.resolveFabricConnectAuth(id, operationsUrl, { clusterId }, tokens);
 		if (!inFlight && !tokens) {
 			this.fabricConnectInFlight.set(id, promise);
 		}
@@ -661,13 +690,14 @@ class AuthStore {
 	private async resolveFabricConnectAuth(
 		id: EntityIds,
 		operationsUrl: string | null | undefined,
+		signIn: SignInOptions,
 		tokens: InstanceAuthenticationTokens | undefined,
 	): Promise<LocalUser> {
 		const signOutGeneration = this.getSignOutGeneration(id);
 		const entryGeneration = this.getConnectionGeneration(id);
-		const throwIfSignedOut = () => {
+		const throwIfSignedOut = (cause?: unknown) => {
 			if (this.getSignOutGeneration(id) !== signOutGeneration) {
-				throw new SignedOutWhileConnectingError();
+				throw new SignedOutWhileConnectingError({ cause });
 			}
 		};
 		let claimedGeneration: number | undefined;
@@ -701,7 +731,7 @@ class AuthStore {
 					// forceOperationToken so a stale basic-auth entry for this id can't shadow the token we
 					// just minted (basic auth otherwise wins in getInstanceClient).
 					const directClient = getInstanceClient({ id, operationsUrl, forceOperationToken: true });
-					directUser = await getInstanceUserInfo({ instanceClient: directClient });
+					directUser = withScopedTokenRole(await getInstanceUserInfo({ instanceClient: directClient }), operationToken);
 				} catch (directErr) {
 					// Direct connect unreachable — fall back to the proxy. Log only the message: the full
 					// axios error carries the Bearer token in error.config.headers.
@@ -717,12 +747,18 @@ class AuthStore {
 				if (directUser) {
 					this.flagForFabricConnect(id, true);
 					this.setLastConnectMode(id, 'fabric');
-					this.setUserForIdAndKey(id, operationsUrl, directUser);
+					this.setUserForIdAndKey(id, operationsUrl, directUser, signIn);
 					return directUser;
 				}
 			}
 			if (tokens) {
 				throw new Error('The cluster could not be reached directly, so the admin could not be connected.');
+			}
+
+			// Central-manager proxies only the mint for a scoped (read-only) token's holder, so routing every
+			// operation through it would fail each one.
+			if (isScopedOperationToken(operationToken)) {
+				throw new DirectConnectionRequiredError(isDirectOperationsUrl(operationsUrl) ? 'unreachable' : 'noAddress');
 			}
 
 			// Proxy fallback: route every operation through the central-manager proxy.
@@ -733,7 +769,7 @@ class AuthStore {
 			throwIfReplaced();
 			this.flagForFabricConnect(id, true);
 			this.setLastConnectMode(id, 'fabric');
-			this.setUserForIdAndKey(id, operationsUrl || proxyClient.defaults.baseURL!, user);
+			this.setUserForIdAndKey(id, operationsUrl || proxyClient.defaults.baseURL!, user, signIn);
 			return user;
 		} catch (err) {
 			// Couldn't establish either mode — clear the half-resolved state so we retry next time. Only
@@ -746,11 +782,36 @@ class AuthStore {
 				this.fabricConnectAuth.delete(id);
 				this.bumpConnectionGeneration(id);
 			}
+			if (!(err instanceof SignedOutWhileConnectingError)) {
+				throwIfSignedOut(err);
+			}
 			throw err;
 		}
 	}
 
 	public checkForBasicAuth(id: EntityIds): undefined | { username: string; password: string } {
+		const stored = this.readBasicAuth(id);
+		return stored && { username: stored.username, password: stored.password };
+	}
+
+	/**
+	 * The stored credential, for a request to `url`, only if it was entered for that URL. One stored before the sign-in
+	 * recorded its URL has nothing to hold it to: `unscoped` says whether it goes everywhere or nowhere (DESIGN.md).
+	 */
+	public basicAuthFor(
+		id: EntityIds,
+		url: string | undefined,
+		{ unscoped }: { unscoped: 'send' | 'withhold' },
+	): undefined | { username: string; password: string } {
+		const stored = this.readBasicAuth(id);
+		if (!stored) {
+			return undefined;
+		}
+		const sendable = stored.url ? isSameUrl(stored.url, url) : unscoped === 'send';
+		return sendable ? { username: stored.username, password: stored.password } : undefined;
+	}
+
+	private readBasicAuth(id: EntityIds): undefined | { username: string; password: string; url?: string } {
 		const value = this.readStoredItem(this.basicAuthKeyPrefix + id);
 		return value ? JSON.parse(atob(value)) : undefined;
 	}
@@ -789,6 +850,12 @@ class AuthStore {
 				return null;
 			}
 			const instanceClient = getInstanceClient({ id: entityId, operationsUrl });
+			// Unlike live requests, a logout sends a credential stored without its URL nowhere (DESIGN.md).
+			if (instanceClient.defaults.auth) {
+				const credential = this.basicAuthFor(entityId, instanceClient.defaults.baseURL, { unscoped: 'withhold' });
+				instanceClient.defaults.auth = credential;
+				instanceClient.defaults.withCredentials = !credential;
+			}
 			instanceClient.defaults.timeout = LOGOUT_TIMEOUT_MS;
 			// No gateway-error retries (5s + 10s + 20s) and no token recovery for a best-effort logout.
 			instanceClient.interceptors.response.clear();
@@ -805,8 +872,9 @@ class AuthStore {
 
 	/**
 	 * Clears every locally-held credential and flag for an entity — the potentially-authenticated
-	 * marker, stored basic-auth credentials, the Fabric Connect flag and its in-memory token, and the
-	 * API explorer's persisted server/credentials — without posting a logout to it. For when a
+	 * marker, stored basic-auth credentials, the Fabric Connect flag and its in-memory token, the
+	 * API explorer's persisted server/credentials, and the sign-in's cached reads — without posting a
+	 * logout to it. For when a
 	 * server-side logout elsewhere already invalidated the entity's session, e.g. signing out of an
 	 * instance also signs Studio out of its cluster.
 	 */
@@ -859,17 +927,30 @@ class AuthStore {
 	}
 
 	/**
-	 * This tab's sign-ins, every stored one, and every one a previous-release tab recorded, once per URL: another tab
-	 * may have signed in again at a newer URL, and the older one's session is still open. A sweep that reaches more
-	 * only signs more out.
+	 * This tab's sign-ins and every stored one, once per URL: another tab may have signed in again at a newer URL, and
+	 * the older one's session is still open. A sweep that reaches more only signs more out.
 	 */
 	private rememberedSignIns(): Array<[EntityIds, AuthenticatedConnectionKey]> {
-		const signIns = [
-			...Object.entries(this.potentiallyAuthenticated),
-			...readSignInMarkers(),
-			...Object.entries(readLegacySignInMarkers() ?? {}),
-		];
-		return signIns.filter(([id, key], index) => signIns.findIndex(([i, k]) => i === id && k === key) === index);
+		const signIns = new Map<string, [EntityIds, AuthenticatedConnectionKey]>();
+		for (const signIn of [...Object.entries(this.potentiallyAuthenticated), ...readSignInMarkers()]) {
+			signIns.set(JSON.stringify(signIn), signIn);
+		}
+		return [...signIns.values()];
+	}
+
+	/**
+	 * The remembered sign-ins, this tab's and every stored one, made under `clusterId`. Only those recorded with exactly
+	 * this cluster: one recorded without a cluster, as every sign-in before HarperFast/studio#2200 was, is never counted,
+	 * since nothing else here can prove an instance belongs to a cluster.
+	 */
+	public signInsOfCluster(clusterId: string): EntityIds[] {
+		const ids = new Set<EntityIds>();
+		for (const [id] of this.rememberedSignIns()) {
+			if ((this.signInClusters.get(id) ?? readSignInCluster(id)) === clusterId) {
+				ids.add(id);
+			}
+		}
+		return [...ids];
 	}
 
 	/** Read raw, not through `readStoredItem`, because another tab may have written them. */
@@ -895,6 +976,8 @@ class AuthStore {
 		this.updateConnectionIfChanged(id, false, null);
 		this.flagKeyAsSignedOut(id);
 		forgetEntitySettings(id);
+		// What the session read, too, or the next sign-in to this entity would start from it.
+		removeEntityQueries(queryClient, id);
 		this.bumpExplorerAuthEpoch(id);
 	}
 
@@ -986,6 +1069,8 @@ class AuthStore {
 		for (const id of Object.keys(this.potentiallyAuthenticated)) {
 			delete this.potentiallyAuthenticated[id];
 		}
+		this.signInClusters.clear();
+		this.unrecordedSignInClusters.clear();
 		this.dropFabricConnectState();
 		for (const id of entityIds) {
 			this.updateConnectionIfChanged(id, false, null);
@@ -1045,6 +1130,7 @@ class AuthStore {
 	 * marker another tab's sign-out removed. A sign-in itself always writes.
 	 */
 	private flagKeyAsSignedIn(id: EntityIds, key: AuthenticatedConnectionKey, checked = false) {
+		this.retryUnrecordedSignInClusters();
 		if (checked && this.potentiallyAuthenticated[id] === key && !this.unrecordedSignIns.has(id)) {
 			return;
 		}
@@ -1063,15 +1149,78 @@ class AuthStore {
 			// Not thrown: the sign-in itself worked, and unrecorded it only looks signed out on the next load.
 			this.unrecordedSignIns.add(id);
 			console.debug('Could not record a sign-in', error);
+			return;
 		}
-		mirrorLegacySignInMarker(id, key);
+		this.recordSignInCluster(id);
+	}
+
+	/**
+	 * Without a cluster of its own, a sign-in holds the stored one, still true as an instance never changes cluster, and
+	 * never one only this tab held, which another tab's sign-out removed and `recordSignInCluster` would write back.
+	 */
+	private holdSignInCluster(id: EntityIds, clusterId?: string): void {
+		const held = id === OverallAppSignIn ? null : clusterId && clusterId !== id ? clusterId : readSignInCluster(id);
+		if (held) {
+			this.signInClusters.set(id, held);
+		} else {
+			this.signInClusters.delete(id);
+		}
+	}
+
+	/**
+	 * After the marker, as a sign-out that finds the marker removes it first and one that finds none leaves it, so
+	 * whatever order another tab's sign-out lands in, what it leaves is a cluster with no marker, which tags no sign-in,
+	 * never this marker without its cluster.
+	 */
+	private recordSignInCluster(id: EntityIds): void {
+		const clusterId = this.signInClusters.get(id);
+		if (!clusterId) {
+			this.unrecordedSignInClusters.delete(id);
+			return;
+		}
+		try {
+			localStorage.setItem(signInClusterKey(id), clusterId);
+			this.unrecordedSignInClusters.delete(id);
+		} catch (error) {
+			this.unrecordedSignInClusters.add(id);
+			console.debug('Could not record the cluster of a sign-in', error);
+		}
+	}
+
+	/** Only onto this tab's own marker: one another tab replaced or removed is not this sign-in's to tag. */
+	private retryUnrecordedSignInClusters(): void {
+		for (const id of this.unrecordedSignInClusters) {
+			let stored: string | null;
+			try {
+				stored = localStorage.getItem(signInMarkerKey(id));
+			} catch {
+				continue;
+			}
+			if (stored && stored === this.potentiallyAuthenticated[id]) {
+				this.recordSignInCluster(id);
+			} else {
+				this.unrecordedSignInClusters.delete(id);
+			}
+		}
+	}
+
+	/** Before the marker: see `recordSignInCluster`. */
+	private forgetSignInCluster(id: EntityIds): void {
+		try {
+			localStorage.removeItem(signInClusterKey(id));
+		} catch {
+			// One left behind tags no sign-in once the marker goes, and `wipeLocalStorageForSignOut` takes it.
+		}
 	}
 
 	/** `checkedKey`: the URL a failed check used, which says nothing about a newer one another tab stored. */
 	private flagKeyAsSignedOut(id: EntityIds, checkedKey?: AuthenticatedConnectionKey) {
 		delete this.potentiallyAuthenticated[id];
+		this.signInClusters.delete(id);
+		this.unrecordedSignInClusters.delete(id);
 		this.unrecordedSignIns.delete(id);
 		this.retryUnremovedSignInMarkers();
+		this.retryUnrecordedSignInClusters();
 		const markerKey = signInMarkerKey(id);
 		let stored: string | null = null;
 		let unreadable = false;
@@ -1085,6 +1234,9 @@ class AuthStore {
 			return;
 		}
 		if (stored || unreadable) {
+			// Only with a marker: with none, another tab can sign in before the removal lands, and its cluster is that
+			// sign-in's.
+			this.forgetSignInCluster(id);
 			// Blanks or hides a marker storage won't remove: one left behind makes the next page load probe this
 			// entity with its cookies, and a session that outlived the sign-out would sign it back in.
 			this.removeStoredItem(markerKey);
@@ -1092,7 +1244,6 @@ class AuthStore {
 				this.unremovedSignInMarkers.set(markerKey, stored);
 			}
 		}
-		mirrorLegacySignInMarker(id, null, checkedKey);
 	}
 
 	private async updateListeners(id: EntityIds): Promise<void> {
@@ -1162,7 +1313,10 @@ class AuthStore {
 					user = await fetchCurrentUser();
 				}
 			} else if (id) {
-				user = await getInstanceUserInfo({ instanceClient: getInstanceClient({ id }) });
+				user = withScopedTokenRole(
+					await getInstanceUserInfo({ instanceClient: getInstanceClient({ id }) }),
+					this.getOperationToken(id),
+				);
 			}
 		} catch (error) {
 			// TODO: Only catch the errors we expect here (401? 403? w/e)
@@ -1193,8 +1347,8 @@ class AuthStore {
 }
 
 class SignedOutWhileConnectingError extends Error {
-	constructor() {
-		super('Signed out before Fabric Connect finished connecting.');
+	constructor(options?: ErrorOptions) {
+		super('Signed out before Fabric Connect finished connecting.', options);
 		this.name = 'SignedOutWhileConnectingError';
 	}
 }
@@ -1209,6 +1363,22 @@ function signedOutUser(announcement: string): unknown {
 		return (JSON.parse(announcement) as { user?: unknown } | null)?.user;
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * The same URL however it is spelled (`https://h:9925` and `https://h:9925/`, `https://h:443/` and `https://h/`), never
+ * just the same origin. A relative one, such as Local Studio's `/`, matches only as written.
+ */
+function isSameUrl(stored: string, url: string | undefined): boolean {
+	return url !== undefined && canonicalUrl(stored) === canonicalUrl(url);
+}
+
+function canonicalUrl(url: string): string {
+	try {
+		return new URL(url).href;
+	} catch {
+		return url;
 	}
 }
 

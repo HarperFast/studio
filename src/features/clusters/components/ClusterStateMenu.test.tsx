@@ -38,8 +38,25 @@ vi.mock('@/features/clusters/components/ClusterContainerOpModals', () => ({
 }));
 vi.mock('@/features/clusters/components/SafeModeConfirmDialog', () => ({ SafeModeConfirmDialog: () => null }));
 vi.mock('@/components/ConfirmDeletionModal', () => ({
-	ConfirmDeletionModal: ({ isModalOpen, deletionConfirmed }: { isModalOpen: boolean; deletionConfirmed: () => void }) =>
-		isModalOpen ? <button type="button" onClick={deletionConfirmed}>Confirm terminate</button> : null,
+	ConfirmDeletionModal: (
+		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted }: {
+			isModalOpen: boolean;
+			deletionConfirmed: () => void;
+			requireTypedName?: boolean;
+			nameOfThingBeingDeleted?: string;
+		},
+	) =>
+		isModalOpen
+			? (
+				<button
+					type="button"
+					data-typed-name={requireTypedName ? nameOfThingBeingDeleted : undefined}
+					onClick={deletionConfirmed}
+				>
+					Confirm terminate
+				</button>
+			)
+			: null,
 }));
 
 beforeAll(() => {
@@ -138,7 +155,9 @@ describe('ClusterStateMenu', () => {
 		render(<ClusterStateMenu cluster={cluster()} />);
 		openMenu();
 		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
-		fireEvent.click(screen.getByRole('button', { name: 'Confirm terminate' }));
+		const confirm = screen.getByRole('button', { name: 'Confirm terminate' });
+		expect(confirm.dataset.typedName).toBe('Production');
+		fireEvent.click(confirm);
 
 		expect(state.terminate).toHaveBeenCalledWith('clu-a', expect.anything());
 		await vi.waitFor(() =>

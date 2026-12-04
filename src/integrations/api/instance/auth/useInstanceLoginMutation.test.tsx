@@ -38,6 +38,28 @@ afterEach(() => {
 	localStorage.clear();
 });
 
+it('hands the cluster to a Fabric Connect fallback, which records it with the sign-in (#2200)', async () => {
+	getInstanceUserInfo.mockRejectedValue(new Error('no session'));
+	vi.spyOn(console, 'error').mockImplementation(() => undefined);
+	const establish = vi.spyOn(authStore, 'establishFabricConnectAuth').mockResolvedValue(owner);
+
+	await onInstanceLoginSubmit({
+		username: 'owner@example.com',
+		password: 'secret',
+		instanceClient: clientSigningOutDuring(() => {}),
+		entityId: 'ins-login',
+		clusterId: ENTITY,
+	});
+
+	expect(establish).toHaveBeenCalledWith({
+		id: 'ins-login',
+		operationsUrl: 'https://clu-login.example.com:9925/',
+		clusterId: ENTITY,
+	});
+	establish.mockRestore();
+	vi.mocked(console.error).mockRestore();
+});
+
 describe('a sign-out while signing in', () => {
 	it.each([
 		['the cookie check answers', () => getInstanceUserInfo.mockResolvedValue(owner)],
@@ -111,5 +133,22 @@ describe('a sign-out while signing in', () => {
 		expect(user).toBe(owner);
 		expect(authStore.checkForBasicAuth(ENTITY)).toEqual({ username: 'owner@example.com', password: 'secret' });
 		expect(authStore.getLastConnectMode(ENTITY)).toBe('direct');
+	});
+
+	it('stores the Basic Auth credential with the URL it was entered for', async () => {
+		getInstanceUserInfo.mockRejectedValueOnce(new Error('no session')).mockResolvedValue(owner);
+
+		await onInstanceLoginSubmit({
+			username: 'owner@example.com',
+			password: 'secret',
+			instanceClient: clientSigningOutDuring(() => {}),
+			entityId: ENTITY,
+		});
+
+		expect(JSON.parse(atob(localStorage.getItem(`Studio:BasicAuth:${ENTITY}`)!))).toEqual({
+			username: 'owner@example.com',
+			password: 'secret',
+			url: 'https://clu-login.example.com:9925/',
+		});
 	});
 });

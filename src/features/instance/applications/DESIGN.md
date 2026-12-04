@@ -57,6 +57,17 @@ session storage persisted and from the keys the store holds only in memory (`ref
 The assistant's `setComponentFile` tool leaves the buffer alone: it writes to a file the person may be editing, which
 is a conflict between two editors rather than a path naming a different file.
 
+## A protected `.env` file can't be renamed or moved
+
+A rename or move copies each file and drops the old path, and from Harper 5.2 the copy of a protected `.env` file
+would be its masked rendering: `get_component_file` never returns its values, and `set_component_file` writes whatever
+it is sent (#2204). So [`protectedEnvFiles`](lib/protectedEnvFiles.ts) refuses one, or a folder holding one, before
+anything is written: the Rename dialog says why and offers no Rename, a drag in the tree is refused with a toast, and a
+folder rename checks again in the listing it moves from. In case the tree didn't know, a move reads each `.env` file it
+holds before copying anything, so a batch can't move half its files first, and the copy refuses any read that answers
+`protected`. Older Harper flags nothing and returns the raw text, so its `.env` files move as before. A
+real rename needs a move operation in Harper.
+
 ## Saving a file
 
 The editor's save settles in the mutation's own `onSuccess`, from the request alone
@@ -76,8 +87,65 @@ written something newer.
 A rename or move reads a file, copies it and its buffer, then drops it, so a save that lands in between writes to the
 file being dropped and clears the buffer the copy needs. Within a tab the two never overlap on an instance
 ([`editorSaveInterlock`](lib/editorSaveInterlock.ts)): `useRenameFiles` refuses while an editor save is in flight, and
-the save refuses while a rename is, each saying why. Another tab's saves and renames are not seen (#1964). The Rename
-dialog and the toolbar's Rename and Restart are disabled while a save is in flight.
+the save refuses while a rename is, each saying why. The Rename dialog and the toolbar's Rename and Restart are disabled
+while a save is in flight.
+
+Across the tabs of one browser they wait for each other instead (#1964): neither tab can show what the other is doing,
+and a rename that waits for a save copies what was saved. They wait through Web Locks, which every tab of the origin
+shares and a closed tab releases. A save holds the instance and its file shared, so saves never wait for each other. A
+rename or move holds the instance shared and each path it reads, writes or drops exclusively, so a save of another file
+goes ahead. A folder rename holds the instance exclusively from its first move until the old folder is dropped, because
+that drop takes every file under it and Web Locks have no lock on a prefix. Once it holds that lock it lists the
+folder's files from the instance, since this tab's tree can lack one another tab made. Each takes the instance first and
+then its paths in sorted order, all before sending anything, so two tabs can never each hold what the other waits for.
+Lock names carry the instance id and the path and nothing more, since any script on the page can list them. The path is
+the file the instance resolves it to, without `.` or empty segments ([`plainPath`](lib/plainPath.ts)), so `app/./a.js`
+and `app/a.js` take one lock. Harper refuses any file path containing `..` (harper
+`v5.4.1:components/operationsValidation.ts:114`), so no lock needs to resolve one.
+
+A write holds its locks until its answer comes back. One that gets no verdict (no response, as after a timeout or a
+dropped connection, or a 502, 503 or 504: `isUnansweredWrite`) lets go of them when it fails, though the instance may
+still apply it later. A folder rename that starts then can drop the file it writes, or the write can land after the drop
+and bring the old folder back holding just that file. So what this section promises about a write assumes the write
+was answered.
+
+The other writes of a path hold what a save holds ([`holdForWrite`](lib/holdForWrite.ts), #2176): New File and New
+Folder, each file of an upload, the assistant's `setComponentFile` tool, the `.env` view's key writes to a protected
+file, and the Scheduled jobs page's rewrite of an app's config file, which holds them through its check that the file is
+unchanged. So a folder rename's drop can't take a file another tab made in the folder while the rest moved, once that
+write was answered. They wait within a tab too, since Web Locks don't tell one tab from another. An upload holds each
+file only while writing it, so a folder rename can land between two of its files, which then end up on either side of
+it, neither lost. Like a save, one that waited out a rename onto its path still writes it, over what the rename put
+there: New File and an upload asked about overwriting before they waited, not after.
+
+A save waits inside its mutation, so it reads as saving meanwhile. A file rename or move waits under its progress toast,
+and a folder rename in its pending dialog. While a rename waits for another tab, or a folder rename lists its files, the
+toast's Cancel or closing the dialog gives it up before it writes anything, and this tab's saves go ahead again. Once it
+is moving files, the toast's Cancel stops it before its next step, and so does a sign-out of the instance, closing the
+Rename dialog, or leaving the page while the dialog is open (#2176); a move dragged in the tree has no dialog to close.
+A file it read but hadn't copied stays where it was, one it copied but hadn't dropped is at both paths, and the toast
+counts the steps that were done. A folder whose files didn't all move keeps its old folder, and so does one whose
+session ended during its last step. An upload's Cancel gives up a write still waiting the same way, and sends none of
+the files after it. Closing New File's dialog, or leaving the page, while it asks about overwriting or waits gives up
+its write too. A write of any kind whose instance was signed out of while it waited sends nothing, since the next
+session's credentials would carry it. The Scheduled jobs page checks again after its re-read. An upload checks each file
+against the session it began in, so a sign-out and sign-in between two of its files stops it there, with the error toast
+and the rest unsent. New File, a `.env` key write and the Scheduled jobs page's save check against the session the
+person clicked in, and take their locks inside their mutation like a save. So one paused for a lost connection holds
+nothing meanwhile, and sends nothing if the instance was signed out of before it ran. A save that waited out another
+tab's rename of its file still writes the path it was sent for, so the file comes back there with what was saved, beside
+the renamed copy, rather than being lost. Without Web Locks (an insecure context, an older browser), or when they refuse
+a request (logged with `console.debug`, which RUM doesn't collect), only the tab's own interlock holds, and the other
+writes wait for nothing. Another browser can still interleave; closing that needs renames the server makes atomic. So
+can three kinds of write that take none of these locks:
+
+- A delete (the delete dialog, the assistant's `dropComponentFile`). Ordering it against another write can't change
+  what it takes: a file made in a folder just before the folder is deleted goes with it either way. At worst a file
+  deleted during a rename survives under the name the rename gave it.
+- A deploy, which replaces a whole application on every node and can run for minutes. With no lock on a prefix it
+  would have to hold the instance, and every save in every tab with it, for that long. A rename that overlaps one can
+  drop a file the deploy just wrote.
+- Creating an application (`add_component`), which writes an application root, and no rename moves or drops one.
 
 ## When a deploy is done
 
@@ -133,11 +201,19 @@ nodes hold what: retention prunes without writing a record, a release deployed f
 before 5.3.0 is never kept, and `origin_node` is the receiving node's host name rather than its node name. So from
 5.4.0-alpha.1 the Deployments page asks `list_releases` (`useComponentReleases`), and what is on disk decides the offer
 (`releaseOffer`): live on every node offers nothing, live on some offers Activate again, and a node with no copy, or
-one that could not answer, disables it and is named with the reason the record can give.
+one that could not answer, disables it and is named with the reason the record can give. One thing outranks the
+nodes: while another deploy of the component reads `rolling_out`, a staged release offers no activation, since a
+second rolling activation of a different release would run alongside it (`rolloutOfAnother`). Until those records can
+be read, nothing is enabled, and the confirmation asks for them again. Harper ends a rollout's record when its job
+fails or when the node that received it next boots, so one whose node never returns reads `rolling_out` for good, and
+nothing Studio can read tells it from one still running. So the detail also offers "Activate anyway", which overrides
+only the rollout: its confirmation leads with a warning naming the rollout and when it started, and a node with no copy
+still disables it.
 
 Before 5.4 a staged release keeps the records-based offer, because staging succeeds only once every node confirmed it,
 and going back to any other release is not offered: nothing says a node still holds a release it once ran. From 5.4,
-when `list_releases` fails nothing is enabled, a stage included: retention prunes stages too, without a record. A
+when `list_releases` fails nothing is enabled, a stage included, and a role that may not run it is offered no activation
+(`denied`, not `unsupported`): retention prunes stages too, without a record. A
 failed deploy is offered wherever some node holds it, since it may be live on the node that received it.
 `list_releases` is never polled or refetched on focus, since every node walks each kept release's tree to size it.
 `useComponentReleases` asks again when the component's newest record starts, ends, or reaches another node, not at each
@@ -271,3 +347,19 @@ The editor never rewrites what it can't show. A `"""block"""` string is read the
 it. Decision values that one per line can't hold (an empty value, a space at either end, a line
 break, a block string) are shown as written, for editing as text. Arguments left by a change of
 field type (`values` on an `Int` field, say) block Save and get a button that removes only them.
+
+## The assistant can't write a protected `.env` file
+
+From Harper 5.2 a read of a protected `.env` file is a masked rendering of its key names, and `set_component_file`
+writes whatever it is sent, so an assistant that reads the file, adds a line and writes it back replaces every value
+(#2207). The assistant's `getComponentFile` tool says so beside the masked text, and its `setComponentFile` tool
+refuses the write ([`protectedEnvFile`](components/Chat/tools/protectedEnvFile.ts)). Like the `.env` view, it asks the
+instance rather than its version: it reads a file whose name Harper protects before writing it, and refuses when the
+read answers `protected`. Older Harper flags nothing and returns the raw text, so the write goes ahead as before. A
+file the read didn't find is written, since there was nothing to lose; one created between the read and the write is
+overwritten, as any write outside the editor can interleave. A read that fails some other way, or that a sign-out of
+the instance overtakes, refuses. Both tools read and check a file by its plain name, without `.` or empty segments:
+the file the instance resolves the path to, so the protected-name check always sees the real name. The model is told
+to ask the person to change the value in the `.env` view, because the assistant has no tool that sets one key: its
+tools come from `@harperfast/agent-tools`, which has none. Deleting the file is another matter: `dropComponentFile`
+asks the person first, like any delete.

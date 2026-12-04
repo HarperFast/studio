@@ -1,6 +1,7 @@
 import { ProgressBar } from '@/components/ProgressBar';
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { describePendingConfiguration } from '@/hooks/describePendingConfiguration';
 import { getClusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import { Instance } from '@/integrations/api/api.patch';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
@@ -13,8 +14,13 @@ import {
 	describeUncertainRollingOutcome,
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
-import { setConfiguration, shouldFanOutSetConfiguration } from '@/integrations/api/instance/status/setConfiguration';
-import { acknowledgedReplicationNodes } from '@/integrations/api/replication';
+import {
+	isConfigurationRefusalStatus,
+	refusingReplicationPeers,
+	setConfiguration,
+	shouldFanOutSetConfiguration,
+} from '@/integrations/api/instance/status/setConfiguration';
+import { acknowledgedReplicationNodes, reportedReplicationNodes } from '@/integrations/api/replication';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
 import { pluralize } from '@/lib/pluralize';
@@ -30,15 +36,22 @@ interface RollingConfigUpdateParams {
 	onRestartedSuccessfully?: () => void;
 	/** `restart_service` leaves Harper's main thread running, so settings it reads only at startup need `restart`. */
 	restartOperation?: 'restart_service' | 'restart';
+	/** Called with Harper's own reason when an instance refused the write, so a page can show it beside the edit. */
+	onRefused?: (message: string) => void;
 }
 
 interface RollingConfigUpdateResponse {
-	onConfigUpdate: (params: Record<string, unknown>) => void;
+	/** Settles once the attempt is over, whatever its outcome; `onRestartedSuccessfully` says it reached every instance. */
+	onConfigUpdate: (params: Record<string, unknown>) => Promise<void>;
 	isPending: boolean;
 }
 
-const MAY_BE_PENDING =
-	'Instances that were not restarted may already have the new configuration saved, and will apply it the next time they restart.';
+// 400 is a setting Harper rejects; 409 one an environment variable defines (`Cannot set …: HARPER_SET_CONFIG defines it`,
+// harper `config/configUtils.ts`).
+function describeRefusal(error: unknown): string | undefined {
+	const status = isAxiosError(error) ? error.response?.status : undefined;
+	return isConfigurationRefusalStatus(status) ? describeError(error).message : undefined;
+}
 
 interface RestartTarget {
 	entityId: string;
@@ -75,7 +88,7 @@ async function planRollingConfigUpdate(
 }
 
 export function useRollingConfigUpdate(
-	{ onRestartedSuccessfully, restartOperation = 'restart_service' }: RollingConfigUpdateParams = {},
+	{ onRestartedSuccessfully, restartOperation = 'restart_service', onRefused }: RollingConfigUpdateParams = {},
 ): RollingConfigUpdateResponse {
 	const operationsParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
@@ -141,6 +154,14 @@ export function useRollingConfigUpdate(
 			}
 			let fanOutAttempted = false;
 			let acknowledged = new Set<string>();
+			let peerRefusals = new Map<string, string>();
+			// Nodes Studio's own write answered for: a refusal the fan-out reported for one no longer stands once that
+			// write landed, and is already said once it refused too.
+			const answeredNodes = new Set<string>();
+			const restartedIds = new Set<string>();
+			const ownWriteRefused = new Map<string, boolean>();
+			// Empty rather than unknown: without a fan-out, Studio wrote no node it does not list.
+			let fanOutNodes: ReadonlySet<string> | undefined = new Set<string>();
 			let instancesRestarted = 0;
 			let instancesUnanswered = 0;
 			let instancesFailed = 0;
@@ -186,6 +207,9 @@ export function useRollingConfigUpdate(
 							instanceClient,
 						});
 						writing = false;
+						if (replicationFqdn) {
+							answeredNodes.add(replicationFqdn.toLowerCase());
+						}
 						if (canceled) {
 							writtenBeforeCancel = true;
 							break;
@@ -214,6 +238,7 @@ export function useRollingConfigUpdate(
 							}),
 					});
 					instancesRestarted += 1;
+					restartedIds.add(entityId);
 					restarted = true;
 				} catch (error) {
 					if (error instanceof RestartUnconfirmedError) {
@@ -225,8 +250,15 @@ export function useRollingConfigUpdate(
 					const unanswered = isUnansweredWrite(error);
 					instancesUnanswered += unanswered ? 1 : 0;
 					instancesFailed += unanswered ? 0 : 1;
-					if (writing && isAxiosError(error) && error.response?.status === 400) {
-						refusal ??= describeError(error).message;
+					if (writing) {
+						const ownRefusal = describeRefusal(error);
+						// Only the first refusal of Studio's own is reported, so only its node is covered by it.
+						if (ownRefusal && !refusal && replicationFqdn) {
+							answeredNodes.add(replicationFqdn.toLowerCase());
+						}
+						// Anything but a refusal may have saved it, whatever the fan-out said for this node.
+						ownWriteRefused.set(entityId, !!ownRefusal);
+						refusal ??= ownRefusal;
 					}
 					if (unanswered && restartSent) {
 						// The restart may have run onto a configuration that broke it: wait, and stop if it never answers.
@@ -268,14 +300,41 @@ export function useRollingConfigUpdate(
 							/>
 						),
 					});
+					// Kept failures, so the peers that applied it still skip their write and a peer's refusal can be told
+					// from one that was only unreachable.
 					acknowledged = await setConfiguration({
 						...params,
 						replicated: true,
 						instanceClient,
-					}).then(acknowledgedReplicationNodes, () => new Set<string>());
+					}, { keepReplicationFailures: true }).then(response => {
+						peerRefusals = refusingReplicationPeers(response);
+						fanOutNodes = reportedReplicationNodes(response);
+						return acknowledgedReplicationNodes(response);
+					}, error => {
+						refusal ??= describeRefusal(error);
+						// It names no peer, but may have reached some before it failed.
+						fanOutNodes = undefined;
+						return new Set<string>();
+					});
 				}
 			}
 
+			const standingPeerRefusals = [...peerRefusals].filter(([node]) => !answeredNodes.has(node));
+			refusal = [refusal, ...standingPeerRefusals.map(([, line]) => line)]
+				.filter(excludeFalsy)
+				.join('\n') || undefined;
+			if (refusal) {
+				onRefused?.(refusal);
+			}
+			const pendingNote = fanOutAttempted || writtenBeforeCancel
+				? describePendingConfiguration({
+					allInstances,
+					restartedIds,
+					ownWriteRefused,
+					refusingNodes: new Set(standingPeerRefusals.map(([node]) => node)),
+					fanOutNodes,
+				})
+				: undefined;
 			const uncertain = describeUncertainRollingOutcome({
 				total: allInstances.length,
 				confirmed: instancesRestarted,
@@ -291,8 +350,8 @@ export function useRollingConfigUpdate(
 			if (canceled && !uncertain) {
 				toast.error('Cancelled', {
 					id: toastId,
-					description: `The config update was partially cancelled.${
-						fanOutAttempted || writtenBeforeCancel ? ` ${MAY_BE_PENDING}` : ''
+					description: `The config update was partially cancelled.${pendingNote ? ` ${pendingNote}` : ''}${
+						refusal ? `\nHarper refused the change: ${refusal}` : ''
 					}`,
 					duration: 10_000,
 					action: {
@@ -300,7 +359,7 @@ export function useRollingConfigUpdate(
 						onClick: () => toast.dismiss(),
 					},
 				});
-			} else if (allInstances.length > 0 && allInstances.length === instancesRestarted) {
+			} else if (allInstances.length > 0 && allInstances.length === instancesRestarted && !refusal) {
 				onRestartedSuccessfully?.();
 				toast.success('Success', {
 					id: toastId,
@@ -330,7 +389,7 @@ export function useRollingConfigUpdate(
 								&& `Only ${someRunningInstancesWere} restarted of ${allTheInstances}.`,
 							].filter(excludeFalsy).shift() || ''))
 						+ (refusal ? `\nHarper refused the change: ${refusal}` : '')
-						+ (fanOutAttempted || writtenBeforeCancel ? '\n' + MAY_BE_PENDING : ''),
+						+ (pendingNote ? '\n' + pendingNote : ''),
 					duration: 10_000,
 					action: {
 						label: 'Dismiss',
@@ -343,7 +402,7 @@ export function useRollingConfigUpdate(
 			setIsPending(false);
 			void queryClient.invalidateQueries({ queryKey: ['get_configuration', operationsParams.entityId] });
 		}
-	}, [operationsParams, onRestartedSuccessfully, queryClient, restartOperation]);
+	}, [operationsParams, onRestartedSuccessfully, onRefused, queryClient, restartOperation]);
 
 	return {
 		onConfigUpdate,

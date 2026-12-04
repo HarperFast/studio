@@ -274,15 +274,6 @@ export function useInstanceConfigurationReadPermission(entityId?: EntityIds): bo
 	return checkSuperUserOperationAllowed(user?.role?.permission, 'get_configuration');
 }
 
-/** Also needs `list_roles`: the Edit User modal that holds the Active switch cannot render without it. */
-export function useInstanceAlterUserPermission(entityId?: EntityIds): boolean {
-	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
-	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
-	const permission = user?.role?.permission;
-	return checkSuperUserOperationAllowed(permission, 'alter_user')
-		&& checkSuperUserOperationAllowed(permission, 'list_roles');
-}
-
 export function useInstanceBrowseManagePermission(entityId?: EntityIds): boolean {
 	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
@@ -365,6 +356,18 @@ export function useInstanceImportCapabilities(entityId?: EntityIds): {
 		allowsDestination: (databaseName: string, tableName: string) =>
 			checkImportDataPermission(permission, databaseName, tableName),
 	}), [permission]);
+}
+
+/** An unknown user is not denied, so a table opened while the user is still loading queries as it always has. */
+export function useInstanceSchemaTableReadDenied(
+	entityId: EntityIds | undefined,
+	databaseName: string,
+	tableName: string,
+): boolean {
+	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
+	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
+	const permission = user?.role?.permission;
+	return !!permission && !checkSchemaTablePermission(permission, databaseName, tableName, 'read');
 }
 
 export function useInstanceSchemaTableAttributePermission(

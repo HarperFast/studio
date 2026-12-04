@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
 import { InstanceNavBar } from '@/features/instance/InstanceNavBar';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { permission, studio } = vi.hoisted(() => ({
+const { permission, studio, route } = vi.hoisted(() => ({
 	permission: { canManage: true },
+	route: { loaderData: { version: '5.3.0' } as { version: string } | undefined },
 	studio: {
 		navigation: {} as Record<string, 'visible' | 'tucked' | 'hidden'>,
 		tabs: [] as { key: string; name: string; icon: string }[],
@@ -14,8 +15,21 @@ const { permission, studio } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/usePermissions', () => ({ useInstanceManagePermission: () => permission.canManage }));
+vi.mock('@/hooks/useAuth', () => ({
+	useInstanceAuth: () => ({ user: { role: { permission: { super_user: permission.canManage } } } }),
+}));
 vi.mock('@/config/useInstanceClient', () => ({ useInstanceClientIdParams: () => ({}) }));
-vi.mock('@/components/Breadcrumbs', () => ({ Breadcrumbs: () => null }));
+vi.mock('@/components/Breadcrumbs', () => ({
+	BreadcrumbList: ({ collapse, keepPath }: { collapse?: number; keepPath?: string }) => (
+		<div data-testid="crumbs" data-collapse={collapse} data-keep-path={keepPath} />
+	),
+	useBreadcrumbTrail: () => [
+		{ path: '/org-1', label: 'Org' },
+		{ path: '/org-1/clu-1', label: 'Cluster' },
+		{ path: '/org-1/clu-1/instance/ins-1', label: 'Instance' },
+		{ path: '/org-1/clu-1/instance/ins-1/databases', label: 'Databases' },
+	],
+}));
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
 	useNavigationVisibility: () => (key: string) => studio.navigation[key] ?? 'visible',
 	useVisibleExtensionPages: (placement: 'tab' | 'config') => placement === 'tab' ? studio.tabs : studio.configEntries,
@@ -25,12 +39,14 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
 	useQuery: () => ({ data: undefined }),
 }));
 vi.mock('@tanstack/react-router', () => ({
-	Link: ({ to, children, 'aria-label': ariaLabel }: { to: string; children: ReactNode; 'aria-label'?: string }) => (
-		<a href={to} aria-label={ariaLabel}>{children}</a>
+	Link: ({ to, activeOptions: _activeOptions, activeProps: _activeProps, inactiveProps: _inactiveProps, ...props }:
+		& ComponentProps<'a'>
+		& { to: string; activeOptions?: unknown; activeProps?: unknown; inactiveProps?: unknown }) => (
+		<a href={to} {...props} />
 	),
-	useLoaderData: () => ({ version: '5.3.0' }),
+	useLoaderData: () => route.loaderData,
 	useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1', instanceId: 'ins-1' }),
-	useLocation: () => ({ pathname: '/org-1/clu-1/instance/ins-1/databases' }),
+	useMatchRoute: () => ({ to }: { to: string }) => to.endsWith('/databases') ? {} : false,
 }));
 
 beforeAll(() => {
@@ -44,13 +60,33 @@ beforeAll(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.restoreAllMocks();
 	permission.canManage = true;
 	studio.navigation = {};
 	studio.tabs = [];
 	studio.configEntries = [];
+	route.loaderData = { version: '5.3.0' };
 });
 
 describe('InstanceNavBar', () => {
+	it('renders nothing, rather than crashing, while its route has no loader data', () => {
+		route.loaderData = undefined;
+		const { container } = render(<InstanceNavBar />);
+		expect(container.innerHTML).toBe('');
+	});
+
+	it('keeps the instance breadcrumb when the full path and the leading fold exceed the available width', () => {
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(350);
+		vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function(this: HTMLElement) {
+			const trail = this.querySelector('[data-testid="crumbs"]');
+			return trail?.hasAttribute('data-keep-path') ? 300 : trail?.hasAttribute('data-collapse') ? 400 : 450;
+		});
+
+		render(<InstanceNavBar />);
+
+		expect(screen.getByTestId('crumbs').getAttribute('data-keep-path')).toBe('/org-1/clu-1/instance/ins-1');
+	});
+
 	it('offers the operations console to a super user', () => {
 		permission.canManage = true;
 		render(<InstanceNavBar />);
@@ -85,15 +121,32 @@ describe("InstanceNavBar under a cluster's studio configuration", () => {
 
 		expect(screen.queryByRole('link', { name: 'Logs' })).toBeNull();
 		fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false });
-		// The mocked Link drops Radix's menuitem props, so find it as the link inside the open menu.
-		expect(within(screen.getByRole('menu')).getByRole('link', { name: 'Logs' }).getAttribute('href'))
+		expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Logs' }).getAttribute('href'))
 			.toBe('/org-1/clu-1/instance/ins-1/logs');
+	});
+
+	it('shows the current section and keeps tucked entries available when the links run out of room', () => {
+		studio.navigation = { logs: 'tucked', operations: 'hidden' };
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+			.mockReturnValueOnce(new DOMRect(0, 480, 520, 48))
+			.mockReturnValueOnce(new DOMRect(0, 480, 500, 40));
+
+		render(<InstanceNavBar />);
+		const trigger = screen.getByRole('button', { name: 'Studio sections · Databases' });
+		expect(screen.getByRole('link', { name: 'Databases' }).closest('[inert]')).toBeTruthy();
+		fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+
+		const menu = within(screen.getByRole('menu'));
+		expect(menu.getByRole('menuitem', { name: 'Databases' }).getAttribute('href'))
+			.toBe('/org-1/clu-1/instance/ins-1/databases');
+		expect(within(menu.getByRole('group', { name: 'More' })).getByRole('menuitem', { name: 'Logs' })).toBeTruthy();
+		expect(menu.queryByRole('menuitem', { name: 'Operations' })).toBeNull();
 	});
 
 	it("places a component's tab before Config, and lets the cluster tuck it", () => {
 		studio.tabs = [{ key: 'harper-redirects.redirects', name: 'Redirects', icon: 'signpost' }];
 		const { unmount } = render(<InstanceNavBar />);
-		const names = screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'));
+		const names = screen.getAllByRole('link').map((link) => link.textContent);
 		expect(names.indexOf('Redirects')).toBe(names.indexOf('Config') - 1);
 		unmount();
 

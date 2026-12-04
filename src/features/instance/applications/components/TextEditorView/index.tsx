@@ -7,13 +7,13 @@ import { useCodeNavigation } from '@/features/instance/applications/hooks/useCod
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { useReplacementCount } from '@/features/instance/applications/lib/editorPathState';
 import { registerWithEditor } from '@/features/instance/applications/shortcuts';
+import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
-import { useInstanceBrowseManagePermission } from '@/hooks/usePermissions';
 import {
 	getComponentFileQueryKey,
 	type GetComponentFileResponse,
 } from '@/integrations/api/instance/applications/getComponentFile';
-import { getHarperVersionProbeOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
+import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { useListener } from '@/lib/events/listener';
 import { Editor } from '@/lib/monaco/MonacoEditor';
 import { MAX_WORKER_MODEL_CHARS } from '@/lib/monaco/workerLimits';
@@ -101,7 +101,7 @@ export function TextEditorView() {
 	}, []);
 
 	const monacoTheme = useMonacoTheme();
-	const canManageBrowseInstance = useInstanceBrowseManagePermission();
+	const canWriteFiles = useInstanceOperationPermission('set_component_file');
 	const [mounted, setMounted] = useState<Parameters<OnMount> | null>(null);
 	useCodeNavigation(mounted?.[0]);
 
@@ -151,7 +151,10 @@ export function TextEditorView() {
 
 	// Only GraphQL completion varies by release, so other files never ask.
 	const isGraphql = language === 'graphql';
-	const { data: registrationInfo } = useQuery({ ...getHarperVersionProbeOptions(instanceParams), enabled: isGraphql });
+	const { data: registrationInfo } = useQuery({
+		...getRegistrationInfoQueryOptions(instanceParams),
+		enabled: isGraphql,
+	});
 	useEffect(() => {
 		setHarperGraphqlVersion(registrationInfo?.version);
 		// Unset on leaving, so the next instance's editor never completes for this one's release.
@@ -211,15 +214,15 @@ export function TextEditorView() {
 	}, [instanceParams.entityId, openedPath, replacement, mounted, fileContent, contentsBehind]);
 
 	useEffect(() => {
-		if (mounted && canManageBrowseInstance && !openedEntry?.package && !restrictPackageModification) {
+		if (mounted && canWriteFiles && !openedEntry?.package && !restrictPackageModification) {
 			return registerWithEditor(mounted);
 		}
-	}, [mounted, canManageBrowseInstance, openedEntry, restrictPackageModification]);
+	}, [mounted, canWriteFiles, openedEntry, restrictPackageModification]);
 
 	useListener(
 		'SaveFile',
 		() => {
-			if (openedEntry && updatedFileContent !== undefined) {
+			if (canWriteFiles && openedEntry && updatedFileContent !== undefined) {
 				saveFile({
 					...instanceParams,
 					file: openedEntry.path.split('/').slice(1).join('/'),
@@ -228,7 +231,7 @@ export function TextEditorView() {
 				});
 			}
 		},
-		[openedEntry, instanceParams, updatedFileContent, saveFile],
+		[canWriteFiles, openedEntry, instanceParams, updatedFileContent, saveFile],
 	);
 
 	useListener(
@@ -270,7 +273,7 @@ export function TextEditorView() {
 		}
 	}, [mounted]);
 
-	const readOnly = !openedEntry || isSavingFile || !!openedEntry.package || !canManageBrowseInstance
+	const readOnly = !openedEntry || isSavingFile || !!openedEntry.package || !canWriteFiles
 		|| fileContent === undefined || contentsBehind;
 	// Set on commit, before the library's effects can fire the handler, so a render React throws away
 	// never reaches it.

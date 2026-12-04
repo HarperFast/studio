@@ -5,11 +5,11 @@ import { Button } from '@/components/ui/button';
 import { isLocalStudio } from '@/config/constants';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { PageNotice } from '@/features/instance/config/PageNotice';
 import { useInstanceManagePermission } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import {
-	FABRIC_KEEPS_CUSTOMER_MODELS,
 	isRecord,
 	MODEL_KINDS,
 	ModelKind,
@@ -26,7 +26,7 @@ import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { PlusIcon, RefreshCwIcon } from 'lucide-react';
-import { ReactNode, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ModelDialog, ModelDialogTarget } from './ModelDialog';
 import { fabricModelKeys, KIND_LABELS, ModelSummary, storedEntry, summarizeModels } from './modelEntries';
@@ -34,7 +34,7 @@ import { ModelsApiCard } from './ModelsApiCard';
 import { ModelSaveOutcome } from './saveModelChange';
 import { useSaveModelChange } from './useSaveModelChange';
 
-const DOCS_URL = 'https://docs.harperdb.io/reference/v5/models/overview';
+const DOCS_URL = 'https://docs.harper.fast/reference/v5/models/overview';
 
 function savedMessage(verb: string, model: { kind: ModelKind; name: string }, outcome: ModelSaveOutcome): string {
 	const skipped = outcome.notRunning > 0
@@ -115,8 +115,6 @@ function AiModelsPage() {
 		? clusterFailed
 			? "Studio couldn't read this cluster, so it can't tell which models are Fabric's. Reload to change models here."
 			: undefined
-		: onFabric && !FABRIC_KEEPS_CUSTOMER_MODELS
-		? "Adding your own models isn't available on Fabric yet."
 		: !supportsModelsWrite(version)
 		? `Adding and changing models here needs Harper 5.4 or later. This ${targetNoun} runs ${version}.`
 			+ (onFabric ? '' : " On this version, set them in the models section of the instance's config file.")
@@ -273,10 +271,6 @@ function AiModelsPage() {
 			/>
 		</div>
 	);
-}
-
-function PageNotice({ children }: { children: ReactNode }) {
-	return <p className="rounded-md border p-4 text-sm text-muted-foreground">{children}</p>;
 }
 
 function NameList({ names }: { names: string[] }) {

@@ -4,15 +4,18 @@ This file collects architecture and design notes for studio that aren't otherwis
 
 ## Active design documents
 
+- [`src/features/instance/log/MAP.md`](src/features/instance/log/MAP.md) — navigation index for log inspection, transport, and context behavior.
+- [`src/features/instance/log/DESIGN.md`](src/features/instance/log/DESIGN.md) — the inbound bookmark URL (`?log=`) that opens Logs on one entry: what it accepts and drops, the bounded and cancellable read it starts, what a stale link shows, why it carries no address or credential, and that nothing builds one yet.
+
 - [`src/features/organizations/DESIGN.md`](src/features/organizations/DESIGN.md) — shared organization target policy, switch destinations, and account-menu behavior.
 
 - [`src/features/clusters/DESIGN.md`](src/features/clusters/DESIGN.md) — cluster list lifecycle classification, optional metadata and notification scope, where a saved cluster draft reopens, and when the cluster form may terminate a cluster.
 
 - [`src/features/cluster/DESIGN.md`](src/features/cluster/DESIGN.md) — when the Starting-up and Scaling screens may report done, how clone progress is read, where the cluster card's sync chip gets its data, how custom-domain cert intent, certificate progress and the Bind selection work, why a domain change is built from a fresh read, why nothing connects to a cluster before its setup, how setup on 5.4.0+ seals its writes through the proxy, how an interrupted setup finishes, which pages a terminated cluster still opens, how a delete that central manager runs as a workflow is told from a finished one and reported when it stops, and when its sign-ins are forgotten.
 
-- [`src/features/instance/databases/DESIGN.md`](src/features/instance/databases/DESIGN.md) — when the browse grid may show its spinner, why a table without a primary key can't be listed, why a filtered list pages without a count, why Export CSV writes the file in the browser instead of asking Harper for `text/csv`, where columns for undeclared properties come from, why a filter no index can answer asks first, and why an import job Studio stopped following reads as outcome unknown.
+- [`src/features/instance/databases/DESIGN.md`](src/features/instance/databases/DESIGN.md) — when the browse grid may show its spinner, why a table without a primary key can't be listed, why a filtered list pages without a count, why Export CSV writes the file in the browser instead of asking Harper for `text/csv`, where columns for undeclared properties come from, why a filter no index can answer asks first, why an import job Studio stopped following reads as outcome unknown, and why a vector search starts from a stored vector or from text, never a pasted vector.
 
-- [`src/features/instance/applications/DESIGN.md`](src/features/instance/applications/DESIGN.md) — what happens to a path's unsaved edits, loaded contents and Monaco model when its file is deleted, replaced or moved; how an editor save settles after the page is gone, one file at a time; when a rolling deploy is done: following its restart job, and why a job Studio can't follow is never a success; and when a live deploy may be sent again; why a redeploy resends an application's private database copy setting, how an application without a package gets one from a payload deploy, and why an unreadable setting is unknown rather than Off; why type acquisition stops requesting declarations once its budget is spent.
+- [`src/features/instance/applications/DESIGN.md`](src/features/instance/applications/DESIGN.md) — what happens to a path's unsaved edits, loaded contents and Monaco model when its file is deleted, replaced or moved; how an editor save settles after the page is gone, one file at a time, and how saves, renames and the editor's other writes wait for each other across tabs; when a rolling deploy is done: following its restart job, and why a job Studio can't follow is never a success; and when a live deploy may be sent again; why a redeploy resends an application's private database copy setting, how an application without a package gets one from a payload deploy, and why an unreadable setting is unknown rather than Off; why type acquisition stops requesting declarations once its budget is spent.
 - [`src/features/instance/extensions/DESIGN.md`](src/features/instance/extensions/DESIGN.md) — where component pages and a cluster's tab focus come from, what Studio trusts in them, how a page's requests are held to what it declared, and how a cluster preset is set up after the first sign-in.
 - [`src/features/instance/config/backups/DESIGN.md`](src/features/instance/config/backups/DESIGN.md) — why every backup request goes to one node and the same one, who may use it, what a backup's size and id mean, and what a purge's confirmation can and can't promise.
 - [`src/features/instance/config/deployFromGitHub/DESIGN.md`](src/features/instance/config/deployFromGitHub/DESIGN.md) — why Deploy from GitHub writes exactly what `harper deploy setup=true provider=github-actions` writes and only creates, why its floor is 5.3.0-beta.3, how its status is a planned rerun, and what the workflow it hands out leaves out of create-harper's.
@@ -20,7 +23,7 @@ This file collects architecture and design notes for studio that aren't otherwis
 - [`src/features/instance/config/roles/DESIGN.md`](src/features/instance/config/roles/DESIGN.md) — why the role editor's JSON text is the only source of truth, what forces the JSON view, and what Save changes on purpose.
 - [`src/features/instance/config/scheduledJobs/DESIGN.md`](src/features/instance/config/scheduledJobs/DESIGN.md) — why a job's last run comes from `system.hdb_scheduler_state` only from 5.4.0-beta.1 and from Harper's log before it, where Harper's own load error is and isn't logged, how Studio checks a job the way Harper does, and how an edit keeps the rest of the config file.
 - [`src/features/instance/config/waf/DESIGN.md`](src/features/instance/config/waf/DESIGN.md) — who may manage the firewall and why a cluster super user is enough, why its mode can be set but not shown, and what a rule edit must carry over that the form can't show.
-- [`src/router/DESIGN.md`](src/router/DESIGN.md) — why a failed route load is reported and shown only by its route, and why a preload still toasts.
+- [`src/router/DESIGN.md`](src/router/DESIGN.md) — why a failed route load is reported and shown only by its route, why a preload still toasts, and which routes other systems link to and so must never move without a redirect.
 
 - [`docs/status-redesign.md`](docs/status-redesign.md) — port of analytics-viz visualizations + spec system into the instance Status tab. Covers: 8-tab IA, the data-path adapter (no SQL — `get_analytics` only), the Jobs tab's own poll and permission gate, bucket-by-window clamps, chart-surface CSS tokens, feature-flag rollback, testing strategy. Read before touching `src/features/instance/status/**`.
 
@@ -54,6 +57,13 @@ The `/apis` route is a **custom, in-house API explorer** ([`src/features/instanc
 - **The role picker cannot see the owner's role.** Nothing central manager exposes says which staff role another account holds (a `fabricRole` on `Admin/User` is a central manager follow-up), so the form offers every staff role and leaves "no wider than the owner's" to the server's 403. That refusal names the owner's role, so `roleRefusalMessage` puts it under the role field; the mint mutation opts out of the global toast and the form toasts every other failure itself.
 - **Visibility is a permission, not a role name.** The rail shows the page to `apiToken:self` (every staff role holds it, so an owner who cannot mint still sees and revokes their own tokens); the mint form is gated on `apiToken:create`. The role-name fallback for an API without `staffPermissions` never reaches the page, since such a central manager predates the token API it drives. `super_user` stays carved out: it may password-login, and a token is a staff credential it cannot mint.
 
+## Admin Agent (the investigation agent's runs, spend and settings)
+
+[`src/features/admin/agent/`](src/features/admin/agent/) reads central manager's `/Admin/Investigation` and `/Admin/AgentOverview`, and the agent's rows of `/Admin/Configuration`; [`agentAdminApi.ts`](src/features/admin/agent/agentAdminApi.ts) is the only file that knows their shapes (contract: HarperFast/central-manager#1201). A run's watches come only with its own read; there is no cross-cluster watch list.
+
+- **A poll replaces the page; it never merges.** There is no subscription or change cursor: each list query re-sends its request (`runListQueryOptions`) and React Query swaps in the answer, which is what drops a run that left the filter. Cadence is `runListInterval`: 5 s while an open run is shown or the view is `status=active`, else 30 s; Past runs asks for `status=terminal` (contract v4), so the server fills its pages. `useActiveRunChanges` runs at page level, whichever tab is open, and a run that appears in or leaves Active refetches the past list and spend at once; spend also polls every 30 s for a run that starts and ends between two polls.
+- **Settings save through Admin → Configuration's write.** `saveAgentSettings` calls `updateConfiguration` once per changed key, so its changed-since-opened check and central manager's per-key rules apply unchanged; the two pages cannot drift. That check is only as good as its baseline: a draft keeps the value it started from (`SettingDraft.expected`), never the latest refetch, or a stale draft would overwrite a newer save. The check is best-effort: `updateConfiguration` re-reads the key, then sends the PATCH with `expected`. A central manager with HarperFast/central-manager#1054 compares `expected` inside its write and answers 409 `valueChanged` (read as someone else's change); one without it ignores the field, so a save landing between the re-read and the PATCH still wins silently. Even the server compare only narrows the race (Harper has no cross-node compare-and-set); the admin audit history records both writes. The keys shown are Configuration's rows named `AGENT_…` plus the agent's data-source URLs (`isAgentSetting`), read through the Configuration page's own query, so a save on either page refreshes both.
+
 ## Cloud authentication presentation
 
 All cloud authentication routes use `AuthLayout`; keep form submission, validation, OAuth targets, and error handling in the existing route components/hooks. `AuthInput` keeps `FormControl` directly around the input so label/error associations and React Hook Form refs reach the DOM. React 19 passes `ref` through props; browser tests verify first-invalid-field focus. Password selectors must use an exact label match because the reveal button also has “password” in its accessible name.
@@ -76,12 +86,42 @@ The wide hero artwork spans both columns beneath the form card in three independ
 
 - **Pre-5.2, mixed-version, or unknown-version clusters write each instance before restarting it.** `replicated: true` on `set_configuration` exists from Harper 5.2.0 ([`shouldFanOutSetConfiguration`](src/integrations/api/instance/status/setConfiguration.ts)); 5.0 and 5.1 apply the change locally and report no peers.
 - **On 5.2+ the first instance is still written and restarted alone.** Only once it is back up on the new config is the write fanned out with `replicated: true` from that instance — even when it was the last instance to restart, because the fan-out also reaches live members Studio does not restart (not RUNNING, RUNNING without an address, or failed earlier), which the per-instance path leaves on the old config. Fanning out first would leave an unproven config pending on every node, which a Cancel could no longer contain.
-- **A later instance skips its write only when the fan-out acknowledged that exact node** — its CM `replicationFqdn` (lower-cased) appears among the successful `replicated[]` entries. Fabric names each Harper node after that FQDN (host-manager sets `NODE_HOSTNAME` and `REPLICATION_HOSTNAME` to it). A count of acknowledgements is not proof: the origin's replication peers are not CM's restart targets, so a stale peer can stand in for a missing one. A target with no `replicationFqdn`, a rejected fan-out (the instance client rejects any response with a failed peer), or a response with no usable `replicated[]` all keep the per-instance write.
+- **A later instance skips its write only when the fan-out acknowledged that exact node** — its CM `replicationFqdn` (lower-cased) appears among the successful `replicated[]` entries. Fabric names each Harper node after that FQDN (host-manager sets `NODE_HOSTNAME` and `REPLICATION_HOSTNAME` to it). A count of acknowledgements is not proof: the origin's replication peers are not CM's restart targets, so a stale peer can stand in for a missing one. A target with no `replicationFqdn`, a fan-out call that fails outright, or a response with no usable `replicated[]` all keep the per-instance write. The fan-out sets `keepReplicationFailures`, so one failed peer no longer costs the peers that applied it their skip.
+- **A peer that refused the change is told apart from one the fan-out could not reach.** harper-pro records both as `{ status: 'failed', reason, node }` (`replicateOperation`, `replication/replicator.ts`), with no way to tell them apart before 5.5. [`describePeerRefusal`](src/integrations/api/instance/status/setConfiguration.ts) reads a refusal from the entry's `statusCode` when there is one, which harper-pro 5.5 sets only from the peer's own answer. Only 400 and 409 count, as for Studio's own write: they are the only statuses harper's `set_configuration` refuses a change with (`setConfiguration` in `config/configUtils.ts`, and the 409 of `fenceMembershipChange` in `server/replicationMembership.ts`). Any other, such as a 408 or 429, says nothing about the setting, so it reads like an unreachable peer. With no `statusCode` the outcome is unknown, and only `set_configuration`'s own 400 and 409 messages behind an `HdbError:` or `ClientError:` prefix count. A class alone doesn't, since both also carry 5xx, and neither does a connection failure such as `ws`'s `Unexpected server response: 403`. Those patterns stay until every harper-pro Studio supports sends `statusCode`. Every refusing peer is named (`<node>: <reason>`) after Studio's own refusal, if any, in the toast (the Cancelled one too) and `onRefused`, and any one keeps the save from reading as a success, unless Studio's own write to that node landed. Anything else (unreachable, timed out, a 5xx, a reason Studio doesn't know) reads as it did before, so an unreachable peer never turns a save every target completed into a failure.
+- **The note that members not restarted may already have the configuration leaves out the ones that refused it** ([`describePendingConfiguration`](src/hooks/describePendingConfiguration.ts)). A member refused when Studio's own write to it was refused, or, when Studio did not write it, the fan-out's refusal for it stands: a later write of Studio's that failed any other way may have saved it. Beside a refusal the note reads "…not restarted and did not refuse the change…", and it is dropped when every member not restarted refused: each listed instance not restarted and not leaving the cluster, and each node the fan-out reported on that central manager doesn't list. A fan-out with no answer, or one that leaves a node's name out, keeps the note, since it may have reached a node that applied the change.
 - **A full `restart` is marked; `restart_service` is not.** `restart_service` restarts only the HTTP workers, so the operations API keeps answering. Settings Harper's main thread reads only at startup (the operations API's, `mcp`, `authentication`) apply only after a full `restart`, which the Overview editor always asks for. That takes each member down, so the loop marks the cluster for the whole save and each member in the [restart tracker](#restarts--the-restart-tracker-and-request-gate), the member only after its own `set_configuration`: a `down` mark refuses writes through that member's client. While no other member is answering, the cluster is marked `down` too, as the Restart button does.
 
 ## Instance clients replay only reads
 
 Every `getInstanceClient` client replays a 502/503/504 up to three times (5s/10s/20s), but only for a request [`isReadRequest`](src/integrations/api/isReadOperation.ts) accepts: a GET, or a POST whose body's `operation` is a read by Harper's naming — the restart gate's rule, one predicate for both ([`retryGatewayErrors.ts`](src/integrations/api/retryGatewayErrors.ts)). A write is sent once and its first 5xx is final, because no gateway status proves the write was not applied: Harper itself answers 503 after handing an operation to a worker that exits or overruns. Do not add an exemption for a "usually safe" status or a write that looks idempotent; a caller whose write is safe to repeat retries it itself, where it can say why.
+
+## Instance clients send a stored Basic Auth credential only to its own URL
+
+A Basic sign-in stores the operations URL it was entered for beside the credential (HarperFast/studio#2167), and every
+client [`getInstanceClient`](src/config/getInstanceClient.ts) builds, like the SSE streams'
+[`resolveInstanceConnection`](src/integrations/api/sse/resolveInstanceConnection.ts), attaches the credential only when
+its own base URL is that one ([`basicAuthFor`](src/features/auth/store/authStore.ts), the rule the sign-out logouts use
+too; HarperFast/studio#2177). So once a cluster's or instance's address changes, or another tab signs in again at another
+URL, a request to the other address carries no credential.
+
+- **A client for another URL goes on that host's cookies**, as a cookie sign-in does, so with no cookie session there its
+  requests fail as signed out and the sign-in page asks again. Signing in stores the new URL. The credential still
+  outranks a held Fabric Connect token there, as it did before, so such a client sends neither; that keeps
+  `connectsThroughProxy`, which reads only whether a credential is stored, in step. It costs nothing today: a finished
+  connect sets the Fabric Connect flag with its token (`resolveFabricConnectAuth`), and with a credential stored, that
+  flag sends the client through the proxy whatever the credential's URL.
+- **"Its URL" is the same URL, not the same origin.** Both sides are compared parsed, so `https://h:9925` and
+  `https://h:9925/`, or `https://h:443/` and `https://h/`, match, while another port, scheme or path does not. Today
+  both sides come from the same place (the `getOperationsUrlFor…` helpers' `URL.toString()`, `getInstanceClient`'s port
+  and scheme overrides, or Local Studio's configured URL) and agree anyway; parsing only keeps a caller that spells one
+  differently from signing someone out of every request, where a mismatch used to cost one logout. A relative URL, such
+  as the bundled Local Studio's `/`, matches only as written.
+- **Decision: a credential stored before #2167 still goes to every URL a live client is built for**, as before
+  (`basicAuthFor`'s `unscoped: 'send'`, `getInstanceClient.test.ts`). It has no URL to hold it to, and withholding it
+  would sign every such user out once. The cost is that #2177 stays open for it until its user signs in with Basic again,
+  which stores the URL, or signs out. A sign-out's logout sends it nowhere
+  (`unscoped: 'withhold'`, below), so the two paths differ on purpose. To hold it to no URL instead, pass `'withhold'`
+  in both clients: each such user signs in again once.
 
 ## A write with no verdict never reads as failed
 
@@ -150,18 +190,46 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   `getCurrentUser.test.ts`). A sign-in storage refuses to record still signs in, and its next sign-in or check writes
   it; a marker storage won't remove is retried at every marker write, unless another tab has rewritten it since
   (`localSignOutStorageFailure.test.ts`).
-- **The previous release's one shared record is kept in step for one more release.** Its tabs read
-  `Studio:PotentiallyAuthenticated` once at load and write their whole copy back, and know nothing of the per-entity
-  keys. So this release copies that record into the keys once per storage (a marker already stored per entity wins),
-  mirrors every marker change into it, and reads it in every sign-out sweep. A previous-release tab, or a rollback,
-  therefore still sees this release's sign-ins and sign-outs, and an app sign-out here reaches a sign-in only that tab
-  recorded. Its sign-in reaches this release's keys only at that first copy, and its sign-out of an entity doesn't
-  remove the entity's key, which matters only if its logout also failed; its full sign-out wipes both. The copy is
-  never repeated, because that tab's whole-copy writes would bring back what this release signed out, so the sign-out
-  wipe keeps the flag that records it. Until the copy lands, as when a full quota refuses it, the record also seeds
-  this tab's markers (`legacySignInMarkers.test.ts`, `account-menu.anon.spec.ts`). Every load also removes a record
-  that isn't one, which the previous release can't start on, and drops entries that aren't markers; a sign-in leaves
-  one it can't read alone. The release after this one stops the mirror and removes the record (HarperFast/studio#1970).
+- **The one record releases before v2.199.0 kept every marker in is moved into the keys and deleted at every load
+  that finds it** (`migrateLegacySignInMarkers`, HarperFast/studio#1970). A marker already stored per entity wins, so a
+  sign-in an older tab made at another URL of that entity gets no `logout`; entries that aren't markers are dropped.
+  This release never writes `Studio:PotentiallyAuthenticated` and its sign-out sweeps don't read it; the full sign-out
+  wipe deletes it with the rest. It is moved rather than dropped because a user who hasn't loaded Studio since before
+  v2.199.0 has their sign-ins only there, and an app sign-out must still reach them. A tab still open on an older
+  release can bring it back: one from before v2.199.0 writes its whole load-time copy at each sign-in or sign-out, and
+  one from v2.199.0 on keeps mirroring its own changes into it. The next load moves it again. Until then a sign-out
+  here misses only a pre-v2.199.0 tab's newer sign-ins, since the later releases write the per-entity keys too. A
+  rewrite landing between a load's read and its delete goes with the record, as storage has no compare-and-delete;
+  that tab writes its whole record again at its next sign-in or sign-out. The copy can bring back a marker this release
+  signed out. That costs one more `logout` at the next sweep, and opening the entity checks the session, which removes
+  the marker if the sign-out ended it; a session that outlived it is one that tab is still using. Not moving the copy
+  would hide a pre-v2.199.0 tab's newer sign-ins from every sign-out here instead. Until storage accepts the copy, the
+  record stays and also seeds this tab's markers (`legacySignInMarkers.test.ts`, `account-menu.anon.spec.ts`). The
+  releases from v2.199.0 that kept the record in step also kept a `Studio:PotentiallyAuthenticatedMigrated` flag so
+  they copied it only once; each load deletes it, since nothing reads it now, and without it one of those releases,
+  rolled back to, copies a written-back record once, as this one does.
+- **An instance's sign-in records the cluster it was made under, in `Studio:SignInCluster:<instanceId>` beside its
+  marker** (`signInMarkers.ts`, HarperFast/studio#2200). A sign-in records it only when the cluster's details list the
+  instance, since a link can pair any cluster id with any instance id. Only a cluster card's Direct Sign Out reads it,
+  and only when it can't read the cluster's details: it then signs out the instances its cached details list, and also
+  every remembered sign-in recorded under exactly that cluster, since those details can predate one. A read that
+  answers still decides alone. Those additions never include a marker recorded without a cluster, as every marker
+  before this release was, so such a sign-in goes only when the details, read or cached, list it: an instance id
+  carries no cluster id, and a host under the cluster's name can belong to a torn-down cluster of the same name, or
+  follow no pattern at all for a self-hosted one, so matching by host would send that host a `logout`.
+  It is a key of its own, not part of the marker, because earlier releases read the marker's whole value as its URL,
+  and a tab still open on one, or a rollback, must still read it. A sign-in writes it after the marker, only once the
+  marker is stored, and if storage refuses it, writes it again at this tab's next sign-in, check or sign-out while the
+  stored marker is still this sign-in's. A sign-out removes it before the marker, and only when it finds a marker, since
+  with none another tab's sign-in can land before the removal does. So a sign-out racing another tab's sign-in can
+  leave a cluster with no marker, which tags nothing, but never that tab's marker without its cluster. A failed check that
+  keeps another tab's newer marker keeps its cluster too. An earlier release's sign-out leaves the cluster behind,
+  which is still true of that instance: central manager gives every instance a new random id (central-manager
+  `src/resources/cluster/addCluster.js:731`, `src/lib/sharedHelpers.js:62`) and never moves one to another cluster.
+  This tab also keeps in memory the cluster of each sign-in it holds, as it keeps their markers, until each sign-in
+  ends: the one the sign-in named, or, for a marker loaded at startup or a sign-in that names none, such as a reload
+  whose cluster did not load, the one stored then. Such a sign-in never removes a stored cluster, which stays true,
+  and never writes back one another tab removed (`signInClusters.test.ts`, `ClusterCard.signOut.test.tsx`).
 - **`Dashboard` renders nothing under it without a signed-in user.** Route data loads in parallel with the page load's
   `/User/current` check (waiting for it costs +262/680 ms p75 on live org/cluster cold loads), and central manager
   answers a request with no session with 403, so a deep link on an expired session has its route data fail before the
@@ -169,17 +237,24 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   an expired session — and let still-mounted pages rebuild their queries after the sign-out's cache clear and fetch
   again on the dead session. The guard redirects every signed-out dashboard load, so the spinner only covers the moment
   before it does (`endedSessionRouteFailures.test.tsx`, HarperFast/studio#1546).
-- **App sign-out and cluster removal post `logout` only to an instance that holds a credential of the user's.**
-  `buildLogoutClient`, shared by the app sign-out sweep and by removing a self-hosted cluster (`signOutEntities`),
-  returns no client for a sign-in that `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still
-  post one, HarperFast/studio#1974): the central manager hands a proxied operation to the host manager, which calls the
-  instance over its socket with no cookie or token, so Harper's `logout` has no session of the user's to end and
-  answers 500 (RUM: 16 of 24 proxied logouts at app sign-out in the 30 days to 2026-10-15, each a round trip
-  `/Logout/` waited on). The Fabric Connect flag outlives the tab while the direct token does not, so a second tab sees
-  another tab's direct sign-in as proxied and would post the same doomed logout. On app sign-out the central-manager
-  `/Logout/` ends the only session that path has; on cluster removal there was never one to end. Direct, basic-auth
-  and cookie sign-ins still get their `logout` on both paths (`signOutFromPotentiallyAuthenticatedInstances.test.ts`,
-  `signOutEntities.test.ts`).
+- **App sign-out, cluster removal and a cluster's Direct Sign Out post `logout` only to an instance that holds a
+  credential of the user's.** `buildLogoutClient`, shared by the app sign-out sweep and by `signOutEntities` (cluster
+  removal, and the cluster card's Direct Sign Out for the cluster's members), returns no client for a sign-in that
+  `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still post one, HarperFast/studio#1974): the
+  central manager hands a proxied operation to the host manager, which calls the instance over its socket with no
+  cookie or token, so Harper's `logout` has no session of the user's to end and answers 500 (RUM: 16 of 24 proxied
+  logouts at app sign-out in the 30 days to 2026-10-15, each a round trip `/Logout/` waited on). The Fabric Connect
+  flag outlives the tab while the direct token does not, so a second tab sees another tab's direct sign-in as proxied
+  and would post the same doomed logout. On app sign-out the central-manager `/Logout/` ends the only session that
+  path has; on the other two there was never one to end. Direct, basic-auth
+  and cookie sign-ins still get their `logout` on every path (`signOutFromPotentiallyAuthenticatedInstances.test.ts`,
+  `signOutEntities.test.ts`, `ClusterCard.signOut.test.tsx`). The card must not only forget a member: that erases the
+  marker app sign-out would log out, and nothing else reaches the member (HarperFast/studio#2185). A stored Basic
+  Auth credential goes only to the URL it was entered for, which the sign-in stores with it; the logout to any other
+  URL the entity is marked at carries that host's cookies instead (`crossTabMarkers.test.ts`, HarperFast/studio#1971).
+  One stored before its URL was recorded rides on none of those logouts, since its URL can't be recovered: a sign-in
+  that falls back to Fabric Connect moves the marker and leaves the credential. Live requests still send that one
+  ([Instance clients send a stored Basic Auth credential only to its own URL](#instance-clients-send-a-stored-basic-auth-credential-only-to-its-own-url)).
 - **Signing out in one tab signs out every tab.** `signOutAllLocally` rewrites `Studio:AppSignOut`, and each other tab
   holding the app sign-in runs `clearAuthStateAfterSignOutElsewhere` on that `storage` event (`installCrossTabSignOut`).
   Without it, a tab learns the session ended only from its next central-manager request, whose 403 toasts as a

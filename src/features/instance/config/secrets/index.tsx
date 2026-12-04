@@ -1,21 +1,26 @@
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { ClusterSecretsKeySetup } from '@/features/instance/config/secrets/ClusterSecretsKeySetup';
 import { grantableComponentNames } from '@/features/instance/config/secrets/grantableComponents';
 import { SecretGrantsEditor } from '@/features/instance/config/secrets/SecretGrantsEditor';
 import { SecretRow, SecretsManager } from '@/features/instance/secrets/SecretsManager';
 import { useSecretsKeySource } from '@/features/instance/secrets/useSecretsKeySource';
-import { useInstanceManagePermission } from '@/hooks/usePermissions';
+import { useInstanceManagePermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { getComponentsQueryOptions } from '@/integrations/api/instance/applications/getComponents';
 import {
+	ClusterSecretsKeyGap,
+	clusterSecretsKeyGap,
+	KEY_DELIVERY_POLL_MS,
 	listSecretsQueryOptions,
 	SecretMetadata,
 	secretsPublicKeyQueryOptions,
 	useDeleteSecret,
 	useSetSecret,
 } from '@/integrations/api/instance/secrets/secrets';
+import { isForbiddenError, pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { TriangleAlertIcon } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 /**
  * Cluster secrets (the replicated `system.hdb_secret` store, harper#1554 / harper-pro#166):
@@ -24,7 +29,11 @@ import { useCallback, useMemo } from 'react';
  */
 export function ConfigSecretsIndex() {
 	const navigate = useNavigate();
-	const { secretName }: { secretName?: string } = useParams({ strict: false });
+	const { secretName, organizationId, clusterId }: {
+		secretName?: string;
+		organizationId?: string;
+		clusterId?: string;
+	} = useParams({ strict: false });
 	const instanceParams = useInstanceClientIdParams();
 	const { data, refetch, isFetching } = useQuery(listSecretsQueryOptions(instanceParams));
 
@@ -36,12 +45,51 @@ export function ConfigSecretsIndex() {
 	const grantableComponents = useMemo(() => grantableComponentNames(componentsTree), [componentsTree]);
 
 	const { keySource, known: clusterTierKnown, clusterInfoUnavailable } = useSecretsKeySource(instanceParams);
-	// Without a secrets key (no custody registered, or CM unreachable) nothing can be encrypted, so
-	// the store stays browsable read-only.
+	// When a key delivery was seen, per cluster. While this cluster has one, any failed read keeps the poll going, and
+	// only a key answer newer than it ends it. Per cluster: the route stays mounted across clusters, and a create sent
+	// for one can answer after the user has moved to another.
+	const [deliveringSince, setDeliveringSince] = useState<ReadonlyMap<string, number>>(new Map());
+	const markDelivering = useCallback(
+		(id: string) => setDeliveringSince((seen) => new Map(seen).set(id, Date.now())),
+		[],
+	);
+	const managedClusterId = keySource.managedClusterId;
+	const seenAt = managedClusterId ? deliveringSince.get(managedClusterId) : undefined;
+	const deliverySeen = seenAt !== undefined;
 	const publicKeyQuery = useQuery({
 		...secretsPublicKeyQueryOptions(keySource),
 		enabled: clusterTierKnown,
+		refetchInterval: (query) =>
+			pollUnlessForbidden(
+				managedClusterId && query.state.status === 'error'
+					&& (deliverySeen || clusterSecretsKeyGap(query.state.error) === 'delivering')
+					? KEY_DELIVERY_POLL_MS
+					: false,
+			)(query),
 	});
+	const answeredGap = managedClusterId ? clusterSecretsKeyGap(publicKeyQuery.error) : undefined;
+	// A read in flight clears the error of a query with no data. Until a delivery is seen, the last answer stands
+	// through it, so the panel, and a confirmation open in it, stay mounted.
+	const lastAnswer = useRef<{ clusterId?: string; gap?: ClusterSecretsKeyGap }>({});
+	if (!publicKeyQuery.isPending) {
+		lastAnswer.current = { clusterId: managedClusterId, gap: answeredGap };
+	}
+	const reportedGap = publicKeyQuery.isPending && !deliverySeen && lastAnswer.current.clusterId === managedClusterId
+		? lastAnswer.current.gap
+		: answeredGap;
+	// A 404 ends the delivery only when it was answered after the delivery was seen, with no read running or
+	// waiting: one cached from before the create, or still out, may predate it.
+	const settledWithoutKey = answeredGap === 'missing' && publicKeyQuery.fetchStatus === 'idle'
+		&& seenAt !== undefined && publicKeyQuery.errorUpdatedAt > seenAt;
+	if (managedClusterId && reportedGap === 'delivering' && !deliverySeen) {
+		markDelivering(managedClusterId);
+	} else if (managedClusterId && deliverySeen && (publicKeyQuery.isSuccess || settledWithoutKey)) {
+		setDeliveringSince((seen) => new Map([...seen].filter(([id]) => id !== managedClusterId)));
+	}
+	// Not after a 403: the poll has stopped there, so the notice would promise a check that never comes.
+	const stillChecking = deliverySeen && !publicKeyQuery.isSuccess && !isForbiddenError(publicKeyQuery.error);
+	const keyGap = reportedGap ?? (stillChecking ? 'delivering' : undefined);
+	const { update: canUpdateCluster } = useOrganizationClusterPermissions(organizationId, clusterId);
 
 	const secrets = data?.secrets;
 	const rows = useMemo<SecretRow[]>(
@@ -96,6 +144,16 @@ export function ConfigSecretsIndex() {
 						</span>
 					</p>
 				)
+				: keyGap && managedClusterId
+				? (
+					<ClusterSecretsKeySetup
+						key={managedClusterId}
+						gap={keyGap}
+						clusterId={managedClusterId}
+						canUpdate={canUpdateCluster}
+						onDelivering={markDelivering}
+					/>
+				)
 				: publicKeyQuery.isError && (
 					<p className="flex items-start gap-2 text-sm text-muted-foreground border border-amber-500/50 rounded-md p-3 mb-4">
 						<TriangleAlertIcon className="size-4 text-amber-500 shrink-0 mt-0.5" />
@@ -117,7 +175,7 @@ export function ConfigSecretsIndex() {
 				docsLink={
 					<a
 						className="inline-block underline text-sm text-muted-foreground hover:text-foreground"
-						href="https://docs.harperdb.io/reference/v5/security/secrets"
+						href="https://docs.harper.fast/reference/v5/security/secrets"
 						target="_blank"
 						rel="noreferrer"
 					>

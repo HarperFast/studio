@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { authStore } from '@/features/auth/store/authStore';
-import type { Cluster } from '@/integrations/api/api.patch';
+import type { Cluster, User } from '@/integrations/api/api.patch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let permissions = { update: false } as { update: boolean };
@@ -8,6 +8,9 @@ vi.mock('@/hooks/usePermissions', () => ({
 	getOrganizationClusterPermissions: () => permissions,
 	getOrganizationClusterInstancePermissions: () => permissions,
 }));
+
+const toastError = vi.fn();
+vi.mock('sonner', () => ({ toast: { error: (...args: unknown[]) => toastError(...args) } }));
 
 const { checkClusterInstanceAuthenticationBeforeLoad } = await import('./instanceLayoutRoute');
 
@@ -30,7 +33,15 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	toastError.mockClear();
 });
+
+const readOnlyStaffAuth = {
+	OverallAppSignIn: {
+		isLoading: false,
+		user: { fabricRole: 'fabric_readonly', staffPermissions: ['cluster:read', 'cluster:connectReadOnly'] } as User,
+	},
+};
 
 describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 	it('re-establishes on reload (flag set, not resolved) and returns without redirecting', async () => {
@@ -125,13 +136,30 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 				params: { ...PARAMS, instanceId: 'ins-1' },
 			}),
 		).resolves.toBeUndefined();
-		expect(establishSpy).toHaveBeenCalledWith({ id: 'ins-1', operationsUrl: 'https://ins-1.example.com:9925/' });
+		expect(establishSpy).toHaveBeenCalledWith({
+			id: 'ins-1',
+			operationsUrl: 'https://ins-1.example.com:9925/',
+			clusterId: CLUSTER_ID,
+		});
+	});
+
+	it("records no cluster for an instance the link's cluster doesn't list (#2200)", async () => {
+		permissions = { update: true };
+		const cluster = { id: CLUSTER_ID, organizationId: 'org-1', instances: [] as Cluster['instances'] } as Cluster;
+
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({
+				context: { authentication: overallAuthReady, cluster },
+				params: { ...PARAMS, instanceId: 'ins-elsewhere' },
+			}),
+		).resolves.toBeUndefined();
+		expect(establishSpy).toHaveBeenCalledWith({ id: 'ins-elsewhere', operationsUrl: undefined, clusterId: undefined });
 	});
 
 	it.each([
 		['a first visit', false],
 		['a reload of a flagged connection', true],
-	])('sends an instance with no address to sign-in without connecting, on %s', async (_, flagged) => {
+	])('sends an instance with no address to the Instances list without connecting, on %s', async (_, flagged) => {
 		permissions = { update: true };
 		(authStore.checkForFabricConnect as ReturnType<typeof vi.fn>).mockReturnValue(flagged);
 		const cluster = {
@@ -145,8 +173,48 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 				context: { authentication: overallAuthReady, cluster },
 				params: { ...PARAMS, instanceId: 'ins-1' },
 			}),
-		).rejects.toMatchObject({ options: { to: `/org-1/${CLUSTER_ID}/instance/ins-1/sign-in` } });
+		).rejects.toMatchObject({ options: { to: `/org-1/${CLUSTER_ID}/instances` } });
 		expect(establishSpy).not.toHaveBeenCalled();
+	});
+
+	describe('with a sign-in remembered from before central manager stopped listing the address', () => {
+		const addressless = { id: CLUSTER_ID, organizationId: 'org-1', instances: [{ id: 'ins-1', status: 'RUNNING' }] };
+		const reachable = {
+			...addressless,
+			instances: [{ id: 'ins-1', status: 'RUNNING', instanceFqdn: 'ins-1.example.com', operationsApiPort: 9925 }],
+		};
+		const run = (cluster: object, authentication: object = overallAuthReady) =>
+			checkClusterInstanceAuthenticationBeforeLoad({
+				context: { authentication: authentication as never, cluster: cluster as Cluster },
+				params: { ...PARAMS, instanceId: 'ins-1' },
+			});
+
+		it.each([
+			['signed in', { isLoading: false, user: { username: 'admin' } }],
+			['still being checked', { isLoading: true, user: null }],
+			['signed in, before the app sign-in is checked', { isLoading: false, user: { username: 'admin' } }, {
+				OverallAppSignIn: { isLoading: true, user: null },
+			}],
+			['signed in, as read-only staff', { isLoading: false, user: { username: 'admin' } }, readOnlyStaffAuth],
+		])('sends the instance to the Instances list, %s', async (_, connection, authentication = overallAuthReady) => {
+			connectionSpy.mockReturnValue(connection as never);
+			const checkSpy = vi.spyOn(authStore, 'startSignInCheck').mockImplementation(() => {});
+
+			await expect(run(addressless, authentication)).rejects.toMatchObject({
+				options: { to: `/org-1/${CLUSTER_ID}/instances` },
+			});
+			expect(checkSpy).not.toHaveBeenCalled();
+			expect(establishSpy).not.toHaveBeenCalled();
+			expect(toastError).not.toHaveBeenCalled();
+		});
+
+		it('still resumes it while it has an address', async () => {
+			connectionSpy.mockReturnValue({ isLoading: false, user: { username: 'admin' } } as never);
+			const checkSpy = vi.spyOn(authStore, 'startSignInCheck').mockImplementation(() => {});
+
+			await expect(run(reachable)).resolves.toBeUndefined();
+			expect(checkSpy).toHaveBeenCalledWith('ins-1');
+		});
 	});
 
 	it('redirects to sign-in when not flagged and the user cannot manage', async () => {
@@ -180,5 +248,66 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 			checkClusterInstanceAuthenticationBeforeLoad({ context: { authentication: {} }, params: PARAMS }),
 		).resolves.toBeUndefined();
 		expect(establishSpy).not.toHaveBeenCalled();
+	});
+
+	it('connects a read-only staff caller who cannot manage the cluster', async () => {
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({ context: { authentication: readOnlyStaffAuth }, params: PARAMS }),
+		).resolves.toBeUndefined();
+		expect(establishSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it('tells a read-only caller why connecting failed, since they have no sign-in to fall back on', async () => {
+		establishSpy.mockRejectedValue(new Error('Read-only Fabric Connect requires Harper 5.3.0 or later'));
+
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({ context: { authentication: readOnlyStaffAuth }, params: PARAMS }),
+		).rejects.toMatchObject({ options: { to: expect.stringContaining('/sign-in') } });
+		expect(toastError).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps a hover preload quiet, and tells the click that follows once', async () => {
+		establishSpy.mockRejectedValue(new Error('instance unreachable'));
+		const run = (preload: boolean) =>
+			checkClusterInstanceAuthenticationBeforeLoad({
+				context: { authentication: readOnlyStaffAuth },
+				params: PARAMS,
+				preload,
+			});
+
+		await expect(run(true)).rejects.toBeTruthy();
+		expect(toastError).not.toHaveBeenCalled();
+		await expect(run(false)).rejects.toBeTruthy();
+		expect(toastError).toHaveBeenCalledTimes(1);
+	});
+
+	it('stays quiet about a failed connect for a manager, who can sign in instead', async () => {
+		permissions = { update: true };
+		establishSpy.mockRejectedValue(new Error('unreachable'));
+
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({ context: { authentication: overallAuthReady }, params: PARAMS }),
+		).rejects.toMatchObject({ options: { to: expect.stringContaining('/sign-in') } });
+		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	it('tells a read-only caller why reconnecting failed after a reload, too', async () => {
+		(authStore.checkForFabricConnect as ReturnType<typeof vi.fn>).mockReturnValue(true);
+		establishSpy.mockRejectedValue(new Error('instance unreachable'));
+
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({ context: { authentication: readOnlyStaffAuth }, params: PARAMS }),
+		).rejects.toMatchObject({ options: { to: expect.stringContaining('/sign-in') } });
+		expect(establishSpy).toHaveBeenCalledTimes(1);
+		expect(toastError).toHaveBeenCalledTimes(1);
+	});
+
+	it('says nothing when the caller signed out while connecting', async () => {
+		establishSpy.mockRejectedValue(Object.assign(new Error('signed out'), { name: 'SignedOutWhileConnectingError' }));
+
+		await expect(
+			checkClusterInstanceAuthenticationBeforeLoad({ context: { authentication: readOnlyStaffAuth }, params: PARAMS }),
+		).rejects.toBeTruthy();
+		expect(toastError).not.toHaveBeenCalled();
 	});
 });

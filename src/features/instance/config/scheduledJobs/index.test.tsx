@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { authStore } from '@/features/auth/store/authStore';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,7 @@ scheduler:
 const { state, post, restart } = vi.hoisted(() => {
 	const state = {
 		canManage: true,
-		version: '5.3.5',
+		version: '5.3.5' as string | undefined,
 		files: {} as Record<string, string>,
 		stateFails: false,
 		writeAnswerLost: false,
@@ -57,7 +58,7 @@ vi.mock('@/hooks/useRestartInstanceClick', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org', clusterId: 'clu', instanceId: 'ins' }),
-	useLoaderData: () => ({ version: state.version }),
+	useLoaderData: () => (state.version === undefined ? undefined : { version: state.version }),
 	Link: ({ children }: { children: React.ReactNode }) => <a href="#status">{children}</a>,
 }));
 vi.mock(
@@ -159,8 +160,9 @@ function answer(body: Record<string, unknown>) {
 	}
 }
 
+let client: QueryClient;
 function renderPage() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={client}>
 			<ConfigScheduledJobsIndex />
@@ -199,6 +201,14 @@ describe('ConfigScheduledJobsIndex', () => {
 		state.canManage = false;
 		renderPage();
 		expect(screen.getByText('Only super users can view or change scheduled jobs.')).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('waits, rather than calling the version unreadable, through a render whose route has no loader data yet', () => {
+		state.version = undefined;
+		renderPage();
+		expect(screen.getByText('Loading...')).toBeTruthy();
+		expect(screen.queryByText(/could not be read/)).toBeNull();
 		expect(post).not.toHaveBeenCalled();
 	});
 
@@ -399,6 +409,29 @@ describe('ConfigScheduledJobsIndex', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
 		expect(await screen.findByText(/changed on the instance since this page loaded it/)).toBeTruthy();
 		expect(state.files['metrics-app/config.yaml']).toBe(inserted);
+	});
+
+	it('sends nothing for a removal clicked offline once back online after a sign-out of the instance', async () => {
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Remove sync-rates' }));
+		const remove = await screen.findByRole('button', { name: 'Remove' });
+		const mutations = () => client.getMutationCache().getAll().map((mutation) => mutation.state);
+		onlineManager.setOnline(false);
+		const signOuts = vi.spyOn(authStore, 'getSignOutGeneration');
+		try {
+			fireEvent.click(remove);
+			await waitFor(() => expect(mutations().map((mutation) => mutation.isPaused)).toEqual([true]));
+
+			signOuts.mockReturnValue(-1);
+			act(() => onlineManager.setOnline(true));
+
+			await waitFor(() => expect(mutations().map((mutation) => mutation.status)).toEqual(['error']));
+		} finally {
+			onlineManager.setOnline(true);
+			signOuts.mockRestore();
+		}
+		expect(operationsSent()).not.toContain('set_component_file');
+		expect(state.files['metrics-app/config.yaml']).toBe(METRICS_CONFIG);
 	});
 
 	it('still offers the restart when a removal’s answer is lost, since it may have landed', async () => {

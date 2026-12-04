@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
 import { componentFilesAtOrUnder, getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { getComponents } from '@/integrations/api/instance/applications/getComponents';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
@@ -23,6 +24,7 @@ interface SaveAppJobsVariables {
 	change: (text: string | undefined) => string;
 	/** The handler's module, for a change that writes a job: it must still be in the app. */
 	handlerFile?: string;
+	signOutGeneration?: number;
 }
 
 /**
@@ -30,9 +32,23 @@ interface SaveAppJobsVariables {
  * checking it still holds what the change was made against. Nothing else stops two people's edits overwriting each other.
  * A new file is `config.yaml`, created only if the app still has none of the files Harper would read instead.
  */
-export async function saveAppJobs(
+export function saveAppJobs(
+	params: InstanceClientIdConfig & InstanceTypeConfig,
+	variables: SaveAppJobsVariables,
+): Promise<{ file: string }> {
+	const { app, signOutGeneration } = variables;
+	return holdForWrite(
+		params.entityId,
+		`${app.name}/${app.configFile ?? 'config.yaml'}`,
+		assertSession => checkAndSave(params, variables, assertSession),
+		{ signOutGeneration },
+	);
+}
+
+async function checkAndSave(
 	params: InstanceClientIdConfig & InstanceTypeConfig,
 	{ app, baseText, change, handlerFile }: SaveAppJobsVariables,
+	assertSession: () => void,
 ): Promise<{ file: string }> {
 	const fresh = schedulerApps(await getComponents(params)).find((candidate) => candidate.name === app.name);
 	if (!fresh || fresh.configFile !== app.configFile) {
@@ -54,6 +70,7 @@ export async function saveAppJobs(
 			throw new ConfigChangedError(app.configFile);
 		}
 	}
+	assertSession();
 	await setComponentFile({ ...params, project: app.name, file, payload: change(baseText), encoding: 'utf8' });
 	return { file };
 }
@@ -61,7 +78,7 @@ export async function saveAppJobs(
 export function useSaveAppJobs(params: InstanceClientIdConfig & InstanceTypeConfig) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (variables: SaveAppJobsVariables) => saveAppJobs(params, variables),
+		mutationFn: (variables: SaveAppJobsVariables & { signOutGeneration: number }) => saveAppJobs(params, variables),
 		// The dialog shows the failure beside the change it refused.
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {

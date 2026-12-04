@@ -29,7 +29,7 @@ export function getInstanceClient(
 		forceOperationToken?: boolean;
 		/**
 		 * Opt this client out of the direct-connect token lifecycle entirely — no request-time Bearer,
-		 * no 401 recovery. Set by the refresh call itself: it carries the refresh token as its own
+		 * no token recovery. Set by the refresh call itself: it carries the refresh token as its own
 		 * Bearer, and a recovery interceptor on it would re-enter the mint that is awaiting it.
 		 */
 		disableTokenRecovery?: boolean;
@@ -50,12 +50,14 @@ export function getInstanceClient(
 	}
 
 	const basicAuth = authStore.checkForBasicAuth(id);
+	const sendableBasicAuth = basicAuth && authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
 
 	// In Fabric Connect mode we obtain a JWT via the proxy (see authStore.establishFabricConnectAuth)
 	// and then talk to the instance directly with a Bearer token instead of routing every operation
 	// through the proxy. Basic auth and explicit proxy requests (forceFabricConnect) take precedence —
 	// except when forceOperationToken is set (the establish probe, which must verify the JWT it just
-	// minted even if a stale basic-auth entry exists for this id).
+	// minted even if a stale basic-auth entry exists for this id). A credential entered for another URL takes precedence
+	// too, so such a client sends neither it nor the token, as `connectsThroughProxy` assumes.
 	const operationToken = forceFabricConnect || disableFabricConnect || (basicAuth && !forceOperationToken)
 		? undefined
 		: authStore.getOperationToken(id);
@@ -71,8 +73,8 @@ export function getInstanceClient(
 	}
 
 	const client = axios.create({
-		auth: fabricConnect || operationToken ? undefined : basicAuth,
-		withCredentials: fabricConnect || (!basicAuth && !operationToken),
+		auth: fabricConnect || operationToken ? undefined : sendableBasicAuth,
+		withCredentials: fabricConnect || (!sendableBasicAuth && !operationToken),
 		timeout: 60000,
 		headers: {
 			'Content-Type': 'application/json',
@@ -118,8 +120,9 @@ export function getInstanceClient(
 		rejectReplicationFailures,
 		curryRetryGatewayErrors(client),
 	);
-	// Direct-connect clients recover from a 401 (expired operation token) by minting a fresh token and
-	// replaying once. Registered after the gateway-retry handler, which passes a 401 straight through.
+	// Direct-connect clients recover from an expired operation token, or one whose user was dropped, by
+	// minting a fresh token and replaying once. Registered after the gateway-retry handler, which passes
+	// a 401 or 403 straight through.
 	if (operationToken && !disableTokenRecovery) {
 		client.interceptors.response.use(undefined, curryRecoverExpiredOperationToken(client, id));
 	}

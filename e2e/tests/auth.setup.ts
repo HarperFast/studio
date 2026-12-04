@@ -2,6 +2,7 @@ import { expect, test as setup } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describeLoginRefusal, describeUnreachableLogin, isLoginRequest } from './loginRefusal';
 
 // This file lives in tests/ (so the `setup` project's testMatch finds it), but
 // the auth state lives at the e2e root — one level up — to match the
@@ -11,6 +12,7 @@ const authFile = path.join(dir, '..', '.auth', 'user.json');
 
 const email = process.env.PLAYWRIGHT_USER_EMAIL;
 const password = process.env.PLAYWRIGHT_USER_PASSWORD;
+const LOGIN_WAIT_MS = 30_000;
 
 /**
  * Logs in through the real UI once and persists the session (the cookie set by
@@ -43,7 +45,32 @@ setup('authenticate', async ({ page }) => {
 	// labels "Email"/"Password", submit button "Sign In".
 	await page.getByLabel('Email').fill(email);
 	await page.getByLabel('Password', { exact: true }).fill(password);
+	const loginRequest = page.waitForRequest(
+		(request) => isLoginRequest(request.method(), request.url()),
+		{ timeout: LOGIN_WAIT_MS },
+	);
 	await page.getByRole('button', { name: 'Sign In' }).click();
+	// Checked before the URL: an unverified account's 403 sends Studio to the verification page, which
+	// also leaves /sign-in.
+	const request = await loginRequest;
+	// response() has no timeout of its own, and Studio's API client gives up only at 60 s, the test's
+	// whole budget.
+	const pending = request.response();
+	pending.catch(() => {});
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const hung = new Promise<'hung'>((resolve) => {
+		timer = setTimeout(() => resolve('hung'), LOGIN_WAIT_MS);
+	});
+	const response = await Promise.race([pending, hung]).finally(() => clearTimeout(timer));
+	if (response === 'hung') {
+		throw new Error(describeUnreachableLogin(request.url(), `still waiting after ${LOGIN_WAIT_MS / 1000} s`));
+	}
+	if (!response) {
+		throw new Error(describeUnreachableLogin(request.url(), request.failure()?.errorText));
+	}
+	if (!response.ok()) {
+		throw new Error(describeLoginRefusal(response.status(), await response.text()));
+	}
 
 	// Success = navigated off the sign-in route. Landing varies (single org ->
 	// /#/<orgId>, else the org picker /#/), so assert we left sign-in rather than

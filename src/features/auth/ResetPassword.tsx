@@ -12,9 +12,12 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { AuthInput } from './components/AuthInput';
 import { useResetPasswordMutation } from './hooks/useResetPassword';
+import { emailedFlowParam, keptSignInRedirectSearch } from './pendingSignInRedirect';
 
 export function ResetPassword() {
-	const { token } = useSearch({ strict: false });
+	const { token: searchToken, flow: flowParam } = useSearch({ strict: false });
+	const token = typeof searchToken === 'string' && searchToken ? searchToken : undefined;
+	const flow = emailedFlowParam(flowParam);
 	const navigate = useNavigate();
 
 	useEffect(() => {
@@ -39,10 +42,13 @@ export function ResetPassword() {
 	const { mutate: submitResetPasswordData, isPending } = useResetPasswordMutation();
 
 	const submitForm = useCallback(async (formData: { password: string; confirmPassword: string }) => {
+		if (!token) {
+			return;
+		}
 		submitResetPasswordData(
-			{ token: token as string, password: formData.password },
+			{ token, password: formData.password },
 			{
-				onSuccess: () => {
+				onSuccess: (response) => {
 					toast.success('Success', {
 						description: 'Your password has been reset successfully.',
 						action: {
@@ -50,11 +56,17 @@ export function ResetPassword() {
 							onClick: () => toast.dismiss(),
 						},
 					});
-					navigate({ to: '/sign-in' });
+					const email = typeof response?.email === 'string' && response.email ? response.email : undefined;
+					navigate({
+						to: '/sign-in',
+						// As `?redirect=` too, so a Google or GitHub sign-in from there keeps it.
+						search: keptSignInRedirectSearch(flow),
+						state: { ...(email ? { prefillEmail: email } : {}), ...(flow ? { emailedFlow: flow } : {}) },
+					});
 				},
 			},
 		);
-	}, [navigate, submitResetPasswordData, token]);
+	}, [flow, navigate, submitResetPasswordData, token]);
 
 	return (
 		<div className="auth-form">

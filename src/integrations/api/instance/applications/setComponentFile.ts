@@ -27,10 +27,13 @@ export async function setComponentFile({
 	return data;
 }
 
-export function useSetComponentFile(
-	options?: Pick<UseMutationOptions<unknown, Error, SetComponentFileRequest>, 'onSuccess' | 'mutationKey'>,
+export function useSetComponentFile<Variables extends SetComponentFileRequest = SetComponentFileRequest>(
+	options?: Pick<
+		UseMutationOptions<unknown, Error, Variables>,
+		'onSuccess' | 'mutationKey' | 'mutationFn'
+	>,
 ) {
-	return useMutation({
+	return useMutation<unknown, Error, Variables>({
 		mutationFn: setComponentFile,
 		...options,
 	});

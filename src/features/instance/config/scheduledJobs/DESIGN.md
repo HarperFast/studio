@@ -80,7 +80,9 @@ where someone inserted a job above it, and change or remove the wrong one.
 
 Before writing, the save re-reads the components tree and the file, and refuses if either changed since that text, or
 if a deploy has since made the app one Studio won't change. Nothing else stops two people's edits overwriting each
-other. It writes with `set_component_file`, replicated on a cluster, as the editor does.
+other. It writes with `set_component_file`, replicated on a cluster, as the editor does, and under the locks an
+editor save takes, held from the re-read through the write, so a rename of the file in another tab can't land between
+them (the Applications [`DESIGN.md`](../../applications/DESIGN.md), under "Saving a file").
 
 Saving sets `restartRequired`, and Harper keeps running the old jobs until a restart (checked on 5.3.5). So the page
 offers the same restart as the editor's menu. It offers it after a save whose answer was lost too, since that write may

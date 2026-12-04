@@ -3,7 +3,7 @@ import type { AxiosResponse } from 'axios';
 
 declare module 'axios' {
 	interface AxiosRequestConfig {
-		/** Resolve with `replicated` even when a peer failed: the caller shows each node's result itself. */
+		/** Resolve with `replicated` even when a peer failed: the caller reads each node's result itself. */
 		keepReplicationFailures?: boolean;
 	}
 }
@@ -27,6 +27,8 @@ export interface ReplicatedResponseFailure {
 	node: string;
 	reason: string;
 	status: 'failed';
+	/** The status of the peer's own error answer (harper-pro 5.5+); absent for a connection failure or an older origin. */
+	statusCode?: number;
 }
 
 export function replicationFailed(response: ReplicatedResponse): response is ReplicatedResponseNarrowed {
@@ -65,6 +67,26 @@ export function acknowledgedReplicationNodes(response: unknown): Set<string> {
 		}
 	}
 	return acknowledged;
+}
+
+/**
+ * The lower-cased name of every peer a replicated operation reports on, whether or not it applied the operation, or
+ * undefined when the response may leave one out: no `replicated` array, or an entry without a node name.
+ */
+export function reportedReplicationNodes(response: unknown): Set<string> | undefined {
+	const replicated: unknown = (response as ReplicatedResponse | null | undefined)?.replicated;
+	if (!Array.isArray(replicated)) {
+		return undefined;
+	}
+	const nodes = new Set<string>();
+	for (const entry of replicated) {
+		const node: unknown = (entry as Partial<ReplicatedResponseFailure> | null)?.node;
+		if (typeof node !== 'string' || !node) {
+			return undefined;
+		}
+		nodes.add(node.toLowerCase());
+	}
+	return nodes;
 }
 
 export function rejectReplicationFailures(

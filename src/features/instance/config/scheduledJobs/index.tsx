@@ -13,7 +13,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { PageNotice } from '@/features/instance/config/previews/PageNotice';
+import { authStore } from '@/features/auth/store/authStore';
+import { PageNotice } from '@/features/instance/config/PageNotice';
+import { useLoadedInstanceVersion } from '@/features/instance/useLoadedInstanceVersion';
 import { useInstanceManagePermission } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
 import { useRestartInstanceClick } from '@/hooks/useRestartInstanceClick';
@@ -28,13 +30,12 @@ import {
 	SCHEDULER_STATE_READABLE_FROM,
 	supportsScheduledJobs,
 } from '@/integrations/api/instance/scheduler/scheduler';
-import { RegistrationInfoResponse } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { getStatusQueryOptions, supportsGetStatus } from '@/integrations/api/instance/status/getStatus';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { describeError } from '@/react-query/queryClient';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { Link, useLoaderData, useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { PlusIcon, RefreshCwIcon, RotateCcwIcon, TriangleAlertIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -141,7 +142,7 @@ function ScheduledJobsPage() {
 	const instanceParams = useInstanceClientIdParams();
 	const canManage = useInstanceManagePermission();
 	// The nav hides this page below 5.2, but a bookmark still lands here.
-	const { version }: Partial<RegistrationInfoResponse> = useLoaderData({ strict: false }) ?? {};
+	const version = useLoadedInstanceVersion();
 	const supported = supportsScheduledJobs(version);
 	const enabled = canManage && supported === true;
 	const readsState = canReadSchedulerState(version);
@@ -272,23 +273,28 @@ function ScheduledJobsPage() {
 		}
 		const { app, job, baseText } = dialog.target;
 		const handlerFile = handlerModulePath(draft.handler);
-		save.mutate({ app, baseText, handlerFile, change: (text) => writeJob(text, job?.index, draft) }, {
-			onSuccess: ({ file }) => {
-				closeDialog();
-				wrote();
-				toast.success(`${job ? 'Saved' : 'Added'} ${draft.name}`, {
-					description: `${app.name}/${file} is saved. Restart for Harper to run the change.`,
-				});
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		save.mutate(
+			{ app, baseText, handlerFile, signOutGeneration, change: (text) => writeJob(text, job?.index, draft) },
+			{
+				onSuccess: ({ file }) => {
+					closeDialog();
+					wrote();
+					toast.success(`${job ? 'Saved' : 'Added'} ${draft.name}`, {
+						description: `${app.name}/${file} is saved. Restart for Harper to run the change.`,
+					});
+				},
+				onError: onWriteError,
 			},
-			onError: onWriteError,
-		});
+		);
 	};
 	const onRemove = () => {
 		if (!removing?.open) {
 			return;
 		}
 		const { app, job, baseText } = removing.target;
-		save.mutate({ app, baseText, change: (text) => removeJob(text ?? '', job.index) }, {
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+		save.mutate({ app, baseText, signOutGeneration, change: (text) => removeJob(text ?? '', job.index) }, {
 			onSuccess: () => {
 				closeRemoving();
 				wrote();
@@ -302,6 +308,9 @@ function ScheduledJobsPage() {
 
 	if (!canManage) {
 		return <PageNotice>Only super users can view or change scheduled jobs.</PageNotice>;
+	}
+	if (version === undefined) {
+		return <Loading className="flex flex-col items-center justify-center py-24" text="Loading..." />;
 	}
 	if (!version) {
 		return (

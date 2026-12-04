@@ -64,6 +64,7 @@ export function resolveInstanceConnection({
 	}
 
 	const basicAuth = authStore.checkForBasicAuth(id);
+	const sendableBasicAuth = basicAuth && authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
 	// Prefer a direct operation token (Bearer) unless basic auth is present or the proxy is
 	// forced — matching getInstanceClient's precedence. When the Fabric Connect flag is set
 	// and no token has been minted yet, the proxy still wins over any stale basic-auth entry
@@ -91,10 +92,10 @@ export function resolveInstanceConnection({
 	};
 	if (operationToken) {
 		headers.Authorization = `Bearer ${operationToken}`;
-	} else if (basicAuth && !fabricConnect) {
+	} else if (sendableBasicAuth && !fabricConnect) {
 		// btoa is Latin1-only; Harper credentials are ASCII in practice. axios handles
 		// UTF-8 internally — if non-ASCII creds ever surface, encode via TextEncoder here.
-		headers.Authorization = `Basic ${btoa(`${basicAuth.username}:${basicAuth.password}`)}`;
+		headers.Authorization = `Basic ${btoa(`${sendableBasicAuth.username}:${sendableBasicAuth.password}`)}`;
 	}
 
 	return {
@@ -103,8 +104,8 @@ export function resolveInstanceConnection({
 		// route resolves the same way it does for the buffered path.
 		url: baseURL.replace(/\/+$/, '') + '/',
 		headers,
-		// Mirror getInstanceClient's `withCredentials: fabricConnect || (!basicAuth && !operationToken)`.
-		credentials: fabricConnect || (!basicAuth && !operationToken) ? 'include' : 'same-origin',
+		// Mirror getInstanceClient's `withCredentials: fabricConnect || (!sendableBasicAuth && !operationToken)`.
+		credentials: fabricConnect || (!sendableBasicAuth && !operationToken) ? 'include' : 'same-origin',
 		mode: fabricConnect ? 'proxy' : 'direct',
 	};
 }

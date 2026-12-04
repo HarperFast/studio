@@ -211,6 +211,7 @@ export const mutationErrorHandler: NonNullable<MutationCache['config']['onError'
  *
  * A query with `meta: { refusalIsAnAnswer: true }` handles a 403 itself, by showing it or by hiding what it would have shown, so it isn't toasted.
  * One with `meta: { reportsOwnFailure: true }` shows every failure itself, so RUM gets it and no toast repeats it.
+ * One with `meta: { isAnswer: (error) => boolean }` reads the failures it accepts as states its page shows, so they aren't toasted or reported.
  */
 export const queryErrorHandler: NonNullable<QueryCache['config']['onError']> = (error, query) => {
 	if (isRestartNoise(error, query.queryKey)) {
@@ -218,6 +219,9 @@ export const queryErrorHandler: NonNullable<QueryCache['config']['onError']> = (
 		return;
 	}
 	if (query.meta?.refusalIsAnAnswer && error instanceof AxiosError && error.response?.status === 403) {
+		return;
+	}
+	if (typeof query.meta?.isAnswer === 'function' && query.meta.isAnswer(error)) {
 		return;
 	}
 	if (query.meta?.reportsOwnFailure) {

@@ -30,6 +30,12 @@ import {
 	VerifyEmailRequest,
 	VerifyEmailResponse,
 } from './hooks/useVerifyEmail';
+import {
+	emailedFlowParam,
+	keptSignInRedirectSearch,
+	readSignInRedirect,
+	restoreSignInRedirect,
+} from './pendingSignInRedirect';
 import { clearSignUpBrowserProof, readNewestSignUpBrowserProof, readSignUpBrowserProofFor } from './signUpBrowserProof';
 
 // Claims no outcome: each of these can follow a verify that landed (`unansweredWrite.ts`).
@@ -380,29 +386,43 @@ function VerifiedCopy({ outcome, email }: { outcome: string | undefined; email: 
 	}
 }
 
-function SignInLinks({ email }: { email: string | undefined }) {
+/**
+ * The sign-in finishes this link's flow (`flow`), verified or not: one that turns out unverified sends a new link that
+ * keeps its target. Forgot password carries the target on, so a reset doesn't drop it.
+ */
+function SignInLinks({ email, flow }: { email: string | undefined; flow: string | undefined }) {
 	const state = email ? { prefillEmail: email } : undefined;
 	return (
 		<div className="auth-links">
-			<Link className="text-sm" to="/sign-in" state={state}>Back to sign in</Link>
-			<Link className="text-sm" to="/forgot-password" state={state}>Forgot password?</Link>
+			<Link
+				className="text-sm"
+				to="/sign-in"
+				search={keptSignInRedirectSearch(flow)}
+				state={flow ? { ...state, emailedFlow: flow } : state}
+			>
+				Back to sign in
+			</Link>
+			<Link className="text-sm" to="/forgot-password" search={keptSignInRedirectSearch(flow)} state={state}>
+				Forgot password?
+			</Link>
 		</div>
 	);
 }
 
-function VerifiedOutcome(props: { outcome: string | undefined; email: string | undefined }) {
+function VerifiedOutcome(props: { outcome: string | undefined; email: string | undefined; flow: string | undefined }) {
 	return (
 		<div role="status" aria-live="polite" className="auth-form flex flex-col gap-4">
-			<VerifiedCopy {...props} />
-			<SignInLinks email={props.email} />
+			<VerifiedCopy outcome={props.outcome} email={props.email} />
+			<SignInLinks email={props.email} flow={props.flow} />
 		</div>
 	);
 }
 
 // Verified, but this page couldn't sign them in: central-manager didn't open a session (Harper staff sign in
 // with Google), or Studio couldn't pick it up.
-function SignInToContinue({ email, passwordSet, newPasswordIgnored, signInError }: {
+function SignInToContinue({ email, flow, passwordSet, newPasswordIgnored, signInError }: {
 	email: string;
+	flow: string | undefined;
 	passwordSet?: boolean;
 	newPasswordIgnored?: boolean;
 	signInError?: string;
@@ -426,12 +446,23 @@ function SignInToContinue({ email, passwordSet, newPasswordIgnored, signInError 
 				type="button"
 				variant="submit"
 				className="sign-in-submit"
-				onClick={() => void navigate({ to: '/sign-in', state: { prefillEmail: email } })}
+				onClick={() =>
+					void navigate({
+						to: '/sign-in',
+						// As `?redirect=`, so a Google or GitHub sign-in from there carries it through `/#/check-oauth` too.
+						search: keptSignInRedirectSearch(flow),
+						state: { prefillEmail: email, ...(flow ? { emailedFlow: flow } : {}) },
+					})}
 			>
 				Sign In
 			</Button>
 			<div className="auth-links">
-				<Link className="text-sm" to="/forgot-password" state={{ prefillEmail: email }}>
+				<Link
+					className="text-sm"
+					to="/forgot-password"
+					search={keptSignInRedirectSearch(flow)}
+					state={{ prefillEmail: email }}
+				>
 					Forgot password?
 				</Link>
 			</div>
@@ -439,7 +470,11 @@ function SignInToContinue({ email, passwordSet, newPasswordIgnored, signInError 
 	);
 }
 
-function VerificationUnconfirmed({ offline, onRetry }: { offline: boolean; onRetry: () => void }) {
+function VerificationUnconfirmed({ offline, flow, onRetry }: {
+	offline: boolean;
+	flow: string | undefined;
+	onRetry: () => void;
+}) {
 	return (
 		<div className="auth-form flex flex-col gap-4">
 			<AuthHeading icon={MailWarning} title="Verify Email" />
@@ -447,7 +482,7 @@ function VerificationUnconfirmed({ offline, onRetry }: { offline: boolean; onRet
 			<Button type="button" variant="submit" className="sign-in-submit" onClick={onRetry}>
 				Try again
 			</Button>
-			<SignInLinks email={undefined} />
+			<SignInLinks email={undefined} flow={flow} />
 		</div>
 	);
 }
@@ -456,11 +491,12 @@ function VerificationUnconfirmed({ offline, onRetry }: { offline: boolean; onRet
 type AttemptAuth = {
 	unchanged: () => boolean;
 	// A refused answer can still have handed the browser's session to `userId`, ending the account this tab held when
-	// it was sent. Only that one: an account taken in since is someone's current session.
+	// it was sent. Only that one: an account taken in since is someone's current session. Keeps the target the link's
+	// flow kept, which the sign-in this page then offers carries on.
 	releaseReplaced: (userId: string) => void;
 };
 
-function readAttemptAuth(): AttemptAuth {
+function readAttemptAuth(flow: string | undefined): AttemptAuth {
 	const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
 	const signInRevision = authStore.getSignInRevision(OverallAppSignIn);
 	const held = authStore.getHeldAppUser();
@@ -470,7 +506,12 @@ function readAttemptAuth(): AttemptAuth {
 			&& authStore.getSignInRevision(OverallAppSignIn) === signInRevision,
 		releaseReplaced: (userId) => {
 			if (held !== null && held !== userId && authStore.getHeldAppUser() === held) {
+				const kept = readSignInRedirect(flow);
 				void clearPreviousAccount();
+				// Its wipe runs before it first awaits, so this lands just after it, and a later sign-out's wipe still takes it.
+				if (flow && kept) {
+					restoreSignInRedirect(flow, kept);
+				}
 			}
 		},
 	};
@@ -487,14 +528,14 @@ function toastVerified() {
 }
 
 export function VerifyEmail() {
-	const { token: searchToken } = useSearch({ strict: false });
-	// central-manager's tokens are JWTs, which the router's JSON parse of search values leaves as strings.
+	const { token: searchToken, flow: flowParam } = useSearch({ strict: false });
+	const flow = emailedFlowParam(flowParam);
 	const token = typeof searchToken === 'string' && searchToken ? searchToken : undefined;
 
 	const { mutate: submitVerification, data, error, status, variables, reset } = useVerifyEmailMutation();
 	const { mutate: logIn } = useLoginMutation();
-	const completeSignIn = useCompleteCloudSignIn();
-	const submittedToken = useRef<string | undefined>(undefined);
+	const completeSignIn = useCompleteCloudSignIn({ flow });
+	const submittedLink = useRef<string | undefined>(undefined);
 	// Bumped by every submit and every change of link, so a late answer can tell it has been superseded.
 	const attempt = useRef(0);
 	const mounted = useRef(false);
@@ -518,7 +559,8 @@ export function VerifyEmail() {
 		let entered = false;
 		try {
 			toastVerified();
-			entered = await completeSignIn(user);
+			// A newer link (another token or flow) supersedes this answer while it is taken in.
+			entered = await completeSignIn(user, { stillCurrent: () => isCurrent(id) });
 		} catch (error) {
 			if (isCurrent(id)) {
 				reportAuthFailure(error);
@@ -557,7 +599,7 @@ export function VerifyEmail() {
 		(request: VerifyEmailRequest) => {
 			const id = ++attempt.current;
 			// Read before sending: a sign-out or another sign-in while the request is out supersedes its answer.
-			const auth = readAttemptAuth();
+			const auth = readAttemptAuth(flow);
 			setSessionLost(false);
 			setSignInError(undefined);
 			const onSuccess = (sent: VerifyEmailRequest, response: VerifyEmailResponse) => {
@@ -579,7 +621,7 @@ export function VerifyEmail() {
 					response.outcome === 'password_required' && sent.browserProof !== undefined && own
 					&& own.proof !== sent.browserProof
 				) {
-					const retry = { token: sent.token, browserProof: own.proof };
+					const retry = { ...sent, browserProof: own.proof };
 					submitVerification(retry, { onSuccess: (answer) => onSuccess(retry, answer) });
 					return;
 				}
@@ -607,21 +649,24 @@ export function VerifyEmail() {
 					});
 				}
 			};
-			submitVerification(request, { onSuccess: (response) => onSuccess(request, response) });
+			// So a set-password email this verify causes carries the flow on.
+			const sent = flow ? { ...request, flow } : request;
+			submitVerification(sent, { onSuccess: (response) => onSuccess(sent, response) });
 		},
-		[enterApp, isCurrent, logIn, pickUpSession, submitVerification],
+		[enterApp, flow, isCurrent, logIn, pickUpSession, submitVerification],
 	);
 
-	// Once per arrival of a token, and only with this browser's sign-up proof: a mail scanner opening the link
-	// has none, and must not verify the email for whoever chose the password. StrictMode runs this twice in
-	// development, and the second PUT would answer `already_verified` and replace the first answer. A token
+	// Once per arrival of a link (its token and flow), and only with this browser's sign-up proof: a mail scanner
+	// opening the link has none, and must not verify the email for whoever chose the password. StrictMode runs this
+	// twice in development, and the second PUT would answer `already_verified` and replace the first answer. A link
 	// that comes back after another one or after none is handled again.
+	const link = token ? `${token} ${flow ?? ''}` : undefined;
 	useEffect(() => {
-		if (submittedToken.current === token) {
+		if (submittedLink.current === link) {
 			return;
 		}
 		attempt.current++;
-		submittedToken.current = token;
+		submittedLink.current = link;
 		if (token) {
 			setAccountEmail(undefined);
 			setRetrying(false);
@@ -632,7 +677,7 @@ export function VerifyEmail() {
 				reset();
 			}
 		}
-	}, [proof, reset, submit, token]);
+	}, [link, proof, reset, submit, token]);
 
 	if (token) {
 		const submission = submissionOf(variables);
@@ -665,7 +710,7 @@ export function VerifyEmail() {
 			if (outcome === 'verified' || outcome === 'password_set') {
 				return opensSession(data) && !sessionLost
 					? <Pending message="Signing you in..." />
-					: <SignInToContinue email={email} passwordSet={outcome === 'password_set'} />;
+					: <SignInToContinue email={email} flow={flow} passwordSet={outcome === 'password_set'} />;
 			}
 			if (outcome === undefined) {
 				return submission === 'password' && !signInError && !sessionLost
@@ -673,17 +718,19 @@ export function VerifyEmail() {
 					: (
 						<SignInToContinue
 							email={email}
+							flow={flow}
 							newPasswordIgnored={submission === 'newPassword'}
 							signInError={signInError}
 						/>
 					);
 			}
-			return <VerifiedOutcome outcome={outcome} email={email} />;
+			return <VerifiedOutcome outcome={outcome} email={email} flow={flow} />;
 		}
 		if (isVerifyEmailUnconfirmed(error) && variables) {
 			return (
 				<VerificationUnconfirmed
 					offline={error instanceof OfflineSubmitError}
+					flow={flow}
 					onRetry={() => {
 						setRetrying(true);
 						submit(variables);

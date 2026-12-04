@@ -35,6 +35,7 @@ import {
 } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { FullScan, fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { randomizableAttributes } from '@/features/instance/databases/functions/generateRandomRecords';
+import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
 import {
 	buildSyntheticGetAttributes,
 	collapsedForeignKeyNames,
@@ -42,15 +43,23 @@ import {
 	syntheticAttributeNames,
 } from '@/features/instance/databases/functions/relationshipAttributes';
 import { getSchemaRelationshipsQueryOptions } from '@/features/instance/databases/functions/schemaRelationships';
+import {
+	similarRecordsSeed,
+	textSearchableVectors,
+	vectorAttributes,
+	vectorFilterAttribute,
+} from '@/features/instance/databases/functions/vectorAttributes';
 import { useExportTableCsv } from '@/features/instance/databases/hooks/useExportTableCsv';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
+import { useInstanceOperationAccess } from '@/hooks/useInstanceOperationPermission';
 import {
 	useInstanceBrowseManagePermission,
 	useInstanceImportCapabilities,
 	useInstanceImportDataPermission,
 	useInstanceSchemaTablePermission,
+	useInstanceSchemaTableReadDenied,
 	useInstanceTablePutPermission,
 } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
@@ -77,6 +86,7 @@ import {
 	replaceRecordsBlockedReason,
 	usePutTableRecords,
 } from '@/integrations/api/instance/database/putTableRecords';
+import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
 	describeIncompleteUpdate,
 	useUpdateTableRecords,
@@ -106,6 +116,7 @@ import {
 	FunnelXIcon,
 	PlusIcon,
 	RefreshCwIcon,
+	ScanSearchIcon,
 	TextSearchIcon,
 	Trash2Icon,
 	TrashIcon,
@@ -118,6 +129,7 @@ import { EmptyResultSet } from './EmptyResultSet';
 import { FilterSyntaxHelp } from './FilterSyntaxHelp';
 import { FullTextSearchDialog } from './FullTextSearchDialog';
 import { PickColumnsDropdown } from './PickColumnsDropdown';
+import { SimilarRecordsDialog, VectorSearchRequest } from './SimilarRecordsDialog';
 import { UncountedPage, uncountedTotal } from './TablePagination';
 import { rowSelectionKey, TableRowSelection, TableView } from './TableView';
 
@@ -159,6 +171,7 @@ export function DatabaseTableView({
 	const { toggled: onlyIfCached, toggle: toggleOnlyCached } = useToggler(true);
 
 	const isStaffInstanceOperator = useStaffPermission('instance:update');
+	const canReadRecords = !useInstanceSchemaTableReadDenied(instanceId ?? clusterId, databaseName, tableName);
 	const canAddRecords = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'insert');
 	const canImportData = useInstanceImportDataPermission(instanceId ?? clusterId, databaseName, tableName);
 	const importCapabilities = useInstanceImportCapabilities();
@@ -184,6 +197,10 @@ export function DatabaseTableView({
 	// their presence is the whole gate for the search tester: no version check could add anything.
 	const fullTextIndexes = instanceTable?.full_text_indexes ?? [];
 	const [isFullTextSearchOpen, setIsFullTextSearchOpen] = useEffectedState(false, allParams);
+	const vectors = useMemo(() => vectorAttributes(instanceTable), [instanceTable]);
+	const textVectors = useMemo(() => textSearchableVectors(vectors), [vectors]);
+	// A Find Similar seed is captured when it is clicked, so the search is for the record that was open then.
+	const [vectorSearch, setVectorSearch] = useEffectedState<VectorSearchRequest | undefined>(undefined, allParams);
 
 	// What the empty state may actually invite, each gated on the source it would use rather than on
 	// `methods.*`: `methods.sample` and `methods.file` share one path (see IMPORT_METHOD_PATHS), so
@@ -195,12 +212,17 @@ export function DatabaseTableView({
 	const attributesMap = useMemo(() => keyBy(instanceTable?.attributes ?? [], 'attribute'), [instanceTable]);
 	// Newer Harper servers omit relationship attributes from describe entirely; the component
 	// schema files still declare them (with exact from/to key mappings), so browse reads those too.
-	const { data: schemaRelationshipMap, isLoading: schemaRelationshipsLoading } = useQuery(
-		getSchemaRelationshipsQueryOptions(instanceParams),
+	const schemaFilesAccess = useInstanceOperationAccess('get_component_file');
+	const { data: schemaRelationshipMap, isLoading: schemaRelationshipsQueryLoading } = useQuery(
+		getSchemaRelationshipsQueryOptions({ ...instanceParams, enabled: schemaFilesAccess === true }),
 	);
-	// Removing an attribute needs the `put` operation, added in Harper 5.3.0. The row editor has to
-	// know before it offers the save, so the version is read here rather than discovered by a failure.
-	const { data: registrationInfo } = useQuery(getRegistrationInfoQueryOptions(instanceParams));
+	const schemaRelationshipsLoading = schemaRelationshipsQueryLoading || schemaFilesAccess === undefined;
+	// Removing an attribute needs the `put` operation, added in Harper 5.3.0, and searching by text needs
+	// 5.4.2. Both are offered only from the version, read here rather than discovered by a failure. A role
+	// Harper won't tell gets a settled answer at once, not retries: neither gate blocks on it.
+	const { data: registrationInfo, isPending: isVersionPending } = useQuery(
+		getRegistrationInfoQueryOptions(instanceParams),
+	);
 	// Not `canEditRecords && canAddRecords`: those fold in the `update`/`insert` operation allowlists,
 	// which Harper doesn't require for `put`, and they stay true for an attribute-scoped role that
 	// Harper refuses outright. `put` has its own authorization shape, so it gets its own check.
@@ -335,6 +357,13 @@ export function DatabaseTableView({
 	// The only way a filter is applied, typed or deep-linked, so one that no index can answer never runs
 	// without the user agreeing to read the whole table.
 	const applySearchConditions = useCallback((conditions: SearchCondition[], formValues: FilterValues) => {
+		const vector = vectorFilterAttribute(conditions, attributesMap, relationshipInfoMap, databaseTables);
+		if (vector) {
+			toast.error(`${vector} is a vector, which can't be filtered`, {
+				description: 'Harper searches a vector only by distance. Open a record and use Find Similar instead.',
+			});
+			return false;
+		}
 		const scans = fullScanAttributes(conditions, attributesMap, relationshipInfoMap);
 		if (scans.length) {
 			setPendingConfirmation({ kind: 'fullScan', context: confirmationContext, conditions, scans, formValues });
@@ -342,7 +371,7 @@ export function DatabaseTableView({
 		}
 		commitSearchConditions(conditions, false, formValues);
 		return true;
-	}, [attributesMap, relationshipInfoMap, confirmationContext, commitSearchConditions]);
+	}, [attributesMap, relationshipInfoMap, databaseTables, confirmationContext, commitSearchConditions]);
 
 	const applyFilters = useCallback(() => {
 		applySearchConditions(translateFilterValues(columnFiltersValues), columnFiltersValues);
@@ -426,11 +455,9 @@ export function DatabaseTableView({
 
 	// The page a step has proven to be the last one. A full unfiltered page can't say whether more
 	// records follow, so the step probes; an empty answer is the only proof, and remembering it keeps
-	// the Next button from offering that same dead probe again. It holds only while the record count
-	// the step set out with does.
-	const [knownLastPage, setKnownLastPage] = useEffectedState<
-		{ pageIndex: number; totalRecords: number | undefined } | null
-	>(null, [
+	// the Next button from offering that same dead probe again. It is dropped once the record count
+	// could have let a record in past that page (`lastPageProofHolds`).
+	const [knownLastPage, setKnownLastPage] = useEffectedState<LastPageProof | null>(null, [
 		databaseName,
 		tableName,
 		appliedSearchConditions,
@@ -468,6 +495,15 @@ export function DatabaseTableView({
 	const totalPages = totalRecords && hasPrimaryKey ? Math.ceil(totalRecords / pageSize) : 0;
 	// A count is approximate only while we're still showing the estimate and the server flagged it as one.
 	const isEstimatedCount = exactCount === undefined && estimatedRange !== undefined;
+
+	// Kept at the step's count instead, a stale count could shrink and then grow back to match it.
+	if (knownLastPage && knownLastPage.totalRecords !== totalRecords) {
+		setKnownLastPage(
+			lastPageProofHolds(knownLastPage, { totalRecords, isEstimated: isEstimatedCount }, pageSize)
+				? { ...knownLastPage, totalRecords }
+				: null,
+		);
+	}
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
 
@@ -531,7 +567,7 @@ export function DatabaseTableView({
 	// Full list
 	const searchByValueParams = {
 		...instanceParams,
-		enabled: !useFilteredList && !!primaryKey,
+		enabled: canReadRecords && !useFilteredList && !!primaryKey,
 		databaseName,
 		tableName,
 		searchAttribute: primaryKey,
@@ -549,7 +585,7 @@ export function DatabaseTableView({
 	// Filtered list
 	const searchByConditionsParams = {
 		...instanceParams,
-		enabled: useFilteredList && !!primaryKey,
+		enabled: canReadRecords && useFilteredList && !!primaryKey,
 		databaseName,
 		tableName,
 		conditions: appliedSearchConditions,
@@ -614,7 +650,7 @@ export function DatabaseTableView({
 	const hasNextPage = uncountedPage
 		? !!uncountedPage.hasNextPage
 		: !!pageRows && pageRows.length === pageSize
-			&& !(knownLastPage?.pageIndex === pageIndex && knownLastPage.totalRecords === totalRecords);
+			&& knownLastPage?.pageIndex !== pageIndex;
 
 	// What counts as selected is DERIVED from the rows on screen, not just read out of the stored
 	// set. The epoch reset and the refresh clear bound what can accumulate, but neither fires when
@@ -657,6 +693,16 @@ export function DatabaseTableView({
 		&& !!selectedIds?.length
 		&& !isSearchByIdFetching
 		&& (isSearchByIdError || (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+	const editorRecords = isStepPending
+		? undefined
+		: missingPrimaryKey || recordUnavailable
+		? (clickedRow ? [clickedRow] : undefined)
+		: fetchedRecord;
+	// Only from the stored record, which an unaddressable row isn't.
+	const editorSeed = useMemo(
+		() => missingPrimaryKey || recordUnavailable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
+		[missingPrimaryKey, recordUnavailable, editorRecords, primaryKey, vectors],
+	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
 	const { mutate: deleteTableRecords, isPending: isDeleteTableRecordsPending } = useDeleteTableRecords();
@@ -968,14 +1014,14 @@ export function DatabaseTableView({
 			return;
 		}
 		if (pendingRecordStep.end === 'first') {
-			// A count that moved while the probe was out leaves its empty answer proving nothing.
-			if (pendingRecordStep.totalRecords !== totalRecords) {
-				return;
-			}
 			// An empty page forward is proof there is nothing past the page we came from -- the only
 			// proof available when that page was full. Backwards it means something else entirely
 			// (records disappeared behind us), so it must not mark that page as the last one.
-			setKnownLastPage({ pageIndex: pendingRecordStep.fromPage, totalRecords });
+			const proof = { pageIndex: pendingRecordStep.fromPage, totalRecords: pendingRecordStep.totalRecords };
+			if (!lastPageProofHolds(proof, { totalRecords, isEstimated: isEstimatedCount }, pageSize)) {
+				return;
+			}
+			setKnownLastPage({ ...proof, totalRecords });
 			toast.info('This is the last record');
 			return;
 		}
@@ -988,6 +1034,8 @@ export function DatabaseTableView({
 		openRecordAt,
 		setPageIndex,
 		totalRecords,
+		isEstimatedCount,
+		pageSize,
 		setKnownLastPage,
 	]);
 
@@ -1134,6 +1182,17 @@ export function DatabaseTableView({
 						</Button>
 					)}
 
+					{textVectors.length > 0 && hasKnownPrimaryKey && canReadRecords
+						&& offersSearchByText(registrationInfo?.version, !isVersionPending) && (
+						<Button
+							variant="ghost"
+							onClick={() => setVectorSearch({ kind: 'text' })}
+						>
+							<ScanSearchIcon className="inline-block" />
+							Vector Search
+						</Button>
+					)}
+
 					<Button
 						variant="defaultOutline"
 						onClick={onRefreshClick}
@@ -1161,7 +1220,10 @@ export function DatabaseTableView({
 									Import Data
 								</DropdownMenuItem>
 							)}
-							<DropdownMenuItem onSelect={onExportCSVClicked} disabled={isExportingCSV || !hasKnownPrimaryKey}>
+							<DropdownMenuItem
+								onSelect={onExportCSVClicked}
+								disabled={isExportingCSV || !hasKnownPrimaryKey || !canReadRecords}
+							>
 								<CloudDownloadIcon />
 								Export CSV
 							</DropdownMenuItem>
@@ -1170,7 +1232,7 @@ export function DatabaseTableView({
 								{onlyIfCached ? <CircleCheckBigIcon className="text-green" /> : <CircleIcon />}
 								Only If Cached
 								<Link
-									to="https://docs.harperdb.io/docs/developers/applications/caching#cache-control-header"
+									to="https://docs.harper.fast/reference/v5/rest/headers#cache-control"
 									target="_blank"
 									rel="noopener noreferrer"
 									onClick={onClickStopPropagation}
@@ -1218,25 +1280,31 @@ export function DatabaseTableView({
 
 			<TableView<Record<string, unknown>>
 				primaryKey={primaryKey}
-				data={hasPrimaryKey ? pageRows : NO_ROWS}
-				emptyState={
-					<EmptyResultSet
-						tableName={tableName}
-						hasPrimaryKey={hasPrimaryKey}
-						isFiltered={useFilteredList}
-						isPastFirstPage={pageIndex > 0}
-						recordCount={totalRecords}
-						canImportFile={canImportFile}
-						canImportUrl={canImportUrl}
-						canSeedSample={canSeedSample}
-						canSeedRandom={canSeedRandom}
-						canAddRecords={canAddRecords}
-						onImport={onImportOwnDataClicked}
-						onSeed={onSeedDataClicked}
-						onAddRecords={onAddClicked}
-						onClearFilters={clearFilters}
-					/>
-				}
+				data={hasPrimaryKey && canReadRecords ? pageRows : NO_ROWS}
+				emptyState={canReadRecords
+					? (
+						<EmptyResultSet
+							tableName={tableName}
+							hasPrimaryKey={hasPrimaryKey}
+							isFiltered={useFilteredList}
+							isPastFirstPage={pageIndex > 0}
+							recordCount={totalRecords}
+							canImportFile={canImportFile}
+							canImportUrl={canImportUrl}
+							canSeedSample={canSeedSample}
+							canSeedRandom={canSeedRandom}
+							canAddRecords={canAddRecords}
+							onImport={onImportOwnDataClicked}
+							onSeed={onSeedDataClicked}
+							onAddRecords={onAddClicked}
+							onClearFilters={clearFilters}
+						/>
+					)
+					: (
+						<p className="p-6 text-center text-sm text-muted-foreground">
+							This connection can describe the table but not read its records.
+						</p>
+					)}
 				isFetching={isFetching}
 				filtersToggled={filtersToggled}
 				columns={dataTableColumns}
@@ -1275,11 +1343,8 @@ export function DatabaseTableView({
 				recordUnavailable={recordUnavailable}
 				syntheticAttributes={syntheticAttributes}
 				recordNavigation={recordNavigation}
-				data={isStepPending
-					? undefined
-					: missingPrimaryKey || recordUnavailable
-					? (clickedRow ? [clickedRow] : undefined)
-					: searchByIdData?.data}
+				data={editorRecords}
+				onFindSimilar={editorSeed && (() => setVectorSearch({ kind: 'record', seed: editorSeed }))}
 				onSaveChanges={onRecordUpdate}
 				onReplaceRecord={onRecordReplace}
 				onDeleteRecord={onDeleteRecord}
@@ -1297,6 +1362,19 @@ export function DatabaseTableView({
 				isRefreshing={isDescribeFetching}
 				onRefresh={() => void refetchDescribe()}
 			/>
+			{instanceTable && (
+				<SimilarRecordsDialog
+					// It holds a search by text across closing and reopening, but never across instances or tables.
+					key={JSON.stringify([instanceParams.entityId, databaseName, tableName])}
+					request={vectorSearch}
+					onClose={() => setVectorSearch(undefined)}
+					databaseName={databaseName}
+					tableName={tableName}
+					table={instanceTable}
+					primaryKey={primaryKey}
+					vectors={vectors}
+				/>
+			)}
 			<AlertDialog
 				open={!!confirmationCopy}
 				onOpenChange={(open) => {

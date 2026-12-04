@@ -1,4 +1,5 @@
 import { Loading } from '@/components/Loading';
+import { forgetPaymentReturn, paymentReturnFor } from '@/features/changeRequests/paymentReturn';
 import { draftClusterIdOf } from '@/features/clusters/upsert/draftClusterIdOf';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useProcessStripePaymentMethod } from '@/integrations/stripe/useProcessStripePaymentMethod';
@@ -6,7 +7,7 @@ import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { currentUrlIncludingHash } from '@/lib/urls/currentUrlIncludingHash';
 import { useStripe } from '@stripe/react-stripe-js';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 export function ProcessSetupIntent() {
@@ -22,16 +23,22 @@ export function ProcessSetupIntent() {
 
 	const stripe = useStripe();
 	const processStripePaymentMethod = useProcessStripePaymentMethod(organizationId);
+	// Read once for this page, so every run of the effect below (StrictMode runs it twice) goes to the same place
+	// after the first one has forgotten the note.
+	const [changeRequestId] = useState(() => paymentReturnFor(organizationId));
 	const navigateBack = useCallback(() => {
+		forgetPaymentReturn();
 		const draftClusterId = draftClusterIdOf(savedClusterState);
-		const to = savedClusterState
+		const to = changeRequestId
+			? `../../change-requests/${changeRequestId}`
+			: savedClusterState
 			? draftClusterId
 				? `../../${draftClusterId}/edit`
 				: '../../new-cluster'
 			: '../';
 		window.history.replaceState(null, '', currentUrlIncludingHash());
 		void navigate({ search: undefined, to, replace: true });
-	}, [navigate, savedClusterState]);
+	}, [changeRequestId, navigate, savedClusterState]);
 
 	useEffect(() => {
 		if (!stripe || !clientSecret || !processStripePaymentMethod || !organizationId || !navigateBack) {

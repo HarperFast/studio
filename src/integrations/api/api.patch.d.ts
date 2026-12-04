@@ -52,6 +52,7 @@ export type StaffPermission =
 	| 'cluster:create'
 	| 'cluster:update'
 	| 'cluster:delete'
+	| 'cluster:connectReadOnly'
 	| 'instance:read'
 	| 'instance:update'
 	| 'billing:write'
@@ -69,7 +70,9 @@ export type StaffPermission =
 	| 'workflow:read'
 	| 'workflow:manage'
 	| 'chat:read'
-	| 'chat:write';
+	| 'chat:write'
+	| 'agent:read'
+	| 'agent:run';
 
 export interface User extends Omit<SchemaUser, 'roles'> {
 	roles: Record<SchemaOrganization['id'], SchemaRole & OAuthLockedRole>;
@@ -317,8 +320,17 @@ export interface SystemStatusNotification {
 	endAt?: string | number | null;
 }
 
+// central-manager#867. Returned on GET /Organization/:id only to staff holding org:read; written through
+// PATCH /Admin/Organization/:id. expiresAt null: no expiry.
+export interface OrganizationHarperVersion {
+	name: string;
+	version: string;
+	expiresAt: string | null;
+}
+
 export interface Organization extends SchemaOrganization {
 	type: ENTERPRISE | SELF_SERVICE | string | undefined;
+	harperVersions?: OrganizationHarperVersion[] | null;
 	// From central-manager#888: only the clusters with an instance still copying; absent when central manager can't say.
 	clusterSyncSummaries?: Record<string, ClusterSyncSummary>;
 	settings?: {
@@ -521,6 +533,8 @@ export interface InstanceAttribute {
 	nullable?: boolean;
 	/** True for `@computed` attributes (server only returns them when asked with `include_computed`). */
 	computed?: boolean;
+	/** Set on an `@embed` field (Harper 5.1+): the field it is embedded from, and the model. */
+	embed?: { source: string; model?: string };
 	/** Sub-fields of an object-typed attribute (includes to-one relationship targets on Harper 4.x). */
 	properties?: Array<{ name: string; type?: string }>;
 }

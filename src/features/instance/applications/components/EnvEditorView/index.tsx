@@ -17,23 +17,26 @@
  * plain text editor (see ContentViewer).
  */
 import { Button } from '@/components/ui/button';
+import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import {
 	discardEditorFileContentIfSaved,
 	editorFileContentKey,
 	useEditorFileContent,
 } from '@/features/instance/applications/context/editorFileContent';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
+import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
 import { SecretRow, SecretsManager } from '@/features/instance/secrets/SecretsManager';
-import { useInstanceBrowseManagePermission } from '@/hooks/usePermissions';
-import { useDeleteEnvValue, useSetEnvValue } from '@/integrations/api/instance/applications/envValues';
+import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
+import { deleteEnvValue, type EnvValueResponse, setEnvValue } from '@/integrations/api/instance/applications/envValues';
 import {
 	getComponentFileQueryKey,
 	getComponentFileQueryOptions,
 	GetComponentFileResponse,
 } from '@/integrations/api/instance/applications/getComponentFile';
 import { parseEnv, removeEnvKeys, renderMaskedEnv, upsertEnvValues } from '@/lib/env/envFile';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CodeIcon, ShieldCheckIcon, Table2Icon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { TextEditorView } from '../TextEditorView';
@@ -42,7 +45,9 @@ export function EnvEditorView() {
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
 	const { openedEntry, writeFile } = useEditorView();
-	const canManageBrowseInstance = useInstanceBrowseManagePermission();
+	const canWriteFile = useInstanceOperationPermission('set_component_file');
+	const canSetEnvValue = useInstanceOperationPermission('set_env_value');
+	const canDeleteEnvValue = useInstanceOperationPermission('delete_env_value');
 
 	const path = openedEntry?.path ?? '';
 	const project = openedEntry?.project ?? '';
@@ -71,15 +76,17 @@ export function EnvEditorView() {
 		return Object.entries(parseEnv(rawText ?? '')).map(([name, value]) => ({ name, value }));
 	}, [data, isProtected, rawText]);
 
-	const canManage = !!openedEntry && !openedEntry.package && canManageBrowseInstance;
+	const editable = !!openedEntry && !openedEntry.package;
+	const canManage = editable && (isProtected ? canSetEnvValue : canWriteFile);
+	const canDelete = canManage && (isProtected ? canDeleteEnvValue : canWriteFile);
 
 	/*
 	 Persistence, per mode. Plaintext-mode writes are the editor's own save, which settles the query
 	 cache (the EditorViewProvider derives the opened contents from it) and waits for renames. Protected-
 	 mode writes go through the key-level operations, whose responses carry the resulting key list.
 	 */
-	const { mutateAsync: setEnvValueAsync } = useSetEnvValue();
-	const { mutateAsync: deleteEnvValueAsync } = useDeleteEnvValue();
+	const setEnvValueAsync = useHeldKeyWrite(setEnvValue);
+	const deleteEnvValueAsync = useHeldKeyWrite(deleteEnvValue);
 
 	const writeWholeFile = useCallback(async (next: string) => {
 		const included = updatedFileContent;
@@ -99,7 +106,8 @@ export function EnvEditorView() {
 
 	const onSet = useCallback(async (key: string, value: string) => {
 		if (isProtected) {
-			const response = await setEnvValueAsync({ ...instanceParams, project, file, key, value });
+			const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+			const response = await setEnvValueAsync({ ...instanceParams, project, file, key, value, signOutGeneration });
 			applyProtectedKeys(response.keys);
 		} else {
 			await writeWholeFile(upsertEnvValues(rawText ?? '', { [key]: value }));
@@ -108,7 +116,8 @@ export function EnvEditorView() {
 
 	const onDelete = useCallback(async (key: string) => {
 		if (isProtected) {
-			const response = await deleteEnvValueAsync({ ...instanceParams, project, file, key });
+			const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
+			const response = await deleteEnvValueAsync({ ...instanceParams, project, file, key, signOutGeneration });
 			applyProtectedKeys(response.keys);
 		} else {
 			await writeWholeFile(removeEnvKeys(rawText ?? '', key));
@@ -167,15 +176,19 @@ export function EnvEditorView() {
 				selectedName={selectedName}
 				onSelectName={setSelectedName}
 				addDescription={isProtected
-					? 'The value is written to this application’s env file on the instance. It can be replaced or removed later, but never read back.'
+					? `The value is written to this application’s env file on the instance. It can be replaced${
+						canDelete ? ' or removed' : ''
+					} later, but never read back.`
 					: `The value is written to ${openedEntry?.name ?? 'this env file'} in this application.`}
 				editDescription={isProtected
-					? 'The current value can’t be shown — this Harper version never returns secret values. Enter a new value to replace it, or delete the secret.'
+					? `The current value can’t be shown — this Harper version never returns secret values. Enter a new value to replace it${
+						canDelete ? ', or delete the secret' : ''
+					}.`
 					: 'Reveal the current value, or enter a replacement.'}
 				onSet={onSet}
-				onDelete={canManage ? onDelete : undefined}
+				onDelete={canDelete ? onDelete : undefined}
 			>
-				{!isProtected && (
+				{!isProtected && canManage && (
 					<Button variant="defaultOutline" onClick={() => setShowRawEditor(true)}>
 						<CodeIcon />
 						<span className="hidden lg:inline-block">Edit as text</span>
@@ -184,4 +197,17 @@ export function EnvEditorView() {
 			</SecretsManager>
 		</div>
 	);
+}
+
+interface HeldKeyWrite extends Pick<InstanceClientIdConfig, 'entityId'> {
+	signOutGeneration: number;
+}
+
+function useHeldKeyWrite<T extends { project: string; file: string }>(send: (request: T) => Promise<EnvValueResponse>) {
+	return useMutation({
+		mutationFn: (request: T & HeldKeyWrite) =>
+			holdForWrite(request.entityId, `${request.project}/${request.file}`, () => send(request), {
+				signOutGeneration: request.signOutGeneration,
+			}),
+	}).mutateAsync;
 }

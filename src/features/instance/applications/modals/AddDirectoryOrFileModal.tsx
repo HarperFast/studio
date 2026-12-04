@@ -14,25 +14,45 @@ import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { LengthLimitedInput } from '@/components/ui/form/LengthLimitedInput';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { forgetReplacedPath } from '@/features/instance/applications/lib/editorPathState';
-import { useSetComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
+import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
+import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
+import {
+	type SetComponentFileRequest,
+	useSetComponentFile,
+} from '@/integrations/api/instance/applications/setComponentFile';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import z from 'zod';
 import { confirmOverwrite } from './confirmOverwrite';
 
+const notSent = Symbol('not sent');
+
+type NewEntryRequest = SetComponentFileRequest & { signOutGeneration: number };
+
 export function AddDirectoryOrFileModal() {
 	const { value: type, trigger } = useWatchedValue('ShowAddDirectoryOrFileModalType', false);
+	const canWrite = useInstanceOperationPermission('set_component_file');
+	const cancelOnClose = useRef<AbortController>(undefined);
+	useEffect(() => {
+		if (type && !canWrite) {
+			cancelOnClose.current?.abort();
+			setWatchedValue('ShowAddDirectoryOrFileModalType', false);
+		}
+	}, [type, canWrite]);
+	useEffect(() => () => cancelOnClose.current?.abort(), []);
 
 	const closeModal = useCallback(() => {
+		cancelOnClose.current?.abort();
 		setWatchedValue('ShowAddDirectoryOrFileModalType', false);
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
@@ -47,11 +67,20 @@ export function AddDirectoryOrFileModal() {
 	} = useEditorView();
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
-	const { mutate: addFolderFile, isPending } = useSetComponentFile({
+	const { mutate: addFolderFile, isPending } = useSetComponentFile<NewEntryRequest>({
+		mutationFn: ({ signOutGeneration, ...request }) => {
+			const signal = cancelOnClose.current?.signal;
+			return setComponentFileHeld(request, { signal, signOutGeneration }).catch((error: unknown) => {
+				if (signal?.aborted && error === signal.reason) {
+					return notSent;
+				}
+				throw error;
+			});
+		},
 		// Here rather than in `mutate()`'s `onSuccess`, which is dropped if the modal unmounts first. The
 		// instance comes from the request, since the page can have moved to another one by then.
-		onSuccess: (_data, { entityId, project, file, payload }) => {
-			if (payload !== undefined) {
+		onSuccess: (written, { entityId, project, file, payload }) => {
+			if (written !== notSent && payload !== undefined) {
 				forgetReplacedPath(queryClient, entityId, `${project}/${file}`);
 			}
 		},
@@ -78,6 +107,7 @@ export function AddDirectoryOrFileModal() {
 		if (!openedEntry || !type) {
 			return;
 		}
+		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
 		const splitPath = openedEntry.path.split('/');
 		const filePath = (
 			isDirectory(openedEntry)
@@ -86,6 +116,8 @@ export function AddDirectoryOrFileModal() {
 		).join('/');
 		const file = filePath ? `${filePath}/${data.name}` : data.name;
 		const fullPath = `${openedEntry.project}/${file}`;
+		const cancellation = new AbortController();
+		cancelOnClose.current = cancellation;
 		// A name collision is no longer a hard error: let the user confirm overwriting the
 		// existing file (or merging into the existing directory) instead.
 		if (entryExists(fullPath)) {
@@ -93,7 +125,7 @@ export function AddDirectoryOrFileModal() {
 				files: type === 'file' ? [fullPath] : [],
 				directories: type === 'directory' ? [fullPath] : [],
 			});
-			if (!confirmed) {
+			if (!confirmed || cancellation.signal.aborted) {
 				return;
 			}
 		}
@@ -103,9 +135,13 @@ export function AddDirectoryOrFileModal() {
 				project: openedEntry.project,
 				payload: type === 'directory' ? undefined : '',
 				...instanceParams,
+				signOutGeneration,
 			},
 			{
-				onSuccess: () => {
+				onSuccess: written => {
+					if (written === notSent) {
+						return;
+					}
 					void reloadRootEntries();
 					closeModal();
 					form.reset();
@@ -143,7 +179,7 @@ export function AddDirectoryOrFileModal() {
 	}, [closeModal, form]);
 
 	return (
-		<Dialog onOpenChange={closeModal} open={!!type}>
+		<Dialog onOpenChange={closeModal} open={!!type && canWrite}>
 			<DialogContent
 				aria-describedby={undefined}
 				className="text-popover-foreground"

@@ -1,6 +1,6 @@
 import { Deployment } from '@/integrations/api/instance/deployments/types';
 import { describe, expect, it } from 'vitest';
-import { stagedReleaseHistoryStarts, stagedReleaseState } from './stagedRelease';
+import { rolloutOfAnother, stagedReleaseHistoryStarts, stagedReleaseState } from './stagedRelease';
 
 const STAGED_ID = '4ac92da3-d8a0-423e-b145-5df107957dd4';
 
@@ -139,6 +139,109 @@ describe('stagedReleaseState', () => {
 		});
 	});
 
+	// From 5.4 a certified rolling deploy reads `rolling_out` once it is live on the node that received it.
+	it('is being replaced, not live, while a later deploy rolls out', () => {
+		const rolling = record('ab0de000-0000-4000-8000-000000000009', 300, { status: 'rolling_out' });
+		expect(stagedReleaseState(staged, [staged, activation, rolling])).toEqual({
+			kind: 'being-replaced',
+			activation,
+			replacedBy: rolling,
+			rollout: rolling,
+		});
+		const other = { ...rolling, activated_from: '57a6ed00-0000-4000-8000-000000000005' };
+		expect(stagedReleaseState(staged, [staged, activation, other])).toEqual({
+			kind: 'being-replaced',
+			activation,
+			replacedBy: other,
+			rollout: other,
+		});
+	});
+
+	// Harper counts a record as live on the node that received it only from `rolling_out`, `success` or `partial`.
+	it('stays live while a later deploy is still running, short of rolling out', () => {
+		for (const status of ['pending', 'extracting', 'installing', 'loading', 'replicating', 'restarting'] as const) {
+			const running = record('ab0de000-0000-4000-8000-000000000009', 300, { status });
+			expect(stagedReleaseState(staged, [staged, activation, running])).toEqual({ kind: 'live', activation });
+		}
+	});
+
+	it('is replaced once a deploy after it succeeded, and names a rollout still running before or after it', () => {
+		const success = record('9f00aa11-0000-4000-8000-000000000002', 400);
+		for (const rollingAt of [300, 500]) {
+			const rolling = record('ab0de000-0000-4000-8000-000000000009', rollingAt, { status: 'rolling_out' });
+			expect(stagedReleaseState(staged, [staged, activation, rolling, success])).toEqual({
+				kind: 'replaced',
+				activation,
+				replacedBy: success,
+				rollout: rolling,
+			});
+		}
+	});
+
+	it('names another deploy rolling out whatever else became of it', () => {
+		const rolling = record('ab0de000-0000-4000-8000-000000000009', 300, { status: 'rolling_out' });
+		expect(stagedReleaseState(staged, [staged, rolling])).toEqual({ kind: 'waiting', rollout: rolling });
+
+		const stalled = { ...activation, deployment_id: 'c0c0c0c0-0000-4000-8000-000000000008', status: 'restarting' };
+		expect(stagedReleaseState(staged, [staged, activation, { ...stalled, started_at: 250 } as Deployment, rolling]))
+			.toEqual({ kind: 'activating', activation: { ...stalled, started_at: 250 }, rollout: rolling });
+
+		const failed = { ...activation, status: 'failed' } as Deployment;
+		expect(stagedReleaseState(staged, [staged, failed, rolling])).toEqual({
+			kind: 'uncertain',
+			failed,
+			rollout: rolling,
+		});
+	});
+
+	it('names the newest of several rollouts, and never its own activation rolling out', () => {
+		const older = record('ab0de000-0000-4000-8000-000000000009', 300, { status: 'rolling_out' });
+		const newer = record('ab0de000-0000-4000-8000-000000000010', 350, { status: 'rolling_out' });
+		const own = record('ab0de000-0000-4000-8000-000000000011', 400, {
+			status: 'rolling_out',
+			activated_from: STAGED_ID,
+		});
+		expect(rolloutOfAnother(staged, [older, own, newer])).toBe(newer);
+		expect(rolloutOfAnother(staged, [older, { ...newer, project: 'other' }, own])).toBe(older);
+		expect(rolloutOfAnother(staged, [own, { ...older, status: 'success' }])).toBeUndefined();
+	});
+
+	it('is being replaced rather than uncertain while a deploy rolls out, whichever failure came first', () => {
+		const rolling = record('ab0de000-0000-4000-8000-000000000009', 300, { status: 'rolling_out' });
+		const beingReplaced = (on: Deployment) => ({
+			kind: 'being-replaced',
+			activation: on,
+			replacedBy: rolling,
+			rollout: rolling,
+		});
+		const partialActivation = { ...activation, status: 'partial' } as Deployment;
+		expect(stagedReleaseState(staged, [staged, partialActivation, rolling])).toEqual(beingReplaced(partialActivation));
+		for (const failedAt of [250, 400]) {
+			const failed = record('fa11ed00-0000-4000-8000-000000000004', failedAt, { status: 'failed' });
+			expect(stagedReleaseState(staged, [staged, activation, rolling, failed])).toEqual(beingReplaced(activation));
+		}
+	});
+
+	it('stays live past a rollout that started before its activation, though it still names it', () => {
+		const rolling = record('ab0de000-0000-4000-8000-000000000009', 150, { status: 'rolling_out' });
+		expect(stagedReleaseState(staged, [staged, rolling, activation])).toEqual({
+			kind: 'live',
+			activation,
+			rollout: rolling,
+		});
+	});
+
+	// An unfinished activation of it that a later deploy came after is no longer `activating`.
+	it('does not read its own re-activation, still rolling out, as another deploy taking over', () => {
+		const again = record('ab0de000-0000-4000-8000-000000000009', 300, {
+			status: 'rolling_out',
+			activated_from: STAGED_ID,
+		});
+		const partial = record('fa11ed00-0000-4000-8000-000000000004', 400, { status: 'partial' });
+		expect(stagedReleaseState(staged, [staged, activation, again, partial]))
+			.toEqual({ kind: 'uncertain', activation, failed: partial });
+	});
+
 	it('ignores a failure from before its activation, a later stage, and other components', () => {
 		const records = [
 			staged,
@@ -147,6 +250,7 @@ describe('stagedReleaseState', () => {
 			record('57a6ed00-0000-4000-8000-000000000005', 300, { status: 'staged' }),
 			record('0e0e0e0e-0000-4000-8000-000000000006', 400, { project: 'other' }),
 			record('0f0f0f0f-0000-4000-8000-000000000007', 500, { project: 'other', status: 'failed' }),
+			record('0d0d0d0d-0000-4000-8000-000000000010', 600, { project: 'other', status: 'rolling_out' }),
 		];
 		expect(stagedReleaseState(staged, records)).toEqual({ kind: 'live', activation });
 	});

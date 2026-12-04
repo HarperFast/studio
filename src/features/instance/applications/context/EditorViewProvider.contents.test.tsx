@@ -21,19 +21,21 @@ import { ReactNode, startTransition, Suspense, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const server = vi.hoisted(() => {
-	const reads = { pending: undefined as Promise<void> | undefined };
-	const writes = { pending: undefined as Promise<void> | undefined };
+	const reads = { pending: undefined as Promise<void> | undefined, sent: 0 };
+	const writes = { pending: undefined as Promise<void> | undefined, sent: 0 };
 	function instance(entityId: string) {
 		const files: Record<string, string> = {};
 		const instanceClient = {
 			post: async (_url: string, body: { operation: string; file?: string; payload?: string }) => {
 				if (body.operation === 'get_component_file') {
+					reads.sent++;
 					// As the file was when the read reached the server.
 					const message = files[body.file!];
 					await reads.pending;
 					return { data: { message, size: message.length, mtime: 'when it was read' } };
 				}
 				if (body.operation === 'set_component_file') {
+					writes.sent++;
 					await writes.pending;
 					files[body.file!] = body.payload ?? '';
 					return { data: { message: 'Successfully set component' } };
@@ -61,6 +63,11 @@ vi.mock('@tanstack/react-router', () => {
 });
 
 import { EditorViewProvider } from './EditorViewProvider';
+const operationPermission = vi.hoisted(() => ({ canReadFiles: true }));
+vi.mock('@/hooks/useInstanceOperationPermission', () => ({
+	useInstanceOperationPermission: (operation: string) =>
+		operation !== 'get_component_file' || operationPermission.canReadFiles,
+}));
 
 const README = '# Schemas\n\nYour schemas are defined in `.graphql` files.\n';
 const SCRIPT = 'export const answer = 42;\n';
@@ -178,9 +185,26 @@ afterEach(() => {
 	clearSessionStorage();
 	server.reads.pending = undefined;
 	server.writes.pending = undefined;
+	server.writes.sent = 0;
 });
 
 describe('EditorViewProvider openedEntryContents', () => {
+	it('reads no file for a session that cannot read them, such as a read-only Fabric Connect token', async () => {
+		operationPermission.canReadFiles = false;
+		try {
+			renderProvider();
+			server.reads.sent = 0;
+			act(() => editorView.setOpenedEntry(script));
+			await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+			expect(editorView.canReadFiles).toBe(false);
+			expect(server.reads.sent).toBe(0);
+			expect(editorView.openedEntryContents).toBeUndefined();
+		} finally {
+			operationPermission.canReadFiles = true;
+		}
+	});
+
 	it('never hands an entry the contents of the entry opened before it', async () => {
 		renderProvider();
 		await openEntry(schemasFolder, README);
@@ -321,7 +345,9 @@ describe('EditorViewProvider openedEntryContents', () => {
 	])('refuses a write %s, and says why', async (when, reason) => {
 		renderProvider();
 		await openEntry(script, SCRIPT);
-		const endRename = when.includes('rename') ? startRename(server.current.params.entityId) : undefined;
+		const endRename = when.includes('rename')
+			? await startRename(queryClient, server.current.params.entityId, 'instance')
+			: undefined;
 		if (!endRename) {
 			startSave(SAVED_SCRIPT);
 			await waitFor(() => expect(editorView.isSavingFile).toBe(true));
@@ -356,6 +382,7 @@ describe('EditorViewProvider openedEntryContents', () => {
 		renderProvider();
 		await openEntry(script, SCRIPT);
 		const finishSave = startSave(SAVED_SCRIPT);
+		await waitFor(() => expect(server.writes.sent).toBe(1));
 
 		cleanup();
 		act(() => {
@@ -371,6 +398,7 @@ describe('EditorViewProvider openedEntryContents', () => {
 		renderProvider();
 		await openEntry(script, SCRIPT);
 		const finishSave = startSave(SAVED_SCRIPT);
+		await waitFor(() => expect(server.writes.sent).toBe(1));
 		cleanup();
 		act(() => {
 			queryClient.getMutationCache().clear();

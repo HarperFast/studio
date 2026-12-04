@@ -76,10 +76,17 @@ is the provisioning `HDB_ADMIN`, which setup then drops. From Harper 5.4 that re
 record-less super user named `local` (HarperFast/harper#3755), before and after the drop; the sealed setup below is
 written for that. A token minted for it still verifies after
 that, but resolves to a user with no role, so every operation through it answers 403 "not authorized due to role
-restrictions". Studio recovers a token only on a 401, so the pages stay denied until a reload mints again.
+restrictions", with `User <name> has no role or permissions` naming that user.
 
-So the in-cluster pages' guard, `checkClusterInstanceAuthenticationBeforeLoad`, sends a cluster whose `resetPassword` is
-still set to its overview, which routes on to Starting-up or Finish-setup, before it restores or mints any connection.
+A direct connection's token recovery ([`retryExpiredOperationToken.ts`](../../integrations/api/retryExpiredOperationToken.ts))
+treats that refusal like an expired token, but only when it names the user the token was minted for. Harper refuses
+that user's refresh token too, since the record holding its hash is gone, so recovery re-mints through the proxy for
+whichever super user Harper resolves to now, and replays the request once. That covers a user dropped from the Users
+page or another client ([HarperFast/studio#1981](https://github.com/HarperFast/studio/issues/1981)).
+
+Before setup, though, Fabric Connect can only connect as the account setup deletes. So the in-cluster pages' guard,
+`checkClusterInstanceAuthenticationBeforeLoad`, sends a cluster whose `resetPassword` is still set to its overview, which
+routes on to Starting-up or Finish-setup, before it restores or mints any connection.
 The setup flow ([`useInstanceResetPasswordMutation`](../../integrations/api/instance/auth/useInstanceResetPasswordMutation.ts))
 also forgets the cluster's and its instances' connections (`clusterSignInIds`) first and runs on a fresh direct
 client. Otherwise every step would run as the Bearer's account, whatever credentials it presented, because Harper reads
@@ -128,6 +135,20 @@ be read, is reported as an unknown outcome, like an unanswered write, since the 
 all the same; a sealed read in that state (`list_users`) is only a failed read. A node's 503 also reads as an unknown
 outcome, since the toast cannot tell it from a gateway's, though a refusal before admission ran nothing and is safe to
 retry. There is no plaintext fallback: a node without custody or a refused envelope stops setup.
+
+## A read-only connection is direct only, and its allowlist comes from its token
+
+Staff with `cluster:connectReadOnly` and no update right connect through a second kind of Fabric Connect: central
+manager mints a scoped token (`sub: scoped-operation`, one hour, no refresh token) whose inline role allows only reads,
+and proxies nothing else for them. So the session must reach the instance directly, and `establishFabricConnectAuth`
+([`authStore.ts`](../auth/store/authStore.ts)) refuses the proxy fallback for such a token (`isScopedOperationToken`)
+rather than routing every operation through a proxy that refuses each one.
+
+Harper's `user_info` names no role for the token's holder: it looks the role up by id, and a scoped token's role exists
+only in the token. Studio therefore takes the allowlist from the token's claims (`withScopedTokenRole`,
+[`scopedOperationToken.ts`](../auth/scopedOperationToken.ts)), on connect and on reload. Without it every operation gate
+reads "no allowlist" and hides every page. The claims are read, not verified: they only decide what Studio shows, and the
+instance enforces the scope it signed.
 
 ## An interrupted setup finishes from the admin it already created
 
@@ -301,9 +322,12 @@ version check. Anything else it refuses, such as a maintenance drain, arrives as
 The setting goes in a PUT of its own: central manager answers 400 when `name`, `regionPlans`, `version`, `domainIds` or
 `generateDomainCerts` ride along. `skipGtmWait` may: the confirmation offers it as "Immediate restart", as the version
 update does, and central manager then restarts each member without draining it first. On create, `recordLocks` rides
-with the rest, and the form sends it only for a Fabric-hosted cluster on 5.3.0+, so a box ticked before switching to an
-older version or to self-hosted never becomes a 400. While record locks are on, the version picker disables versions
-below 5.3.0, which central manager would refuse.
+with the rest as an explicit `true` or `false` for a Fabric-hosted cluster on 5.3.0+, and is left out for self-hosted
+clusters and versions below 5.3.0 so a box touched before switching away never becomes a 400. Sending `false` matters from `5.4.0-alpha.1` onward (`RECORD_LOCKS_AUTO_MIN_VERSION` in central manager's
+`recordLockHomes.js`), where central manager turns record locks on by default unless the request says `false`; the
+checkbox therefore starts checked for `5.4.0-alpha.1`+ (`defaultsRecordLocksOn`) and resets to the version's default
+when crossing that boundary until the user changes it. While record locks are on, the version picker disables versions below 5.3.0, which
+central manager would refuse.
 
 Nothing here can see whether a member runs the LMDB storage engine, where `lock()` doesn't work at all; central manager
 doesn't check that either, so the page says it instead.
