@@ -805,8 +805,10 @@ class AuthStore {
 			// Couldn't establish either mode — clear the half-resolved state so we retry next time. Only
 			// this resolution's own: after a sign-out, or while this one was still minting, a newer one for the same
 			// id may have claimed it.
+			// A token-backed resolution that never claimed has no state of its own to clear.
 			const ownsState = claimedGeneration === undefined
-				? this.getSignOutGeneration(id) === signOutGeneration && this.getConnectionGeneration(id) === entryGeneration
+				? !tokens && this.getSignOutGeneration(id) === signOutGeneration
+					&& this.getConnectionGeneration(id) === entryGeneration
 				: this.getConnectionGeneration(id) === claimedGeneration;
 			if (ownsState) {
 				this.fabricConnectAuth.delete(id);

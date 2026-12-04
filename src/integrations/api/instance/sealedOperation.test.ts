@@ -1,5 +1,5 @@
 // @vitest-environment node
-// A fake 5.4 node built from Harper's reference client; it refuses the way `components/encryptedOperation.ts` does.
+// The fake node refuses the way Harper's `components/encryptedOperation.ts` does.
 import { hashOperationText, openValue, sealResponse } from '@/lib/crypto/__tests__/harper-v5.4.0/sealedOperation';
 import {
 	decryptEnvelope,
@@ -283,13 +283,36 @@ describe(runSealedOperation, () => {
 				config,
 			});
 		};
+		const read = { instanceClient, op: { operation: 'list_users' }, key };
 		vi.mocked(instanceClient.post).mockRejectedValueOnce(gatewayTimeout());
-		await expect(runSealedOperation({ instanceClient, op: { operation: 'list_users' }, key })).rejects
-			.toBeInstanceOf(UnreadableSealedAnswerError);
+		const answered = await runSealedOperation(read).then(() => undefined, (error: unknown) => error as Error);
+		expect(answered).not.toBeInstanceOf(UnreadableSealedAnswerError);
+		expect(answered?.message).toBe('Proxied operation timed out');
+
+		const silent = new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, gatewayTimeout().config);
+		vi.mocked(instanceClient.post).mockRejectedValueOnce(silent);
+		await expect(runSealedOperation(read)).rejects.toBeInstanceOf(UnreadableSealedAnswerError);
 
 		const writeTimeout = gatewayTimeout();
 		vi.mocked(instanceClient.post).mockRejectedValueOnce(writeTimeout);
 		await expect(runSealedOperation({ instanceClient, op, key })).rejects.toBe(writeTimeout);
+	});
+
+	it("keeps a node's own refusal of a sealed read, such as missing custody", async () => {
+		node.custody = false;
+
+		await expect(runSealedOperation({ instanceClient, op: { operation: 'list_users' }, key })).rejects.toThrow(
+			'secrets custody is not initialized on this node',
+		);
+	});
+
+	it('does not take a server clock that is not a finite number', async () => {
+		vi.mocked(instanceClient.post).mockRejectedValueOnce(
+			refusal(400, { error: 'The sealed request is outside the accepted time window', server_time: Infinity }),
+		);
+
+		await expect(runSealedOperation({ instanceClient, op, key })).rejects.toMatchObject({ response: { status: 400 } });
+		expect(instanceClient.post).toHaveBeenCalledTimes(1);
 	});
 
 	it('refuses a replicated write some peer refused, as the direct path does', async () => {

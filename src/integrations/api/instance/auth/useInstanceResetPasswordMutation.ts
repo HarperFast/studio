@@ -175,7 +175,7 @@ async function refetchClusterKey(queryClient: QueryClient, clusterId: string): P
 async function finishSetupSealed(
 	queryClient: QueryClient,
 	{ clusterId, operationsUrl, signInIds, desiredUsername, newPassword }: InstanceResetPasswordParams,
-	{ keyFingerprint }: SealedSetupCapability,
+	{ keyFingerprint, instanceId }: SealedSetupCapability,
 ): Promise<InstanceResetPasswordResponse> {
 	authStore.signOutEntitiesLocally(signInIds);
 	const signOutGeneration = authStore.getSignOutGeneration(clusterId);
@@ -190,11 +190,18 @@ async function finishSetupSealed(
 			);
 		}
 	}
-	const instanceClient = getInstanceClient({ id: clusterId, forceFabricConnect: true });
+	const instanceClient = getInstanceClient({ id: instanceId, forceFabricConnect: true });
+	// A sign-out stops the work it would otherwise do in the user's name; each step a retry can resume from.
+	const throwIfSignedOut = () => {
+		if (authStore.getSignOutGeneration(clusterId) !== signOutGeneration) {
+			throw new Error("Couldn't finish setup: the cluster was signed out while it ran. Sign in and try again.");
+		}
+	};
 	const refreshKey = async () => (key = await refetchClusterKey(queryClient, clusterId));
 	// Fields mode, so central manager's proxy log records which operation ran; usernames and passwords stay sealed.
-	const seal = (op: SealableOperation) =>
-		runSealedOperation({
+	const seal = (op: SealableOperation) => {
+		throwIfSignedOut();
+		return runSealedOperation({
 			instanceClient,
 			op,
 			key,
@@ -203,12 +210,18 @@ async function finishSetupSealed(
 			mode: 'fields',
 			visibleFields: SETUP_VISIBLE_FIELDS,
 		});
+	};
 
 	// An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
 	// name would leave a super user nobody meant to keep.
-	const users = (await seal({ operation: 'list_users' })).body as LocalUser[];
+	const listed = (await seal({ operation: 'list_users' })).body;
+	if (!Array.isArray(listed)) {
+		throw new Error("Couldn't finish setup: the cluster's user list could not be read.");
+	}
+	const users = listed as LocalUser[];
 	const earlierAdmin = users.find((user) =>
 		user.role?.permission?.super_user === true
+		&& user.active
 		&& user.username !== defaultClusterUsername
 		&& user.username !== desiredUsername
 	);
@@ -224,7 +237,12 @@ async function finishSetupSealed(
 			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
 		);
 	}
-	if (existing || desiredUsername === defaultClusterUsername) {
+	if (desiredUsername === defaultClusterUsername && !existing) {
+		throw new Error(
+			"Couldn't finish setup: this cluster has no HDB_ADMIN account to set the password on. Contact support to reset this cluster's setup.",
+		);
+	}
+	if (existing) {
 		await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
 	} else {
 		await seal({
@@ -252,6 +270,7 @@ async function finishSetupSealed(
 			}
 		}
 	}
+	throwIfSignedOut();
 	await resetPasswordUpdater(clusterId);
 
 	// Setup is done; this only connects the browser as the admin, directly or not at all. A connect that fails has

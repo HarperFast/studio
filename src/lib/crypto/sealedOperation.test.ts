@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Node env: Web Crypto (the helper) and node:crypto (Harper's reference client, see __tests__/harper-v5.4.0/README.md).
+// Node, for the node:crypto that Harper's reference client uses.
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {

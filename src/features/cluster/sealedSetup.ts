@@ -8,6 +8,8 @@ const SEALED_SETUP_MIN_VERSION = '5.4.0';
 
 export interface SealedSetupCapability {
 	keyFingerprint: string;
+	/** Every sealed setup call goes to this one member, so the mint reads the node the user write just landed on. */
+	instanceId: string;
 }
 
 /**
@@ -23,16 +25,13 @@ export function sealedSetupCapability(cluster: Cluster | undefined): SealedSetup
 		return null;
 	}
 	const keyFingerprint = live[0].secretsKeyFingerprint;
-	return keyFingerprint && live.every((instance) => instance.secretsKeyFingerprint === keyFingerprint)
-		? { keyFingerprint }
-		: null;
+	if (!keyFingerprint || !live.every((instance) => instance.secretsKeyFingerprint === keyFingerprint)) {
+		return null;
+	}
+	return { keyFingerprint, instanceId: (live.find((instance) => !instance.leaderFqdn) ?? live[0]).id };
 }
 
-/**
- * The members could seal, or have not said yet, but the record does not carry what sealing needs: a version for every
- * member and one key stamped on all of them. Central manager fills both in; a submit before that is not a permission
- * problem.
- */
+/** The members could seal, or have not reported a version yet, but do not all carry one key. */
 export function clusterKeyPending(cluster: Cluster | undefined): boolean {
 	const live = liveMembers(cluster);
 	return !!live

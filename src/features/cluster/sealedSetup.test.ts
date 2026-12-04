@@ -22,6 +22,7 @@ describe(sealedSetupCapability, () => {
 	it('names the key every live member holds once all of them run 5.4.0 or later', () => {
 		expect(sealedSetupCapability(cluster([{ version: '5.4.0' }, { version: '5.5.1' }]))).toEqual({
 			keyFingerprint: 'fp-1',
+			instanceId: 'ins-0',
 		});
 		expect(sealedSetupCapability(cluster([{ version: '5.4.0' }, { version: '5.3.9' }]))).toBeNull();
 	});
@@ -45,8 +46,15 @@ describe(sealedSetupCapability, () => {
 			sealedSetupCapability(
 				cluster([{ version: '5.4.0' }, { version: '5.2.0', status: 'TERMINATED', secretsKeyFingerprint: null }]),
 			),
-		).toEqual({ keyFingerprint: 'fp-1' });
+		).toEqual({ keyFingerprint: 'fp-1', instanceId: 'ins-0' });
 		expect(sealedSetupCapability(cluster([{ version: '5.4.0', status: 'TERMINATED' }]))).toBeNull();
+	});
+
+	it('sends setup to the leader, the member with no leader of its own, when there is one', () => {
+		const record = cluster([{ version: '5.4.0' }, { version: '5.4.0' }]);
+		record.instances![0].leaderFqdn = 'ins-1.example.com';
+
+		expect(sealedSetupCapability(record)?.instanceId).toBe('ins-1');
 	});
 
 	it('is never on for a self-hosted cluster, which has no central manager key', () => {

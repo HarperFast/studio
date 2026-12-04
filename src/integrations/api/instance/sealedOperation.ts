@@ -12,7 +12,6 @@ import {
 } from '@/lib/crypto/sealedOperation';
 import { isAxiosError } from 'axios';
 
-/** The sealed operation ran and answered a failure. */
 export class SealedOperationError extends Error {
 	operation: string;
 	status: number;
@@ -50,7 +49,6 @@ interface RunSealedOperationParams extends InstanceClientConfig {
 	key: SecretsPublicKey;
 	/** Fetches the key again when the node reports another fingerprint; asked once per call. */
 	refreshKey?: () => Promise<SecretsPublicKey>;
-	/** Attribution for the node's log. */
 	actor?: string;
 	mode?: SealedMode;
 	visibleFields?: readonly string[];
@@ -94,9 +92,9 @@ export async function runSealedOperation(
 		} catch (error) {
 			const refusal = isAxiosError(error) ? error.response : undefined;
 			const detail = refusal?.data as
-				| { server_time?: unknown; custody_fingerprint?: unknown; encrypted_response?: unknown }
+				| { server_time?: unknown; custody_fingerprint?: unknown; encrypted_response?: unknown; error?: unknown }
 				| undefined;
-			if (refusal?.status === 400 && typeof detail?.server_time === 'number') {
+			if (refusal?.status === 400 && typeof detail?.server_time === 'number' && Number.isFinite(detail.server_time)) {
 				if (clockRetried) {
 					clockOffsetsMs.delete(node);
 					throw error;
@@ -113,7 +111,9 @@ export async function runSealedOperation(
 			if (!detail?.encrypted_response) {
 				// The outer operation is always `encrypted_operation`, which reads as a write; a read it carried is not one.
 				if (isReadOperation(op.operation) && isUnansweredWrite(error)) {
-					throw new UnreadableSealedAnswerError(op.operation, error);
+					throw typeof detail?.error === 'string'
+						? new Error(detail.error, { cause: error })
+						: new UnreadableSealedAnswerError(op.operation, error);
 				}
 				throw error;
 			}

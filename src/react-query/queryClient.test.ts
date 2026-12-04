@@ -488,6 +488,13 @@ describe('a write that got no verdict', () => {
 		expect(shouldToastOwnFailure(unreadable)).toBe(false);
 	});
 
+	it("treats a sealed write the node answered with a gateway's status as one that may have run, but not a read", () => {
+		const write = new SealedOperationError('drop_user', { status: 503, body: { error: 'worker exited' } });
+		expect(describeError(write)).toMatchObject({ title: OUTCOME_UNKNOWN_TITLE });
+		const read = new SealedOperationError('list_users', { status: 503, body: { error: 'worker exited' } });
+		expect(shouldToastOwnFailure(read)).toBe(true);
+	});
+
 	it('leaves a sealed read that may have run to the usual extraction', () => {
 		const unreadable = new UnreadableSealedAnswerError('list_users', new Error('tag'));
 		expect(describeError(unreadable)).toMatchObject({ description: unreadable.message });

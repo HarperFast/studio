@@ -25,7 +25,7 @@ export function toBase64(bytes: Uint8Array): string {
 	return btoa(s);
 }
 
-/** Standard base64 to bytes; undefined for text that is not base64, or not `byteLength` long. */
+/** Undefined for text that is not standard base64, or not `byteLength` long. */
 export function fromBase64(value: unknown, byteLength?: number): Uint8Array | undefined {
 	if (typeof value !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length % 4 !== 0) {
 		return undefined;

@@ -200,16 +200,27 @@ describe('authStore.establishFabricConnectAuth', () => {
 			await expect(withTokens).resolves.toBe(directUser);
 			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
 
-			// The ordinary connect's mint finishing later does not overwrite the connection made meanwhile.
 			answerMint({ operationToken: 'jwt-token' });
 			await expect(plain).rejects.toThrow('replaced');
 			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
 			expect(authStore.hasResolvedFabricConnect('ins-1')).toBe(true);
 
+			const mintsBefore = createInstanceAuthenticationTokens.mock.calls.length;
 			const joined = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
 			const later = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
-			expect(later).not.toBe(joined);
 			await Promise.allSettled([joined, later]);
+			// The ordinary call minted its own token rather than joining the token-backed one.
+			expect(createInstanceAuthenticationTokens.mock.calls.length).toBe(mintsBefore + 1);
+		});
+
+		it('leaves the existing connection alone when it fails before claiming, for want of a direct address', async () => {
+			getInstanceUserInfo.mockResolvedValue(directUser);
+			await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+
+			await expect(authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: PROXY_URL, tokens })).rejects
+				.toThrow('could not be reached directly');
+
+			expect(authStore.getOperationToken('ins-1')).toBe('jwt-token');
 		});
 
 		it('is not erased when an ordinary connect that never claimed fails afterwards', async () => {

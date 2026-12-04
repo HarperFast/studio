@@ -111,7 +111,8 @@ reached each host; without it, asking central manager for the key would create o
 not all carry the key yet get their own message when there is no `tempPassword` either (`clusterKeyPending`): the key is
 on its way, not a permission problem.
 
-Every write goes through `getInstanceClient({ forceFabricConnect: true })` as `encrypted_operation`
+Every write goes to one member, the leader where the record names one, through
+`getInstanceClient({ id: instanceId, forceFabricConnect: true })` as `encrypted_operation`
 ([`runSealedOperation`](../../integrations/api/instance/sealedOperation.ts), over
 [`lib/crypto/sealedOperation.ts`](../../lib/crypto/sealedOperation.ts), whose tests open what it seals with Harper's
 own reference client, copied unchanged from v5.4.0), in fields mode: central manager's proxy log shows each request's
@@ -130,17 +131,19 @@ node resolves, so `authStore` pins the connection to its token's user (`subject`
 anyone else, where an ordinary connection takes whoever the proxy resolves.
 
 A retry reads the cluster's state the same way, from that first `list_users`. A super user an earlier attempt created
-under another name stops setup and names it: setup finishes with that admin, never beside it, so no super user is left
-that nobody meant to keep. The form's own name, already there, is adopted only if it is an active super user, and
-`alter_user` sets the typed password. A `drop_user` answering "does not exist" means an earlier attempt dropped it and
-never sent the PATCH. The node answers a timestamp outside its window with its own clock and an
-envelope for another key with its fingerprint; each is retried once, with the offset remembered for the session and
-the key fetched again. A sealed write that ran but could not return its result (`executed`), or whose answer could not
-be read, is reported as an unknown outcome, like an unanswered write, since the user may have been created or dropped
-all the same; a sealed read in that state (`list_users`), or whose request got no answer, is only a failed read. A
-node's 503 also reads as an unknown outcome, since the toast cannot tell it from a gateway's, though a refusal before
-admission ran nothing and is safe to retry. There is no plaintext fallback: a node without custody or a refused envelope
-stops setup.
+under another name stops setup and names it: setup finishes with that admin, never beside it, so a retry never leaves a
+super user nobody meant to keep. Two setups running at once are not serialized, as before. A sign-out of the cluster
+stops setup before its next step, which a retry resumes from. The form's own name, already there, is adopted only if it
+is an active super user, and `alter_user` sets the typed password. A `drop_user` answering "does not exist" means an
+earlier attempt dropped it and never sent the PATCH. The node answers a timestamp outside its window with its own clock
+and an envelope for another key with its fingerprint; each is retried once, with the offset remembered for the session
+and the key fetched again. A sealed write that ran but could not return its result (`executed`), or whose answer could
+not be read, is reported as an unknown outcome, like an unanswered write, since the user may have been created or
+dropped all the same; a sealed read in that state (`list_users`), or whose request got no answer, is only a failed read.
+A sealed write the node itself answered with 502, 503 or 504 reads as an unknown outcome too, since Harper answers those
+when the worker running it exits. A node's plaintext 503 also reads as an unknown outcome, since the toast cannot tell
+it from a gateway's, though a refusal before admission ran nothing and is safe to retry. There is no plaintext fallback:
+a node without custody or a refused envelope stops setup.
 
 ## A read-only connection is direct only, and its allowlist comes from its token
 

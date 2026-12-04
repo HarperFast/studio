@@ -30,7 +30,6 @@ type SealedOperationRequest =
 
 interface SealedOperation {
 	request: SealedOperationRequest;
-	/** The key the node seals its answer, and any sealed leaf, with. */
 	responseKey: Uint8Array;
 	nonce: string;
 }

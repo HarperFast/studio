@@ -44,7 +44,6 @@ vi.mock('@/integrations/api/instance/status/getInstanceUserInfo', () => ({
 	},
 }));
 
-// The sealed path: what a 5.4 node answers inside the envelope, and the key central manager holds for the cluster.
 const runSealedOperation = vi.fn();
 vi.mock('@/integrations/api/instance/sealedOperation', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/integrations/api/instance/sealedOperation')>()),
@@ -237,7 +236,11 @@ afterEach(() => {
 
 function resetPassword(
 	desiredUsername: string,
-	overrides: { sealedSetup?: { keyFingerprint: string }; tempPassword?: string; clusterKeyPending?: boolean } = {},
+	overrides: {
+		sealedSetup?: { keyFingerprint: string; instanceId: string };
+		tempPassword?: string;
+		clusterKeyPending?: boolean;
+	} = {},
 ) {
 	const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
 	const { result } = renderHook(() => useInstanceResetPasswordMutation(), {
@@ -626,7 +629,7 @@ describe('an interrupted setup: the setup account is gone, the admin exists, and
 });
 
 describe('sealed setup on a 5.4.0+ cluster', () => {
-	const SEALED = { sealedSetup: { keyFingerprint: 'fp-1' }, tempPassword: undefined };
+	const SEALED = { sealedSetup: { keyFingerprint: 'fp-1', instanceId: 'ins-1' }, tempPassword: undefined };
 	const sealed = (desiredUsername: string) => resetPassword(desiredUsername, SEALED);
 
 	function expectNothingDirect() {
@@ -665,7 +668,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 			expect(params).toMatchObject({ mode: 'fields', visibleFields: ['role', 'active'] });
 		}
 		for (const instanceClient of sealedNode.clients) {
-			expect(instanceClient.defaults.baseURL).toContain('/Cluster/clu-1/operation');
+			expect(instanceClient.defaults.baseURL).toContain('/HDBInstance/ins-1/operation');
 		}
 		expect(sealedNode.users.has(defaultClusterUsername)).toBe(false);
 		expect(authStore.getOperationToken('clu-1')).toBe(`token:${OWNER}`);
@@ -736,6 +739,46 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 			expect(resetPasswordUpdater).not.toHaveBeenCalled();
 		},
 	);
+
+	it('stops before the next write when the cluster is signed out partway, so a retry resumes from there', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			if (params.op.operation === 'add_user') {
+				authStore.signOutLocally('clu-1');
+			}
+			return result;
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow('signed out while it ran');
+
+		expect(sealedNode.operations).toEqual(['list_users', 'add_user']);
+		expect(sealedNode.users.has(defaultClusterUsername)).toBe(true);
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
+
+	it('refuses a user list it cannot read rather than guessing who exists', async () => {
+		runSealedOperation.mockResolvedValueOnce({ status: 200, body: { message: 'not a list' } });
+
+		await expect(sealed(OWNER)).rejects.toThrow('user list could not be read');
+
+		expect(sealedNode.operations).toEqual([]);
+	});
+
+	it('says the provisioning account is gone rather than failing an alter when the form names it', async () => {
+		sealedNode.users.delete(defaultClusterUsername);
+
+		await expect(sealed(defaultClusterUsername)).rejects.toThrow('no HDB_ADMIN account');
+
+		expect(sealedNode.operations).toEqual(['list_users']);
+	});
+
+	it('is not stopped by an inactive super user another attempt left', async () => {
+		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: false });
+
+		const { user } = await sealed(OWNER);
+
+		expect(user?.username).toBe(OWNER);
+	});
 
 	it('refuses the provisioning account as the admin when an earlier attempt left another', async () => {
 		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
