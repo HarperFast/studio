@@ -125,6 +125,9 @@ export function ClusterDetails({
 	// already holds a free cluster, and locking deployment there would strand someone who wanted a
 	// dedicated or self-hosted cluster on a picker they cannot change.
 	const isHobbyist = !!clusterId && selectedPlan?.id === hobbyistPlanId;
+	// central-manager refuses to move a cluster that has a plan onto another deployment type, and a plan-ended
+	// cluster's conversion only learns that after the cluster has started on its old plan.
+	const deploymentFixed = !!clusterId && !!currentPlanId;
 	const availablePerformanceDescriptions = useMemo(() => {
 		const plansByTier = selectablePlansByTier(deploymentToPerformanceToPlan[selectedDeployment] || {}, {
 			isExistingCluster: !!clusterId,
@@ -398,7 +401,7 @@ export function ClusterDetails({
 							<ClusterDeploymentDescription
 								form={form}
 								availableDeploymentTypes={availableDeploymentTypes}
-								disabled={isHobbyist || lockedByGrant || deploymentLockedByGrant}
+								disabled={isHobbyist || deploymentFixed || lockedByGrant || deploymentLockedByGrant}
 							/>
 
 							<ClusterPerformanceDescription

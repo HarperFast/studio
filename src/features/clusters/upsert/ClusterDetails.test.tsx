@@ -234,6 +234,16 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		await mountEditor({ clusterId: 'clu-test', selectedPlan: HOBBYIST });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
+	// R3-F09: a plan-ended trial converted to Dedicated started unpaid, and the deployment change was refused after.
+	it('locks it for any cluster that already runs a plan, whatever the plan', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentPlanId: TRIAL.id, selectedPlan: LEVEL_1 });
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
+	});
+
+	it('leaves it open for a cluster that has no plan yet', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentPlanId: undefined, selectedPlan: LEVEL_1 });
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+	});
 });
 
 describe('ClusterDetails — arriving from the upgrade CTA', () => {
