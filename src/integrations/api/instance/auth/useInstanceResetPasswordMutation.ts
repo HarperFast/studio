@@ -204,32 +204,36 @@ async function finishSetupSealed(
 			visibleFields: SETUP_VISIBLE_FIELDS,
 		});
 
-	if (desiredUsername === defaultClusterUsername) {
+	// An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
+	// name would leave a super user nobody meant to keep.
+	const users = (await seal({ operation: 'list_users' })).body as LocalUser[];
+	const earlierAdmin = users.find((user) =>
+		user.role?.permission?.super_user === true
+		&& user.username !== defaultClusterUsername
+		&& user.username !== desiredUsername
+	);
+	if (earlierAdmin) {
+		throw new Error(
+			`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
+		);
+	}
+	const existing = users.find((user) => user.username === desiredUsername);
+	// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
+	if (existing && (existing.role?.permission?.super_user !== true || !existing.active)) {
+		throw new Error(
+			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
+		);
+	}
+	if (existing || desiredUsername === defaultClusterUsername) {
 		await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
 	} else {
-		try {
-			await seal({
-				operation: 'add_user',
-				username: desiredUsername,
-				password: newPassword,
-				role: 'super_user',
-				active: true,
-			});
-		} catch (err) {
-			if (!isSealedRefusal(err, 409, `User ${desiredUsername} already exists`)) {
-				throw err;
-			}
-			// An earlier attempt created the admin and stopped before the drop: adopt it, as the direct flow does. The
-			// password set below does not activate a user, so an inactive one could never sign in afterwards.
-			const users = (await seal({ operation: 'list_users' })).body as LocalUser[];
-			const existing = users.find((user) => user.username === desiredUsername);
-			if (existing?.role?.permission?.super_user !== true || !existing.active) {
-				throw new Error(
-					`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
-				);
-			}
-			await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
-		}
+		await seal({
+			operation: 'add_user',
+			username: desiredUsername,
+			password: newPassword,
+			role: 'super_user',
+			active: true,
+		});
 	}
 	// With the typed credentials the node names the admin, not its first stored super user; and a wrong password stops
 	// setup while the provisioning account still exists.

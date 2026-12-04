@@ -268,6 +268,30 @@ describe(runSealedOperation, () => {
 		});
 	});
 
+	it('reports a sealed read whose transport failed as a failed read, and a write as one that may have run', async () => {
+		const gatewayTimeout = () => {
+			const config = {
+				headers: new AxiosHeaders(),
+				method: 'post',
+				data: JSON.stringify({ operation: 'encrypted_operation' }),
+			};
+			return new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+				status: 504,
+				statusText: '',
+				data: { error: 'Proxied operation timed out' },
+				headers: {},
+				config,
+			});
+		};
+		vi.mocked(instanceClient.post).mockRejectedValueOnce(gatewayTimeout());
+		await expect(runSealedOperation({ instanceClient, op: { operation: 'list_users' }, key })).rejects
+			.toBeInstanceOf(UnreadableSealedAnswerError);
+
+		const writeTimeout = gatewayTimeout();
+		vi.mocked(instanceClient.post).mockRejectedValueOnce(writeTimeout);
+		await expect(runSealedOperation({ instanceClient, op, key })).rejects.toBe(writeTimeout);
+	});
+
 	it('refuses a replicated write some peer refused, as the direct path does', async () => {
 		node.execute = () => ({
 			status: 200,

@@ -117,24 +117,30 @@ Every write goes through `getInstanceClient({ forceFabricConnect: true })` as `e
 own reference client, copied unchanged from v5.4.0), in fields mode: central manager's proxy log shows each request's
 `operation`, `role` and `active`, so it records what setup ran, while `username` and `password` travel as sealed
 values bound to their place in the operation, and the operation text is bound to the envelope by its hash. The calls
-are `add_user` (or `alter_user` when the form names `HDB_ADMIN`), then
+are `list_users`, then `add_user` (or `alter_user` when the form names `HDB_ADMIN`), then
 `create_authentication_tokens` with the typed username and password, then `drop_user HDB_ADMIN`, then the PATCH. The
 mint comes before the drop and carries the credentials on purpose: the node checks the password and names that user,
 so the tokens are the admin's whatever other super users an earlier attempt left, and a wrong password stops setup while
 the provisioning account still exists. A credential-free mint would name the node's first stored super user, which
 need not be the form's. The proxy itself runs every request as Harper's record-less `local` principal, so the browser
 connects afterwards with those tokens directly or not at all (`establishFabricConnectAuth` with `tokens`): a session
-through the proxy would be `local`'s, and setup then finishes signed out rather than report it as the admin's.
+through the proxy would be `local`'s, and setup then finishes signed out rather than report it as the admin's. That
+connection stays the admin's through token recovery too: a re-mint through the proxy names whichever super user the
+node resolves, so `authStore` pins the connection to its token's user (`subject`) and refuses a re-mint that names
+anyone else, where an ordinary connection takes whoever the proxy resolves.
 
-A retry reads the cluster's state the same way: `add_user` answering "already exists" adopts the user only if
-`list_users` reports it an active super user, and a `drop_user` answering "does not exist" means an earlier attempt
-dropped it and never sent the PATCH. The node answers a timestamp outside its window with its own clock and an
+A retry reads the cluster's state the same way, from that first `list_users`. A super user an earlier attempt created
+under another name stops setup and names it: setup finishes with that admin, never beside it, so no super user is left
+that nobody meant to keep. The form's own name, already there, is adopted only if it is an active super user, and
+`alter_user` sets the typed password. A `drop_user` answering "does not exist" means an earlier attempt dropped it and
+never sent the PATCH. The node answers a timestamp outside its window with its own clock and an
 envelope for another key with its fingerprint; each is retried once, with the offset remembered for the session and
 the key fetched again. A sealed write that ran but could not return its result (`executed`), or whose answer could not
 be read, is reported as an unknown outcome, like an unanswered write, since the user may have been created or dropped
-all the same; a sealed read in that state (`list_users`) is only a failed read. A node's 503 also reads as an unknown
-outcome, since the toast cannot tell it from a gateway's, though a refusal before admission ran nothing and is safe to
-retry. There is no plaintext fallback: a node without custody or a refused envelope stops setup.
+all the same; a sealed read in that state (`list_users`), or whose request got no answer, is only a failed read. A
+node's 503 also reads as an unknown outcome, since the toast cannot tell it from a gateway's, though a refusal before
+admission ran nothing and is safe to retry. There is no plaintext fallback: a node without custody or a refused envelope
+stops setup.
 
 ## A read-only connection is direct only, and its allowlist comes from its token
 

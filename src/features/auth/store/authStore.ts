@@ -21,6 +21,7 @@ import {
 } from '@/integrations/api/instance/auth/createInstanceAuthenticationTokens';
 import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
+import { operationTokenUsername } from '@/integrations/api/retryExpiredOperationToken';
 import { sleep } from '@/lib/sleep';
 import { clearLocalStorage } from '@/lib/storage/clearLocalStorage';
 import { isCluster } from '@/lib/types/isCluster';
@@ -65,6 +66,17 @@ type OverallAppSignInType = typeof OverallAppSignIn;
 
 export type EntityIds = OverallAppSignInType | Instance['id'] | Cluster['id'];
 type EntityTypes = OverallAppSignInType | Instance | Cluster | null;
+
+/**
+ * A direct Fabric Connect token. `subject` pins the connection to the user its tokens were minted for (setup's
+ * credentialed mint); a recovery that would name anyone else is refused.
+ */
+interface DirectFabricConnectAuth {
+	mode: 'direct';
+	token: string;
+	refreshToken?: string;
+	subject?: string;
+}
 
 export interface SignInOptions {
 	/**
@@ -112,7 +124,7 @@ class AuthStore {
 	// this session" — re-resolved on the next instance navigation (see establishFabricConnectAuth).
 	private readonly fabricConnectAuth = new Map<
 		EntityIds,
-		{ mode: 'direct'; token: string; refreshToken?: string } | { mode: 'proxy' }
+		DirectFabricConnectAuth | { mode: 'proxy' }
 	>();
 	private readonly fabricConnectInFlight = new Map<EntityIds, Promise<LocalUser>>();
 	private readonly operationTokenRefreshInFlight = new Map<EntityIds, Promise<string | null>>();
@@ -585,7 +597,7 @@ class AuthStore {
 			return inFlight;
 		}
 		const generation = this.getConnectionGeneration(id);
-		const promise = this.mintFreshOperationToken(id, fabric.refreshToken, generation);
+		const promise = this.mintFreshOperationToken(id, fabric.refreshToken, generation, fabric.subject);
 		this.operationTokenRefreshInFlight.set(id, promise);
 		return promise.finally(() => {
 			// Only evict our own entry: a reconnect clears the map, and the replacement connection may
@@ -600,6 +612,7 @@ class AuthStore {
 		id: EntityIds,
 		refreshToken: string | undefined,
 		generation: number,
+		subject: string | undefined,
 	): Promise<string | null> {
 		// Cheap path: exchange the refresh token for a new operation token, directly at the instance.
 		// forceOperationToken keeps getInstanceClient on the direct URL (not the proxy) even if a stale
@@ -627,6 +640,12 @@ class AuthStore {
 			const { operationToken, refreshToken: newRefreshToken } = await createInstanceAuthenticationTokens({
 				instanceClient: getInstanceClient({ id, forceFabricConnect: true }),
 			});
+			// The proxy mints for whichever super user the node resolves; replaying as anyone but the connection's own
+			// user would run that user's request as someone else.
+			if (subject !== undefined && operationTokenUsername(operationToken) !== subject) {
+				console.debug('Operation token re-mint named another user; not replaying');
+				return null;
+			}
 			return this.updateDirectOperationToken(id, operationToken, newRefreshToken ?? refreshToken, generation)
 				? operationToken
 				: null;
@@ -646,10 +665,16 @@ class AuthStore {
 		refreshToken: string | undefined,
 		generation: number,
 	): boolean {
-		if (this.fabricConnectAuth.get(id)?.mode !== 'direct' || this.getConnectionGeneration(id) !== generation) {
+		const current = this.fabricConnectAuth.get(id);
+		if (current?.mode !== 'direct' || this.getConnectionGeneration(id) !== generation) {
 			return false;
 		}
-		this.fabricConnectAuth.set(id, { mode: 'direct', token, refreshToken });
+		this.fabricConnectAuth.set(id, {
+			mode: 'direct',
+			token,
+			refreshToken,
+			...(current.subject === undefined ? {} : { subject: current.subject }),
+		});
 		return true;
 	}
 
@@ -701,7 +726,7 @@ class AuthStore {
 			}
 		};
 		let claimedGeneration: number | undefined;
-		const claim = (auth: { mode: 'direct'; token: string; refreshToken?: string } | { mode: 'proxy' }) => {
+		const claim = (auth: DirectFabricConnectAuth | { mode: 'proxy' }) => {
 			this.bumpConnectionGeneration(id);
 			claimedGeneration = this.getConnectionGeneration(id);
 			this.fabricConnectAuth.set(id, auth);
@@ -725,7 +750,12 @@ class AuthStore {
 			// (or the passed URL) is a proxy URL we'd send the instance JWT to the central-manager origin.
 			// In that case skip straight to the proxy fallback.
 			if (isDirectOperationsUrl(operationsUrl)) {
-				claim({ mode: 'direct', token: operationToken, refreshToken });
+				claim({
+					mode: 'direct',
+					token: operationToken,
+					refreshToken,
+					...(tokens ? { subject: operationTokenUsername(operationToken) ?? '' } : {}),
+				});
 				let directUser: LocalUser | undefined;
 				try {
 					// forceOperationToken so a stale basic-auth entry for this id can't shadow the token we

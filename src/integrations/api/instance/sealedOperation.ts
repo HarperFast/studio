@@ -1,6 +1,8 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { SecretsPublicKey } from '@/integrations/api/instance/secrets/secrets';
+import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { rejectReplicationFailures, ReplicatedResponse } from '@/integrations/api/replication';
+import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import {
 	openSealedResponse,
 	SealableOperation,
@@ -109,6 +111,10 @@ export async function runSealedOperation(
 				continue;
 			}
 			if (!detail?.encrypted_response) {
+				// The outer operation is always `encrypted_operation`, which reads as a write; a read it carried is not one.
+				if (isReadOperation(op.operation) && isUnansweredWrite(error)) {
+					throw new UnreadableSealedAnswerError(op.operation, error);
+				}
 				throw error;
 			}
 			data = detail;

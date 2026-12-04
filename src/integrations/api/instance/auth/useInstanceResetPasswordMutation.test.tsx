@@ -647,7 +647,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		const { user } = await sealed(OWNER);
 
 		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.operations).toEqual(['add_user', 'create_authentication_tokens', 'drop_user']);
+		expect(sealedNode.operations).toEqual(['list_users', 'add_user', 'create_authentication_tokens', 'drop_user']);
 		expect(vi.mocked(resetPasswordUpdater).mock.invocationCallOrder[0]).toBeGreaterThan(
 			runSealedOperation.mock.invocationCallOrder.at(-1)!,
 		);
@@ -655,6 +655,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 			expect.objectContaining({ entityId: 'clu-1', managedClusterId: 'clu-1' }),
 		);
 		expect(runSealedOperation.mock.calls.map(([{ op }]) => op)).toEqual([
+			{ operation: 'list_users' },
 			{ operation: 'add_user', username: OWNER, password: 'new-password', role: 'super_user', active: true },
 			{ operation: 'create_authentication_tokens', username: OWNER, password: 'new-password' },
 			{ operation: 'drop_user', username: defaultClusterUsername },
@@ -676,7 +677,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		const { user } = await sealed(defaultClusterUsername);
 
 		expect(user?.username).toBe(defaultClusterUsername);
-		expect(sealedNode.operations).toEqual(['alter_user', 'create_authentication_tokens']);
+		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens']);
 		expect(runSealedOperation.mock.calls.every(([params]) => params.mode === 'fields')).toBe(true);
 		expect(sealedNode.users.get(defaultClusterUsername)?.password).toBe('new-password');
 		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
@@ -689,13 +690,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		const { user } = await sealed(OWNER);
 
 		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.operations).toEqual([
-			'add_user',
-			'list_users',
-			'alter_user',
-			'create_authentication_tokens',
-			'drop_user',
-		]);
+		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens', 'drop_user']);
 		expect(sealedNode.users.get(OWNER)?.password).toBe('new-password');
 		expect(runSealedOperation.mock.calls.every(([params]) => params.mode === 'fields')).toBe(true);
 		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
@@ -709,7 +704,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 
 		await expect(sealed(OWNER)).rejects.toThrow("already exists on this cluster but isn't an active super user");
 
-		expect(sealedNode.operations).toEqual(['add_user', 'list_users']);
+		expect(sealedNode.operations).toEqual(['list_users']);
 		expect(sealedNode.users.has(defaultClusterUsername)).toBe(true);
 		expect(resetPasswordUpdater).not.toHaveBeenCalled();
 	});
@@ -721,23 +716,43 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		const { user } = await sealed(OWNER);
 
 		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.operations).toEqual([
-			'add_user',
-			'list_users',
-			'alter_user',
-			'create_authentication_tokens',
-			'drop_user',
-		]);
+		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens', 'drop_user']);
 		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
 	});
 
-	it("mints for the form's admin and no other super user another attempt may have left", async () => {
+	it.each([
+		['the provisioning account is still there', () => {}],
+		['the provisioning account is already gone', () => sealedNode.users.delete(defaultClusterUsername)],
+	])(
+		'refuses to add a second admin when an earlier attempt left one under another name and %s',
+		async (_, arrange) => {
+			sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
+			arrange();
+
+			await expect(sealed(OWNER)).rejects.toThrow(`admin user is already "alice@example.com"`);
+
+			expect(sealedNode.operations).toEqual(['list_users']);
+			expect(sealedNode.users.has(OWNER)).toBe(false);
+			expect(resetPasswordUpdater).not.toHaveBeenCalled();
+		},
+	);
+
+	it('refuses the provisioning account as the admin when an earlier attempt left another', async () => {
 		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
 
-		const { user } = await sealed(OWNER);
+		await expect(sealed(defaultClusterUsername)).rejects.toThrow(`admin user is already "alice@example.com"`);
 
-		expect(user?.username).toBe(OWNER);
-		expect(authStore.getOperationToken('clu-1')).toBe(`token:${OWNER}`);
+		expect(sealedNode.operations).toEqual(['list_users']);
+	});
+
+	it('finishes with the admin an earlier attempt left when the form names it again', async () => {
+		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
+
+		const { user } = await sealed('alice@example.com');
+
+		expect(user?.username).toBe('alice@example.com');
+		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens', 'drop_user']);
+		expect([...sealedNode.users.keys()]).toEqual(['alice@example.com']);
 	});
 
 	it.each([
@@ -779,7 +794,7 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 
 		await expect(sealed(OWNER)).rejects.toThrow('Invalid credentials');
 
-		expect(sealedNode.operations).toEqual(['add_user']);
+		expect(sealedNode.operations).toEqual(['list_users', 'add_user']);
 		expect(sealedNode.users.has(defaultClusterUsername)).toBe(true);
 		expect(resetPasswordUpdater).not.toHaveBeenCalled();
 	});

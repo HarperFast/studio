@@ -421,3 +421,62 @@ describe('authStore.establishFabricConnectAuth with a read-only (scoped) token',
 		expect(getInstanceUserInfo).not.toHaveBeenCalled();
 	});
 });
+
+describe("authStore.recoverExpiredOperationToken on a connection setup's tokens made", () => {
+	/** An operation token as Harper signs it, enough for its `username` claim to be read. */
+	function tokenFor(username: string, issuedAt = 1) {
+		const claims = btoa(JSON.stringify({ username, iat: issuedAt })).replace(/=+$/, '').replace(/\+/g, '-')
+			.replace(/\//g, '_');
+		return `header.${claims}.signature`;
+	}
+
+	beforeEach(() => {
+		getInstanceClient.mockImplementation(({ forceFabricConnect }: { forceFabricConnect?: boolean }) => ({
+			defaults: { baseURL: forceFabricConnect ? PROXY_URL : DIRECT_URL },
+		}));
+		getInstanceUserInfo.mockResolvedValue(directUser);
+		refreshInstanceOperationToken.mockRejectedValue(new Error('invalid token'));
+	});
+
+	afterEach(() => {
+		authStore.flagForFabricConnect('ins-1', false);
+		localStorage.clear();
+		vi.clearAllMocks();
+	});
+
+	async function connectWithSetupTokens() {
+		const tokens = { operationToken: tokenFor('owner@example.com'), refreshToken: 'setup-refresh' };
+		await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+		return tokens.operationToken;
+	}
+
+	it('refuses a proxy re-mint that names another user, keeping the token it has', async () => {
+		const original = await connectWithSetupTokens();
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: tokenFor('alice@example.com') });
+
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBeNull();
+
+		expect(authStore.getOperationToken('ins-1')).toBe(original);
+	});
+
+	it('takes a proxy re-mint for its own user, and still refuses another one afterwards', async () => {
+		await connectWithSetupTokens();
+		const renewed = tokenFor('owner@example.com', 2);
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: renewed });
+
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBe(renewed);
+
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: tokenFor('alice@example.com') });
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBeNull();
+		expect(authStore.getOperationToken('ins-1')).toBe(renewed);
+	});
+
+	it('leaves an ordinary connection to re-mint as whichever user the proxy names', async () => {
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: tokenFor('HDB_ADMIN') });
+		await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+		const resolved = tokenFor('owner@example.com');
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: resolved });
+
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBe(resolved);
+	});
+});
