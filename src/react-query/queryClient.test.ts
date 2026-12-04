@@ -495,6 +495,31 @@ describe('a write that got no verdict', () => {
 		expect(shouldToastOwnFailure(read)).toBe(true);
 	});
 
+	it('reads the text of a plaintext answer a sealed read got instead, in either body shape', () => {
+		const config = sent({ operation: 'encrypted_operation' });
+		const problem = new UnreadableSealedAnswerError('list_users', gatewayTimeout(config));
+		expect(describeError(problem)).toMatchObject({
+			title: 'GATEWAY_TIMEOUT',
+			message: 'Proxied operation timed out after 30s',
+		});
+		const custody = new AxiosError(
+			'Request failed with status code 503',
+			AxiosError.ERR_BAD_RESPONSE,
+			config,
+			undefined,
+			{
+				status: 503,
+				statusText: '',
+				data: { error: 'secrets custody is not initialized on this node' },
+				headers: {},
+				config,
+			},
+		);
+		expect(describeError(new UnreadableSealedAnswerError('list_users', custody)).message).toBe(
+			'secrets custody is not initialized on this node',
+		);
+	});
+
 	it('leaves a sealed read that may have run to the usual extraction', () => {
 		const unreadable = new UnreadableSealedAnswerError('list_users', new Error('tag'));
 		expect(describeError(unreadable)).toMatchObject({ description: unreadable.message });

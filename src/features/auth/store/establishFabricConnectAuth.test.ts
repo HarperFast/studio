@@ -209,7 +209,6 @@ describe('authStore.establishFabricConnectAuth', () => {
 			const joined = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
 			const later = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
 			await Promise.allSettled([joined, later]);
-			// The ordinary call minted its own token rather than joining the token-backed one.
 			expect(createInstanceAuthenticationTokens.mock.calls.length).toBe(mintsBefore + 1);
 		});
 

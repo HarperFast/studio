@@ -10,7 +10,7 @@ import {
 	SealedResult,
 	sealOperation,
 } from '@/lib/crypto/sealedOperation';
-import { isAxiosError } from 'axios';
+import { AxiosResponse, isAxiosError } from 'axios';
 
 export class SealedOperationError extends Error {
 	operation: string;
@@ -32,11 +32,14 @@ export class SealedOperationError extends Error {
 /** The request went out, but the answer was missing, malformed or not this request's: a write may have run. */
 export class UnreadableSealedAnswerError extends Error {
 	operation: string;
+	/** A plaintext answer that came instead, such as a proxy timeout, so the usual error extraction reads its text. */
+	response?: AxiosResponse;
 
 	constructor(operation: string, cause: unknown) {
 		super(`The cluster's answer to ${operation} could not be read.`, { cause });
 		this.name = 'UnreadableSealedAnswerError';
 		this.operation = operation;
+		this.response = isAxiosError(cause) ? cause.response : undefined;
 	}
 }
 
@@ -49,6 +52,8 @@ interface RunSealedOperationParams extends InstanceClientConfig {
 	key: SecretsPublicKey;
 	/** Fetches the key again when the node reports another fingerprint; asked once per call. */
 	refreshKey?: () => Promise<SecretsPublicKey>;
+	/** Throws to stop before a request goes out, such as after a sign-out; called before every attempt's send. */
+	throwIfCancelled?: () => void;
 	actor?: string;
 	mode?: SealedMode;
 	visibleFields?: readonly string[];
@@ -70,7 +75,7 @@ export function _resetClockOffsetsForTests(): void {
  * and a replicated write some peer refused as the direct path refuses it.
  */
 export async function runSealedOperation(
-	{ instanceClient, op, key, refreshKey, actor, mode, visibleFields }: RunSealedOperationParams,
+	{ instanceClient, op, key, refreshKey, throwIfCancelled, actor, mode, visibleFields }: RunSealedOperationParams,
 ): Promise<SealedResult> {
 	const node = instanceClient.defaults.baseURL ?? '';
 	let currentKey = key;
@@ -87,12 +92,13 @@ export async function runSealedOperation(
 			visibleFields,
 		});
 		let data: unknown;
+		throwIfCancelled?.();
 		try {
 			({ data } = await instanceClient.post('/', request));
 		} catch (error) {
 			const refusal = isAxiosError(error) ? error.response : undefined;
 			const detail = refusal?.data as
-				| { server_time?: unknown; custody_fingerprint?: unknown; encrypted_response?: unknown; error?: unknown }
+				| { server_time?: unknown; custody_fingerprint?: unknown; encrypted_response?: unknown }
 				| undefined;
 			if (refusal?.status === 400 && typeof detail?.server_time === 'number' && Number.isFinite(detail.server_time)) {
 				if (clockRetried) {
@@ -111,9 +117,7 @@ export async function runSealedOperation(
 			if (!detail?.encrypted_response) {
 				// The outer operation is always `encrypted_operation`, which reads as a write; a read it carried is not one.
 				if (isReadOperation(op.operation) && isUnansweredWrite(error)) {
-					throw typeof detail?.error === 'string'
-						? new Error(detail.error, { cause: error })
-						: new UnreadableSealedAnswerError(op.operation, error);
+					throw new UnreadableSealedAnswerError(op.operation, error);
 				}
 				throw error;
 			}

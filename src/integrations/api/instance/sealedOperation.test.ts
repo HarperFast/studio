@@ -269,6 +269,7 @@ describe(runSealedOperation, () => {
 	});
 
 	it('reports a sealed read whose transport failed as a failed read, and a write as one that may have run', async () => {
+		const problem = { type: 'about:blank', code: 'GATEWAY_TIMEOUT', title: 'Proxied operation timed out after 30s' };
 		const gatewayTimeout = () => {
 			const config = {
 				headers: new AxiosHeaders(),
@@ -278,16 +279,16 @@ describe(runSealedOperation, () => {
 			return new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
 				status: 504,
 				statusText: '',
-				data: { error: 'Proxied operation timed out' },
+				data: problem,
 				headers: {},
 				config,
 			});
 		};
 		const read = { instanceClient, op: { operation: 'list_users' }, key };
 		vi.mocked(instanceClient.post).mockRejectedValueOnce(gatewayTimeout());
-		const answered = await runSealedOperation(read).then(() => undefined, (error: unknown) => error as Error);
-		expect(answered).not.toBeInstanceOf(UnreadableSealedAnswerError);
-		expect(answered?.message).toBe('Proxied operation timed out');
+		const answered = runSealedOperation(read);
+		await expect(answered).rejects.toBeInstanceOf(UnreadableSealedAnswerError);
+		await expect(answered).rejects.toMatchObject({ response: { status: 504, data: problem } });
 
 		const silent = new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, gatewayTimeout().config);
 		vi.mocked(instanceClient.post).mockRejectedValueOnce(silent);
@@ -301,9 +302,41 @@ describe(runSealedOperation, () => {
 	it("keeps a node's own refusal of a sealed read, such as missing custody", async () => {
 		node.custody = false;
 
-		await expect(runSealedOperation({ instanceClient, op: { operation: 'list_users' }, key })).rejects.toThrow(
-			'secrets custody is not initialized on this node',
+		await expect(runSealedOperation({ instanceClient, op: { operation: 'list_users' }, key })).rejects.toMatchObject({
+			name: 'UnreadableSealedAnswerError',
+			response: { data: { error: 'secrets custody is not initialized on this node' } },
+		});
+	});
+
+	it('stops before any request once cancelled, including the retry after a repairable refusal', async () => {
+		let cancelled = true;
+		const throwIfCancelled = () => {
+			if (cancelled) {
+				throw new Error('signed out');
+			}
+		};
+		await expect(runSealedOperation({ instanceClient, op, key, throwIfCancelled })).rejects.toThrow('signed out');
+		expect(instanceClient.post).not.toHaveBeenCalled();
+
+		cancelled = false;
+		vi.mocked(instanceClient.post).mockImplementationOnce(() => {
+			cancelled = true;
+			return Promise.reject(refusal(400, { error: 'outside the window', server_time: Date.now() + 600_000 }));
+		});
+		await expect(runSealedOperation({ instanceClient, op, key, throwIfCancelled })).rejects.toThrow('signed out');
+		expect(instanceClient.post).toHaveBeenCalledTimes(1);
+
+		cancelled = false;
+		vi.mocked(instanceClient.post).mockClear();
+		vi.mocked(instanceClient.post).mockRejectedValueOnce(refusal(409, { custody_fingerprint: 'fp-other' }));
+		const refreshKey = async () => {
+			cancelled = true;
+			return key;
+		};
+		await expect(runSealedOperation({ instanceClient, op, key, refreshKey, throwIfCancelled })).rejects.toThrow(
+			'signed out',
 		);
+		expect(instanceClient.post).toHaveBeenCalledTimes(1);
 	});
 
 	it('does not take a server clock that is not a finite number', async () => {

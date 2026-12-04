@@ -144,8 +144,13 @@ class SealedNode {
 	}
 
 	async run(
-		{ op, instanceClient }: { op: Record<string, unknown> & { operation: string }; instanceClient: AxiosInstance },
+		{ op, instanceClient, throwIfCancelled }: {
+			op: Record<string, unknown> & { operation: string };
+			instanceClient: AxiosInstance;
+			throwIfCancelled?: () => void;
+		},
 	) {
+		throwIfCancelled?.();
 		this.operations.push(op.operation);
 		this.clients.push(instanceClient);
 		const result = this.execute(op);

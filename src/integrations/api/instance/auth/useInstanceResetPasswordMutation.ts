@@ -199,18 +199,17 @@ async function finishSetupSealed(
 	};
 	const refreshKey = async () => (key = await refetchClusterKey(queryClient, clusterId));
 	// Fields mode, so central manager's proxy log records which operation ran; usernames and passwords stay sealed.
-	const seal = (op: SealableOperation) => {
-		throwIfSignedOut();
-		return runSealedOperation({
+	const seal = (op: SealableOperation) =>
+		runSealedOperation({
 			instanceClient,
 			op,
 			key,
+			throwIfCancelled: throwIfSignedOut,
 			refreshKey,
 			actor: 'Studio Finish Setup',
 			mode: 'fields',
 			visibleFields: SETUP_VISIBLE_FIELDS,
 		});
-	};
 
 	// An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
 	// name would leave a super user nobody meant to keep.
