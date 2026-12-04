@@ -131,12 +131,16 @@ node resolves, so `authStore` pins the connection to its token's user (`subject`
 anyone else, where an ordinary connection takes whoever the proxy resolves.
 
 A retry reads the cluster's state the same way, from that first `list_users`. A super user an earlier attempt created
-under another name stops setup and names it: setup finishes with that admin, never beside it, so a retry never leaves a
-super user nobody meant to keep. Two setups running at once are not serialized, as before. A sign-out of the cluster
-stops setup before its next request, a retried one included, and before the PATCH; a retry resumes from there. The
-form's own name, already there, is adopted only if it is an active super user, and `alter_user` sets the typed password.
-A `drop_user` answering "does not exist" means an earlier attempt dropped it and never sent the PATCH. The node answers
-a timestamp outside its window with its own clock and an envelope for another key with its fingerprint; each is retried
+under another name stops setup and names it: setup finishes with that admin, never beside it, so a retry from one
+browser never leaves a super user nobody meant to keep. That is the contract, not one admin under every interleaving:
+two setups running at once are not serialized, as on the `tempPassword` path, and neither is a retry sent to a new
+leader before an earlier attempt's admin replicated to it. Closing those needs a claim held outside the browser, in
+central manager or in a Harper setup operation. A sign-out of the cluster stops setup before its next request, a retried
+one included, and before the PATCH; a retry resumes from there. The form's own name, already there, is adopted only if
+it is an active super user, and `alter_user` sets the typed password; an `add_user` answering that the name already
+exists (an earlier attempt's copy arrived after the list) reads the list once more and adopts it the same way. A
+`drop_user` answering "does not exist" means an earlier attempt dropped it and never sent the PATCH. The node answers a
+timestamp outside its window with its own clock and an envelope for another key with its fingerprint; each is retried
 once, with the offset remembered for the session and the key fetched again. A sealed write that ran but could not return
 its result (`executed`), or whose answer could not be read, is reported as an unknown outcome, like an unanswered write,
 since the user may have been created or dropped all the same; a sealed read in that state (`list_users`), or whose

@@ -777,6 +777,43 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		expect(sealedNode.operations).toEqual(['list_users']);
 	});
 
+	it('adopts the admin an earlier attempt made when it reaches the node between the list and the add', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			if (params.op.operation === 'list_users' && sealedNode.operations.length === 1) {
+				sealedNode.users.set(OWNER, { password: 'earlier', superUser: true, active: true });
+			}
+			return result;
+		});
+
+		const { user } = await sealed(OWNER);
+
+		expect(user?.username).toBe(OWNER);
+		expect(sealedNode.operations).toEqual([
+			'list_users',
+			'add_user',
+			'list_users',
+			'alter_user',
+			'create_authentication_tokens',
+			'drop_user',
+		]);
+		expect(sealedNode.users.get(OWNER)?.password).not.toBe('earlier');
+	});
+
+	it('adopts once, and stops if the add conflicts again', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			if (params.op.operation === 'add_user') {
+				sealedNode.operations.push('add_user');
+				throw new SealedOperationError('add_user', { status: 409, body: { error: `User ${OWNER} already exists` } });
+			}
+			return sealedNode.run(params);
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow(`User ${OWNER} already exists`);
+
+		expect(sealedNode.operations).toEqual(['list_users', 'add_user', 'list_users', 'add_user']);
+	});
+
 	it('is not stopped by an inactive super user another attempt left', async () => {
 		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: false });
 

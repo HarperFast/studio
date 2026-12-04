@@ -213,45 +213,56 @@ async function finishSetupSealed(
 
 	// An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
 	// name would leave a super user nobody meant to keep.
-	const listed = (await seal({ operation: 'list_users' })).body;
-	if (!Array.isArray(listed)) {
-		throw new Error("Couldn't finish setup: the cluster's user list could not be read.");
-	}
-	const users = listed as LocalUser[];
-	const earlierAdmin = users.find((user) =>
-		user.role?.permission?.super_user === true
-		&& user.active
-		&& user.username !== defaultClusterUsername
-		&& user.username !== desiredUsername
-	);
-	if (earlierAdmin) {
-		throw new Error(
-			`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
+	const writeAdmin = async (afterConflict: boolean): Promise<void> => {
+		const listed = (await seal({ operation: 'list_users' })).body;
+		if (!Array.isArray(listed)) {
+			throw new Error("Couldn't finish setup: the cluster's user list could not be read.");
+		}
+		const users = listed as LocalUser[];
+		const earlierAdmin = users.find((user) =>
+			user.role?.permission?.super_user === true
+			&& user.active
+			&& user.username !== defaultClusterUsername
+			&& user.username !== desiredUsername
 		);
-	}
-	const existing = users.find((user) => user.username === desiredUsername);
-	// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
-	if (existing && (existing.role?.permission?.super_user !== true || !existing.active)) {
-		throw new Error(
-			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
-		);
-	}
-	if (desiredUsername === defaultClusterUsername && !existing) {
-		throw new Error(
-			"Couldn't finish setup: this cluster has no HDB_ADMIN account to set the password on. Contact support to reset this cluster's setup.",
-		);
-	}
-	if (existing) {
-		await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
-	} else {
-		await seal({
-			operation: 'add_user',
-			username: desiredUsername,
-			password: newPassword,
-			role: 'super_user',
-			active: true,
-		});
-	}
+		if (earlierAdmin) {
+			throw new Error(
+				`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
+			);
+		}
+		const existing = users.find((user) => user.username === desiredUsername);
+		// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
+		if (existing && (existing.role?.permission?.super_user !== true || !existing.active)) {
+			throw new Error(
+				`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
+			);
+		}
+		if (desiredUsername === defaultClusterUsername && !existing) {
+			throw new Error(
+				"Couldn't finish setup: this cluster has no HDB_ADMIN account to set the password on. Contact support to reset this cluster's setup.",
+			);
+		}
+		if (existing) {
+			await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
+			return;
+		}
+		try {
+			await seal({
+				operation: 'add_user',
+				username: desiredUsername,
+				password: newPassword,
+				role: 'super_user',
+				active: true,
+			});
+		} catch (err) {
+			// An earlier attempt's copy of this user reached the node after the list: read again and adopt it.
+			if (afterConflict || !isSealedRefusal(err, 409, `User ${desiredUsername} already exists`)) {
+				throw err;
+			}
+			await writeAdmin(true);
+		}
+	};
+	await writeAdmin(false);
 	// With the typed credentials the node names the admin, not its first stored super user; and a wrong password stops
 	// setup while the provisioning account still exists.
 	const minted =
