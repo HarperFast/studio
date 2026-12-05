@@ -101,6 +101,8 @@ interface ClusterFormProps {
 	startOffOnBilling: boolean;
 	/** Arrived from a "Keep this plan" CTA, or back from the billing redirect of one. */
 	keepPlanRequested?: boolean;
+	/** A self-hosted cluster's live instances, which keeping a plan must leave exactly as they are. */
+	currentInstances?: UpsertClusterSchemaType['instances'];
 }
 
 export function ClusterForm({
@@ -131,6 +133,7 @@ export function ClusterForm({
 	setSavedClusterState,
 	startOffOnBilling,
 	keepPlanRequested = false,
+	currentInstances = [],
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -675,7 +678,19 @@ export function ClusterForm({
 
 	const expirationMonths = selectedPlan?.planLimits?.expirationMonths;
 	const termMonths = isPositive(expirationMonths) && expirationMonths < 1000 ? expirationMonths : undefined;
-	const canKeepPlan = mode !== 'version' && coveredByComp && totalPrice > 0 && canKeepCompedPlan(currentGrant);
+	// central-manager keeps a plan only for the exact instance set the cluster already runs.
+	const instanceKey = (instance: UpsertClusterSchemaType['instances'][number]) =>
+		`${instance.fqdn}:${instance.port || defaultOperationsApiPort}:${instance.secure}`;
+	const currentInstanceKeys = currentInstances.map(instanceKey).sort();
+	const selectedInstanceKeys = selectedInstances.map(instanceKey).sort();
+	const instancesUnchanged = selectedDeployment !== 'Self-Hosted'
+		|| (currentInstanceKeys.length === selectedInstanceKeys.length
+			&& currentInstanceKeys.every((key, index) => key === selectedInstanceKeys[index]));
+	useEffect(function dropKeepIntentOnceInstancesChange() {
+		if (!instancesUnchanged) { setKeepRequested(false); }
+	}, [instancesUnchanged]);
+	const canKeepPlan = mode !== 'version' && coveredByComp && totalPrice > 0 && instancesUnchanged
+		&& canKeepCompedPlan(currentGrant);
 	const keepPlanFrom = useMemo(
 		() => (keepRequested && canKeepPlan ? new Date(currentGrant!.endsAt!) : undefined),
 		[canKeepPlan, currentGrant, keepRequested],

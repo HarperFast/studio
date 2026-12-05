@@ -259,17 +259,8 @@ export function UpsertCluster() {
 				unresolvedRegionIds = resolved.unresolvedRegionIds;
 			}
 			if (!regionPlans.length && clusterToLoad.instances) {
-				const clusterInstances = clusterToLoad.instances
-					.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
-					.sort(byInstanceFqdnThenPort);
-				for (const instance of clusterInstances) {
-					isSelfManaged = true;
-					instances.push({
-						fqdn: instance.instanceFqdn ?? '',
-						port: instance.operationsApiPort,
-						secure: instance.operationsApiSecure ? 'true' : 'false',
-					});
-				}
+				instances.push(...instanceRows(clusterToLoad.instances));
+				isSelfManaged = instances.length > 0;
 			}
 		} else if (defaults) {
 			regionPlans.push(...defaults.regionPlans);
@@ -461,9 +452,21 @@ export function UpsertCluster() {
 				setSavedClusterState={setSavedClusterState}
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}
+				currentInstances={instanceRows(cluster?.instances)}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 			/>
 		</UpsertClusterLayout>
 	);
+}
+
+function instanceRows(instances: Cluster['instances']): UpsertClusterSchemaType['instances'] {
+	return (instances ?? [])
+		.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
+		.sort(byInstanceFqdnThenPort)
+		.map(instance => ({
+			fqdn: instance.instanceFqdn ?? '',
+			port: instance.operationsApiPort,
+			secure: instance.operationsApiSecure ? 'true' : 'false',
+		}));
 }

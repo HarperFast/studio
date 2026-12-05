@@ -543,6 +543,28 @@ describe('ClusterForm — editing a comped cluster', () => {
 			expect(window.location.hash).toBe('#/org-1/clu-1/instances');
 		});
 
+		it('drops the request to keep the plan once a self-hosted instance changes', async () => {
+			const selfHostedComp = {
+				...ending(null),
+				shape: [{ planId: SELF_HOSTED.id, regionId: null }],
+			} as unknown as ClusterGrant;
+			const current = [{ fqdn: 'a.example', port: 9925, secure: 'true' }];
+			await mountCompEdit(selfHostedComp, {
+				deploymentDescription: 'Self-Hosted',
+				performanceDescription: SELF_HOSTED.performanceDescription!,
+				regionPlans: [],
+				instances: current,
+			} as never, { ...keepRequested, currentPlanId: SELF_HOSTED.id, currentInstances: current as never });
+			await act(async () => fireEvent.change(screen.getByLabelText('Host Name'), { target: { value: 'b.example' } }));
+			const submit = await screen.findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+			await waitFor(() => expect(submit.disabled).toBe(false));
+			expect(screen.queryByRole('button', { name: 'Keep this plan' })).toBeNull();
+			await act(async () => fireEvent.click(submit));
+
+			await waitFor(() => expect(editCluster).toHaveBeenCalledTimes(1));
+			expect(editCluster.mock.calls[0][0]).not.toHaveProperty('continueAsPaid');
+		});
+
 		// An older central manager, or one with the feature off, sends no key and would refuse the request.
 		it('offers nothing new without central manager’s continueAsPaid', async () => {
 			await mountCompEdit({ ...comp('south-america-1'), endsAt } as ClusterGrant);
