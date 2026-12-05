@@ -469,9 +469,8 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(screen.queryByRole('button', { name: /Delete Selected/ })).toBeNull();
 	});
 
-	it('invalidates the selected keys once confirmed, then reports and clears the selection', () => {
+	it('invalidates the selected keys once confirmed, then clears the selection', () => {
 		permissionState.canInvalidateRecords = true;
-		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
 		renderView();
 		selectRecords(['abc', 'def']);
 
@@ -482,21 +481,14 @@ describe('DatabaseTableView cache invalidation', () => {
 
 		const [payload, handlers] = invalidateRecords.mutate.mock.calls[0];
 		expect(payload).toMatchObject({ databaseName: 'data', tableName: 'dog', ids: ['abc', 'def'], refresh: false });
-		act(() => {
-			handlers.onSuccess({ invalidated_hashes: ['abc'], skipped_hashes: ['def'] });
-			handlers.onSettled();
-		});
+		expect(invalidateButton()).not.toBeNull();
+		act(() => handlers.onSettled());
 
-		expect(succeeded).toHaveBeenCalledWith('1 record invalidated', {
-			description: '1 record has no cached copy to invalidate.',
-		});
 		expect(invalidateButton()).toBeNull();
 	});
 
-	it('refreshes from the source once confirmed, and reports a record the source could not reload', () => {
+	it('refreshes from the source once confirmed', () => {
 		permissionState.canInvalidateRecords = true;
-		const warned = vi.spyOn(toast, 'error').mockImplementation(() => '');
-		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
 		renderView();
 		selectRecords(['abc']);
 
@@ -504,12 +496,7 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(question('Refresh 1 record in "dog" from the source?')).not.toBeNull();
 		answer('Refresh');
 
-		const [payload, handlers] = invalidateRecords.mutate.mock.calls[0];
-		expect(payload).toMatchObject({ ids: ['abc'], refresh: true });
-		act(() => handlers.onSuccess({ refreshed_hashes: [], skipped_hashes: [], failed_hashes: ['abc'] }));
-
-		expect(succeeded).not.toHaveBeenCalled();
-		expect(warned.mock.calls[0][1]).toMatchObject({ description: expect.stringContaining('refreshed 0 of 1') });
+		expect(invalidateRecords.mutate.mock.calls[0][0]).toMatchObject({ ids: ['abc'], refresh: true });
 	});
 
 	it('sends nothing when the confirmation is declined', () => {

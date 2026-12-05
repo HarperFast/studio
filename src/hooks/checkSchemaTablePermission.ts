@@ -73,13 +73,10 @@ export function checkTablePutPermission(
 }
 
 /**
- * Whether this role can invalidate or refresh cached records in this table.
- *
  * Harper requires the raw table `read` and `update` flags plus an `invalidate` allowlist entry
  * (`utility/operation_authorization.ts`: `[READ_PERM, UPDATE_PERM]` under `OPERATIONS_ENUM.INVALIDATE`;
  * the `standard_user` group carries it). So this is not `checkSchemaTablePermission('update')`, which
- * asks the allowlist for `update` instead. As with {@link checkTablePutPermission}, only `super_user`
- * short-circuits.
+ * asks the allowlist for `update` instead.
  */
 export function checkTableInvalidatePermission(
 	permission: LocalRolePermission | undefined,

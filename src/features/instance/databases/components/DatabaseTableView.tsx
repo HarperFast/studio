@@ -83,7 +83,6 @@ import { getSearchByValueOptions } from '@/integrations/api/instance/database/ge
 import { getTableRecordCountQueryOptions } from '@/integrations/api/instance/database/getTableRecordCount';
 import { IncompleteWrite } from '@/integrations/api/instance/database/incompleteWrite';
 import {
-	describeInvalidateResult,
 	offersInvalidate,
 	useInvalidateTableRecords,
 } from '@/integrations/api/instance/database/invalidateTableRecords';
@@ -956,18 +955,8 @@ export function DatabaseTableView({
 				ids: hashValues,
 				refresh,
 			},
-			{
-				// The hook refetches the grid and the open record; this view only drops what that refetch outdates.
-				onSettled: forgetPageState,
-				onSuccess: (response) => {
-					const { failed, title, description } = describeInvalidateResult(response, hashValues.length, refresh);
-					if (failed) {
-						toast.error(title, { description });
-						return;
-					}
-					toast.success(title, { description });
-				},
-			},
+			// The hook refetches and reports; the selection names rows that refetch replaces.
+			{ onSettled: forgetPageState },
 		);
 	}, [invalidateTableRecords, instanceParams, databaseName, tableName, forgetPageState]);
 
@@ -1150,7 +1139,7 @@ export function DatabaseTableView({
 	return (
 		<>
 			<div className="shrink-0 flex flex-col md:flex-row md:flex-wrap items-center justify-between gap-3 pt-15 pb-4 px-4">
-				<div className="flex space-x-2">
+				<div className="flex flex-wrap gap-2">
 					{canAddRecords && hasKnownPrimaryKey && (
 						<Button
 							variant="positiveOutline"
@@ -1179,7 +1168,7 @@ export function DatabaseTableView({
 								variant="outline"
 								onClick={() => onInvalidateSelected(false)}
 								disabled={isInvalidateTableRecordsPending}
-								title="Mark the cached copies stale, so the next read loads each record from the table's source"
+								title="Mark the cached copies stale, so the next read, other than an Only If Cached one, loads each record from the table's source"
 							>
 								<TimerOffIcon />
 								<span>Invalidate Cache ({visibleSelectedKeys.length})</span>
@@ -1510,8 +1499,8 @@ function describeConfirmation(
 				? {
 					title: `Refresh ${records} in "${tableName}" from the source?`,
 					description:
-						`Harper reloads the ${records} from the table's source, and answers reads with the cached copies `
-						+ `until each reload is stored. ${discarded} On a cluster, only the node Studio reaches reloads them.`,
+						`Harper reloads the ${records} from the table's source. Until each reload is stored, a record that still `
+						+ `has a cached copy is served from it. ${discarded} On a cluster, only the node Studio reaches reloads them.`,
 					action: 'Refresh',
 				}
 				: {

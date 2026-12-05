@@ -173,8 +173,8 @@ has to go through that function.
 
 ## Browse asks in a Studio dialog, and a question belongs to where it was asked
 
-The full-scan question, Cleanup Orphan Blobs, Delete Selected and the row editor's discard all ask in
-an `AlertDialog`, not `window.confirm()` (#1924). Nothing blocks while it is open, so each question
+The full-scan question, Cleanup Orphan Blobs, Delete Selected, the cache actions and the row editor's discard all
+ask in an `AlertDialog`, not `window.confirm()` (#1924). Nothing blocks while it is open, so each question
 is a pending request that carries what it would act on: the filter's conditions, the selected keys.
 `DatabaseTableView` stays mounted when the route moves to another table, so its request also carries
 the view's context (instance, database, table, deep-link filters) and is cleared, not answered, once
@@ -257,6 +257,6 @@ The answer is read by `describeInvalidateResult`. A skipped record is not a fail
 no cached copy of (for a refresh, no record), whose next read reaches the source anyway. A refresh that didn't finish
 reloading a record is one, because that record may still serve the copy the user asked to replace. Harper names each
 requested id in exactly one list, so an answer that accounts for a different number is reported as unconfirmed.
-`useInvalidateTableRecords` refetches the grid and the open record once the request settles, failed or not, in its
-own `onSettled`: a caller's `mutate` callbacks don't run after Browse unmounts, and a refresh that timed out may have
-stored some reloads.
+`useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
+failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
+refresh that timed out may have stored some reloads.

@@ -2,7 +2,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { searchByIdInvalidationKey } from './getSearchById';
 import {
 	describeInvalidateResult,
@@ -65,6 +66,8 @@ describe('invalidateTableRecords', () => {
 });
 
 describe('useInvalidateTableRecords', () => {
+	afterEach(() => vi.restoreAllMocks());
+
 	function renderMutation() {
 		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 		const invalidated = vi.spyOn(client, 'invalidateQueries');
@@ -76,7 +79,7 @@ describe('useInvalidateTableRecords', () => {
 	const invalidatedKeys = (invalidated: ReturnType<typeof renderMutation>['invalidated']) =>
 		invalidated.mock.calls.map(([filters]) => filters?.queryKey);
 
-	it('refetches the grid and the open record even after the view that asked has gone', async () => {
+	it('reports the answer and refetches the grid and the open record even after the view that asked has gone', async () => {
 		let answer!: (value: unknown) => void;
 		const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
 		const { result, unmount, invalidated } = renderMutation();
@@ -91,13 +94,32 @@ describe('useInvalidateTableRecords', () => {
 		});
 		await vi.waitFor(() => expect(post).toHaveBeenCalled());
 		unmount();
-		answer({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } });
+		const warned = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		answer({ data: { refreshed_hashes: [], skipped_hashes: [], failed_hashes: ['a'] } });
 		await settled;
+
+		expect(warned).toHaveBeenCalledWith("The records weren't all refreshed", {
+			description:
+				"Harper refreshed 0 of 1. 1 record didn't finish reloading from the source; Harper's log has the reason.",
+		});
 
 		expect(invalidatedKeys(invalidated)).toEqual([
 			['ins-1', 'data', 'dog'],
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 		]);
+	});
+
+	it('reports a clean answer as a success', async () => {
+		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: ['b'] } });
+		const { result } = renderMutation();
+		await act(() =>
+			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a', 'b'], refresh: false })
+		);
+
+		expect(succeeded).toHaveBeenCalledWith('1 record invalidated', {
+			description: '1 record has no cached copy to invalidate.',
+		});
 	});
 
 	it('refetches them after a failure too, since a refresh that timed out may have stored some reloads', async () => {

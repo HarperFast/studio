@@ -2,6 +2,7 @@ import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 
@@ -119,8 +120,14 @@ export function useInvalidateTableRecords() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: invalidateTableRecords,
-		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts. After a failure
-		// too: a refresh that timed out may have stored some reloads.
+		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a refresh can
+		// run long enough for the user to leave.
+		onSuccess: (data, { ids, refresh }) => {
+			const { failed, title, description } = describeInvalidateResult(data, ids.length, refresh);
+			if (failed) { toast.error(title, { description }); }
+			else { toast.success(title, { description }); }
+		},
+		// After a failure too: a refresh that timed out may have stored some reloads.
 		onSettled: (_data, _error, { entityId, databaseName, tableName }) => {
 			void queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] });
 			void queryClient.invalidateQueries({ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) });
