@@ -153,13 +153,16 @@ export function useInvalidateTableRecords() {
 			await queryClient.cancelQueries(openRecord);
 			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
+			// A running count may predate a record the request removed, and Harper finishes one the client abandons, so it
+			// runs again once that one is done. Not awaited: an exact count can take far longer than the records it counts.
+			void readsSettled(queryClient, exactCount).then(() =>
+				queryClient.invalidateQueries(exactCount, { cancelRefetch: false })
+			);
 			await Promise.all([
 				queryClient.invalidateQueries({
 					queryKey: [entityId, databaseName, tableName],
 					predicate: (query) => !matchQuery(exactCount, query),
 				}),
-				// Harper finishes a count the client abandons, so a running one is joined rather than started again.
-				queryClient.invalidateQueries(exactCount, { cancelRefetch: false }),
 				queryClient.invalidateQueries(openRecord),
 			]);
 			// A lookup paused offline lets the invalidation resolve without it.
