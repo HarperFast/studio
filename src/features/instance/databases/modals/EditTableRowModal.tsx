@@ -22,7 +22,7 @@ import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { addCommasToNumbers } from '@/lib/addCommasToNumbers';
 import { Editor } from '@/lib/monaco/MonacoEditor';
 import { WORKER_FREE_JSON_LANGUAGE_ID } from '@/lib/monaco/workerFreeJsonLanguage';
-import { ChevronLeftIcon, ChevronRightIcon, Save, ScanSearchIcon, Trash, TriangleAlert } from 'lucide-react';
+import { ChevronLeftIcon, ChevronRightIcon, RefreshCw, Save, ScanSearchIcon, Trash, TriangleAlert } from 'lucide-react';
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { describeRecordJsonError, formatRecordJson, tryParseRecordJson } from './recordEditorJson';
@@ -54,7 +54,9 @@ export function EditTableRowModal({
 	isModalOpen,
 	primaryKey,
 	missingPrimaryKey,
+	imprecisePrimaryKey,
 	recordUnavailable,
+	reloadPending,
 	syntheticAttributes,
 	recordNavigation,
 	data,
@@ -80,10 +82,16 @@ export function EditTableRowModal({
 	/** The clicked row has no value for the declared primary key, so it can't be looked up, edited,
 	 * or deleted by id (see #1199). We still show its contents read-only, with an explanation. */
 	missingPrimaryKey?: boolean;
+	/** The row's integer key was rounded when the list was parsed, so it can't be looked up, edited,
+	 * or deleted by it: those would reach whichever record holds the rounded value. */
+	imprecisePrimaryKey?: boolean;
 	/** The row has a primary-key value, but looking it up returned no record — nothing is stored
 	 * under that key (the table isn't actually keyed by the declared primary key; see #1199). Shown
 	 * read-only with an explanation, since it can't be edited or deleted by that key. */
 	recordUnavailable?: boolean;
+	/** An invalidation or refresh of this record hasn't finished. The record is refetched when it
+	 * does, which would replace a draft typed in the meantime, so the editor waits for it. */
+	reloadPending?: boolean;
 	/** Relationship/computed attribute names — read-only, so they are hidden from the editable JSON
 	 * (saving a record that assigns one fails, even with null). */
 	syntheticAttributes?: string[];
@@ -107,8 +115,8 @@ export function EditTableRowModal({
 	// A row that can't be addressed by its declared primary key can't be saved or deleted
 	// individually, so force the editor read-only and hide the write actions regardless of the
 	// user's permissions.
-	const unaddressable = Boolean(missingPrimaryKey) || Boolean(recordUnavailable);
-	const isReadOnly = !canEditRecords || unaddressable;
+	const unaddressable = Boolean(missingPrimaryKey) || Boolean(imprecisePrimaryKey) || Boolean(recordUnavailable);
+	const isReadOnly = !canEditRecords || unaddressable || Boolean(reloadPending);
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [updatedTableRecordData, setUpdatedTableRecordData] = useState<string>();
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
@@ -259,33 +267,58 @@ export function EditTableRowModal({
 					<Alert variant="warning">
 						<TriangleAlert />
 						<AlertTitle>
-							{missingPrimaryKey ? 'This record has no primary key value' : "This record couldn't be loaded"}
+							{missingPrimaryKey
+								? 'This record has no primary key value'
+								: imprecisePrimaryKey
+								? "This record's primary key is too large to read exactly"
+								: "This record couldn't be loaded"}
 						</AlertTitle>
 						<AlertDescription>
-							<p>
-								{missingPrimaryKey
-									? (primaryKey
-										? (
-											<>
-												It has no value for the primary key{' '}
-												<code>{primaryKey}</code>, so it can't be looked up, edited, or deleted individually.
-											</>
-										)
-										: `It has no primary key value, so it can't be looked up, edited, or deleted individually.`)
-									: (primaryKey
-										? (
-											<>
-												Nothing is stored under its primary key{' '}
-												<code>{primaryKey}</code>, so it can't be edited or deleted individually.
-											</>
-										)
-										: `Nothing is stored under its primary key, so it can't be edited or deleted individually.`)}
-							</p>
-							<p>
-								This usually means the table's primary key was changed after the record was created, so the value shown
-								here isn't the key the record is actually stored under. To remove it, recreate the table or restore the
-								original primary key attribute.
-							</p>
+							{imprecisePrimaryKey
+								? (
+									<p>
+										Its primary key <code>{primaryKey}</code>{' '}
+										is an integer larger than Studio can read without rounding, so the value shown here may name another
+										record. It can't be edited or deleted here.
+									</p>
+								)
+								: (
+									<>
+										<p>
+											{missingPrimaryKey
+												? (primaryKey
+													? (
+														<>
+															It has no value for the primary key{' '}
+															<code>{primaryKey}</code>, so it can't be looked up, edited, or deleted individually.
+														</>
+													)
+													: `It has no primary key value, so it can't be looked up, edited, or deleted individually.`)
+												: (primaryKey
+													? (
+														<>
+															Nothing is stored under its primary key{' '}
+															<code>{primaryKey}</code>, so it can't be edited or deleted individually.
+														</>
+													)
+													: `Nothing is stored under its primary key, so it can't be edited or deleted individually.`)}
+										</p>
+										<p>
+											This usually means the table's primary key was changed after the record was created, so the value
+											shown here isn't the key the record is actually stored under. To remove it, recreate the table or
+											restore the original primary key attribute.
+										</p>
+									</>
+								)}
+						</AlertDescription>
+					</Alert>
+				)}
+				{reloadPending && !unaddressable && (
+					<Alert>
+						<RefreshCw />
+						<AlertTitle>A cache action on this record hasn't finished</AlertTitle>
+						<AlertDescription>
+							Studio reads the record again once Harper's invalidation or refresh is done, and it can be edited then.
 						</AlertDescription>
 					</Alert>
 				)}
@@ -356,8 +389,8 @@ export function EditTableRowModal({
 									}}
 									// Cross-disabled against a save in flight (the parent folds `put` into that prop): a
 									// delete that landed while a `put` was still going would be undone by the replace
-									// re-creating the record.
-									disabled={isDeleteTableRecordsPending || isUpdateTableRecordsPending}
+									// re-creating the record. A reload still in flight could store it again too.
+									disabled={isDeleteTableRecordsPending || isUpdateTableRecordsPending || reloadPending}
 								>
 									<Trash /> Delete Record
 								</Button>
@@ -482,7 +515,7 @@ export function EditTableRowModal({
 									}}
 									// Also waits out a delete in flight: this modal offers Delete Record beside Save, and a
 									// `put` racing that delete would re-create the record the user just removed.
-									disabled={isUpdateTableRecordsPending || isDeleteTableRecordsPending}
+									disabled={isUpdateTableRecordsPending || isDeleteTableRecordsPending || reloadPending}
 								>
 									<Save />{' '}
 									<span>

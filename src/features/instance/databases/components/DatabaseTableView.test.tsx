@@ -17,6 +17,7 @@ const permissionState = vi.hoisted(() => ({
 	canImportFromFile: true,
 	allowedSources: ['csv-data', 'csv-url', 'json-records'] as string[],
 	canDeleteRecords: true,
+	canInvalidateRecords: false,
 	readDenied: false,
 	componentFileAccess: true as boolean | undefined,
 }));
@@ -69,6 +70,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 	useInstanceSchemaTablePermission: (_entityId: string, _database: string, _table: string, action: string) =>
 		action === 'delete' ? permissionState.canDeleteRecords : true,
 	useInstanceTablePutPermission: () => true,
+	useInstanceTableInvalidatePermission: () => permissionState.canInvalidateRecords,
 }));
 
 // The empty state fires its launches through the watcher; capture them without replacing the module
@@ -96,19 +98,24 @@ const tableViewSelection = vi.hoisted(() => ({
 }));
 const tableViewResultSet = vi.hoisted(() => ({ current: '' }));
 const tableViewData = vi.hoisted(() => ({ current: undefined as unknown[] | undefined }));
+const tableViewRowClick = vi.hoisted(() => ({
+	current: undefined as ((row: { index: number; original: Record<string, unknown> }) => void) | undefined,
+}));
 
 // Only the component is stubbed: `rowSelectionKey` is the real helper deciding which rows this
 // component can address, and the derived-selection tests below turn on it behaving as shipped.
 vi.mock('./TableView', async (importOriginal) => ({
 	...await importOriginal<typeof import('./TableView')>(),
-	TableView: ({ columns, data, emptyState, rowSelection, resultSetKey }: {
+	TableView: ({ columns, data, emptyState, onRowClick, rowSelection, resultSetKey }: {
 		columns: { accessorKey?: string }[];
 		data?: unknown[];
 		emptyState?: React.ReactNode;
+		onRowClick?: (row: { index: number; original: Record<string, unknown> }) => void;
 		rowSelection?: TableRowSelection;
 		resultSetKey: string;
 	}) => {
 		tableViewColumns.current = columns;
+		tableViewRowClick.current = onRowClick;
 		tableViewSelection.current = rowSelection;
 		tableViewResultSet.current = resultSetKey;
 		tableViewData.current = data;
@@ -119,16 +126,48 @@ vi.mock('./TableView', async (importOriginal) => ({
 
 // Only the mutation hook is stubbed: `describeIncompleteDelete` is the real thing under test when a
 // response comes back partial or unreadable, so it must stay the module's own implementation.
-const deleteRecords = vi.hoisted(() => ({ mutate: vi.fn() }));
+const deleteRecords = vi.hoisted(() => ({
+	mutate: vi.fn(),
+	isPending: false,
+	tablePending: false,
+	pendingTable: undefined as unknown[] | undefined,
+}));
 vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/deleteTableRecords')>(),
-	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: false }),
+	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: deleteRecords.isPending }),
+	useTableDeletePending: (...table: unknown[]) => {
+		deleteRecords.pendingTable = table;
+		return deleteRecords.tablePending;
+	},
+}));
+const invalidateRecords = vi.hoisted(() => ({
+	mutate: vi.fn(),
+	pendingIds: [] as unknown[][],
+	settledTable: undefined as unknown[] | undefined,
+	settle: () => {},
+}));
+vi.mock('@/integrations/api/instance/database/invalidateTableRecords', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/integrations/api/instance/database/invalidateTableRecords')>(),
+	useInvalidateTableRecords: () => ({ mutate: invalidateRecords.mutate }),
+	useRecordsBeingInvalidated: () => invalidateRecords.pendingIds,
+	useInvalidationSettled: (entityId: string, databaseName: string, tableName: string, onSettled: () => void) => {
+		invalidateRecords.settledTable = [entityId, databaseName, tableName];
+		invalidateRecords.settle = onSettled;
+	},
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
-const editorProps = vi.hoisted(() => ({ syntheticAttributes: undefined as string[] | undefined }));
+interface EditorProps {
+	syntheticAttributes?: string[];
+	imprecisePrimaryKey?: boolean;
+	reloadPending?: boolean;
+	recordUnavailable?: boolean;
+	data?: unknown;
+	isDeleteTableRecordsPending?: boolean;
+}
+const editorProps = vi.hoisted(() => ({} as EditorProps));
 vi.mock('../modals/EditTableRowModal', () => ({
-	EditTableRowModal: ({ syntheticAttributes }: { syntheticAttributes?: string[] }) => {
-		editorProps.syntheticAttributes = syntheticAttributes;
+	EditTableRowModal: (props: EditorProps) => {
+		Object.assign(editorProps, props);
 		return null;
 	},
 }));
@@ -142,7 +181,13 @@ const describeTableData = vi.hoisted(() => ({ current: undefined as InstanceTabl
 // off the page the way an invalidation or a focus refetch does.
 const pageRows = vi.hoisted(() => ({ current: [] as Record<string, unknown>[] }));
 const schemaRelationshipMap = vi.hoisted(() => ({ current: undefined as SchemaRelationshipMap | undefined }));
-const recordQueries = vi.hoisted(() => ({ enabled: [] as unknown[], schemaDiscoveryEnabled: [] as unknown[] }));
+const registrationVersion = vi.hoisted(() => ({ current: undefined as string | undefined }));
+const recordQueries = vi.hoisted(() => ({
+	enabled: [] as unknown[],
+	schemaDiscoveryEnabled: [] as unknown[],
+	searchByIdIds: [] as unknown[],
+	searchById: undefined as { data?: unknown; isFetching: boolean; isError: boolean } | undefined,
+}));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('@tanstack/react-query')>();
@@ -155,12 +200,19 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 			if (options.queryKey.includes('schema-relationships')) {
 				recordQueries.schemaDiscoveryEnabled.push(options.enabled);
 			}
+			if (options.queryKey.includes('search_by_id')) {
+				recordQueries.searchByIdIds.push(options.queryKey.at(-1));
+			}
 			return options.queryKey.includes('describe_table')
 				? { data: describeTableData.current, isFetching: false, isError: false }
 				: options.queryKey.includes('search_by_value')
 				? { data: { data: pageRows.current }, isFetching: false, isError: false }
 				: options.queryKey.includes('schema-relationships')
 				? { data: schemaRelationshipMap.current, isFetching: false, isError: false }
+				: options.queryKey.includes('search_by_id') && recordQueries.searchById
+				? recordQueries.searchById
+				: options.queryKey.includes('registration_info')
+				? { data: registrationVersion.current && { version: registrationVersion.current }, isPending: false }
 				: { data: undefined, isFetching: false, isError: false, refetch: vi.fn() };
 		},
 	};
@@ -183,10 +235,19 @@ afterEach(() => {
 	permissionState.canImportFromFile = true;
 	permissionState.allowedSources = ['csv-data', 'csv-url', 'json-records'];
 	permissionState.canDeleteRecords = true;
+	permissionState.canInvalidateRecords = false;
+	registrationVersion.current = undefined;
+	invalidateRecords.mutate.mockReset();
 	permissionState.readDenied = false;
 	permissionState.componentFileAccess = true;
 	recordQueries.enabled = [];
 	recordQueries.schemaDiscoveryEnabled = [];
+	recordQueries.searchByIdIds = [];
+	recordQueries.searchById = undefined;
+	tableViewRowClick.current = undefined;
+	invalidateRecords.pendingIds = [];
+	invalidateRecords.settledTable = undefined;
+	invalidateRecords.settle = () => {};
 	tableViewColumns.current = [];
 	tableViewSelection.current = undefined;
 	tableViewResultSet.current = '';
@@ -194,9 +255,13 @@ afterEach(() => {
 	instanceClientState.entityId = 'instance-1';
 	pageRows.current = [];
 	schemaRelationshipMap.current = undefined;
-	editorProps.syntheticAttributes = undefined;
+	for (const key of Object.keys(editorProps)) {
+		delete editorProps[key as keyof EditorProps];
+	}
 	watchedValues.calls = [];
 	deleteRecords.mutate.mockReset();
+	deleteRecords.isPending = false;
+	deleteRecords.tablePending = false;
 	cleanupOrphanBlobs.mutate.mockReset();
 	cleanupOrphanBlobs.isPending = false;
 	routerState.params = {};
@@ -432,6 +497,195 @@ describe('DatabaseTableView bulk delete', () => {
 	});
 });
 
+describe('DatabaseTableView cache invalidation', () => {
+	const invalidateButton = () => screen.queryByRole('button', { name: /Invalidate Cache/ });
+	const refreshButton = () => screen.queryByRole('button', { name: /Refresh from Source/ });
+
+	function selectRecords(keys: unknown[]) {
+		for (const key of keys) {
+			act(() => tableViewSelection.current!.toggleRow(key));
+		}
+	}
+
+	it('offers both actions for a selection, to a role that can invalidate but not delete', () => {
+		permissionState.canDeleteRecords = false;
+		permissionState.canInvalidateRecords = true;
+		renderView();
+		expect(invalidateButton()).toBeNull();
+
+		selectRecords(['abc']);
+
+		expect(invalidateButton()!.textContent).toContain('Invalidate Cache (1)');
+		expect(refreshButton()!.textContent).toContain('Refresh from Source (1)');
+		expect(screen.queryByRole('button', { name: /Delete Selected/ })).toBeNull();
+	});
+
+	it('invalidates the selected keys once confirmed, then clears the selection', () => {
+		permissionState.canInvalidateRecords = true;
+		renderView();
+		selectRecords(['abc', 'def']);
+
+		fireEvent.click(invalidateButton()!);
+		expect(invalidateRecords.mutate).not.toHaveBeenCalled();
+		expect(question('Invalidate 2 records in "dog"?')).not.toBeNull();
+		answer('Invalidate');
+
+		const [payload] = invalidateRecords.mutate.mock.calls[0];
+		expect(payload).toMatchObject({ databaseName: 'data', tableName: 'dog', ids: ['abc', 'def'], refresh: false });
+		expect(invalidateButton()).not.toBeNull();
+		act(() => invalidateRecords.settle());
+
+		expect(invalidateButton()).toBeNull();
+	});
+
+	it("doesn't send a confirmed cache action once a delete on the table has started", () => {
+		permissionState.canInvalidateRecords = true;
+		const failed = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		const { rerender } = renderView();
+		selectRecords(['abc']);
+		fireEvent.click(refreshButton()!);
+
+		deleteRecords.tablePending = true;
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="dog" />
+			</QueryClientProvider>,
+		);
+		answer('Refresh');
+
+		expect(invalidateRecords.mutate).not.toHaveBeenCalled();
+		expect(failed).toHaveBeenCalledWith("A delete on this table hasn't finished", expect.anything());
+	});
+
+	it('refreshes from the source once confirmed', () => {
+		permissionState.canInvalidateRecords = true;
+		renderView();
+		selectRecords(['abc']);
+
+		fireEvent.click(refreshButton()!);
+		expect(question('Refresh 1 record in "dog" from the source?')).not.toBeNull();
+		answer('Refresh');
+
+		expect(invalidateRecords.mutate.mock.calls[0][0]).toMatchObject({ ids: ['abc'], refresh: true });
+	});
+
+	it('sends nothing when the confirmation is declined', () => {
+		permissionState.canInvalidateRecords = true;
+		renderView();
+		selectRecords(['abc']);
+
+		fireEvent.click(refreshButton()!);
+		answer('Cancel');
+
+		expect(invalidateRecords.mutate).not.toHaveBeenCalled();
+		expect(refreshButton()!.textContent).toContain('Refresh from Source (1)');
+	});
+
+	it('drops the question once its rows leave the screen', () => {
+		permissionState.canInvalidateRecords = true;
+		const { rerender } = renderView({ rows: [{ id: 'abc' }, { id: 'def' }] });
+		selectRecords(['abc']);
+		fireEvent.click(invalidateButton()!);
+		expect(question('Invalidate 1 record in "dog"?')).not.toBeNull();
+
+		pageRows.current = [{ id: 'def' }, { id: 'ghi' }];
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="dog" />
+			</QueryClientProvider>,
+		);
+
+		expect(question(/^Invalidate/)).toBeNull();
+		expect(invalidateRecords.mutate).not.toHaveBeenCalled();
+	});
+
+	it('listens for the settling requests of the table it shows', () => {
+		permissionState.canInvalidateRecords = true;
+		const { rerender } = renderView();
+		expect(invalidateRecords.settledTable).toEqual(['instance-1', 'data', 'dog']);
+
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="cat" />
+			</QueryClientProvider>,
+		);
+
+		expect(invalidateRecords.settledTable).toEqual(['instance-1', 'data', 'cat']);
+	});
+
+	it('holds both actions while one is still running on this table', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [['abc']];
+		renderView();
+		selectRecords(['def']);
+
+		expect((invalidateButton() as HTMLButtonElement).disabled).toBe(true);
+		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('holds Delete Selected while a cache action runs on this table, and the cache actions while a delete on it runs', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [['abc']];
+		const { rerender } = renderView();
+		selectRecords(['def']);
+		const deleteSelectedButton = () => screen.getByRole('button', { name: /Delete Selected/ }) as HTMLButtonElement;
+		expect(deleteSelectedButton().disabled).toBe(true);
+
+		invalidateRecords.pendingIds = [];
+		deleteRecords.tablePending = true;
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="dog" />
+			</QueryClientProvider>,
+		);
+
+		expect(deleteRecords.pendingTable).toEqual(['instance-1', 'data', 'dog']);
+		expect(editorProps.isDeleteTableRecordsPending).toBe(true);
+		expect(deleteSelectedButton().disabled).toBe(true);
+		expect((invalidateButton() as HTMLButtonElement).disabled).toBe(true);
+		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('opens a record it is still reloading read-only, and only that record', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [['abc']];
+		renderView();
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc' } }));
+		expect(editorProps.reloadPending).toBe(true);
+
+		act(() => tableViewRowClick.current!({ index: 1, original: { id: 'def' } }));
+		expect(editorProps.reloadPending).toBe(false);
+	});
+
+	it('matches a composite key being reloaded by value, not by array identity', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [[['tenant', 7]]];
+		renderView({ rows: [{ id: ['tenant', 7] }] });
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: ['tenant', 7] } }));
+
+		expect(editorProps.reloadPending).toBe(true);
+	});
+
+	it('offers neither action, nor a selection for them, on a Harper that predates the operation', () => {
+		permissionState.canDeleteRecords = false;
+		permissionState.canInvalidateRecords = true;
+		registrationVersion.current = '5.4.2';
+		renderView();
+		expect(tableViewSelection.current).toBeUndefined();
+	});
+
+	it('offers both on a Harper that has the operation', () => {
+		permissionState.canDeleteRecords = false;
+		permissionState.canInvalidateRecords = true;
+		registrationVersion.current = '5.5.0';
+		renderView();
+		selectRecords(['abc']);
+		expect(invalidateButton()).not.toBeNull();
+	});
+});
+
 describe('DatabaseTableView selection scope', () => {
 	const deleteSelectedButton = () => screen.queryByRole('button', { name: /Delete Selected/ });
 
@@ -525,6 +779,25 @@ describe('DatabaseTableView selection scope', () => {
 		expect(warned.mock.calls[0][1]).toMatchObject({ description: expect.stringContaining('deleted 1 of 2') });
 	});
 
+	it('leaves the selection on another table alone when a delete settles after the switch', () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { rerender } = renderView();
+		act(() => tableViewSelection.current!.toggleRow('abc'));
+		fireEvent.click(deleteSelectedButton()!);
+		answer('Delete');
+		const [, handlers] = deleteRecords.mutate.mock.calls[0];
+
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="cat" />
+			</QueryClientProvider>,
+		);
+		act(() => tableViewSelection.current!.toggleRow('def'));
+		act(() => handlers.onSuccess({ deleted_hashes: ['abc'], skipped_hashes: [] }));
+
+		expect(deleteSelectedButton()!.textContent).toContain('Delete Selected (1)');
+	});
+
 	it('treats an unreadable delete answer as unproven rather than successful', () => {
 		const warned = vi.spyOn(toast, 'error').mockImplementation(() => '');
 		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
@@ -582,6 +855,39 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 
 		// 'abc' is still in the stored set, but it is no longer a row anyone can see.
 		expect(deleteRecords.mutate.mock.calls[0][0]).toMatchObject({ hashValues: ['def'] });
+	});
+
+	it('keeps a record whose lookup failed read-only while the lookup is retried', () => {
+		renderView({ rows: [{ id: 'abc', name: 'old' }] });
+		recordQueries.searchById = { data: { data: [{ id: 'abc', name: 'old' }] }, isFetching: false, isError: true };
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
+		expect(editorProps.recordUnavailable).toBe(true);
+
+		recordQueries.searchById = { ...recordQueries.searchById, isFetching: true };
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
+
+		expect(editorProps.recordUnavailable).toBe(true);
+	});
+
+	it('opens a row whose integer key was rounded read-only, without looking it up', () => {
+		// 9007199254740993 parses to 9007199254740992, which a lookup would load in its place.
+		const rounded = JSON.parse('9007199254740993');
+		renderView({ rows: [{ id: rounded }] });
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
+
+		expect(editorProps.imprecisePrimaryKey).toBe(true);
+		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
+	});
+
+	it('treats a composite key with a rounded part the same way', () => {
+		const rounded = JSON.parse('["tenant",9007199254740993]');
+		renderView({ rows: [{ id: rounded }] });
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
+
+		expect(editorProps.imprecisePrimaryKey).toBe(true);
+		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
 	});
 
 	it('will not arm a delete for a row that only inherits its primary key', () => {

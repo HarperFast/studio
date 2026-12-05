@@ -137,6 +137,7 @@ const V5_2 = '5.2.0-alpha.1';
 const V5_3 = '5.3.0-alpha.1';
 /** Not 5.4.0-alpha.1, which was cut before harper#3617: see `PREVIEWS_MIN_VERSION`. */
 const V5_4 = '5.4.0-alpha.2';
+const V5_5 = '5.5.0-alpha.1';
 
 const DATA = 'Data';
 const SCHEMA = 'Schema';
@@ -201,6 +202,7 @@ export const OPERATION_CATALOG: readonly GrantableOperation[] = [
 	// keeps the attribute — the bug being fixed. Each gate takes the safe side of its own failure.
 	{ name: 'put', su: false, category: DATA, addedIn: V5_3 },
 	{ name: 'delete', su: false, category: DATA },
+	{ name: 'invalidate', su: false, category: DATA, addedIn: V5_5 },
 	{ name: 'delete_records_before', su: true, category: DATA, aliasOf: 'delete_files_before' },
 	{ name: 'csv_data_load', su: false, category: DATA },
 	{ name: 'csv_file_load', su: false, category: DATA },
@@ -368,6 +370,7 @@ export const OPERATION_GROUPS: readonly OperationGroup[] = [
 			'upsert',
 			'put',
 			'delete',
+			'invalidate',
 			'csv_data_load',
 			'csv_file_load',
 			'csv_url_load',
@@ -430,9 +433,14 @@ export function getAvailableGroups(version: string): OperationGroup[] {
 /**
  * Expands an `operations` array the way the server does: group names become their member
  * operations, everything else (including names we don't recognize) passes through. Sorted and
- * de-duplicated.
+ * de-duplicated. With the instance's `version`, a group member that version predates is left out:
+ * its server's group doesn't contain it.
  */
-export function expandEffectiveOperations(operations: readonly string[], band: GrantBand): string[] {
+export function expandEffectiveOperations(
+	operations: readonly string[],
+	band: GrantBand,
+	version?: string,
+): string[] {
 	const effective = new Set<string>();
 	// A group's members fold to their canonical name: Harper's groups list both spellings of a pair
 	// (search_by_hash/search_by_id, describe_schema/describe_database) but each pair reaches one
@@ -441,7 +449,11 @@ export function expandEffectiveOperations(operations: readonly string[], band: G
 		const group = groupsByName.get(entry);
 		if (group) {
 			for (const member of group.members) {
-				const canonical = catalogByName.get(member)?.aliasOf ?? member;
+				const info = catalogByName.get(member);
+				if (version && info?.addedIn && !wasAReleasedBeforeB(info.addedIn, version)) {
+					continue;
+				}
+				const canonical = info?.aliasOf ?? member;
 				if (!isInertGrant(canonical, band)) {
 					effective.add(canonical);
 				}

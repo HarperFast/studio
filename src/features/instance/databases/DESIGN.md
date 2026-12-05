@@ -141,6 +141,10 @@ in Node 24. The JSON text is also one string, and longer than the CSV was, so th
 can be exported is smaller than before. Paging the read would bound both, at the cost of two reads
 (one for the columns, one for the rows) that no longer see one snapshot.
 
+The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so an integer key, or an integer part of a
+composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded, or as `Infinity`, and may be another record's key.
+`isImprecisePrimaryKey` keeps such a row out of the selection, and the editor shows it read-only without looking it up.
+
 ## Columns for undeclared properties come from the rows on screen
 
 `describe_table` lists only what a schema declares, and a table that isn't `@sealed` stores whatever
@@ -173,8 +177,8 @@ has to go through that function.
 
 ## Browse asks in a Studio dialog, and a question belongs to where it was asked
 
-The full-scan question, Cleanup Orphan Blobs, Delete Selected and the row editor's discard all ask in
-an `AlertDialog`, not `window.confirm()` (#1924). Nothing blocks while it is open, so each question
+The full-scan question, Cleanup Orphan Blobs, Delete Selected, the cache actions and the row editor's discard all
+ask in an `AlertDialog`, not `window.confirm()` (#1924). Nothing blocks while it is open, so each question
 is a pending request that carries what it would act on: the filter's conditions, the selected keys.
 `DatabaseTableView` stays mounted when the route moves to another table, so its request also carries
 the view's context (instance, database, table, deep-link filters) and is cleared, not answered, once
@@ -242,3 +246,37 @@ prefix, which models like nomic-embed-text need for good recall. Every search by
 only on a submit, one at a time.
 
 The grid offers no sort or filter on an HNSW column (`isHnswIndexed`): Harper refuses both without a target. Nor does a relationship filter offer a related table's vector as a sub-property. A deep link can still name either, so `applySearchConditions` refuses it with a toast (`vectorFilterAttribute`) rather than send a search Harper would refuse.
+
+## Invalidating cached records is offered on every table
+
+Invalidate Cache and Refresh from Source send Harper's `invalidate` operation (HarperFast/harper#5296) for the
+selected rows, without and with `refresh`. Only a caching table (one with a source) accepts it, but Studio can't tell
+one apart: `describe_table` and `describe_all` name no source, so the actions are offered on every table and Harper's
+400 says when a table has none. The gate is the role (`checkTableInvalidatePermission`: table `read` and `update`
+plus an `invalidate` allowlist entry, which `checkSchemaTablePermission('update')` does not check) and the version
+(`offersInvalidate`). A version Harper won't tell still offers them, as for `put`: an older Harper refuses the
+operation name unless a component registered one by that name.
+
+The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
+no cached copy of (for a refresh, no record), whose next read (other than an Only If Cached one) reaches the source
+anyway. A refresh that didn't finish reloading a record is one, because that record may still serve the copy the user
+asked to replace. Harper names each requested id in exactly one list, so an answer that accounts for a different
+number is reported as unconfirmed.
+`useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
+failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
+refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, a read
+paused offline included, and until then a record it names opens read-only (`useRecordsBeingInvalidated`), since the
+refetch would replace a draft. Browse learns of a settle from the mutation cache (`useInvalidationSettled`), not its
+`mutate` callbacks, which the observer drops once a request on another table starts. The refetch cancels the open
+record's lookup first, since a lookup with no data yet is joined rather than repeated, and one begun before the
+request would unlock the editor with the old copy. A lookup no editor shows is dropped rather than marked stale, since
+it isn't refetched and a row reopened offline would offer its old copy for editing. A failed lookup stays read-only
+while it is retried, since its retry shows the copy from before it. The table's other reads, the exact count among
+them, are each read again once its own running read has finished: that read may predate the request, and Harper
+finishes a read the client abandons. The request waits only for reads on screen, the lookup among them, and only while
+they stay there (`whileShown`), since an abandoned filter's read may never time out, and not for the count, since an
+exact count can take far longer than the records it counts; a count nothing shows is dropped, since Browse would show
+its total with its exact count turned off. Delete Selected, the editor's Delete and the cache actions each wait for the
+other, since a delete and a reload of the same rows would race; they read the mutation cache (`useTableDeletePending`
+for deletes), so a request sent before Browse remounted still holds the others, and a confirmed cache action checks
+again before it is sent.

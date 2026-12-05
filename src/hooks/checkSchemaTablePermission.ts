@@ -73,6 +73,30 @@ export function checkTablePutPermission(
 }
 
 /**
+ * Harper requires the raw table `read` and `update` flags plus an `invalidate` allowlist entry
+ * (`utility/operation_authorization.ts`: `[READ_PERM, UPDATE_PERM]` under `OPERATIONS_ENUM.INVALIDATE`;
+ * the `standard_user` group carries it). So this is not `checkSchemaTablePermission('update')`, which
+ * asks the allowlist for `update` instead.
+ */
+export function checkTableInvalidatePermission(
+	permission: LocalRolePermission | undefined,
+	databaseName: string,
+	tableName: string,
+): boolean {
+	if (!permission) {
+		return false;
+	}
+	if (permission.super_user === true) {
+		return true;
+	}
+	if (!checkAnyOperationAllowed(permission, ['invalidate'])) {
+		return false;
+	}
+	const table = getDatabasePermissionRecord(permission, databaseName, false)?.tables?.[tableName];
+	return table?.read === true && table.update === true;
+}
+
+/**
  * Import Data needs the same insert grant Add Records needs, but its sources issue different
  * operations, so the allowlist half of the question differs.
  */

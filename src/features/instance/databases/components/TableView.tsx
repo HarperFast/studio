@@ -57,7 +57,19 @@ const SELECT_COLUMN_DIVIDER = 'shadow-[inset_-1px_0_0_var(--color-border)]';
  * therefore what "all" means, is derived here from the rows actually being rendered.
  */
 /**
- * The value a row is addressed by for selection and deletion, or `undefined` when it has none.
+ * Whether a primary-key value, or a part of a composite one, lost digits on the way in: Harper writes
+ * an integer key as bare JSON digits, and parsing one past `Number.MAX_SAFE_INTEGER` rounds it to a
+ * neighbour, which may be another record's key, or overflows it to `Infinity`.
+ */
+export function isImprecisePrimaryKey(value: unknown): boolean {
+	return Array.isArray(value)
+		? value.some(isImprecisePrimaryKey)
+		: typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * The value a row is addressed by for selection and deletion, or `undefined` when it has none or
+ * when its key was rounded (see `isImprecisePrimaryKey`).
  *
  * `Object.hasOwn` rather than a plain property read: a table may legally declare a primary key
  * named `constructor`, `toString` or `valueOf`, and a row that doesn't carry that attribute (the
@@ -70,7 +82,7 @@ export function rowSelectionKey(row: unknown, primaryKey: string | undefined): u
 		return undefined;
 	}
 	const value = (row as Record<string, unknown>)[primaryKey];
-	return value == null ? undefined : value;
+	return value == null || isImprecisePrimaryKey(value) ? undefined : value;
 }
 
 export interface TableRowSelection {
@@ -99,7 +111,7 @@ interface BrowseDataTableProps<TData extends RowData> {
 	pageIndex: number;
 	pageSize: number;
 	primaryKey: string;
-	// Omitted when the user can't delete records: no selection column is rendered at all.
+	// Omitted when the user can't act on selected records: no selection column is rendered at all.
 	rowSelection?: TableRowSelection;
 	// Canonical identity for the rows on screen (instance + table + page + sort + filters + cache mode).
 	resultSetKey: string;
@@ -671,7 +683,6 @@ function TableBodyRow<TData extends RowData>(
 							type="checkbox"
 							aria-label={isSelected ? 'Deselect record' : 'Select record'}
 							checked={isSelected}
-							// A row with no primary-key value can't be named in a delete, so it can't be selected.
 							disabled={selectionKey === undefined}
 							// Driven from `onClick`, not `onChange`: only the mouse event carries `shiftKey`,
 							// which is what separates a range extend from a plain pick. Keyboard activation
