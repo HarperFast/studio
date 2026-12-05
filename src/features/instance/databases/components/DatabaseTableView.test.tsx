@@ -163,13 +163,12 @@ interface EditorProps {
 	reloadPending?: boolean;
 	recordUnavailable?: boolean;
 	data?: unknown;
+	isDeleteTableRecordsPending?: boolean;
 }
 const editorProps = vi.hoisted(() => ({} as EditorProps));
 vi.mock('../modals/EditTableRowModal', () => ({
-	EditTableRowModal: (
-		{ syntheticAttributes, imprecisePrimaryKey, reloadPending, recordUnavailable, data }: EditorProps,
-	) => {
-		Object.assign(editorProps, { syntheticAttributes, imprecisePrimaryKey, reloadPending, recordUnavailable, data });
+	EditTableRowModal: (props: EditorProps) => {
+		Object.assign(editorProps, props);
 		return null;
 	},
 }));
@@ -540,6 +539,25 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(invalidateButton()).toBeNull();
 	});
 
+	it("doesn't send a confirmed cache action once a delete on the table has started", () => {
+		permissionState.canInvalidateRecords = true;
+		const failed = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		const { rerender } = renderView();
+		selectRecords(['abc']);
+		fireEvent.click(refreshButton()!);
+
+		deleteRecords.tablePending = true;
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="dog" />
+			</QueryClientProvider>,
+		);
+		answer('Refresh');
+
+		expect(invalidateRecords.mutate).not.toHaveBeenCalled();
+		expect(failed).toHaveBeenCalledWith("A delete on this table hasn't finished", expect.anything());
+	});
+
 	it('refreshes from the source once confirmed', () => {
 		permissionState.canInvalidateRecords = true;
 		renderView();
@@ -623,6 +641,7 @@ describe('DatabaseTableView cache invalidation', () => {
 		);
 
 		expect(deleteRecords.pendingTable).toEqual(['instance-1', 'data', 'dog']);
+		expect(editorProps.isDeleteTableRecordsPending).toBe(true);
 		expect(deleteSelectedButton().disabled).toBe(true);
 		expect((invalidateButton() as HTMLButtonElement).disabled).toBe(true);
 		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);

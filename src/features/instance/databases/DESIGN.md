@@ -272,9 +272,10 @@ record's lookup first, since a lookup with no data yet is joined rather than rep
 request would unlock the editor with the old copy. A lookup no editor shows is dropped rather than marked stale, since
 it isn't refetched and a row reopened offline would offer its old copy for editing. A failed lookup stays read-only
 while it is retried, since its retry shows the copy from before it. The table's other reads, the exact count among
-them, are read again once any already running have finished: those may predate the request, and Harper finishes a read
-the client abandons. The request doesn't wait for the count, since an exact count can take far longer than the records
-it counts, and a count nothing shows is dropped, since Browse would show its total with its exact count turned off.
-Delete Selected and the cache actions each wait for the other, since a delete and a reload of the same rows would race;
-both read the mutation cache (`useTableDeletePending` for deletes), so a request sent before Browse remounted still
-holds the other.
+them, are each read again once its own running read has finished: that read may predate the request, and Harper
+finishes a read the client abandons. The request waits only for reads on screen, since an abandoned filter's read may
+never time out, and not for the count, since an exact count can take far longer than the records it counts; a count
+nothing shows is dropped, since Browse would show its total with its exact count turned off. Delete Selected, the
+editor's Delete and the cache actions each wait for the other, since a delete and a reload of the same rows would race;
+they read the mutation cache (`useTableDeletePending` for deletes), so a request sent before Browse remounted still
+holds the others, and a confirmed cache action checks again before it is sent.

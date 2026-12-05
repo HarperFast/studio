@@ -723,7 +723,7 @@ export function DatabaseTableView({
 	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
-	const { mutate: deleteTableRecords, isPending: isDeleteTableRecordsPending } = useDeleteTableRecords();
+	const { mutate: deleteTableRecords } = useDeleteTableRecords();
 	const tableDeletePending = useTableDeletePending(instanceParams.entityId, databaseName, tableName);
 	const { mutate: putTableRecords, isPending: isPutTableRecordsPending } = usePutTableRecords();
 	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
@@ -972,6 +972,13 @@ export function DatabaseTableView({
 		);
 	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
 	const invalidateSelectedNow = useCallback((hashValues: unknown[], refresh: boolean) => {
+		// A delete started while the question was open would race the reload.
+		if (tableDeletePending) {
+			toast.error("A delete on this table hasn't finished", {
+				description: 'Run the cache action again once it has.',
+			});
+			return;
+		}
 		invalidateTableRecords(
 			{
 				...instanceParams,
@@ -981,7 +988,7 @@ export function DatabaseTableView({
 				refresh,
 			},
 		);
-	}, [invalidateTableRecords, instanceParams, databaseName, tableName]);
+	}, [tableDeletePending, invalidateTableRecords, instanceParams, databaseName, tableName]);
 	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, forgetPageState);
 
 	const onConfirmed = () => {
@@ -1439,7 +1446,7 @@ export function DatabaseTableView({
 				onReplaceRecord={onRecordReplace}
 				onDeleteRecord={onDeleteRecord}
 				isUpdateTableRecordsPending={isUpdateTableRecordsPending || isPutTableRecordsPending}
-				isDeleteTableRecordsPending={isDeleteTableRecordsPending}
+				isDeleteTableRecordsPending={tableDeletePending}
 			/>
 			<FullTextSearchDialog
 				open={isFullTextSearchOpen && fullTextIndexes.length > 0}

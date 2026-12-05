@@ -73,6 +73,7 @@ describe('useInvalidateTableRecords', () => {
 
 	function renderMutation() {
 		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		client.setQueryData(['ins-1', 'data', 'dog', 'search_by_conditions'], 'page');
 		const invalidated = vi.spyOn(client, 'invalidateQueries');
 		const wrapper = ({ children }: { children: ReactNode }) => (
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -111,7 +112,7 @@ describe('useInvalidateTableRecords', () => {
 		expect(invalidatedKeys(invalidated)).toEqual([
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 			['ins-1', 'data', 'dog', 'record_count'],
-			['ins-1', 'data', 'dog'],
+			['ins-1', 'data', 'dog', 'search_by_conditions'],
 		]);
 	});
 
@@ -139,7 +140,7 @@ describe('useInvalidateTableRecords', () => {
 		expect(invalidatedKeys(invalidated)).toEqual([
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 			['ins-1', 'data', 'dog', 'record_count'],
-			['ins-1', 'data', 'dog'],
+			['ins-1', 'data', 'dog', 'search_by_conditions'],
 		]);
 	});
 
@@ -197,7 +198,7 @@ describe('useRecordsBeingInvalidated', () => {
 				refresh: false,
 			});
 		});
-		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(3));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(2));
 
 		expect(result.current.dog).toEqual([['a']]);
 		expect(result.current.cat).toEqual([]);
@@ -371,6 +372,32 @@ describe('the refetch after a request', () => {
 
 			expect(scans.mock.calls.length).toBeLessThan(10);
 			await act(async () => countAnswers[0](21));
+		});
+
+		it("reads the grid on screen again without waiting for an abandoned filter's read", async () => {
+			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
+			await act(async () => {
+				countAnswers[0](21);
+				rowAnswers[0]('before');
+			});
+			await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('before'));
+			const filterKey = ['ins-1', 'data', 'dog', 'search_by_conditions', 'name = "rex"'];
+			let answerFilter!: (rows: string) => void;
+			void client.prefetchQuery({
+				queryKey: filterKey,
+				queryFn: () => new Promise<string>((resolve) => (answerFilter = resolve)),
+			});
+			await vi.waitFor(() => expect(client.getQueryState(filterKey)?.fetchStatus).toBe('fetching'));
+
+			invalidate();
+			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
+			await act(async () => rowAnswers[1]('after'));
+			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+			expect(client.getQueryState(filterKey)?.fetchStatus).toBe('fetching');
+
+			await act(async () => answerFilter('rex'));
+			await vi.waitFor(() => expect(client.getQueryState(filterKey)?.isInvalidated).toBe(true));
 		});
 
 		it('drops a count nothing shows once a running one has finished, rather than keep its total', async () => {

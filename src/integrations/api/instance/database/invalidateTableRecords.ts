@@ -7,6 +7,7 @@ import {
 	matchQuery,
 	type QueryClient,
 	type QueryFilters,
+	type QueryKey,
 	useMutation,
 	useMutationState,
 	useQueryClient,
@@ -165,19 +166,20 @@ export function useInvalidateTableRecords() {
 			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
 			// The table's reads, its count among them, aren't cancelled: one already running may predate the request, but
-			// Harper finishes a read the client abandons, so it finishes before they're sent again.
+			// Harper finishes a read the client abandons, so it finishes before it's sent again. Each read waits only for
+			// its own, and the request only for those on screen: an abandoned filter's read may never time out.
 			// The count isn't awaited, since an exact count can take far longer than the records it counts. One nothing
 			// asks for is dropped: Browse turns its exact count off on return, and would show this one's total.
 			void readsSettled(queryClient, exactCount).then(() => {
 				void queryClient.resetQueries({ ...exactCount, type: 'inactive' });
 				return queryClient.invalidateQueries(exactCount, { cancelRefetch: false });
 			});
-			await Promise.all([
-				readsSettled(queryClient, tableReads).then(() =>
-					queryClient.invalidateQueries(tableReads, { cancelRefetch: false })
-				),
-				queryClient.invalidateQueries(openRecord),
-			]);
+			const shownReads: Promise<void>[] = [];
+			for (const query of queryClient.getQueryCache().findAll(tableReads)) {
+				const read = readAgainOnceRead(queryClient, query.queryKey);
+				if (query.isActive()) { shownReads.push(read); }
+			}
+			await Promise.all([...shownReads, queryClient.invalidateQueries(openRecord)]);
 			// A lookup paused offline lets the invalidation resolve without it.
 			await readsSettled(queryClient, openRecord);
 		},
@@ -186,6 +188,12 @@ export function useInvalidateTableRecords() {
 
 function tableLabel(databaseName: string, tableName: string): string {
 	return `${JSON.stringify(databaseName)}.${JSON.stringify(tableName)}`;
+}
+
+async function readAgainOnceRead(queryClient: QueryClient, queryKey: QueryKey): Promise<void> {
+	const filters: QueryFilters = { queryKey, exact: true };
+	await readsSettled(queryClient, filters);
+	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
 }
 
 function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
