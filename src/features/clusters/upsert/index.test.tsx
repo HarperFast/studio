@@ -33,13 +33,15 @@ vi.mock('@/features/cluster/components/ClusterPageLayout', () => ({
 vi.mock('@/components/ContactUs', () => ({ ContactUs: () => 'contact us' }));
 vi.mock('@/components/ErrorComponent', () => ({ ErrorComponent: ({ title }: { title: string }) => <h2>{title}</h2> }));
 vi.mock('./ClusterForm', () => ({
-	ClusterForm: ({ defaultValues, startOffOnBilling, partialUpgrade, recordLocksOn }: {
+	ClusterForm: ({ defaultValues, startOffOnBilling, partialUpgrade, recordLocksOn, planEnded }: {
 		defaultValues: { regionPlans: unknown; recordLocks?: boolean };
 		startOffOnBilling: boolean;
 		partialUpgrade: unknown;
 		recordLocksOn?: boolean;
+		planEnded?: boolean;
 	}) => (
 		<output
+			data-plan-ended={String(planEnded)}
 			data-billing={startOffOnBilling}
 			data-partial={JSON.stringify(partialUpgrade ?? null)}
 			data-record-locks={String(recordLocksOn)}
@@ -134,6 +136,26 @@ describe('UpsertCluster', () => {
 		);
 		renderUpsert();
 		expect((await screen.findByRole('status')).getAttribute('data-default-record-locks')).toBe('true');
+	});
+
+	// The grace CTA opens the editor on the plan the cluster runs; buying that plan is what keeps it.
+	it('lets a cluster in its grace period resubmit the plan it is on', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		const inGrace = {
+			source: 'trial',
+			status: 'EXPIRED',
+			isActive: false,
+			currentStage: 'GRACE',
+			endsAt: '2026-08-01T00:00:00.000Z',
+			timeline: null,
+		};
+		route.context = {
+			organization,
+			cluster: { ...dedicatedCluster, status: 'RUNNING', grant: inGrace } as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect((await screen.findByRole('status')).getAttribute('data-plan-ended')).toBe('true');
 	});
 
 	it('still refuses to edit a cluster with a region it cannot resolve', async () => {

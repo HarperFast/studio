@@ -386,6 +386,10 @@ export function UpsertCluster() {
 		);
 	}
 
+	const expiry = cluster ? describeGrantExpiry(cluster) : null;
+	// Grace expired the grant while the cluster still runs, so buying the plan it is on keeps it.
+	const planEnded = !!expiry?.needsUpgrade || (expiry?.stage === 'GRACE' && expiry.offerUpgrade);
+
 	if (planTypes.length === 0) {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
@@ -428,7 +432,7 @@ export function UpsertCluster() {
 				currentPlanId={cluster?.plans?.[0]?.planId}
 				planLevelFloor={planLevelFloor}
 				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
-				planEnded={!!cluster && !!describeGrantExpiry(cluster)?.needsUpgrade}
+				planEnded={planEnded}
 				setSavedClusterState={setSavedClusterState}
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}
