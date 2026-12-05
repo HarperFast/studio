@@ -501,6 +501,7 @@ describe('ClusterForm — a label the catalogue no longer lists', () => {
 						clusterName: 'Preview',
 						abbreviatedName: '',
 						version: '5.2.13',
+						deploymentDescription: '',
 						performanceDescription: '',
 						fqdn: '',
 						instances: [],
@@ -528,7 +529,7 @@ describe('ClusterForm — a label the catalogue no longer lists', () => {
 	}
 
 	it('keeps a self-hosted form’s hosts while its label is missing', async () => {
-		const values = {
+		const values: Partial<UpsertClusterSchemaType> = {
 			deploymentDescription: 'Self-Hosted',
 			performanceDescription: 'Basic',
 			instances: [{ secure: 'true', fqdn: 'node-1.example.com', port: 9925 }],
