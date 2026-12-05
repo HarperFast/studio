@@ -119,8 +119,6 @@ describe('describeGrantExpiry', () => {
 				NOW,
 			);
 
-		// The same plan bought before the end only took effect after the cluster stopped, so the warning
-		// must not say a paid plan keeps it running.
 		it('offers keeping the plan, paid from the end, when central manager can schedule it', () => {
 			for (const stage of ['WARNED', 'FINAL_WARNING'] as const) {
 				const result = comp({ currentStage: stage, continueAsPaid: null });
@@ -160,8 +158,6 @@ describe('describeGrantExpiry', () => {
 		}
 	});
 
-	// Grace is the window before a corporate trial becomes a contract or a card, and its emails say
-	// "Upgrade now": the banner offering only "Contact us" contradicted them for seven days.
 	it('offers a plan during an enterprise grace period, and says when the cluster stops', () => {
 		const inGrace = grant({
 			isActive: false,
@@ -180,7 +176,6 @@ describe('describeGrantExpiry', () => {
 		);
 	});
 
-	// The final warning under a grace policy said the cluster stops at the end; it stops a week later.
 	it('names the stop date when it is not the end', () => {
 		const timeline = (shutdownInDays: number) => [
 			{ stage: 'SHUTDOWN' as const, dueAt: daysFromNow(shutdownInDays), applied: false },

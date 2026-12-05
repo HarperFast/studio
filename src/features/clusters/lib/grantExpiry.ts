@@ -35,10 +35,8 @@ export interface GrantExpiryDescription {
 	upgradeLabel?: string;
 }
 
-/** The `upgrade` search param that opens the cluster editor on Hobbyist. */
 export const HOBBYIST_UPGRADE = 'hobbyist';
 
-/** The `upgrade` search param that opens the cluster editor asking to keep a comp's plan. */
 export const KEEP_PLAN_UPGRADE = 'keep';
 
 /** Only a trial opens on Hobbyist: for anything bigger it is a smaller plan the editor greys out. */

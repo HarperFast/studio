@@ -9,8 +9,6 @@ vi.mock('@/config/apiClient', () => ({
 	apiClient: { get: vi.fn(() => new Promise(() => {})), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
-// An admin URL opened by an account that may not see it is redirected by the route, once, instead of by a
-// <Navigate> the shell rendered again on every render of the pending location, which froze the tab.
 function open(path: string, user: object) {
 	return createRouter({
 		routeTree: rootRouteTree,

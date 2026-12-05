@@ -240,7 +240,6 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
 
-	// A restored draft can hold another deployment; locked there, the customer couldn't move it back.
 	it('leaves it open while the form holds another deployment than the cluster runs', async () => {
 		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Dedicated', selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);

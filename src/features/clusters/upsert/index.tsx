@@ -244,7 +244,6 @@ export function UpsertCluster() {
 		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad);
 		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
 		const runsDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
-		// Arriving from the upgrade CTA opens on Hobbyist, unless the cluster runs a deployment Hobbyist isn't offered on.
 		const offersHobbyist = upgradingToHobbyist
 			&& (!runsDeployment || runsDeployment === hobbyistPlan?.deploymentDescription);
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
@@ -413,8 +412,7 @@ export function UpsertCluster() {
 	const planEnded = !!expiry?.needsUpgrade || (!!expiry?.offerUpgrade && !cluster?.grant?.isActive);
 
 	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
-	// Region catalogues overlap, so a retired hosted plan leaves no way to tell Dedicated from Colocated, and
-	// central-manager refuses a deployment change.
+	// central-manager refuses a deployment change, so the form can't open on a guessed one.
 	if (clusterId && mode !== 'version' && cluster?.plans?.length && !currentDeployment) {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
