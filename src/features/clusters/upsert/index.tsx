@@ -361,6 +361,32 @@ export function UpsertCluster() {
 		);
 	}
 
+	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
+	// central-manager refuses a deployment change, so the form can't open on a guessed deployment, nor on a retired
+	// plan's free trial default when its deployment offers no tier an existing cluster may pick.
+	const currentPlanListed = planTypes.some(planType => planType.id === cluster?.plans?.[0]?.planId);
+	const planUnavailable = !currentDeployment
+		|| (!currentPlanListed
+			&& !Object.keys(
+				selectablePlansByTier(deploymentToPerformanceToPlan[currentDeployment] ?? {}, { isExistingCluster: true }),
+			).length);
+	if (clusterId && mode !== 'version' && cluster?.plans?.length && planUnavailable) {
+		return (
+			<UpsertClusterLayout isEdit={!!clusterId}>
+				<ErrorComponent
+					title="Plan Unavailable"
+					error={{
+						message: (
+							<>
+								This cluster's plan is no longer offered, so it cannot be edited here. Please <ContactUs />.
+							</>
+						),
+					}}
+				/>
+			</UpsertClusterLayout>
+		);
+	}
+
 	// Editing with a region the form cannot resolve would save without it, which central-manager
 	// treats as removing that region — so the form refuses to open instead. A create (retrying a failed
 	// cluster) removes nothing and a version-only edit sends no region plans, so both open without it.
@@ -410,25 +436,6 @@ export function UpsertCluster() {
 	const expiry = cluster ? describeGrantExpiry(cluster) : null;
 	// Grace, or a failed conversion, can leave a running cluster with no live grant: buying its plan keeps it.
 	const planEnded = !!expiry?.needsUpgrade || (!!expiry?.offerUpgrade && !cluster?.grant?.isActive);
-
-	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
-	// central-manager refuses a deployment change, so the form can't open on a guessed one.
-	if (clusterId && mode !== 'version' && cluster?.plans?.length && !currentDeployment) {
-		return (
-			<UpsertClusterLayout isEdit={!!clusterId}>
-				<ErrorComponent
-					title="Plan Unavailable"
-					error={{
-						message: (
-							<>
-								This cluster's plan is no longer offered, so it cannot be edited here. Please <ContactUs />.
-							</>
-						),
-					}}
-				/>
-			</UpsertClusterLayout>
-		);
-	}
 
 	return (
 		<UpsertClusterLayout isEdit={!!clusterId} className="w-full max-w-6xl mx-auto">

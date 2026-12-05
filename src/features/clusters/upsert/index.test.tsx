@@ -251,6 +251,41 @@ describe('UpsertCluster', () => {
 		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
 	});
 
+	it('blames the retired plan, not its region, for a dedicated cluster it cannot place in a deployment', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				plans: [{ regionId: 'eu-ded', planId: 'retired-ded' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
+	});
+
+	it('refuses to edit a retired plan whose deployment offers no paid tier, rather than open on the trial', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.planTypes = [
+			{ ...colocatedPlan, id: 'trial', performanceDescription: 'Trial tier', priceUsd: 0 },
+			dedicatedPlan,
+		];
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				deploymentType: 'colocated',
+				plans: [{ regionId: 'us-1', planId: 'retired-colo' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
+	});
+
 	it('keeps a dedicated trial on its deployment when it arrives from the Hobbyist upgrade', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
 		route.search = { upgrade: 'hobbyist' };
