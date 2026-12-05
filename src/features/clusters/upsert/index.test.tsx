@@ -161,6 +161,24 @@ describe('UpsertCluster', () => {
 		expect((await screen.findByRole('status')).getAttribute('data-plan-ended')).toBe('true');
 	});
 
+	// The banner says to choose a plan to try again, and the conversion left no live grant behind.
+	it('lets a cluster whose conversion failed resubmit the plan it is on', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		const lapsed = { source: 'purchased', status: 'EXPIRED', isActive: false, currentStage: null, timeline: null };
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				conversionState: 'FAILED',
+				grant: lapsed,
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect((await screen.findByRole('status')).getAttribute('data-plan-ended')).toBe('true');
+	});
+
 	// The catalogue hides a retired plan, so the form would otherwise open on the default deployment.
 	it('opens a self-hosted cluster on a retired plan as self-hosted', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };

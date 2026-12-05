@@ -391,8 +391,8 @@ export function UpsertCluster() {
 	}
 
 	const expiry = cluster ? describeGrantExpiry(cluster) : null;
-	// Grace expired the grant while the cluster still runs, so buying the plan it is on keeps it.
-	const planEnded = !!expiry?.needsUpgrade || (expiry?.stage === 'GRACE' && expiry.offerUpgrade);
+	// Grace, or a failed conversion, can leave a running cluster with no live grant: buying its plan keeps it.
+	const planEnded = !!expiry?.needsUpgrade || (!!expiry?.offerUpgrade && !cluster?.grant?.isActive);
 
 	if (planTypes.length === 0) {
 		return (
