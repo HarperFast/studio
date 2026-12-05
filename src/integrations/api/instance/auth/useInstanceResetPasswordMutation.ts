@@ -26,7 +26,6 @@ interface InstanceResetPasswordParams {
 	newPassword: string;
 	tempPassword: string | undefined;
 	sealedSetup?: SealedSetupCapability;
-	/** The members could seal, but central manager has not filled in a version and one key for all of them yet. */
 	clusterKeyPending?: boolean;
 }
 
@@ -179,10 +178,16 @@ async function finishSetupSealed(
 ): Promise<InstanceResetPasswordResponse> {
 	authStore.signOutEntitiesLocally(signInIds);
 	const signOutGeneration = authStore.getSignOutGeneration(clusterId);
+	const throwIfSignedOut = () => {
+		if (authStore.getSignOutGeneration(clusterId) !== signOutGeneration) {
+			throw new Error("Couldn't finish setup: the cluster was signed out while it ran. Sign in and try again.");
+		}
+	};
 	// The members hold the key by its fingerprint; a cached key with another is stale, and one that stays different
 	// after a fresh read is a cluster whose key is changing under setup.
 	let key = await queryClient.ensureQueryData(clusterKeyQuery(clusterId));
 	if (key.fingerprint !== keyFingerprint) {
+		throwIfSignedOut();
 		key = await refetchClusterKey(queryClient, clusterId);
 		if (key.fingerprint !== keyFingerprint) {
 			throw new Error(
@@ -191,12 +196,6 @@ async function finishSetupSealed(
 		}
 	}
 	const instanceClient = getInstanceClient({ id: instanceId, forceFabricConnect: true });
-	// A sign-out stops the work it would otherwise do in the user's name; each step a retry can resume from.
-	const throwIfSignedOut = () => {
-		if (authStore.getSignOutGeneration(clusterId) !== signOutGeneration) {
-			throw new Error("Couldn't finish setup: the cluster was signed out while it ran. Sign in and try again.");
-		}
-	};
 	const refreshKey = async () => (key = await refetchClusterKey(queryClient, clusterId));
 	// Fields mode, so central manager's proxy log records which operation ran; usernames and passwords stay sealed.
 	const seal = (op: SealableOperation) =>
@@ -219,20 +218,23 @@ async function finishSetupSealed(
 			throw new Error("Couldn't finish setup: the cluster's user list could not be read.");
 		}
 		const users = listed as LocalUser[];
-		const earlierAdmin = users.find((user) =>
-			user.role?.permission?.super_user === true
-			&& user.active
-			&& user.username !== defaultClusterUsername
-			&& user.username !== desiredUsername
-		);
+		const existing = users.find((user) => user.username === desiredUsername);
+		const existingIsAdmin = existing?.role?.permission?.super_user === true && !!existing.active;
+		// A new name, or the provisioning account kept, beside an earlier attempt's admin is refused; an admin an attempt
+		// made is adopted, so a cluster where overlapping attempts left two can still finish with either.
+		const earlierAdmin = !(existingIsAdmin && desiredUsername !== defaultClusterUsername)
+			&& users.find((user) =>
+				user.role?.permission?.super_user === true
+				&& user.active
+				&& user.username !== defaultClusterUsername
+			);
 		if (earlierAdmin) {
 			throw new Error(
 				`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
 			);
 		}
-		const existing = users.find((user) => user.username === desiredUsername);
 		// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
-		if (existing && (existing.role?.permission?.super_user !== true || !existing.active)) {
+		if (existing && !existingIsAdmin) {
 			throw new Error(
 				`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
 			);

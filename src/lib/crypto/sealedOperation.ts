@@ -93,7 +93,6 @@ async function hashOperationText(text: string): Promise<string> {
 	return toBase64(new Uint8Array(await requireSubtle().digest('SHA-256', ab(new TextEncoder().encode(text)))));
 }
 
-/** One sealed leaf: the value's JSON text under the response key, bound to its location by the additional data. */
 async function sealValue(
 	value: unknown,
 	key: CryptoKey,

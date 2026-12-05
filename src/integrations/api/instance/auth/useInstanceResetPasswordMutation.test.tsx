@@ -814,6 +814,18 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		expect(sealedNode.operations).toEqual(['list_users', 'add_user', 'list_users', 'add_user']);
 	});
 
+	it('finishes with either admin when overlapping attempts left two, but adds no third', async () => {
+		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
+		sealedNode.users.set(OWNER, { password: 'earlier', superUser: true, active: true });
+
+		await expect(sealed('carol@example.com')).rejects.toThrow('admin user is already');
+		expect(sealedNode.users.has('carol@example.com')).toBe(false);
+
+		const { user } = await sealed(OWNER);
+		expect(user?.username).toBe(OWNER);
+		expect(sealedNode.users.has(defaultClusterUsername)).toBe(false);
+	});
+
 	it('is not stopped by an inactive super user another attempt left', async () => {
 		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: false });
 

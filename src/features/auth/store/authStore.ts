@@ -805,9 +805,12 @@ class AuthStore {
 			// Couldn't establish either mode — clear the half-resolved state so we retry next time. Only
 			// this resolution's own: after a sign-out, or while this one was still minting, a newer one for the same
 			// id may have claimed it.
-			// A token-backed resolution that never claimed has no state of its own to clear.
+			// A token-backed resolution that never claimed has no state of its own to clear, and a connection setup's tokens
+			// made holds an identity no proxy mint restores, so only a claim or a sign-out replaces it.
+			const current = this.fabricConnectAuth.get(id);
 			const ownsState = claimedGeneration === undefined
-				? !tokens && this.getSignOutGeneration(id) === signOutGeneration
+				? !tokens && !(current?.mode === 'direct' && current.subject !== undefined)
+					&& this.getSignOutGeneration(id) === signOutGeneration
 					&& this.getConnectionGeneration(id) === entryGeneration
 				: this.getConnectionGeneration(id) === claimedGeneration;
 			if (ownsState) {

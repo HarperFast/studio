@@ -31,7 +31,6 @@ export function sealedSetupCapability(cluster: Cluster | undefined): SealedSetup
 	return { keyFingerprint, instanceId: (live.find((instance) => !instance.leaderFqdn) ?? live[0]).id };
 }
 
-/** The members could seal, or have not reported a version yet, but do not all carry one key. */
 export function clusterKeyPending(cluster: Cluster | undefined): boolean {
 	const live = liveMembers(cluster);
 	return !!live

@@ -240,6 +240,26 @@ describe('authStore.establishFabricConnectAuth', () => {
 			expect(authStore.hasResolvedFabricConnect('ins-1')).toBe(true);
 		});
 
+		it('is not erased by an ordinary connect that starts after it claimed and fails before claiming', async () => {
+			let answerDirect: (value: unknown) => void = () => undefined;
+			getInstanceUserInfo.mockImplementationOnce(() =>
+				new Promise((resolve) => {
+					answerDirect = resolve;
+				})
+			);
+			createInstanceAuthenticationTokens.mockRejectedValueOnce(new Error('proxy down'));
+			const withTokens = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+			await vi.waitFor(() => expect(getInstanceUserInfo).toHaveBeenCalledTimes(1));
+
+			await expect(authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL })).rejects.toThrow(
+				'proxy down',
+			);
+			answerDirect(directUser);
+
+			await expect(withTokens).resolves.toBe(directUser);
+			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
+		});
+
 		it('does not record its user over a connection that replaced it while it was verifying', async () => {
 			let answerDirect: (value: unknown) => void = () => undefined;
 			getInstanceUserInfo.mockImplementation((
@@ -433,7 +453,6 @@ describe('authStore.establishFabricConnectAuth with a read-only (scoped) token',
 });
 
 describe("authStore.recoverExpiredOperationToken on a connection setup's tokens made", () => {
-	/** An operation token as Harper signs it, enough for its `username` claim to be read. */
 	function tokenFor(username: string, issuedAt = 1) {
 		const claims = btoa(JSON.stringify({ username, iat: issuedAt })).replace(/=+$/, '').replace(/\+/g, '-')
 			.replace(/\//g, '_');

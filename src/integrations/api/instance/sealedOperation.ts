@@ -110,6 +110,7 @@ export async function runSealedOperation(
 				continue;
 			}
 			if (refusal?.status === 409 && typeof detail?.custody_fingerprint === 'string' && refreshKey && !keyRetried) {
+				throwIfCancelled?.();
 				currentKey = await refreshKey();
 				keyRetried = true;
 				continue;

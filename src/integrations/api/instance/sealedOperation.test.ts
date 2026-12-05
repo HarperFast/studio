@@ -47,7 +47,6 @@ function refusal(status: number, data: Record<string, unknown>) {
 	});
 }
 
-/** The node: its clock may be skewed from the browser's, and it answers each sealed operation through `execute`. */
 const node = {
 	clockSkewMs: 0,
 	custody: false,
@@ -329,14 +328,25 @@ describe(runSealedOperation, () => {
 		cancelled = false;
 		vi.mocked(instanceClient.post).mockClear();
 		vi.mocked(instanceClient.post).mockRejectedValueOnce(refusal(409, { custody_fingerprint: 'fp-other' }));
-		const refreshKey = async () => {
+		const refreshKey = vi.fn(async () => {
 			cancelled = true;
 			return key;
-		};
+		});
 		await expect(runSealedOperation({ instanceClient, op, key, refreshKey, throwIfCancelled })).rejects.toThrow(
 			'signed out',
 		);
 		expect(instanceClient.post).toHaveBeenCalledTimes(1);
+
+		cancelled = false;
+		refreshKey.mockClear();
+		vi.mocked(instanceClient.post).mockImplementationOnce(() => {
+			cancelled = true;
+			return Promise.reject(refusal(409, { custody_fingerprint: 'fp-other' }));
+		});
+		await expect(runSealedOperation({ instanceClient, op, key, refreshKey, throwIfCancelled })).rejects.toThrow(
+			'signed out',
+		);
+		expect(refreshKey).not.toHaveBeenCalled();
 	});
 
 	it('does not take a server clock that is not a finite number', async () => {
