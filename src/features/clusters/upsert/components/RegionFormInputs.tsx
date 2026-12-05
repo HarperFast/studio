@@ -127,7 +127,7 @@ export function RegionFormInputs({
 	const availableRegionNames = useMemo(() => Object.keys(regionNameToLatencyToRegion).sort(), [
 		regionNameToLatencyToRegion,
 	]);
-	const isDedicated = form.watch('deploymentDescription')?.startsWith('Dedicated');
+	const isDedicated = selectedPlan?.deploymentType === 'dedicated';
 	const entryRegionId = form.watch(`regionPlans.${index}.regionId`);
 	const entryQuantity = form.watch(`regionPlans.${index}.quantity`);
 	const resolved = regionLookup.get(entryRegionId);

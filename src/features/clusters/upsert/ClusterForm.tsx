@@ -44,7 +44,7 @@ import { z } from 'zod';
 import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
-import { ClusterDeployment, movesDeployment } from './lib/clusterDeployment';
+import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
@@ -189,7 +189,8 @@ export function ClusterForm({
 	const refineZod = useCallback((data: UpsertClusterSchemaType, ctx: z.RefinementCtx) => {
 		const names = new Set();
 		const selectedPlan = deploymentToPerformanceToPlan?.[data.deploymentDescription]?.[data.performanceDescription];
-		const isSelfManaged = data.deploymentDescription === 'Self-Hosted';
+		const deploymentType = deploymentTypeOf(data.deploymentDescription, deploymentToPerformanceToPlan);
+		const isSelfManaged = deploymentType === 'self-hosted';
 		// A version edit submits neither regions nor instances, so a stale draft cannot block it.
 		if (mode === 'version') {
 			// The picker disables these, but one picked before the live read showed record locks on stays picked.
@@ -237,7 +238,7 @@ export function ClusterForm({
 					message: 'Only one free cluster is allowed per organization.',
 				});
 			}
-			const regionLookup = selectedPlan?.deploymentDescription !== 'Dedicated'
+			const regionLookup = deploymentType !== 'dedicated'
 				? colocatedRegionLookup
 				: dedicatedRegionLookup;
 			let totalInstances = 0;
@@ -419,6 +420,7 @@ export function ClusterForm({
 	const abbreviatedName = form.watch('abbreviatedName');
 	const selectedVersion = form.watch('version');
 	const selectedDeployment = form.watch('deploymentDescription');
+	const selectedDeploymentType = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan);
 	const deploymentMoved = !!clusterId
 		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
 	useEffect(function sayWhyADraftsDeploymentIsRefused() {
@@ -448,23 +450,19 @@ export function ClusterForm({
 		}
 	}, [clusterId, form, selectedVersion]);
 
-	const regionNameToLatencyToRegion = selectedDeployment !== 'Dedicated'
-		? colocatedRegionNameToLatencyToRegion
-		: dedicatedRegionNameToLatencyToRegion;
-	const regionLocations = selectedDeployment !== 'Dedicated'
-		? regionLocationsColocated
-		: regionLocationsDedicated;
-	const regionLookup = selectedDeployment !== 'Dedicated'
-		? colocatedRegionLookup
-		: dedicatedRegionLookup;
+	const dedicatedSelected = selectedDeploymentType === 'dedicated';
+	const regionNameToLatencyToRegion = dedicatedSelected
+		? dedicatedRegionNameToLatencyToRegion
+		: colocatedRegionNameToLatencyToRegion;
+	const regionLocations = dedicatedSelected ? regionLocationsDedicated : regionLocationsColocated;
+	const regionLookup = dedicatedSelected ? dedicatedRegionLookup : colocatedRegionLookup;
 
 	useEffect(function syncInstancesAndRegionsWithSelfManagedSelection() {
 		const values = form.getValues();
-		const isSelfManaged = selectedDeployment === 'Self-Hosted';
 		if (!selectedDeployment) {
 			return;
 		}
-		if (isSelfManaged) {
+		if (selectedDeploymentType === 'self-hosted') {
 			if (values.abbreviatedName) {
 				form.setValue('abbreviatedName', '');
 			}
@@ -491,7 +489,7 @@ export function ClusterForm({
 				pickDefaultDeploymentPerformanceAndRegionPlans(form, planTypes, regionLocations);
 			}
 		}
-	}, [form, planTypes, regionLocations, selectedDeployment]);
+	}, [form, planTypes, regionLocations, selectedDeployment, selectedDeploymentType]);
 
 	const calculatedNames = useMemo(() => {
 		const suggestedAbbreviatedName = collapseKebabsToMaxLength(
@@ -547,7 +545,7 @@ export function ClusterForm({
 	// A live comp waives the card for exactly what its shape names — the test central-manager applies.
 	const coveredByComp = useMemo(() => {
 		if (!clusterId || currentGrant?.source !== 'comped' || !currentGrant.isActive) { return false; }
-		const rows = selectedDeployment === 'Self-Hosted'
+		const rows = selectedDeploymentType === 'self-hosted'
 			? selectedInstances.map(() => ({ regionId: null }))
 			: selectedRegionPlans.map((rp) => {
 				const region = regionLookup.get(rp.regionId);
@@ -558,7 +556,7 @@ export function ClusterForm({
 		clusterId,
 		currentGrant,
 		regionLookup,
-		selectedDeployment,
+		selectedDeploymentType,
 		selectedInstances,
 		selectedPlan,
 		selectedRegionPlans,
@@ -602,19 +600,18 @@ export function ClusterForm({
 		lockedByGrant,
 	]);
 
-	const remapFromDeployment = useRef(selectedDeployment);
+	const remapFromDeploymentType = useRef(selectedDeploymentType);
 	useEffect(function syncRegionSelectionsWithPossibleRegions() {
-		const isSelfManaged = selectedDeployment === 'Self-Hosted';
 		// Blanking a frozen region leaves the form unsatisfiable: the control is disabled, so nothing
 		// can put a value back, and the schema requires one. The cluster is running in that region
 		// whether or not it currently accepts new placements.
 		if (regionSetFrozen || lockedByGrant) { return; }
-		if (isSelfManaged || !regionLookup.size || !selectedRegionPlans.length) {
+		if (selectedDeploymentType === 'self-hosted' || !regionLookup.size || !selectedRegionPlans.length) {
 			return;
 		}
 		// Only a deployment switch remaps: a refetch that drops a tier must not swap it for a sibling.
-		const deploymentSwitched = remapFromDeployment.current !== selectedDeployment;
-		remapFromDeployment.current = selectedDeployment;
+		const deploymentSwitched = remapFromDeploymentType.current !== selectedDeploymentType;
+		remapFromDeploymentType.current = selectedDeploymentType;
 		if (!deploymentSwitched) {
 			return;
 		}
@@ -651,7 +648,7 @@ export function ClusterForm({
 		regionLocations,
 		regionLookup,
 		regionSetFrozen,
-		selectedDeployment,
+		selectedDeploymentType,
 		selectedRegionPlans,
 	]);
 
@@ -664,7 +661,7 @@ export function ClusterForm({
 
 	const totalPrice = !selectedPlan?.priceUsd
 		? 0
-		: selectedDeployment === 'Self-Hosted'
+		: selectedDeploymentType === 'self-hosted'
 		? selectedInstances.length * selectedPlan.priceUsd
 		: selectedRegionPlans.reduce((total, entry) => {
 			const region = regionLookup.get(entry.regionId);
@@ -683,7 +680,7 @@ export function ClusterForm({
 		`${instance.fqdn}:${instance.port || defaultOperationsApiPort}:${instance.secure}`;
 	const currentInstanceKeys = currentInstances.map(instanceKey).sort();
 	const selectedInstanceKeys = selectedInstances.map(instanceKey).sort();
-	const instancesUnchanged = selectedDeployment !== 'Self-Hosted'
+	const instancesUnchanged = selectedDeploymentType !== 'self-hosted'
 		|| (currentInstanceKeys.length === selectedInstanceKeys.length
 			&& currentInstanceKeys.every((key, index) => key === selectedInstanceKeys[index]));
 	useEffect(function dropKeepIntentOnceInstancesChange() {
@@ -701,17 +698,17 @@ export function ClusterForm({
 
 	const onStartSaving = useCallback(({
 		creating,
-		deploymentDescription,
+		dedicated,
 	}: {
 		creating: boolean;
-		deploymentDescription: string;
+		dedicated: boolean;
 	}) =>
 		toast.message(creating ? 'Creating Cluster' : 'Updating Cluster', {
 			description: (
 				<EstimatedProgressBar
 					message="This may take a little bit, hold tight!"
 					lateMessage="Still working on it... why don't you grab a coffee, and I'll let you know when it's done?"
-					duration={deploymentDescription === 'Dedicated' ? 60_000 : 5_000}
+					duration={dedicated ? 60_000 : 5_000}
 				/>
 			),
 			duration: 0,
@@ -810,7 +807,8 @@ export function ClusterForm({
 		const plans: ClusterUpsertRegionPlan[] = [];
 		const plan = deploymentToPerformanceToPlan[formData.deploymentDescription]?.[formData.performanceDescription];
 
-		const isSelfManaged = formData.deploymentDescription === 'Self-Hosted';
+		const deploymentType = deploymentTypeOf(formData.deploymentDescription, deploymentToPerformanceToPlan);
+		const isSelfManaged = deploymentType === 'self-hosted';
 		// A comp is claimed with its shape, not with what the pickers show: the server admits the claim
 		// only when the pairs match exactly, and the pickers can carry one plan where a shape may carry two.
 		const shape = !clusterId ? selectedGrant?.shape ?? [] : [];
@@ -847,7 +845,7 @@ export function ClusterForm({
 			}
 		}
 		setSavedClusterState(null);
-		const toastId = onStartSaving({ creating: !clusterId, deploymentDescription: formData.deploymentDescription });
+		const toastId = onStartSaving({ creating: !clusterId, dedicated: deploymentType === 'dedicated' });
 		const clearToast = () => toast.dismiss(toastId);
 		const release = () => {
 			submitInFlight.current = false;

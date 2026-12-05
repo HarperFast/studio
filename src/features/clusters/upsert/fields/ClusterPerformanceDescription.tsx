@@ -14,7 +14,7 @@ export function ClusterPerformanceDescription({
 	availablePerformanceDescriptions,
 	disabled,
 	form,
-	selectedDeployment,
+	isSelfManaged,
 }: {
 	disabled?: boolean;
 	availablePerformanceDescriptions: {
@@ -24,7 +24,7 @@ export function ClusterPerformanceDescription({
 		disabledReason?: string;
 	}[];
 	form: UseFormReturn<z.infer<typeof UpsertClusterSchema>>;
-	selectedDeployment: string;
+	isSelfManaged: boolean;
 }) {
 	return (
 		<FormField
@@ -33,7 +33,7 @@ export function ClusterPerformanceDescription({
 			render={({ field }) => (
 				<FormItem className="col-span-3">
 					<FormLabel className="pb-1">
-						{selectedDeployment.startsWith('Self') ? 'Support' : 'Performance'} &amp; Usage
+						{isSelfManaged ? 'Support' : 'Performance'} &amp; Usage
 					</FormLabel>
 
 					<Suspense fallback={<TextLoadingSkeleton />}>

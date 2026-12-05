@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clusterDeployment, movesDeployment } from './clusterDeployment';
+import { clusterDeployment, deploymentTypeOf, movesDeployment } from './clusterDeployment';
 
 const PLANS = [
 	{ id: 'level-1', deploymentType: 'dedicated', deploymentDescription: 'Dedicated' },
@@ -65,5 +65,13 @@ describe(movesDeployment, () => {
 	it('treats a label the catalogue lacks as a move, and an unknown deployment as none', () => {
 		expect(movesDeployment(DEDICATED, 'Retired', CATALOGUE)).toBe(true);
 		expect(movesDeployment(null, 'Shared', CATALOGUE)).toBe(false);
+	});
+});
+
+describe(deploymentTypeOf, () => {
+	it('reads a label’s type from its plans, and nothing for a label the catalogue lacks', () => {
+		const catalogue = { 'On your servers': { Basic: { deploymentType: 'self-hosted' } } };
+		expect(deploymentTypeOf('On your servers', catalogue)).toBe('self-hosted');
+		expect(deploymentTypeOf('Self-Hosted', catalogue)).toBeUndefined();
 	});
 });

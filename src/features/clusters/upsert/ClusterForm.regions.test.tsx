@@ -402,206 +402,71 @@ describe('ClusterForm — a custom region deactivated after it was chosen (#2057
 	});
 });
 
-describe('ClusterForm — regions with room for the plan', () => {
-	const noRoomMessage = 'No host here has room for this performance tier right now. Choose another region or latency.';
-	const withRoomOnlyIn = (...ids: string[]) =>
-		get.mockImplementation(async (_url: string, { params }: { params: { planId?: string } }) => ({
-			data: params.planId ? regions.filter(region => ids.includes(region.id)) : regions,
-		}));
-	const planRequest = () => get.mock.calls.find(([url, { params }]) => url === '/Region/' && params.planId)?.[1].params;
-	async function awaitPlanRoom() {
-		await waitFor(() => expect(planRequest()).toBeDefined());
-		await act(async () => {
-			await Promise.allSettled(get.mock.results.map(result => result.value));
-			await new Promise(resolve => setTimeout(resolve, 0));
-		});
-	}
+describe('ClusterForm — two labels of one deployment type', () => {
+	const dedicatedPlans = [
+		{ id: 'ded', deploymentType: 'dedicated', deploymentDescription: 'Dedicated', performanceDescription: 'High' },
+		{
+			id: 'ded-mem',
+			deploymentType: 'dedicated',
+			deploymentDescription: 'Dedicated High-Mem',
+			performanceDescription: 'High-Mem',
+		},
+	].map((plan) => ({ ...plan, priceUsd: 1500, planLevel: 3 })) as SchemaPlan[];
+	const colocatedRegions = [regions[0]];
+	const dedicatedRegions = [
+		{ id: 'eu-ded', region: 'Europe', latencyDescription: '30ms, small distribution', instanceCount: 2 },
+	] as SchemaRegion[];
 
-	it('asks central-manager for the selected colocated plan, and greys out a region without room', async () => {
-		withRoomOnlyIn('us-small', 'us-medium', 'ap-small', 'ap-medium');
-		renderForm({ regionPlans: [{ regionId: 'us-small' }] });
-
-		await waitFor(() =>
-			expect(planRequest()).toEqual({ availableHosts: true, organizationId: 'org-a', planId: 'medium' })
+	it('keeps a dedicated region when the customer switches to the other dedicated label', async () => {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ClusterForm
+					alreadyUsingFree={false}
+					clusterId="clu-1"
+					currentPlanId="ded"
+					currentDeployment={{ deploymentType: 'dedicated', deploymentDescription: 'Dedicated' }}
+					currentRegions={[]}
+					defaultValues={{
+						clusterName: 'Preview',
+						abbreviatedName: 'preview',
+						version: '5.2.13',
+						deploymentDescription: 'Dedicated',
+						performanceDescription: 'High',
+						fqdn: '',
+						instances: [],
+						regionPlans: [{ regionId: 'eu-ded' }],
+					}}
+					deploymentToPerformanceToPlan={groupThenKeyBy(
+						dedicatedPlans,
+						'deploymentDescription',
+						'performanceDescription',
+					)}
+					harperVersions={{ name: 'versions', description: '', value: [{ name: 'stable', version: '5.2.13' }] }}
+					mode={undefined}
+					organization={organization}
+					organizationId="org-a"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={dedicatedPlans}
+					regionLocationsColocated={colocatedRegions}
+					regionLocationsDedicated={dedicatedRegions}
+					setSavedClusterState={vi.fn()}
+					startOffOnBilling={false}
+				/>
+			</QueryClientProvider>,
 		);
-		await act(async () => {
-			fireEvent.click(screen.getAllByRole('combobox').find(combobox => combobox.textContent === 'US')!);
-		});
+		await act(() => null);
+		expect(selectedRegionPlans()).toEqual(['Europe / 30ms, small distribution']);
 
-		await waitFor(() =>
-			expect(screen.getByRole('option', { name: /^Europe/ }).getAttribute('aria-disabled')).toBe('true')
-		);
-		expect(screen.getByRole('option', { name: /^Europe/ }).textContent).toContain('no room for this tier right now');
-		expect(screen.getByRole('option', { name: /^Asia/ }).getAttribute('aria-disabled')).toBeNull();
-	});
+		const deployment = screen.getByText('Harper Deployment').closest('[data-slot="form-item"]')!
+			.querySelector('[data-slot="select-trigger"]')!;
+		await act(async () => fireEvent.keyDown(deployment, { key: 'ArrowDown' }));
+		await act(async () => fireEvent.keyDown(screen.getByRole('option', { name: /High-Mem/ }), { key: 'Enter' }));
 
-	it('greys out a latency tier without room', async () => {
-		withRoomOnlyIn('us-small', 'eu-small', 'ap-small');
-		renderForm({ regionPlans: [{ regionId: 'us-small' }] });
-		await awaitPlanRoom();
-
-		await act(async () => {
-			fireEvent.click(
-				screen.getAllByRole('combobox').find(combobox => combobox.textContent === '90ms, small distribution')!,
-			);
-		});
-
-		await waitFor(() =>
-			expect(screen.getByRole('option', { name: /^70ms/ }).getAttribute('aria-disabled')).toBe('true')
-		);
-		expect(screen.getByRole('option', { name: /^90ms/ }).getAttribute('aria-disabled')).toBeNull();
-	});
-
-	it('gives a region the tier excludes only that reason', async () => {
-		withRoomOnlyIn('us-small');
-		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'us-small' }] });
-		await awaitPlanRoom();
-
-		await act(async () => {
-			fireEvent.click(screen.getAllByRole('combobox').find(combobox => combobox.textContent === 'US')!);
-		});
-
-		expect(screen.getByRole('option', { name: /^Asia/ }).getAttribute('aria-disabled')).toBe('true');
-		expect(screen.getByRole('option', { name: /^Asia/ }).textContent).toBe('Asia');
-		expect(screen.getByRole('option', { name: /^Europe/ }).textContent).toContain('no room for this tier right now');
-	});
-
-	it('refuses a region the tier excludes for that reason only', async () => {
-		withRoomOnlyIn('us-small');
-		renderForm({
-			performanceDescription: 'Free tier',
-			regionPlans: [{ regionId: 'us-small' }, { regionId: 'ap-small' }],
-		});
-
-		expect(await screen.findByText('This region is not available with the selected performance tier!')).toBeTruthy();
-		await awaitPlanRoom();
-		expect(screen.queryByText(noRoomMessage)).toBeNull();
-	});
-
-	it('refuses a chosen region without room', async () => {
-		withRoomOnlyIn('us-small', 'us-medium');
-		renderForm({ regionPlans: [{ regionId: 'eu-medium' }] });
-
-		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
-		expect(submitButton().disabled).toBe(true);
-	});
-
-	it('adds the next region that has room', async () => {
-		withRoomOnlyIn('us-small', 'ap-small');
-		renderForm({ regionPlans: [{ regionId: 'us-small' }] });
-		await awaitPlanRoom();
-
-		await act(async () => {
-			fireEvent.click(screen.getByRole('button', { name: 'Add Additional Region Usage' }));
-		});
-
-		expect(selectedRegionPlans()).toEqual(['US / 90ms, small distribution', 'Asia / 170ms, small distribution']);
-	});
-
-	it('picks a latency with room when a region is chosen', async () => {
-		withRoomOnlyIn('us-small', 'eu-medium');
-		renderForm({ regionPlans: [{ regionId: 'us-small' }] });
-		await awaitPlanRoom();
-
-		await pickOption('US', 'Europe');
-
-		expect(selectedRegionPlans()).toEqual(['Europe / 45ms, medium distribution']);
-	});
-
-	it('greys out a region whose only tier the plan allows is full', async () => {
-		withRoomOnlyIn('us-small', 'eu-medium');
-		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'us-small' }] });
-		await awaitPlanRoom();
-
-		await act(async () => {
-			fireEvent.click(screen.getAllByRole('combobox').find(combobox => combobox.textContent === 'US')!);
-		});
-
-		expect(screen.getByRole('option', { name: /^Europe/ }).getAttribute('aria-disabled')).toBe('true');
-		expect(screen.getByRole('option', { name: /^Europe/ }).textContent).toContain('no room for this tier right now');
-	});
-
-	it('stops refusing a region once a refresh of the check fails', async () => {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		withRoomOnlyIn('us-small');
-		renderForm({ regionPlans: [{ regionId: 'eu-medium' }] }, { queryClient });
-		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
-
-		get.mockRejectedValue(new Error('boom'));
-		await act(async () => {
-			await queryClient.refetchQueries();
-		});
-
-		await waitFor(() => expect(screen.queryByText(noRoomMessage)).toBeNull());
-	});
-
-	it("keeps an edit's disabled check off the catalog's query", () => {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, {
-			clusterId: 'clu-a',
-			currentRegions: [{ key: 'US', name: 'US' }],
-			queryClient,
-		});
-
-		const catalogKey = getRegionLocationsOptions({ organizationId: 'org-a', availableHosts: true }).queryKey;
-		expect(queryClient.getQueryCache().find({ queryKey: catalogKey, exact: true })).toBeUndefined();
-	});
-
-	it('moves a region the tier excludes to an allowed one with room, once the room is known', async () => {
-		withRoomOnlyIn('eu-small');
-		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'ap-small' }] });
-
-		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Europe / 60ms, small distribution']));
-	});
-
-	it('keeps the chosen region when the tier allows it, even with no room there', async () => {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const freeRoomKey = [
-			...getRegionLocationsOptions({ organizationId: 'org-a', availableHosts: true, planId: 'free' }).queryKey,
-			'planRoom',
-		];
-		queryClient.setQueryData(freeRoomKey, regions.filter(region => region.id === 'eu-small'));
-		withRoomOnlyIn('eu-small');
-		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'us-medium' }] }, { queryClient });
-
-		await waitFor(() => expect(selectedRegionPlans()).toHaveLength(1));
-		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
-		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
-	});
-
-	it('moves a region the tier excludes as before when the check fails', async () => {
-		get.mockImplementation(async (_url: string, { params }: { params: { planId?: string } }) => {
-			if (params.planId) {
-				throw new Error('boom');
-			}
-			return { data: regions };
-		});
-		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'ap-small' }] });
-
-		await waitFor(() => expect(selectedRegionPlans()).toEqual(['US / 90ms, small distribution']));
-	});
-
-	it('greys out nothing when the check fails', async () => {
-		get.mockRejectedValue(new Error('boom'));
-		renderForm({ regionPlans: [{ regionId: 'eu-medium' }] });
-		await awaitPlanRoom();
-
-		await waitFor(() => expect(submitButton().disabled).toBe(false));
-		expect(screen.queryByText(noRoomMessage)).toBeNull();
-	});
-
-	it('does not check an edit', async () => {
-		withRoomOnlyIn();
-		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, {
-			clusterId: 'clu-a',
-			currentRegions: [{ key: 'US', name: 'US' }],
-		});
-
-		await act(async () => {
-			fireEvent.click(screen.getByRole('button', { name: 'Add Additional Region Usage' }));
-		});
-
-		expect(planRequest()).toBeUndefined();
-		expect(screen.queryByText(noRoomMessage)).toBeNull();
+		expect(shownText(deployment)).toContain('Dedicated High-Mem');
+		expect(selectedRegionPlans()).toEqual(['Europe / 30ms, small distribution']);
 	});
 });

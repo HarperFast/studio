@@ -33,7 +33,7 @@ import { buildUpgradeVersionOptions } from './lib/buildUpgradeVersionOptions';
 import {
 	calculateDefaultDeploymentPerformanceAndRegionPlans,
 } from './lib/calculateDefaultDeploymentPerformanceAndRegionPlans';
-import { clusterDeployment } from './lib/clusterDeployment';
+import { clusterDeployment, deploymentTypeOf } from './lib/clusterDeployment';
 import { regionCohortsOfPlans } from './lib/describeRegionSwap';
 import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
@@ -210,7 +210,9 @@ export function UpsertCluster() {
 		if (savedClusterState) {
 			if (isUpsertClusterSchema(savedClusterState)) {
 				const draftLookup = buildRegionLookup(
-					savedClusterState.deploymentDescription !== 'Dedicated' ? regionLocationsColocated : regionLocationsDedicated,
+					deploymentTypeOf(savedClusterState.deploymentDescription, deploymentToPerformanceToPlan) !== 'dedicated'
+						? regionLocationsColocated
+						: regionLocationsDedicated,
 					organizationRegions,
 					cloudProvider,
 				);
@@ -253,7 +255,7 @@ export function UpsertCluster() {
 					{ isExistingCluster: true },
 				),
 			).sort(sortByField('priceUsd'))[0];
-		const regionLocations = selectedPlan?.deploymentDescription !== 'Dedicated'
+		const regionLocations = selectedPlan?.deploymentType !== 'dedicated'
 			? regionLocationsColocated
 			: regionLocationsDedicated;
 

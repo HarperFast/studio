@@ -43,6 +43,13 @@ export function movesDeployment(
 	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
 ): boolean {
 	if (!current) { return false; }
-	const picked = Object.values(deploymentToPerformanceToPlan[deploymentDescription] ?? {})[0];
-	return picked?.deploymentType !== current.deploymentType;
+	return deploymentTypeOf(deploymentDescription, deploymentToPerformanceToPlan) !== current.deploymentType;
+}
+
+/** Undefined for a label the catalogue doesn't list. */
+export function deploymentTypeOf(
+	deploymentDescription: string,
+	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
+): string | undefined {
+	return Object.values(deploymentToPerformanceToPlan[deploymentDescription] ?? {})[0]?.deploymentType;
 }

@@ -28,7 +28,7 @@ import { ClusterRegions } from './ClusterRegions';
 import { ClusterInstances } from './components/ClusterInstances';
 import { calculatePremiumOnlyRegions } from './lib/calculatePremiumOnlyRegions';
 import { calculateUsageScale } from './lib/calculateUsageScale';
-import { ClusterDeployment, movesDeployment } from './lib/clusterDeployment';
+import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { RegionLookup } from './lib/regionLookup';
 import { selectablePlansByTier } from './lib/selectablePlans';
@@ -224,7 +224,7 @@ export function ClusterDetails({
 		}
 	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form]);
 
-	const isSelfManaged = selectedDeployment === 'Self-Hosted';
+	const isSelfManaged = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan) === 'self-hosted';
 	const selectedVersion = form.watch('version');
 	const versionsHeldBackByRecordLocks = recordLocksOn
 		&& !!harperVersions?.value?.some(version => !supportsRecordLocks(version.version));
@@ -427,7 +427,7 @@ export function ClusterDetails({
 							<ClusterPerformanceDescription
 								availablePerformanceDescriptions={availablePerformanceDescriptions}
 								form={form}
-								selectedDeployment={selectedDeployment}
+								isSelfManaged={isSelfManaged}
 								disabled={lockedByGrant}
 							/>
 
