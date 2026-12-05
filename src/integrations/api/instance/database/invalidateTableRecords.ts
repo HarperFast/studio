@@ -3,6 +3,7 @@ import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import {
 	matchMutation,
+	matchQuery,
 	type QueryClient,
 	type QueryFilters,
 	useMutation,
@@ -146,12 +147,19 @@ export function useInvalidateTableRecords() {
 		// pending until the refetched records are shown.
 		onSettled: async (_data, _error, { entityId, databaseName, tableName }) => {
 			const openRecord: QueryFilters = { queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) };
+			const exactCount: QueryFilters = { queryKey: [entityId, databaseName, tableName, 'record_count'] };
 			// An invalidation joins a lookup that has no data yet instead of repeating it, and that lookup's answer from
-			// before the request would unlock the editor. Only the lookup: the table's reads include an exact count, which
-			// Harper doesn't abandon when the client does.
+			// before the request would unlock the editor.
 			await queryClient.cancelQueries(openRecord);
+			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
+			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
 			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] }),
+				queryClient.invalidateQueries({
+					queryKey: [entityId, databaseName, tableName],
+					predicate: (query) => !matchQuery(exactCount, query),
+				}),
+				// Harper finishes a count the client abandons, so a running one is joined rather than started again.
+				queryClient.invalidateQueries(exactCount, { cancelRefetch: false }),
 				queryClient.invalidateQueries(openRecord),
 			]);
 			// A lookup paused offline lets the invalidation resolve without it.

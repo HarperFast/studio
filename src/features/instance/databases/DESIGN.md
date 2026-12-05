@@ -269,6 +269,7 @@ paused offline included, and until then a record it names opens read-only (`useR
 refetch would replace a draft. Browse learns of a settle from the mutation cache (`useInvalidationSettled`), not its
 `mutate` callbacks, which the observer drops once a request on another table starts. The refetch cancels the open
 record's lookup first, since a lookup with no data yet is joined rather than repeated, and one begun before the
-request would unlock the editor with the old copy. It leaves the grid's reads running: their exact count is work
-Harper finishes whether or not the client waits. Delete Selected and the cache actions each wait for the other, since
-a delete and a reload of the same rows would race.
+request would unlock the editor with the old copy. A lookup no editor shows is dropped rather than marked stale, since
+it isn't refetched and a row reopened offline would offer its old copy for editing. An exact count already running is
+joined rather than started again, since Harper finishes one the client abandons. Delete Selected and the cache actions
+each wait for the other, since a delete and a reload of the same rows would race.

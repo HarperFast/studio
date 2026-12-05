@@ -109,6 +109,7 @@ describe('useInvalidateTableRecords', () => {
 
 		expect(invalidatedKeys(invalidated)).toEqual([
 			['ins-1', 'data', 'dog'],
+			['ins-1', 'data', 'dog', 'record_count'],
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 		]);
 	});
@@ -136,6 +137,7 @@ describe('useInvalidateTableRecords', () => {
 
 		expect(invalidatedKeys(invalidated)).toEqual([
 			['ins-1', 'data', 'dog'],
+			['ins-1', 'data', 'dog', 'record_count'],
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 		]);
 	});
@@ -169,7 +171,7 @@ describe('useRecordsBeingInvalidated', () => {
 				refresh: false,
 			});
 		});
-		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(3));
 
 		expect(result.current.dog).toEqual([['a']]);
 		expect(result.current.cat).toEqual([]);
@@ -274,6 +276,67 @@ describe('the refetch after a request', () => {
 		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
 		expect(count).toHaveBeenCalledTimes(1);
 		expect(result.current.count.data).toBe(3);
+	});
+
+	it("joins a count already running on a cached one, and starts the table's other reads again", async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const countKey = ['ins-1', 'data', 'dog', 'record_count', 'exact'];
+		const rowsKey = ['ins-1', 'data', 'dog', 'search_by_conditions'];
+		const countAnswers: ((count: number) => void)[] = [];
+		const count = vi.fn(() => new Promise<number>((resolve) => countAnswers.push(resolve)));
+		const rowAnswers: ((rows: string) => void)[] = [];
+		const rows = vi.fn(() => new Promise<string>((resolve) => rowAnswers.push(resolve)));
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: countKey, queryFn: count });
+			useQuery({ queryKey: rowsKey, queryFn: rows });
+			return { mutation: useInvalidateTableRecords(), pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog') };
+		}, { wrapper });
+		await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
+		await act(async () => {
+			countAnswers[0](3);
+			rowAnswers[0]('before');
+		});
+		await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('before'));
+		act(() => {
+			void client.refetchQueries({ queryKey: countKey });
+			void client.refetchQueries({ queryKey: rowsKey });
+		});
+		await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([2, 2]));
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+		act(() =>
+			result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false })
+		);
+		await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(3));
+		await act(async () => {
+			countAnswers[1](4);
+			rowAnswers[2]('after');
+		});
+
+		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+		expect(count).toHaveBeenCalledTimes(2);
+		expect(client.getQueryData(countKey)).toBe(4);
+		expect(client.getQueryData(rowsKey)).toBe('after');
+	});
+
+	it("drops a closed editor's lookup of the table, so a row reopened later is read again", async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const closedDog = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
+		const closedCat = ['ins-1', 'search_by_id', 'data', 'cat', ['a']];
+		client.setQueryData(closedDog, 'before');
+		client.setQueryData(closedCat, 'cat');
+		const { result } = renderHook(() => useInvalidateTableRecords(), { wrapper });
+		const post = vi.fn().mockResolvedValue({
+			data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] },
+		});
+
+		act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true }));
+
+		await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(client.getQueryState(closedDog)).toBeUndefined();
+		expect(client.getQueryData(closedCat)).toBe('cat');
 	});
 
 	it('tells each table when its own request settles, after the observer has moved on to another', async () => {
