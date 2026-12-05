@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { clusterDeployment } from './clusterDeployment';
 
-const PLANS = [{ id: 'level-1', deploymentDescription: 'Dedicated' }];
+const PLANS = [
+	{ id: 'level-1', deploymentType: 'dedicated', deploymentDescription: 'Dedicated' },
+	{ id: 'hobbyist', deploymentType: 'colocated', deploymentDescription: 'Shared' },
+];
 const on = (...plans: { planId: string; regionId?: string }[]) => ({ plans });
 
 describe(clusterDeployment, () => {
@@ -14,6 +17,13 @@ describe(clusterDeployment, () => {
 		expect(clusterDeployment(on({ planId: 'self-hosted-legacy' }), PLANS)).toBe('Self-Hosted');
 		expect(clusterDeployment(on({ planId: 'retired-basic' }), PLANS)).toBe('Self-Hosted');
 		expect(clusterDeployment(on({ planId: 'fabric-block-level-0', regionId: 'us-1' }), PLANS)).toBe('Colocated');
+	});
+
+	it('reads a retired plan’s deployment from central manager, in the catalogue’s words', () => {
+		const retired = { planId: 'retired-dedicated', regionId: 'us-1' };
+		expect(clusterDeployment({ plans: [retired], deploymentType: 'dedicated' }, PLANS)).toBe('Dedicated');
+		expect(clusterDeployment({ plans: [retired], deploymentType: 'colocated' }, PLANS)).toBe('Shared');
+		expect(clusterDeployment({ plans: [retired], deploymentType: null }, PLANS)).toBeNull();
 	});
 
 	it('says nothing it cannot tell', () => {

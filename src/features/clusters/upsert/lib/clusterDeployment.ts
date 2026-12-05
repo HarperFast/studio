@@ -6,14 +6,17 @@ import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 /**
  * The deployment central manager holds an existing cluster to: it refuses a move to another one. Read from the
  * cluster, not the form, which may hold a restored draft or a default for a plan the catalogue no longer lists. Null
- * when the cluster can't tell, such as a hosted cluster on a retired plan other than the legacy free ones.
+ * when the cluster can't tell, such as a hosted cluster on a retired plan from a central manager that doesn't say.
  */
 export function clusterDeployment(
-	cluster: Pick<Cluster, 'plans'> | undefined,
-	planTypes: readonly Pick<SchemaPlan, 'id' | 'deploymentDescription'>[],
+	cluster: Pick<Cluster, 'plans' | 'deploymentType'> | undefined,
+	planTypes: readonly Pick<SchemaPlan, 'id' | 'deploymentDescription' | 'deploymentType'>[],
 ): string | null {
 	const planId = cluster?.plans?.[0]?.planId;
 	if (!planId) { return null; }
+	const reported = cluster!.deploymentType
+		&& planTypes.find((plan) => plan.deploymentType === cluster!.deploymentType)?.deploymentDescription;
+	if (reported) { return reported; }
 	const listed = planTypes.find((plan) => plan.id === planId)?.deploymentDescription;
 	if (listed) { return listed; }
 	if (clusterIsSelfManaged(cluster as Cluster) || cluster!.plans!.every((plan) => !plan.regionId)) {

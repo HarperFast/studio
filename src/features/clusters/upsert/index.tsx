@@ -196,9 +196,11 @@ export function UpsertCluster() {
 			return null;
 		}
 
-		const lookupFor = (plans: Cluster['plans'] | undefined) => {
-			const plan = planTypes.find(planType => planType.id === plans?.[0]?.planId);
-			const catalog = plan?.deploymentDescription !== 'Dedicated' ? regionLocationsColocated : regionLocationsDedicated;
+		const lookupFor = (source: Pick<Cluster, 'plans' | 'deploymentType'> | undefined) => {
+			const plan = planTypes.find(planType => planType.id === source?.plans?.[0]?.planId);
+			const catalog = clusterDeployment(source, planTypes) !== 'Dedicated'
+				? regionLocationsColocated
+				: regionLocationsDedicated;
 			return { plan, regionLookup: buildRegionLookup(catalog, organizationRegions, cloudProvider) };
 		};
 
@@ -227,7 +229,7 @@ export function UpsertCluster() {
 						},
 						// The draft may have lost a region the live cluster still deploys; the refusal below
 						// keys on the server's plans, not the draft.
-						unresolvedRegionIds: buildRegionPlanDefaults(cluster?.plans, lookupFor(cluster?.plans).regionLookup)
+						unresolvedRegionIds: buildRegionPlanDefaults(cluster?.plans, lookupFor(cluster).regionLookup)
 							.unresolvedRegionIds,
 						draftDiscarded,
 					};
@@ -238,7 +240,7 @@ export function UpsertCluster() {
 			}
 		}
 
-		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad?.plans);
+		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad);
 		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
 		const runsDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
 		// Arriving from the upgrade CTA opens on Hobbyist, unless the cluster runs a deployment Hobbyist isn't offered on.

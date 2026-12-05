@@ -703,6 +703,8 @@ export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
 	 * success.
 	 */
 	conversionState?: 'APPLYING' | 'FAILED' | null;
+	/** From the cluster's plan, even one the catalogue no longer lists; null without a plan. Absent on an older central manager. */
+	deploymentType?: 'colocated' | 'dedicated' | 'self-hosted' | null;
 	plans?: RegionPlan[];
 	// The job the cluster was created for (a Studio `CLUSTER_PRESETS` id); absent or null for a blank cluster.
 	// Being added to central-manager; not yet in the generated OpenAPI schema.

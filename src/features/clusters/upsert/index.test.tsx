@@ -241,6 +241,25 @@ describe('UpsertCluster', () => {
 		expect((await screen.findByRole('status')).getAttribute('data-deployment')).toBe('Dedicated');
 	});
 
+	it('opens a dedicated cluster on a retired plan locked on Dedicated, with its regions', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				deploymentType: 'dedicated',
+				plans: [{ regionId: 'eu-ded', planId: 'retired-ded' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		const form = await screen.findByRole('status');
+		expect(form.getAttribute('data-current-deployment')).toBe('Dedicated');
+		expect(form.getAttribute('data-deployment')).toBe('Dedicated');
+		expect(form.textContent).toContain('eu-ded');
+	});
+
 	it('opens a cluster from the server when a legacy draft no longer matches the catalog', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
 		route.context = { organization, cluster: { ...dedicatedCluster, status: 'RUNNING' } as unknown as Cluster };
