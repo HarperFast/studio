@@ -239,8 +239,25 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 	});
 
 	it('locks it while editing a cluster onto Hobbyist, which is colocated-only', async () => {
-		await mountEditor({ clusterId: 'clu-test', selectedPlan: HOBBYIST });
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: COLOCATED, selectedPlan: HOBBYIST });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
+	});
+
+	it('offers a Hobbyist cluster the other colocated label', async () => {
+		await mountEditor({
+			clusterId: 'clu-test',
+			deploymentToPerformanceToPlan: {
+				...CATALOGUE,
+				Shared: { Large: { ...plan('fabric-block-large', 300, 'Large', 'Shared'), deploymentType: 'colocated' } },
+			},
+			currentDeployment: COLOCATED,
+			selectedPlan: HOBBYIST,
+		});
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+		expect(await openedOptions('Harper Deployment')).toEqual([
+			expect.stringMatching(/^Colocated/),
+			expect.stringMatching(/^Shared/),
+		]);
 	});
 
 	// central-manager refuses any deployment change on a cluster with instances, whichever plan it moves to.

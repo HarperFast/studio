@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { DialogFooter } from '@/components/ui/dialog';
-import { clusterPresetsEnabled, hobbyistPlanId } from '@/config/constants';
+import { clusterPresetsEnabled } from '@/config/constants';
 import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessage';
 import { RECORD_LOCKS_MIN_VERSION, supportsRecordLocks } from '@/features/cluster/recordLocks/recordLocksState';
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
@@ -126,8 +126,6 @@ export function ClusterDetails({
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
-	// Hobbyist is colocated-only. Not on create, where it can be a default the customer never chose.
-	const isHobbyist = !!clusterId && selectedPlan?.id === hobbyistPlanId;
 	const deploymentMoved = !!clusterId
 		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
 	const availablePerformanceDescriptions = useMemo(() => {
@@ -420,8 +418,7 @@ export function ClusterDetails({
 							<ClusterDeploymentDescription
 								form={form}
 								availableDeploymentTypes={availableDeploymentTypes}
-								disabled={(isHobbyist && !deploymentMoved) || deploymentFixed || lockedByGrant
-									|| deploymentLockedByGrant}
+								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant}
 							/>
 
 							<ClusterPerformanceDescription
