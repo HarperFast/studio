@@ -202,7 +202,6 @@ export const OPERATION_CATALOG: readonly GrantableOperation[] = [
 	// keeps the attribute — the bug being fixed. Each gate takes the safe side of its own failure.
 	{ name: 'put', su: false, category: DATA, addedIn: V5_3 },
 	{ name: 'delete', su: false, category: DATA },
-	// Invalidates or refreshes cached records of a caching table (HarperFast/harper#5296); needs read + update.
 	{ name: 'invalidate', su: false, category: DATA, addedIn: V5_5 },
 	{ name: 'delete_records_before', su: true, category: DATA, aliasOf: 'delete_files_before' },
 	{ name: 'csv_data_load', su: false, category: DATA },

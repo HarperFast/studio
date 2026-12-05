@@ -41,7 +41,7 @@ export const HARPER_OPERATIONS: ReadonlySet<string> = new Set([
 	'describe_all',
 	'describe_metric',
 	'delete',
-	'invalidate', // HarperFast/harper#5296, after 6d2054bee
+	'invalidate',
 	'add_user',
 	'alter_user',
 	'drop_user',

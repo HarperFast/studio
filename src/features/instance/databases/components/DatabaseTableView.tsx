@@ -238,8 +238,7 @@ export function DatabaseTableView({
 	const hasReplaceGrants = useInstanceTablePutPermission(instanceId ?? clusterId, databaseName, tableName);
 	const replaceBlockedReason = replaceRecordsBlockedReason(registrationInfo?.version, hasReplaceGrants);
 	const canReplaceRecords = replaceBlockedReason === undefined;
-	// Offered on every table: `describe_table` names no source for a caching table, so Studio can't tell one apart,
-	// and Harper's 400 says when a table has no source to reload from.
+	// Every table: `describe_table` can't tell a caching table apart (see the databases DESIGN.md).
 	const canInvalidateRecords = useInstanceTableInvalidatePermission(instanceId ?? clusterId, databaseName, tableName)
 		&& offersInvalidate(registrationInfo?.version, !isVersionPending);
 	const schemaRelationships = declaredRelationships(schemaRelationshipMap, databaseName, tableName);
@@ -566,7 +565,6 @@ export function DatabaseTableView({
 			return next;
 		});
 	}, [setSelectedKeys]);
-	// Nothing to do with selected rows, no reason to offer a selection: the grid renders no checkbox column at all.
 	const canActOnSelection = canDeleteRecords || canInvalidateRecords;
 	const rowSelection = useMemo((): TableRowSelection | undefined =>
 		canActOnSelection
@@ -725,19 +723,22 @@ export function DatabaseTableView({
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
+	const forgetPageState = useCallback(() => {
+		// Records may have been added since a step proved a page terminal, so that proof retires
+		// with the data it was made against.
+		setKnownLastPage(null);
+		// So does the selection: it names records by primary key, and a refetch is precisely the
+		// moment the rows behind those keys can change without the query params moving. Anything
+		// that refreshes the grid -- the toolbar button, a write of ours, another writer's row
+		// landing -- leaves the checked set describing rows nobody has looked at.
+		setSelectedKeys(EMPTY_SELECTION);
+	}, [setKnownLastPage, setSelectedKeys]);
 	const refreshTable = useCallback(
 		() => {
-			// Records may have been added since a step proved a page terminal, so that proof retires
-			// with the data it was made against.
-			setKnownLastPage(null);
-			// So does the selection: it names records by primary key, and a refetch is precisely the
-			// moment the rows behind those keys can change without the query params moving. Anything
-			// that refreshes the grid -- the toolbar button, a write of ours, another writer's row
-			// landing -- leaves the checked set describing rows nobody has looked at.
-			setSelectedKeys(EMPTY_SELECTION);
+			forgetPageState();
 			return queryClient.invalidateQueries({ queryKey: [instanceParams.entityId, databaseName, tableName] });
 		},
-		[queryClient, instanceParams.entityId, databaseName, tableName, setKnownLastPage, setSelectedKeys],
+		[queryClient, instanceParams.entityId, databaseName, tableName, forgetPageState],
 	);
 	// `refreshTable`'s prefix does NOT reach the open record: `getSearchById` keys on
 	// `[entityId, 'search_by_id', databaseName, tableName, ids]`, so `'search_by_id'` sits where the
@@ -956,12 +957,9 @@ export function DatabaseTableView({
 				refresh,
 			},
 			{
+				// The hook refetches the grid and the open record; this view only drops what that refetch outdates.
+				onSettled: forgetPageState,
 				onSuccess: (response) => {
-					// Either way the rows on screen are stale: a refresh stored new copies, and invalidating a record its
-					// source no longer has discards it. `refreshOpenRecord` reaches the `search_by_id` entry
-					// `refreshTable` cannot.
-					void refreshTable();
-					void refreshOpenRecord();
 					const { failed, title, description } = describeInvalidateResult(response, hashValues.length, refresh);
 					if (failed) {
 						toast.error(title, { description });
@@ -971,7 +969,7 @@ export function DatabaseTableView({
 				},
 			},
 		);
-	}, [invalidateTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
+	}, [invalidateTableRecords, instanceParams, databaseName, tableName, forgetPageState]);
 
 	const onConfirmed = () => {
 		const confirmation = pendingConfirmation;
@@ -1510,7 +1508,7 @@ function describeConfirmation(
 			const discarded = 'A record the source no longer has is removed from the cache.';
 			return confirmation.refresh
 				? {
-					title: `Refresh ${records} in "${tableName}" from its source?`,
+					title: `Refresh ${records} in "${tableName}" from the source?`,
 					description:
 						`Harper reloads the ${records} from the table's source, and answers reads with the cached copies `
 						+ `until each reload is stored. ${discarded} On a cluster, only the node Studio reaches reloads them.`,
@@ -1518,7 +1516,8 @@ function describeConfirmation(
 				}
 				: {
 					title: `Invalidate ${records} in "${tableName}"?`,
-					description: `The next read of each record waits for the table's source. ${discarded}`,
+					description:
+						`The next read of each record, other than an Only If Cached one, waits for the table's source. ${discarded}`,
 					action: 'Invalidate',
 					variant: 'warning',
 				};

@@ -251,9 +251,12 @@ one apart: `describe_table` and `describe_all` name no source, so the actions ar
 400 says when a table has none. The gate is the role (`checkTableInvalidatePermission`: table `read` and `update`
 plus an `invalidate` allowlist entry, which `checkSchemaTablePermission('update')` does not check) and the version
 (`offersInvalidate`). A version Harper won't tell still offers them, as for `put`: an older Harper refuses the
-operation name, so nothing fails silently.
+operation name unless a component registered one by that name.
 
 The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
-no cached copy of (for a refresh, no record), whose next read reaches the source anyway. A refresh that could not
-reload a record is one: that record keeps the cached copy the user asked to replace. Both refresh the grid and the
-open record, because invalidating a record the source no longer has discards it.
+no cached copy of (for a refresh, no record), whose next read reaches the source anyway. A refresh that didn't finish
+reloading a record is one, because that record may still serve the copy the user asked to replace. Harper names each
+requested id in exactly one list, so an answer that accounts for a different number is reported as unconfirmed.
+`useInvalidateTableRecords` refetches the grid and the open record once the request settles, failed or not, in its
+own `onSettled`: a caller's `mutate` callbacks don't run after Browse unmounts, and a refresh that timed out may have
+stored some reloads.

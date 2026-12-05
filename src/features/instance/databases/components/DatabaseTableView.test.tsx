@@ -126,7 +126,6 @@ vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (import
 	...await importOriginal<typeof import('@/integrations/api/instance/database/deleteTableRecords')>(),
 	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: false }),
 }));
-// As with delete, only the mutation hook is stubbed, so the real `describeInvalidateResult` reads each answer.
 const invalidateRecords = vi.hoisted(() => ({ mutate: vi.fn() }));
 vi.mock('@/integrations/api/instance/database/invalidateTableRecords', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/invalidateTableRecords')>(),
@@ -150,7 +149,7 @@ const describeTableData = vi.hoisted(() => ({ current: undefined as InstanceTabl
 // off the page the way an invalidation or a focus refetch does.
 const pageRows = vi.hoisted(() => ({ current: [] as Record<string, unknown>[] }));
 const schemaRelationshipMap = vi.hoisted(() => ({ current: undefined as SchemaRelationshipMap | undefined }));
-// The `registration_info` answer; undefined is a Harper that would not say.
+// undefined: a Harper that won't say its version.
 const registrationVersion = vi.hoisted(() => ({ current: undefined as string | undefined }));
 const recordQueries = vi.hoisted(() => ({ enabled: [] as unknown[], schemaDiscoveryEnabled: [] as unknown[] }));
 
@@ -483,7 +482,10 @@ describe('DatabaseTableView cache invalidation', () => {
 
 		const [payload, handlers] = invalidateRecords.mutate.mock.calls[0];
 		expect(payload).toMatchObject({ databaseName: 'data', tableName: 'dog', ids: ['abc', 'def'], refresh: false });
-		act(() => handlers.onSuccess({ invalidated_hashes: ['abc'], skipped_hashes: ['def'] }));
+		act(() => {
+			handlers.onSuccess({ invalidated_hashes: ['abc'], skipped_hashes: ['def'] });
+			handlers.onSettled();
+		});
 
 		expect(succeeded).toHaveBeenCalledWith('1 record invalidated', {
 			description: '1 record has no cached copy to invalidate.',
@@ -499,7 +501,7 @@ describe('DatabaseTableView cache invalidation', () => {
 		selectRecords(['abc']);
 
 		fireEvent.click(refreshButton()!);
-		expect(question('Refresh 1 record in "dog" from its source?')).not.toBeNull();
+		expect(question('Refresh 1 record in "dog" from the source?')).not.toBeNull();
 		answer('Refresh');
 
 		const [payload, handlers] = invalidateRecords.mutate.mock.calls[0];

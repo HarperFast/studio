@@ -1,16 +1,13 @@
-/**
- * Harper's `invalidate` operation (HarperFast/harper#5296): marks cached records of a caching table stale, or with
- * `refresh` reloads them from the table's source. Harper refuses it with a 400 for a table without a source.
- */
-import { InstanceClientConfig } from '@/config/instanceClientConfig';
+import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 
 /**
- * The earliest prerelease of the release that adds the operation. Unlike `put`, accepting a prerelease cut before it
- * merged can't hide a failure: an older Harper doesn't know the operation name and refuses the request.
+ * Unlike `put`, accepting a prerelease cut before the operation merged can't hide a failure: an older Harper doesn't
+ * know the name and refuses the request.
  */
 const INVALIDATE_OPERATION_MIN_VERSION = '5.5.0-alpha.1';
 
@@ -19,21 +16,21 @@ export function supportsInvalidate(version: string | undefined): boolean {
 }
 
 /**
- * Whether to offer invalidation, once the version has been read. A version Harper won't tell still offers it, since
- * `registration_info` is denied to exactly the allowlisted roles an `invalidate` grant is written for.
+ * A version Harper won't tell still offers it, since `registration_info` is denied to exactly the allowlisted roles an
+ * `invalidate` grant is written for.
  */
 export function offersInvalidate(version: string | undefined, versionSettled: boolean): boolean {
 	return versionSettled && (version === undefined || supportsInvalidate(version));
 }
 
-interface InvalidateTableRecordsData extends InstanceClientConfig {
+interface InvalidateTableRecordsData extends InstanceClientIdConfig {
 	databaseName: string;
 	tableName: string;
 	ids: unknown[];
 	refresh: boolean;
 }
 
-export interface InvalidateTableRecordsResponse {
+interface InvalidateTableRecordsResponse {
 	message?: string;
 	invalidated_hashes?: unknown[];
 	refreshed_hashes?: unknown[];
@@ -41,17 +38,16 @@ export interface InvalidateTableRecordsResponse {
 	failed_hashes?: unknown[];
 }
 
-export interface InvalidateResult {
-	/** Some record was not invalidated or refreshed as asked, or the answer can't tell. */
+interface InvalidateResult {
 	failed: boolean;
 	title: string;
 	description?: string;
 }
 
 /**
- * What to tell the user about an answered invalidation. A skipped record isn't a failure: Harper skips one it holds no
- * cached copy of (or, for a refresh, no record at all), so its next read reaches the source anyway. A refresh that
- * fails keeps serving the cached copy, which the user asked to replace, so that one is.
+ * A skipped record isn't a failure: Harper skips one it holds no cached copy of (or, for a refresh, no record at all),
+ * so its next read reaches the source anyway. Harper reports every requested id in exactly one list, so an answer that
+ * accounts for a different number can't be trusted.
  */
 export function describeInvalidateResult(
 	data: InvalidateTableRecordsResponse | undefined,
@@ -60,19 +56,23 @@ export function describeInvalidateResult(
 ): InvalidateResult {
 	const done = refresh ? data?.refreshed_hashes : data?.invalidated_hashes;
 	const verb = refresh ? 'refreshed' : 'invalidated';
+	const unreadable = {
+		failed: true,
+		title: `The records may not have been ${verb}`,
+		description: `Harper's response didn't report which records it ${verb}.`,
+	};
 	if (
 		!Array.isArray(done)
 		|| isMalformedHashes(data?.skipped_hashes)
 		|| (refresh && isMalformedHashes(data?.failed_hashes))
 	) {
-		return {
-			failed: true,
-			title: `The records may not have been ${verb}`,
-			description: `Harper's response didn't report which records it ${verb}.`,
-		};
+		return unreadable;
 	}
 	const skipped = data?.skipped_hashes?.length ?? 0;
 	const failed = refresh ? data?.failed_hashes?.length ?? 0 : 0;
+	if (done.length + skipped + failed !== recordCount) {
+		return unreadable;
+	}
 	const skippedNote = skipped === 0
 		? ''
 		: refresh
@@ -84,8 +84,8 @@ export function describeInvalidateResult(
 			title: "The records weren't all refreshed",
 			description: [
 				`Harper refreshed ${done.length} of ${recordCount}. ${
-					pluralize(failed, 'record', 'records')
-				} couldn't be reloaded from the source and keep their cached copy; Harper's log has the reason.`,
+					pluralize(failed, "record didn't", "records didn't")
+				} finish reloading from the source; Harper's log has the reason.`,
 				skippedNote,
 			].filter(Boolean).join(' '),
 		};
@@ -100,18 +100,30 @@ export function describeInvalidateResult(
 export async function invalidateTableRecords(
 	{ databaseName, tableName, ids, refresh, instanceClient }: InvalidateTableRecordsData,
 ) {
-	const { data } = await instanceClient.post<InvalidateTableRecordsResponse>('/', {
-		operation: 'invalidate',
-		database: databaseName,
-		table: tableName,
-		ids,
-		refresh,
-	});
+	const { data } = await instanceClient.post<InvalidateTableRecordsResponse>(
+		'/',
+		{
+			operation: 'invalidate',
+			database: databaseName,
+			table: tableName,
+			ids,
+			refresh,
+		},
+		// Harper bounds a refresh by its own operations API timeout, which can outlast Studio's default.
+		refresh ? { timeout: 0 } : undefined,
+	);
 	return data;
 }
 
 export function useInvalidateTableRecords() {
+	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: invalidateTableRecords,
+		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts. After a failure
+		// too: a refresh that timed out may have stored some reloads.
+		onSettled: (_data, _error, { entityId, databaseName, tableName }) => {
+			void queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] });
+			void queryClient.invalidateQueries({ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) });
+		},
 	});
 }

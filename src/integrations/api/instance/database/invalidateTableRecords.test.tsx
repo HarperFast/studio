@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { searchByIdInvalidationKey } from './getSearchById';
+import {
+	describeInvalidateResult,
+	invalidateTableRecords,
+	offersInvalidate,
+	supportsInvalidate,
+	useInvalidateTableRecords,
+} from './invalidateTableRecords';
+
+describe('supportsInvalidate', () => {
+	it('starts at the first 5.5 prerelease', () => {
+		expect(supportsInvalidate('5.4.2')).toBe(false);
+		expect(supportsInvalidate('5.5.0-alpha.1')).toBe(true);
+		expect(supportsInvalidate('5.5.0')).toBe(true);
+		expect(supportsInvalidate('6.0.0')).toBe(true);
+		expect(supportsInvalidate(undefined)).toBe(false);
+	});
+});
+
+describe('offersInvalidate', () => {
+	it('waits for the version, then offers it unless the version predates the operation', () => {
+		expect(offersInvalidate(undefined, false)).toBe(false);
+		expect(offersInvalidate('5.5.0', false)).toBe(false);
+		expect(offersInvalidate('5.5.0', true)).toBe(true);
+		expect(offersInvalidate('5.4.2', true)).toBe(false);
+	});
+
+	// An allowlisted role is denied `registration_info`, and that role is who an `invalidate` grant is for.
+	it('offers it when Harper will not say which version it is', () => {
+		expect(offersInvalidate(undefined, true)).toBe(true);
+	});
+});
+
+const request = { entityId: 'ins-1', databaseName: 'data', tableName: 'dog' } as const;
+
+describe('invalidateTableRecords', () => {
+	it('sends the ids as given, with the refresh flag', async () => {
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: [1, 'a'] } });
+		const data = await invalidateTableRecords({
+			...request,
+			instanceClient: { post } as never,
+			ids: [1, 'a'],
+			refresh: false,
+		});
+		expect(post).toHaveBeenCalledWith('/', {
+			operation: 'invalidate',
+			database: 'data',
+			table: 'dog',
+			ids: [1, 'a'],
+			refresh: false,
+		}, undefined);
+		expect(data).toEqual({ invalidated_hashes: [1, 'a'] });
+	});
+
+	it("lifts Studio's request timeout for a refresh, which Harper bounds itself", async () => {
+		const post = vi.fn().mockResolvedValue({ data: { refreshed_hashes: ['a'] } });
+		await invalidateTableRecords({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true });
+		expect(post.mock.calls[0][2]).toEqual({ timeout: 0 });
+	});
+});
+
+describe('useInvalidateTableRecords', () => {
+	function renderMutation() {
+		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const invalidated = vi.spyOn(client, 'invalidateQueries');
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		);
+		return { invalidated, ...renderHook(() => useInvalidateTableRecords(), { wrapper }) };
+	}
+	const invalidatedKeys = (invalidated: ReturnType<typeof renderMutation>['invalidated']) =>
+		invalidated.mock.calls.map(([filters]) => filters?.queryKey);
+
+	it('refetches the grid and the open record even after the view that asked has gone', async () => {
+		let answer!: (value: unknown) => void;
+		const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+		const { result, unmount, invalidated } = renderMutation();
+		let settled!: Promise<unknown>;
+		act(() => {
+			settled = result.current.mutateAsync({
+				...request,
+				instanceClient: { post } as never,
+				ids: ['a'],
+				refresh: true,
+			});
+		});
+		await vi.waitFor(() => expect(post).toHaveBeenCalled());
+		unmount();
+		answer({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } });
+		await settled;
+
+		expect(invalidatedKeys(invalidated)).toEqual([
+			['ins-1', 'data', 'dog'],
+			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
+		]);
+	});
+
+	it('refetches them after a failure too, since a refresh that timed out may have stored some reloads', async () => {
+		const post = vi.fn().mockRejectedValue(new Error('timeout'));
+		const { result, invalidated } = renderMutation();
+		await act(() =>
+			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true })
+				.catch(() => undefined)
+		);
+
+		expect(invalidatedKeys(invalidated)).toEqual([
+			['ins-1', 'data', 'dog'],
+			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
+		]);
+	});
+});
+
+describe('describeInvalidateResult', () => {
+	it('reports a clean invalidation as a success', () => {
+		expect(describeInvalidateResult({ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 2, false)).toEqual({
+			failed: false,
+			title: '2 records invalidated',
+			description: undefined,
+		});
+	});
+
+	// Harper skips a record it holds no cached copy of; its next read reaches the source anyway.
+	it('names skipped records without calling them a failure', () => {
+		const result = describeInvalidateResult({ invalidated_hashes: ['a'], skipped_hashes: ['b'] }, 2, false);
+		expect(result.failed).toBe(false);
+		expect(result.title).toBe('1 record invalidated');
+		expect(result.description).toBe('1 record has no cached copy to invalidate.');
+	});
+
+	it('reports a refresh that could not reload some records as a failure', () => {
+		const result = describeInvalidateResult(
+			{ refreshed_hashes: ['a'], skipped_hashes: ['c', 'd'], failed_hashes: ['b'] },
+			4,
+			true,
+		);
+		expect(result.failed).toBe(true);
+		expect(result.description).toBe(
+			"Harper refreshed 1 of 4. 1 record didn't finish reloading from the source; Harper's log has the reason. "
+				+ '2 records have nothing stored to refresh.',
+		);
+		expect(
+			describeInvalidateResult({ refreshed_hashes: [], failed_hashes: ['a', 'b'] }, 2, true).description,
+		).toContain("2 records didn't finish reloading");
+	});
+
+	it('reads a refresh from its own list, not the invalidation one', () => {
+		expect(describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: [] }, 1, true)).toEqual({
+			failed: false,
+			title: '1 record refreshed',
+			description: undefined,
+		});
+		expect(describeInvalidateResult({ invalidated_hashes: ['a'] }, 1, true).failed).toBe(true);
+	});
+
+	it('treats a missing, unreadable or miscounted answer as unproven', () => {
+		for (
+			const [response, recordCount, refresh] of [
+				[undefined, 1, false],
+				[{ message: 'done' }, 1, false],
+				[{ invalidated_hashes: ['a'], skipped_hashes: null }, 1, false],
+				[{ refreshed_hashes: ['a'], failed_hashes: 'b' }, 1, true],
+				// every requested id lands in exactly one list, so a shortfall or an excess is not an answer to this request
+				[{ invalidated_hashes: [], skipped_hashes: [] }, 2, false],
+				[{ refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] }, 2, true],
+				[{ refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: ['b'] }, 4, true],
+				[{ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 1, false],
+			] as const
+		) {
+			const result = describeInvalidateResult(response as never, recordCount, refresh);
+			expect(result.failed).toBe(true);
+			expect(result.description).toContain("didn't report which records");
+		}
+	});
+});
