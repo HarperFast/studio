@@ -1,4 +1,5 @@
 import { Loading } from '@/components/Loading';
+import { Button } from '@/components/ui/button';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useSystemTheme } from '@/hooks/useSystemTheme';
 import { stripePromise } from '@/integrations/stripe/stripePromise';
@@ -13,8 +14,8 @@ import { ReactNode, useMemo } from 'react';
 
 export function StripeWrapper({ children }: { children: ReactNode }) {
 	const { organizationId } = useParams({ strict: false });
-	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
-	const { clientSecret, error } = useGetStripeClientSecret({
+	const { data: organization, refetch: refetchOrganization } = useQuery(getOrganizationQueryOptions(organizationId));
+	const { clientSecret, error, retry } = useGetStripeClientSecret({
 		organizationId,
 		enabled: !!organization,
 		existingStripeId: organization?.stripeId,
@@ -39,7 +40,15 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 	}
 
 	if (error) {
-		return <StripeSetupFailure error={error} />;
+		return (
+			<StripeSetupFailure
+				error={error}
+				onRetry={() => {
+					void refetchOrganization();
+					retry();
+				}}
+			/>
+		);
 	}
 
 	if (!clientSecret || !organization) {
@@ -55,16 +64,14 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 	);
 }
 
-/**
- * Without this the form spun forever. central manager's reason is shown as sent; a 409 (the organization's
- * previous billing account is still being removed) and a 503 both clear on their own.
- */
-function StripeSetupFailure({ error }: { error: Error }) {
+// A 409 (the organization's previous billing account is still being removed) and a 503 clear on their own.
+function StripeSetupFailure({ error, onRetry }: { error: Error; onRetry: () => void }) {
 	const status = errorStatus(error);
 	return (
-		<div role="alert" className="text-sm text-destructive">
+		<div role="alert" className="space-y-2 text-sm text-destructive">
 			<p>{describeError(error).message}</p>
 			{(status === 409 || status === 503) && <p>Try again in a few minutes.</p>}
+			<Button type="button" variant="outline" size="sm" onClick={onRetry}>Try again</Button>
 		</div>
 	);
 }
