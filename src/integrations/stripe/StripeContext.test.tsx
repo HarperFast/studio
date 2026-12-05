@@ -69,8 +69,6 @@ describe('StripeWrapper', () => {
 		expect(post).toHaveBeenCalledTimes(2);
 	});
 
-	// Once the old billing account is gone the organization reads with a new one, and only that request's
-	// outcome speaks for the form: the earlier refusal must not keep it hidden.
 	it('drops the earlier refusal once the organization has a billing account', async () => {
 		post.mockImplementation(async (url: string) => {
 			if (url === '/Payment/') { return { data: { clientSecret: 'seti_secret' } }; }

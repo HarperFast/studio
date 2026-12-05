@@ -67,13 +67,10 @@ interface ClusterDetailsProps {
 	grantRegionIds?: string[] | null;
 	/** The regions a row may pick, from the plan and the grant. */
 	allowedRegionIds?: string[];
-	/** The deployment an edited cluster runs; null when unknown. */
 	currentDeployment?: string | null;
-	/** A live comp covers this edit as it stands, so no card is needed. */
 	coveredByGrant?: boolean;
-	/** Resubmitting the current plan is a change: it keeps a comp's plan, or restarts an ended one. */
+	/** Resubmitting the current plan is itself a change. */
 	resubmitsCurrentPlan?: boolean;
-	/** The catalogue no longer lists the plan the cluster runs, so the pickers open on another one. */
 	currentPlanRetired?: boolean;
 	organizationId: string;
 	canUseCustomRegions: boolean;

@@ -501,7 +501,6 @@ describe('ClusterForm — editing a comped cluster', () => {
 			expect(window.location.hash).toBe('#/org-1/clu-1');
 		});
 
-		// Kept within the comp's last hours, central manager converts at once instead of scheduling.
 		it('says the paid plan has started when central manager converted it at once', async () => {
 			const success = vi.spyOn(toast, 'success');
 			await mountCompEdit(ending(null), {}, keepRequested);
@@ -523,7 +522,6 @@ describe('ClusterForm — editing a comped cluster', () => {
 			expect((screen.getByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement).disabled).toBe(true);
 		});
 
-		// Keeping is asked for: opening the editor leaves the comp's covered edit as it was, with a way to ask.
 		it('offers keeping the plan on the page, and only sends it once asked', async () => {
 			await mountCompEdit(ending(null));
 			expect(summary()).toContain('Complimentary');
@@ -629,7 +627,6 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 	}
 	const next = () => screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement;
 
-	// The CTA opens a comp's editor on the plan it ran, and paying for that plan is what restarts it.
 	it('lets the customer pay for the plan it was on', async () => {
 		await mountEdit({ planEnded: true });
 		expect(next().disabled).toBe(false);
@@ -648,7 +645,6 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 		expect(next().disabled).toBe(true);
 	});
 
-	// The catalogue hides a retired plan such as level 0, so the pickers open on another plan and nothing said so.
 	it('says the plan the cluster runs is no longer offered', async () => {
 		await mountEdit({ currentPlanId: 'fabric-block-level-0' });
 		expect(screen.getByRole('status').textContent).toBe(

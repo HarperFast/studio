@@ -93,15 +93,13 @@ interface ClusterFormProps {
 	planLevelFloor?: number;
 	/** The cluster's live grant when editing, so an unchanged free plan reads as the trial or comp it is. */
 	currentGrant?: ClusterGrant | null;
-	/** Its plan ended and service was withdrawn: paying for the plan it is on starts it again. */
 	planEnded?: boolean;
-	/** The deployment an edited cluster runs, which central manager won't move it off; null when unknown. */
+	/** central manager refuses to move the cluster off it; null when unknown. */
 	currentDeployment?: string | null;
 	setSavedClusterState: (value: null | ({ clusterId?: string } & UpsertClusterSchemaType)) => void;
 	startOffOnBilling: boolean;
-	/** Arrived from a "Keep this plan" CTA, or back from the billing redirect of one. */
 	keepPlanRequested?: boolean;
-	/** A self-hosted cluster's live instances, which keeping a plan must leave exactly as they are. */
+	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
 }
 

@@ -41,11 +41,7 @@ export const HOBBYIST_UPGRADE = 'hobbyist';
 /** The `upgrade` search param that opens the cluster editor asking to keep a comp's plan. */
 export const KEEP_PLAN_UPGRADE = 'keep';
 
-/**
- * The plan editor's search params for an upgrade CTA. Only a trial, or a cluster on a free plan with its region set
- * frozen (what a legacy trial runs), opens on Hobbyist: for anything bigger Hobbyist is a smaller plan the editor
- * greys out. A comp that can be kept opens on its own plan, asking to keep it.
- */
+/** Only a trial opens on Hobbyist: for anything bigger it is a smaller plan the editor greys out. */
 export function upgradeSearch(cluster: Pick<Cluster, 'grant' | 'plans'>): { upgrade?: string } {
 	const onTrial = cluster.grant?.source === 'trial'
 		|| !!cluster.plans?.some((plan) => regionFrozenPlanIds.includes(plan.planId));
