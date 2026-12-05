@@ -459,7 +459,7 @@ export function ClusterForm({
 
 	useEffect(function syncInstancesAndRegionsWithSelfManagedSelection() {
 		const values = form.getValues();
-		if (!selectedDeployment) {
+		if (!selectedDeploymentType) {
 			return;
 		}
 		if (selectedDeploymentType === 'self-hosted') {
@@ -489,7 +489,7 @@ export function ClusterForm({
 				pickDefaultDeploymentPerformanceAndRegionPlans(form, planTypes, regionLocations);
 			}
 		}
-	}, [form, planTypes, regionLocations, selectedDeployment, selectedDeploymentType]);
+	}, [form, planTypes, regionLocations, selectedDeploymentType]);
 
 	const calculatedNames = useMemo(() => {
 		const suggestedAbbreviatedName = collapseKebabsToMaxLength(
@@ -606,7 +606,10 @@ export function ClusterForm({
 		// can put a value back, and the schema requires one. The cluster is running in that region
 		// whether or not it currently accepts new placements.
 		if (regionSetFrozen || lockedByGrant) { return; }
-		if (selectedDeploymentType === 'self-hosted' || !regionLookup.size || !selectedRegionPlans.length) {
+		if (
+			!selectedDeploymentType || selectedDeploymentType === 'self-hosted' || !regionLookup.size
+			|| !selectedRegionPlans.length
+		) {
 			return;
 		}
 		// Only a deployment switch remaps: a refetch that drops a tier must not swap it for a sibling.

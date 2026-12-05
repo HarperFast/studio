@@ -470,3 +470,96 @@ describe('ClusterForm — two labels of one deployment type', () => {
 		expect(selectedRegionPlans()).toEqual(['Europe / 30ms, small distribution']);
 	});
 });
+
+describe('ClusterForm — a label the catalogue no longer lists', () => {
+	const selfHostedPlans = [{
+		id: 'sh',
+		deploymentType: 'self-hosted',
+		deploymentDescription: 'Self-Hosted',
+		performanceDescription: 'Basic',
+		priceUsd: 0,
+	}] as SchemaPlan[];
+	const dedicatedPlans = [{
+		id: 'ded',
+		deploymentType: 'dedicated',
+		deploymentDescription: 'Dedicated',
+		performanceDescription: 'High',
+		priceUsd: 1500,
+		planLevel: 3,
+	}] as SchemaPlan[];
+	const dedicatedRegions = [
+		{ id: 'eu-ded', region: 'Europe', latencyDescription: '30ms, small distribution', instanceCount: 2 },
+	] as SchemaRegion[];
+
+	function formFor(catalogue: SchemaPlan[], defaultValues: Partial<UpsertClusterSchemaType>) {
+		return (
+			<QueryClientProvider client={new QueryClient()}>
+				<ClusterForm
+					alreadyUsingFree={false}
+					currentRegions={[]}
+					defaultValues={{
+						clusterName: 'Preview',
+						abbreviatedName: '',
+						version: '5.2.13',
+						performanceDescription: '',
+						fqdn: '',
+						instances: [],
+						regionPlans: [],
+						...defaultValues,
+					}}
+					deploymentToPerformanceToPlan={groupThenKeyBy(catalogue, 'deploymentDescription', 'performanceDescription')}
+					harperVersions={{ name: 'versions', description: '', value: [{ name: 'stable', version: '5.2.13' }] }}
+					mode={undefined}
+					organization={organization}
+					organizationId="org-a"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={catalogue}
+					regionLocationsColocated={regions.filter((region) => region.region === 'US')}
+					regionLocationsDedicated={dedicatedRegions}
+					setSavedClusterState={vi.fn()}
+					startOffOnBilling={false}
+				/>
+			</QueryClientProvider>
+		);
+	}
+
+	it('keeps a self-hosted form’s hosts while its label is missing', async () => {
+		const values = {
+			deploymentDescription: 'Self-Hosted',
+			performanceDescription: 'Basic',
+			instances: [{ secure: 'true', fqdn: 'node-1.example.com', port: 9925 }],
+		};
+		const { rerender } = render(formFor([...plans, ...selfHostedPlans], values));
+		await act(() => null);
+		expect(screen.getByLabelText('Host Name')).toHaveProperty('value', 'node-1.example.com');
+
+		rerender(formFor(plans, values));
+		await act(() => null);
+		rerender(formFor([...plans, ...selfHostedPlans], values));
+		await act(() => null);
+
+		expect(screen.getByLabelText('Host Name')).toHaveProperty('value', 'node-1.example.com');
+	});
+
+	it('keeps a dedicated form’s region while its label is missing', async () => {
+		const values = {
+			deploymentDescription: 'Dedicated',
+			performanceDescription: 'High',
+			regionPlans: [{ regionId: 'eu-ded' }],
+		};
+		const { rerender } = render(formFor([...plans, ...dedicatedPlans], values));
+		await act(() => null);
+		expect(selectedRegionPlans()).toEqual(['Europe / 30ms, small distribution']);
+
+		rerender(formFor(plans, values));
+		await act(() => null);
+		rerender(formFor([...plans, ...dedicatedPlans], values));
+		await act(() => null);
+
+		expect(selectedRegionPlans()).toEqual(['Europe / 30ms, small distribution']);
+	});
+});
