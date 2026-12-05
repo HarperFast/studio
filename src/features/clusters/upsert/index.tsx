@@ -296,7 +296,7 @@ export function UpsertCluster() {
 				abbreviatedName: clusterToLoad?.abbreviatedName ?? '',
 				version,
 				deploymentDescription: selectedPlan?.deploymentDescription
-					?? runsDeployment
+					?? runsDeployment?.deploymentDescription
 					?? defaults?.deploymentDescription
 					?? '',
 				performanceDescription: selectedPlan?.performanceDescription ?? defaults?.performanceDescription ?? '',

@@ -286,6 +286,26 @@ describe('UpsertCluster', () => {
 		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
 	});
 
+	it('opens a version edit of a retired plan with no tier to move to on its deployment label', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1', mode: 'version' } as typeof route.params;
+		route.planTypes = [
+			{ ...colocatedPlan, id: 'trial', performanceDescription: 'Trial tier', priceUsd: 0 },
+			dedicatedPlan,
+		];
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				deploymentType: 'colocated',
+				plans: [{ regionId: 'us-1', planId: 'retired-colo' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect((await screen.findByRole('status')).getAttribute('data-deployment')).toBe('Shared');
+	});
+
 	it('keeps a dedicated trial on its deployment when it arrives from the Hobbyist upgrade', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
 		route.search = { upgrade: 'hobbyist' };
