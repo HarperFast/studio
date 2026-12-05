@@ -57,12 +57,14 @@ const SELECT_COLUMN_DIVIDER = 'shadow-[inset_-1px_0_0_var(--color-border)]';
  * therefore what "all" means, is derived here from the rows actually being rendered.
  */
 /**
- * Whether a primary-key value lost digits on the way in: Harper writes an integer key as bare JSON
- * digits, and parsing one past `Number.MAX_SAFE_INTEGER` rounds it to a neighbour, which may be
- * another record's key.
+ * Whether a primary-key value, or a part of a composite one, lost digits on the way in: Harper writes
+ * an integer key as bare JSON digits, and parsing one past `Number.MAX_SAFE_INTEGER` rounds it to a
+ * neighbour, which may be another record's key.
  */
 export function isImprecisePrimaryKey(value: unknown): boolean {
-	return typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value);
+	return Array.isArray(value)
+		? value.some(isImprecisePrimaryKey)
+		: typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value);
 }
 
 /**

@@ -1,7 +1,8 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
-import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
+import { matchMutation, type QueryFilters, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
@@ -128,13 +129,26 @@ export function useInvalidateTableRecords() {
 			else { toast.success(title, { description }); }
 		},
 		// After a failure too: a refresh that timed out may have stored some reloads. Awaited, so the request stays
-		// pending until the refetched records are shown.
-		onSettled: (_data, _error, { entityId, databaseName, tableName }) =>
-			Promise.all([
-				queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] }),
-				queryClient.invalidateQueries({ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) }),
-			]),
+		// pending until the refetched records are shown. Cancelled first: a read with no data yet is otherwise joined,
+		// not repeated, and its answer from before the request would count as the refetch.
+		onSettled: async (_data, _error, { entityId, databaseName, tableName }) => {
+			const affected: QueryFilters[] = [
+				{ queryKey: [entityId, databaseName, tableName] },
+				{ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) },
+			];
+			await Promise.all(affected.map((filters) => queryClient.cancelQueries(filters)));
+			await Promise.all(affected.map((filters) => queryClient.invalidateQueries(filters)));
+		},
 	});
+}
+
+function namesTable(entityId: InstanceClientIdConfig['entityId'], databaseName: string, tableName: string) {
+	return (mutation: { state: { variables: unknown } }) => {
+		const variables = mutation.state.variables as InvalidateTableRecordsData | undefined;
+		return variables?.entityId === entityId
+			&& variables.databaseName === databaseName
+			&& variables.tableName === tableName;
+	};
 }
 
 /**
@@ -150,13 +164,34 @@ export function useRecordsBeingInvalidated(
 		filters: {
 			mutationKey: INVALIDATE_MUTATION_KEY,
 			status: 'pending',
-			predicate: (mutation) => {
-				const variables = mutation.state.variables as InvalidateTableRecordsData | undefined;
-				return variables?.entityId === entityId
-					&& variables.databaseName === databaseName
-					&& variables.tableName === tableName;
-			},
+			predicate: namesTable(entityId, databaseName, tableName),
 		},
 		select: (mutation) => (mutation.state.variables as InvalidateTableRecordsData).ids,
 	});
+}
+
+/**
+ * Calls `onSettled` as each invalidation or refresh of one table settles, refetch included. From the mutation cache for
+ * the same reason as `useRecordsBeingInvalidated`: a caller's `mutate` callbacks are dropped once its observer moves on
+ * to another request.
+ */
+export function useInvalidationSettled(
+	entityId: InstanceClientIdConfig['entityId'],
+	databaseName: string,
+	tableName: string,
+	onSettled: () => void,
+) {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		const filters = { mutationKey: INVALIDATE_MUTATION_KEY, predicate: namesTable(entityId, databaseName, tableName) };
+		return queryClient.getMutationCache().subscribe((event) => {
+			if (
+				event.type === 'updated'
+				&& (event.action.type === 'success' || event.action.type === 'error')
+				&& matchMutation(filters, event.mutation)
+			) {
+				onSettled();
+			}
+		});
+	}, [queryClient, entityId, databaseName, tableName, onSettled]);
 }

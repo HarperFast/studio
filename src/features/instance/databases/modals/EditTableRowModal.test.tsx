@@ -174,14 +174,14 @@ describe('EditTableRowModal', () => {
 	it('holds a record that is being reloaded read-only until the reloaded record arrives', () => {
 		const { rerender } = renderAddressableModal({ reloadPending: true });
 
-		expect(screen.getByText('This record is being reloaded')).toBeTruthy();
+		expect(screen.getByText("A cache action on this record hasn't finished")).toBeTruthy();
 		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
 		expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
 		expect((screen.getByRole('button', { name: /Delete Record/i }) as HTMLButtonElement).disabled).toBe(true);
 
 		rerender(modal({ primaryKey: 'id', data: [{ ...row, city: 'Paris' }] }));
 
-		expect(screen.queryByText('This record is being reloaded')).toBeNull();
+		expect(screen.queryByText("A cache action on this record hasn't finished")).toBeNull();
 		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
 		expect(screen.queryByText('This record changed while you were editing it')).toBeNull();
 	});

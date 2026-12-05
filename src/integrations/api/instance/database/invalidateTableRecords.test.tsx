@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -11,6 +11,7 @@ import {
 	offersInvalidate,
 	supportsInvalidate,
 	useInvalidateTableRecords,
+	useInvalidationSettled,
 	useRecordsBeingInvalidated,
 } from './invalidateTableRecords';
 
@@ -178,6 +179,80 @@ describe('useRecordsBeingInvalidated', () => {
 			await settled;
 		});
 		await vi.waitFor(() => expect(result.current.dog).toEqual([]));
+	});
+});
+
+describe('the refetch after a request', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	function clientWrapper() {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		);
+		return { client, wrapper };
+	}
+
+	it('reads the open record again instead of joining a lookup that began before the request', async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { wrapper } = clientWrapper();
+		const answers: ((record: string) => void)[] = [];
+		const lookup = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)));
+		const { result } = renderHook(() => ({
+			record: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['a']], queryFn: lookup }),
+			mutation: useInvalidateTableRecords(),
+			pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
+		}), { wrapper });
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+		const post = vi.fn().mockResolvedValue({
+			data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] },
+		});
+
+		act(() =>
+			result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true })
+		);
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		await act(async () => answers[0]('before'));
+		expect(result.current.pending).toEqual([['a']]);
+
+		await act(async () => answers[1]('after'));
+		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+		expect(result.current.record.data).toBe('after');
+	});
+
+	it('tells each table when its own request settles, after the observer has moved on to another', async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { wrapper } = clientWrapper();
+		const dogSettled = vi.fn();
+		const catSettled = vi.fn();
+		const { result } = renderHook(() => {
+			useInvalidationSettled('ins-1', 'data', 'dog', dogSettled);
+			useInvalidationSettled('ins-1', 'data', 'cat', catSettled);
+			return useInvalidateTableRecords();
+		}, { wrapper });
+		let answerDog!: (value: unknown) => void;
+		const dogPost = vi.fn(() => new Promise((resolve) => (answerDog = resolve)));
+		const catPost = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['b'], skipped_hashes: [] } });
+
+		act(() =>
+			result.current.mutate({ ...request, instanceClient: { post: dogPost } as never, ids: ['a'], refresh: true })
+		);
+		await vi.waitFor(() => expect(dogPost).toHaveBeenCalled());
+		act(() =>
+			result.current.mutate({
+				...request,
+				tableName: 'cat',
+				instanceClient: { post: catPost } as never,
+				ids: ['b'],
+				refresh: false,
+			})
+		);
+		await vi.waitFor(() => expect(catSettled).toHaveBeenCalledTimes(1));
+		expect(dogSettled).not.toHaveBeenCalled();
+
+		answerDog({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } });
+		await vi.waitFor(() => expect(dogSettled).toHaveBeenCalledTimes(1));
+		expect(catSettled).toHaveBeenCalledTimes(1);
 	});
 });
 

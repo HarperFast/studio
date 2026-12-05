@@ -85,6 +85,7 @@ import { IncompleteWrite } from '@/integrations/api/instance/database/incomplete
 import {
 	offersInvalidate,
 	useInvalidateTableRecords,
+	useInvalidationSettled,
 	useRecordsBeingInvalidated,
 } from '@/integrations/api/instance/database/invalidateTableRecords';
 import {
@@ -726,9 +727,11 @@ export function DatabaseTableView({
 	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
 	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
 	const invalidationPending = recordsBeingInvalidated.length > 0;
-	// Its refetch would replace a draft typed before it lands.
-	const openRecordReloading = !!selectedIds?.length
-		&& recordsBeingInvalidated.some((ids) => ids.includes(selectedIds[0]));
+	// Its refetch would replace a draft typed before it lands. Compared by value, since a refetch replaces a composite
+	// key's array.
+	const openKeyText = selectedIds?.length ? JSON.stringify(selectedIds[0]) : undefined;
+	const openRecordReloading = openKeyText !== undefined
+		&& recordsBeingInvalidated.some((ids) => ids.some((id) => JSON.stringify(id) === openKeyText));
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
@@ -975,10 +978,10 @@ export function DatabaseTableView({
 				ids: hashValues,
 				refresh,
 			},
-			// The hook refetches and reports; the selection names rows that refetch replaces.
-			{ onSettled: forgetPageState },
 		);
-	}, [invalidateTableRecords, instanceParams, databaseName, tableName, forgetPageState]);
+	}, [invalidateTableRecords, instanceParams, databaseName, tableName]);
+	// The hook refetches and reports; the selection names rows that refetch replaces.
+	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, forgetPageState);
 
 	const onConfirmed = () => {
 		const confirmation = pendingConfirmation;

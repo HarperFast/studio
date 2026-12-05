@@ -316,9 +316,9 @@ export function EditTableRowModal({
 				{reloadPending && !unaddressable && (
 					<Alert>
 						<RefreshCw />
-						<AlertTitle>This record is being reloaded</AlertTitle>
+						<AlertTitle>A cache action on this record hasn't finished</AlertTitle>
 						<AlertDescription>
-							Harper is reloading it from the table's source. It can be edited once the reloaded record is shown here.
+							Studio reads the record again once Harper's invalidation or refresh is done, and it can be edited then.
 						</AlertDescription>
 					</Alert>
 				)}

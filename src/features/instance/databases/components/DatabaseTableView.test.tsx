@@ -131,11 +131,21 @@ vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (import
 	...await importOriginal<typeof import('@/integrations/api/instance/database/deleteTableRecords')>(),
 	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: false }),
 }));
-const invalidateRecords = vi.hoisted(() => ({ mutate: vi.fn(), pendingIds: [] as unknown[][] }));
+const invalidateRecords = vi.hoisted(() => ({
+	mutate: vi.fn(),
+	pendingIds: [] as unknown[][],
+	// What the view last asked to hear about, and what it runs when that table's request settles.
+	settledTable: undefined as unknown[] | undefined,
+	settle: () => {},
+}));
 vi.mock('@/integrations/api/instance/database/invalidateTableRecords', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/invalidateTableRecords')>(),
 	useInvalidateTableRecords: () => ({ mutate: invalidateRecords.mutate }),
 	useRecordsBeingInvalidated: () => invalidateRecords.pendingIds,
+	useInvalidationSettled: (entityId: string, databaseName: string, tableName: string, onSettled: () => void) => {
+		invalidateRecords.settledTable = [entityId, databaseName, tableName];
+		invalidateRecords.settle = onSettled;
+	},
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
 interface EditorProps {
@@ -221,6 +231,8 @@ afterEach(() => {
 	recordQueries.searchByIdIds = [];
 	tableViewRowClick.current = undefined;
 	invalidateRecords.pendingIds = [];
+	invalidateRecords.settledTable = undefined;
+	invalidateRecords.settle = () => {};
 	tableViewColumns.current = [];
 	tableViewSelection.current = undefined;
 	tableViewResultSet.current = '';
@@ -501,10 +513,10 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(question('Invalidate 2 records in "dog"?')).not.toBeNull();
 		answer('Invalidate');
 
-		const [payload, handlers] = invalidateRecords.mutate.mock.calls[0];
+		const [payload] = invalidateRecords.mutate.mock.calls[0];
 		expect(payload).toMatchObject({ databaseName: 'data', tableName: 'dog', ids: ['abc', 'def'], refresh: false });
 		expect(invalidateButton()).not.toBeNull();
-		act(() => handlers.onSettled());
+		act(() => invalidateRecords.settle());
 
 		expect(invalidateButton()).toBeNull();
 	});
@@ -551,23 +563,18 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(invalidateRecords.mutate).not.toHaveBeenCalled();
 	});
 
-	it('leaves the selection on another table alone when a request settles after the switch', () => {
+	it('listens for the settling requests of the table it shows', () => {
 		permissionState.canInvalidateRecords = true;
 		const { rerender } = renderView();
-		selectRecords(['abc']);
-		fireEvent.click(invalidateButton()!);
-		answer('Invalidate');
-		const [, handlers] = invalidateRecords.mutate.mock.calls[0];
+		expect(invalidateRecords.settledTable).toEqual(['instance-1', 'data', 'dog']);
 
 		rerender(
 			<QueryClientProvider client={new QueryClient()}>
 				<DatabaseTableView databaseName="data" tableName="cat" />
 			</QueryClientProvider>,
 		);
-		selectRecords(['def']);
-		act(() => handlers.onSettled());
 
-		expect(invalidateButton()!.textContent).toContain('Invalidate Cache (1)');
+		expect(invalidateRecords.settledTable).toEqual(['instance-1', 'data', 'cat']);
 	});
 
 	it('holds both actions while one is still running on this table', () => {
@@ -590,6 +597,16 @@ describe('DatabaseTableView cache invalidation', () => {
 
 		act(() => tableViewRowClick.current!({ index: 1, original: { id: 'def' } }));
 		expect(editorProps.reloadPending).toBe(false);
+	});
+
+	it('matches a composite key being reloaded by value, not by array identity', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [[['tenant', 7]]];
+		renderView({ rows: [{ id: ['tenant', 7] }] });
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: ['tenant', 7] } }));
+
+		expect(editorProps.reloadPending).toBe(true);
 	});
 
 	it('offers neither action, nor a selection for them, on a Harper that predates the operation', () => {
@@ -784,6 +801,16 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 	it('opens a row whose integer key was rounded read-only, without looking it up', () => {
 		// 9007199254740993 parses to 9007199254740992, which a lookup would load in its place.
 		const rounded = JSON.parse('9007199254740993');
+		renderView({ rows: [{ id: rounded }] });
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
+
+		expect(editorProps.imprecisePrimaryKey).toBe(true);
+		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
+	});
+
+	it('treats a composite key with a rounded part the same way', () => {
+		const rounded = JSON.parse('["tenant",9007199254740993]');
 		renderView({ rows: [{ id: rounded }] });
 
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
