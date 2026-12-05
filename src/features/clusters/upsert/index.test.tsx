@@ -209,6 +209,21 @@ describe('UpsertCluster', () => {
 		expect(await screen.findByText('Region Unavailable')).toBeTruthy();
 	});
 
+	it('refuses to edit a hosted cluster on a retired plan it cannot place in a deployment', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				plans: [{ regionId: 'us-1', planId: 'retired-ded' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
+	});
+
 	it('opens a cluster from the server when a legacy draft no longer matches the catalog', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
 		route.context = { organization, cluster: { ...dedicatedCluster, status: 'RUNNING' } as unknown as Cluster };

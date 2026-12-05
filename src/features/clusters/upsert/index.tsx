@@ -373,6 +373,26 @@ export function UpsertCluster() {
 		);
 	}
 
+	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
+	// Region catalogues overlap, so a retired hosted plan leaves no way to tell Dedicated from Colocated, and
+	// central-manager refuses a deployment change.
+	if (clusterId && mode !== 'version' && cluster?.plans?.length && !currentDeployment) {
+		return (
+			<UpsertClusterLayout isEdit={!!clusterId}>
+				<ErrorComponent
+					title="Plan Unavailable"
+					error={{
+						message: (
+							<>
+								This cluster's plan is no longer offered, so it cannot be edited here. Please <ContactUs />.
+							</>
+						),
+					}}
+				/>
+			</UpsertClusterLayout>
+		);
+	}
+
 	if (cluster?.id ? !update : !create) {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
@@ -437,7 +457,7 @@ export function UpsertCluster() {
 				planLevelFloor={planLevelFloor}
 				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
 				planEnded={planEnded}
-				currentDeployment={clusterId ? clusterDeployment(cluster, planTypes) : null}
+				currentDeployment={currentDeployment}
 				setSavedClusterState={setSavedClusterState}
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}
