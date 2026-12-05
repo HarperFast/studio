@@ -76,6 +76,7 @@ const dedicatedPlan = {
 	deploymentType: 'dedicated',
 	deploymentDescription: 'Dedicated',
 	performanceDescription: 'Dedicated tier',
+	priceUsd: 1500,
 } as SchemaPlan;
 const hobbyistPlan = { id: hobbyistPlanId, deploymentType: 'colocated', deploymentDescription: 'Shared' } as SchemaPlan;
 const usColocated = { id: 'us-1', region: 'US', latencyDescription: 'Low', instanceCount: 2 } as SchemaRegion;
@@ -201,6 +202,13 @@ describe('UpsertCluster', () => {
 
 	it('opens a self-hosted cluster on a retired plan as self-hosted', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.planTypes = [colocatedPlan, dedicatedPlan, {
+			id: 'self-hosted-2',
+			deploymentType: 'self-hosted',
+			deploymentDescription: 'Self-Hosted',
+			performanceDescription: 'Basic',
+			priceUsd: 100,
+		}];
 		route.context = {
 			organization,
 			cluster: {
@@ -276,17 +284,51 @@ describe('UpsertCluster', () => {
 		expect(form.textContent).toContain('eu-ded');
 	});
 
-	it('blames an empty catalogue, not the cluster’s plan, when no plan is on offer', async () => {
+	it('opens a retired paid colocated plan on the cheapest paid tier, not the free trial', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
-		route.planTypes = [];
+		const colocated = (id: string, performanceDescription: string, priceUsd: number) =>
+			({
+				id,
+				deploymentType: 'colocated',
+				deploymentDescription: 'Shared',
+				performanceDescription,
+				priceUsd,
+			}) as SchemaPlan;
+		route.planTypes = [colocated('trial', 'Trial tier', 0), colocated('level-1', 'Level 1', 85), dedicatedPlan];
 		route.context = {
 			organization,
 			cluster: {
 				...dedicatedCluster,
 				status: 'RUNNING',
-				plans: [{ regionId: 'us-1', planId: 'plan-ded' }],
+				deploymentType: 'colocated',
+				plans: [{ regionId: 'us-1', planId: 'retired-colo' }],
 			} as unknown as Cluster,
 		};
+		renderUpsert();
+
+		expect((await screen.findByRole('status')).getAttribute('data-performance')).toBe('Level 1');
+	});
+
+	it('refuses to edit a self-hosted cluster the catalogue offers no plan for', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				plans: [{ planId: 'self-hosted-retired' }],
+				instances: [{ instanceFqdn: 'a.example', operationsApiPort: 9925, status: 'RUNNING' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
+	});
+
+	it('blames an empty catalogue, not the cluster’s plan, when no plan is on offer', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.planTypes = [];
+		route.context = { organization, cluster: { ...dedicatedCluster, status: 'RUNNING' } as unknown as Cluster };
 		renderUpsert();
 
 		expect(await screen.findByText('Cluster Modification Not Currently Allowed')).toBeTruthy();

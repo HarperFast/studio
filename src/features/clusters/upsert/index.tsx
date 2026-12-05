@@ -39,6 +39,7 @@ import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
 import { buildRegionLookup, isOrganizationRegionId } from './lib/regionLookup';
 import { buildRegionPlanDefaults, migrateDraftRegionPlans } from './lib/regionPlanDefaults';
+import { selectablePlansByTier } from './lib/selectablePlans';
 import { RegionPlanEntry, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
 // Editing an existing cluster gets the cluster sub-nav rail (so Scaling/Version editing keep it);
@@ -246,11 +247,10 @@ export function UpsertCluster() {
 		// Arriving from the upgrade CTA opens on Hobbyist, unless the cluster runs a deployment Hobbyist isn't offered on.
 		const offersHobbyist = upgradingToHobbyist
 			&& (!runsDeployment || runsDeployment === hobbyistPlan?.deploymentDescription);
-		// A retired plan opens on the cheapest tier of the deployment it runs.
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
-			|| planTypes.filter(planType => planType.deploymentDescription === runsDeployment).sort(
-				sortByField('priceUsd'),
-			)[0];
+			|| Object.values(
+				selectablePlansByTier(deploymentToPerformanceToPlan[runsDeployment ?? ''] ?? {}, { isExistingCluster: true }),
+			).sort(sortByField('priceUsd'))[0];
 		const regionLocations = selectedPlan?.deploymentDescription !== 'Dedicated'
 			? regionLocationsColocated
 			: regionLocationsDedicated;
@@ -315,6 +315,7 @@ export function UpsertCluster() {
 		cloudProvider,
 		cluster,
 		clusterId,
+		deploymentToPerformanceToPlan,
 		upgradingToHobbyist,
 		mode,
 		organizationRegions,
@@ -340,6 +341,23 @@ export function UpsertCluster() {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
 				<Loading centered={true} text="Loading..." />
+			</UpsertClusterLayout>
+		);
+	}
+
+	if (planTypes.length === 0) {
+		return (
+			<UpsertClusterLayout isEdit={!!clusterId}>
+				<ErrorComponent
+					title={`Cluster ${clusterId ? 'Modification' : 'Creation'} Not Currently Allowed`}
+					error={{
+						message: (
+							<>
+								There are no available deployment types right now! Please try again later, or <ContactUs />.
+							</>
+						),
+					}}
+				/>
 			</UpsertClusterLayout>
 		);
 	}
@@ -393,23 +411,6 @@ export function UpsertCluster() {
 	const expiry = cluster ? describeGrantExpiry(cluster) : null;
 	// Grace, or a failed conversion, can leave a running cluster with no live grant: buying its plan keeps it.
 	const planEnded = !!expiry?.needsUpgrade || (!!expiry?.offerUpgrade && !cluster?.grant?.isActive);
-
-	if (planTypes.length === 0) {
-		return (
-			<UpsertClusterLayout isEdit={!!clusterId}>
-				<ErrorComponent
-					title={`Cluster ${clusterId ? 'Modification' : 'Creation'} Not Currently Allowed`}
-					error={{
-						message: (
-							<>
-								There are no available deployment types right now! Please try again later, or <ContactUs />.
-							</>
-						),
-					}}
-				/>
-			</UpsertClusterLayout>
-		);
-	}
 
 	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
 	// Region catalogues overlap, so a retired hosted plan leaves no way to tell Dedicated from Colocated, and
