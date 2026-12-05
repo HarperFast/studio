@@ -7,10 +7,7 @@ import { Link } from '@tanstack/react-router';
 import { CircleAlertIcon, Loader2, TriangleAlertIcon } from 'lucide-react';
 import { useMemo } from 'react';
 
-/**
- * Where a cluster sits in its plan's expiry timeline, with the way to a plan, or that a failed payment stopped it.
- * Lives in the cluster layout so a customer sees it from whichever page they land on.
- */
+/** Lives in the cluster layout so a customer sees it from whichever page they land on. */
 export function ClusterExpiryBanner({
 	cluster,
 	canUpdate,

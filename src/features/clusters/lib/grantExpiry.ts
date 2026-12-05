@@ -31,7 +31,6 @@ export interface GrantExpiryDescription {
 	needsUpgrade: boolean;
 	/** Worth showing a route to the plan editor — true well before service is actually withdrawn. */
 	offerUpgrade: boolean;
-	/** What that route's button says, when not "Choose a Plan": "Keep this plan" for a comp the customer can keep. */
 	upgradeLabel?: string;
 }
 

@@ -38,7 +38,6 @@ export function clusterDeployment(
 	return regionFrozenPlanIds.includes(planId) ? ofType('colocated') : null;
 }
 
-/** Whether picking this catalogue label moves the cluster off the deployment type central manager holds it to. */
 export function movesDeployment(
 	current: ClusterDeployment | null,
 	deploymentDescription: string,
