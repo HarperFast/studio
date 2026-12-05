@@ -185,12 +185,13 @@ export function usageSubtitle(data: ClusterUsage, grant?: ClusterGrant | null): 
  * as paid. "Renews" would promise a continuation the server does not project.
  */
 export function cycleEnd(expiresAt: string, grant?: ClusterGrant | null): { ends: boolean; at: string } {
-	if (!grant?.isActive || grant.continueAsPaid) { return { ends: false, at: expiresAt }; }
+	if (!grant || grant.continueAsPaid) { return { ends: false, at: expiresAt }; }
 	const endsAt = grant.endsAt ? new Date(grant.endsAt) : null;
-	if (endsAt && !Number.isNaN(endsAt.getTime()) && new Date(expiresAt).getTime() >= endsAt.getTime()) {
-		return { ends: true, at: grant.endsAt! };
-	}
-	return { ends: grant.source === 'trial', at: expiresAt };
+	const lastCycle = !!endsAt && !Number.isNaN(endsAt.getTime())
+		&& new Date(expiresAt).getTime() >= endsAt.getTime();
+	if (grant.source === 'trial') { return { ends: true, at: lastCycle ? grant.endsAt! : expiresAt }; }
+	if (!grant.isActive) { return { ends: false, at: expiresAt }; }
+	return lastCycle ? { ends: true, at: grant.endsAt! } : { ends: false, at: expiresAt };
 }
 
 const CYCLE_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });

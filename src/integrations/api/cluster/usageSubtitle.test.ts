@@ -25,6 +25,11 @@ describe('usageSubtitle', () => {
 		expect(usageSubtitle(usage(2), trial)).toMatch(/ends /);
 	});
 
+	it('says ends for a trial in its grace period', () => {
+		const lapsed = grant({ source: 'trial', isActive: false, endsAt: '2026-10-25T00:00:00.000Z' });
+		expect(usageSubtitle(usage(1), lapsed)).toMatch(/^Hobbyist plan · ends Oct 1[78]$/);
+	});
+
 	// "Renews" is right mid-comp: central manager renews a live comp's block at each boundary.
 	it('says renews for a comp cycle that ends before the comp does', () => {
 		expect(usageSubtitle(usage(1), grant({ endsAt: '2026-12-01T00:00:00.000Z' }))).toMatch(/· renews Oct 1[78]$/);
