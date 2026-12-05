@@ -253,6 +253,11 @@ export function describeGrantExpiry(
 	// grant and stopping a cluster are separate acts, the runner can lag between them, and the
 	// enterprise policy separates them by a week.
 	const stopped = cluster.status === 'STOPPED' || cluster.suspendedReason != null;
+	// The plan-ended mark commits when the stop is admitted, and a member that won't stop leaves the cluster
+	// PARTIAL or FAILED until a later pass. Central manager takes a plan change only on a STOPPED or RUNNING cluster.
+	const stillStopping = cluster.suspendedReason === 'PLAN_ENDED' && cluster.status !== 'STOPPED'
+		&& cluster.status !== 'RUNNING';
+	const stillStoppingDetail = 'We’re still stopping this cluster. Try again in a few minutes to choose a paid plan.';
 
 	// A failed conversion says so, before anything can dress it as progress or as a plain expiry.
 	// Nothing is charged in that window (payment is only verified up front; blocks are minted inside
@@ -263,11 +268,13 @@ export function describeGrantExpiry(
 			severity: 'critical',
 			badgeLabel: 'Upgrade failed',
 			title: 'Your upgrade did not go through',
-			detail: stopped
+			detail: stillStopping
+				? `Nothing was charged. ${stillStoppingDetail}`
+				: stopped
 				? 'Nothing was charged. The cluster is stopped — choose a paid plan to start it again.'
 				: 'Nothing was charged. Choose a plan to try again.',
-			needsUpgrade: stopped,
-			offerUpgrade: true,
+			needsUpgrade: stopped && !stillStopping,
+			offerUpgrade: !stillStopping,
 		};
 	}
 
@@ -328,6 +335,8 @@ export function describeGrantExpiry(
 				: endedTitle(grant, days),
 			detail: stage === 'DELETED'
 				? undefined
+				: stillStopping
+				? stillStoppingDetail
 				: deletedAt
 				? stopped
 					? `The cluster has been stopped. It and its data will be deleted on ${
@@ -339,8 +348,8 @@ export function describeGrantExpiry(
 				: stopped
 				? 'The cluster has been stopped. Choose a paid plan to start it again.'
 				: 'The cluster will be stopped shortly. Choose a paid plan to keep it running.',
-			needsUpgrade: stage !== 'DELETED',
-			offerUpgrade: stage !== 'DELETED',
+			needsUpgrade: stage !== 'DELETED' && !stillStopping,
+			offerUpgrade: stage !== 'DELETED' && !stillStopping,
 		};
 	}
 

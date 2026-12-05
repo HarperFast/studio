@@ -329,6 +329,25 @@ describe('describeGrantExpiry', () => {
 		);
 	});
 
+	// A plan change is refused until every member has stopped, so the plan button would answer a 400.
+	it('asks for a few minutes, not a plan, while a plan-ended stop is still going through', () => {
+		const ended = grant({ isActive: false, status: 'EXPIRED', currentStage: 'SHUTDOWN', endsAt: daysFromNow(-1) });
+		for (const status of ['PARTIAL', 'FAILED', 'STOPPING']) {
+			const result = describeGrantExpiry({ grant: ended, status, suspendedReason: 'PLAN_ENDED' }, NOW);
+			expect(result).toMatchObject({ stage: 'SHUTDOWN', offerUpgrade: false, needsUpgrade: false });
+			expect(result?.detail).toBe(
+				'We’re still stopping this cluster. Try again in a few minutes to choose a paid plan.',
+			);
+		}
+		const failedUpgrade = describeGrantExpiry(
+			{ grant: ended, status: 'PARTIAL', suspendedReason: 'PLAN_ENDED', conversionState: 'FAILED' },
+			NOW,
+		);
+		expect(failedUpgrade).toMatchObject({ stage: 'UPGRADE_FAILED', offerUpgrade: false, needsUpgrade: false });
+		const stopped = describeGrantExpiry({ grant: ended, status: 'STOPPED', suspendedReason: 'PLAN_ENDED' }, NOW);
+		expect(stopped).toMatchObject({ offerUpgrade: true, needsUpgrade: true });
+	});
+
 	// S5: reachable via a revoked forever-grant (endsAt null) and via a future startsAt.
 	it('does not claim a past ending when the date is absent or still ahead', () => {
 		const forever = grant({ source: 'comped', isActive: false, status: 'REVOKED', endsAt: null });
