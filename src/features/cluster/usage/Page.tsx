@@ -5,8 +5,10 @@ import { useClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { CollapsibleCard, HeaderText } from '@/features/cluster/usage/CollapsibleCard';
 import { PastCycles } from '@/features/cluster/usage/PastCycles';
 import { isOrganizationRegionId } from '@/features/clusters/upsert/lib/regionLookup';
+import { ClusterGrant } from '@/integrations/api/api.patch';
 import {
 	ClusterUsageRegion,
+	cycleEnd,
 	formatCycleDate,
 	UsageRateLimit,
 	UsageRateLimits,
@@ -23,7 +25,6 @@ export function UsagePage() {
 	const { clusterId } = useParams({ strict: false }) as { clusterId?: string };
 	const { data, isLoading } = useClusterUsage(clusterId);
 	const { data: cluster } = useClusterInfo(clusterId);
-	const trial = cluster?.grant?.source === 'trial';
 
 	if (isLoading) {
 		return (
@@ -66,7 +67,7 @@ export function UsagePage() {
 					<div className="mt-5 space-y-3">
 						{data.regions.map((region) => (
 							<RegionSection
-								trial={trial}
+								grant={cluster?.grant}
 								key={region.regionIds.find(isOrganizationRegionId) ?? region.region ?? region.regionIds.join()}
 								region={region}
 								showPlanInfo={shared == null}
@@ -88,21 +89,26 @@ export function UsagePage() {
 }
 
 function RegionSection(
-	{ region, showPlanInfo, trial }: { region: ClusterUsageRegion; showPlanInfo: boolean; trial: boolean },
+	{ region, showPlanInfo, grant }: {
+		region: ClusterUsageRegion;
+		showPlanInfo: boolean;
+		grant: ClusterGrant | null | undefined;
+	},
 ) {
 	const cause = region.overageCause;
 	const meters = METERED_ORDER.map((key) => ({
 		...toMeter(key, region.metrics[key]),
 		note: cause?.metric === key && cause.ranOutAt ? `ran out ${formatCycleDate(cause.ranOutAt)}` : undefined,
 	}));
+	const cycle = region.expiresAt ? cycleEnd(region.expiresAt, grant) : null;
 	const meta = [
 		region.planName ? `${region.planName} plan` : null,
 		region.status === 'exhausted'
 			? 'consumed — awaiting renewal'
 			: region.status === 'lapsed'
 			? 'not renewed'
-			: region.expiresAt
-			? `${trial ? 'ends' : 'renews'} ${formatCycleDate(region.expiresAt)}`
+			: cycle
+			? `${cycle.ends ? 'ends' : 'renews'} ${formatCycleDate(cycle.at)}`
 			: null,
 	].filter(Boolean).join(' · ');
 

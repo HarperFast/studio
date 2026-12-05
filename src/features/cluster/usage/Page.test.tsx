@@ -14,9 +14,10 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ clusterId: 'clu-1' }) }));
+const mockClusterInfo = vi.hoisted(() => ({ data: undefined as unknown }));
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	useClusterInfo: () => ({ data: undefined }),
+	useClusterInfo: () => mockClusterInfo,
 }));
 
 // The page's chrome (breadcrumbs + cluster sub-nav rail) pulls in the router/query stack; the tab body
@@ -44,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	mockClusterInfo.data = undefined;
 	mockUseClusterUsage.mockReset();
 	mockUseHistory.mockReset();
 });
@@ -114,6 +116,17 @@ const usage = (over: Partial<ClusterUsage> = {}): ClusterUsage => ({
 });
 
 describe('UsagePage', () => {
+	// A comp switched from paid keeps the paid block's later date, but the cluster stops at the comp's end.
+	it('says a comp’s last cycle ends, on the comp’s end date', () => {
+		mockClusterInfo.data = {
+			grant: { source: 'comped', isActive: true, endsAt: '2026-08-06T12:00:00.000Z', continueAsPaid: null },
+		};
+		mockUseClusterUsage.mockReturnValue({ data: usage(), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.getByText(/Standard plan · ends Aug [56]/)).toBeTruthy();
+		expect(screen.queryByText(/renews/)).toBeNull();
+	});
+
 	it('renders every metered metric for a region', () => {
 		mockUseClusterUsage.mockReturnValue({ data: usage(), isLoading: false });
 		render(<UsagePage />);

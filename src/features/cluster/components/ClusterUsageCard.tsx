@@ -1,5 +1,6 @@
 import { cycleCostSummary } from '@/features/cluster/components/CycleCost';
 import { METRIC_LABEL, toMeter, UsageMeter, UsageMetric } from '@/features/cluster/components/UsageMeter';
+import { ClusterGrant } from '@/integrations/api/api.patch';
 import { ClusterUsage, usageSubtitle, useClusterUsage } from '@/integrations/api/cluster/getClusterUsage';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight } from 'lucide-react';
@@ -10,7 +11,7 @@ import { ArrowRight } from 'lucide-react';
 //     with the full per-region breakdown a click away on the Usage tab.
 
 export function ClusterUsageCard(
-	{ clusterId, base, trial = false }: { clusterId: string; base: string; trial?: boolean },
+	{ clusterId, base, grant }: { clusterId: string; base: string; grant?: ClusterGrant | null },
 ) {
 	const { data } = useClusterUsage(clusterId);
 
@@ -30,7 +31,7 @@ export function ClusterUsageCard(
 					View all usage <ArrowRight className="size-3" />
 				</Link>
 			</div>
-			<p className="mt-0.5 text-xs text-muted-foreground">{usageSubtitle(data, { trial })}</p>
+			<p className="mt-0.5 text-xs text-muted-foreground">{usageSubtitle(data, grant)}</p>
 			{cost && <p className="mt-1 text-sm text-foreground">{cost}</p>}
 
 			<div className="mt-4">

@@ -1,4 +1,5 @@
 import { apiClient } from '@/config/apiClient';
+import type { ClusterGrant } from '@/integrations/api/api.patch';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 
 // Response of central-manager's GET /Cluster/:id/usage (HarperFast/central-manager#503).
@@ -164,16 +165,32 @@ export function useClusterUsage(clusterId?: string) {
  * every region names the same one, and with more than one region the date is labelled "next renewal"
  * rather than asserting the whole cluster renews then. The per-region truth is on the Usage tab.
  */
-export function usageSubtitle(data: ClusterUsage, { trial = false }: { trial?: boolean } = {}): string {
+export function usageSubtitle(data: ClusterUsage, grant?: ClusterGrant | null): string {
 	const { regions } = data;
 	const uniformPlanName = regions.every((r) => r.planName === regions[0]?.planName) ? regions[0]?.planName : null;
-	// A trial's block expiry is the trial's end, and nothing is bought after it: "renews" would imply
-	// a charge the server deliberately does not project for trials.
-	const renewal = trial ? 'ends' : regions.length > 1 ? 'next renewal' : 'renews';
+	const cycle = data.renewsAt ? cycleEnd(data.renewsAt, grant) : null;
 	return [
 		uniformPlanName ? `${uniformPlanName} plan` : null,
-		data.renewsAt ? `${renewal} ${formatCycleDate(data.renewsAt)}` : null,
+		cycle
+			? `${cycle.ends ? 'ends' : regions.length > 1 ? 'next renewal' : 'renews'} ${formatCycleDate(cycle.at)}`
+			: null,
 	].filter(Boolean).join(' · ');
+}
+
+/**
+ * Whether a cycle ending at `expiresAt` is the last before the cluster's live grant ends, and the date to show.
+ *
+ * A trial's block expiry is its end, and nothing is bought after it. A comp's last block reads its own date, which
+ * after a switch from paid can fall after the comp's end, when the cluster stops; a comp the customer keeps renews
+ * as paid. "Renews" would promise a continuation the server does not project.
+ */
+export function cycleEnd(expiresAt: string, grant?: ClusterGrant | null): { ends: boolean; at: string } {
+	if (!grant?.isActive || grant.continueAsPaid) { return { ends: false, at: expiresAt }; }
+	const endsAt = grant.endsAt ? new Date(grant.endsAt) : null;
+	if (endsAt && !Number.isNaN(endsAt.getTime()) && new Date(expiresAt).getTime() >= endsAt.getTime()) {
+		return { ends: true, at: grant.endsAt! };
+	}
+	return { ends: grant.source === 'trial', at: expiresAt };
 }
 
 const CYCLE_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });

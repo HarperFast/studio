@@ -109,7 +109,7 @@ export function ClusterBillingDetail({ usage, organizationId }: { usage: FleetUs
 						<span className="text-sm font-medium">{region.region ?? region.regionIds.join(', ')}</span>
 						<Badge variant={STATUS_VARIANT[region.status]} className="text-xs">{region.status}</Badge>
 						<span className="font-mono text-xs text-muted-foreground">{region.planId ?? '—'}</span>
-						<span className="text-xs text-muted-foreground">renews {fmtIso(region.expiresAt)}</span>
+						<span className="text-xs text-muted-foreground">block expires {fmtIso(region.expiresAt)}</span>
 					</div>
 
 					<div className="grid gap-x-10 gap-y-2.5 md:grid-cols-2">

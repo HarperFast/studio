@@ -106,6 +106,13 @@ describe('ClusterBillingDetail invoice state', () => {
 });
 
 describe('ClusterBillingDetail regions', () => {
+	// These rows carry no grant, so they can't tell a renewal from a comp's last cycle.
+	it('names the block’s expiry without claiming it renews', async () => {
+		await mount(region({ expiresAt: '2026-08-12T00:00:00.000Z' }));
+		expect(screen.getByText(/^block expires /)).toBeTruthy();
+		expect(screen.queryByText(/renews/)).toBeNull();
+	});
+
 	// An org region's name is free text, so two regions can share one; their ids tell them apart.
 	it('renders two regions that share a name as two rows', async () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
