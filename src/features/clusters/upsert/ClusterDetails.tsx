@@ -67,11 +67,11 @@ interface ClusterDetailsProps {
 	grantRegionIds?: string[] | null;
 	/** The regions a row may pick, from the plan and the grant. */
 	allowedRegionIds?: string[];
-	/** The deployment an edited cluster runs, which central manager won't move it off; null when unknown. */
+	/** The deployment an edited cluster runs; null when unknown. */
 	currentDeployment?: string | null;
 	/** A live comp covers this edit as it stands, so no card is needed. */
 	coveredByGrant?: boolean;
-	/** Submitting the plan the cluster already runs does something: keeps a comp's plan, or restarts an ended one. */
+	/** Resubmitting the current plan is a change: it keeps a comp's plan, or restarts an ended one. */
 	resubmitsCurrentPlan?: boolean;
 	/** The catalogue no longer lists the plan the cluster runs, so the pickers open on another one. */
 	currentPlanRetired?: boolean;
@@ -129,14 +129,9 @@ export function ClusterDetails({
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
-	// Hobbyist is colocated-only, so the deployment picker has nothing to offer while it is selected.
-	// Only when editing: on the create page Hobbyist can be the default selection for an org that
-	// already holds a free cluster, and locking deployment there would strand someone who wanted a
-	// dedicated or self-hosted cluster on a picker they cannot change.
+	// Hobbyist is colocated-only. Not on create, where it can be a default the customer never chose.
 	const isHobbyist = !!clusterId && selectedPlan?.id === hobbyistPlanId;
-	// central-manager refuses to move a cluster that has a plan onto another deployment type, and a plan-ended
-	// cluster's conversion only learns that after the cluster has started on its old plan. Left open while the form
-	// disagrees, so the customer can move it back.
+	// central-manager refuses a deployment change; left open while the form disagrees so the customer can move it back.
 	const deploymentFixed = !!clusterId && !!currentDeployment && selectedDeployment === currentDeployment;
 	const deploymentMoved = !!clusterId && !!currentDeployment && selectedDeployment !== currentDeployment;
 	const availablePerformanceDescriptions = useMemo(() => {

@@ -111,7 +111,6 @@ describe('ClusterForm — one submit at a time', () => {
 	});
 });
 
-// Every cluster renews, so nothing in the request says whether it should.
 describe('ClusterForm — the create request', () => {
 	it('carries no autoRenew', async () => {
 		await mountCreate();

@@ -35,14 +35,10 @@ export interface GrantExpiryDescription {
 	upgradeLabel?: string;
 }
 
-/**
- * Search-param value that tells the cluster editor to open on the Hobbyist plan. The upgrade CTA
- * is a one-click path off an expiring trial, so it lands on the conversion target rather than on
- * whatever the cluster runs today.
- */
+/** The `upgrade` search param that opens the cluster editor on Hobbyist. */
 export const HOBBYIST_UPGRADE = 'hobbyist';
 
-/** The `upgrade` search param of a "Keep this plan" CTA: the editor sends the same plan as a request to keep it. */
+/** The `upgrade` search param that opens the cluster editor asking to keep a comp's plan. */
 export const KEEP_PLAN_UPGRADE = 'keep';
 
 /**

@@ -112,10 +112,7 @@ export function canSeeAdminSection(user: User | LocalUser | null): boolean {
 	return visibleAdminItems(user).length > 0;
 }
 
-/**
- * Where an /admin URL sends this account instead, or null to stay: home without any admin page,
- * else its first visible page when a deep link (or the /admin index redirect) names one it doesn't hold.
- */
+/** Where an /admin URL sends this account instead, or null to stay. */
 export function adminRedirectFor(user: User | LocalUser | null, pathname: string): string | null {
 	const visible = visibleAdminItems(user);
 	if (!visible.length) { return '/'; }
@@ -127,7 +124,6 @@ export function AdminShell() {
 	const { isLoading, user } = useCloudAuth();
 	const { pathname } = useLocation();
 
-	// beforeLoad redirects; nothing renders until it does.
 	if (isLoading || adminRedirectFor(user, pathname)) { return null; }
 	const visible = visibleAdminItems(user);
 

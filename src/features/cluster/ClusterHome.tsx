@@ -84,7 +84,6 @@ export function ClusterHome() {
 		return <Navigate to={`${base}/instances`} replace />;
 	}
 	if (cluster.resetPassword) {
-		// Only an updater can set the password.
 		if (!update) {
 			return (
 				<ClusterHomeShell>
@@ -514,10 +513,7 @@ function SafeModePill() {
 	);
 }
 
-// The Self-Hosted pill's grey, in full foreground so it reads at a glance. The expiry banner takes
-// over once there is a countdown to show, and this disappears with it. For someone who can manage
-// the cluster it is also the shortest path to a plan: a trial's opens the scaling editor on Hobbyist
-// like the expiry CTAs; a comp's opens it on the plan the comp already runs.
+// Gives way to the expiry banner once there is a countdown to show.
 function ReminderPill({ reminder, upgradeHref, keepable, search }: {
 	reminder: GrantReminder;
 	upgradeHref?: string;
