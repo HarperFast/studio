@@ -18,7 +18,13 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@tanstack/react-query', () => ({
 	useQuery: ({ queryKey }: { queryKey: string[] }) => ({
 		data: {
-			plans: [{ id: 'shared', priceUsd: 10, deploymentDescription: 'Shared', performanceDescription: 'Basic' }],
+			plans: [{
+				id: 'shared',
+				priceUsd: 10,
+				deploymentType: 'colocated',
+				deploymentDescription: 'Shared',
+				performanceDescription: 'Basic',
+			}],
 			// The edit route's cluster runs in reg-east; a region the form can't resolve refuses the edit.
 			regions: [{ id: 'reg-east', region: 'US East', latencyDescription: '90ms', instanceCount: 2 }],
 			organizationRegions: [],

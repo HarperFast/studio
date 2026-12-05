@@ -640,9 +640,21 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 
 	// central-manager refuses the move, but only after the billing step; a restored draft can carry one.
 	it('refuses to submit another deployment than the cluster runs', async () => {
-		await mountEdit({ currentDeployment: 'Dedicated', planEnded: true });
+		await mountEdit({
+			currentDeployment: { deploymentType: 'dedicated', deploymentDescription: 'Dedicated' },
+			planEnded: true,
+		});
 		expect(await screen.findByText("This cluster runs Dedicated, and can't move to another deployment.")).toBeTruthy();
 		expect(next().disabled).toBe(true);
+	});
+
+	it('accepts another label of the deployment type the cluster runs', async () => {
+		await mountEdit({
+			currentDeployment: { deploymentType: 'colocated', deploymentDescription: 'Shared' },
+			planEnded: true,
+		});
+		expect(screen.queryByText(/can't move to another deployment/)).toBeNull();
+		expect(next().disabled).toBe(false);
 	});
 
 	it('says the plan the cluster runs is no longer offered', async () => {

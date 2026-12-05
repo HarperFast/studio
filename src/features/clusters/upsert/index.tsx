@@ -199,7 +199,7 @@ export function UpsertCluster() {
 
 		const lookupFor = (source: Pick<Cluster, 'plans' | 'deploymentType'> | undefined) => {
 			const plan = planTypes.find(planType => planType.id === source?.plans?.[0]?.planId);
-			const catalog = clusterDeployment(source, planTypes) !== 'Dedicated'
+			const catalog = clusterDeployment(source, planTypes)?.deploymentType !== 'dedicated'
 				? regionLocationsColocated
 				: regionLocationsDedicated;
 			return { plan, regionLookup: buildRegionLookup(catalog, organizationRegions, cloudProvider) };
@@ -245,10 +245,13 @@ export function UpsertCluster() {
 		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
 		const runsDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
 		const offersHobbyist = upgradingToHobbyist
-			&& (!runsDeployment || runsDeployment === hobbyistPlan?.deploymentDescription);
+			&& (!runsDeployment || runsDeployment.deploymentType === hobbyistPlan?.deploymentType);
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
 			|| Object.values(
-				selectablePlansByTier(deploymentToPerformanceToPlan[runsDeployment ?? ''] ?? {}, { isExistingCluster: true }),
+				selectablePlansByTier(
+					deploymentToPerformanceToPlan[runsDeployment?.deploymentDescription ?? ''] ?? {},
+					{ isExistingCluster: true },
+				),
 			).sort(sortByField('priceUsd'))[0];
 		const regionLocations = selectedPlan?.deploymentDescription !== 'Dedicated'
 			? regionLocationsColocated
@@ -368,7 +371,10 @@ export function UpsertCluster() {
 	const planUnavailable = !currentDeployment
 		|| (!currentPlanListed
 			&& !Object.keys(
-				selectablePlansByTier(deploymentToPerformanceToPlan[currentDeployment] ?? {}, { isExistingCluster: true }),
+				selectablePlansByTier(
+					deploymentToPerformanceToPlan[currentDeployment.deploymentDescription] ?? {},
+					{ isExistingCluster: true },
+				),
 			).length);
 	if (clusterId && mode !== 'version' && cluster?.plans?.length && planUnavailable) {
 		return (

@@ -28,6 +28,7 @@ import { ClusterRegions } from './ClusterRegions';
 import { ClusterInstances } from './components/ClusterInstances';
 import { calculatePremiumOnlyRegions } from './lib/calculatePremiumOnlyRegions';
 import { calculateUsageScale } from './lib/calculateUsageScale';
+import { ClusterDeployment, movesDeployment } from './lib/clusterDeployment';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { RegionLookup } from './lib/regionLookup';
 import { selectablePlansByTier } from './lib/selectablePlans';
@@ -67,7 +68,7 @@ interface ClusterDetailsProps {
 	grantRegionIds?: string[] | null;
 	/** The regions a row may pick, from the plan and the grant. */
 	allowedRegionIds?: string[];
-	currentDeployment?: string | null;
+	currentDeployment?: ClusterDeployment | null;
 	coveredByGrant?: boolean;
 	/** Resubmitting the current plan is itself a change. */
 	resubmitsCurrentPlan?: boolean;
@@ -128,9 +129,8 @@ export function ClusterDetails({
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
 	// Hobbyist is colocated-only. Not on create, where it can be a default the customer never chose.
 	const isHobbyist = !!clusterId && selectedPlan?.id === hobbyistPlanId;
-	// central-manager refuses a deployment change; left open while the form disagrees so the customer can move it back.
-	const deploymentFixed = !!clusterId && !!currentDeployment && selectedDeployment === currentDeployment;
-	const deploymentMoved = !!clusterId && !!currentDeployment && selectedDeployment !== currentDeployment;
+	const deploymentMoved = !!clusterId
+		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
 	const availablePerformanceDescriptions = useMemo(() => {
 		const plansByTier = selectablePlansByTier(deploymentToPerformanceToPlan[selectedDeployment] || {}, {
 			isExistingCluster: !!clusterId,
@@ -181,9 +181,20 @@ export function ClusterDetails({
 		selectedDeployment,
 		selectedPerformance,
 	]);
-	const availableDeploymentTypes = useMemo(() => Object.keys(deploymentToPerformanceToPlan).sort(), [
-		deploymentToPerformanceToPlan,
-	]);
+	// central-manager refuses a deployment change, so an edit offers only its type's labels; all of them while the form
+	// disagrees, so the customer can move it back.
+	const availableDeploymentTypes = useMemo(
+		() =>
+			Object.keys(deploymentToPerformanceToPlan)
+				.filter((label) =>
+					!clusterId || deploymentMoved
+					|| !movesDeployment(currentDeployment, label, deploymentToPerformanceToPlan)
+				)
+				.sort(),
+		[clusterId, currentDeployment, deploymentMoved, deploymentToPerformanceToPlan],
+	);
+	const deploymentFixed = !!clusterId && !!currentDeployment && !deploymentMoved
+		&& availableDeploymentTypes.length < 2;
 	const premiumOnlyRegions = useMemo(
 		() =>
 			calculatePremiumOnlyRegions(

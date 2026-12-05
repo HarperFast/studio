@@ -65,6 +65,9 @@ const CATALOGUE: Record<string, Record<string, SchemaPlan>> = {
 	Dedicated: { 'High (100K read/min)': plan('fabric-block-dedicated-2', 1500, 'High (100K read/min)', 'Dedicated') },
 };
 
+const COLOCATED = { deploymentType: 'colocated', deploymentDescription: 'Colocated' };
+const DEDICATED = { deploymentType: 'dedicated', deploymentDescription: 'Dedicated' };
+
 const region = (id: string, name: string, latency: string): SchemaRegion =>
 	({ id, region: name, latencyDescription: latency, instanceCount: 2 }) as SchemaRegion;
 
@@ -98,7 +101,12 @@ function Harness(
 async function mountEditor(overrides: Partial<Parameters<typeof ClusterDetails>[0]> = {}) {
 	const result = render(
 		<TestProvider>
-			<Harness defaults={{ performanceDescription: overrides.selectedPerformance ?? HOBBYIST.performanceDescription! }}>
+			<Harness
+				defaults={{
+					deploymentDescription: overrides.selectedDeployment ?? 'Colocated',
+					performanceDescription: overrides.selectedPerformance ?? HOBBYIST.performanceDescription!,
+				}}
+			>
 				{(form) => (
 					<ClusterDetails
 						calculatedNames={{ suggestedAbbreviatedName: 'test', fullHostName: 'test.example' }}
@@ -237,23 +245,43 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 
 	// central-manager refuses any deployment change on a cluster with instances, whichever plan it moves to.
 	it('locks it on the deployment the cluster runs, whatever the plan', async () => {
-		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Colocated', selectedPlan: LEVEL_1 });
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: COLOCATED, selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
 
 	it('leaves it open while the form holds another deployment than the cluster runs', async () => {
-		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Dedicated', selectedPlan: LEVEL_1 });
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: DEDICATED, selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 	});
 
 	it('leaves it open on Hobbyist while the cluster runs another deployment', async () => {
-		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Dedicated', selectedPlan: HOBBYIST });
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: DEDICATED, selectedPlan: HOBBYIST });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 	});
 
 	it('leaves it open when the cluster’s deployment is unknown', async () => {
 		await mountEditor({ clusterId: 'clu-test', currentDeployment: null, selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+	});
+
+	it('offers the other labels of the type the cluster runs, and no other type', async () => {
+		const highMem = plan('fabric-block-dedicated-highmem', 2000, 'High-Mem (100K read/min)', 'Dedicated High-Mem');
+		await mountEditor({
+			clusterId: 'clu-test',
+			deploymentToPerformanceToPlan: {
+				...CATALOGUE,
+				'Dedicated High-Mem': { [highMem.performanceDescription!]: { ...highMem, deploymentType: 'dedicated' } },
+			},
+			currentDeployment: { deploymentType: 'dedicated', deploymentDescription: 'Dedicated High-Mem' },
+			selectedDeployment: 'Dedicated High-Mem',
+			selectedPerformance: highMem.performanceDescription!,
+			selectedPlan: highMem,
+		});
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+		expect(await openedOptions('Harper Deployment')).toEqual([
+			expect.stringMatching(/^Dedicated(?! High-Mem)/),
+			'Dedicated High-Mem',
+		]);
 	});
 });
 

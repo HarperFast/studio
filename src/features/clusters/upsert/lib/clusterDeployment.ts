@@ -3,24 +3,46 @@ import type { SchemaPlan } from '@/integrations/api/api.gen';
 import type { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 
+export interface ClusterDeployment {
+	/** What central manager compares: it refuses a move to another type. */
+	deploymentType: string;
+	/** The catalogue label the picker groups plans by; one type may carry several. */
+	deploymentDescription: string;
+}
+
 /**
- * The deployment central manager holds an existing cluster to: it refuses a move to another one. Read from the
- * cluster, not the form, which may hold a restored draft or a default for a plan the catalogue no longer lists. Null
- * when the cluster can't tell, or the catalogue offers no plan of its deployment.
+ * The deployment central manager holds an existing cluster to. Read from the cluster, not the form, which may hold a
+ * restored draft or a default for a plan the catalogue no longer lists. Null when the cluster can't tell, or the
+ * catalogue offers no plan of its deployment.
  */
 export function clusterDeployment(
 	cluster: Pick<Cluster, 'plans' | 'deploymentType'> | undefined,
 	planTypes: readonly Pick<SchemaPlan, 'id' | 'deploymentDescription' | 'deploymentType'>[],
-): string | null {
+): ClusterDeployment | null {
 	const planId = cluster?.plans?.[0]?.planId;
 	if (!planId) { return null; }
-	const describe = (type: string) => planTypes.find((plan) => plan.deploymentType === type)?.deploymentDescription;
-	const reported = cluster!.deploymentType && describe(cluster!.deploymentType);
-	if (reported) { return reported; }
-	const listed = planTypes.find((plan) => plan.id === planId)?.deploymentDescription;
-	if (listed) { return listed; }
+	const ofType = (deploymentType: string): ClusterDeployment | null => {
+		const listed = planTypes.find((plan) => plan.id === planId && plan.deploymentType === deploymentType)
+			?? planTypes.find((plan) => plan.deploymentType === deploymentType);
+		return listed?.deploymentDescription
+			? { deploymentType, deploymentDescription: listed.deploymentDescription }
+			: null;
+	};
+	const deploymentType = cluster!.deploymentType ?? planTypes.find((plan) => plan.id === planId)?.deploymentType;
+	if (deploymentType) { return ofType(deploymentType); }
 	if (clusterIsSelfManaged(cluster as Cluster) || cluster!.plans!.every((plan) => !plan.regionId)) {
-		return describe('self-hosted') ?? null;
+		return ofType('self-hosted');
 	}
-	return regionFrozenPlanIds.includes(planId) ? describe('colocated') ?? null : null;
+	return regionFrozenPlanIds.includes(planId) ? ofType('colocated') : null;
+}
+
+/** Whether picking this catalogue label moves the cluster off the deployment type central manager holds it to. */
+export function movesDeployment(
+	current: ClusterDeployment | null,
+	deploymentDescription: string,
+	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
+): boolean {
+	if (!current) { return false; }
+	const picked = Object.values(deploymentToPerformanceToPlan[deploymentDescription] ?? {})[0];
+	return picked?.deploymentType !== current.deploymentType;
 }

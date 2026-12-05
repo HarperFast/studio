@@ -44,6 +44,7 @@ import { z } from 'zod';
 import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
+import { ClusterDeployment, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
@@ -95,7 +96,7 @@ interface ClusterFormProps {
 	currentGrant?: ClusterGrant | null;
 	planEnded?: boolean;
 	/** central manager refuses to move the cluster off it; null when unknown. */
-	currentDeployment?: string | null;
+	currentDeployment?: ClusterDeployment | null;
 	setSavedClusterState: (value: null | ({ clusterId?: string } & UpsertClusterSchemaType)) => void;
 	startOffOnBilling: boolean;
 	keepPlanRequested?: boolean;
@@ -201,11 +202,11 @@ export function ClusterForm({
 			}
 			return;
 		}
-		if (clusterId && currentDeployment && data.deploymentDescription !== currentDeployment) {
+		if (clusterId && movesDeployment(currentDeployment, data.deploymentDescription, deploymentToPerformanceToPlan)) {
 			ctx.addIssue({
 				code: 'custom',
 				path: ['deploymentDescription'],
-				message: `This cluster runs ${currentDeployment}, and can't move to another deployment.`,
+				message: `This cluster runs ${currentDeployment!.deploymentDescription}, and can't move to another deployment.`,
 			});
 		}
 		if (!selectedPlan) {
@@ -418,7 +419,8 @@ export function ClusterForm({
 	const abbreviatedName = form.watch('abbreviatedName');
 	const selectedVersion = form.watch('version');
 	const selectedDeployment = form.watch('deploymentDescription');
-	const deploymentMoved = !!clusterId && !!currentDeployment && selectedDeployment !== currentDeployment;
+	const deploymentMoved = !!clusterId
+		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
 	useEffect(function sayWhyADraftsDeploymentIsRefused() {
 		if (deploymentMoved) { void form.trigger('deploymentDescription'); }
 	}, [deploymentMoved, form]);

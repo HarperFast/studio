@@ -43,7 +43,7 @@ vi.mock('./ClusterForm', () => ({
 			deploymentDescription: string;
 			performanceDescription: string;
 		};
-		currentDeployment?: string | null;
+		currentDeployment?: { deploymentDescription: string } | null;
 		startOffOnBilling: boolean;
 		partialUpgrade: unknown;
 		recordLocksOn?: boolean;
@@ -53,7 +53,7 @@ vi.mock('./ClusterForm', () => ({
 			data-plan-ended={String(planEnded)}
 			data-deployment={defaultValues.deploymentDescription}
 			data-performance={defaultValues.performanceDescription}
-			data-current-deployment={String(currentDeployment)}
+			data-current-deployment={String(currentDeployment?.deploymentDescription)}
 			data-billing={startOffOnBilling}
 			data-partial={JSON.stringify(partialUpgrade ?? null)}
 			data-record-locks={String(recordLocksOn)}
