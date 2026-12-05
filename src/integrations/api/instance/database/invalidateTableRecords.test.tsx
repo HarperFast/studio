@@ -101,7 +101,7 @@ describe('useInvalidateTableRecords', () => {
 		answer({ data: { refreshed_hashes: [], skipped_hashes: [], failed_hashes: ['a'] } });
 		await settled;
 
-		expect(warned).toHaveBeenCalledWith('Not every record in "dog" was refreshed', {
+		expect(warned).toHaveBeenCalledWith('Not every record in "data.dog" was refreshed', {
 			description:
 				"Harper refreshed 0 of 1. 1 record didn't finish reloading from the source; Harper's log has the reason.",
 		});
@@ -121,7 +121,7 @@ describe('useInvalidateTableRecords', () => {
 			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a', 'b'], refresh: false })
 		);
 
-		expect(succeeded).toHaveBeenCalledWith('1 record invalidated in "dog"', {
+		expect(succeeded).toHaveBeenCalledWith('1 record invalidated in "data.dog"', {
 			description: '1 record has no cached copy to invalidate.',
 		});
 	});

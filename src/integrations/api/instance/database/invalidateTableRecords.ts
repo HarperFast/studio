@@ -51,13 +51,13 @@ export function describeInvalidateResult(
 	data: InvalidateTableRecordsResponse | undefined,
 	recordCount: number,
 	refresh: boolean,
-	tableName: string,
+	tableLabel: string,
 ): InvalidateResult {
 	const done = refresh ? data?.refreshed_hashes : data?.invalidated_hashes;
 	const verb = refresh ? 'refreshed' : 'invalidated';
 	const unreadable = {
 		failed: true,
-		title: `The records in "${tableName}" may not have been ${verb}`,
+		title: `The records in "${tableLabel}" may not have been ${verb}`,
 		description: `Harper's response didn't report which records it ${verb}.`,
 	};
 	if (
@@ -80,7 +80,7 @@ export function describeInvalidateResult(
 	if (failed > 0) {
 		return {
 			failed: true,
-			title: `Not every record in "${tableName}" was refreshed`,
+			title: `Not every record in "${tableLabel}" was refreshed`,
 			description: [
 				`Harper refreshed ${done.length} of ${recordCount}. ${
 					pluralize(failed, "record didn't", "records didn't")
@@ -91,7 +91,7 @@ export function describeInvalidateResult(
 	}
 	return {
 		failed: false,
-		title: `${pluralize(done.length, 'record', 'records')} ${verb} in "${tableName}"`,
+		title: `${pluralize(done.length, 'record', 'records')} ${verb} in "${tableLabel}"`,
 		description: skippedNote || undefined,
 	};
 }
@@ -123,8 +123,14 @@ export function useInvalidateTableRecords() {
 		mutationFn: invalidateTableRecords,
 		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a refresh can
 		// run long enough for the user to leave.
-		onSuccess: (data, { ids, refresh, tableName }) => {
-			const { failed, title, description } = describeInvalidateResult(data, ids.length, refresh, tableName);
+		// Named with its database: the toast can land after Browse has moved to a same-named table in another one.
+		onSuccess: (data, { ids, refresh, databaseName, tableName }) => {
+			const { failed, title, description } = describeInvalidateResult(
+				data,
+				ids.length,
+				refresh,
+				`${databaseName}.${tableName}`,
+			);
 			if (failed) { toast.error(title, { description }); }
 			else { toast.success(title, { description }); }
 		},
