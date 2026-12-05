@@ -1,8 +1,6 @@
 /**
- * A ref callback that keeps a CSS variable on the document root equal to its element's height, for
- * fixed-position surfaces that have to clear it. Create one per variable at module level, so the ref
- * identity is stable: React runs it on mount and its cleanup on unmount, and the observer follows
- * wrapping and stacking in between.
+ * Create one per variable at module level: a new ref identity each render would make React detach and
+ * re-attach it, dropping the variable and its observer every time.
  */
 export function publishHeightAs(variable: string) {
 	return (element: HTMLElement | null) => {

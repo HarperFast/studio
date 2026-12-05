@@ -95,7 +95,7 @@ interface ClusterFormProps {
 	/** The cluster's live grant when editing, so an unchanged free plan reads as the trial or comp it is. */
 	currentGrant?: ClusterGrant | null;
 	planEnded?: boolean;
-	/** central manager refuses to move the cluster off it; null when unknown. */
+	/** Null when the cluster's deployment can't be read. */
 	currentDeployment?: ClusterDeployment | null;
 	setSavedClusterState: (value: null | ({ clusterId?: string } & UpsertClusterSchemaType)) => void;
 	startOffOnBilling: boolean;

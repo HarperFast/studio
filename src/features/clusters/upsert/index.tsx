@@ -363,8 +363,8 @@ export function UpsertCluster() {
 	}
 
 	const currentDeployment = clusterId ? clusterDeployment(cluster, deploymentToPerformanceToPlan) : null;
-	// central-manager refuses a deployment change, so the form can't open on a guessed deployment, nor on a retired
-	// plan's free trial default when its deployment offers no tier an existing cluster may pick.
+	// The form can't open on a guessed deployment, nor on a retired plan's free trial default when its deployment
+	// offers no tier an existing cluster may pick.
 	const currentPlanListed = planTypes.some(planType => planType.id === cluster?.plans?.[0]?.planId);
 	const planUnavailable = !currentDeployment
 		|| (!currentPlanListed

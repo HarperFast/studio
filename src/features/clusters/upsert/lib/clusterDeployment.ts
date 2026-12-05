@@ -49,7 +49,6 @@ export function movesDeployment(
 	return deploymentTypeOf(deploymentDescription, deploymentToPerformanceToPlan) !== current.deploymentType;
 }
 
-/** Undefined for a label the catalogue doesn't list. */
 export function deploymentTypeOf(
 	deploymentDescription: string,
 	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
