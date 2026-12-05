@@ -81,6 +81,7 @@ describe('StripeWrapper', () => {
 		get.mockResolvedValue({ data: { id: 'org-1', stripeId: 'cus_1' } });
 		await act(async () => fireEvent.click(alert.querySelector('button')!));
 		expect(await screen.findByText('payment form')).toBeTruthy();
+		expect(post.mock.calls.filter(([url]) => url === '/StripeAccount/')).toHaveLength(1);
 	});
 
 	it('shows the payment form once the intent is ready', async () => {

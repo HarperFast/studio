@@ -43,9 +43,10 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 		return (
 			<StripeSetupFailure
 				error={error}
-				onRetry={() => {
-					void refetchOrganization();
-					retry();
+				onRetry={async () => {
+					const { data: latest } = await refetchOrganization();
+					// A new billing account re-runs the request on its own; retrying first would POST for the old one.
+					if (latest?.stripeId === organization?.stripeId) { retry(); }
 				}}
 			/>
 		);
@@ -65,13 +66,13 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 }
 
 // A 409 (the organization's previous billing account is still being removed) and a 503 clear on their own.
-function StripeSetupFailure({ error, onRetry }: { error: Error; onRetry: () => void }) {
+function StripeSetupFailure({ error, onRetry }: { error: Error; onRetry: () => Promise<void> }) {
 	const status = errorStatus(error);
 	return (
 		<div role="alert" className="space-y-2 text-sm text-destructive">
 			<p>{describeError(error).message}</p>
 			{(status === 409 || status === 503) && <p>Try again in a few minutes.</p>}
-			<Button type="button" variant="outline" size="sm" onClick={onRetry}>Try again</Button>
+			<Button type="button" variant="outline" size="sm" onClick={() => void onRetry()}>Try again</Button>
 		</div>
 	);
 }
