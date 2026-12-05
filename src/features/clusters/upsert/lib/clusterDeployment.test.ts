@@ -12,11 +12,16 @@ describe(clusterDeployment, () => {
 		expect(clusterDeployment(on({ planId: 'level-1', regionId: 'us-1' }), PLANS)).toBe('Dedicated');
 	});
 
-	// The catalogue hides inactive plans, so a retired one is read from the cluster itself.
-	it('reads a retired plan from the cluster', () => {
+	it('reads a retired plan from the cluster, in the catalogue’s words', () => {
 		expect(clusterDeployment(on({ planId: 'self-hosted-legacy' }), PLANS)).toBe('Self-Hosted');
 		expect(clusterDeployment(on({ planId: 'retired-basic' }), PLANS)).toBe('Self-Hosted');
-		expect(clusterDeployment(on({ planId: 'fabric-block-level-0', regionId: 'us-1' }), PLANS)).toBe('Colocated');
+		expect(clusterDeployment(on({ planId: 'fabric-block-level-0', regionId: 'us-1' }), PLANS)).toBe('Shared');
+		const selfHosted = [...PLANS, {
+			id: 'sh',
+			deploymentType: 'self-hosted',
+			deploymentDescription: 'On your servers',
+		}];
+		expect(clusterDeployment(on({ planId: 'self-hosted-legacy' }), selfHosted)).toBe('On your servers');
 	});
 
 	it('reads a retired plan’s deployment from central manager, in the catalogue’s words', () => {

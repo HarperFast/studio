@@ -14,13 +14,13 @@ export function clusterDeployment(
 ): string | null {
 	const planId = cluster?.plans?.[0]?.planId;
 	if (!planId) { return null; }
-	const reported = cluster!.deploymentType
-		&& planTypes.find((plan) => plan.deploymentType === cluster!.deploymentType)?.deploymentDescription;
+	const describe = (type: string) => planTypes.find((plan) => plan.deploymentType === type)?.deploymentDescription;
+	const reported = cluster!.deploymentType && describe(cluster!.deploymentType);
 	if (reported) { return reported; }
 	const listed = planTypes.find((plan) => plan.id === planId)?.deploymentDescription;
 	if (listed) { return listed; }
 	if (clusterIsSelfManaged(cluster as Cluster) || cluster!.plans!.every((plan) => !plan.regionId)) {
-		return 'Self-Hosted';
+		return describe('self-hosted') ?? 'Self-Hosted';
 	}
-	return regionFrozenPlanIds.includes(planId) ? 'Colocated' : null;
+	return regionFrozenPlanIds.includes(planId) ? describe('colocated') ?? 'Colocated' : null;
 }
