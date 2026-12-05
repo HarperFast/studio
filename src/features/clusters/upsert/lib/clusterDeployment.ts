@@ -19,18 +19,20 @@ export interface ClusterDeployment {
  */
 export function clusterDeployment(
 	cluster: Pick<Cluster, 'plans' | 'deploymentType'> | undefined,
-	planTypes: readonly Pick<SchemaPlan, 'id' | 'deploymentDescription' | 'deploymentType'>[],
+	deploymentToPerformanceToPlan: Record<string, Record<string, SchemaPlan>>,
 ): ClusterDeployment | null {
 	const planId = cluster?.plans?.[0]?.planId;
 	if (!planId) { return null; }
+	const plans = Object.values(deploymentToPerformanceToPlan).flatMap((plansByTier) => Object.values(plansByTier));
 	const ofType = (deploymentType: string): ClusterDeployment | null => {
-		const listed = planTypes.find((plan) => plan.id === planId && plan.deploymentType === deploymentType)
-			?? planTypes.find((plan) => plan.deploymentType === deploymentType);
-		return listed?.deploymentDescription
-			? { deploymentType, deploymentDescription: listed.deploymentDescription }
+		const labelled = plans.find((plan) => plan.id === planId && plan.deploymentType === deploymentType)
+			?? selectablePlansOfType(deploymentType, deploymentToPerformanceToPlan)[0]
+			?? plans.find((plan) => plan.deploymentType === deploymentType);
+		return labelled?.deploymentDescription
+			? { deploymentType, deploymentDescription: labelled.deploymentDescription }
 			: null;
 	};
-	const deploymentType = cluster!.deploymentType ?? planTypes.find((plan) => plan.id === planId)?.deploymentType;
+	const deploymentType = cluster!.deploymentType ?? plans.find((plan) => plan.id === planId)?.deploymentType;
 	if (deploymentType) { return ofType(deploymentType); }
 	if (clusterIsSelfManaged(cluster as Cluster) || cluster!.plans!.every((plan) => !plan.regionId)) {
 		return ofType('self-hosted');

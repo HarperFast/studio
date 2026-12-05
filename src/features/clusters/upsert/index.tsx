@@ -198,7 +198,7 @@ export function UpsertCluster() {
 
 		const lookupFor = (source: Pick<Cluster, 'plans' | 'deploymentType'> | undefined) => {
 			const plan = planTypes.find(planType => planType.id === source?.plans?.[0]?.planId);
-			const catalog = clusterDeployment(source, planTypes)?.deploymentType !== 'dedicated'
+			const catalog = clusterDeployment(source, deploymentToPerformanceToPlan)?.deploymentType !== 'dedicated'
 				? regionLocationsColocated
 				: regionLocationsDedicated;
 			return { plan, regionLookup: buildRegionLookup(catalog, organizationRegions, cloudProvider) };
@@ -244,7 +244,7 @@ export function UpsertCluster() {
 
 		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad);
 		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
-		const runsDeployment = clusterDeployment(clusterId ? cluster : clusterToLoad, planTypes);
+		const runsDeployment = clusterDeployment(clusterId ? cluster : clusterToLoad, deploymentToPerformanceToPlan);
 		const offersHobbyist = upgradingToHobbyist
 			&& (!runsDeployment || runsDeployment.deploymentType === hobbyistPlan?.deploymentType);
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
@@ -362,7 +362,7 @@ export function UpsertCluster() {
 		);
 	}
 
-	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
+	const currentDeployment = clusterId ? clusterDeployment(cluster, deploymentToPerformanceToPlan) : null;
 	// central-manager refuses a deployment change, so the form can't open on a guessed deployment, nor on a retired
 	// plan's free trial default when its deployment offers no tier an existing cluster may pick.
 	const currentPlanListed = planTypes.some(planType => planType.id === cluster?.plans?.[0]?.planId);
