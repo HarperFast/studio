@@ -41,7 +41,6 @@ describe(organizationUsesFreePlan, () => {
 		expect(organizationUsesFreePlan([cluster('a', 'RUNNING', 'free', { plans: undefined })], PLANS)).toBe(false);
 	});
 
-	// The catalogue hides a retired free plan, so its price is unknown here.
 	it('counts a cluster on a retired free plan, or on a trial, as central manager does', () => {
 		expect(organizationUsesFreePlan([cluster('a', 'RUNNING', 'fabric-block-level-0')], PLANS)).toBe(true);
 		const onTrial = (status: string) =>
@@ -49,6 +48,15 @@ describe(organizationUsesFreePlan, () => {
 		expect(organizationUsesFreePlan([onTrial('ACTIVE')], PLANS)).toBe(true);
 		expect(organizationUsesFreePlan([onTrial('EXPIRED')], PLANS)).toBe(true);
 		expect(organizationUsesFreePlan([onTrial('REVOKED')], PLANS)).toBe(false);
+		const revokedOnTrialPlan = cluster('a', 'RUNNING', 'fabric-block-trial', {
+			grant: { source: 'trial', status: 'REVOKED' } as Cluster['grant'],
+		});
+		expect(organizationUsesFreePlan([revokedOnTrialPlan], [...PLANS, { id: 'fabric-block-trial', priceUsd: 0 }])).toBe(
+			false,
+		);
+		expect(organizationUsesFreePlan([cluster('a', 'RUNNING', 'fabric-block-level-0', { grant: null })], PLANS)).toBe(
+			false,
+		);
 		expect(organizationUsesFreePlan([cluster('a', 'TERMINATED', 'fabric-block-level-0')], PLANS)).toBe(false);
 	});
 });
