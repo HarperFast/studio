@@ -112,7 +112,6 @@ export function canSeeAdminSection(user: User | LocalUser | null): boolean {
 	return visibleAdminItems(user).length > 0;
 }
 
-/** Where an /admin URL sends this account instead, or null to stay. */
 export function adminRedirectFor(user: User | LocalUser | null, pathname: string): string | null {
 	const visible = visibleAdminItems(user);
 	if (!visible.length) { return '/'; }

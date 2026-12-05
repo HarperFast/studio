@@ -1,7 +1,6 @@
 import { errorStatus } from '@/lib/errorStatus';
 import { describeError } from '@/react-query/queryClient';
 
-/** Why an admin read failed: only a 403 is about permissions. */
 export function adminLoadFailure(error: unknown, permissions: string[]): string {
 	return errorStatus(error) === 403
 		? `This needs ${permissions.join(' and ')}.`

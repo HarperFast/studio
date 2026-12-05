@@ -18,7 +18,6 @@ vi.mock('@/features/clusters/hooks/useCreateNewCluster', () => ({
 	useCreateNewClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 const editCluster = vi.fn();
-// The billing step reads the organization for its payment method.
 vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	getOrganizationQueryOptions: (organizationId: string) => ({
@@ -534,7 +533,6 @@ describe('ClusterForm — editing a comped cluster', () => {
 			);
 		});
 
-		// Same shape, so the comp still covers it: an ordinary edit, not a request for paid terms.
 		it('keeps a self-hosted host name change a covered edit', async () => {
 			const selfHostedComp = {
 				...ending(null),

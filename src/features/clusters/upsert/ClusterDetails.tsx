@@ -70,7 +70,6 @@ interface ClusterDetailsProps {
 	allowedRegionIds?: string[];
 	currentDeployment?: ClusterDeployment | null;
 	coveredByGrant?: boolean;
-	/** Resubmitting the current plan is itself a change. */
 	resubmitsCurrentPlan?: boolean;
 	currentPlanRetired?: boolean;
 	organizationId: string;

@@ -56,7 +56,6 @@ export function canKeepCompedPlan(grant: ClusterGrant | null | undefined): boole
 		&& grant.continueAsPaid === null;
 }
 
-/** When a comp the customer chose to keep turns into the paid plan; null if they haven't. */
 export function paidPlanStartsAt(grant: ClusterGrant | null | undefined): Date | null {
 	return grant?.source === 'comped' && grant.isActive && grant.continueAsPaid ? usableDate(grant.endsAt) : null;
 }
@@ -169,9 +168,10 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 /**
- * When this cluster is due to be deleted, or null if nothing will delete it. Read off the server's
- * schedule rather than guessed from the policy name: stage lists differ per policy (enterprise-grace
- * has five, consumer-trial four) and the day offsets live server-side where they can be edited.
+ * When the expiry runner will apply this stage to the grant, or null with no future date to promise.
+ * Read off the server's schedule rather than guessed from the policy name: stage lists differ per
+ * policy (enterprise-grace has five, consumer-trial four) and the day offsets live server-side where
+ * they can be edited.
  */
 function stageDueAt(grant: ClusterGrant, stage: ExpiryStage, now: number): Date | null {
 	// The expiry runner skips revoked grants, so their schedule is projected but will never be

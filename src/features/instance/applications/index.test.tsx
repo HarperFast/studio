@@ -24,7 +24,6 @@ vi.mock('./modals/OverwriteConfirmModal', () => ({ OverwriteConfirmModal: () => 
 vi.mock('./modals/RedeployApplicationModal', () => ({ RedeployApplicationModal: () => null }));
 vi.mock('./modals/RenameFileModal', () => ({ RenameFileModal: () => null }));
 
-// The expiry strip and restart notice sit in flow under the sub-nav, so the fixed panes start below them.
 describe('ApplicationsEditor below the instance notices', () => {
 	afterEach(cleanup);
 
