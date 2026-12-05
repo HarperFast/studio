@@ -306,6 +306,27 @@ describe('UpsertCluster', () => {
 		expect((await screen.findByRole('status')).getAttribute('data-deployment')).toBe('Shared');
 	});
 
+	it('opens a retired plan on a paid tier under another label of its type', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		const colocated = (id: string, deploymentDescription: string, priceUsd: number) =>
+			({ id, deploymentType: 'colocated', deploymentDescription, performanceDescription: id, priceUsd }) as SchemaPlan;
+		route.planTypes = [colocated('Trial tier', 'Trial', 0), colocated('Level 1', 'Colocated', 85), dedicatedPlan];
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				deploymentType: 'colocated',
+				plans: [{ regionId: 'us-1', planId: 'retired-colo' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		const form = await screen.findByRole('status');
+		expect(form.getAttribute('data-deployment')).toBe('Colocated');
+		expect(form.getAttribute('data-performance')).toBe('Level 1');
+	});
+
 	it('keeps a dedicated trial on its deployment when it arrives from the Hobbyist upgrade', async () => {
 		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
 		route.search = { upgrade: 'hobbyist' };

@@ -1,5 +1,11 @@
+import type { SchemaPlan } from '@/integrations/api/api.gen';
 import { describe, expect, it } from 'vitest';
-import { clusterDeployment, deploymentTypeOf, movesDeployment } from './clusterDeployment';
+import {
+	cheapestSelectablePlanOfType,
+	clusterDeployment,
+	deploymentTypeOf,
+	movesDeployment,
+} from './clusterDeployment';
 
 const PLANS = [
 	{ id: 'level-1', deploymentType: 'dedicated', deploymentDescription: 'Dedicated' },
@@ -73,5 +79,20 @@ describe(deploymentTypeOf, () => {
 		const catalogue = { 'On your servers': { Basic: { deploymentType: 'self-hosted' } } };
 		expect(deploymentTypeOf('On your servers', catalogue)).toBe('self-hosted');
 		expect(deploymentTypeOf('Self-Hosted', catalogue)).toBeUndefined();
+	});
+});
+
+describe(cheapestSelectablePlanOfType, () => {
+	const plan = (id: string, deploymentType: string, priceUsd: number) =>
+		({ id, deploymentType, priceUsd }) as SchemaPlan;
+	const CATALOGUE = {
+		Trial: { Trial: plan('trial', 'colocated', 0) },
+		Colocated: { Large: plan('large', 'colocated', 300), Small: plan('small', 'colocated', 85) },
+		Dedicated: { High: plan('high', 'dedicated', 50) },
+	};
+
+	it('takes the cheapest tier an existing cluster may pick, from any label of the type', () => {
+		expect(cheapestSelectablePlanOfType('colocated', CATALOGUE)?.id).toBe('small');
+		expect(cheapestSelectablePlanOfType('self-hosted', CATALOGUE)).toBeUndefined();
 	});
 });

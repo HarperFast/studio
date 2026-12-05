@@ -33,13 +33,12 @@ import { buildUpgradeVersionOptions } from './lib/buildUpgradeVersionOptions';
 import {
 	calculateDefaultDeploymentPerformanceAndRegionPlans,
 } from './lib/calculateDefaultDeploymentPerformanceAndRegionPlans';
-import { clusterDeployment, deploymentTypeOf } from './lib/clusterDeployment';
+import { cheapestSelectablePlanOfType, clusterDeployment, deploymentTypeOf } from './lib/clusterDeployment';
 import { regionCohortsOfPlans } from './lib/describeRegionSwap';
 import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
 import { buildRegionLookup, isOrganizationRegionId } from './lib/regionLookup';
 import { buildRegionPlanDefaults, migrateDraftRegionPlans } from './lib/regionPlanDefaults';
-import { selectablePlansByTier } from './lib/selectablePlans';
 import { RegionPlanEntry, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
 // Editing an existing cluster gets the cluster sub-nav rail (so Scaling/Version editing keep it);
@@ -249,12 +248,9 @@ export function UpsertCluster() {
 		const offersHobbyist = upgradingToHobbyist
 			&& (!runsDeployment || runsDeployment.deploymentType === hobbyistPlan?.deploymentType);
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
-			|| Object.values(
-				selectablePlansByTier(
-					deploymentToPerformanceToPlan[runsDeployment?.deploymentDescription ?? ''] ?? {},
-					{ isExistingCluster: true },
-				),
-			).sort(sortByField('priceUsd'))[0];
+			|| (runsDeployment
+				? cheapestSelectablePlanOfType(runsDeployment.deploymentType, deploymentToPerformanceToPlan)
+				: undefined);
 		const regionLocations = selectedPlan?.deploymentType !== 'dedicated'
 			? regionLocationsColocated
 			: regionLocationsDedicated;
@@ -372,12 +368,7 @@ export function UpsertCluster() {
 	const currentPlanListed = planTypes.some(planType => planType.id === cluster?.plans?.[0]?.planId);
 	const planUnavailable = !currentDeployment
 		|| (!currentPlanListed
-			&& !Object.keys(
-				selectablePlansByTier(
-					deploymentToPerformanceToPlan[currentDeployment.deploymentDescription] ?? {},
-					{ isExistingCluster: true },
-				),
-			).length);
+			&& !cheapestSelectablePlanOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan));
 	if (clusterId && mode !== 'version' && cluster?.plans?.length && planUnavailable) {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>

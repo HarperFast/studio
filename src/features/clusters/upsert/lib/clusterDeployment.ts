@@ -2,6 +2,8 @@ import { regionFrozenPlanIds } from '@/config/constants';
 import type { SchemaPlan } from '@/integrations/api/api.gen';
 import type { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
+import { sortByField } from '@/lib/arrays/sort/byField';
+import { selectablePlansByTier } from './selectablePlans';
 
 export interface ClusterDeployment {
 	/** What central manager compares: it refuses a move to another type. */
@@ -52,4 +54,15 @@ export function deploymentTypeOf(
 	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
 ): string | undefined {
 	return Object.values(deploymentToPerformanceToPlan[deploymentDescription] ?? {})[0]?.deploymentType;
+}
+
+/** Looks across every label of the type: a retired plan's own label may hold only a tier it can't move onto. */
+export function cheapestSelectablePlanOfType(
+	deploymentType: string,
+	deploymentToPerformanceToPlan: Record<string, Record<string, SchemaPlan>>,
+): SchemaPlan | undefined {
+	return Object.values(deploymentToPerformanceToPlan)
+		.flatMap((plansByTier) => Object.values(selectablePlansByTier(plansByTier, { isExistingCluster: true })))
+		.filter((plan) => plan.deploymentType === deploymentType)
+		.sort(sortByField('priceUsd'))[0];
 }
