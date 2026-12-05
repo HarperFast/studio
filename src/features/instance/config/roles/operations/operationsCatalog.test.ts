@@ -186,7 +186,7 @@ describe('getAvailableGroups', () => {
 	it('includes every data write Harper puts in standard_user', () => {
 		const standardUser = OPERATION_GROUPS.find((group) => group.name === 'standard_user');
 		expect(standardUser?.members).toEqual(
-			expect.arrayContaining(['insert', 'update', 'upsert', 'put', 'delete']),
+			expect.arrayContaining(['insert', 'update', 'upsert', 'put', 'delete', 'invalidate']),
 		);
 	});
 

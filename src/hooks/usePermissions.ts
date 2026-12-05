@@ -11,6 +11,7 @@ import {
 import {
 	checkImportDataPermission,
 	checkSchemaTablePermission,
+	checkTableInvalidatePermission,
 	checkTablePutPermission,
 } from '@/hooks/checkSchemaTablePermission';
 import { hasStaffPermission, useCloudAuth, useInstanceAuth } from '@/hooks/useAuth';
@@ -313,6 +314,16 @@ export function useInstanceTablePutPermission(
 	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
 	return checkTablePutPermission(user?.role?.permission, databaseName, tableName);
+}
+
+export function useInstanceTableInvalidatePermission(
+	entityId: EntityIds | undefined,
+	databaseName: string,
+	tableName: string,
+): boolean {
+	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
+	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
+	return checkTableInvalidatePermission(user?.role?.permission, databaseName, tableName);
 }
 
 export function useInstanceImportDataPermission(

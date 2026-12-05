@@ -60,6 +60,7 @@ import {
 	useInstanceImportDataPermission,
 	useInstanceSchemaTablePermission,
 	useInstanceSchemaTableReadDenied,
+	useInstanceTableInvalidatePermission,
 	useInstanceTablePutPermission,
 } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
@@ -81,6 +82,11 @@ import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/
 import { getSearchByValueOptions } from '@/integrations/api/instance/database/getSearchByValue';
 import { getTableRecordCountQueryOptions } from '@/integrations/api/instance/database/getTableRecordCount';
 import { IncompleteWrite } from '@/integrations/api/instance/database/incompleteWrite';
+import {
+	describeInvalidateResult,
+	offersInvalidate,
+	useInvalidateTableRecords,
+} from '@/integrations/api/instance/database/invalidateTableRecords';
 import {
 	describeIncompletePut,
 	replaceRecordsBlockedReason,
@@ -116,8 +122,10 @@ import {
 	FunnelXIcon,
 	PlusIcon,
 	RefreshCwIcon,
+	RotateCwIcon,
 	ScanSearchIcon,
 	TextSearchIcon,
+	TimerOffIcon,
 	Trash2Icon,
 	TrashIcon,
 } from 'lucide-react';
@@ -146,6 +154,7 @@ type PendingConfirmation =
 		| { kind: 'fullScan'; conditions: SearchCondition[]; scans: FullScan[]; formValues: FilterValues }
 		| { kind: 'cleanupOrphanBlobs' }
 		| { kind: 'deleteSelected'; hashValues: unknown[] }
+		| { kind: 'invalidateSelected'; hashValues: unknown[]; refresh: boolean }
 	);
 
 export function DatabaseTableView({
@@ -229,6 +238,10 @@ export function DatabaseTableView({
 	const hasReplaceGrants = useInstanceTablePutPermission(instanceId ?? clusterId, databaseName, tableName);
 	const replaceBlockedReason = replaceRecordsBlockedReason(registrationInfo?.version, hasReplaceGrants);
 	const canReplaceRecords = replaceBlockedReason === undefined;
+	// Offered on every table: `describe_table` names no source for a caching table, so Studio can't tell one apart,
+	// and Harper's 400 says when a table has no source to reload from.
+	const canInvalidateRecords = useInstanceTableInvalidatePermission(instanceId ?? clusterId, databaseName, tableName)
+		&& offersInvalidate(registrationInfo?.version, !isVersionPending);
 	const schemaRelationships = declaredRelationships(schemaRelationshipMap, databaseName, tableName);
 	// Read the attributes from the same map the modal's Random Data option reads (NOT the
 	// describe-first `instanceTable`): where the two disagree, offering Seed reopens the empty-dropdown
@@ -553,16 +566,17 @@ export function DatabaseTableView({
 			return next;
 		});
 	}, [setSelectedKeys]);
-	// No delete permission, no reason to offer a selection: the grid renders no checkbox column at all.
+	// Nothing to do with selected rows, no reason to offer a selection: the grid renders no checkbox column at all.
+	const canActOnSelection = canDeleteRecords || canInvalidateRecords;
 	const rowSelection = useMemo((): TableRowSelection | undefined =>
-		canDeleteRecords
+		canActOnSelection
 			? {
 				selectedKeys,
 				toggleRow: toggleRowSelected,
 				toggleAll: toggleAllSelected,
 				setRangeSelected,
 			}
-			: undefined, [canDeleteRecords, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
+			: undefined, [canActOnSelection, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
 
 	// Full list
 	const searchByValueParams = {
@@ -707,6 +721,7 @@ export function DatabaseTableView({
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
 	const { mutate: deleteTableRecords, isPending: isDeleteTableRecordsPending } = useDeleteTableRecords();
 	const { mutate: putTableRecords, isPending: isPutTableRecordsPending } = usePutTableRecords();
+	const { mutate: invalidateTableRecords, isPending: isInvalidateTableRecordsPending } = useInvalidateTableRecords();
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
@@ -888,9 +903,19 @@ export function DatabaseTableView({
 			setPendingConfirmation({ kind: 'deleteSelected', context: confirmationContext, hashValues: visibleSelectedKeys });
 		}
 	}, [visibleSelectedKeys, confirmationContext]);
+	const onInvalidateSelected = useCallback((refresh: boolean) => {
+		if (visibleSelectedKeys.length) {
+			setPendingConfirmation({
+				kind: 'invalidateSelected',
+				context: confirmationContext,
+				hashValues: visibleSelectedKeys,
+				refresh,
+			});
+		}
+	}, [visibleSelectedKeys, confirmationContext]);
 	// The question names the rows on screen; once a refetch moves them it names rows nobody can see.
 	if (
-		pendingConfirmation?.kind === 'deleteSelected'
+		(pendingConfirmation?.kind === 'deleteSelected' || pendingConfirmation?.kind === 'invalidateSelected')
 		&& (pendingConfirmation.hashValues.length !== visibleSelectedKeys.length
 			|| pendingConfirmation.hashValues.some((key) => !visibleSelectedKeys.includes(key)))
 	) {
@@ -921,6 +946,32 @@ export function DatabaseTableView({
 			},
 		);
 	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
+	const invalidateSelectedNow = useCallback((hashValues: unknown[], refresh: boolean) => {
+		invalidateTableRecords(
+			{
+				...instanceParams,
+				databaseName,
+				tableName,
+				ids: hashValues,
+				refresh,
+			},
+			{
+				onSuccess: (response) => {
+					// Either way the rows on screen are stale: a refresh stored new copies, and invalidating a record its
+					// source no longer has discards it. `refreshOpenRecord` reaches the `search_by_id` entry
+					// `refreshTable` cannot.
+					void refreshTable();
+					void refreshOpenRecord();
+					const { failed, title, description } = describeInvalidateResult(response, hashValues.length, refresh);
+					if (failed) {
+						toast.error(title, { description });
+						return;
+					}
+					toast.success(title, { description });
+				},
+			},
+		);
+	}, [invalidateTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
 
 	const onConfirmed = () => {
 		const confirmation = pendingConfirmation;
@@ -934,6 +985,9 @@ export function DatabaseTableView({
 				return;
 			case 'deleteSelected':
 				deleteSelectedNow(confirmation.hashValues);
+				return;
+			case 'invalidateSelected':
+				invalidateSelectedNow(confirmation.hashValues, confirmation.refresh);
 				return;
 		}
 	};
@@ -1120,6 +1174,28 @@ export function DatabaseTableView({
 							<Trash2Icon className="text-destructive" />
 							<span>Delete Selected ({visibleSelectedKeys.length})</span>
 						</Button>
+					)}
+					{canInvalidateRecords && visibleSelectedKeys.length > 0 && (
+						<>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateSelected(false)}
+								disabled={isInvalidateTableRecordsPending}
+								title="Mark the cached copies stale, so the next read loads each record from the table's source"
+							>
+								<TimerOffIcon />
+								<span>Invalidate Cache ({visibleSelectedKeys.length})</span>
+							</Button>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateSelected(true)}
+								disabled={isInvalidateTableRecordsPending}
+								title="Reload the records from the table's source, serving the cached copies until each reload is stored"
+							>
+								<RotateCwIcon />
+								<span>Refresh from Source ({visibleSelectedKeys.length})</span>
+							</Button>
+						</>
 					)}
 				</div>
 
@@ -1428,6 +1504,24 @@ function describeConfirmation(
 				action: 'Delete',
 				variant: 'destructive',
 			};
+		}
+		case 'invalidateSelected': {
+			const records = pluralize(confirmation.hashValues.length, 'record', 'records');
+			const discarded = 'A record the source no longer has is removed from the cache.';
+			return confirmation.refresh
+				? {
+					title: `Refresh ${records} in "${tableName}" from its source?`,
+					description:
+						`Harper reloads the ${records} from the table's source, and answers reads with the cached copies `
+						+ `until each reload is stored. ${discarded} On a cluster, only the node Studio reaches reloads them.`,
+					action: 'Refresh',
+				}
+				: {
+					title: `Invalidate ${records} in "${tableName}"?`,
+					description: `The next read of each record waits for the table's source. ${discarded}`,
+					action: 'Invalidate',
+					variant: 'warning',
+				};
 		}
 	}
 }

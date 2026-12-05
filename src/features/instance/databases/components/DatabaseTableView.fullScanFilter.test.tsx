@@ -100,6 +100,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 	}),
 	useInstanceSchemaTablePermission: () => true,
 	useInstanceTablePutPermission: () => true,
+	useInstanceTableInvalidatePermission: () => false,
 }));
 
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));

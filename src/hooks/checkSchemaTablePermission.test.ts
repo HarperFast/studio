@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	checkImportDataPermission,
 	checkSchemaTablePermission,
+	checkTableInvalidatePermission,
 	checkTablePutPermission,
 } from './checkSchemaTablePermission';
 
@@ -227,5 +228,45 @@ describe('checkTablePutPermission', () => {
 	it('denies when the database or table has no entry', () => {
 		expect(checkTablePutPermission(perm({ data: { tables: {} } }), 'data', 'dog')).toBe(false);
 		expect(checkTablePutPermission(perm({}), 'data', 'dog')).toBe(false);
+	});
+});
+
+describe('checkTableInvalidatePermission', () => {
+	const cached = { read: true, insert: false, update: true, delete: false, attribute_permissions: null };
+
+	it('denies while the permission is still loading', () => {
+		expect(checkTableInvalidatePermission(undefined, 'data', 'dog')).toBe(false);
+	});
+
+	it('allows super_user without any table record', () => {
+		expect(checkTableInvalidatePermission(perm({ super_user: true }), 'data', 'dog')).toBe(true);
+	});
+
+	it('does not let structure_user alone stand in for the grants', () => {
+		expect(checkTableInvalidatePermission(perm({ structure_user: true }), 'data', 'dog')).toBe(false);
+	});
+
+	it('needs both read and update on the table', () => {
+		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: cached } } }), 'data', 'dog')).toBe(true);
+		const readOnly = { ...cached, update: false };
+		const updateOnly = { ...cached, read: false };
+		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: readOnly } } }), 'data', 'dog')).toBe(false);
+		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: updateOnly } } }), 'data', 'dog')).toBe(false);
+	});
+
+	// Harper checks the allowlist for `invalidate` itself, not for `update`.
+	it("follows an allowlist entry for 'invalidate', or a group carrying it, and not one for 'update'", () => {
+		const tables = { data: { tables: { dog: cached } } };
+		expect(checkTableInvalidatePermission(perm({ operations: ['invalidate'], ...tables }), 'data', 'dog')).toBe(true);
+		expect(checkTableInvalidatePermission(perm({ operations: ['standard_user'], ...tables }), 'data', 'dog')).toBe(
+			true,
+		);
+		expect(checkTableInvalidatePermission(perm({ operations: ['update', 'read_only'], ...tables }), 'data', 'dog'))
+			.toBe(false);
+	});
+
+	it('denies when the database or table has no entry', () => {
+		expect(checkTableInvalidatePermission(perm({ data: { tables: {} } }), 'data', 'dog')).toBe(false);
+		expect(checkTableInvalidatePermission(perm({}), 'data', 'dog')).toBe(false);
 	});
 });

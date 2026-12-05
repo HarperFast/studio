@@ -242,3 +242,18 @@ prefix, which models like nomic-embed-text need for good recall. Every search by
 only on a submit, one at a time.
 
 The grid offers no sort or filter on an HNSW column (`isHnswIndexed`): Harper refuses both without a target. Nor does a relationship filter offer a related table's vector as a sub-property. A deep link can still name either, so `applySearchConditions` refuses it with a toast (`vectorFilterAttribute`) rather than send a search Harper would refuse.
+
+## Invalidating cached records is offered on every table
+
+Invalidate Cache and Refresh from Source send Harper's `invalidate` operation (HarperFast/harper#5296) for the
+selected rows, without and with `refresh`. Only a caching table (one with a source) accepts it, but Studio can't tell
+one apart: `describe_table` and `describe_all` name no source, so the actions are offered on every table and Harper's
+400 says when a table has none. The gate is the role (`checkTableInvalidatePermission`: table `read` and `update`
+plus an `invalidate` allowlist entry, which `checkSchemaTablePermission('update')` does not check) and the version
+(`offersInvalidate`). A version Harper won't tell still offers them, as for `put`: an older Harper refuses the
+operation name, so nothing fails silently.
+
+The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
+no cached copy of (for a refresh, no record), whose next read reaches the source anyway. A refresh that could not
+reload a record is one: that record keeps the cached copy the user asked to replace. Both refresh the grid and the
+open record, because invalidating a record the source no longer has discards it.

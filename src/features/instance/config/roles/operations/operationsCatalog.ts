@@ -137,6 +137,7 @@ const V5_2 = '5.2.0-alpha.1';
 const V5_3 = '5.3.0-alpha.1';
 /** Not 5.4.0-alpha.1, which was cut before harper#3617: see `PREVIEWS_MIN_VERSION`. */
 const V5_4 = '5.4.0-alpha.2';
+const V5_5 = '5.5.0-alpha.1';
 
 const DATA = 'Data';
 const SCHEMA = 'Schema';
@@ -201,6 +202,8 @@ export const OPERATION_CATALOG: readonly GrantableOperation[] = [
 	// keeps the attribute — the bug being fixed. Each gate takes the safe side of its own failure.
 	{ name: 'put', su: false, category: DATA, addedIn: V5_3 },
 	{ name: 'delete', su: false, category: DATA },
+	// Invalidates or refreshes cached records of a caching table (HarperFast/harper#5296); needs read + update.
+	{ name: 'invalidate', su: false, category: DATA, addedIn: V5_5 },
 	{ name: 'delete_records_before', su: true, category: DATA, aliasOf: 'delete_files_before' },
 	{ name: 'csv_data_load', su: false, category: DATA },
 	{ name: 'csv_file_load', su: false, category: DATA },
@@ -368,6 +371,7 @@ export const OPERATION_GROUPS: readonly OperationGroup[] = [
 			'upsert',
 			'put',
 			'delete',
+			'invalidate',
 			'csv_data_load',
 			'csv_file_load',
 			'csv_url_load',
