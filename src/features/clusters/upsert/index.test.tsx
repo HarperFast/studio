@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { hobbyistPlanId } from '@/config/constants';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { Cluster, Organization } from '@/integrations/api/api.patch';
 import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
@@ -12,11 +13,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const route = vi.hoisted(() => ({
 	params: {} as { organizationId: string; clusterId?: string },
 	context: {} as { organization: Organization; cluster?: Cluster },
+	search: {} as { upgrade?: string },
 }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => route.params,
 	useRouteContext: () => route.context,
-	useSearch: () => ({}),
+	useSearch: () => route.search,
 }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: () => true }));
 vi.mock('@/hooks/usePermissions', () => ({
@@ -58,12 +60,13 @@ vi.mock('sonner', () => ({ toast: { warning: vi.fn() } }));
 
 const colocatedPlan = { id: 'plan-colo', deploymentType: 'colocated', deploymentDescription: 'Shared' } as SchemaPlan;
 const dedicatedPlan = { id: 'plan-ded', deploymentType: 'dedicated', deploymentDescription: 'Dedicated' } as SchemaPlan;
+const hobbyistPlan = { id: hobbyistPlanId, deploymentType: 'colocated', deploymentDescription: 'Shared' } as SchemaPlan;
 const usColocated = { id: 'us-1', region: 'US', latencyDescription: 'Low', instanceCount: 2 } as SchemaRegion;
 const euDedicated = { id: 'eu-ded', region: 'EU', latencyDescription: 'Low', instanceCount: 2 } as SchemaRegion;
 
 const answer = (key: string, data: unknown) => ({ queryKey: [key], queryFn: async () => data });
 vi.mock('@/features/cluster/queries/getPlanTypesQuery', () => ({
-	getPlanTypesOptions: () => answer('plans', [colocatedPlan, dedicatedPlan]),
+	getPlanTypesOptions: () => answer('plans', [colocatedPlan, dedicatedPlan, hobbyistPlan]),
 }));
 vi.mock('@/features/clusters/queries/getRegionLocationsQuery', () => ({
 	getRegionLocationsOptions: ({ availableHosts }: { availableHosts?: boolean }) =>
@@ -105,6 +108,7 @@ function renderUpsert() {
 
 afterEach(() => {
 	localStorage.clear();
+	route.search = {};
 	live.cluster = undefined;
 });
 
@@ -222,6 +226,19 @@ describe('UpsertCluster', () => {
 		renderUpsert();
 
 		expect(await screen.findByText('Plan Unavailable')).toBeTruthy();
+	});
+
+	it('keeps a dedicated trial on its deployment when it arrives from the Hobbyist upgrade', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.search = { upgrade: 'hobbyist' };
+		const trial = { source: 'trial', status: 'ACTIVE', isActive: true, currentStage: null, timeline: null };
+		route.context = {
+			organization,
+			cluster: { ...dedicatedCluster, status: 'RUNNING', grant: trial } as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect((await screen.findByRole('status')).getAttribute('data-deployment')).toBe('Dedicated');
 	});
 
 	it('opens a cluster from the server when a legacy draft no longer matches the catalog', async () => {

@@ -240,8 +240,11 @@ export function UpsertCluster() {
 
 		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad?.plans);
 		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
-		// Arriving from the upgrade CTA opens on Hobbyist; the picker still lets them choose otherwise.
-		const selectedPlan = (upgradingToHobbyist && hobbyistPlan) || loadedPlan;
+		const runsDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
+		// Arriving from the upgrade CTA opens on Hobbyist, unless the cluster runs a deployment Hobbyist isn't offered on.
+		const offersHobbyist = upgradingToHobbyist
+			&& (!runsDeployment || runsDeployment === hobbyistPlan?.deploymentDescription);
+		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan;
 		const regionLocations = selectedPlan?.deploymentDescription !== 'Dedicated'
 			? regionLocationsColocated
 			: regionLocationsDedicated;
@@ -285,7 +288,7 @@ export function UpsertCluster() {
 				abbreviatedName: clusterToLoad?.abbreviatedName ?? '',
 				version,
 				deploymentDescription: selectedPlan?.deploymentDescription
-					?? (clusterId ? clusterDeployment(cluster, planTypes) : null)
+					?? runsDeployment
 					?? defaults?.deploymentDescription
 					?? '',
 				performanceDescription: selectedPlan?.performanceDescription ?? defaults?.performanceDescription ?? '',

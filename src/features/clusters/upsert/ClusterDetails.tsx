@@ -138,6 +138,7 @@ export function ClusterDetails({
 	// cluster's conversion only learns that after the cluster has started on its old plan. Left open while the form
 	// disagrees, so the customer can move it back.
 	const deploymentFixed = !!clusterId && !!currentDeployment && selectedDeployment === currentDeployment;
+	const deploymentMoved = !!clusterId && !!currentDeployment && selectedDeployment !== currentDeployment;
 	const availablePerformanceDescriptions = useMemo(() => {
 		const plansByTier = selectablePlansByTier(deploymentToPerformanceToPlan[selectedDeployment] || {}, {
 			isExistingCluster: !!clusterId,
@@ -417,7 +418,8 @@ export function ClusterDetails({
 							<ClusterDeploymentDescription
 								form={form}
 								availableDeploymentTypes={availableDeploymentTypes}
-								disabled={isHobbyist || deploymentFixed || lockedByGrant || deploymentLockedByGrant}
+								disabled={(isHobbyist && !deploymentMoved) || deploymentFixed || lockedByGrant
+									|| deploymentLockedByGrant}
 							/>
 
 							<ClusterPerformanceDescription

@@ -246,6 +246,11 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 	});
 
+	it('leaves it open on Hobbyist while the cluster runs another deployment', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Dedicated', selectedPlan: HOBBYIST });
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+	});
+
 	it('leaves it open when the cluster’s deployment is unknown', async () => {
 		await mountEditor({ clusterId: 'clu-test', currentDeployment: null, selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
