@@ -17,8 +17,8 @@ import {
 	canKeepCompedPlan,
 	describeGrantReminder,
 	GrantReminder,
-	HOBBYIST_UPGRADE,
 	isStartBlocked,
+	upgradeSearch,
 } from '@/features/clusters/lib/grantExpiry';
 import { useOwedPresetSetup } from '@/features/clusters/presets/usePresetSetup';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
@@ -220,6 +220,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 								reminder={trial}
 								upgradeHref={update ? `${base}/edit` : undefined}
 								keepable={canKeepCompedPlan(cluster.grant)}
+								search={upgradeSearch(cluster)}
 							/>
 						)}
 					</div>
@@ -519,10 +520,11 @@ function SafeModePill() {
 // over once there is a countdown to show, and this disappears with it. For someone who can manage
 // the cluster it is also the shortest path to a plan: a trial's opens the scaling editor on Hobbyist
 // like the expiry CTAs; a comp's opens it on the plan the comp already runs.
-function ReminderPill({ reminder, upgradeHref, keepable }: {
+function ReminderPill({ reminder, upgradeHref, keepable, search }: {
 	reminder: GrantReminder;
 	upgradeHref?: string;
 	keepable: boolean;
+	search: { upgrade?: string };
 }) {
 	const className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full text-foreground bg-muted';
 	if (upgradeHref) {
@@ -530,7 +532,7 @@ function ReminderPill({ reminder, upgradeHref, keepable }: {
 		return (
 			<Link
 				to={upgradeHref}
-				search={reminder.pill === 'Trial' ? { upgrade: HOBBYIST_UPGRADE } : {}}
+				search={search}
 				title={`${reminder.detail} · ${action}`}
 				aria-label={`${reminder.label} — ${action.toLowerCase()}`}
 				className={`${className} hover:bg-accent hover:underline`}

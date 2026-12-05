@@ -58,6 +58,8 @@ export const UpsertClusterSchema = z.object({
 
 	recordLocks: z.boolean().optional(),
 	skipToBilling: z.boolean().optional(),
+	/** Saved with a draft for the billing redirect, so a "Keep this plan" survives it. */
+	keepPlan: z.boolean().optional(),
 	skipGtmWait: z.boolean().optional(),
 	sourceClusterId: z.string().optional(),
 	/** A `CLUSTER_PRESETS` id; Studio installs it once the new cluster's admin signs in. */

@@ -734,6 +734,11 @@ export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans' |
 	 */
 	grantId?: string;
 	preset?: string;
+	/**
+	 * Edit only: keep a comp's plan, paid from the comp's end. Central manager acts on it only when the request's
+	 * regions, plans and units (and, self-hosted, instances) equal the cluster's, and answers 400 otherwise.
+	 */
+	continueAsPaid?: true;
 }
 
 export interface InstanceDatabaseMap {

@@ -7,7 +7,7 @@
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
 import { TestProvider } from '@/lib/test/TestProvider';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClusterForm } from './ClusterForm';
@@ -385,7 +385,11 @@ describe('ClusterForm — editing a comped cluster', () => {
 			shape: [{ planId: HOBBYIST.id, regionId }],
 		}) as unknown as ClusterGrant;
 
-	async function mountCompEdit(grant: ClusterGrant, values: Partial<UpsertClusterSchemaType> = {}) {
+	async function mountCompEdit(
+		grant: ClusterGrant,
+		values: Partial<UpsertClusterSchemaType> = {},
+		props: Partial<Parameters<typeof ClusterForm>[0]> = {},
+	) {
 		render(
 			<TestProvider>
 				<ClusterForm
@@ -415,6 +419,7 @@ describe('ClusterForm — editing a comped cluster', () => {
 					regionLocationsDedicated={[]}
 					setSavedClusterState={() => {}}
 					startOffOnBilling={false}
+					{...props}
 				/>
 			</TestProvider>,
 		);
@@ -467,8 +472,10 @@ describe('ClusterForm — editing a comped cluster', () => {
 		const ending = (continueAsPaid: ClusterGrant['continueAsPaid']) =>
 			({ ...comp('south-america-1'), endsAt, continueAsPaid }) as ClusterGrant;
 
+		const keepRequested = { keepPlanRequested: true };
+
 		it('prices the same plan from the comp’s end and takes it through the billing step', async () => {
-			await mountCompEdit(ending(null));
+			await mountCompEdit(ending(null), {}, keepRequested);
 			expect(summary()).toContain('$20.00');
 			expect(summary()).toContain('Nothing is charged before then');
 			const next = screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement;
@@ -481,11 +488,12 @@ describe('ClusterForm — editing a comped cluster', () => {
 			expect(editCluster.mock.calls[0][0]).toEqual({
 				id: 'clu-1',
 				regionPlans: [{ planId: HOBBYIST.id, regionId: 'south-america-1' }],
+				continueAsPaid: true,
 			});
 		});
 
 		it('opens the cluster, not the scaling page, once the paid plan is scheduled', async () => {
-			await mountCompEdit(ending(null));
+			await mountCompEdit(ending(null), {}, keepRequested);
 			await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
 			await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Keep this plan/ })));
 			await act(async () => editCluster.mock.calls[0][1].onSuccess({ id: 'clu-1' }));
@@ -497,6 +505,42 @@ describe('ClusterForm — editing a comped cluster', () => {
 			expect(summary()).toContain('Complimentary');
 			expect(summary()).toMatch(/Paid plan starts March 1[45]/);
 			expect((screen.getByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement).disabled).toBe(true);
+		});
+
+		// Keeping is asked for: opening the editor leaves the comp's covered edit as it was, with a way to ask.
+		it('offers keeping the plan on the page, and only sends it once asked', async () => {
+			await mountCompEdit(ending(null));
+			expect(summary()).toContain('Complimentary');
+			expect((screen.getByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement).disabled).toBe(true);
+
+			await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Keep this plan' })));
+			expect(summary()).toContain('$20.00');
+			expect((screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement).disabled).toBe(
+				false,
+			);
+		});
+
+		// Same shape, so the comp still covers it: an ordinary edit, not a request for paid terms.
+		it('keeps a self-hosted host name change a covered edit', async () => {
+			const selfHostedComp = {
+				...ending(null),
+				shape: [{ planId: SELF_HOSTED.id, regionId: null }],
+			} as unknown as ClusterGrant;
+			await mountCompEdit(selfHostedComp, {
+				deploymentDescription: 'Self-Hosted',
+				performanceDescription: SELF_HOSTED.performanceDescription!,
+				regionPlans: [],
+				instances: [{ fqdn: 'a.example', port: 9925, secure: 'true' }],
+			} as never, { currentPlanId: SELF_HOSTED.id });
+			await act(async () => fireEvent.change(screen.getByLabelText('Host Name'), { target: { value: 'b.example' } }));
+			const submit = await screen.findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+			await waitFor(() => expect(submit.disabled).toBe(false));
+			await act(async () => fireEvent.click(submit));
+
+			await waitFor(() => expect(editCluster).toHaveBeenCalledTimes(1));
+			expect(editCluster.mock.calls[0][0]).not.toHaveProperty('continueAsPaid');
+			await act(async () => editCluster.mock.calls[0][1].onSuccess({ id: 'clu-1' }));
+			expect(window.location.hash).toBe('#/org-1/clu-1/instances');
 		});
 
 		// An older central manager, or one with the feature off, sends no key and would refuse the request.

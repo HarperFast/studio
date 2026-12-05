@@ -69,15 +69,20 @@ vi.mock(
 vi.mock('./ClusterForm', async () => {
 	const { useEffect } = await import('react');
 	return {
-		ClusterForm: ({ defaultValues, startOffOnBilling, setSavedClusterState }: {
+		ClusterForm: ({ defaultValues, startOffOnBilling, setSavedClusterState, keepPlanRequested }: {
 			defaultValues: { clusterName: string };
 			startOffOnBilling: boolean;
 			setSavedClusterState: (value: unknown) => void;
+			keepPlanRequested?: boolean;
 		}) => {
 			useEffect(() => setSavedClusterState(null), [setSavedClusterState]);
 			return (
 				<>
-					<p>{`form for "${defaultValues.clusterName}"${startOffOnBilling ? ', on billing' : ''}`}</p>
+					<p>
+						{`form for "${defaultValues.clusterName}"${startOffOnBilling ? ', on billing' : ''}${
+							keepPlanRequested ? ', keeping the plan' : ''
+						}`}
+					</p>
 					<button
 						type="button"
 						onClick={() => {
@@ -122,6 +127,14 @@ describe('UpsertCluster — a saved cluster draft', () => {
 		render(<UpsertCluster />);
 		expect(screen.getByText('form for "Production, resized", on billing')).toBeTruthy();
 		expect(state.saved).toBeNull();
+	});
+
+	// The billing redirect leaves the CTA's search param behind; the draft carries the request instead.
+	it('keeps a request to keep the plan across the billing redirect', () => {
+		onEditRoute('clu-1', 'Production');
+		state.saved = { ...editDraft, keepPlan: true };
+		render(<UpsertCluster />);
+		expect(screen.getByText('form for "Production, resized", on billing, keeping the plan')).toBeTruthy();
 	});
 
 	it('neither fills nor clears a new-cluster form with an edit draft (#1852)', () => {

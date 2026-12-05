@@ -138,10 +138,10 @@ describe('ClusterExpiryBanner', () => {
 			});
 
 		// Hobbyist is below the comp's plan, so the editor would open on a tier it greys out.
-		it('opens the editor on the plan the comp runs, offering to keep it', async () => {
+		it('opens the editor on the plan the comp runs, asking to keep it', async () => {
 			await renderBanner(ending({ continueAsPaid: null }));
 			const keep = screen.getByRole('link', { name: 'Keep this plan' });
-			expect(keep.getAttribute('href')).toBe('/#/org-test/clu-test/edit');
+			expect(keep.getAttribute('href')).toBe('/#/org-test/clu-test/edit?upgrade=keep');
 		});
 
 		it('still opens the editor on the plan the comp runs without central manager’s continueAsPaid', async () => {

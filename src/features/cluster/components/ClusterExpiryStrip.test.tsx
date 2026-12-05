@@ -66,7 +66,7 @@ describe('ClusterExpiryStrip', () => {
 	it('offers to keep a comp’s plan, opening the editor on it', () => {
 		current = withGrant({ source: 'comped', expiryPolicy: 'comped', currentStage: 'WARNED', continueAsPaid: null });
 		render(<ClusterExpiryStrip />);
-		expect(screen.getByRole('link', { name: 'Keep this plan' }).getAttribute('href')).toBe('#edit?');
+		expect(screen.getByRole('link', { name: 'Keep this plan' }).getAttribute('href')).toBe('#edit?upgrade=keep');
 	});
 
 	it('stays quiet once the comp’s paid plan is scheduled', () => {

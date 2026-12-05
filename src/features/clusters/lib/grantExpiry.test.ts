@@ -654,9 +654,10 @@ describe('describeGrantReminder', () => {
 
 describe('upgradeSearch', () => {
 	// Hobbyist is a smaller plan than a comp runs, so the editor would open on a tier it greys out.
-	it('opens the editor on Hobbyist for a trial only', () => {
+	it('opens the editor on Hobbyist for a trial only, and asks to keep a comp that can be kept', () => {
 		expect(upgradeSearch({ grant: grant() })).toEqual({ upgrade: 'hobbyist' });
 		expect(upgradeSearch({ grant: grant({ source: 'comped' }) })).toEqual({});
+		expect(upgradeSearch({ grant: grant({ source: 'comped', continueAsPaid: null }) })).toEqual({ upgrade: 'keep' });
 		expect(upgradeSearch({ grant: null, plans: [{ planId: 'fabric-block-trial' }] as never })).toEqual({
 			upgrade: 'hobbyist',
 		});

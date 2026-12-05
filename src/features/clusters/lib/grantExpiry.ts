@@ -42,15 +42,19 @@ export interface GrantExpiryDescription {
  */
 export const HOBBYIST_UPGRADE = 'hobbyist';
 
+/** The `upgrade` search param of a "Keep this plan" CTA: the editor sends the same plan as a request to keep it. */
+export const KEEP_PLAN_UPGRADE = 'keep';
+
 /**
  * The plan editor's search params for an upgrade CTA. Only a trial, or a cluster on a free plan with its region set
  * frozen (what a legacy trial runs), opens on Hobbyist: for anything bigger Hobbyist is a smaller plan the editor
- * greys out, and a comp's customer came to keep or grow the plan it runs.
+ * greys out. A comp that can be kept opens on its own plan, asking to keep it.
  */
 export function upgradeSearch(cluster: Pick<Cluster, 'grant' | 'plans'>): { upgrade?: string } {
 	const onTrial = cluster.grant?.source === 'trial'
 		|| !!cluster.plans?.some((plan) => regionFrozenPlanIds.includes(plan.planId));
-	return onTrial ? { upgrade: HOBBYIST_UPGRADE } : {};
+	if (onTrial) { return { upgrade: HOBBYIST_UPGRADE }; }
+	return canKeepCompedPlan(cluster.grant) ? { upgrade: KEEP_PLAN_UPGRADE } : {};
 }
 
 /**

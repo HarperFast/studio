@@ -1,5 +1,6 @@
 import { EstimatedProgressBar } from '@/components/EstimatedProgressBar';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form/Form';
 import { isFailed } from '@/components/ui/utils/badgeStatus';
 import { defaultOperationsApiPort } from '@/config/constants';
@@ -96,6 +97,8 @@ interface ClusterFormProps {
 	planEnded?: boolean;
 	setSavedClusterState: (value: null | ({ clusterId?: string } & UpsertClusterSchemaType)) => void;
 	startOffOnBilling: boolean;
+	/** Arrived from a "Keep this plan" CTA, or back from the billing redirect of one. */
+	keepPlanRequested?: boolean;
 }
 
 export function ClusterForm({
@@ -124,6 +127,7 @@ export function ClusterForm({
 	planEnded = false,
 	setSavedClusterState,
 	startOffOnBilling,
+	keepPlanRequested = false,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -141,6 +145,8 @@ export function ClusterForm({
 	const submitInFlight = useRef(false);
 
 	const [confirmingPaymentDetails, setConfirmingPaymentDetails] = useState(startOffOnBilling);
+	// Keeping is asked for, never inferred: a same-shape edit such as a self-hosted port change stays a covered edit.
+	const [keepRequested, setKeepRequested] = useState(keepPlanRequested);
 
 	const colocatedRegionNameToLatencyToRegion = useMemo<Record<string, Record<string, SchemaRegion>>>(
 		() =>
@@ -654,14 +660,10 @@ export function ClusterForm({
 
 	const expirationMonths = selectedPlan?.planLimits?.expirationMonths;
 	const termMonths = isPositive(expirationMonths) && expirationMonths < 1000 ? expirationMonths : undefined;
-	// The comp covers exactly what the cluster runs, so a covered priced request is the same plan, which central
-	// manager schedules to be paid from the comp's end.
+	const canKeepPlan = mode !== 'version' && coveredByComp && totalPrice > 0 && canKeepCompedPlan(currentGrant);
 	const keepPlanFrom = useMemo(
-		() =>
-			mode !== 'version' && coveredByComp && totalPrice > 0 && canKeepCompedPlan(currentGrant)
-				? new Date(currentGrant!.endsAt!)
-				: undefined,
-		[coveredByComp, currentGrant, mode, totalPrice],
+		() => (keepRequested && canKeepPlan ? new Date(currentGrant!.endsAt!) : undefined),
+		[canKeepPlan, currentGrant, keepRequested],
 	);
 	const coveredByGrant = coveredByComp && !keepPlanFrom;
 	const paidPlanStarts = paidPlanStartsAt(currentGrant);
@@ -822,7 +824,7 @@ export function ClusterForm({
 			submitEditClusterData(
 				mode === 'version'
 					? { id: clusterId, version: formData.version, skipGtmWait }
-					: { id: clusterId, regionPlans: plans },
+					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
 				{
 					onSuccess: (data) =>
 						onClusterSavedCallback({
@@ -904,8 +906,10 @@ export function ClusterForm({
 	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
-		setSavedClusterState(redirecting ? { clusterId, ...form.getValues(), skipToBilling: true } : null);
-	}, [clusterId, form, setSavedClusterState]);
+		setSavedClusterState(
+			redirecting ? { clusterId, ...form.getValues(), skipToBilling: true, keepPlan: !!keepPlanFrom } : null,
+		);
+	}, [clusterId, form, keepPlanFrom, setSavedClusterState]);
 
 	const onGoBackToDetails = useCallback(() => {
 		setConfirmingPaymentDetails(false);
@@ -947,6 +951,17 @@ export function ClusterForm({
 					<p className="mt-4 text-sm leading-relaxed text-muted-foreground">
 						From {onDate(keepPlanFrom)}, when your complimentary plan ends. Nothing is charged before then.
 					</p>
+				)}
+				{canKeepPlan && !keepPlanFrom && !confirmingPaymentDetails && (
+					<div className="mt-4 space-y-2 text-sm leading-relaxed text-muted-foreground">
+						<p>
+							Your complimentary plan ends{' '}
+							{onDate(new Date(currentGrant!.endsAt!))}. Keep this plan to keep the cluster running, paying from then.
+						</p>
+						<Button type="button" size="sm" variant="outline" onClick={() => setKeepRequested(true)}>
+							Keep this plan
+						</Button>
+					</div>
 				)}
 				{grantLabel && paidPlanStarts && (
 					<p className="mt-4 text-sm leading-relaxed text-muted-foreground">
