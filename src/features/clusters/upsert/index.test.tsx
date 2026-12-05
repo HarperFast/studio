@@ -141,6 +141,24 @@ describe('UpsertCluster', () => {
 		expect((await screen.findByRole('status')).textContent).toBe('[{"regionId":"eu-ded"}]');
 	});
 
+	it('retries a failed dedicated cluster on a retired plan on the deployment its regions resolved against', async () => {
+		route.params = { organizationId: 'org-1' };
+		route.context = { organization };
+		localStorage.setItem(
+			LocalStorageKeys.SavedClusterState,
+			JSON.stringify({
+				...dedicatedCluster,
+				deploymentType: 'dedicated',
+				plans: [{ regionId: 'eu-ded', planId: 'retired-ded' }],
+			}),
+		);
+		renderUpsert();
+
+		const form = await screen.findByRole('status');
+		expect(form.getAttribute('data-deployment')).toBe('Dedicated');
+		expect(form.textContent).toBe('[{"regionId":"eu-ded"}]');
+	});
+
 	it('leaves defaultValues.recordLocks unset on a fresh create and preserves explicit choices on retry', async () => {
 		route.params = { organizationId: 'org-1' };
 		route.context = { organization };

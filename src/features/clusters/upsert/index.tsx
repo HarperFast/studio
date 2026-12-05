@@ -244,7 +244,7 @@ export function UpsertCluster() {
 
 		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad);
 		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
-		const runsDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
+		const runsDeployment = clusterDeployment(clusterId ? cluster : clusterToLoad, planTypes);
 		const offersHobbyist = upgradingToHobbyist
 			&& (!runsDeployment || runsDeployment.deploymentType === hobbyistPlan?.deploymentType);
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
