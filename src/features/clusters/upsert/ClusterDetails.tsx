@@ -67,6 +67,8 @@ interface ClusterDetailsProps {
 	grantRegionIds?: string[] | null;
 	/** The regions a row may pick, from the plan and the grant. */
 	allowedRegionIds?: string[];
+	/** The deployment an edited cluster runs, which central manager won't move it off; null when unknown. */
+	currentDeployment?: string | null;
 	/** A live comp covers this edit as it stands, so no card is needed. */
 	coveredByGrant?: boolean;
 	/** Submitting the plan the cluster already runs does something: keeps a comp's plan, or restarts an ended one. */
@@ -113,6 +115,7 @@ export function ClusterDetails({
 	allowedRegionIds,
 	coveredByGrant,
 	resubmitsCurrentPlan = false,
+	currentDeployment = null,
 	currentPlanRetired = false,
 	organizationId,
 	canUseCustomRegions,
@@ -132,8 +135,9 @@ export function ClusterDetails({
 	// dedicated or self-hosted cluster on a picker they cannot change.
 	const isHobbyist = !!clusterId && selectedPlan?.id === hobbyistPlanId;
 	// central-manager refuses to move a cluster that has a plan onto another deployment type, and a plan-ended
-	// cluster's conversion only learns that after the cluster has started on its old plan.
-	const deploymentFixed = !!clusterId && !!currentPlanId;
+	// cluster's conversion only learns that after the cluster has started on its old plan. Left open while the form
+	// disagrees, so the customer can move it back.
+	const deploymentFixed = !!clusterId && !!currentDeployment && selectedDeployment === currentDeployment;
 	const availablePerformanceDescriptions = useMemo(() => {
 		const plansByTier = selectablePlansByTier(deploymentToPerformanceToPlan[selectedDeployment] || {}, {
 			isExistingCluster: !!clusterId,

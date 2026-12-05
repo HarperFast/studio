@@ -95,6 +95,8 @@ interface ClusterFormProps {
 	currentGrant?: ClusterGrant | null;
 	/** Its plan ended and service was withdrawn: paying for the plan it is on starts it again. */
 	planEnded?: boolean;
+	/** The deployment an edited cluster runs, which central manager won't move it off; null when unknown. */
+	currentDeployment?: string | null;
 	setSavedClusterState: (value: null | ({ clusterId?: string } & UpsertClusterSchemaType)) => void;
 	startOffOnBilling: boolean;
 	/** Arrived from a "Keep this plan" CTA, or back from the billing redirect of one. */
@@ -125,6 +127,7 @@ export function ClusterForm({
 	planLevelFloor,
 	currentGrant,
 	planEnded = false,
+	currentDeployment = null,
 	setSavedClusterState,
 	startOffOnBilling,
 	keepPlanRequested = false,
@@ -196,6 +199,13 @@ export function ClusterForm({
 				});
 			}
 			return;
+		}
+		if (clusterId && currentDeployment && data.deploymentDescription !== currentDeployment) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['deploymentDescription'],
+				message: `This cluster runs ${currentDeployment}, and can't move to another deployment.`,
+			});
 		}
 		if (!selectedPlan) {
 			ctx.addIssue({
@@ -348,6 +358,7 @@ export function ClusterForm({
 		canUseCustomRegions,
 		clusterId,
 		colocatedRegionLookup,
+		currentDeployment,
 		currentRegions,
 		dedicatedRegionLookup,
 		deploymentToPerformanceToPlan,
@@ -406,6 +417,10 @@ export function ClusterForm({
 	const abbreviatedName = form.watch('abbreviatedName');
 	const selectedVersion = form.watch('version');
 	const selectedDeployment = form.watch('deploymentDescription');
+	const deploymentMoved = !!clusterId && !!currentDeployment && selectedDeployment !== currentDeployment;
+	useEffect(function sayWhyADraftsDeploymentIsRefused() {
+		if (deploymentMoved) { void form.trigger('deploymentDescription'); }
+	}, [deploymentMoved, form]);
 	const selectedPerformance = form.watch('performanceDescription');
 	const selectedRegionPlans = form.watch('regionPlans');
 	const selectedInstances = form.watch('instances');
@@ -1039,6 +1054,7 @@ export function ClusterForm({
 									allowedRegionIds={allowedRegionIds}
 									coveredByGrant={coveredByGrant}
 									resubmitsCurrentPlan={!!keepPlanFrom || (planEnded && totalPrice > 0)}
+									currentDeployment={currentDeployment}
 									currentPlanRetired={!!clusterId && !!currentPlanId && !planTypes.some((p) => p.id === currentPlanId)}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}

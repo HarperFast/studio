@@ -234,14 +234,20 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		await mountEditor({ clusterId: 'clu-test', selectedPlan: HOBBYIST });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
-	// R3-F09: a plan-ended trial converted to Dedicated started unpaid, and the deployment change was refused after.
-	it('locks it for any cluster that already runs a plan, whatever the plan', async () => {
-		await mountEditor({ clusterId: 'clu-test', currentPlanId: TRIAL.id, selectedPlan: LEVEL_1 });
+	// central-manager refuses the move only after a plan-ended cluster has started on its old plan.
+	it('locks it on the deployment the cluster runs, whatever the plan', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Colocated', selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
 
-	it('leaves it open for a cluster that has no plan yet', async () => {
-		await mountEditor({ clusterId: 'clu-test', currentPlanId: undefined, selectedPlan: LEVEL_1 });
+	// A restored draft can hold another deployment; locked there, the customer couldn't move it back.
+	it('leaves it open while the form holds another deployment than the cluster runs', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Dedicated', selectedPlan: LEVEL_1 });
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+	});
+
+	it('leaves it open when the cluster’s deployment is unknown', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: null, selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 	});
 });

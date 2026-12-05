@@ -33,8 +33,9 @@ vi.mock('@/features/cluster/components/ClusterPageLayout', () => ({
 vi.mock('@/components/ContactUs', () => ({ ContactUs: () => 'contact us' }));
 vi.mock('@/components/ErrorComponent', () => ({ ErrorComponent: ({ title }: { title: string }) => <h2>{title}</h2> }));
 vi.mock('./ClusterForm', () => ({
-	ClusterForm: ({ defaultValues, startOffOnBilling, partialUpgrade, recordLocksOn, planEnded }: {
-		defaultValues: { regionPlans: unknown; recordLocks?: boolean };
+	ClusterForm: ({ defaultValues, startOffOnBilling, partialUpgrade, recordLocksOn, planEnded, currentDeployment }: {
+		defaultValues: { regionPlans: unknown; recordLocks?: boolean; deploymentDescription: string };
+		currentDeployment?: string | null;
 		startOffOnBilling: boolean;
 		partialUpgrade: unknown;
 		recordLocksOn?: boolean;
@@ -42,6 +43,8 @@ vi.mock('./ClusterForm', () => ({
 	}) => (
 		<output
 			data-plan-ended={String(planEnded)}
+			data-deployment={defaultValues.deploymentDescription}
+			data-current-deployment={String(currentDeployment)}
 			data-billing={startOffOnBilling}
 			data-partial={JSON.stringify(partialUpgrade ?? null)}
 			data-record-locks={String(recordLocksOn)}
@@ -156,6 +159,25 @@ describe('UpsertCluster', () => {
 		renderUpsert();
 
 		expect((await screen.findByRole('status')).getAttribute('data-plan-ended')).toBe('true');
+	});
+
+	// The catalogue hides a retired plan, so the form would otherwise open on the default deployment.
+	it('opens a self-hosted cluster on a retired plan as self-hosted', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				plans: [{ planId: 'self-hosted-retired' }],
+				instances: [{ instanceFqdn: 'a.example', operationsApiPort: 9925, status: 'RUNNING' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		const form = await screen.findByRole('status');
+		expect(form.getAttribute('data-deployment')).toBe('Self-Hosted');
+		expect(form.getAttribute('data-current-deployment')).toBe('Self-Hosted');
 	});
 
 	it('still refuses to edit a cluster with a region it cannot resolve', async () => {

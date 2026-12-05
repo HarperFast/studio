@@ -33,6 +33,7 @@ import { buildUpgradeVersionOptions } from './lib/buildUpgradeVersionOptions';
 import {
 	calculateDefaultDeploymentPerformanceAndRegionPlans,
 } from './lib/calculateDefaultDeploymentPerformanceAndRegionPlans';
+import { clusterDeployment } from './lib/clusterDeployment';
 import { regionCohortsOfPlans } from './lib/describeRegionSwap';
 import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
@@ -292,7 +293,10 @@ export function UpsertCluster() {
 				clusterName: clusterToLoad?.name ?? '',
 				abbreviatedName: clusterToLoad?.abbreviatedName ?? '',
 				version,
-				deploymentDescription: selectedPlan?.deploymentDescription ?? defaults?.deploymentDescription ?? '',
+				deploymentDescription: selectedPlan?.deploymentDescription
+					?? (clusterId ? clusterDeployment(cluster, planTypes) : null)
+					?? defaults?.deploymentDescription
+					?? '',
 				performanceDescription: selectedPlan?.performanceDescription ?? defaults?.performanceDescription ?? '',
 				fqdn: isSelfManaged ? clusterToLoad?.fqdn ?? '' : '',
 				instances,
@@ -433,6 +437,7 @@ export function UpsertCluster() {
 				planLevelFloor={planLevelFloor}
 				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
 				planEnded={planEnded}
+				currentDeployment={clusterId ? clusterDeployment(cluster, planTypes) : null}
 				setSavedClusterState={setSavedClusterState}
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}

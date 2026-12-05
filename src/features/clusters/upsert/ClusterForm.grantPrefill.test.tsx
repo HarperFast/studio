@@ -603,6 +603,13 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 		expect(screen.queryByText(/no longer offered/)).toBeNull();
 	});
 
+	// central-manager refuses the move, but only after the billing step; a restored draft can carry one.
+	it('refuses to submit another deployment than the cluster runs', async () => {
+		await mountEdit({ currentDeployment: 'Dedicated', planEnded: true });
+		expect(await screen.findByText("This cluster runs Dedicated, and can't move to another deployment.")).toBeTruthy();
+		expect(next().disabled).toBe(true);
+	});
+
 	// The catalogue hides a retired plan such as level 0, so the pickers open on another plan and nothing said so.
 	it('says the plan the cluster runs is no longer offered', async () => {
 		await mountEdit({ currentPlanId: 'fabric-block-level-0' });
