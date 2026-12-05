@@ -7,8 +7,7 @@ export const adminLayoutRoute = createRoute({
 	getParentRoute: () => dashboardLayout,
 	path: 'admin',
 	component: AdminShell,
-	// A thrown redirect happens once per load. A <Navigate> rendered by the shell re-navigated on every
-	// render of the pending location and froze the tab.
+	// A thrown redirect runs once per load; a <Navigate> in the shell re-runs on every render of the pending location.
 	beforeLoad: ({ context, location }) => {
 		const auth = guardedAppSignIn(context);
 		if (!auth || auth.isLoading) { return; }

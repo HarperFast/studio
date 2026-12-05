@@ -84,9 +84,7 @@ export function ClusterHome() {
 		return <Navigate to={`${base}/instances`} replace />;
 	}
 	if (cluster.resetPassword) {
-		// Only an admin (update) can finish setup / set the password. Match ClusterCardAction: send
-		// updaters into the setup flow, but show view-only members a "pending" message instead of
-		// redirecting them to a page they can't act on.
+		// Only an updater can set the password.
 		if (!update) {
 			return (
 				<ClusterHomeShell>

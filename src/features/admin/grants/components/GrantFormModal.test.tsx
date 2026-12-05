@@ -369,7 +369,7 @@ describe('GrantFormModal', () => {
 		expect(screen.getByText(/must stay time-boxed/)).toBeTruthy();
 	});
 
-	// R3-F07: a staged policy put a paying cluster on the trial stop-and-delete timeline.
+	// A staged policy would put a paying cluster on a stop-and-delete timeline.
 	it.each(['purchased', 'contracted'])('offers only no policy on a %s grant', async (source) => {
 		await mount(grant({ source, expiryPolicy: 'none' }));
 		fireEvent.keyDown(screen.getByLabelText('Expiry policy'), { key: 'ArrowDown' });

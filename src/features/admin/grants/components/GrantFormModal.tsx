@@ -66,10 +66,7 @@ function sameIds(next: string[], before: string[]): boolean {
 	return next.length === before.length && [...next].sort().join() === [...before].sort().join();
 }
 
-/**
- * A 402 is about payment, but not always a missing card: a card that fails its check and an unpaid invoice
- * answer it too, and the server's wording says which.
- */
+/** A 402 is a missing card, a failed card check or an unpaid invoice; the server's wording says which. */
 function switchToPaidError(error: Error): string {
 	const { message } = describeError(error);
 	const status = (error as { response?: { status?: number } }).response?.status;

@@ -1,10 +1,7 @@
 import { errorStatus } from '@/lib/errorStatus';
 import { describeError } from '@/react-query/queryClient';
 
-/**
- * Why an admin read failed. Only a 403 is about permissions: every staff role holds the reads these pages
- * need, so blaming one for a timeout or a 500 sent staff looking for a role problem they didn't have.
- */
+/** Why an admin read failed: only a 403 is about permissions. */
 export function adminLoadFailure(error: unknown, permissions: string[]): string {
 	return errorStatus(error) === 403
 		? `This needs ${permissions.join(' and ')}.`

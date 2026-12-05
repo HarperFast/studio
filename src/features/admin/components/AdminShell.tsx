@@ -127,7 +127,7 @@ export function AdminShell() {
 	const { isLoading, user } = useCloudAuth();
 	const { pathname } = useLocation();
 
-	// The route's beforeLoad redirects; rendering nothing here keeps a page from flashing until it does.
+	// beforeLoad redirects; nothing renders until it does.
 	if (isLoading || adminRedirectFor(user, pathname)) { return null; }
 	const visible = visibleAdminItems(user);
 

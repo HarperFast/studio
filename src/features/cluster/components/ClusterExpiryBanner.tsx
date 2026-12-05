@@ -8,12 +8,8 @@ import { CircleAlertIcon, Loader2, TriangleAlertIcon } from 'lucide-react';
 import { useMemo } from 'react';
 
 /**
- * Says where a cluster sits in its plan's expiry timeline, and — once service has been withdrawn —
- * offers the only route back up; or that a failed payment stopped it. Renders nothing for a cluster
- * with no grant or a healthy one.
- *
- * Lives in the cluster layout rather than the overview so a customer sees it from whichever page
- * they land on.
+ * Where a cluster sits in its plan's expiry timeline, with the way to a plan, or that a failed payment stopped it.
+ * Lives in the cluster layout so a customer sees it from whichever page they land on.
  */
 export function ClusterExpiryBanner({
 	cluster,
