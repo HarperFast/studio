@@ -1,4 +1,4 @@
-import { describeGrantExpiry, HOBBYIST_UPGRADE, isExpiryWarning } from '@/features/clusters/lib/grantExpiry';
+import { describeGrantExpiry, isExpiryWarning, upgradeSearch } from '@/features/clusters/lib/grantExpiry';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
@@ -26,7 +26,7 @@ export function ClusterExpiryStrip() {
 	const { update } = useOrganizationClusterPermissions(organizationId, clusterId);
 	const expiry = useMemo(() => (cluster ? describeGrantExpiry(cluster) : null), [cluster]);
 
-	if (!isExpiryWarning(expiry) || !expiry || !organizationId || !clusterId) { return null; }
+	if (!isExpiryWarning(expiry) || !expiry || !cluster || !organizationId || !clusterId) { return null; }
 
 	return (
 		<div
@@ -42,10 +42,10 @@ export function ClusterExpiryStrip() {
 			{expiry.offerUpgrade && update && (
 				<Link
 					to={`/${organizationId}/${clusterId}/edit`}
-					search={{ upgrade: HOBBYIST_UPGRADE }}
+					search={upgradeSearch(cluster)}
 					className="rounded-sm font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
 				>
-					Choose a plan
+					{expiry.upgradeLabel ?? 'Choose a plan'}
 				</Link>
 			)}
 		</div>

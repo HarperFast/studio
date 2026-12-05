@@ -14,6 +14,7 @@ import { PendingOwnerSetup } from '@/features/cluster/components/PendingOwnerSet
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMenu';
 import {
+	canKeepCompedPlan,
 	describeGrantReminder,
 	GrantReminder,
 	HOBBYIST_UPGRADE,
@@ -214,7 +215,13 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 						<h1 className="text-2xl font-light text-foreground">{cluster.name}</h1>
 						<StatusPill status={cluster.status} />
 						{allInSafeMode && <SafeModePill />}
-						{trial && <ReminderPill reminder={trial} upgradeHref={update ? `${base}/edit` : undefined} />}
+						{trial && (
+							<ReminderPill
+								reminder={trial}
+								upgradeHref={update ? `${base}/edit` : undefined}
+								keepable={canKeepCompedPlan(cluster.grant)}
+							/>
+						)}
 					</div>
 					<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
 						<span>{instanceCount} {instanceCount === 1 ? 'instance' : 'instances'}</span>
@@ -512,10 +519,14 @@ function SafeModePill() {
 // over once there is a countdown to show, and this disappears with it. For someone who can manage
 // the cluster it is also the shortest path to a plan: a trial's opens the scaling editor on Hobbyist
 // like the expiry CTAs; a comp's opens it on the plan the comp already runs.
-function ReminderPill({ reminder, upgradeHref }: { reminder: GrantReminder; upgradeHref?: string }) {
+function ReminderPill({ reminder, upgradeHref, keepable }: {
+	reminder: GrantReminder;
+	upgradeHref?: string;
+	keepable: boolean;
+}) {
 	const className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full text-foreground bg-muted';
 	if (upgradeHref) {
-		const action = reminder.pill === 'Trial' ? 'Upgrade' : 'Change plan';
+		const action = reminder.pill === 'Trial' ? 'Upgrade' : keepable ? 'Keep this plan' : 'Change plan';
 		return (
 			<Link
 				to={upgradeHref}

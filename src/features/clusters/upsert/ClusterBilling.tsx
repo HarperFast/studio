@@ -2,6 +2,7 @@ import { ContactUs } from '@/components/ContactUs';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessage';
+import { onDate } from '@/features/clusters/lib/grantExpiry';
 import { SubmitPendingNote } from '@/features/clusters/upsert/components/SubmitPendingNote';
 import { renewalTerms } from '@/features/clusters/upsert/lib/renewalTerms';
 import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
@@ -22,6 +23,8 @@ interface ClusterBillingProps {
 	readonly onSaveStateForBillingRedirect: (redirecting: boolean) => void;
 	readonly onSubmit?: () => void;
 	readonly organizationId: string;
+	/** Keeping a comp's plan: the paid plan starts when the comp ends, not today. */
+	readonly paidFrom?: Date;
 	readonly selectedPlan: SchemaPlan | undefined;
 	readonly submitError?: string;
 }
@@ -34,6 +37,7 @@ export function ClusterBilling({
 	onSaveStateForBillingRedirect,
 	onSubmit,
 	organizationId,
+	paidFrom,
 	selectedPlan,
 	submitError,
 }: ClusterBillingProps) {
@@ -86,14 +90,18 @@ export function ClusterBilling({
 					<h2 className="text-base font-semibold">Billing terms</h2>
 					<ul className="mt-2 max-w-prose list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
 						<li>
-							You'll be charged today, and your cluster will be licensed for the usage you've selected immediately.
+							{paidFrom
+								? `Your payment method is checked now, and nothing is charged before ${
+									onDate(paidFrom)
+								}. The paid plan starts when your complimentary plan ends, and the cluster keeps running.`
+								: "You'll be charged today, and your cluster will be licensed for the usage you've selected immediately."}
 						</li>
-						<li>{renewalTerms(expirationMonths, clusterId ? null : new Date())}</li>
+						<li>{renewalTerms(expirationMonths, paidFrom ?? (clusterId ? null : new Date()))}</li>
 						<li>
 							If you use it all before then, your cluster keeps running. The extra usage is added to your next bill on
 							top of your plan's price, at the same rate.
 						</li>
-						{clusterId && (
+						{clusterId && !paidFrom && (
 							<li>
 								Scaling up or changing plans charges for the new usage today, and starts a new billing period from
 								today.
@@ -131,7 +139,7 @@ export function ClusterBilling({
 						variant="submit"
 						onClick={onSubmit}
 					>
-						{clusterId ? 'Edit Cluster' : 'Create New Cluster'}{' '}
+						{paidFrom ? 'Keep this plan' : clusterId ? 'Edit Cluster' : 'Create New Cluster'}{' '}
 						{isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <ArrowRightIcon />}
 					</Button>
 				</div>

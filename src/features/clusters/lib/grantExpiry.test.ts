@@ -8,6 +8,7 @@ import {
 	isConversionPending,
 	isExpiryWarning,
 	isStartBlocked,
+	upgradeSearch,
 	voucherLabel,
 } from './grantExpiry';
 
@@ -109,6 +110,44 @@ describe('describeGrantExpiry', () => {
 	it('names the grant source so a comped cluster does not read as a trial', () => {
 		const comp = grant({ source: 'comped', currentStage: 'WARNED', endsAt: daysFromNow(4) });
 		expect(describeGrantExpiry({ grant: comp }, NOW)?.title).toBe('Complimentary plan ends in 4 days');
+	});
+
+	describe('a comp that ends', () => {
+		const comp = (overrides: Partial<ClusterGrant>) =>
+			describeGrantExpiry(
+				{ grant: grant({ source: 'comped', expiryPolicy: 'comped', endsAt: daysFromNow(4), ...overrides }) },
+				NOW,
+			);
+
+		// The same plan bought before the end only took effect after the cluster stopped, so the warning
+		// must not say a paid plan keeps it running.
+		it('offers keeping the plan, paid from the end, when central manager can schedule it', () => {
+			for (const stage of ['WARNED', 'FINAL_WARNING'] as const) {
+				const result = comp({ currentStage: stage, continueAsPaid: null });
+				expect(result).toMatchObject({ offerUpgrade: true, upgradeLabel: 'Keep this plan' });
+				expect(result?.detail).toMatch(/Keep this plan to keep it running, paying from August 29\. Nothing is charged/);
+			}
+		});
+
+		it('points to us or a larger plan when it cannot', () => {
+			const result = comp({ currentStage: 'WARNED' });
+			expect(result?.upgradeLabel).toBeUndefined();
+			expect(result?.detail).toBe('To keep this plan without a break, contact us, or choose a larger plan.');
+			expect(comp({ currentStage: 'FINAL_WARNING' })?.detail).toBe(
+				'The cluster will be stopped when it ends. To keep this plan without a break, contact us, or choose a larger plan.',
+			);
+		});
+
+		it('says when the paid plan starts once it is scheduled, and warns no more', () => {
+			const result = comp({ currentStage: 'FINAL_WARNING', continueAsPaid: { requestedAt: daysFromNow(-1) } });
+			expect(result).toMatchObject({
+				severity: 'info',
+				title: 'Paid plan starts August 29',
+				badgeLabel: 'Paid plan scheduled',
+				offerUpgrade: false,
+			});
+			expect(isExpiryWarning(result)).toBe(false);
+		});
 	});
 
 	// The upgrade route is the point of the warning stages — it must not wait for the shutdown.
@@ -533,6 +572,14 @@ describe('describeGrantReminder', () => {
 			.toBeNull();
 	});
 
+	it('says when a kept comp’s paid plan starts', () => {
+		const kept = grant({ source: 'comped', expiryPolicy: 'comped', continueAsPaid: { requestedAt: daysFromNow(-1) } });
+		expect(describeGrantReminder({ grant: kept }, NOW)).toMatchObject({
+			label: 'Comped · paid plan starts September 24',
+			detail: 'Paid plan starts September 24',
+		});
+	});
+
 	// One spot, one message: from WARNED on, the countdown is what shows there.
 	it('yields to the expiry countdown once the runner stages the grant', () => {
 		expect(describeGrantReminder({ grant: grant({ currentStage: 'WARNED', endsAt: daysFromNow(5) }) }, NOW)).toBeNull();
@@ -551,6 +598,18 @@ describe('describeGrantReminder', () => {
 			detail: 'Trial cluster',
 			endsOn: null,
 		});
+	});
+});
+
+describe('upgradeSearch', () => {
+	// Hobbyist is a smaller plan than a comp runs, so the editor would open on a tier it greys out.
+	it('opens the editor on Hobbyist for a trial only', () => {
+		expect(upgradeSearch({ grant: grant() })).toEqual({ upgrade: 'hobbyist' });
+		expect(upgradeSearch({ grant: grant({ source: 'comped' }) })).toEqual({});
+		expect(upgradeSearch({ grant: null, plans: [{ planId: 'fabric-block-trial' }] as never })).toEqual({
+			upgrade: 'hobbyist',
+		});
+		expect(upgradeSearch({ grant: null, plans: [{ planId: 'fabric-block-level-1' }] as never })).toEqual({});
 	});
 });
 

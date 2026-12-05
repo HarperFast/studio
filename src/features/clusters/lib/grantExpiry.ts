@@ -1,4 +1,5 @@
 import { isDeletedCluster } from '@/config/clusterStatuses';
+import { regionFrozenPlanIds } from '@/config/constants';
 import { Cluster, ClusterGrant, ExpiryStage } from '@/integrations/api/api.patch';
 
 /**
@@ -30,6 +31,8 @@ export interface GrantExpiryDescription {
 	needsUpgrade: boolean;
 	/** Worth showing a route to the plan editor — true well before service is actually withdrawn. */
 	offerUpgrade: boolean;
+	/** What that route's button says, when not "Choose a Plan": "Keep this plan" for a comp the customer can keep. */
+	upgradeLabel?: string;
 }
 
 /**
@@ -38,6 +41,36 @@ export interface GrantExpiryDescription {
  * whatever the cluster runs today.
  */
 export const HOBBYIST_UPGRADE = 'hobbyist';
+
+/**
+ * The plan editor's search params for an upgrade CTA. Only a trial, or a cluster on a free plan with its region set
+ * frozen (what a legacy trial runs), opens on Hobbyist: for anything bigger Hobbyist is a smaller plan the editor
+ * greys out, and a comp's customer came to keep or grow the plan it runs.
+ */
+export function upgradeSearch(cluster: Pick<Cluster, 'grant' | 'plans'>): { upgrade?: string } {
+	const onTrial = cluster.grant?.source === 'trial'
+		|| !!cluster.plans?.some((plan) => regionFrozenPlanIds.includes(plan.planId));
+	return onTrial ? { upgrade: HOBBYIST_UPGRADE } : {};
+}
+
+/**
+ * A live comp with an end, which the customer may keep on the same plan, paying from its end. Only when central
+ * manager sends the `continueAsPaid` key: without it, it would refuse the request.
+ */
+export function canKeepCompedPlan(grant: ClusterGrant | null | undefined): boolean {
+	return grant?.source === 'comped' && grant.isActive && !!usableDate(grant.endsAt)
+		&& grant.continueAsPaid === null;
+}
+
+/** When a comp the customer chose to keep turns into the paid plan; null if they haven't. */
+export function paidPlanStartsAt(grant: ClusterGrant | null | undefined): Date | null {
+	return grant?.source === 'comped' && grant.isActive && grant.continueAsPaid ? usableDate(grant.endsAt) : null;
+}
+
+function usableDate(iso: string | null | undefined): Date | null {
+	const at = iso ? new Date(iso) : null;
+	return at && !Number.isNaN(at.getTime()) ? at : null;
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -48,11 +81,11 @@ const UNPAID_INVOICE_ACTOR = 'unpaid-invoices';
  * Whether to repeat the warning on a surface the customer is working in, which is every expiry
  * stage — including the first, so nobody reaches the last two days without having seen it.
  *
- * A conversion in flight is the exception: it is progress, not a warning, and the customer is
- * already mid-purchase.
+ * The exceptions are news, not warnings: a conversion in flight, where the customer is already
+ * mid-purchase, and a comp whose paid plan is already scheduled.
  */
 export function isExpiryWarning(description: GrantExpiryDescription | null): boolean {
-	return !!description && description.stage !== 'AWAITING_PLAN';
+	return !!description && description.severity !== 'info';
 }
 
 /**
@@ -164,7 +197,7 @@ function endedTitle(grant: ClusterGrant, days: number | null): string {
 	return days == null || days > 0 ? `${label} has ended` : `${label} ended ${whenPhrase(days)}`;
 }
 
-const onDate = (at: Date) => new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(at);
+export const onDate = (at: Date) => new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(at);
 const onShortDate = (at: Date) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(at);
 const shortEndsOn = (endsAt: string | null | undefined) => {
 	const at = endsAt ? new Date(endsAt) : null;
@@ -304,32 +337,48 @@ export function describeGrantExpiry(
 		};
 	}
 
-	switch (grant.currentStage) {
-		case 'WARNED':
-			return {
-				stage: 'WARNED',
-				severity: 'warning',
-				badgeLabel: `Ends ${whenPhrase(days)}`,
-				endsOn: shortEndsOn(grant.endsAt),
-				title: `${grantSourceLabel(grant)} ends ${whenPhrase(days)}`,
-				detail: `${overageNote(grant)}Choose a paid plan to keep this cluster running.`,
-				needsUpgrade: false,
-				offerUpgrade: true,
-			};
-		case 'FINAL_WARNING':
-			return {
-				stage: 'FINAL_WARNING',
-				severity: 'critical',
-				badgeLabel: `Ends ${whenPhrase(days)}`,
-				endsOn: shortEndsOn(grant.endsAt),
-				title: `${grantSourceLabel(grant)} ends ${whenPhrase(days)}`,
-				detail: `${overageNote(grant)}The cluster will be stopped when it ends. Choose a paid plan to keep it running.`,
-				needsUpgrade: false,
-				offerUpgrade: true,
-			};
-		default:
-			return null;
+	if (grant.currentStage !== 'WARNED' && grant.currentStage !== 'FINAL_WARNING') { return null; }
+	const ending = {
+		stage: grant.currentStage,
+		badgeLabel: `Ends ${whenPhrase(days)}`,
+		endsOn: shortEndsOn(grant.endsAt),
+		title: `${grantSourceLabel(grant)} ends ${whenPhrase(days)}`,
+		needsUpgrade: false,
+	};
+	const paidFrom = paidPlanStartsAt(grant);
+	if (paidFrom) {
+		return {
+			...ending,
+			severity: 'info',
+			badgeLabel: 'Paid plan scheduled',
+			title: `Paid plan starts ${onDate(paidFrom)}`,
+			detail: 'Your complimentary plan ends then, and the cluster keeps running on the same plan.',
+			offerUpgrade: false,
+		};
 	}
+	const finalWarning = grant.currentStage === 'FINAL_WARNING';
+	if (grant.source === 'comped') {
+		const endsAt = usableDate(grant.endsAt);
+		const stops = finalWarning ? 'The cluster will be stopped when it ends. ' : '';
+		return {
+			...ending,
+			severity: finalWarning ? 'critical' : 'warning',
+			// Without central manager's `continueAsPaid`, buying the same plan only takes effect after the stop.
+			detail: canKeepCompedPlan(grant) && endsAt
+				? `${stops}Keep this plan to keep it running, paying from ${onDate(endsAt)}. Nothing is charged before then.`
+				: `${stops}To keep this plan without a break, contact us, or choose a larger plan.`,
+			offerUpgrade: true,
+			upgradeLabel: canKeepCompedPlan(grant) ? 'Keep this plan' : undefined,
+		};
+	}
+	return {
+		...ending,
+		severity: finalWarning ? 'critical' : 'warning',
+		detail: finalWarning
+			? `${overageNote(grant)}The cluster will be stopped when it ends. Choose a paid plan to keep it running.`
+			: `${overageNote(grant)}Choose a paid plan to keep this cluster running.`,
+		offerUpgrade: true,
+	};
 }
 
 /** The quiet reminder for a cluster on its trial, or on a comp that ends. */
@@ -365,6 +414,14 @@ export function describeGrantReminder(
 	const pill = grant.source === 'trial' ? 'Trial' : 'Comped';
 	if (!usable) { return pill === 'Trial' ? { pill, label: 'Trial', detail: 'Trial cluster', endsOn: null } : null; }
 	const endsOn = onDate(usable);
+	if (paidPlanStartsAt(grant)) {
+		return {
+			pill,
+			label: `${pill} · paid plan starts ${endsOn}`,
+			detail: `Paid plan starts ${endsOn}`,
+			endsOn: onShortDate(usable),
+		};
+	}
 	// After an overage the usage was extended, not the date — that may have moved earlier — so the
 	// pill keeps "ends" and only the detail says why.
 	const detail = pill === 'Trial' && grant.overageAt

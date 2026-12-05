@@ -16,15 +16,27 @@ import { UpsertClusterSchemaType } from './upsertClusterSchema';
 vi.mock('@/features/clusters/hooks/useCreateNewCluster', () => ({
 	useCreateNewClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+const editCluster = vi.fn();
+// The billing step reads the organization for its payment method.
+vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	getOrganizationQueryOptions: (organizationId: string) => ({
+		queryKey: ['test-org', organizationId],
+		queryFn: async () => ({ id: organizationId, type: 'SELF_SERVICE', billing: { paymentMethod: { status: 'pass' } } }),
+	}),
+}));
 vi.mock('@/features/clusters/hooks/useUpdateCluster', () => ({
-	useEditClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
+	useEditClusterMutation: () => ({ mutate: editCluster, isPending: false }),
 }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	useStaffPermission: () => false,
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	editCluster.mockReset();
+});
 
 const plan = (id: string, priceUsd: number, performance: string, deployment = 'Colocated'): SchemaPlan =>
 	({
@@ -448,5 +460,101 @@ describe('ClusterForm — editing a comped cluster', () => {
 		expect(summary()).toContain('$20.00');
 		expect(summary()).not.toContain('Complimentary');
 		expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy();
+	});
+
+	describe('keeping the plan when the comp ends', () => {
+		const endsAt = '2027-03-15T12:00:00.000Z';
+		const ending = (continueAsPaid: ClusterGrant['continueAsPaid']) =>
+			({ ...comp('south-america-1'), endsAt, continueAsPaid }) as ClusterGrant;
+
+		it('prices the same plan from the comp’s end and takes it through the billing step', async () => {
+			await mountCompEdit(ending(null));
+			expect(summary()).toContain('$20.00');
+			expect(summary()).toContain('Nothing is charged before then');
+			const next = screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement;
+			expect(next.disabled).toBe(false);
+
+			await act(async () => fireEvent.click(next));
+			const keep = await screen.findByRole('button', { name: /Keep this plan/ });
+			await act(async () => fireEvent.click(keep));
+			expect(editCluster).toHaveBeenCalledTimes(1);
+			expect(editCluster.mock.calls[0][0]).toEqual({
+				id: 'clu-1',
+				regionPlans: [{ autoRenew: true, planId: HOBBYIST.id, regionId: 'south-america-1' }],
+			});
+		});
+
+		it('opens the cluster, not the scaling page, once the paid plan is scheduled', async () => {
+			await mountCompEdit(ending(null));
+			await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
+			await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Keep this plan/ })));
+			await act(async () => editCluster.mock.calls[0][1].onSuccess({ id: 'clu-1' }));
+			expect(window.location.hash).toBe('#/org-1/clu-1');
+		});
+
+		it('says when the paid plan starts once it is scheduled', async () => {
+			await mountCompEdit(ending({ requestedAt: '2027-03-01T00:00:00.000Z' }));
+			expect(summary()).toContain('Complimentary');
+			expect(summary()).toMatch(/Paid plan starts March 1[45]/);
+			expect((screen.getByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement).disabled).toBe(true);
+		});
+
+		// An older central manager, or one with the feature off, sends no key and would refuse the request.
+		it('offers nothing new without central manager’s continueAsPaid', async () => {
+			await mountCompEdit({ ...comp('south-america-1'), endsAt } as ClusterGrant);
+			expect(summary()).toContain('Complimentary');
+			expect((screen.getByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement).disabled).toBe(true);
+		});
+	});
+});
+
+describe('ClusterForm — a cluster whose plan ended', () => {
+	async function mountEnded(planEnded: boolean) {
+		render(
+			<TestProvider>
+				<ClusterForm
+					currentRegions={[]}
+					alreadyUsingFree={false}
+					clusterId="clu-1"
+					currentPlanId={HOBBYIST.id}
+					currentGrant={null}
+					planEnded={planEnded}
+					defaultValues={{
+						...defaults,
+						performanceDescription: HOBBYIST.performanceDescription!,
+						grantId: undefined,
+					} as UpsertClusterSchemaType}
+					deploymentToPerformanceToPlan={CATALOGUE}
+					harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+					mode={undefined}
+					organization={{ id: 'org-1', type: 'SELF_SERVICE' } as unknown as Organization}
+					organizationId="org-1"
+					organizationRegions={[]}
+					canUseCustomRegions={false}
+					canDefineCustomRegions={false}
+					lockedOrganizationRegionIds={[]}
+					partialUpgrade={null}
+					planTypes={PLANS}
+					regionLocationsColocated={REGIONS}
+					regionLocationsDedicated={[]}
+					setSavedClusterState={() => {}}
+					startOffOnBilling={false}
+				/>
+			</TestProvider>,
+		);
+		await act(() => null);
+		await act(() => null);
+	}
+	const next = () => screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement;
+
+	// The CTA opens a comp's editor on the plan it ran, and paying for that plan is what restarts it.
+	it('lets the customer pay for the plan it was on', async () => {
+		await mountEnded(true);
+		expect(next().disabled).toBe(false);
+	});
+
+	it('still waits for a change on a live cluster', async () => {
+		await mountEnded(false);
+		expect(next().disabled).toBe(true);
 	});
 });

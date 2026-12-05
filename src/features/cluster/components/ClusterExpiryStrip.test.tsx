@@ -11,7 +11,9 @@ let current: Cluster | undefined;
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-test', clusterId: 'clu-test' }),
 	useRouteContext: () => ({ cluster: current }),
-	Link: ({ children }: { children: ReactNode }) => <a href="#edit">{children}</a>,
+	Link: ({ children, search }: { children: ReactNode; search?: Record<string, string> }) => (
+		<a href={`#edit?${new URLSearchParams(search)}`}>{children}</a>
+	),
 }));
 vi.mock('@/hooks/usePermissions', () => ({ useOrganizationClusterPermissions: () => ({ update: true }) }));
 
@@ -59,5 +61,22 @@ describe('ClusterExpiryStrip', () => {
 		render(<ClusterExpiryStrip />);
 		expect(screen.getByRole('status').textContent).toContain('did not go through');
 		expect(screen.getByRole('link', { name: 'Choose a plan' })).toBeTruthy();
+	});
+
+	it('offers to keep a comp’s plan, opening the editor on it', () => {
+		current = withGrant({ source: 'comped', expiryPolicy: 'comped', currentStage: 'WARNED', continueAsPaid: null });
+		render(<ClusterExpiryStrip />);
+		expect(screen.getByRole('link', { name: 'Keep this plan' }).getAttribute('href')).toBe('#edit?');
+	});
+
+	it('stays quiet once the comp’s paid plan is scheduled', () => {
+		current = withGrant({
+			source: 'comped',
+			expiryPolicy: 'comped',
+			currentStage: 'FINAL_WARNING',
+			continueAsPaid: { requestedAt: daysFromNow(-1) },
+		});
+		render(<ClusterExpiryStrip />);
+		expect(screen.queryByRole('status')).toBeNull();
 	});
 });

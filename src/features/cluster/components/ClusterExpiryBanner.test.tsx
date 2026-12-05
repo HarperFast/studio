@@ -127,6 +127,35 @@ describe('ClusterExpiryBanner', () => {
 		expect(upgradeLink()).toBeNull();
 	});
 
+	describe('a comp that ends', () => {
+		const ending = (overrides: Partial<ClusterGrant>) =>
+			cluster({
+				source: 'comped',
+				expiryPolicy: 'comped',
+				currentStage: 'WARNED',
+				endsAt: daysFromNow(5),
+				...overrides,
+			});
+
+		// Hobbyist is below the comp's plan, so the editor would open on a tier it greys out.
+		it('opens the editor on the plan the comp runs, offering to keep it', async () => {
+			await renderBanner(ending({ continueAsPaid: null }));
+			const keep = screen.getByRole('link', { name: 'Keep this plan' });
+			expect(keep.getAttribute('href')).toBe('/#/org-test/clu-test/edit');
+		});
+
+		it('still opens the editor on the plan the comp runs without central manager’s continueAsPaid', async () => {
+			await renderBanner(ending({}));
+			expect(upgradeLink()?.getAttribute('href')).toBe('/#/org-test/clu-test/edit');
+		});
+
+		it('says when the kept plan starts, with nothing to choose', async () => {
+			await renderBanner(ending({ continueAsPaid: { requestedAt: daysFromNow(-1) } }));
+			expect(screen.getByRole('alert').textContent).toMatch(/^Paid plan starts /);
+			expect(screen.queryByRole('link')).toBeNull();
+		});
+	});
+
 	describe('stopped over a failed payment', () => {
 		const paymentStopped = () =>
 			({

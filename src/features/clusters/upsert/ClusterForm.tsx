@@ -10,6 +10,7 @@ import {
 } from '@/features/cluster/recordLocks/recordLocksState';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
+import { canKeepCompedPlan, onDate, paidPlanStartsAt } from '@/features/clusters/lib/grantExpiry';
 import { terminateCluster } from '@/features/clusters/mutations/terminateCluster';
 import { harperSupportsPresets } from '@/features/clusters/presets/clusterPresets';
 import { rememberPendingPresetSetup } from '@/features/clusters/presets/pendingPresetSetup';
@@ -91,6 +92,8 @@ interface ClusterFormProps {
 	planLevelFloor?: number;
 	/** The cluster's live grant when editing, so an unchanged free plan reads as the trial or comp it is. */
 	currentGrant?: ClusterGrant | null;
+	/** Its plan ended and service was withdrawn: paying for the plan it is on starts it again. */
+	planEnded?: boolean;
 	setSavedClusterState: (value: null | ({ clusterId?: string } & UpsertClusterSchemaType)) => void;
 	startOffOnBilling: boolean;
 }
@@ -118,6 +121,7 @@ export function ClusterForm({
 	currentPlanId,
 	planLevelFloor,
 	currentGrant,
+	planEnded = false,
 	setSavedClusterState,
 	startOffOnBilling,
 }: ClusterFormProps) {
@@ -650,6 +654,17 @@ export function ClusterForm({
 
 	const expirationMonths = selectedPlan?.planLimits?.expirationMonths;
 	const termMonths = isPositive(expirationMonths) && expirationMonths < 1000 ? expirationMonths : undefined;
+	// The comp covers exactly what the cluster runs, so a covered priced request is the same plan, which central
+	// manager schedules to be paid from the comp's end.
+	const keepPlanFrom = useMemo(
+		() =>
+			mode !== 'version' && coveredByComp && totalPrice > 0 && canKeepCompedPlan(currentGrant)
+				? new Date(currentGrant!.endsAt!)
+				: undefined,
+		[coveredByComp, currentGrant, mode, totalPrice],
+	);
+	const coveredByGrant = coveredByComp && !keepPlanFrom;
+	const paidPlanStarts = paidPlanStartsAt(currentGrant);
 	const monthlyPrice = termMonths ? totalPrice / termMonths : totalPrice;
 
 	const onStartSaving = useCallback(({
@@ -677,6 +692,7 @@ export function ClusterForm({
 		toastId,
 		isSelfManaged,
 		skipGtmWait,
+		paidFrom,
 	}: {
 		clusterId: string;
 		sourceClusterId: string | undefined;
@@ -684,6 +700,7 @@ export function ClusterForm({
 		isSelfManaged: boolean;
 		toastId: string | number;
 		skipGtmWait?: boolean;
+		paidFrom?: Date;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
 		// update that fails straight away already shows as FAILED.
@@ -701,6 +718,17 @@ export function ClusterForm({
 		}
 
 		void router.invalidate();
+		if (paidFrom) {
+			// Nothing changes on the cluster, so there is no provisioning to watch.
+			void navigate({ to: `/${organizationId}/${clusterId}` });
+			form.reset();
+			toast.success('Paid plan scheduled', {
+				id: toastId,
+				description: `It starts ${onDate(paidFrom)}, and the cluster keeps running.`,
+				duration: 5_000,
+			});
+			return;
+		}
 		if (isSelfManaged) {
 			void navigate({ to: `/${organizationId}/${clusterId}/instances` });
 		} else if (creating) {
@@ -806,6 +834,7 @@ export function ClusterForm({
 							creating: false,
 							toastId,
 							skipGtmWait,
+							paidFrom: keepPlanFrom,
 						}),
 					onError: clearToast,
 					onSettled: release,
@@ -858,6 +887,7 @@ export function ClusterForm({
 		selectedGrant,
 		deploymentToPerformanceToPlan,
 		form,
+		keepPlanFrom,
 		mode,
 		onClusterSavedCallback,
 		onStartSaving,
@@ -869,12 +899,12 @@ export function ClusterForm({
 	]);
 
 	const submitClusterDetailsForm = useCallback(() => {
-		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant: coveredByComp })) {
+		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant })) {
 			setConfirmingPaymentDetails(true);
 			return;
 		}
 		return executeChangesToCluster();
-	}, [form, mode, executeChangesToCluster, totalPrice, coveredByComp]);
+	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
 		setSavedClusterState(redirecting ? { clusterId, ...form.getValues(), skipToBilling: true } : null);
@@ -885,7 +915,7 @@ export function ClusterForm({
 	}, []);
 
 	const labelledGrant = selectedGrant
-		?? (currentGrant && ['trial', 'comped'].includes(currentGrant.source) && (totalPrice === 0 || coveredByComp)
+		?? (currentGrant && ['trial', 'comped'].includes(currentGrant.source) && (totalPrice === 0 || coveredByGrant)
 			? currentGrant
 			: null);
 	const grantLabel = labelledGrant && (labelledGrant.source === 'trial' ? 'Trial' : 'Complimentary');
@@ -916,6 +946,16 @@ export function ClusterForm({
 							: <span className="text-3xl text-foreground">Free</span>}
 					</dd>
 				</dl>
+				{keepPlanFrom && (
+					<p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+						From {onDate(keepPlanFrom)}, when your complimentary plan ends. Nothing is charged before then.
+					</p>
+				)}
+				{grantLabel && paidPlanStarts && (
+					<p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+						Paid plan starts {onDate(paidPlanStarts)}.
+					</p>
+				)}
 				{!grantLabel && !!termMonths && termMonths > 1 && totalPrice > 0 && (
 					<p className="mt-4 text-sm leading-relaxed text-muted-foreground">
 						Billed as {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalPrice)} every
@@ -985,7 +1025,8 @@ export function ClusterForm({
 									grantPlanIds={scope?.planIds ?? null}
 									grantRegionIds={scope?.regionIds ?? null}
 									allowedRegionIds={allowedRegionIds}
-									coveredByGrant={coveredByComp}
+									coveredByGrant={coveredByGrant}
+									resubmitsCurrentPlan={!!keepPlanFrom || (planEnded && totalPrice > 0)}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}
@@ -1010,6 +1051,7 @@ export function ClusterForm({
 							onSaveStateForBillingRedirect={onSaveStateForBillingRedirect}
 							onSubmit={executeChangesToCluster}
 							organizationId={organizationId}
+							paidFrom={keepPlanFrom}
 							selectedPlan={selectedPlan}
 							submitError={editFailure}
 						/>

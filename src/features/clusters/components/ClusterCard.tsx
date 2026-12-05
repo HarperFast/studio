@@ -20,8 +20,8 @@ import {
 	describeGrantExpiry,
 	describeGrantReminder,
 	type ExpirySeverity,
-	HOBBYIST_UPGRADE,
 	isStartBlocked,
+	upgradeSearch,
 } from '@/features/clusters/lib/grantExpiry';
 import { describeTermination, useTerminateClusterMutation } from '@/features/clusters/mutations/terminateCluster';
 import { useClusterPreset } from '@/features/clusters/presets/usePresetSetup';
@@ -279,15 +279,15 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 			disabled: signingOut,
 			label: 'Direct Sign Out',
 		},
-		!!upgradeHref && update && {
+		!!(upgradeHref || expiry?.upgradeLabel) && update && {
 			key: 'upgrade',
 			to: buildAbsoluteLinkToPage(clusterIds, 'edit'),
-			// Same as the banner and the strip: land on the conversion target, not on the plan that
+			// Same as the banner and the strip: a trial lands on the conversion target, not on the plan that
 			// just expired — without it the editor opens on the dead trial with submit disabled.
-			search: { upgrade: HOBBYIST_UPGRADE },
+			search: upgradeSearch(cluster),
 			disabled: signingOut,
 			icon: <ScaleIcon className="text-purple-600" />,
-			label: 'Choose a Plan',
+			label: expiry?.upgradeLabel ?? 'Choose a Plan',
 		},
 		isActive && update && {
 			key: 'edit',
@@ -410,7 +410,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 				{cardHref && (
 					<Link
 						to={cardHref}
-						search={cardHref === upgradeHref ? { upgrade: HOBBYIST_UPGRADE } : undefined}
+						search={cardHref === upgradeHref ? upgradeSearch(cluster) : undefined}
 						aria-label={opensProgress
 							? `View progress for ${cluster.name}`
 							: `${isSelfManaged || cluster.fqdn ? 'Open' : 'View'} ${cluster.name}`}

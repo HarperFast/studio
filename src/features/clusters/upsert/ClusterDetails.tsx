@@ -69,6 +69,8 @@ interface ClusterDetailsProps {
 	allowedRegionIds?: string[];
 	/** A live comp covers this edit as it stands, so no card is needed. */
 	coveredByGrant?: boolean;
+	/** Submitting the plan the cluster already runs does something: keeps a comp's plan, or restarts an ended one. */
+	resubmitsCurrentPlan?: boolean;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -108,6 +110,7 @@ export function ClusterDetails({
 	grantRegionIds,
 	allowedRegionIds,
 	coveredByGrant,
+	resubmitsCurrentPlan = false,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,
@@ -240,7 +243,8 @@ export function ClusterDetails({
 	// it the form's default — so `isDirty` is false and the submit button sits disabled on a form that
 	// does have something to submit. Same shape as the version resubmit above: the intent came from
 	// the route, not from a field the customer touched.
-	const allowUpgradeResubmit = !!clusterId && !!currentPlanId && selectedPlan?.id !== currentPlanId;
+	const allowUpgradeResubmit = !!clusterId && !!currentPlanId
+		&& (selectedPlan?.id !== currentPlanId || resubmitsCurrentPlan);
 
 	const footer = (
 		<DialogFooter className="mt-6 mb-8 border-t border-border/60 pt-6 sm:items-center">

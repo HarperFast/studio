@@ -1,6 +1,6 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { buttonVariants } from '@/components/ui/buttonVariants';
-import { describeGrantExpiry, HOBBYIST_UPGRADE } from '@/features/clusters/lib/grantExpiry';
+import { describeGrantExpiry, upgradeSearch } from '@/features/clusters/lib/grantExpiry';
 import { useOrganizationBillingPermissions } from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
 import { Link } from '@tanstack/react-router';
@@ -48,10 +48,10 @@ export function ClusterExpiryBanner({
 					{offerUpgrade && (
 						<Link
 							to={`/${cluster.organizationId}/${cluster.id}/edit`}
-							search={{ upgrade: HOBBYIST_UPGRADE }}
+							search={upgradeSearch(cluster)}
 							className={buttonVariants({ size: 'sm' })}
 						>
-							Choose a Plan
+							{expiry.upgradeLabel ?? 'Choose a Plan'}
 						</Link>
 					)}
 					{expiry.stage === 'PAYMENT_FAILED' && <UpdatePaymentAction organizationId={cluster.organizationId} />}

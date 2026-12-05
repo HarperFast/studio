@@ -597,6 +597,12 @@ export interface ClusterGrant {
 	 * never assume a shape, and never infer the policy from `source`.
 	 */
 	timeline: ExpiryStageDue[] | null;
+	/**
+	 * Comp only: the customer chose to keep this plan, paying from `endsAt`. Null while they haven't. The key is
+	 * absent from a central manager that cannot schedule it (older, or the feature flag off), and only its presence
+	 * makes "Keep this plan" an offer.
+	 */
+	continueAsPaid?: { requestedAt: string } | null;
 }
 
 /**
