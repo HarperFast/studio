@@ -71,6 +71,8 @@ interface ClusterDetailsProps {
 	coveredByGrant?: boolean;
 	/** Submitting the plan the cluster already runs does something: keeps a comp's plan, or restarts an ended one. */
 	resubmitsCurrentPlan?: boolean;
+	/** The catalogue no longer lists the plan the cluster runs, so the pickers open on another one. */
+	currentPlanRetired?: boolean;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -111,6 +113,7 @@ export function ClusterDetails({
 	allowedRegionIds,
 	coveredByGrant,
 	resubmitsCurrentPlan = false,
+	currentPlanRetired = false,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,
@@ -401,6 +404,11 @@ export function ClusterDetails({
 									organizationId={promoCodeOrganizationId}
 									onBusyChange={setRedeemingPromoCode}
 								/>
+							)}
+							{currentPlanRetired && (
+								<p role="status" className="col-span-3 text-sm text-amber-800 md:col-span-6 dark:text-amber-400">
+									This cluster's plan is no longer offered. Saving moves it onto the plan chosen below.
+								</p>
 							)}
 							<ClusterDeploymentDescription
 								form={form}

@@ -508,8 +508,8 @@ describe('ClusterForm — editing a comped cluster', () => {
 	});
 });
 
-describe('ClusterForm — a cluster whose plan ended', () => {
-	async function mountEnded(planEnded: boolean) {
+describe('ClusterForm — editing a cluster off its plan', () => {
+	async function mountEdit(overrides: Partial<Parameters<typeof ClusterForm>[0]>) {
 		render(
 			<TestProvider>
 				<ClusterForm
@@ -518,7 +518,6 @@ describe('ClusterForm — a cluster whose plan ended', () => {
 					clusterId="clu-1"
 					currentPlanId={HOBBYIST.id}
 					currentGrant={null}
-					planEnded={planEnded}
 					defaultValues={{
 						...defaults,
 						performanceDescription: HOBBYIST.performanceDescription!,
@@ -539,6 +538,7 @@ describe('ClusterForm — a cluster whose plan ended', () => {
 					regionLocationsDedicated={[]}
 					setSavedClusterState={() => {}}
 					startOffOnBilling={false}
+					{...overrides}
 				/>
 			</TestProvider>,
 		);
@@ -549,12 +549,21 @@ describe('ClusterForm — a cluster whose plan ended', () => {
 
 	// The CTA opens a comp's editor on the plan it ran, and paying for that plan is what restarts it.
 	it('lets the customer pay for the plan it was on', async () => {
-		await mountEnded(true);
+		await mountEdit({ planEnded: true });
 		expect(next().disabled).toBe(false);
 	});
 
 	it('still waits for a change on a live cluster', async () => {
-		await mountEnded(false);
+		await mountEdit({ planEnded: false });
 		expect(next().disabled).toBe(true);
+		expect(screen.queryByText(/no longer offered/)).toBeNull();
+	});
+
+	// The catalogue hides a retired plan such as level 0, so the pickers open on another plan and nothing said so.
+	it('says the plan the cluster runs is no longer offered', async () => {
+		await mountEdit({ currentPlanId: 'fabric-block-level-0' });
+		expect(screen.getByRole('status').textContent).toBe(
+			"This cluster's plan is no longer offered. Saving moves it onto the plan chosen below.",
+		);
 	});
 });

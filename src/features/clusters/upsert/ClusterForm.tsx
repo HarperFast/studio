@@ -1024,6 +1024,7 @@ export function ClusterForm({
 									allowedRegionIds={allowedRegionIds}
 									coveredByGrant={coveredByGrant}
 									resubmitsCurrentPlan={!!keepPlanFrom || (planEnded && totalPrice > 0)}
+									currentPlanRetired={!!clusterId && !!currentPlanId && !planTypes.some((p) => p.id === currentPlanId)}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}
