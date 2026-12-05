@@ -28,7 +28,7 @@ import { ClusterRegions } from './ClusterRegions';
 import { ClusterInstances } from './components/ClusterInstances';
 import { calculatePremiumOnlyRegions } from './lib/calculatePremiumOnlyRegions';
 import { calculateUsageScale } from './lib/calculateUsageScale';
-import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
+import { ClusterDeployment, deploymentTypeOf, movesDeployment, selectablePlansOfType } from './lib/clusterDeployment';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { RegionLookup } from './lib/regionLookup';
 import { selectablePlansByTier } from './lib/selectablePlans';
@@ -178,18 +178,27 @@ export function ClusterDetails({
 		selectedDeployment,
 		selectedPerformance,
 	]);
-	// central-manager refuses a deployment change, so an edit offers only its type's labels; all of them while the form
-	// disagrees, so the customer can move it back.
-	const availableDeploymentTypes = useMemo(
-		() =>
-			Object.keys(deploymentToPerformanceToPlan)
-				.filter((label) =>
-					!clusterId || deploymentMoved
-					|| !movesDeployment(currentDeployment, label, deploymentToPerformanceToPlan)
-				)
-				.sort(),
-		[clusterId, currentDeployment, deploymentMoved, deploymentToPerformanceToPlan],
-	);
+	// An edit offers its type's labels that hold a tier it may pick, and the one showing so the picker can leave it;
+	// every label while the form holds another type, so the customer can move it back.
+	const availableDeploymentTypes = useMemo(() => {
+		const labels = Object.keys(deploymentToPerformanceToPlan).sort();
+		if (!clusterId || deploymentMoved || !currentDeployment) { return labels; }
+		const offered = new Set(
+			selectablePlansOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan, {
+				currentPlanId,
+				selectedPerformance,
+			}).map((plan) => plan.deploymentDescription),
+		);
+		return labels.filter((label) => label === selectedDeployment || offered.has(label));
+	}, [
+		clusterId,
+		currentDeployment,
+		currentPlanId,
+		deploymentMoved,
+		deploymentToPerformanceToPlan,
+		selectedDeployment,
+		selectedPerformance,
+	]);
 	const deploymentFixed = !!clusterId && !!currentDeployment && !deploymentMoved
 		&& availableDeploymentTypes.length < 2;
 	const premiumOnlyRegions = useMemo(

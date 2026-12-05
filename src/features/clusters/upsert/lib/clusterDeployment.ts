@@ -55,13 +55,21 @@ export function deploymentTypeOf(
 	return Object.values(deploymentToPerformanceToPlan[deploymentDescription] ?? {})[0]?.deploymentType;
 }
 
-/** Looks across every label of the type: a retired plan's own label may hold only a tier it can't move onto. */
-export function cheapestSelectablePlanOfType(
+/**
+ * Plans an existing cluster of the type may move onto, cheapest first. Looks across every label of the type: one
+ * label may hold only a tier the cluster can't pick.
+ */
+export function selectablePlansOfType(
 	deploymentType: string,
 	deploymentToPerformanceToPlan: Record<string, Record<string, SchemaPlan>>,
-): SchemaPlan | undefined {
+	{ currentPlanId, selectedPerformance }: { currentPlanId?: string; selectedPerformance?: string } = {},
+): SchemaPlan[] {
 	return Object.values(deploymentToPerformanceToPlan)
-		.flatMap((plansByTier) => Object.values(selectablePlansByTier(plansByTier, { isExistingCluster: true })))
+		.flatMap((plansByTier) =>
+			Object.values(
+				selectablePlansByTier(plansByTier, { isExistingCluster: true, currentPlanId, selectedPerformance }),
+			)
+		)
 		.filter((plan) => plan.deploymentType === deploymentType)
-		.sort(sortByField('priceUsd'))[0];
+		.sort(sortByField('priceUsd'));
 }

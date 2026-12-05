@@ -302,6 +302,43 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 	});
 });
 
+describe('ClusterDetails — labels an existing cluster may move onto', () => {
+	const trialLabel = plan('fabric-block-trial', 0, '30-day trial (1K read/min)', 'Trial');
+	const withTrialLabel = {
+		Trial: { [trialLabel.performanceDescription!]: { ...trialLabel, deploymentType: 'colocated' } },
+		Colocated: { [LEVEL_1.performanceDescription!]: LEVEL_1 },
+		Dedicated: CATALOGUE.Dedicated,
+	};
+
+	it('leaves out a label holding only a tier the cluster can’t pick, and locks on the one left', async () => {
+		await mountEditor({
+			clusterId: 'clu-test',
+			deploymentToPerformanceToPlan: withTrialLabel,
+			currentDeployment: COLOCATED,
+			currentPlanId: LEVEL_1.id,
+			selectedPerformance: LEVEL_1.performanceDescription!,
+			selectedPlan: LEVEL_1,
+		});
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
+	});
+
+	it('keeps the trial’s label while the cluster is on the trial and showing it', async () => {
+		await mountEditor({
+			clusterId: 'clu-test',
+			deploymentToPerformanceToPlan: withTrialLabel,
+			currentDeployment: { deploymentType: 'colocated', deploymentDescription: 'Trial' },
+			currentPlanId: trialLabel.id,
+			selectedDeployment: 'Trial',
+			selectedPerformance: trialLabel.performanceDescription!,
+			selectedPlan: trialLabel,
+		});
+		expect(await openedOptions('Harper Deployment')).toEqual([
+			expect.stringMatching(/^Colocated/),
+			expect.stringMatching(/^Trial/),
+		]);
+	});
+});
+
 describe('ClusterDetails — arriving from the upgrade CTA', () => {
 	const submitButton = () =>
 		screen.getAllByRole('button').find((b) => /Edit Cluster|Confirm Payment/.test(b.textContent ?? ''));

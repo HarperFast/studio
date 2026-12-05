@@ -33,7 +33,7 @@ import { buildUpgradeVersionOptions } from './lib/buildUpgradeVersionOptions';
 import {
 	calculateDefaultDeploymentPerformanceAndRegionPlans,
 } from './lib/calculateDefaultDeploymentPerformanceAndRegionPlans';
-import { cheapestSelectablePlanOfType, clusterDeployment, deploymentTypeOf } from './lib/clusterDeployment';
+import { clusterDeployment, deploymentTypeOf, selectablePlansOfType } from './lib/clusterDeployment';
 import { regionCohortsOfPlans } from './lib/describeRegionSwap';
 import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
@@ -249,7 +249,7 @@ export function UpsertCluster() {
 			&& (!runsDeployment || runsDeployment.deploymentType === hobbyistPlan?.deploymentType);
 		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
 			|| (runsDeployment
-				? cheapestSelectablePlanOfType(runsDeployment.deploymentType, deploymentToPerformanceToPlan)
+				? selectablePlansOfType(runsDeployment.deploymentType, deploymentToPerformanceToPlan)[0]
 				: undefined);
 		const regionLocations = selectedPlan?.deploymentType !== 'dedicated'
 			? regionLocationsColocated
@@ -368,7 +368,7 @@ export function UpsertCluster() {
 	const currentPlanListed = planTypes.some(planType => planType.id === cluster?.plans?.[0]?.planId);
 	const planUnavailable = !currentDeployment
 		|| (!currentPlanListed
-			&& !cheapestSelectablePlanOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan));
+			&& !selectablePlansOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan).length);
 	if (clusterId && mode !== 'version' && cluster?.plans?.length && planUnavailable) {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
