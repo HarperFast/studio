@@ -123,7 +123,8 @@ export function shouldToastOwnFailure(rawErr: unknown): boolean {
 	return describeUnknownOutcome(rawErr) === undefined;
 }
 
-export function errorHandler(rawErr: unknown) {
+/** `subject` names what failed, for a request whose toast can outlive the page that sent it. */
+export function errorHandler(rawErr: unknown, subject?: string) {
 	console.error(rawErr);
 	const { title: errorTitle, description: errorMsg } = describeError(rawErr);
 	const axiosWrappedErr = rawErr as AxiosError;
@@ -138,7 +139,8 @@ export function errorHandler(rawErr: unknown) {
 	const isForbidden = axiosWrappedErr?.response?.status === 403;
 	// Never collapsed: each warns about a different write, and a read timing out alongside one must
 	// not replace it through `request-timeout`.
-	const collapseId = describeUnknownOutcome(rawErr)
+	// Nor is a named one, which another collapsed toast would replace with its own.
+	const collapseId = describeUnknownOutcome(rawErr) || subject
 		? undefined
 		: isTimeout
 		? 'request-timeout'
@@ -147,7 +149,7 @@ export function errorHandler(rawErr: unknown) {
 		: undefined;
 	toast.error(errorTitle, {
 		id: collapseId,
-		description: errorMsg,
+		description: subject ? `${subject}: ${errorMsg}` : errorMsg,
 		action: {
 			label: 'Dismiss',
 			onClick: () => toast.dismiss(),

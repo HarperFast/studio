@@ -71,6 +71,7 @@ import { useCleanupOrphanBlobsMutation } from '@/integrations/api/instance/datab
 import {
 	describeIncompleteDelete,
 	useDeleteTableRecords,
+	useTableDeletePending,
 } from '@/integrations/api/instance/database/deleteTableRecords';
 import { getDescribeTableQueryOptions } from '@/integrations/api/instance/database/getDescribeTable';
 import {
@@ -707,8 +708,8 @@ export function DatabaseTableView({
 	const recordUnavailable = !missingPrimaryKey
 		&& !isStepPending
 		&& !!selectedIds?.length
-		&& !isSearchByIdFetching
-		&& (isSearchByIdError || (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+		// A failed lookup's retry keeps the copy from before it, which may be one an invalidation replaced.
+		&& (isSearchByIdError || (!isSearchByIdFetching && Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
 	const unaddressableRow = missingPrimaryKey || imprecisePrimaryKey || recordUnavailable;
 	const editorRecords = isStepPending
 		? undefined
@@ -723,6 +724,7 @@ export function DatabaseTableView({
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
 	const { mutate: deleteTableRecords, isPending: isDeleteTableRecordsPending } = useDeleteTableRecords();
+	const tableDeletePending = useTableDeletePending(instanceParams.entityId, databaseName, tableName);
 	const { mutate: putTableRecords, isPending: isPutTableRecordsPending } = usePutTableRecords();
 	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
 	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
@@ -980,7 +982,6 @@ export function DatabaseTableView({
 			},
 		);
 	}, [invalidateTableRecords, instanceParams, databaseName, tableName]);
-	// The hook refetches and reports; the selection names rows that refetch replaces.
 	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, forgetPageState);
 
 	const onConfirmed = () => {
@@ -1008,8 +1009,8 @@ export function DatabaseTableView({
 	const openRecordAt = useCallback((index: number, row: Record<string, unknown>) => {
 		const primaryKeyValue = primaryKey ? row[primaryKey] : undefined;
 		setClickedRow(row);
-		// With no usable primary key there's nothing to look up, so skip the (doomed or misdirected)
-		// fetch; otherwise fetch the fresh record. Either way the modal can fall back to `clickedRow`.
+		// With no usable primary key there's nothing to look up, so skip the (doomed) fetch; otherwise
+		// fetch the fresh record. Either way the modal can fall back to `clickedRow`.
 		setSelectedIds(primaryKeyValue == null || isImprecisePrimaryKey(primaryKeyValue) ? null : [primaryKeyValue]);
 		setOpenRowIndex(index);
 	}, [primaryKey, setClickedRow, setSelectedIds, setOpenRowIndex]);
@@ -1180,7 +1181,7 @@ export function DatabaseTableView({
 							variant="destructiveOutline"
 							onClick={onDeleteSelected}
 							// A delete and a reload of the same rows would race, so each waits for the other.
-							disabled={isDeleteTableRecordsPending || invalidationPending}
+							disabled={tableDeletePending || invalidationPending}
 						>
 							<Trash2Icon className="text-destructive" />
 							<span>Delete Selected ({visibleSelectedKeys.length})</span>
@@ -1191,7 +1192,7 @@ export function DatabaseTableView({
 							<Button
 								variant="outline"
 								onClick={() => onInvalidateSelected(false)}
-								disabled={invalidationPending || isDeleteTableRecordsPending}
+								disabled={invalidationPending || tableDeletePending}
 								title="Mark the cached copies stale, so the next read, other than an Only If Cached one, loads each record from the table's source"
 							>
 								<TimerOffIcon />
@@ -1200,7 +1201,7 @@ export function DatabaseTableView({
 							<Button
 								variant="outline"
 								onClick={() => onInvalidateSelected(true)}
-								disabled={invalidationPending || isDeleteTableRecordsPending}
+								disabled={invalidationPending || tableDeletePending}
 								title="Reload the records from the table's source; a record with a cached copy keeps serving it until its reload is stored"
 							>
 								<RotateCwIcon />

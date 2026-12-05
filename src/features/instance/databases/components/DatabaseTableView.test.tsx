@@ -126,10 +126,19 @@ vi.mock('./TableView', async (importOriginal) => ({
 
 // Only the mutation hook is stubbed: `describeIncompleteDelete` is the real thing under test when a
 // response comes back partial or unreadable, so it must stay the module's own implementation.
-const deleteRecords = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
+const deleteRecords = vi.hoisted(() => ({
+	mutate: vi.fn(),
+	isPending: false,
+	tablePending: false,
+	pendingTable: undefined as unknown[] | undefined,
+}));
 vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/deleteTableRecords')>(),
 	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: deleteRecords.isPending }),
+	useTableDeletePending: (...table: unknown[]) => {
+		deleteRecords.pendingTable = table;
+		return deleteRecords.tablePending;
+	},
 }));
 const invalidateRecords = vi.hoisted(() => ({
 	mutate: vi.fn(),
@@ -152,11 +161,15 @@ interface EditorProps {
 	syntheticAttributes?: string[];
 	imprecisePrimaryKey?: boolean;
 	reloadPending?: boolean;
+	recordUnavailable?: boolean;
+	data?: unknown;
 }
 const editorProps = vi.hoisted(() => ({} as EditorProps));
 vi.mock('../modals/EditTableRowModal', () => ({
-	EditTableRowModal: ({ syntheticAttributes, imprecisePrimaryKey, reloadPending }: EditorProps) => {
-		Object.assign(editorProps, { syntheticAttributes, imprecisePrimaryKey, reloadPending });
+	EditTableRowModal: (
+		{ syntheticAttributes, imprecisePrimaryKey, reloadPending, recordUnavailable, data }: EditorProps,
+	) => {
+		Object.assign(editorProps, { syntheticAttributes, imprecisePrimaryKey, reloadPending, recordUnavailable, data });
 		return null;
 	},
 }));
@@ -175,6 +188,7 @@ const recordQueries = vi.hoisted(() => ({
 	enabled: [] as unknown[],
 	schemaDiscoveryEnabled: [] as unknown[],
 	searchByIdIds: [] as unknown[],
+	searchById: undefined as { data?: unknown; isFetching: boolean; isError: boolean } | undefined,
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -197,6 +211,8 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 				? { data: { data: pageRows.current }, isFetching: false, isError: false }
 				: options.queryKey.includes('schema-relationships')
 				? { data: schemaRelationshipMap.current, isFetching: false, isError: false }
+				: options.queryKey.includes('search_by_id') && recordQueries.searchById
+				? recordQueries.searchById
 				: options.queryKey.includes('registration_info')
 				? { data: registrationVersion.current && { version: registrationVersion.current }, isPending: false }
 				: { data: undefined, isFetching: false, isError: false, refetch: vi.fn() };
@@ -229,6 +245,7 @@ afterEach(() => {
 	recordQueries.enabled = [];
 	recordQueries.schemaDiscoveryEnabled = [];
 	recordQueries.searchByIdIds = [];
+	recordQueries.searchById = undefined;
 	tableViewRowClick.current = undefined;
 	invalidateRecords.pendingIds = [];
 	invalidateRecords.settledTable = undefined;
@@ -246,6 +263,7 @@ afterEach(() => {
 	watchedValues.calls = [];
 	deleteRecords.mutate.mockReset();
 	deleteRecords.isPending = false;
+	deleteRecords.tablePending = false;
 	cleanupOrphanBlobs.mutate.mockReset();
 	cleanupOrphanBlobs.isPending = false;
 	routerState.params = {};
@@ -588,7 +606,7 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);
 	});
 
-	it('holds Delete Selected while a cache action runs on this table, and the cache actions while a delete runs', () => {
+	it('holds Delete Selected while a cache action runs on this table, and the cache actions while a delete on it runs', () => {
 		permissionState.canInvalidateRecords = true;
 		invalidateRecords.pendingIds = [['abc']];
 		const { rerender } = renderView();
@@ -597,13 +615,14 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(deleteSelectedButton().disabled).toBe(true);
 
 		invalidateRecords.pendingIds = [];
-		deleteRecords.isPending = true;
+		deleteRecords.tablePending = true;
 		rerender(
 			<QueryClientProvider client={new QueryClient()}>
 				<DatabaseTableView databaseName="data" tableName="dog" />
 			</QueryClientProvider>,
 		);
 
+		expect(deleteRecords.pendingTable).toEqual(['instance-1', 'data', 'dog']);
 		expect(deleteSelectedButton().disabled).toBe(true);
 		expect((invalidateButton() as HTMLButtonElement).disabled).toBe(true);
 		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);
@@ -818,6 +837,18 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 
 		// 'abc' is still in the stored set, but it is no longer a row anyone can see.
 		expect(deleteRecords.mutate.mock.calls[0][0]).toMatchObject({ hashValues: ['def'] });
+	});
+
+	it('keeps a record whose lookup failed read-only while the lookup is retried', () => {
+		renderView({ rows: [{ id: 'abc', name: 'old' }] });
+		recordQueries.searchById = { data: { data: [{ id: 'abc', name: 'old' }] }, isFetching: false, isError: true };
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
+		expect(editorProps.recordUnavailable).toBe(true);
+
+		recordQueries.searchById = { ...recordQueries.searchById, isFetching: true };
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
+
+		expect(editorProps.recordUnavailable).toBe(true);
 	});
 
 	it('opens a row whose integer key was rounded read-only, without looking it up', () => {

@@ -270,8 +270,11 @@ refetch would replace a draft. Browse learns of a settle from the mutation cache
 `mutate` callbacks, which the observer drops once a request on another table starts. The refetch cancels the open
 record's lookup first, since a lookup with no data yet is joined rather than repeated, and one begun before the
 request would unlock the editor with the old copy. A lookup no editor shows is dropped rather than marked stale, since
-it isn't refetched and a row reopened offline would offer its old copy for editing. The exact count runs again once
-any count already running has finished: that one may predate a record the request removed, and Harper finishes a count
-the client abandons. The request doesn't wait for it, since an exact count can take far longer than the records it
-counts. Delete Selected and the cache actions each wait for the other, since a delete and a reload of the same rows
-would race.
+it isn't refetched and a row reopened offline would offer its old copy for editing. A failed lookup stays read-only
+while it is retried, since its retry shows the copy from before it. The table's other reads, the exact count among
+them, are read again once any already running have finished: those may predate the request, and Harper finishes a read
+the client abandons. The request doesn't wait for the count, since an exact count can take far longer than the records
+it counts, and a count nothing shows is dropped, since Browse would show its total with its exact count turned off.
+Delete Selected and the cache actions each wait for the other, since a delete and a reload of the same rows would race;
+both read the mutation cache (`useTableDeletePending` for deletes), so a request sent before Browse remounted still
+holds the other.

@@ -1,6 +1,7 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
+import { errorHandler } from '@/react-query/queryClient';
 import {
 	matchMutation,
 	matchQuery,
@@ -14,6 +15,7 @@ import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
+import { namesTable } from './namesTable';
 
 const INVALIDATE_OPERATION_MIN_VERSION = '5.5.0-alpha.1';
 
@@ -129,46 +131,61 @@ export function useInvalidateTableRecords() {
 	return useMutation({
 		mutationKey: INVALIDATE_MUTATION_KEY,
 		mutationFn: invalidateTableRecords,
-		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a refresh can
-		// run long enough for the user to leave.
-		// Named with its database, each name quoted: the toast can land after Browse has moved to a same-named table
-		// in another database, and a dot can be part of either name.
+		// Its toasts are here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a
+		// refresh can run long enough for the user to leave. Each names the database and table, quoted: it can land after
+		// Browse has moved to a same-named table in another database, and a dot can be part of either name.
+		meta: { skipGlobalErrorToast: true },
 		onSuccess: (data, { ids, refresh, databaseName, tableName }) => {
 			const { failed, title, description } = describeInvalidateResult(
 				data,
 				ids.length,
 				refresh,
-				`${JSON.stringify(databaseName)}.${JSON.stringify(tableName)}`,
+				tableLabel(databaseName, tableName),
 			);
 			if (failed) { toast.error(title, { description }); }
 			else { toast.success(title, { description }); }
 		},
+		onError: (error, { refresh, databaseName, tableName }) =>
+			errorHandler(
+				error,
+				`${refresh ? 'Refresh from Source' : 'Invalidate Cache'} on ${tableLabel(databaseName, tableName)}`,
+			),
 		// After a failure too: a refresh that timed out may have stored some reloads. Awaited, so the request stays
 		// pending until the refetched records are shown.
 		onSettled: async (_data, _error, { entityId, databaseName, tableName }) => {
 			const openRecord: QueryFilters = { queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) };
 			const exactCount: QueryFilters = { queryKey: [entityId, databaseName, tableName, 'record_count'] };
+			const tableReads: QueryFilters = {
+				queryKey: [entityId, databaseName, tableName],
+				predicate: (query) => !matchQuery(exactCount, query),
+			};
 			// An invalidation joins a lookup that has no data yet instead of repeating it, and that lookup's answer from
 			// before the request would unlock the editor.
 			await queryClient.cancelQueries(openRecord);
 			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
-			// A running count may predate a record the request removed, and Harper finishes one the client abandons, so it
-			// runs again once that one is done. Not awaited: an exact count can take far longer than the records it counts.
-			void readsSettled(queryClient, exactCount).then(() =>
-				queryClient.invalidateQueries(exactCount, { cancelRefetch: false })
-			);
+			// The table's reads, its count among them, aren't cancelled: one already running may predate the request, but
+			// Harper finishes a read the client abandons, so it finishes before they're sent again.
+			// The count isn't awaited, since an exact count can take far longer than the records it counts. One nothing
+			// asks for is dropped: Browse turns its exact count off on return, and would show this one's total.
+			void readsSettled(queryClient, exactCount).then(() => {
+				void queryClient.resetQueries({ ...exactCount, type: 'inactive' });
+				return queryClient.invalidateQueries(exactCount, { cancelRefetch: false });
+			});
 			await Promise.all([
-				queryClient.invalidateQueries({
-					queryKey: [entityId, databaseName, tableName],
-					predicate: (query) => !matchQuery(exactCount, query),
-				}),
+				readsSettled(queryClient, tableReads).then(() =>
+					queryClient.invalidateQueries(tableReads, { cancelRefetch: false })
+				),
 				queryClient.invalidateQueries(openRecord),
 			]);
 			// A lookup paused offline lets the invalidation resolve without it.
 			await readsSettled(queryClient, openRecord);
 		},
 	});
+}
+
+function tableLabel(databaseName: string, tableName: string): string {
+	return `${JSON.stringify(databaseName)}.${JSON.stringify(tableName)}`;
 }
 
 function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
@@ -178,22 +195,13 @@ function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<
 		return Promise.resolve();
 	}
 	return new Promise((resolve) => {
-		const unsubscribe = queryCache.subscribe(() => {
-			if (!reading()) {
+		const unsubscribe = queryCache.subscribe((event) => {
+			if (matchQuery(filters, event.query) && !reading()) {
 				unsubscribe();
 				resolve();
 			}
 		});
 	});
-}
-
-function namesTable(entityId: InstanceClientIdConfig['entityId'], databaseName: string, tableName: string) {
-	return (mutation: { state: { variables: unknown } }) => {
-		const variables = mutation.state.variables as InvalidateTableRecordsData | undefined;
-		return variables?.entityId === entityId
-			&& variables.databaseName === databaseName
-			&& variables.tableName === tableName;
-	};
 }
 
 /**

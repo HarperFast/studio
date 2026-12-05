@@ -683,7 +683,6 @@ function TableBodyRow<TData extends RowData>(
 							type="checkbox"
 							aria-label={isSelected ? 'Deselect record' : 'Select record'}
 							checked={isSelected}
-							// A row with no exact primary-key value can't be named in a delete, so it can't be selected.
 							disabled={selectionKey === undefined}
 							// Driven from `onClick`, not `onChange`: only the mouse event carries `shiftKey`,
 							// which is what separates a range extend from a plain pick. Keyboard activation

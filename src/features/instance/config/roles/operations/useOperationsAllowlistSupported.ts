@@ -11,7 +11,6 @@ import { useMemo } from 'react';
 export interface AllowlistVersion {
 	supported: boolean;
 	band: GrantBand;
-	/** Undefined when the instance reported none. */
 	version?: string;
 }
 

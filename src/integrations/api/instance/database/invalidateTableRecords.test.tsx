@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { describeError, mutationErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -108,9 +109,9 @@ describe('useInvalidateTableRecords', () => {
 		expect(succeeded).not.toHaveBeenCalled();
 
 		expect(invalidatedKeys(invalidated)).toEqual([
-			['ins-1', 'data', 'dog'],
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 			['ins-1', 'data', 'dog', 'record_count'],
+			['ins-1', 'data', 'dog'],
 		]);
 	});
 
@@ -136,10 +137,35 @@ describe('useInvalidateTableRecords', () => {
 		);
 
 		expect(invalidatedKeys(invalidated)).toEqual([
-			['ins-1', 'data', 'dog'],
 			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
 			['ins-1', 'data', 'dog', 'record_count'],
+			['ins-1', 'data', 'dog'],
 		]);
+	});
+
+	it('names the table in the one toast a rejected request gets', async () => {
+		const warned = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const client = new QueryClient({
+			defaultOptions: { mutations: { retry: false } },
+			mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+		});
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useInvalidateTableRecords(), { wrapper });
+		const rejection = new Error('Gateway Timeout');
+		const post = vi.fn().mockRejectedValue(rejection);
+
+		await act(() =>
+			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true })
+				.catch(() => undefined)
+		);
+
+		expect(warned).toHaveBeenCalledTimes(1);
+		expect(warned.mock.calls[0][1]?.description).toBe(
+			`Refresh from Source on "data"."dog": ${describeError(rejection).description}`,
+		);
 	});
 });
 
@@ -254,71 +280,113 @@ describe('the refetch after a request', () => {
 		expect(result.current.record.data).toBe('after');
 	});
 
-	it('counts the table again once a count already running has finished, without holding the request for it', async () => {
-		vi.spyOn(toast, 'success').mockImplementation(() => '');
-		const { client, wrapper } = clientWrapper();
-		const countKey = ['ins-1', 'data', 'dog', 'record_count', 'exact'];
-		const countAnswers: ((count: number) => void)[] = [];
-		const count = vi.fn(() => new Promise<number>((resolve) => countAnswers.push(resolve)));
-		const { result } = renderHook(() => {
-			useQuery({ queryKey: countKey, queryFn: count });
-			return { mutation: useInvalidateTableRecords(), pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog') };
-		}, { wrapper });
-		await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(1));
-		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
-
-		act(() =>
-			result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false })
-		);
-		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
-		expect(count).toHaveBeenCalledTimes(1);
-
-		await act(async () => countAnswers[0](21));
-		await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(2));
-		await act(async () => countAnswers[1](20));
-		await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(20));
-	});
-
-	it("counts a cached table again after the running count, and starts the table's other reads again", async () => {
-		vi.spyOn(toast, 'success').mockImplementation(() => '');
-		const { client, wrapper } = clientWrapper();
+	describe("the table's reads", () => {
 		const countKey = ['ins-1', 'data', 'dog', 'record_count', 'exact'];
 		const rowsKey = ['ins-1', 'data', 'dog', 'search_by_conditions'];
-		const countAnswers: ((count: number) => void)[] = [];
-		const count = vi.fn(() => new Promise<number>((resolve) => countAnswers.push(resolve)));
-		const rowAnswers: ((rows: string) => void)[] = [];
-		const rows = vi.fn(() => new Promise<string>((resolve) => rowAnswers.push(resolve)));
-		const { result } = renderHook(() => {
-			useQuery({ queryKey: countKey, queryFn: count });
-			useQuery({ queryKey: rowsKey, queryFn: rows });
-			return { mutation: useInvalidateTableRecords(), pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog') };
-		}, { wrapper });
-		await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
-		await act(async () => {
-			countAnswers[0](21);
-			rowAnswers[0]('before');
-		});
-		await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('before'));
-		act(() => {
-			void client.refetchQueries({ queryKey: countKey });
-			void client.refetchQueries({ queryKey: rowsKey });
-		});
-		await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([2, 2]));
-		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+		const noFetchWithin = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
-		act(() =>
-			result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false })
-		);
-		await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(3));
-		await act(async () => rowAnswers[2]('after'));
-		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
-		expect(count).toHaveBeenCalledTimes(2);
+		function renderTable() {
+			vi.spyOn(toast, 'success').mockImplementation(() => '');
+			const { client, wrapper } = clientWrapper();
+			const countAnswers: ((count: number) => void)[] = [];
+			const count = vi.fn(() => new Promise<number>((resolve) => countAnswers.push(resolve)));
+			const rowAnswers: ((rows: string) => void)[] = [];
+			const rows = vi.fn(() => new Promise<string>((resolve) => rowAnswers.push(resolve)));
+			const { result } = renderHook(() => {
+				useQuery({ queryKey: countKey, queryFn: count });
+				useQuery({ queryKey: rowsKey, queryFn: rows });
+				return { mutation: useInvalidateTableRecords(), pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog') };
+			}, { wrapper });
+			const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+			const invalidate = () =>
+				act(() =>
+					result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false })
+				);
+			return { client, result, count, countAnswers, rows, rowAnswers, invalidate };
+		}
 
-		await act(async () => countAnswers[1](21));
-		await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(3));
-		await act(async () => countAnswers[2](20));
-		await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(20));
-		expect(client.getQueryData(rowsKey)).toBe('after');
+		it('reads them again once those already running have finished, without waiting for the count', async () => {
+			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
+
+			invalidate();
+			await noFetchWithin();
+			expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]);
+			await act(async () => rowAnswers[0]('before'));
+			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
+			expect(result.current.pending).toEqual([['a']]);
+			await act(async () => rowAnswers[1]('after'));
+			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+			expect(count).toHaveBeenCalledTimes(1);
+
+			await act(async () => countAnswers[0](21));
+			await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(2));
+			await act(async () => countAnswers[1](20));
+			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(20));
+			expect(client.getQueryData(rowsKey)).toBe('after');
+		});
+
+		it('reads cached ones again after their running refetch too', async () => {
+			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
+			await act(async () => {
+				countAnswers[0](21);
+				rowAnswers[0]('before');
+			});
+			await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('before'));
+			act(() => {
+				void client.refetchQueries({ queryKey: countKey });
+				void client.refetchQueries({ queryKey: rowsKey });
+			});
+			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([2, 2]));
+
+			invalidate();
+			await noFetchWithin();
+			expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([2, 2]);
+			await act(async () => rowAnswers[1]('during'));
+			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(3));
+			await act(async () => rowAnswers[2]('after'));
+			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+			expect(count).toHaveBeenCalledTimes(2);
+
+			await act(async () => countAnswers[1](21));
+			await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(3));
+			await act(async () => countAnswers[2](20));
+			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(20));
+			expect(client.getQueryData(rowsKey)).toBe('after');
+		});
+
+		it("rescans the cache for this table's reads only while it waits", async () => {
+			const { client, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
+			invalidate();
+			await act(async () => rowAnswers[0]('before'));
+			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
+			await act(async () => rowAnswers[1]('after'));
+			const scans = vi.spyOn(client.getQueryCache(), 'findAll');
+
+			act(() => {
+				for (let i = 0; i < 50; i++) { client.setQueryData(['ins-1', 'data', 'cat', i], i); }
+			});
+
+			expect(scans.mock.calls.length).toBeLessThan(10);
+			await act(async () => countAnswers[0](21));
+		});
+
+		it('drops a count nothing shows once a running one has finished, rather than keep its total', async () => {
+			vi.spyOn(toast, 'success').mockImplementation(() => '');
+			const { client, wrapper } = clientWrapper();
+			client.setQueryData(countKey, 21);
+			const { result } = renderHook(() => {
+				useQuery({ queryKey: countKey, queryFn: () => 20, enabled: false });
+				return useInvalidateTableRecords();
+			}, { wrapper });
+			const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+			act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false }));
+
+			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBeUndefined());
+		});
 	});
 
 	it("drops a closed editor's lookup of the table, so a row reopened later is read again", async () => {
