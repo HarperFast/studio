@@ -182,12 +182,17 @@ export function useInvalidateTableRecords() {
 				const read = readAgainOnceRead(queryClient, query.queryKey);
 				if (query.isActive()) { shownReads.push(whileShown(queryClient, query, read)); }
 			}
-			await Promise.all([...shownReads, queryClient.invalidateQueries(openRecord)]);
-			await Promise.all(
-				queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map((query) =>
-					whileShown(queryClient, query, readsSettled(queryClient, { queryKey: query.queryKey, exact: true }))
-				),
+			const lookupsRead = queryClient.invalidateQueries(openRecord);
+			const shownLookups = queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map(
+				async (query) => {
+					const lookup: QueryFilters = { queryKey: query.queryKey, exact: true };
+					// A lookup paused offline lets the invalidation resolve without it.
+					await whileShown(queryClient, query, lookupsRead.then(() => readsSettled(queryClient, lookup)));
+					// Its editor closed first, so it's dropped like any closed editor's: it still holds the old copy.
+					if (!query.isActive()) { queryClient.removeQueries(lookup); }
+				},
 			);
+			await Promise.all([...shownReads, ...shownLookups]);
 		},
 	});
 }

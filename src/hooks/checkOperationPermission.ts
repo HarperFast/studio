@@ -217,7 +217,7 @@ function effectiveOperations(allowlist: readonly string[], band: GrantBand, vers
 		effectiveAllowlists.set(allowlist, byVersion);
 	}
 	// A version decides its band, so it alone keys the expansion; a band stands in when it's unknown.
-	const key = version ?? band;
+	const key = version ? `version:${version}` : `band:${band}`;
 	let effective = byVersion.get(key);
 	if (!effective) {
 		// Unknown, it credits no group member some version lacks.

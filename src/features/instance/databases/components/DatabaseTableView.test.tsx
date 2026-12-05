@@ -143,7 +143,6 @@ vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (import
 const invalidateRecords = vi.hoisted(() => ({
 	mutate: vi.fn(),
 	pendingIds: [] as unknown[][],
-	// What the view last asked to hear about, and what it runs when that table's request settles.
 	settledTable: undefined as unknown[] | undefined,
 	settle: () => {},
 }));

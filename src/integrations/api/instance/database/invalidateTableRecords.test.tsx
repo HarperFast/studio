@@ -183,10 +183,12 @@ describe('useRecordsBeingInvalidated', () => {
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>
 		);
 		const { result } = renderHook(() => ({
+			record: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['a']], queryFn: async () => 'record' }),
 			mutation: useInvalidateTableRecords(),
 			dog: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
 			cat: useRecordsBeingInvalidated('ins-1', 'data', 'cat'),
 		}), { wrapper });
+		await vi.waitFor(() => expect(result.current.record.data).toBe('record'));
 		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
 
 		let settled!: Promise<unknown>;
@@ -281,31 +283,39 @@ describe('the refetch after a request', () => {
 		expect(result.current.record.data).toBe('after');
 	});
 
-	it("stops waiting for an editor's lookup paused offline once the editor closes", async () => {
-		vi.spyOn(toast, 'success').mockImplementation(() => '');
-		const { client, wrapper } = clientWrapper();
-		const recordKey = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
-		const { result, rerender } = renderHook(({ open }) => {
-			useQuery({ queryKey: recordKey, queryFn: async () => 'record', enabled: open });
-			return useInvalidateTableRecords();
-		}, { wrapper, initialProps: { open: true } });
-		await vi.waitFor(() => expect(client.getQueryData(recordKey)).toBe('record'));
-		let answer!: (value: unknown) => void;
-		const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
-		act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true }));
-		await vi.waitFor(() => expect(post).toHaveBeenCalled());
+	it.each([['offline', true], ['online', false]])(
+		'stops waiting for a lookup read again %s once its editor closes, and drops it',
+		async (_mode, offline) => {
+			vi.spyOn(toast, 'success').mockImplementation(() => '');
+			const { client, wrapper } = clientWrapper();
+			const recordKey = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
+			let reads = 0;
+			const lookup = () => ++reads === 1 ? Promise.resolve('before') : new Promise<string>(() => {});
+			const { result, rerender } = renderHook(({ open }) => {
+				useQuery({ queryKey: recordKey, queryFn: lookup, enabled: open });
+				return useInvalidateTableRecords();
+			}, { wrapper, initialProps: { open: true } });
+			await vi.waitFor(() => expect(client.getQueryData(recordKey)).toBe('before'));
+			let answer!: (value: unknown) => void;
+			const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+			act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true }));
+			await vi.waitFor(() => expect(post).toHaveBeenCalled());
 
-		try {
-			onlineManager.setOnline(false);
-			await act(async () => answer({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } }));
-			await vi.waitFor(() => expect(client.getQueryState(recordKey)?.fetchStatus).toBe('paused'));
-			expect(client.isMutating()).toBe(1);
-			rerender({ open: false });
-			await vi.waitFor(() => expect(client.isMutating()).toBe(0));
-		} finally {
-			act(() => onlineManager.setOnline(true));
-		}
-	});
+			try {
+				onlineManager.setOnline(!offline);
+				await act(async () => answer({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } }));
+				await vi.waitFor(() =>
+					expect(client.getQueryState(recordKey)?.fetchStatus).toBe(offline ? 'paused' : 'fetching')
+				);
+				expect(client.isMutating()).toBe(1);
+				rerender({ open: false });
+				await vi.waitFor(() => expect(client.isMutating()).toBe(0));
+				expect(client.getQueryData(recordKey)).toBeUndefined();
+			} finally {
+				act(() => onlineManager.setOnline(true));
+			}
+		},
+	);
 
 	describe("the table's reads", () => {
 		const countKey = ['ins-1', 'data', 'dog', 'record_count', 'exact'];
