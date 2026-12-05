@@ -30,14 +30,11 @@ const STATUS_VARIANT = { active: 'success', exhausted: 'destructive', lapsed: 's
 
 const blocks = (n: number) => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 
-/**
- * Stripe's default list page. central manager's `GET /Invoice/{org}` returns only the first page, newest
- * first, and takes no cursor; a full page means older invoices exist that this panel was never sent.
- */
-const STRIPE_LIST_PAGE = 10;
+/** central manager's `GET /Invoice/{org}` stops at its newest 1,000 invoices; a list that long may leave older ones out. */
+const MAX_ORG_INVOICES = 1000;
 
 function missingInvoiceNote(loaded: number): string {
-	return loaded >= STRIPE_LIST_PAGE
+	return loaded >= MAX_ORG_INVOICES
 		? `older than the ${loaded} newest invoices loaded here`
 		: 'not found in Stripe';
 }
