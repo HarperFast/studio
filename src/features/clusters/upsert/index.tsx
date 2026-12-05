@@ -246,7 +246,11 @@ export function UpsertCluster() {
 		// Arriving from the upgrade CTA opens on Hobbyist, unless the cluster runs a deployment Hobbyist isn't offered on.
 		const offersHobbyist = upgradingToHobbyist
 			&& (!runsDeployment || runsDeployment === hobbyistPlan?.deploymentDescription);
-		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan;
+		// A retired plan opens on the cheapest tier of the deployment it runs.
+		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
+			|| planTypes.filter(planType => planType.deploymentDescription === runsDeployment).sort(
+				sortByField('priceUsd'),
+			)[0];
 		const regionLocations = selectedPlan?.deploymentDescription !== 'Dedicated'
 			? regionLocationsColocated
 			: regionLocationsDedicated;
@@ -369,26 +373,6 @@ export function UpsertCluster() {
 		);
 	}
 
-	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
-	// Region catalogues overlap, so a retired hosted plan leaves no way to tell Dedicated from Colocated, and
-	// central-manager refuses a deployment change.
-	if (clusterId && mode !== 'version' && cluster?.plans?.length && !currentDeployment) {
-		return (
-			<UpsertClusterLayout isEdit={!!clusterId}>
-				<ErrorComponent
-					title="Plan Unavailable"
-					error={{
-						message: (
-							<>
-								This cluster's plan is no longer offered, so it cannot be edited here. Please <ContactUs />.
-							</>
-						),
-					}}
-				/>
-			</UpsertClusterLayout>
-		);
-	}
-
 	if (cluster?.id ? !update : !create) {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
@@ -419,6 +403,26 @@ export function UpsertCluster() {
 						message: (
 							<>
 								There are no available deployment types right now! Please try again later, or <ContactUs />.
+							</>
+						),
+					}}
+				/>
+			</UpsertClusterLayout>
+		);
+	}
+
+	const currentDeployment = clusterId ? clusterDeployment(cluster, planTypes) : null;
+	// Region catalogues overlap, so a retired hosted plan leaves no way to tell Dedicated from Colocated, and
+	// central-manager refuses a deployment change.
+	if (clusterId && mode !== 'version' && cluster?.plans?.length && !currentDeployment) {
+		return (
+			<UpsertClusterLayout isEdit={!!clusterId}>
+				<ErrorComponent
+					title="Plan Unavailable"
+					error={{
+						message: (
+							<>
+								This cluster's plan is no longer offered, so it cannot be edited here. Please <ContactUs />.
 							</>
 						),
 					}}

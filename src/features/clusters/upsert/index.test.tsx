@@ -14,6 +14,7 @@ const route = vi.hoisted(() => ({
 	params: {} as { organizationId: string; clusterId?: string },
 	context: {} as { organization: Organization; cluster?: Cluster },
 	search: {} as { upgrade?: string },
+	planTypes: undefined as unknown[] | undefined,
 }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => route.params,
@@ -36,7 +37,12 @@ vi.mock('@/components/ContactUs', () => ({ ContactUs: () => 'contact us' }));
 vi.mock('@/components/ErrorComponent', () => ({ ErrorComponent: ({ title }: { title: string }) => <h2>{title}</h2> }));
 vi.mock('./ClusterForm', () => ({
 	ClusterForm: ({ defaultValues, startOffOnBilling, partialUpgrade, recordLocksOn, planEnded, currentDeployment }: {
-		defaultValues: { regionPlans: unknown; recordLocks?: boolean; deploymentDescription: string };
+		defaultValues: {
+			regionPlans: unknown;
+			recordLocks?: boolean;
+			deploymentDescription: string;
+			performanceDescription: string;
+		};
 		currentDeployment?: string | null;
 		startOffOnBilling: boolean;
 		partialUpgrade: unknown;
@@ -46,6 +52,7 @@ vi.mock('./ClusterForm', () => ({
 		<output
 			data-plan-ended={String(planEnded)}
 			data-deployment={defaultValues.deploymentDescription}
+			data-performance={defaultValues.performanceDescription}
 			data-current-deployment={String(currentDeployment)}
 			data-billing={startOffOnBilling}
 			data-partial={JSON.stringify(partialUpgrade ?? null)}
@@ -58,15 +65,25 @@ vi.mock('./ClusterForm', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { warning: vi.fn() } }));
 
-const colocatedPlan = { id: 'plan-colo', deploymentType: 'colocated', deploymentDescription: 'Shared' } as SchemaPlan;
-const dedicatedPlan = { id: 'plan-ded', deploymentType: 'dedicated', deploymentDescription: 'Dedicated' } as SchemaPlan;
+const colocatedPlan = {
+	id: 'plan-colo',
+	deploymentType: 'colocated',
+	deploymentDescription: 'Shared',
+	performanceDescription: 'Shared tier',
+} as SchemaPlan;
+const dedicatedPlan = {
+	id: 'plan-ded',
+	deploymentType: 'dedicated',
+	deploymentDescription: 'Dedicated',
+	performanceDescription: 'Dedicated tier',
+} as SchemaPlan;
 const hobbyistPlan = { id: hobbyistPlanId, deploymentType: 'colocated', deploymentDescription: 'Shared' } as SchemaPlan;
 const usColocated = { id: 'us-1', region: 'US', latencyDescription: 'Low', instanceCount: 2 } as SchemaRegion;
 const euDedicated = { id: 'eu-ded', region: 'EU', latencyDescription: 'Low', instanceCount: 2 } as SchemaRegion;
 
 const answer = (key: string, data: unknown) => ({ queryKey: [key], queryFn: async () => data });
 vi.mock('@/features/cluster/queries/getPlanTypesQuery', () => ({
-	getPlanTypesOptions: () => answer('plans', [colocatedPlan, dedicatedPlan, hobbyistPlan]),
+	getPlanTypesOptions: () => answer('plans', route.planTypes ?? [colocatedPlan, dedicatedPlan, hobbyistPlan]),
 }));
 vi.mock('@/features/clusters/queries/getRegionLocationsQuery', () => ({
 	getRegionLocationsOptions: ({ availableHosts }: { availableHosts?: boolean }) =>
@@ -109,6 +126,7 @@ function renderUpsert() {
 afterEach(() => {
 	localStorage.clear();
 	route.search = {};
+	route.planTypes = undefined;
 	live.cluster = undefined;
 });
 
@@ -257,7 +275,24 @@ describe('UpsertCluster', () => {
 		const form = await screen.findByRole('status');
 		expect(form.getAttribute('data-current-deployment')).toBe('Dedicated');
 		expect(form.getAttribute('data-deployment')).toBe('Dedicated');
+		expect(form.getAttribute('data-performance')).toBe('Dedicated tier');
 		expect(form.textContent).toContain('eu-ded');
+	});
+
+	it('blames an empty catalogue, not the cluster’s plan, when no plan is on offer', async () => {
+		route.params = { organizationId: 'org-1', clusterId: 'clu-1' };
+		route.planTypes = [];
+		route.context = {
+			organization,
+			cluster: {
+				...dedicatedCluster,
+				status: 'RUNNING',
+				plans: [{ regionId: 'us-1', planId: 'plan-ded' }],
+			} as unknown as Cluster,
+		};
+		renderUpsert();
+
+		expect(await screen.findByText('Cluster Modification Not Currently Allowed')).toBeTruthy();
 	});
 
 	it('opens a cluster from the server when a legacy draft no longer matches the catalog', async () => {
