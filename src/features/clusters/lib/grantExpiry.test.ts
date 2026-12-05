@@ -160,13 +160,44 @@ describe('describeGrantExpiry', () => {
 		}
 	});
 
-	// GRACE only exists on the enterprise policy, so the account has a negotiated agreement. A $20
-	// self-serve CTA is the wrong answer to it, and the copy says to contact us instead.
-	it('offers no self-serve upgrade during an enterprise grace period', () => {
-		const inGrace = grant({ isActive: false, expiryPolicy: 'enterprise-grace', currentStage: 'GRACE' });
+	// Grace is the window before a corporate trial becomes a contract or a card, and its emails say
+	// "Upgrade now": the banner offering only "Contact us" contradicted them for seven days.
+	it('offers a plan during an enterprise grace period, and says when the cluster stops', () => {
+		const inGrace = grant({
+			isActive: false,
+			expiryPolicy: 'enterprise-grace',
+			currentStage: 'GRACE',
+			endsAt: daysFromNow(-1),
+			timeline: [
+				{ stage: 'GRACE', dueAt: daysFromNow(-1), applied: true },
+				{ stage: 'SHUTDOWN', dueAt: daysFromNow(6), applied: false },
+			],
+		});
 		const result = describeGrantExpiry({ grant: inGrace, status: 'RUNNING' }, NOW);
-		expect(result).toMatchObject({ stage: 'GRACE', offerUpgrade: false, needsUpgrade: false });
-		expect(result?.detail).toContain('Contact us');
+		expect(result).toMatchObject({ stage: 'GRACE', offerUpgrade: true, needsUpgrade: false });
+		expect(result?.detail).toBe(
+			'Your cluster is still running, and will be stopped on August 31 unless you choose a paid plan. Contact us about a contract.',
+		);
+	});
+
+	// The final warning under a grace policy said the cluster stops at the end; it stops a week later.
+	it('names the stop date when it is not the end', () => {
+		const timeline = (shutdownInDays: number) => [
+			{ stage: 'SHUTDOWN' as const, dueAt: daysFromNow(shutdownInDays), applied: false },
+		];
+		const finalWarning = (shutdownInDays: number) =>
+			describeGrantExpiry(
+				{
+					grant: grant({
+						currentStage: 'FINAL_WARNING',
+						endsAt: daysFromNow(2),
+						timeline: timeline(shutdownInDays),
+					}),
+				},
+				NOW,
+			)?.detail;
+		expect(finalWarning(9)).toBe('The cluster will be stopped on September 3. Choose a paid plan to keep it running.');
+		expect(finalWarning(2)).toBe('The cluster will be stopped when it ends. Choose a paid plan to keep it running.');
 	});
 
 	it('offers no upgrade once the cluster is deleted or while a conversion is settling', () => {
@@ -287,14 +318,15 @@ describe('describeGrantExpiry', () => {
 	});
 
 	// S8: the mirror of the grace bug already fixed once — asserting a state instead of reading it.
-	// It must READ the status without leaving the grace arm: falling through to the withdrawn copy
-	// told an enterprise account mid-renewal to buy a $20 self-serve plan.
-	it('reads the status during grace without handing an enterprise account a self-serve upsell', () => {
+	// It must READ the status without leaving the grace arm: nothing suspended the cluster, so a plain
+	// Start still works and the withdrawn copy would be wrong.
+	it('reads the status during grace without calling the plan withdrawn', () => {
 		const inGrace = grant({ isActive: false, expiryPolicy: 'enterprise-grace', currentStage: 'GRACE' });
 		const result = describeGrantExpiry({ grant: inGrace, status: 'STOPPED' }, NOW);
-		expect(result).toMatchObject({ stage: 'GRACE', offerUpgrade: false, needsUpgrade: false });
-		expect(result?.detail).toContain('stopped while we sort out renewal');
-		expect(result?.detail).toContain('Contact us');
+		expect(result).toMatchObject({ stage: 'GRACE', offerUpgrade: true, needsUpgrade: false });
+		expect(result?.detail).toBe(
+			'Your cluster is stopped. Choose a paid plan to keep it, or contact us about a contract.',
+		);
 	});
 
 	// S5: reachable via a revoked forever-grant (endsAt null) and via a future startsAt.

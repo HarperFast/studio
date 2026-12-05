@@ -179,16 +179,23 @@ const SOURCE_LABEL: Record<string, string> = {
  * schedule rather than guessed from the policy name: stage lists differ per policy (enterprise-grace
  * has five, consumer-trial four) and the day offsets live server-side where they can be edited.
  */
-function deletionDueAt(grant: ClusterGrant, now: number): Date | null {
+function stageDueAt(grant: ClusterGrant, stage: ExpiryStage, now: number): Date | null {
 	// The expiry runner skips revoked grants, so their schedule is projected but will never be
-	// walked. Promising a deletion date from one would be quoting a timetable nothing runs.
+	// walked. Promising a date from one would be quoting a timetable nothing runs.
 	if (grant.status === 'REVOKED') { return null; }
-	const deletion = grant.timeline?.find((entry) => entry.stage === 'DELETED' && !entry.applied);
-	if (!deletion?.dueAt) { return null; }
-	const at = new Date(deletion.dueAt);
+	const due = grant.timeline?.find((entry) => entry.stage === stage && !entry.applied);
+	if (!due?.dueAt) { return null; }
+	const at = new Date(due.dueAt);
 	// A date already past means the runner is behind; "will be deleted on August 23" on August 25
 	// reads as a system that has lost track, so say nothing rather than name a stale date.
 	return Number.isNaN(at.getTime()) || at.getTime() <= now ? null : at;
+}
+
+/** A grace policy stops the cluster days after the end, so the end date alone would be wrong. */
+function stopsWhen(grant: ClusterGrant, now: number): string {
+	const shutdown = stageDueAt(grant, 'SHUTDOWN', now);
+	const endsAt = usableDate(grant.endsAt);
+	return shutdown && (!endsAt || onDate(shutdown) !== onDate(endsAt)) ? `on ${onDate(shutdown)}` : 'when it ends';
 }
 
 /** Tense-correct: only claims a past ending when the date actually is in the past. */
@@ -283,22 +290,22 @@ export function describeGrantExpiry(
 	// later — so it has to be answered before the !isActive branch. Only while the cluster really is
 	// up: once it is down, the withdrawn branch below tells the truth and this would not.
 	if (grant.currentStage === 'GRACE') {
+		const shutdown = stageDueAt(grant, 'SHUTDOWN', now);
 		return {
 			stage: 'GRACE',
 			severity: 'warning',
 			badgeLabel: 'Grace period',
 			title: endedTitle(grant, days),
-			// Read the state rather than assert it, but stay in this arm either way: a stopped grace
-			// cluster fell through to the withdrawn copy, which told an enterprise account mid-renewal
-			// to buy a $20 plan — and was wrong twice over, since nothing suspended it and the server
-			// would accept a plain Start.
+			// Read the state rather than assert it: nothing suspended a stopped grace cluster, and a
+			// plain Start still works. Grace is the window before a corporate trial becomes a contract
+			// or a card, so it offers the plan as the emails do.
 			detail: stopped
-				? 'Your cluster is stopped while we sort out renewal. Contact us to continue service.'
-				: 'Your cluster is still running while we sort out renewal. Contact us to continue service.',
+				? 'Your cluster is stopped. Choose a paid plan to keep it, or contact us about a contract.'
+				: `Your cluster is still running, and will be stopped ${
+					shutdown ? `on ${onDate(shutdown)}` : 'soon'
+				} unless you choose a paid plan. Contact us about a contract.`,
 			needsUpgrade: false,
-			// No self-serve CTA: grace belongs to the enterprise policy, so this is an account with a
-			// negotiated agreement. Offering a $20 Hobbyist plan would be the wrong answer to it.
-			offerUpgrade: false,
+			offerUpgrade: true,
 		};
 	}
 
@@ -311,7 +318,7 @@ export function describeGrantExpiry(
 			: 'EXPIRED';
 		// Nothing deletes a lapsed purchased grant — it carries no policy — so the schedule decides
 		// whether deletion is mentioned at all.
-		const deletedAt = deletionDueAt(grant, now);
+		const deletedAt = stageDueAt(grant, 'DELETED', now);
 		return {
 			stage,
 			severity: 'critical',
@@ -359,7 +366,7 @@ export function describeGrantExpiry(
 	const finalWarning = grant.currentStage === 'FINAL_WARNING';
 	if (grant.source === 'comped') {
 		const endsAt = usableDate(grant.endsAt);
-		const stops = finalWarning ? 'The cluster will be stopped when it ends. ' : '';
+		const stops = finalWarning ? `The cluster will be stopped ${stopsWhen(grant, now)}. ` : '';
 		return {
 			...ending,
 			severity: finalWarning ? 'critical' : 'warning',
@@ -375,7 +382,9 @@ export function describeGrantExpiry(
 		...ending,
 		severity: finalWarning ? 'critical' : 'warning',
 		detail: finalWarning
-			? `${overageNote(grant)}The cluster will be stopped when it ends. Choose a paid plan to keep it running.`
+			? `${overageNote(grant)}The cluster will be stopped ${
+				stopsWhen(grant, now)
+			}. Choose a paid plan to keep it running.`
 			: `${overageNote(grant)}Choose a paid plan to keep this cluster running.`,
 		offerUpgrade: true,
 	};
