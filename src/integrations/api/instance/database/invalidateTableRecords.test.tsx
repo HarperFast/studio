@@ -400,6 +400,42 @@ describe('the refetch after a request', () => {
 			await vi.waitFor(() => expect(client.getQueryState(filterKey)?.isInvalidated).toBe(true));
 		});
 
+		it.each([['its running read', 1], ['its reread', 2]])(
+			'stops waiting for a filter cleared during %s, which is still read again',
+			async (_phase, clearedDuringCall) => {
+				vi.spyOn(toast, 'success').mockImplementation(() => '');
+				const { client, wrapper } = clientWrapper();
+				const filterKey = ['ins-1', 'data', 'dog', 'search_by_conditions', 'name = "rex"'];
+				const answers: ((rows: string) => void)[] = [];
+				const read = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)));
+				const { result, rerender } = renderHook(({ filtered }) => {
+					useQuery({ queryKey: filtered ? filterKey : rowsKey, queryFn: read });
+					return { mutation: useInvalidateTableRecords(), pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog') };
+				}, { wrapper, initialProps: { filtered: true } });
+				const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+				await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+				act(() =>
+					result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false })
+				);
+				await vi.waitFor(() => expect(post).toHaveBeenCalled());
+				if (clearedDuringCall === 2) {
+					await act(async () => answers[0]('before'));
+					await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+				}
+				rerender({ filtered: false });
+				await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(clearedDuringCall + 1));
+				await act(async () => answers[clearedDuringCall]('unfiltered'));
+
+				await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+				expect(client.getQueryState(filterKey)?.fetchStatus).toBe('fetching');
+				await act(async () => answers[clearedDuringCall - 1]('rex'));
+				await vi.waitFor(() =>
+					expect(client.getQueryState(filterKey)).toMatchObject({ data: 'rex', isInvalidated: clearedDuringCall === 1 })
+				);
+			},
+		);
+
 		it('drops a count nothing shows once a running one has finished, rather than keep its total', async () => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');
 			const { client, wrapper } = clientWrapper();

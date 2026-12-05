@@ -273,7 +273,7 @@ request would unlock the editor with the old copy. A lookup no editor shows is d
 it isn't refetched and a row reopened offline would offer its old copy for editing. A failed lookup stays read-only
 while it is retried, since its retry shows the copy from before it. The table's other reads, the exact count among
 them, are each read again once its own running read has finished: that read may predate the request, and Harper
-finishes a read the client abandons. The request waits only for reads on screen, since an abandoned filter's read may
+finishes a read the client abandons. The request waits only for reads on screen, and only while they stay there (`whileShown`), since an abandoned filter's read may
 never time out, and not for the count, since an exact count can take far longer than the records it counts; a count
 nothing shows is dropped, since Browse would show its total with its exact count turned off. Delete Selected, the
 editor's Delete and the cache actions each wait for the other, since a delete and a reload of the same rows would race;

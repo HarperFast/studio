@@ -5,6 +5,7 @@ import { errorHandler } from '@/react-query/queryClient';
 import {
 	matchMutation,
 	matchQuery,
+	type Query,
 	type QueryClient,
 	type QueryFilters,
 	type QueryKey,
@@ -167,7 +168,8 @@ export function useInvalidateTableRecords() {
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
 			// The table's reads, its count among them, aren't cancelled: one already running may predate the request, but
 			// Harper finishes a read the client abandons, so it finishes before it's sent again. Each read waits only for
-			// its own, and the request only for those on screen: an abandoned filter's read may never time out.
+			// its own, and the request only for those on screen, while they stay there: an abandoned filter's read may
+			// never time out.
 			// The count isn't awaited, since an exact count can take far longer than the records it counts. One nothing
 			// asks for is dropped: Browse turns its exact count off on return, and would show this one's total.
 			void readsSettled(queryClient, exactCount).then(() => {
@@ -177,7 +179,7 @@ export function useInvalidateTableRecords() {
 			const shownReads: Promise<void>[] = [];
 			for (const query of queryClient.getQueryCache().findAll(tableReads)) {
 				const read = readAgainOnceRead(queryClient, query.queryKey);
-				if (query.isActive()) { shownReads.push(read); }
+				if (query.isActive()) { shownReads.push(whileShown(queryClient, query, read)); }
 			}
 			await Promise.all([...shownReads, queryClient.invalidateQueries(openRecord)]);
 			// A lookup paused offline lets the invalidation resolve without it.
@@ -194,6 +196,21 @@ async function readAgainOnceRead(queryClient: QueryClient, queryKey: QueryKey): 
 	const filters: QueryFilters = { queryKey, exact: true };
 	await readsSettled(queryClient, filters);
 	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
+}
+
+function whileShown(queryClient: QueryClient, query: Query, read: Promise<void>): Promise<void> {
+	return new Promise((resolve) => {
+		const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+			if (event.query === query && !query.isActive()) {
+				unsubscribe();
+				resolve();
+			}
+		});
+		void read.finally(() => {
+			unsubscribe();
+			resolve();
+		});
+	});
 }
 
 function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
