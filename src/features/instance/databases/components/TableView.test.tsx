@@ -257,10 +257,10 @@ describe('TableView row selection', () => {
 	it('will not select a row whose integer key was rounded when the page was parsed', () => {
 		// 9007199254740993 parses to 9007199254740992, so a delete or invalidate would name that record instead.
 		const rows = JSON.parse(
-			'[{"id":9007199254740993},{"id":9007199254740991},{"id":["tenant",9007199254740993]},{"id":["tenant",7]}]',
+			'[{"id":9007199254740993},{"id":9007199254740991},{"id":["tenant",9007199254740993]},{"id":["tenant",7]},{"id":1e999}]',
 		);
 		render(<SelectionHarness rows={rows} />);
-		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([true, false, true, false]);
+		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([true, false, true, false, true]);
 	});
 
 	it('will not select a row that only inherits its primary key from Object.prototype', () => {

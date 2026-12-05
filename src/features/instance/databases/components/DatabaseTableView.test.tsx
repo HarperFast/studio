@@ -126,10 +126,10 @@ vi.mock('./TableView', async (importOriginal) => ({
 
 // Only the mutation hook is stubbed: `describeIncompleteDelete` is the real thing under test when a
 // response comes back partial or unreadable, so it must stay the module's own implementation.
-const deleteRecords = vi.hoisted(() => ({ mutate: vi.fn() }));
+const deleteRecords = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
 vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/deleteTableRecords')>(),
-	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: false }),
+	useDeleteTableRecords: () => ({ mutate: deleteRecords.mutate, isPending: deleteRecords.isPending }),
 }));
 const invalidateRecords = vi.hoisted(() => ({
 	mutate: vi.fn(),
@@ -245,6 +245,7 @@ afterEach(() => {
 	}
 	watchedValues.calls = [];
 	deleteRecords.mutate.mockReset();
+	deleteRecords.isPending = false;
 	cleanupOrphanBlobs.mutate.mockReset();
 	cleanupOrphanBlobs.isPending = false;
 	routerState.params = {};
@@ -583,6 +584,27 @@ describe('DatabaseTableView cache invalidation', () => {
 		renderView();
 		selectRecords(['def']);
 
+		expect((invalidateButton() as HTMLButtonElement).disabled).toBe(true);
+		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('holds Delete Selected while a cache action runs on this table, and the cache actions while a delete runs', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [['abc']];
+		const { rerender } = renderView();
+		selectRecords(['def']);
+		const deleteSelectedButton = () => screen.getByRole('button', { name: /Delete Selected/ }) as HTMLButtonElement;
+		expect(deleteSelectedButton().disabled).toBe(true);
+
+		invalidateRecords.pendingIds = [];
+		deleteRecords.isPending = true;
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<DatabaseTableView databaseName="data" tableName="dog" />
+			</QueryClientProvider>,
+		);
+
+		expect(deleteSelectedButton().disabled).toBe(true);
 		expect((invalidateButton() as HTMLButtonElement).disabled).toBe(true);
 		expect((refreshButton() as HTMLButtonElement).disabled).toBe(true);
 	});

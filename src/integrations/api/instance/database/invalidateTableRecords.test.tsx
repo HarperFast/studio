@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -101,7 +101,7 @@ describe('useInvalidateTableRecords', () => {
 		answer({ data: { refreshed_hashes: [], skipped_hashes: [], failed_hashes: ['a'] } });
 		await settled;
 
-		expect(warned).toHaveBeenCalledWith('Not every record in "data.dog" was refreshed', {
+		expect(warned).toHaveBeenCalledWith('Not every record in "data"."dog" was refreshed', {
 			description:
 				"Harper refreshed 0 of 1. 1 record didn't finish reloading from the source; Harper's log has the reason.",
 		});
@@ -121,7 +121,7 @@ describe('useInvalidateTableRecords', () => {
 			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a', 'b'], refresh: false })
 		);
 
-		expect(succeeded).toHaveBeenCalledWith('1 record invalidated in "data.dog"', {
+		expect(succeeded).toHaveBeenCalledWith('1 record invalidated in "data"."dog"', {
 			description: '1 record has no cached copy to invalidate.',
 		});
 	});
@@ -220,6 +220,62 @@ describe('the refetch after a request', () => {
 		expect(result.current.record.data).toBe('after');
 	});
 
+	it('stays pending while the open record is read again offline, until that read lands', async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const recordKey = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
+		let reads = 0;
+		const lookup = vi.fn(async () => (++reads === 1 ? 'before' : 'after'));
+		const { result } = renderHook(() => ({
+			record: useQuery({ queryKey: recordKey, queryFn: lookup }),
+			mutation: useInvalidateTableRecords(),
+			pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
+		}), { wrapper });
+		await vi.waitFor(() => expect(result.current.record.data).toBe('before'));
+		let answer!: (value: unknown) => void;
+		const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+		act(() =>
+			result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true })
+		);
+		await vi.waitFor(() => expect(post).toHaveBeenCalled());
+
+		try {
+			onlineManager.setOnline(false);
+			await act(async () => answer({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } }));
+			await vi.waitFor(() => expect(client.getQueryState(recordKey)?.fetchStatus).toBe('paused'));
+			expect(client.isMutating()).toBe(1);
+		} finally {
+			act(() => onlineManager.setOnline(true));
+		}
+
+		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+		expect(result.current.record.data).toBe('after');
+	});
+
+	it("leaves the table's other reads running rather than starting them again", async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { wrapper } = clientWrapper();
+		let answerCount!: (count: number) => void;
+		const count = vi.fn(() => new Promise<number>((resolve) => (answerCount = resolve)));
+		const { result } = renderHook(() => ({
+			count: useQuery({ queryKey: ['ins-1', 'data', 'dog', 'record_count'], queryFn: count }),
+			mutation: useInvalidateTableRecords(),
+			pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
+		}), { wrapper });
+		await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(1));
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+		act(() =>
+			result.current.mutation.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false })
+		);
+		await vi.waitFor(() => expect(post).toHaveBeenCalled());
+		await act(async () => answerCount(3));
+
+		await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+		expect(count).toHaveBeenCalledTimes(1);
+		expect(result.current.count.data).toBe(3);
+	});
+
 	it('tells each table when its own request settles, after the observer has moved on to another', async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { wrapper } = clientWrapper();
@@ -258,15 +314,17 @@ describe('the refetch after a request', () => {
 
 describe('describeInvalidateResult', () => {
 	it('reports a clean invalidation as a success', () => {
-		expect(describeInvalidateResult({ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 2, false, 'dog')).toEqual({
-			failed: false,
-			title: '2 records invalidated in "dog"',
-			description: undefined,
-		});
+		expect(describeInvalidateResult({ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 2, false, '"dog"')).toEqual(
+			{
+				failed: false,
+				title: '2 records invalidated in "dog"',
+				description: undefined,
+			},
+		);
 	});
 
 	it('names skipped records without calling them a failure', () => {
-		const result = describeInvalidateResult({ invalidated_hashes: ['a'], skipped_hashes: ['b'] }, 2, false, 'dog');
+		const result = describeInvalidateResult({ invalidated_hashes: ['a'], skipped_hashes: ['b'] }, 2, false, '"dog"');
 		expect(result.failed).toBe(false);
 		expect(result.title).toBe('1 record invalidated in "dog"');
 		expect(result.description).toBe('1 record has no cached copy to invalidate.');
@@ -277,7 +335,7 @@ describe('describeInvalidateResult', () => {
 			{ refreshed_hashes: ['a'], skipped_hashes: ['c', 'd'], failed_hashes: ['b'] },
 			4,
 			true,
-			'dog',
+			'"dog"',
 		);
 		expect(result.failed).toBe(true);
 		expect(result.description).toBe(
@@ -285,17 +343,17 @@ describe('describeInvalidateResult', () => {
 				+ '2 records have nothing stored to refresh.',
 		);
 		expect(
-			describeInvalidateResult({ refreshed_hashes: [], failed_hashes: ['a', 'b'] }, 2, true, 'dog').description,
+			describeInvalidateResult({ refreshed_hashes: [], failed_hashes: ['a', 'b'] }, 2, true, '"dog"').description,
 		).toContain("2 records didn't finish reloading");
 	});
 
 	it('reads a refresh from its own list, not the invalidation one', () => {
-		expect(describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: [] }, 1, true, 'dog')).toEqual({
+		expect(describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: [] }, 1, true, '"dog"')).toEqual({
 			failed: false,
 			title: '1 record refreshed in "dog"',
 			description: undefined,
 		});
-		expect(describeInvalidateResult({ invalidated_hashes: ['a'] }, 1, true, 'dog').failed).toBe(true);
+		expect(describeInvalidateResult({ invalidated_hashes: ['a'] }, 1, true, '"dog"').failed).toBe(true);
 	});
 
 	it('treats a missing, unreadable or miscounted answer as unproven', () => {
@@ -311,7 +369,7 @@ describe('describeInvalidateResult', () => {
 				[{ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 1, false],
 			] as const
 		) {
-			const result = describeInvalidateResult(response as never, recordCount, refresh, 'dog');
+			const result = describeInvalidateResult(response as never, recordCount, refresh, '"dog"');
 			expect(result.failed).toBe(true);
 			expect(result.description).toContain("didn't report which records");
 		}

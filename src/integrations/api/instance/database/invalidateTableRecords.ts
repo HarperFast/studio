@@ -1,7 +1,14 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
-import { matchMutation, type QueryFilters, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
+import {
+	matchMutation,
+	type QueryClient,
+	type QueryFilters,
+	useMutation,
+	useMutationState,
+	useQueryClient,
+} from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { searchByIdInvalidationKey } from './getSearchById';
@@ -57,7 +64,7 @@ export function describeInvalidateResult(
 	const verb = refresh ? 'refreshed' : 'invalidated';
 	const unreadable = {
 		failed: true,
-		title: `The records in "${tableLabel}" may not have been ${verb}`,
+		title: `The records in ${tableLabel} may not have been ${verb}`,
 		description: `Harper's response didn't report which records it ${verb}.`,
 	};
 	if (
@@ -80,7 +87,7 @@ export function describeInvalidateResult(
 	if (failed > 0) {
 		return {
 			failed: true,
-			title: `Not every record in "${tableLabel}" was refreshed`,
+			title: `Not every record in ${tableLabel} was refreshed`,
 			description: [
 				`Harper refreshed ${done.length} of ${recordCount}. ${
 					pluralize(failed, "record didn't", "records didn't")
@@ -91,7 +98,7 @@ export function describeInvalidateResult(
 	}
 	return {
 		failed: false,
-		title: `${pluralize(done.length, 'record', 'records')} ${verb} in "${tableLabel}"`,
+		title: `${pluralize(done.length, 'record', 'records')} ${verb} in ${tableLabel}`,
 		description: skippedNote || undefined,
 	};
 }
@@ -123,28 +130,49 @@ export function useInvalidateTableRecords() {
 		mutationFn: invalidateTableRecords,
 		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a refresh can
 		// run long enough for the user to leave.
-		// Named with its database: the toast can land after Browse has moved to a same-named table in another one.
+		// Named with its database, each name quoted: the toast can land after Browse has moved to a same-named table
+		// in another database, and a dot can be part of either name.
 		onSuccess: (data, { ids, refresh, databaseName, tableName }) => {
 			const { failed, title, description } = describeInvalidateResult(
 				data,
 				ids.length,
 				refresh,
-				`${databaseName}.${tableName}`,
+				`${JSON.stringify(databaseName)}.${JSON.stringify(tableName)}`,
 			);
 			if (failed) { toast.error(title, { description }); }
 			else { toast.success(title, { description }); }
 		},
 		// After a failure too: a refresh that timed out may have stored some reloads. Awaited, so the request stays
-		// pending until the refetched records are shown. Cancelled first: a read with no data yet is otherwise joined,
-		// not repeated, and its answer from before the request would count as the refetch.
+		// pending until the refetched records are shown.
 		onSettled: async (_data, _error, { entityId, databaseName, tableName }) => {
-			const affected: QueryFilters[] = [
-				{ queryKey: [entityId, databaseName, tableName] },
-				{ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) },
-			];
-			await Promise.all(affected.map((filters) => queryClient.cancelQueries(filters)));
-			await Promise.all(affected.map((filters) => queryClient.invalidateQueries(filters)));
+			const openRecord: QueryFilters = { queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) };
+			// An invalidation joins a lookup that has no data yet instead of repeating it, and that lookup's answer from
+			// before the request would unlock the editor. Only the lookup: the table's reads include an exact count, which
+			// Harper doesn't abandon when the client does.
+			await queryClient.cancelQueries(openRecord);
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] }),
+				queryClient.invalidateQueries(openRecord),
+			]);
+			// A lookup paused offline lets the invalidation resolve without it.
+			await readsSettled(queryClient, openRecord);
 		},
+	});
+}
+
+function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
+	const queryCache = queryClient.getQueryCache();
+	const reading = () => queryCache.findAll(filters).some((query) => query.state.fetchStatus !== 'idle');
+	if (!reading()) {
+		return Promise.resolve();
+	}
+	return new Promise((resolve) => {
+		const unsubscribe = queryCache.subscribe(() => {
+			if (!reading()) {
+				unsubscribe();
+				resolve();
+			}
+		});
 	});
 }
 

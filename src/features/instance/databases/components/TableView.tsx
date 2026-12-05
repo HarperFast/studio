@@ -59,12 +59,12 @@ const SELECT_COLUMN_DIVIDER = 'shadow-[inset_-1px_0_0_var(--color-border)]';
 /**
  * Whether a primary-key value, or a part of a composite one, lost digits on the way in: Harper writes
  * an integer key as bare JSON digits, and parsing one past `Number.MAX_SAFE_INTEGER` rounds it to a
- * neighbour, which may be another record's key.
+ * neighbour, which may be another record's key, or overflows it to `Infinity`.
  */
 export function isImprecisePrimaryKey(value: unknown): boolean {
 	return Array.isArray(value)
 		? value.some(isImprecisePrimaryKey)
-		: typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value);
+		: typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER;
 }
 
 /**

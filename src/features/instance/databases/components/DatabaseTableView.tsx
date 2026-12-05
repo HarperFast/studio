@@ -1179,7 +1179,8 @@ export function DatabaseTableView({
 						<Button
 							variant="destructiveOutline"
 							onClick={onDeleteSelected}
-							disabled={isDeleteTableRecordsPending}
+							// A delete and a reload of the same rows would race, so each waits for the other.
+							disabled={isDeleteTableRecordsPending || invalidationPending}
 						>
 							<Trash2Icon className="text-destructive" />
 							<span>Delete Selected ({visibleSelectedKeys.length})</span>
@@ -1190,7 +1191,7 @@ export function DatabaseTableView({
 							<Button
 								variant="outline"
 								onClick={() => onInvalidateSelected(false)}
-								disabled={invalidationPending}
+								disabled={invalidationPending || isDeleteTableRecordsPending}
 								title="Mark the cached copies stale, so the next read, other than an Only If Cached one, loads each record from the table's source"
 							>
 								<TimerOffIcon />
@@ -1199,7 +1200,7 @@ export function DatabaseTableView({
 							<Button
 								variant="outline"
 								onClick={() => onInvalidateSelected(true)}
-								disabled={invalidationPending}
+								disabled={invalidationPending || isDeleteTableRecordsPending}
 								title="Reload the records from the table's source; a record with a cached copy keeps serving it until its reload is stored"
 							>
 								<RotateCwIcon />

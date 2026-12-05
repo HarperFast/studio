@@ -142,8 +142,8 @@ can be exported is smaller than before. Paging the read would bound both, at the
 (one for the columns, one for the rows) that no longer see one snapshot.
 
 The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so an integer key, or an integer part of a
-composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded and may be another record's key. `isImprecisePrimaryKey` keeps such a row
-out of the selection, and the editor shows it read-only without looking it up.
+composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded, or as `Infinity`, and may be another record's key.
+`isImprecisePrimaryKey` keeps such a row out of the selection, and the editor shows it read-only without looking it up.
 
 ## Columns for undeclared properties come from the rows on screen
 
@@ -264,7 +264,11 @@ asked to replace. Harper names each requested id in exactly one list, so an answ
 number is reported as unconfirmed.
 `useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
 failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
-refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, and until
-then a record it names opens read-only (`useRecordsBeingInvalidated`), since the refetch would replace a draft. Browse
-learns of a settle from the mutation cache (`useInvalidationSettled`), not its `mutate` callbacks, which the observer
-drops once a request on another table starts.
+refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, a lookup
+paused offline included, and until then a record it names opens read-only (`useRecordsBeingInvalidated`), since the
+refetch would replace a draft. Browse learns of a settle from the mutation cache (`useInvalidationSettled`), not its
+`mutate` callbacks, which the observer drops once a request on another table starts. The refetch cancels the open
+record's lookup first, since a lookup with no data yet is joined rather than repeated, and one begun before the
+request would unlock the editor with the old copy. It leaves the grid's reads running: their exact count is work
+Harper finishes whether or not the client waits. Delete Selected and the cache actions each wait for the other, since
+a delete and a reload of the same rows would race.
