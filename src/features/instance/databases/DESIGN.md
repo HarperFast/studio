@@ -254,9 +254,10 @@ plus an `invalidate` allowlist entry, which `checkSchemaTablePermission('update'
 operation name unless a component registered one by that name.
 
 The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
-no cached copy of (for a refresh, no record), whose next read reaches the source anyway. A refresh that didn't finish
-reloading a record is one, because that record may still serve the copy the user asked to replace. Harper names each
-requested id in exactly one list, so an answer that accounts for a different number is reported as unconfirmed.
+no cached copy of (for a refresh, no record), whose next read (other than an Only If Cached one) reaches the source
+anyway. A refresh that didn't finish reloading a record is one, because that record may still serve the copy the user
+asked to replace. Harper names each requested id in exactly one list, so an answer that accounts for a different
+number is reported as unconfirmed.
 `useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
 failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
 refresh that timed out may have stored some reloads.

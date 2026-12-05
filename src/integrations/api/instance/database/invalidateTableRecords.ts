@@ -6,10 +6,6 @@ import { toast } from 'sonner';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 
-/**
- * Unlike `put`, accepting a prerelease cut before the operation merged can't hide a failure: an older Harper doesn't
- * know the name and refuses the request.
- */
 const INVALIDATE_OPERATION_MIN_VERSION = '5.5.0-alpha.1';
 
 export function supportsInvalidate(version: string | undefined): boolean {
@@ -47,19 +43,20 @@ interface InvalidateResult {
 
 /**
  * A skipped record isn't a failure: Harper skips one it holds no cached copy of (or, for a refresh, no record at all),
- * so its next read reaches the source anyway. Harper reports every requested id in exactly one list, so an answer that
+ * so its next read (other than an Only If Cached one) reaches the source anyway. Harper reports every requested id in exactly one list, so an answer that
  * accounts for a different number can't be trusted.
  */
 export function describeInvalidateResult(
 	data: InvalidateTableRecordsResponse | undefined,
 	recordCount: number,
 	refresh: boolean,
+	tableName: string,
 ): InvalidateResult {
 	const done = refresh ? data?.refreshed_hashes : data?.invalidated_hashes;
 	const verb = refresh ? 'refreshed' : 'invalidated';
 	const unreadable = {
 		failed: true,
-		title: `The records may not have been ${verb}`,
+		title: `The records in "${tableName}" may not have been ${verb}`,
 		description: `Harper's response didn't report which records it ${verb}.`,
 	};
 	if (
@@ -82,7 +79,7 @@ export function describeInvalidateResult(
 	if (failed > 0) {
 		return {
 			failed: true,
-			title: "The records weren't all refreshed",
+			title: `Not every record in "${tableName}" was refreshed`,
 			description: [
 				`Harper refreshed ${done.length} of ${recordCount}. ${
 					pluralize(failed, "record didn't", "records didn't")
@@ -93,7 +90,7 @@ export function describeInvalidateResult(
 	}
 	return {
 		failed: false,
-		title: `${pluralize(done.length, 'record', 'records')} ${verb}`,
+		title: `${pluralize(done.length, 'record', 'records')} ${verb} in "${tableName}"`,
 		description: skippedNote || undefined,
 	};
 }
@@ -122,8 +119,8 @@ export function useInvalidateTableRecords() {
 		mutationFn: invalidateTableRecords,
 		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a refresh can
 		// run long enough for the user to leave.
-		onSuccess: (data, { ids, refresh }) => {
-			const { failed, title, description } = describeInvalidateResult(data, ids.length, refresh);
+		onSuccess: (data, { ids, refresh, tableName }) => {
+			const { failed, title, description } = describeInvalidateResult(data, ids.length, refresh, tableName);
 			if (failed) { toast.error(title, { description }); }
 			else { toast.success(title, { description }); }
 		},

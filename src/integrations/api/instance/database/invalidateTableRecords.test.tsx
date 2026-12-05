@@ -95,13 +95,15 @@ describe('useInvalidateTableRecords', () => {
 		await vi.waitFor(() => expect(post).toHaveBeenCalled());
 		unmount();
 		const warned = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
 		answer({ data: { refreshed_hashes: [], skipped_hashes: [], failed_hashes: ['a'] } });
 		await settled;
 
-		expect(warned).toHaveBeenCalledWith("The records weren't all refreshed", {
+		expect(warned).toHaveBeenCalledWith('Not every record in "dog" was refreshed', {
 			description:
 				"Harper refreshed 0 of 1. 1 record didn't finish reloading from the source; Harper's log has the reason.",
 		});
+		expect(succeeded).not.toHaveBeenCalled();
 
 		expect(invalidatedKeys(invalidated)).toEqual([
 			['ins-1', 'data', 'dog'],
@@ -117,7 +119,7 @@ describe('useInvalidateTableRecords', () => {
 			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a', 'b'], refresh: false })
 		);
 
-		expect(succeeded).toHaveBeenCalledWith('1 record invalidated', {
+		expect(succeeded).toHaveBeenCalledWith('1 record invalidated in "dog"', {
 			description: '1 record has no cached copy to invalidate.',
 		});
 	});
@@ -139,18 +141,18 @@ describe('useInvalidateTableRecords', () => {
 
 describe('describeInvalidateResult', () => {
 	it('reports a clean invalidation as a success', () => {
-		expect(describeInvalidateResult({ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 2, false)).toEqual({
+		expect(describeInvalidateResult({ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 2, false, 'dog')).toEqual({
 			failed: false,
-			title: '2 records invalidated',
+			title: '2 records invalidated in "dog"',
 			description: undefined,
 		});
 	});
 
 	// Harper skips a record it holds no cached copy of; its next read reaches the source anyway.
 	it('names skipped records without calling them a failure', () => {
-		const result = describeInvalidateResult({ invalidated_hashes: ['a'], skipped_hashes: ['b'] }, 2, false);
+		const result = describeInvalidateResult({ invalidated_hashes: ['a'], skipped_hashes: ['b'] }, 2, false, 'dog');
 		expect(result.failed).toBe(false);
-		expect(result.title).toBe('1 record invalidated');
+		expect(result.title).toBe('1 record invalidated in "dog"');
 		expect(result.description).toBe('1 record has no cached copy to invalidate.');
 	});
 
@@ -159,6 +161,7 @@ describe('describeInvalidateResult', () => {
 			{ refreshed_hashes: ['a'], skipped_hashes: ['c', 'd'], failed_hashes: ['b'] },
 			4,
 			true,
+			'dog',
 		);
 		expect(result.failed).toBe(true);
 		expect(result.description).toBe(
@@ -166,17 +169,17 @@ describe('describeInvalidateResult', () => {
 				+ '2 records have nothing stored to refresh.',
 		);
 		expect(
-			describeInvalidateResult({ refreshed_hashes: [], failed_hashes: ['a', 'b'] }, 2, true).description,
+			describeInvalidateResult({ refreshed_hashes: [], failed_hashes: ['a', 'b'] }, 2, true, 'dog').description,
 		).toContain("2 records didn't finish reloading");
 	});
 
 	it('reads a refresh from its own list, not the invalidation one', () => {
-		expect(describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: [] }, 1, true)).toEqual({
+		expect(describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: [] }, 1, true, 'dog')).toEqual({
 			failed: false,
-			title: '1 record refreshed',
+			title: '1 record refreshed in "dog"',
 			description: undefined,
 		});
-		expect(describeInvalidateResult({ invalidated_hashes: ['a'] }, 1, true).failed).toBe(true);
+		expect(describeInvalidateResult({ invalidated_hashes: ['a'] }, 1, true, 'dog').failed).toBe(true);
 	});
 
 	it('treats a missing, unreadable or miscounted answer as unproven', () => {
@@ -193,7 +196,7 @@ describe('describeInvalidateResult', () => {
 				[{ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 1, false],
 			] as const
 		) {
-			const result = describeInvalidateResult(response as never, recordCount, refresh);
+			const result = describeInvalidateResult(response as never, recordCount, refresh, 'dog');
 			expect(result.failed).toBe(true);
 			expect(result.description).toContain("didn't report which records");
 		}

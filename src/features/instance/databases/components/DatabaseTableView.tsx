@@ -1177,7 +1177,7 @@ export function DatabaseTableView({
 								variant="outline"
 								onClick={() => onInvalidateSelected(true)}
 								disabled={isInvalidateTableRecordsPending}
-								title="Reload the records from the table's source, serving the cached copies until each reload is stored"
+								title="Reload the records from the table's source; a record with a cached copy keeps serving it until its reload is stored"
 							>
 								<RotateCwIcon />
 								<span>Refresh from Source ({visibleSelectedKeys.length})</span>
