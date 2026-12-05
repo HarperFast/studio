@@ -264,7 +264,7 @@ asked to replace. Harper names each requested id in exactly one list, so an answ
 number is reported as unconfirmed.
 `useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
 failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
-refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, a lookup
+refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, a read
 paused offline included, and until then a record it names opens read-only (`useRecordsBeingInvalidated`), since the
 refetch would replace a draft. Browse learns of a settle from the mutation cache (`useInvalidationSettled`), not its
 `mutate` callbacks, which the observer drops once a request on another table starts. The refetch cancels the open
@@ -273,9 +273,10 @@ request would unlock the editor with the old copy. A lookup no editor shows is d
 it isn't refetched and a row reopened offline would offer its old copy for editing. A failed lookup stays read-only
 while it is retried, since its retry shows the copy from before it. The table's other reads, the exact count among
 them, are each read again once its own running read has finished: that read may predate the request, and Harper
-finishes a read the client abandons. The request waits only for reads on screen, and only while they stay there (`whileShown`), since an abandoned filter's read may
-never time out, and not for the count, since an exact count can take far longer than the records it counts; a count
-nothing shows is dropped, since Browse would show its total with its exact count turned off. Delete Selected, the
-editor's Delete and the cache actions each wait for the other, since a delete and a reload of the same rows would race;
-they read the mutation cache (`useTableDeletePending` for deletes), so a request sent before Browse remounted still
-holds the others, and a confirmed cache action checks again before it is sent.
+finishes a read the client abandons. The request waits only for reads on screen, the lookup among them, and only while
+they stay there (`whileShown`), since an abandoned filter's read may never time out, and not for the count, since an
+exact count can take far longer than the records it counts; a count nothing shows is dropped, since Browse would show
+its total with its exact count turned off. Delete Selected, the editor's Delete and the cache actions each wait for the
+other, since a delete and a reload of the same rows would race; they read the mutation cache (`useTableDeletePending`
+for deletes), so a request sent before Browse remounted still holds the others, and a confirmed cache action checks
+again before it is sent.

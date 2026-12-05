@@ -61,10 +61,10 @@ describe('invalidateTableRecords', () => {
 		expect(data).toEqual({ invalidated_hashes: [1, 'a'] });
 	});
 
-	it("lifts Studio's request timeout for a refresh, which Harper bounds itself", async () => {
+	it("gives a refresh longer than Studio's default timeout, since Harper bounds it by its own", async () => {
 		const post = vi.fn().mockResolvedValue({ data: { refreshed_hashes: ['a'] } });
 		await invalidateTableRecords({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true });
-		expect(post.mock.calls[0][2]).toEqual({ timeout: 0 });
+		expect(post.mock.calls[0][2]).toEqual({ timeout: 300_000 });
 	});
 });
 
@@ -281,6 +281,32 @@ describe('the refetch after a request', () => {
 		expect(result.current.record.data).toBe('after');
 	});
 
+	it("stops waiting for an editor's lookup paused offline once the editor closes", async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const recordKey = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
+		const { result, rerender } = renderHook(({ open }) => {
+			useQuery({ queryKey: recordKey, queryFn: async () => 'record', enabled: open });
+			return useInvalidateTableRecords();
+		}, { wrapper, initialProps: { open: true } });
+		await vi.waitFor(() => expect(client.getQueryData(recordKey)).toBe('record'));
+		let answer!: (value: unknown) => void;
+		const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+		act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true }));
+		await vi.waitFor(() => expect(post).toHaveBeenCalled());
+
+		try {
+			onlineManager.setOnline(false);
+			await act(async () => answer({ data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] } }));
+			await vi.waitFor(() => expect(client.getQueryState(recordKey)?.fetchStatus).toBe('paused'));
+			expect(client.isMutating()).toBe(1);
+			rerender({ open: false });
+			await vi.waitFor(() => expect(client.isMutating()).toBe(0));
+		} finally {
+			act(() => onlineManager.setOnline(true));
+		}
+	});
+
 	describe("the table's reads", () => {
 		const countKey = ['ins-1', 'data', 'dog', 'record_count', 'exact'];
 		const rowsKey = ['ins-1', 'data', 'dog', 'search_by_conditions'];
@@ -435,6 +461,34 @@ describe('the refetch after a request', () => {
 				);
 			},
 		);
+
+		it('stays pending while a grid on screen is read again offline, until that read lands', async () => {
+			vi.spyOn(toast, 'success').mockImplementation(() => '');
+			const { client, wrapper } = clientWrapper();
+			let reads = 0;
+			const { result } = renderHook(() => {
+				useQuery({ queryKey: rowsKey, queryFn: async () => (++reads === 1 ? 'before' : 'after') });
+				return useInvalidateTableRecords();
+			}, { wrapper });
+			await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('before'));
+			let answer!: (value: unknown) => void;
+			const post = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+			act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: false }));
+			await vi.waitFor(() => expect(post).toHaveBeenCalled());
+
+			try {
+				onlineManager.setOnline(false);
+				await act(async () => answer({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } }));
+				await vi.waitFor(() => expect(client.getQueryState(rowsKey)?.fetchStatus).toBe('paused'));
+				await noFetchWithin();
+				expect(client.isMutating()).toBe(1);
+			} finally {
+				act(() => onlineManager.setOnline(true));
+			}
+
+			await vi.waitFor(() => expect(client.isMutating()).toBe(0));
+			expect(client.getQueryData(rowsKey)).toBe('after');
+		});
 
 		it('drops a count nothing shows once a running one has finished, rather than keep its total', async () => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');

@@ -1187,7 +1187,7 @@ export function DatabaseTableView({
 						<Button
 							variant="destructiveOutline"
 							onClick={onDeleteSelected}
-							// A delete and a reload of the same rows would race, so each waits for the other.
+							// A delete and a reload of the same rows would race.
 							disabled={tableDeletePending || invalidationPending}
 						>
 							<Trash2Icon className="text-destructive" />

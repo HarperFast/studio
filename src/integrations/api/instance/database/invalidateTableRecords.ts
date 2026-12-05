@@ -120,11 +120,14 @@ export async function invalidateTableRecords(
 			ids,
 			refresh,
 		},
-		// Harper bounds a refresh by its own operations API timeout, which can outlast Studio's default.
-		refresh ? { timeout: 0 } : undefined,
+		// Harper bounds a refresh by its own operations API timeout, which can outlast Studio's default; this bound
+		// only ends a wait on a dead connection.
+		refresh ? { timeout: REFRESH_TIMEOUT_MS } : undefined,
 	);
 	return data;
 }
+
+const REFRESH_TIMEOUT_MS = 300_000;
 
 const INVALIDATE_MUTATION_KEY = ['invalidateTableRecords'] as const;
 
@@ -166,12 +169,10 @@ export function useInvalidateTableRecords() {
 			await queryClient.cancelQueries(openRecord);
 			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
-			// The table's reads, its count among them, aren't cancelled: one already running may predate the request, but
-			// Harper finishes a read the client abandons, so it finishes before it's sent again. Each read waits only for
-			// its own, and the request only for those on screen, while they stay there: an abandoned filter's read may
-			// never time out.
-			// The count isn't awaited, since an exact count can take far longer than the records it counts. One nothing
-			// asks for is dropped: Browse turns its exact count off on return, and would show this one's total.
+			// Table reads aren't cancelled: Harper finishes a read the client abandons, so each is sent again only after
+			// its own running read. The request waits only for reads on screen, while they stay there, since an abandoned
+			// filter's read may never time out, and not for the count, which can take far longer than the records. A count
+			// nothing shows is dropped: Browse turns its exact count off on return, and would show this one's total.
 			void readsSettled(queryClient, exactCount).then(() => {
 				void queryClient.resetQueries({ ...exactCount, type: 'inactive' });
 				return queryClient.invalidateQueries(exactCount, { cancelRefetch: false });
@@ -182,8 +183,11 @@ export function useInvalidateTableRecords() {
 				if (query.isActive()) { shownReads.push(whileShown(queryClient, query, read)); }
 			}
 			await Promise.all([...shownReads, queryClient.invalidateQueries(openRecord)]);
-			// A lookup paused offline lets the invalidation resolve without it.
-			await readsSettled(queryClient, openRecord);
+			await Promise.all(
+				queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map((query) =>
+					whileShown(queryClient, query, readsSettled(queryClient, { queryKey: query.queryKey, exact: true }))
+				),
+			);
 		},
 	});
 }
@@ -196,6 +200,8 @@ async function readAgainOnceRead(queryClient: QueryClient, queryKey: QueryKey): 
 	const filters: QueryFilters = { queryKey, exact: true };
 	await readsSettled(queryClient, filters);
 	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
+	// A read paused offline lets the invalidation resolve without it.
+	await readsSettled(queryClient, filters);
 }
 
 function whileShown(queryClient: QueryClient, query: Query, read: Promise<void>): Promise<void> {
@@ -249,9 +255,8 @@ export function useRecordsBeingInvalidated(
 }
 
 /**
- * Calls `onSettled` as each invalidation or refresh of one table settles, refetch included. From the mutation cache for
- * the same reason as `useRecordsBeingInvalidated`: a caller's `mutate` callbacks are dropped once its observer moves on
- * to another request.
+ * Calls `onSettled` as each invalidation or refresh of one table settles, refetch included, whichever request the
+ * caller's observer follows.
  */
 export function useInvalidationSettled(
 	entityId: InstanceClientIdConfig['entityId'],

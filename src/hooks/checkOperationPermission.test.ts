@@ -275,6 +275,7 @@ describe('checkInstanceOperationAllowed', () => {
 		// Same allowlist and band at both versions, so a cache keyed by band alone answers the second from the first.
 		expect(checkInstanceOperationAllowed(standardUser, 'invalidate', '5.4.2')).toBe(false);
 		expect(checkInstanceOperationAllowed(standardUser, 'invalidate', '5.5.0')).toBe(true);
+		expect(checkInstanceOperationAllowed(standardUser, 'invalidate', null)).toBe(false);
 	});
 
 	it('follows the gate on versions where a listing does not match', () => {

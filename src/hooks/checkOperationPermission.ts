@@ -208,6 +208,7 @@ export function checkInstanceOperationAllowed(
 }
 
 const GRANT_BANDS: readonly GrantBand[] = ['pre-5.3', '5.3-early', '5.3'];
+const BEFORE_EVERY_RELEASE = '0.0.0';
 
 function effectiveOperations(allowlist: readonly string[], band: GrantBand, version?: string): ReadonlySet<string> {
 	let byVersion = effectiveAllowlists.get(allowlist);
@@ -219,7 +220,8 @@ function effectiveOperations(allowlist: readonly string[], band: GrantBand, vers
 	const key = version ?? band;
 	let effective = byVersion.get(key);
 	if (!effective) {
-		effective = new Set(expandEffectiveOperations(allowlist, band, version));
+		// Unknown, it credits no group member some version lacks.
+		effective = new Set(expandEffectiveOperations(allowlist, band, version ?? BEFORE_EVERY_RELEASE));
 		byVersion.set(key, effective);
 	}
 	return effective;
