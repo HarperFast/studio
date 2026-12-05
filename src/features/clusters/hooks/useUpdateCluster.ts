@@ -5,10 +5,11 @@ import { useMutation } from '@tanstack/react-query';
 
 type EditRegionPlan = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'regionPlans' | 'skipGtmWait' | 'continueAsPaid'>;
 type EditVersion = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'version' | 'skipGtmWait'>;
+type EditResult = SchemaCluster & { continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean } };
 
 async function onEditClusterSubmit(
 	clusterInfo: EditRegionPlan | EditVersion,
-): Promise<SchemaCluster> {
+): Promise<EditResult> {
 	const { id, ...changes } = clusterInfo;
 	const { data } = await apiClient.put(
 		`/Cluster/${id}` as '/Cluster/{id}',
@@ -19,7 +20,7 @@ async function onEditClusterSubmit(
 }
 
 export function useEditClusterMutation() {
-	return useMutation<SchemaCluster, Error, EditRegionPlan | EditVersion>({
+	return useMutation<EditResult, Error, EditRegionPlan | EditVersion>({
 		mutationFn: (clusterInfo) => onEditClusterSubmit(clusterInfo),
 		// ClusterForm shows the failure beside its submit button, so the fading toast is off. Reported
 		// here rather than in the form's `onError`, which React Query skips once the form unmounts.

@@ -9,6 +9,7 @@ import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClusterForm } from './ClusterForm';
 import { UpsertClusterSchemaType } from './upsertClusterSchema';
@@ -498,6 +499,21 @@ describe('ClusterForm — editing a comped cluster', () => {
 			await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Keep this plan/ })));
 			await act(async () => editCluster.mock.calls[0][1].onSuccess({ id: 'clu-1' }));
 			expect(window.location.hash).toBe('#/org-1/clu-1');
+		});
+
+		// Kept within the comp's last hours, central manager converts at once instead of scheduling.
+		it('says the paid plan has started when central manager converted it at once', async () => {
+			const success = vi.spyOn(toast, 'success');
+			await mountCompEdit(ending(null), {}, keepRequested);
+			await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
+			await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Keep this plan/ })));
+			await act(async () =>
+				editCluster.mock.calls[0][1].onSuccess({
+					id: 'clu-1',
+					continueAsPaid: { requestedAt: endsAt, startsAt: endsAt, converted: true },
+				})
+			);
+			expect(success).toHaveBeenCalledWith('Paid plan started', expect.anything());
 		});
 
 		it('says when the paid plan starts once it is scheduled', async () => {

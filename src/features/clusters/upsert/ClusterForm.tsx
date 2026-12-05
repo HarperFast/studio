@@ -725,6 +725,7 @@ export function ClusterForm({
 		isSelfManaged,
 		skipGtmWait,
 		paidFrom,
+		paidStarted,
 	}: {
 		clusterId: string;
 		sourceClusterId: string | undefined;
@@ -733,6 +734,7 @@ export function ClusterForm({
 		toastId: string | number;
 		skipGtmWait?: boolean;
 		paidFrom?: Date;
+		paidStarted?: boolean;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
 		// update that fails straight away already shows as FAILED.
@@ -754,9 +756,11 @@ export function ClusterForm({
 			// Nothing changes on the cluster, so there is no provisioning to watch.
 			void navigate({ to: `/${organizationId}/${clusterId}` });
 			form.reset();
-			toast.success('Paid plan scheduled', {
+			toast.success(paidStarted ? 'Paid plan started' : 'Paid plan scheduled', {
 				id: toastId,
-				description: `It starts ${onDate(paidFrom)}, and the cluster keeps running.`,
+				description: paidStarted
+					? 'The complimentary plan has ended, and the cluster keeps running.'
+					: `It starts ${onDate(paidFrom)}, and the cluster keeps running.`,
 				duration: 5_000,
 			});
 			return;
@@ -865,6 +869,7 @@ export function ClusterForm({
 							toastId,
 							skipGtmWait,
 							paidFrom: keepPlanFrom,
+							paidStarted: data.continueAsPaid?.converted,
 						}),
 					onError: clearToast,
 					onSettled: release,
