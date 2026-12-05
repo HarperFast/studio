@@ -73,15 +73,15 @@ describe('plansFromShape', () => {
 	// a second plan the pickers could not show.
 	it('sends hosted pairs verbatim', () => {
 		expect(plansFromShape(shape([LEVEL_1.id, 'us-1'], [DEDICATED.id, 'us-ded']), instances, 9925)).toEqual([
-			{ autoRenew: true, planId: LEVEL_1.id, regionId: 'us-1' },
-			{ autoRenew: true, planId: DEDICATED.id, regionId: 'us-ded' },
+			{ planId: LEVEL_1.id, regionId: 'us-1' },
+			{ planId: DEDICATED.id, regionId: 'us-ded' },
 		]);
 	});
 
 	it("claims an org region at the shape's quantity, which central-manager matches", () => {
 		expect(
 			plansFromShape([{ planId: LEVEL_1.id, regionId: 'oreg-1', quantity: 3 }], instances, 9925),
-		).toEqual([{ autoRenew: true, planId: LEVEL_1.id, regionId: 'oreg-1', quantity: 3 }]);
+		).toEqual([{ planId: LEVEL_1.id, regionId: 'oreg-1', quantity: 3 }]);
 		expect(prefill([{ planId: LEVEL_1.id, regionId: 'oreg-1', quantity: 3 }])?.regionPlans).toEqual([
 			{ regionId: 'oreg-1', quantity: 3 },
 		]);
@@ -90,14 +90,12 @@ describe('plansFromShape', () => {
 	it('gives every instance the self-hosted plan when the shape has no regions', () => {
 		expect(plansFromShape(shape([SELF_HOSTED.id, null]), instances, 9925)).toEqual([
 			{
-				autoRenew: true,
 				planId: SELF_HOSTED.id,
 				instanceFqdn: 'a.example.com',
 				operationsApiPort: 9925,
 				operationsApiSecure: true,
 			},
 			{
-				autoRenew: true,
 				planId: SELF_HOSTED.id,
 				instanceFqdn: 'b.example.com',
 				operationsApiPort: 9925,

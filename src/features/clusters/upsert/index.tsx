@@ -289,7 +289,6 @@ export function UpsertCluster() {
 		return {
 			values: {
 				sourceClusterId: clusterToLoad?.id,
-				autoRenew: clusterToLoad?.plans?.[0]?.autoRenew ?? true,
 				clusterName: clusterToLoad?.name ?? '',
 				abbreviatedName: clusterToLoad?.abbreviatedName ?? '',
 				version,

@@ -110,3 +110,15 @@ describe('ClusterForm — one submit at a time', () => {
 		expect(createCluster).toHaveBeenCalledTimes(1);
 	});
 });
+
+// Every cluster renews, so nothing in the request says whether it should.
+describe('ClusterForm — the create request', () => {
+	it('carries no autoRenew', async () => {
+		await mountCreate();
+		fireEvent.click(screen.getByRole('button', { name: /Create New Cluster/ }));
+		await act(() => null);
+		const body = createCluster.mock.calls[0][0];
+		expect(body).not.toHaveProperty('autoRenew');
+		expect(body.regionPlans[0]).not.toHaveProperty('autoRenew');
+	});
+});

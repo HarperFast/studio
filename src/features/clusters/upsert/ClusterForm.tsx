@@ -789,7 +789,6 @@ export function ClusterForm({
 		} else if (isSelfManaged && mode !== 'version') {
 			for (const instance of formData.instances) {
 				plans.push({
-					autoRenew: true,
 					instanceFqdn: instance.fqdn,
 					operationsApiPort: instance.port || defaultOperationsApiPort,
 					operationsApiSecure: instance.secure === 'true',
@@ -805,7 +804,6 @@ export function ClusterForm({
 					return;
 				}
 				plans.push({
-					autoRenew: true,
 					planId: plan.id,
 					regionId: region.id,
 					...(region.kind === 'organization' ? { quantity: regionPlan.quantity ?? 1 } : {}),
@@ -846,7 +844,6 @@ export function ClusterForm({
 				abbreviatedName: isSelfManaged
 					? undefined
 					: (formData.abbreviatedName || calculatedNames.suggestedAbbreviatedName),
-				autoRenew: true,
 				fqdn: isSelfManaged && formData.fqdn || undefined,
 				name: formData.clusterName,
 				version: formData.version,

@@ -370,7 +370,7 @@ describe('ClusterForm — region rows', () => {
 
 		await waitFor(() => expect(put).toHaveBeenCalled());
 		expect(put.mock.calls.at(-1)?.[1]).toStrictEqual({
-			regionPlans: [{ autoRenew: true, planId: PAID.id, regionId: 'oreg-1', quantity: 2 }],
+			regionPlans: [{ planId: PAID.id, regionId: 'oreg-1', quantity: 2 }],
 		});
 	});
 

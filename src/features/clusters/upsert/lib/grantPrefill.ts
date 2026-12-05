@@ -50,8 +50,7 @@ export function plansFromShape(
 	instances: UpsertClusterSchemaType['instances'],
 	defaultOperationsApiPort: number,
 ): Array<
-	{ autoRenew: true; planId: string; regionId: string; quantity?: number } | {
-		autoRenew: true;
+	{ planId: string; regionId: string; quantity?: number } | {
 		planId: string;
 		instanceFqdn: string;
 		operationsApiPort: number;
@@ -61,14 +60,12 @@ export function plansFromShape(
 	const hosted = shape.filter((entry) => entry.regionId != null);
 	if (hosted.length > 0) {
 		return hosted.map((entry) => ({
-			autoRenew: true,
 			planId: entry.planId,
 			regionId: entry.regionId!,
 			...(entry.quantity ? { quantity: entry.quantity } : {}),
 		}));
 	}
 	return instances.map((instance) => ({
-		autoRenew: true,
 		planId: shape[0].planId,
 		instanceFqdn: instance.fqdn,
 		operationsApiPort: instance.port || defaultOperationsApiPort,

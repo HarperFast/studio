@@ -480,7 +480,7 @@ describe('ClusterForm — editing a comped cluster', () => {
 			expect(editCluster).toHaveBeenCalledTimes(1);
 			expect(editCluster.mock.calls[0][0]).toEqual({
 				id: 'clu-1',
-				regionPlans: [{ autoRenew: true, planId: HOBBYIST.id, regionId: 'south-america-1' }],
+				regionPlans: [{ planId: HOBBYIST.id, regionId: 'south-america-1' }],
 			});
 		});
 
