@@ -433,9 +433,14 @@ export function getAvailableGroups(version: string): OperationGroup[] {
 /**
  * Expands an `operations` array the way the server does: group names become their member
  * operations, everything else (including names we don't recognize) passes through. Sorted and
- * de-duplicated.
+ * de-duplicated. With the instance's `version`, a group member that version predates is left out:
+ * its server's group doesn't contain it.
  */
-export function expandEffectiveOperations(operations: readonly string[], band: GrantBand): string[] {
+export function expandEffectiveOperations(
+	operations: readonly string[],
+	band: GrantBand,
+	version?: string,
+): string[] {
 	const effective = new Set<string>();
 	// A group's members fold to their canonical name: Harper's groups list both spellings of a pair
 	// (search_by_hash/search_by_id, describe_schema/describe_database) but each pair reaches one
@@ -444,7 +449,11 @@ export function expandEffectiveOperations(operations: readonly string[], band: G
 		const group = groupsByName.get(entry);
 		if (group) {
 			for (const member of group.members) {
-				const canonical = catalogByName.get(member)?.aliasOf ?? member;
+				const info = catalogByName.get(member);
+				if (version && info?.addedIn && !wasAReleasedBeforeB(info.addedIn, version)) {
+					continue;
+				}
+				const canonical = info?.aliasOf ?? member;
 				if (!isInertGrant(canonical, band)) {
 					effective.add(canonical);
 				}

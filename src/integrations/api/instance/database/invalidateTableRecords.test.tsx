@@ -11,6 +11,7 @@ import {
 	offersInvalidate,
 	supportsInvalidate,
 	useInvalidateTableRecords,
+	useRecordsBeingInvalidated,
 } from './invalidateTableRecords';
 
 describe('supportsInvalidate', () => {
@@ -139,6 +140,47 @@ describe('useInvalidateTableRecords', () => {
 	});
 });
 
+describe('useRecordsBeingInvalidated', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it("names a request's records, for its own table only, until its refetch has landed", async () => {
+		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		let landRefetch!: () => void;
+		const refetch = new Promise<void>((resolve) => (landRefetch = resolve));
+		vi.spyOn(client, 'invalidateQueries').mockReturnValue(refetch);
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => ({
+			mutation: useInvalidateTableRecords(),
+			dog: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
+			cat: useRecordsBeingInvalidated('ins-1', 'data', 'cat'),
+		}), { wrapper });
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+		let settled!: Promise<unknown>;
+		act(() => {
+			settled = result.current.mutation.mutateAsync({
+				...request,
+				instanceClient: { post } as never,
+				ids: ['a'],
+				refresh: false,
+			});
+		});
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(2));
+
+		expect(result.current.dog).toEqual([['a']]);
+		expect(result.current.cat).toEqual([]);
+
+		await act(async () => {
+			landRefetch();
+			await settled;
+		});
+		await vi.waitFor(() => expect(result.current.dog).toEqual([]));
+	});
+});
+
 describe('describeInvalidateResult', () => {
 	it('reports a clean invalidation as a success', () => {
 		expect(describeInvalidateResult({ invalidated_hashes: ['a', 'b'], skipped_hashes: [] }, 2, false, 'dog')).toEqual({
@@ -148,7 +190,6 @@ describe('describeInvalidateResult', () => {
 		});
 	});
 
-	// Harper skips a record it holds no cached copy of; its next read reaches the source anyway.
 	it('names skipped records without calling them a failure', () => {
 		const result = describeInvalidateResult({ invalidated_hashes: ['a'], skipped_hashes: ['b'] }, 2, false, 'dog');
 		expect(result.failed).toBe(false);
@@ -189,7 +230,6 @@ describe('describeInvalidateResult', () => {
 				[{ message: 'done' }, 1, false],
 				[{ invalidated_hashes: ['a'], skipped_hashes: null }, 1, false],
 				[{ refreshed_hashes: ['a'], failed_hashes: 'b' }, 1, true],
-				// every requested id lands in exactly one list, so a shortfall or an excess is not an answer to this request
 				[{ invalidated_hashes: [], skipped_hashes: [] }, 2, false],
 				[{ refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] }, 2, true],
 				[{ refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: ['b'] }, 4, true],

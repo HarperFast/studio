@@ -85,6 +85,7 @@ import { IncompleteWrite } from '@/integrations/api/instance/database/incomplete
 import {
 	offersInvalidate,
 	useInvalidateTableRecords,
+	useRecordsBeingInvalidated,
 } from '@/integrations/api/instance/database/invalidateTableRecords';
 import {
 	describeIncompletePut,
@@ -128,7 +129,7 @@ import {
 	Trash2Icon,
 	TrashIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { ColumnFiltersSchema } from './ColumnFilters';
@@ -138,7 +139,7 @@ import { FullTextSearchDialog } from './FullTextSearchDialog';
 import { PickColumnsDropdown } from './PickColumnsDropdown';
 import { SimilarRecordsDialog, VectorSearchRequest } from './SimilarRecordsDialog';
 import { UncountedPage, uncountedTotal } from './TablePagination';
-import { rowSelectionKey, TableRowSelection, TableView } from './TableView';
+import { isImprecisePrimaryKey, rowSelectionKey, TableRowSelection, TableView } from './TableView';
 
 // Stable so `useEffectedState` can reset to it without rebuilding a set on every render.
 const EMPTY_SELECTION: ReadonlySet<unknown> = new Set();
@@ -690,39 +691,58 @@ export function DatabaseTableView({
 		}),
 	);
 
-	// The clicked row can't be shown from the server in two cases, both stemming from a table whose
+	// The clicked row can't be shown from the server in three cases. Two stem from a table whose
 	// declared primary key doesn't match how its rows are actually stored (see #1199):
 	//   - missingPrimaryKey: the row has no value for the declared primary key at all.
 	//   - recordUnavailable: it has a value, we looked it up, but nothing is stored under that key
 	//     (Harper kept keying rows by the original attribute), so the fetch comes back empty.
-	// In both cases we show the row the list already gave us, read-only, with an explanation.
-	const missingPrimaryKey = isEditModalOpen && !isStepPending && !!clickedRow
-		&& (primaryKey ? clickedRow[primaryKey] == null : true);
+	//   - imprecisePrimaryKey: its integer key was rounded when the page was parsed, so a lookup would
+	//     ask for a neighbouring key and could load another record.
+	// In each we show the row the list already gave us, read-only, with an explanation.
+	const clickedRowOpen = isEditModalOpen && !isStepPending && !!clickedRow;
+	const missingPrimaryKey = clickedRowOpen && (primaryKey ? clickedRow[primaryKey] == null : true);
+	const imprecisePrimaryKey = clickedRowOpen && !!primaryKey && isImprecisePrimaryKey(clickedRow[primaryKey]);
 	const fetchedRecord = searchByIdData?.data;
 	const recordUnavailable = !missingPrimaryKey
 		&& !isStepPending
 		&& !!selectedIds?.length
 		&& !isSearchByIdFetching
 		&& (isSearchByIdError || (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+	const unaddressableRow = missingPrimaryKey || imprecisePrimaryKey || recordUnavailable;
 	const editorRecords = isStepPending
 		? undefined
-		: missingPrimaryKey || recordUnavailable
+		: unaddressableRow
 		? (clickedRow ? [clickedRow] : undefined)
 		: fetchedRecord;
 	// Only from the stored record, which an unaddressable row isn't.
 	const editorSeed = useMemo(
-		() => missingPrimaryKey || recordUnavailable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
-		[missingPrimaryKey, recordUnavailable, editorRecords, primaryKey, vectors],
+		() => unaddressableRow ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
+		[unaddressableRow, editorRecords, primaryKey, vectors],
 	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
 	const { mutate: deleteTableRecords, isPending: isDeleteTableRecordsPending } = useDeleteTableRecords();
 	const { mutate: putTableRecords, isPending: isPutTableRecordsPending } = usePutTableRecords();
-	const { mutate: invalidateTableRecords, isPending: isInvalidateTableRecordsPending } = useInvalidateTableRecords();
+	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
+	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
+	const invalidationPending = recordsBeingInvalidated.length > 0;
+	// Its refetch would replace a draft typed before it lands.
+	const openRecordReloading = !!selectedIds?.length
+		&& recordsBeingInvalidated.some((ids) => ids.includes(selectedIds[0]));
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
+	// The view stays mounted when the route moves to another table, so a request can settle after the user
+	// has left the table it named. Its refetch doesn't reach the table on screen, so neither does its reset.
+	const tableScope = JSON.stringify([instanceParams.entityId, databaseName, tableName]);
+	const currentTableScope = useRef(tableScope);
+	useLayoutEffect(() => {
+		currentTableScope.current = tableScope;
+	}, [tableScope]);
 	const forgetPageState = useCallback(() => {
+		if (tableScope !== currentTableScope.current) {
+			return;
+		}
 		// Records may have been added since a step proved a page terminal, so that proof retires
 		// with the data it was made against.
 		setKnownLastPage(null);
@@ -731,7 +751,7 @@ export function DatabaseTableView({
 		// that refreshes the grid -- the toolbar button, a write of ours, another writer's row
 		// landing -- leaves the checked set describing rows nobody has looked at.
 		setSelectedKeys(EMPTY_SELECTION);
-	}, [setKnownLastPage, setSelectedKeys]);
+	}, [tableScope, setKnownLastPage, setSelectedKeys]);
 	const refreshTable = useCallback(
 		() => {
 			forgetPageState();
@@ -985,9 +1005,9 @@ export function DatabaseTableView({
 	const openRecordAt = useCallback((index: number, row: Record<string, unknown>) => {
 		const primaryKeyValue = primaryKey ? row[primaryKey] : undefined;
 		setClickedRow(row);
-		// With no usable primary key there's nothing to look up, so skip the (doomed) fetch; otherwise
-		// fetch the fresh record. Either way the modal can fall back to `clickedRow`.
-		setSelectedIds(primaryKeyValue == null ? null : [primaryKeyValue]);
+		// With no usable primary key there's nothing to look up, so skip the (doomed or misdirected)
+		// fetch; otherwise fetch the fresh record. Either way the modal can fall back to `clickedRow`.
+		setSelectedIds(primaryKeyValue == null || isImprecisePrimaryKey(primaryKeyValue) ? null : [primaryKeyValue]);
 		setOpenRowIndex(index);
 	}, [primaryKey, setClickedRow, setSelectedIds, setOpenRowIndex]);
 
@@ -1167,7 +1187,7 @@ export function DatabaseTableView({
 							<Button
 								variant="outline"
 								onClick={() => onInvalidateSelected(false)}
-								disabled={isInvalidateTableRecordsPending}
+								disabled={invalidationPending}
 								title="Mark the cached copies stale, so the next read, other than an Only If Cached one, loads each record from the table's source"
 							>
 								<TimerOffIcon />
@@ -1176,7 +1196,7 @@ export function DatabaseTableView({
 							<Button
 								variant="outline"
 								onClick={() => onInvalidateSelected(true)}
-								disabled={isInvalidateTableRecordsPending}
+								disabled={invalidationPending}
 								title="Reload the records from the table's source; a record with a cached copy keeps serving it until its reload is stored"
 							>
 								<RotateCwIcon />
@@ -1403,7 +1423,9 @@ export function DatabaseTableView({
 				isModalOpen={isEditModalOpen}
 				primaryKey={primaryKey}
 				missingPrimaryKey={missingPrimaryKey}
+				imprecisePrimaryKey={imprecisePrimaryKey}
 				recordUnavailable={recordUnavailable}
+				reloadPending={openRecordReloading}
 				syntheticAttributes={syntheticAttributes}
 				recordNavigation={recordNavigation}
 				data={editorRecords}

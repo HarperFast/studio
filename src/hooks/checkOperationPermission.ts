@@ -204,21 +204,23 @@ export function checkInstanceOperationAllowed(
 		return undefined;
 	}
 	const bands = version ? [resolveGrantBand(version)] : GRANT_BANDS;
-	return bands.every((band) => effectiveOperations(allowlist, band).has(operation));
+	return bands.every((band) => effectiveOperations(allowlist, band, version || undefined).has(operation));
 }
 
 const GRANT_BANDS: readonly GrantBand[] = ['pre-5.3', '5.3-early', '5.3'];
 
-function effectiveOperations(allowlist: readonly string[], band: GrantBand): ReadonlySet<string> {
-	let byBand = effectiveAllowlists.get(allowlist);
-	if (!byBand) {
-		byBand = new Map();
-		effectiveAllowlists.set(allowlist, byBand);
+function effectiveOperations(allowlist: readonly string[], band: GrantBand, version?: string): ReadonlySet<string> {
+	let byVersion = effectiveAllowlists.get(allowlist);
+	if (!byVersion) {
+		byVersion = new Map();
+		effectiveAllowlists.set(allowlist, byVersion);
 	}
-	let effective = byBand.get(band);
+	// A version decides its band, so it alone keys the expansion; a band stands in when it's unknown.
+	const key = version ?? band;
+	let effective = byVersion.get(key);
 	if (!effective) {
-		effective = new Set(expandEffectiveOperations(allowlist, band));
-		byBand.set(band, effective);
+		effective = new Set(expandEffectiveOperations(allowlist, band, version));
+		byVersion.set(key, effective);
 	}
 	return effective;
 }

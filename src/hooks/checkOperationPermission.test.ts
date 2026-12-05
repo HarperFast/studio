@@ -270,6 +270,13 @@ describe('checkInstanceOperationAllowed', () => {
 		expect(checkInstanceOperationAllowed(readOnly, 'get_component_file', null)).toBe(false);
 	});
 
+	it("does not credit a group with a member the instance's version predates", () => {
+		const standardUser = perm({ operations: ['standard_user'] });
+		// Same allowlist and band at both versions, so a cache keyed by band alone answers the second from the first.
+		expect(checkInstanceOperationAllowed(standardUser, 'invalidate', '5.4.2')).toBe(false);
+		expect(checkInstanceOperationAllowed(standardUser, 'invalidate', '5.5.0')).toBe(true);
+	});
+
 	it('follows the gate on versions where a listing does not match', () => {
 		// get_status is unnamed before 5.3, so listing it grants nothing there.
 		expect(checkInstanceOperationAllowed(readOnly, 'get_status', '5.2.15')).toBe(false);

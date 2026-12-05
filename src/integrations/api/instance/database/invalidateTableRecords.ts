@@ -1,7 +1,7 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
@@ -113,9 +113,12 @@ export async function invalidateTableRecords(
 	return data;
 }
 
+const INVALIDATE_MUTATION_KEY = ['invalidateTableRecords'] as const;
+
 export function useInvalidateTableRecords() {
 	const queryClient = useQueryClient();
 	return useMutation({
+		mutationKey: INVALIDATE_MUTATION_KEY,
 		mutationFn: invalidateTableRecords,
 		// Here, not in the caller's `mutate` callbacks, because those don't run once Browse unmounts, and a refresh can
 		// run long enough for the user to leave.
@@ -124,10 +127,36 @@ export function useInvalidateTableRecords() {
 			if (failed) { toast.error(title, { description }); }
 			else { toast.success(title, { description }); }
 		},
-		// After a failure too: a refresh that timed out may have stored some reloads.
-		onSettled: (_data, _error, { entityId, databaseName, tableName }) => {
-			void queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] });
-			void queryClient.invalidateQueries({ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) });
+		// After a failure too: a refresh that timed out may have stored some reloads. Awaited, so the request stays
+		// pending until the refetched records are shown.
+		onSettled: (_data, _error, { entityId, databaseName, tableName }) =>
+			Promise.all([
+				queryClient.invalidateQueries({ queryKey: [entityId, databaseName, tableName] }),
+				queryClient.invalidateQueries({ queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) }),
+			]),
+	});
+}
+
+/**
+ * The ids each unfinished invalidation or refresh of one table names, refetch included. From the mutation cache, not
+ * the caller's observer, which follows only its latest request.
+ */
+export function useRecordsBeingInvalidated(
+	entityId: InstanceClientIdConfig['entityId'],
+	databaseName: string,
+	tableName: string,
+): unknown[][] {
+	return useMutationState({
+		filters: {
+			mutationKey: INVALIDATE_MUTATION_KEY,
+			status: 'pending',
+			predicate: (mutation) => {
+				const variables = mutation.state.variables as InvalidateTableRecordsData | undefined;
+				return variables?.entityId === entityId
+					&& variables.databaseName === databaseName
+					&& variables.tableName === tableName;
+			},
 		},
+		select: (mutation) => (mutation.state.variables as InvalidateTableRecordsData).ids,
 	});
 }

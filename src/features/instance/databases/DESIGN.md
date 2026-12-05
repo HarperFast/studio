@@ -141,6 +141,10 @@ in Node 24. The JSON text is also one string, and longer than the CSV was, so th
 can be exported is smaller than before. Paging the read would bound both, at the cost of two reads
 (one for the columns, one for the rows) that no longer see one snapshot.
 
+The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so an integer key past
+`Number.MAX_SAFE_INTEGER` arrives rounded and may be another record's key. `isImprecisePrimaryKey` keeps such a row
+out of the selection, and the editor shows it read-only without looking it up.
+
 ## Columns for undeclared properties come from the rows on screen
 
 `describe_table` lists only what a schema declares, and a table that isn't `@sealed` stores whatever
@@ -260,4 +264,5 @@ asked to replace. Harper names each requested id in exactly one list, so an answ
 number is reported as unconfirmed.
 `useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
 failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
-refresh that timed out may have stored some reloads.
+refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, and until
+then a record it names opens read-only (`useRecordsBeingInvalidated`), since the refetch would replace a draft.

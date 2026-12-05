@@ -161,6 +161,31 @@ describe('EditTableRowModal', () => {
 		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 	});
 
+	it('warns, goes read-only, and hides write actions when the primary key was rounded', () => {
+		renderModal({ imprecisePrimaryKey: true });
+
+		expect(screen.getByText("This record's primary key is too large to read exactly")).toBeTruthy();
+		expect(screen.getByText('email')).toBeTruthy();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+	});
+
+	it('holds a record that is being reloaded read-only until the reloaded record arrives', () => {
+		const { rerender } = renderAddressableModal({ reloadPending: true });
+
+		expect(screen.getByText('This record is being reloaded')).toBeTruthy();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /Delete Record/i }) as HTMLButtonElement).disabled).toBe(true);
+
+		rerender(modal({ primaryKey: 'id', data: [{ ...row, city: 'Paris' }] }));
+
+		expect(screen.queryByText('This record is being reloaded')).toBeNull();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
+		expect(screen.queryByText('This record changed while you were editing it')).toBeNull();
+	});
+
 	it('does not throw when Delete Record is clicked before the record has loaded', () => {
 		// The parent passes `data={searchByIdData?.data}`, which is undefined while the
 		// record fetch is in flight — but the Delete Record button renders regardless. Clicking
