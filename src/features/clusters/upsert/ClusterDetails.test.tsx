@@ -234,7 +234,8 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		await mountEditor({ clusterId: 'clu-test', selectedPlan: HOBBYIST });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
-	// central-manager refuses the move only after a plan-ended cluster has started on its old plan.
+
+	// central-manager refuses any deployment change on a cluster with instances, whichever plan it moves to.
 	it('locks it on the deployment the cluster runs, whatever the plan', async () => {
 		await mountEditor({ clusterId: 'clu-test', currentDeployment: 'Colocated', selectedPlan: LEVEL_1 });
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
