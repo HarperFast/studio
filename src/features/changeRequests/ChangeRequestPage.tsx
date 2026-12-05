@@ -64,17 +64,16 @@ function useNowPassing(at: number | undefined) {
  */
 function describeDecisionFailure(error: unknown, action: 'approve' | 'cancel'): string {
 	const status = errorStatus(error);
+	const data = isAxiosError(error) ? error.response?.data : undefined;
+	const reason = [data?.title, data?.message].find((text) => typeof text === 'string' && text.trim() !== '');
 	if (status === 402) {
 		// Not always the card: an organization with an unpaid invoice is refused too, and central-manager says which.
-		return isAxiosError(error) && error.response?.data
-			? describeError(error).message
-			: 'Harper Fabric needs a payment method that works before it can apply this change.';
+		return reason ?? 'Harper Fabric needs a payment method that works before it can apply this change.';
 	}
 	if (status === 409) {
 		// Central-manager says why when it can, such as a cluster that changed since the request was prepared.
-		return isAxiosError(error) && error.response?.data
-			? describeError(error).message
-			: 'This change request is no longer waiting for you, so nothing was done. It shows where it stands now.';
+		return reason
+			?? 'This change request is no longer waiting for you, so nothing was done. It shows where it stands now.';
 	}
 	if (isAxiosError(error) && !error.response) {
 		return action === 'approve'

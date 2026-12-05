@@ -396,6 +396,16 @@ describe('approving', () => {
 		expect(screen.queryByText(/needs a payment method that works/)).toBeNull();
 	});
 
+	it('falls back to its own words when the refusal carries no reason', async () => {
+		open(updateRequestFixture());
+		await screen.findByText('eu-west');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 402, data: { code: 'ClientError', title: '' } });
+
+		await click('Approve and pay');
+
+		await screen.findByText('Harper Fabric needs a payment method that works before it can apply this change.');
+	});
+
 	it('shows central-manager’s reason for a 409, such as a cluster that changed since the request was prepared', async () => {
 		open(updateRequestFixture());
 		await screen.findByText('eu-west');
