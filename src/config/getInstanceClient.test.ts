@@ -47,6 +47,28 @@ afterEach(() => {
 });
 
 describe('getInstanceClient', () => {
+	it('stamps a request with the connection and token current when it is made, not a microtask later', async () => {
+		stubAuthStore({ operationToken: 'jwt-old' });
+		let token = 'jwt-old';
+		let generation = 1;
+		vi.spyOn(authStore, 'getOperationToken').mockImplementation(() => token);
+		vi.spyOn(authStore, 'getConnectionGeneration').mockImplementation(() => generation);
+		const client = getInstanceClient({ id: INSTANCE_ID });
+		const sent: { headers: { Authorization?: unknown }; __connectionGeneration?: number }[] = [];
+		client.defaults.adapter = async (config) => {
+			sent.push(config);
+			return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+		};
+
+		const pending = client.post('/', { operation: 'user_info' });
+		token = 'jwt-new';
+		generation = 2;
+		await pending;
+
+		expect(sent[0].__connectionGeneration).toBe(1);
+		expect(sent[0].headers.Authorization).toBe('Bearer jwt-old');
+	});
+
 	it.each(['json', 'cbor'] as const)(
 		'cancels a %s record write when the connection is replaced before it is sent',
 		async (encoding) => {
