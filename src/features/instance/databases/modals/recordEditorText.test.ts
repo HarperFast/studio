@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { recordEditorText } from './recordEditorText';
 import { MAX_EDITABLE_BYTES } from './recordLiteral';
 
+const text = (length: number) => new Uint8Array(length).fill(0x61);
+
 describe('recordEditorText', () => {
 	it('shows a Blob holding UTF-8 text as that text', () => {
 		const { text, readOnly } = recordEditorText([{ id: 1, notes: new TextEncoder().encode('café\n') }], 'id', [
@@ -25,13 +27,28 @@ describe('recordEditorText', () => {
 		expect(text).toContain('"hash": Uint8Array.fromHex("61")');
 	});
 
-	it('opens a record view-only when a text Blob is larger than the editor takes', () => {
-		const notes = new Uint8Array(MAX_EDITABLE_BYTES + 1).fill(0x61);
+	it.each([
+		['one text Blob over it', { notes: text(MAX_EDITABLE_BYTES + 1) }],
+		['two text Blobs that pass it together', { notes: text(768 << 10), summary: text(768 << 10) }],
+		['a text Blob and other binary that pass it together', {
+			notes: text(900 << 10),
+			hash: new Uint8Array(900 << 10),
+		}],
+	])('counts Blob text toward the binary budget, so %s opens view-only', (_case, attributes) => {
+		const { text: shown, readOnly } = recordEditorText([{ id: 1, ...attributes }], 'id', ['notes', 'summary']);
 
-		const { text, readOnly } = recordEditorText([{ id: 1, notes }], 'id', ['notes']);
-
-		expect(text).toContain('"notes": /* more than 1 MiB of binary data */');
+		expect(shown).toContain('/* more than 1 MiB of binary data */');
 		expect(readOnly?.addressable).toBe(true);
+	});
+
+	it('shows text Blobs within the budget as text', () => {
+		const { readOnly } = recordEditorText(
+			[{ id: 1, notes: text(512 << 10), summary: text(400 << 10) }],
+			'id',
+			['notes', 'summary'],
+		);
+
+		expect(readOnly).toBeUndefined();
 	});
 
 	it('does not change the records it was given', () => {

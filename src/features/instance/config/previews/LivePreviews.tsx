@@ -36,7 +36,7 @@ function dropResultTitle(outcome: DropOutcome): string {
 }
 
 function DropResult({ outcome, onDismiss }: { outcome: DropOutcome; onDismiss: () => void }) {
-	const peers = 'response' in outcome ? outcome.response.replicated ?? [] : [];
+	const peers = 'response' in outcome ? (outcome.response.replicated ?? []).filter((peer) => peer != null) : [];
 	const failed = 'failure' in outcome || peers.some(isReplicatedResponseFailure);
 	return (
 		<Alert variant={failed ? 'destructive' : 'default'}>

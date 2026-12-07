@@ -45,10 +45,14 @@ export function formatRecordLiteral(value: unknown): string {
 /**
  * Format records for reading only: what {@link formatRecordLiteral} would refuse is written as a comment
  * naming it, and the first such value is reported so the editor can say why the record can't be edited.
+ * `textBytes` is binary already shown as text, which counts toward {@link MAX_EDITABLE_BYTES}.
  */
-export function formatRecordLiteralForViewing(value: unknown): { text: string; unrepresentable?: string } {
+export function formatRecordLiteralForViewing(
+	value: unknown,
+	textBytes = 0,
+): { text: string; unrepresentable?: string } {
 	let unrepresentable: string | undefined;
-	const text = formatValue(value, '', 0, rootRole(value), { open: new Set(), bytes: 0 }, (description) => {
+	const text = formatValue(value, '', 0, rootRole(value), { open: new Set(), bytes: textBytes }, (description) => {
 		unrepresentable ??= new UnrepresentableValueError(description).message;
 		return `/* ${description} */`;
 	});
@@ -169,7 +173,7 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF]
 // ES2024 (Firefox 119, Safari 16.4), newer than the build target, so read at call time with a fallback.
 function isWellFormed(text: string): boolean {
 	const native = (String.prototype as { isWellFormed?: (this: string) => boolean }).isWellFormed;
-	return native ? native.call(text) : !LONE_SURROGATE.test(text);
+	return typeof native === 'function' ? native.call(text) : !LONE_SURROGATE.test(text);
 }
 // ES2026; Chrome 140, Firefox 133, Safari 18.2.
 const nativeToHex = (Uint8Array.prototype as { toHex?: (this: Uint8Array) => string }).toHex;
@@ -405,7 +409,11 @@ class LiteralParser {
 			if (fraction || exponent) {
 				this.fail('A BigInt literal has to be a whole number', start);
 			}
-			return BigInt(literal.slice(0, -1));
+			try {
+				return BigInt(literal.slice(0, -1));
+			} catch {
+				this.fail('Too large for a BigInt in this browser', start);
+			}
 		}
 		const number = Number(literal);
 		if (!Number.isFinite(number)) {

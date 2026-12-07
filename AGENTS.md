@@ -597,9 +597,9 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   is dropped, so none of them is accepted. A date string needs every field in range, and a date-time
   needs `Z` or an offset: otherwise `new Date` reads it in the browser's zone or rolls it over. An
   unpaired surrogate is refused both ways: CBOR carries it as U+FFFD. A record the formatter can't
-  represent, or holding more than `MAX_EDITABLE_BYTES` of binary in all (1 MiB, which as hex would
-  stall the editor), opens view-only (`modals/recordEditorText.ts`).
-- **A number key past 2^53 opens view-only** (`functions/isRoundedNumberKey.ts`). The grid's JSON
+  represent, or holding more than `MAX_EDITABLE_BYTES` of binary in all, Blob text included (1 MiB,
+  which as hex would stall the editor), opens view-only (`modals/recordEditorText.ts`).
+- **A number key past 2^53, alone or in a composite key, opens view-only** (`functions/isRoundedNumberKey.ts`). The grid's JSON
   read rounds a BigInt key to the nearest double, which may name a different record, so the editor
   sends no `search_by_id` for it and shows the listed row instead.
 - **Blobs are only ever written as text.** Harper stores a string or Buffer as a `text/plain` Blob,

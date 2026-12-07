@@ -6,6 +6,7 @@ import { isSyntheticAttribute } from '@/features/instance/databases/functions/re
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
+import { isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
 import {
 	preloadRecordCodec,
@@ -17,7 +18,7 @@ import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { pluralize } from '@/lib/pluralize';
 import type { EditorProps, OnMount } from '@monaco-editor/react';
 import { Save, TerminalIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { describeRecordJsonError } from './recordEditorJson';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
@@ -56,6 +57,14 @@ export function AddTableRowModal({
 	const [addTableRecordData, setAddTableRecordData] = useState<string>();
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [skippedHashes, setSkippedHashes] = useState<string[]>([]);
+	// A reopened dialog is a new instance; an insert started in the old one must not close it.
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
 
 	const sampleJSON = useMemo(() => {
@@ -103,20 +112,27 @@ export function AddTableRowModal({
 		}).then(
 			(response) => {
 				void refreshTable();
-				if (!response.skipped_hashes?.length) {
-					setIsModalOpen(false);
+				if (!Array.isArray(response.inserted_hashes) || isMalformedHashes(response.skipped_hashes)) {
+					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });
+					return;
 				}
-				setSkippedHashes(response.skipped_hashes);
-				(response.skipped_hashes?.length > 0 ? toast.warning : toast.success)(
-					response.skipped_hashes?.length > 0 ? 'Warning!' : 'Success!',
+				const skipped = response.skipped_hashes ?? [];
+				if (mounted.current) {
+					if (!skipped.length) {
+						setIsModalOpen(false);
+					}
+					setSkippedHashes(skipped);
+				}
+				(skipped.length > 0 ? toast.warning : toast.success)(
+					skipped.length > 0 ? 'Warning!' : 'Success!',
 					{
 						id: toastId,
 						description: (
 							<>
-								{response.inserted_hashes?.length > 0
+								{response.inserted_hashes.length > 0
 									&& <p>Added {pluralize(response.inserted_hashes.length, 'record', 'records')}</p>}
-								{response.skipped_hashes?.length > 0
-									&& <p>Skipped {pluralize(response.skipped_hashes.length, 'record', 'records')}</p>}
+								{skipped.length > 0
+									&& <p>Skipped {pluralize(skipped.length, 'record', 'records')}</p>}
 							</>
 						),
 					},

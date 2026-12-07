@@ -3,6 +3,7 @@
  */
 import { AddTableRowModal } from '@/features/instance/databases/modals/AddTableRowModal';
 import type { InstanceTable } from '@/integrations/api/api.patch';
+import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
 import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { MAX_WORKER_MODEL_CHARS } from '@/lib/monaco/workerLimits';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -171,6 +172,52 @@ describe('AddTableRowModal', () => {
 
 		await vi.waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith('adding'));
 	});
+
+	it('closes on success, but not once it has closed, so a reopened dialog keeps its draft', async () => {
+		const setIsModalOpen = vi.fn();
+		const insert = () => {
+			let succeed = (_response: unknown) => {};
+			mutate.mockReturnValueOnce(new Promise((resolve) => (succeed = resolve)));
+			const view = renderModal({ setIsModalOpen });
+			fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"name":"Rex"}' } });
+			fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+			return { view, succeed: () => succeed({ inserted_hashes: ['1'], skipped_hashes: [] }) };
+		};
+
+		insert().succeed();
+		await vi.waitFor(() => expect(setIsModalOpen).toHaveBeenCalledWith(false));
+		cleanup();
+		setIsModalOpen.mockClear();
+		vi.mocked(toast.success).mockClear();
+
+		const late = insert();
+		late.view.unmount();
+		late.succeed();
+		await vi.waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(setIsModalOpen).not.toHaveBeenCalled();
+	});
+
+	it.each([{}, { message: 'inserted' }, { inserted_hashes: ['1'], skipped_hashes: 'none' }])(
+		'warns that the insert may not have landed when its answer lists no records (%o)',
+		async (answer) => {
+			const setIsModalOpen = vi.fn();
+			mutate.mockReturnValueOnce(Promise.resolve(answer));
+			vi.mocked(toast.loading).mockReturnValueOnce('adding');
+			renderModal({ setIsModalOpen });
+
+			fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"name":"Rex"}' } });
+			fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+			await vi.waitFor(() =>
+				expect(toast.warning).toHaveBeenCalledWith('Warning!', {
+					id: 'adding',
+					description: UNREADABLE_WRITE_MESSAGE,
+				})
+			);
+			expect(toast.success).not.toHaveBeenCalled();
+			expect(setIsModalOpen).not.toHaveBeenCalled();
+		},
+	);
 
 	// Regression for the reported crash vector: a large bulk-insert array pasted into "Add row".
 	// It stays on the worker-free language (no OOM), and a malformed one is caught at submit time

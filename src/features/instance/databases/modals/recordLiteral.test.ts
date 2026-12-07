@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	formatRecordLiteral,
 	formatRecordLiteralForViewing,
@@ -232,6 +232,20 @@ describe('tryParseRecordLiteral', () => {
 		expect(parseError('{"n": 1e309}').message).toMatch(/Too large for a number/);
 		expect(parseError('{"n": -1e309}').message).toMatch(/Too large for a number/);
 		expect(parse('{"n": 1e308}')).toEqual({ n: 1e308 });
+	});
+
+	it('refuses a BigInt the browser cannot hold, rather than throwing', () => {
+		vi.stubGlobal('BigInt', () => {
+			throw new RangeError('Maximum BigInt size exceeded');
+		});
+		try {
+			expect(parseError('{"n": 123n}')).toEqual({
+				message: 'Too large for a BigInt in this browser',
+				location: { lineNumber: 1, column: 7 },
+			});
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it('refuses a millisecond count outside the range a Date can hold', () => {

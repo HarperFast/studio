@@ -15,15 +15,19 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /**
  * Format the records the edit modal opens. A `Blob` attribute arrives over CBOR as bytes; it is shown as
  * the text it holds when that is valid UTF-8, which is how the JSON read showed it. The modal refuses to
- * write a Blob, so this is presentation only. A larger one stays bytes, so the record opens view-only.
+ * write a Blob, so this is presentation only. That text counts toward the binary budget: past it, every
+ * Blob stays bytes and the record opens view-only.
  */
 export function recordEditorText(
 	records: readonly Record<string, unknown>[],
 	primaryKey: string,
 	blobAttributes: readonly string[],
 ): RecordEditorText {
-	const shown = blobAttributes.length ? records.map((record) => showBlobsAsText(record, blobAttributes)) : records;
-	const { text, unrepresentable } = formatRecordLiteralForViewing(shown);
+	const decoded = blobAttributes.length ? records.map((record) => showBlobsAsText(record, blobAttributes)) : [];
+	const textBytes = decoded.reduce((sum, { bytes }) => sum + bytes, 0);
+	const withinBudget = textBytes <= MAX_EDITABLE_BYTES;
+	const shown = withinBudget && decoded.length ? decoded.map(({ record }) => record) : records;
+	const { text, unrepresentable } = formatRecordLiteralForViewing(shown, withinBudget ? textBytes : 0);
 	const key = records.map((record) => record[primaryKey]).find((value) =>
 		value != null && typeof value !== 'string' && typeof value !== 'number'
 	);
@@ -53,17 +57,22 @@ export function recordEditorText(
 	return { text, records: shown };
 }
 
-function showBlobsAsText(record: Record<string, unknown>, blobAttributes: readonly string[]): Record<string, unknown> {
+function showBlobsAsText(
+	record: Record<string, unknown>,
+	blobAttributes: readonly string[],
+): { record: Record<string, unknown>; bytes: number } {
 	let shown: Record<string, unknown> | undefined;
+	let bytes = 0;
 	for (const attribute of blobAttributes) {
 		const value = Object.hasOwn(record, attribute) ? record[attribute] : undefined;
-		const text = value instanceof Uint8Array && value.byteLength <= MAX_EDITABLE_BYTES ? decodeText(value) : undefined;
+		const text = value instanceof Uint8Array ? decodeText(value) : undefined;
 		if (text !== undefined) {
 			shown ??= { ...record };
 			shown[attribute] = text;
+			bytes += (value as Uint8Array).byteLength;
 		}
 	}
-	return shown ?? record;
+	return { record: shown ?? record, bytes };
 }
 
 function decodeText(bytes: Uint8Array): string | undefined {
