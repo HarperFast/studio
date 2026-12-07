@@ -258,6 +258,26 @@ describe('decodeResponseBody', () => {
 		expect((await postOperation(read, { operation: 'search_by_id', ids: ['o1'] }, 'cbor')).data).toBeNull();
 	});
 
+	it('refuses a successful read answered in anything but CBOR, whose types are already lost', async () => {
+		for (
+			const reply of [
+				{ status: 200, contentType: 'application/json', body: '[{"id":"o1","when":"1970-01-01T00:00:00.000Z"}]' },
+				{ status: 200, body: new Uint8Array() },
+			]
+		) {
+			await expect(postOperation(clientReplying(reply), { operation: 'search_by_id', ids: ['o1'] }, 'cbor'))
+				.rejects.toThrow("Harper didn't answer in CBOR");
+		}
+	});
+
+	it('reads a CBOR answer whatever the case of its content type', async () => {
+		const answer = [{ id: 'o1' }];
+		const client = clientReplying({ status: 200, contentType: 'Application/CBOR', body: harperEncoder.encode(answer) });
+		await expect(postOperation(client, { operation: 'search_by_id', ids: ['o1'] }, 'cbor')).resolves.toMatchObject({
+			data: answer,
+		});
+	});
+
 	it('returns an empty body as an empty string, as axios does', () => {
 		expect(decodeResponseBody(new ArrayBuffer(0), new AxiosHeaders({ 'content-type': 'application/cbor' }), decode))
 			.toBe('');

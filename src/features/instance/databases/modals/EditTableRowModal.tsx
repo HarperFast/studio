@@ -31,7 +31,7 @@ import { describeRecordJsonError, type RecordJsonValue } from './recordEditorJso
 import { recordEditorText } from './recordEditorText';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
 import { formatRecordLiteralForViewing, tryParseRecordLiteral } from './recordLiteral';
-import { listed, refuseRoundedNumbers, refuseValuesJsonCantCarry } from './recordWriteRefusals';
+import { listed, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 /** Where the open record sits in the browse result set, and how to step through it. */
 export interface RecordNavigation {
@@ -332,6 +332,13 @@ export function EditTableRowModal({
 				});
 				return;
 			}
+			if (encoding === 'json') {
+				toast.error("Attributes can't be removed over this connection", {
+					description:
+						"This instance is reached through Fabric's proxy, which carries records as JSON. Removing an attribute rewrites the whole record from that JSON copy, which can't tell a Map, binary value, Date or rounded number from plain JSON, so it could change attributes you didn't edit. Set the value to null instead of removing it.",
+				});
+				return;
+			}
 			if (!canReplaceRecords) {
 				const attributes = removedAttributeNames(removals);
 				const subject = attributes.length === 1 ? 'an attribute' : 'attributes';
@@ -360,9 +367,7 @@ export function EditTableRowModal({
 				});
 				return;
 			}
-			if (!refuseValuesJsonCantCarry(encoding, records) && !refuseRoundedNumbers(encoding, records)) {
-				onReplaceRecord(records);
-			}
+			onReplaceRecord(records);
 			return;
 		}
 		// `update` merges, so it is sent only what changed. The baseline is the records as the editor shows

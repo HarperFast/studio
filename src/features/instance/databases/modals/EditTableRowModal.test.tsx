@@ -113,6 +113,7 @@ function modal(overrides: Record<string, unknown> = {}) {
 		onDeleteRecord: noop,
 		isUpdateTableRecordsPending: false,
 		isDeleteTableRecordsPending: false,
+		encoding: 'cbor' as const,
 		...overrides,
 	};
 	return <EditTableRowModal {...props} />;
@@ -363,23 +364,15 @@ describe('EditTableRowModal', () => {
 		// No confirmation any more: a `put` is one atomic write that keeps `__createdtime__`, so there
 		// is nothing left to warn about. The earlier delete-then-insert needed the prompt because it
 		// could leave the record deleted.
-		it('refuses over JSON when the record holds a number past 2^53, which the read may have rounded', () => {
+		it('refuses over JSON, whose copy of the record may already have lost types it would write back', () => {
 			const onReplaceRecord = vi.fn();
-			const data = [{ id: 'abc-123', name: 'Ada', big: 2 ** 53 + 2 }];
-			renderAddressableModal({ onReplaceRecord, data });
+			renderAddressableModal({ onReplaceRecord, encoding: 'json' });
 
-			edit('[{"id":"abc-123","big":9007199254740994}]');
+			edit('[{"name":"Ada Lovelace","id":"abc-123"}]');
 			fireEvent.click(saveButton());
 
 			expect(onReplaceRecord).not.toHaveBeenCalled();
-			expect(toast.error).toHaveBeenCalledWith('Removing an attribute would round big', expect.anything());
-			cleanup();
-
-			renderAddressableModal({ onReplaceRecord, data, encoding: 'cbor' });
-			edit('[{"id":"abc-123","big":9007199254740994}]');
-			fireEvent.click(saveButton());
-
-			expect(onReplaceRecord).toHaveBeenCalledTimes(1);
+			expect(toast.error).toHaveBeenCalledWith("Attributes can't be removed over this connection", expect.anything());
 		});
 
 		it('saves without asking for confirmation', () => {
@@ -1029,21 +1022,6 @@ describe('EditTableRowModal', () => {
 			fireEvent.click(saveButton());
 
 			expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', name: 'Grace' }]);
-		});
-
-		it("refuses a replace that would write a value JSON can't carry, when the write is JSON", () => {
-			const onReplaceRecord = vi.fn();
-			renderAddressableModal({
-				data: [{ id: 'abc-123', name: 'Ada', city: 'London' }],
-				encoding: 'json',
-				onReplaceRecord,
-			});
-
-			edit('[{"id": "abc-123", "name": new Map()}]');
-			fireEvent.click(saveButton());
-
-			expect(onReplaceRecord).not.toHaveBeenCalled();
-			expect(toast.error).toHaveBeenCalledWith("name can't be saved over this connection", expect.anything());
 		});
 
 		describe('a Blob attribute', () => {

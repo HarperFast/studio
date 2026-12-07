@@ -99,7 +99,8 @@ export async function postOperation<T>(
  * Decode by the response's content type, not the `Accept` sent: an intermediary's error, or a server that
  * ignored `Accept`, answers in JSON or text. An error body that won't decode comes back as text, so the
  * status still reaches the caller. A successful write answered with anything but a plain object is
- * unconfirmed, since Harper may have applied it.
+ * unconfirmed, since Harper may have applied it. A successful read must be CBOR: a JSON copy has already
+ * lost the types the editor would diff and write against.
  */
 export function decodeResponseBody(
 	data: unknown,
@@ -109,6 +110,12 @@ export function decodeResponseBody(
 	operation?: unknown,
 ): unknown {
 	const succeeded = status !== undefined && status >= 200 && status < 300;
+	if (
+		succeeded && isReadOperation(operation)
+		&& !String(headerValue(headers, 'content-type') ?? '').toLowerCase().includes('cbor')
+	) {
+		throw new Error("Harper didn't answer in CBOR, so the record's types couldn't be read");
+	}
 	const answer = decodeBody(data, headers, decode, succeeded, operation);
 	if (succeeded && !isReadOperation(operation) && !isPlainObject(answer)) {
 		throw unconfirmedWrite();
