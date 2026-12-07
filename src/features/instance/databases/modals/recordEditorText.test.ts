@@ -93,6 +93,15 @@ describe('recordEditorText', () => {
 		});
 	});
 
+	it('opens a composite-keyed record view-only, but still deletable', () => {
+		expect(recordEditorText([{ id: ['a', 2], name: 'Ada' }], 'id', []).readOnly).toEqual({
+			reason: "Its primary key, id, is composite, and the editor can't yet match an edit to a composite key.",
+			addressable: true,
+		});
+		expect(recordEditorText([{ id: ['a', 5n], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
+		expect(recordEditorText([{ id: [], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
+	});
+
 	it('leaves a missing key to the caller, which handles it separately', () => {
 		expect(recordEditorText([{ name: 'Ada' }], 'id', []).readOnly).toBeUndefined();
 	});

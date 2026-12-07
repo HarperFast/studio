@@ -115,7 +115,7 @@ export function AddTableRowModal({
 				const inserted: unknown = response?.inserted_hashes;
 				const skippedAnswer: unknown = response?.skipped_hashes ?? [];
 				if (
-					!Array.isArray(inserted) || !Array.isArray(skippedAnswer)
+					!Array.isArray(inserted) || !Array.isArray(skippedAnswer) || inserted.some((key) => key == null)
 					|| inserted.length + skippedAnswer.length !== records.length
 				) {
 					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });

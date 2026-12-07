@@ -215,12 +215,16 @@ describe('DatabaseTableView similar records', { timeout: 30_000 }, () => {
 	it.each([
 		['something other than a list', { message: 'not a list' }],
 		['a list holding something other than a record', [null]],
-	])('shows a row read-only, as listed, when search_by_id answers with %s', async (_label, answer) => {
-		server.byIdAnswer = answer;
-		const editor = await openTheRecord();
-		expect(editor.getAttribute('data-unavailable')).toBe('true');
-		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
-	});
+	])(
+		'shows a row read-only, as listed, with a read error when search_by_id answers with %s',
+		async (_label, answer) => {
+			server.byIdAnswer = answer;
+			const editor = await openTheRecord();
+			expect(editor.getAttribute('data-read-error')).toBe("Harper's answer wasn't a list of records.");
+			expect(editor.getAttribute('data-unavailable')).toBe('false');
+			expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
+		},
+	);
 
 	it('passes a failed lookup on as its own reason, not as a record nothing is stored under', async () => {
 		server.byIdError = new Error("Harper didn't answer in CBOR, so the record's types couldn't be read");

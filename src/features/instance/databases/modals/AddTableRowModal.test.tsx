@@ -242,6 +242,7 @@ describe('AddTableRowModal', () => {
 		{ message: 'inserted' },
 		{ inserted_hashes: ['1'], skipped_hashes: 'none' },
 		{ inserted_hashes: [], skipped_hashes: [] },
+		{ inserted_hashes: [null], skipped_hashes: [] },
 	])(
 		'warns that the insert may not have landed when its answer lists no records (%o)',
 		async (answer) => {

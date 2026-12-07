@@ -685,7 +685,7 @@ function base64ToBytes(encoded: string): Uint8Array | undefined {
 	return bytes;
 }
 
-/** The bytes a base64 string decodes to, read from its length. */
+/** Read from the length alone, so an oversized literal is refused before it is decoded. */
 function base64Length(encoded: string): number {
 	const digits = encoded.replace(/[\s=]+/g, '').length;
 	return Math.floor((digits * 3) / 4);

@@ -130,6 +130,10 @@ describe('similarRecordsSeed', () => {
 		expect([...seed!.vectors]).toEqual([['embedding', [1, 0]]]);
 	});
 
+	it('seeds from a composite key', () => {
+		expect(similarRecordsSeed([{ id: ['a', 2], embedding: [1] }], 'id', vectors)?.key).toEqual(['a', 2]);
+	});
+
 	it('has no seed without exactly one record, a key, or a vector', () => {
 		expect(similarRecordsSeed(undefined, 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [1] }, { id: 'b', embedding: [1] }], 'id', vectors))
@@ -138,6 +142,7 @@ describe('similarRecordsSeed', () => {
 		expect(similarRecordsSeed([{ id: null, embedding: [1] }], 'id', vectors)).toBeUndefined();
 		// Read over CBOR; a query key can't hash it.
 		expect(similarRecordsSeed([{ id: 5n, embedding: [1] }], 'id', vectors)).toBeUndefined();
+		expect(similarRecordsSeed([{ id: ['a', 5n], embedding: [1] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [1] }], 'id', [])).toBeUndefined();
 	});

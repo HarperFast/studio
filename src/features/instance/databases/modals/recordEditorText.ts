@@ -28,8 +28,9 @@ export function recordEditorText(
 		? records.map((record) => showBlobsAsText(record, blobAttributes, budget))
 		: records;
 	const { text, unrepresentable } = formatRecordLiteralForViewing(shown, budget.bytes);
-	const key = records.map((record) => record[primaryKey]).find((value) =>
-		value != null && typeof value !== 'string' && typeof value !== 'number'
+	const keys = records.map((record) => record[primaryKey]);
+	const key = keys.find((value) =>
+		value != null && typeof value !== 'string' && typeof value !== 'number' && !isCompositeKey(value)
 	);
 	if (key !== undefined) {
 		return {
@@ -40,6 +41,19 @@ export function recordEditorText(
 					describeKind(key)
 				} rather than a string or a number, so an edit can't be matched to the stored record.`,
 				addressable: false,
+			},
+		};
+	}
+	// `primaryKeyMismatch` and the diff pair edited records with stored ones by key identity, which a re-parsed list never
+	// shares, so an edit couldn't be matched. Deleting sends the key as stored.
+	if (keys.some(isCompositeKey)) {
+		return {
+			text,
+			records: shown,
+			readOnly: {
+				reason:
+					`Its primary key, ${primaryKey}, is composite, and the editor can't yet match an edit to a composite key.`,
+				addressable: true,
 			},
 		};
 	}
@@ -84,7 +98,7 @@ function showBlobsAsText(
 	return shown ?? record;
 }
 
-/** UTF-8 length of `text`, counted only until it passes `limit`. */
+/** Stops counting once past `limit`, so a huge string costs no more than the budget it can use. */
 function utf8Length(text: string, limit: number): number {
 	let bytes = 0;
 	for (let index = 0; index < text.length && bytes <= limit; index++) {
@@ -109,6 +123,11 @@ function decodeText(bytes: Uint8Array): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function isCompositeKey(value: unknown): boolean {
+	return Array.isArray(value) && value.length > 0
+		&& value.every((part) => typeof part === 'string' || (typeof part === 'number' && Number.isFinite(part)));
 }
 
 function describeKind(value: unknown): string {

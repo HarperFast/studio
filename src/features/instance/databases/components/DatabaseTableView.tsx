@@ -714,10 +714,14 @@ export function DatabaseTableView({
 	const fetchedRecords = Array.isArray(fetchedRecord) && !recordShapeError(fetchedRecord) ? fetchedRecord : undefined;
 	const lookupSettled = !missingPrimaryKey && !keyTooLarge && !isStepPending && !!selectedIds?.length
 		&& !isSearchByIdFetching;
-	// A failed lookup says nothing about the key, so it gets its own reason rather than the #1199 one.
-	const recordReadError = lookupSettled && isSearchByIdError ? describeError(searchByIdError).message : undefined;
-	const recordUnavailable = lookupSettled && !isSearchByIdError && searchByIdData !== undefined
-		&& !fetchedRecords?.length;
+	const lookupAnswered = lookupSettled && !isSearchByIdError && searchByIdData !== undefined;
+	// A failed or malformed lookup says nothing about the key, so it gets its own reason rather than the #1199 one.
+	const recordReadError = lookupSettled && isSearchByIdError
+		? describeError(searchByIdError).message
+		: lookupAnswered && !fetchedRecords
+		? "Harper's answer wasn't a list of records."
+		: undefined;
+	const recordUnavailable = lookupAnswered && fetchedRecords?.length === 0;
 	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable || recordReadError !== undefined;
 	const editorRecords = isStepPending
 		? undefined
