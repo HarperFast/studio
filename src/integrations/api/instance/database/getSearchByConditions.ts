@@ -154,6 +154,16 @@ export function isReparsedOperand(condition: SearchCondition): boolean {
 	return reparsedOperands.has(condition);
 }
 
+// The grid filters on what parsing kept: '0x10' and '12abc' on 0 and 12, '42.000000000000001' on an integer column
+// on 42, and '1e-400' on 0.
+function parsedAsTyped(typed: string, parsed: number, integer: boolean): boolean {
+	const literal = typed.trim();
+	if (integer) {
+		return /^[+-]?\d+$/.test(literal);
+	}
+	return Number(literal) === parsed && (parsed !== 0 || !/[1-9]/.test(literal.split(/e/i)[0]));
+}
+
 export function translateColumnFilterToSearchConditions(
 	key: string,
 	rawValues: string,
@@ -199,8 +209,7 @@ export function translateColumnFilterToSearchCondition(
 				search_type: comparator,
 				search_value: parsed,
 			};
-			// '0x10' and '12abc' filter on what parsing kept of them, 0 and 12
-			if (Number(value) !== parsed) {
+			if (!parsedAsTyped(value, parsed, attribute.type !== 'Float')) {
 				reparsedOperands.add(condition);
 			}
 			return condition;

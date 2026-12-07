@@ -243,7 +243,6 @@ export function useInvalidateTableRecords() {
 			await Promise.all(
 				queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map(async (query) => {
 					await whileShown(queryClient, query, lookupsRead.then(() => readSettled(query)));
-					// Its editor closed meanwhile, so it's dropped like those above.
 					if (!query.isActive()) { queryClient.removeQueries({ queryKey: query.queryKey, exact: true }); }
 				}),
 			);

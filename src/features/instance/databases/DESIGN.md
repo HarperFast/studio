@@ -149,6 +149,7 @@ still bracketed downloads as it came. Its peak is the text plus the `Blob`'s cop
 The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so an integer key, or an integer part of a
 composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded, or as `Infinity`, and may be another record's key.
 `isImprecisePrimaryKey` keeps such a row out of the selection, and the editor shows it read-only without looking it up.
+A `Float` key is exempt: it is stored as the double it parses to.
 
 ## Columns for undeclared properties come from the rows on screen
 
@@ -281,8 +282,12 @@ With a filter applied and no row checked, the same two actions are offered for e
 a page holds only some of the matches and Harper selects them itself, with no limit. Harper's conditions test only the
 table's own stored attributes, so a filter on a relationship path, a computed attribute or an attribute `describe_table`
 doesn't list offers neither action rather than draw a 400. Nor does a number Harper would not get as typed: one past
-`Number.MAX_SAFE_INTEGER`, one not finite, -0, or one the filter parsed out of other text, such as `0x10` (0), which
-the grid filters on but the confirmation would print in place of what was typed (`isReparsedOperand`).
+`Number.MAX_SAFE_INTEGER`, one not finite, -0, or one parsing changed: other text such as `0x10` (0), anything but
+digits on an integer column, or a Float that underflowed to 0. The grid filters on that number, but the confirmation
+would print it in place of what was typed (`isReparsedOperand`). Nor does a filter applied without a condition that
+failed to parse (`partialFilters`), since the rest match more records than the filter typed. A role that scopes
+attributes must also be able to read, and see, each condition attribute and the primary key, which Harper checks for a
+selection by conditions (`checkInvalidateSelectionPermission`).
 
 The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
 no cached copy of (for a refresh, no record), whose next read (other than an Only If Cached one) reaches the source

@@ -164,6 +164,10 @@ type PendingConfirmation =
 		| { kind: 'invalidateMatching'; conditions: InvalidateCondition[]; refresh: boolean }
 	);
 
+// A filter applied without a condition that failed to parse: the grid shows what the rest match, and an action on every
+// match would reach more records than the filter typed.
+const partialFilters = new WeakSet<SearchCondition[]>();
+
 export function DatabaseTableView({
 	instanceDatabaseMap,
 	instanceDatabaseMapLoading = false,
@@ -329,6 +333,7 @@ export function DatabaseTableView({
 
 	const translateFilterValues = useCallback((values: Record<string, string | undefined>) => {
 		const conditions: SearchCondition[] = [];
+		let dropped = false;
 		for (const key in values) {
 			const value = values[key];
 			if (value?.length) {
@@ -343,8 +348,12 @@ export function DatabaseTableView({
 					);
 				} catch (err) {
 					toast.error(String(err));
+					dropped = true;
 				}
 			}
+		}
+		if (dropped) {
+			partialFilters.add(conditions);
 		}
 		return conditions;
 	}, [attributesMap, relationshipInfoMap]);
@@ -455,6 +464,9 @@ export function DatabaseTableView({
 	]);
 
 	const primaryKey = browsePrimaryKey(instanceTable);
+	const primaryKeyType = primaryKey && Object.hasOwn(attributesMap, primaryKey)
+		? attributesMap[primaryKey].type
+		: undefined;
 	// Both list queries need a primary key, so for a table without one neither ever runs, and the grid
 	// would read that "no data" as rows still in flight (#1748). True until the schema arrives without
 	// one, so the spinner still covers the schema load.
@@ -528,9 +540,9 @@ export function DatabaseTableView({
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
 	const shownFilter = useFilteredList ? appliedSearchConditions : null;
-	const invalidateMatchingConditions = useMemo(
+	const matchingConditions = useMemo(
 		() =>
-			canInvalidateRecords && shownFilter
+			canInvalidateRecords && shownFilter && !partialFilters.has(shownFilter)
 				? invalidateConditionsFor(
 					shownFilter,
 					(attribute) => Object.hasOwn(attributesMap, attribute) && !syntheticAttributes.includes(attribute),
@@ -538,6 +550,11 @@ export function DatabaseTableView({
 				: undefined,
 		[canInvalidateRecords, shownFilter, attributesMap, syntheticAttributes],
 	);
+	const canInvalidateMatching = useInstanceTableInvalidatePermission(instanceId ?? clusterId, databaseName, tableName, {
+		primaryKey,
+		attributes: matchingConditions?.map((condition) => condition.attribute) ?? [],
+	});
+	const invalidateMatchingConditions = canInvalidateMatching ? matchingConditions : undefined;
 
 	// One identity owns everything scoped to the visible rows: selection, the shift anchor, and scroll.
 	// It is flat so names containing dots stay distinct without repeatedly escaping nested JSON keys.
@@ -695,9 +712,9 @@ export function DatabaseTableView({
 	const visibleSelectedKeys = useMemo(
 		() =>
 			(pageRows ?? [])
-				.map((row) => rowSelectionKey(row, primaryKey))
+				.map((row) => rowSelectionKey(row, primaryKey, primaryKeyType))
 				.filter((key) => key !== undefined && selectedKeys.has(key)),
-		[pageRows, primaryKey, selectedKeys],
+		[pageRows, primaryKey, primaryKeyType, selectedKeys],
 	);
 
 	// One by id
@@ -721,7 +738,8 @@ export function DatabaseTableView({
 	// In each we show the row the list already gave us, read-only, with an explanation.
 	const clickedRowOpen = isEditModalOpen && !isStepPending && !!clickedRow;
 	const missingPrimaryKey = clickedRowOpen && (primaryKey ? clickedRow[primaryKey] == null : true);
-	const imprecisePrimaryKey = clickedRowOpen && !!primaryKey && isImprecisePrimaryKey(clickedRow[primaryKey]);
+	const imprecisePrimaryKey = clickedRowOpen && !!primaryKey
+		&& isImprecisePrimaryKey(clickedRow[primaryKey], primaryKeyType);
 	const fetchedRecord = searchByIdData?.data;
 	const recordUnavailable = !missingPrimaryKey
 		&& !isStepPending
@@ -1051,9 +1069,11 @@ export function DatabaseTableView({
 		setClickedRow(row);
 		// With no usable primary key there's nothing to look up, so skip the (doomed) fetch; otherwise
 		// fetch the fresh record. Either way the modal can fall back to `clickedRow`.
-		setSelectedIds(primaryKeyValue == null || isImprecisePrimaryKey(primaryKeyValue) ? null : [primaryKeyValue]);
+		setSelectedIds(
+			primaryKeyValue == null || isImprecisePrimaryKey(primaryKeyValue, primaryKeyType) ? null : [primaryKeyValue],
+		);
 		setOpenRowIndex(index);
-	}, [primaryKey, setClickedRow, setSelectedIds, setOpenRowIndex]);
+	}, [primaryKey, primaryKeyType, setClickedRow, setSelectedIds, setOpenRowIndex]);
 
 	const stepToRecord = useCallback((offset: -1 | 1) => {
 		if (openRowIndex === null || !pageRows) {
@@ -1441,6 +1461,7 @@ export function DatabaseTableView({
 
 			<TableView<Record<string, unknown>>
 				primaryKey={primaryKey}
+				primaryKeyType={primaryKeyType}
 				data={hasPrimaryKey && canReadRecords ? pageRows : NO_ROWS}
 				emptyState={canReadRecords
 					? (

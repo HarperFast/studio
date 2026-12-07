@@ -8,10 +8,8 @@ import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
-// The grid, the filter parser, the request and React Query stay real; routing, the instance client, permissions and the
-// editor are mocked.
-
 const route = vi.hoisted(() => ({ search: {} as { filters?: Record<string, string> } }));
+const selection = vi.hoisted(() => ({ allowed: true, asked: [] as unknown[] }));
 
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
@@ -31,9 +29,9 @@ interface Body {
 const instance = vi.hoisted(() => ({ invalidations: [] as Body[] }));
 
 const records = [
-	{ id: 't1', name: 'John', note: 'alpha', label: 'x' },
-	{ id: 't2', name: 'Johanna', note: 'beta', label: 'y' },
-	{ id: 't3', name: 'John', note: 'gamma', label: 'x' },
+	{ id: 't1', name: 'John', note: 'alpha', label: 'x', age: 3 },
+	{ id: 't2', name: 'Johanna', note: 'beta', label: 'y', age: 5 },
+	{ id: 't3', name: 'John', note: 'gamma', label: 'x', age: 7 },
 ];
 
 vi.mock('@/config/useInstanceClient', () => {
@@ -53,6 +51,7 @@ vi.mock('@/config/useInstanceClient', () => {
 								{ attribute: 'name', type: 'String', indexed: {} },
 								{ attribute: 'note', type: 'String' },
 								{ attribute: 'label', type: 'String', indexed: {}, computed: true },
+								{ attribute: 'age', type: 'Int', indexed: {} },
 							],
 							db_size: 65536,
 							sources: [],
@@ -110,7 +109,13 @@ vi.mock('@/hooks/usePermissions', () => ({
 	}),
 	useInstanceSchemaTablePermission: () => true,
 	useInstanceTablePutPermission: () => true,
-	useInstanceTableInvalidatePermission: () => true,
+	useInstanceTableInvalidatePermission: (_entity: unknown, _database: string, _table: string, selected?: unknown) => {
+		if (!selected) {
+			return true;
+		}
+		selection.asked.push(selected);
+		return selection.allowed;
+	},
 }));
 
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
@@ -130,6 +135,8 @@ afterEach(() => {
 	cleanup();
 	instance.invalidations = [];
 	route.search = {};
+	selection.allowed = true;
+	selection.asked = [];
 	vi.restoreAllMocks();
 });
 
@@ -208,6 +215,29 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 		await findCell('t3');
 		expect(screen.queryByRole('cell', { name: 't2' })).toBeNull();
 		expect(invalidateMatching()).toBeNull();
+	});
+
+	it("is not offered for a filter applied without a condition that didn't parse", async () => {
+		const failed = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		route.search = { filters: { name: 'John', age: 'abc' } };
+		renderView();
+		await findCell('t3');
+		expect(failed).toHaveBeenCalled();
+		expect(screen.queryByRole('cell', { name: 't2' })).toBeNull();
+		expect(invalidateMatching()).toBeNull();
+		expect(refreshMatching()).toBeNull();
+	});
+
+	it('is not offered to a role that may not read the attributes it selects on, though selection still is', async () => {
+		selection.allowed = false;
+		route.search = { filters: { name: 'John' } };
+		renderView();
+		await findCell('t3');
+		expect(invalidateMatching()).toBeNull();
+		expect(selection.asked.at(-1)).toEqual({ primaryKey: 'id', attributes: ['name'] });
+
+		fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select record' })[0]);
+		expect(screen.getByRole('button', { name: 'Invalidate Cache (1)' })).toBeTruthy();
 	});
 
 	it('gives way to the selection actions while rows are checked', async () => {

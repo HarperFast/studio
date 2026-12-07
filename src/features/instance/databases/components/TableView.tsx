@@ -60,11 +60,15 @@ const SELECT_COLUMN_DIVIDER = 'shadow-[inset_-1px_0_0_var(--color-border)]';
 /**
  * Whether a primary-key value, or a part of a composite one, lost digits on the way in: Harper writes
  * an integer key as bare JSON digits, and parsing one past `Number.MAX_SAFE_INTEGER` rounds it to a
- * neighbour, which may be another record's key, or overflows it to `Infinity`.
+ * neighbour, which may be another record's key, or overflows it to `Infinity`. A `Float` key is stored
+ * as the double it parses to.
  */
-export function isImprecisePrimaryKey(value: unknown): boolean {
+export function isImprecisePrimaryKey(value: unknown, keyType: string | undefined): boolean {
+	if (keyType === 'Float') {
+		return false;
+	}
 	return Array.isArray(value)
-		? value.some(isImprecisePrimaryKey)
+		? value.some((part) => isImprecisePrimaryKey(part, undefined))
 		: typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER;
 }
 
@@ -78,12 +82,16 @@ export function isImprecisePrimaryKey(value: unknown): boolean {
  * which reads as non-null so the row looks selectable, serializes to `null` in the delete, and is
  * the *same reference* for every such row, so ticking one would tick them all.
  */
-export function rowSelectionKey(row: unknown, primaryKey: string | undefined): unknown {
+export function rowSelectionKey(
+	row: unknown,
+	primaryKey: string | undefined,
+	primaryKeyType: string | undefined,
+): unknown {
 	if (!primaryKey || typeof row !== 'object' || row === null || !Object.hasOwn(row, primaryKey)) {
 		return undefined;
 	}
 	const value = (row as Record<string, unknown>)[primaryKey];
-	return value == null || isImprecisePrimaryKey(value) ? undefined : value;
+	return value == null || isImprecisePrimaryKey(value, primaryKeyType) ? undefined : value;
 }
 
 export interface TableRowSelection {
@@ -112,7 +120,7 @@ interface BrowseDataTableProps<TData extends RowData> {
 	pageIndex: number;
 	pageSize: number;
 	primaryKey: string;
-	// Omitted when the user can't act on selected records.
+	primaryKeyType?: string;
 	rowSelection?: TableRowSelection;
 	// Canonical identity for the rows on screen (instance + table + page + sort + filters + cache mode).
 	resultSetKey: string;
@@ -146,6 +154,7 @@ export function TableView<TData extends RowData>({
 	pageIndex,
 	pageSize,
 	primaryKey,
+	primaryKeyType,
 	rowSelection,
 	resultSetKey,
 	tableIdentity,
@@ -191,9 +200,9 @@ export function TableView<TData extends RowData>({
 			return [];
 		}
 		return (data ?? [])
-			.map((row) => rowSelectionKey(row, primaryKey))
+			.map((row) => rowSelectionKey(row, primaryKey, primaryKeyType))
 			.filter((key) => key !== undefined);
-	}, [isSelectable, data, primaryKey]);
+	}, [isSelectable, data, primaryKey, primaryKeyType]);
 	const selectedOnPage = rowSelection
 		? selectableKeys.filter((key) => rowSelection.selectedKeys.has(key)).length
 		: 0;
@@ -496,6 +505,7 @@ export function TableView<TData extends RowData>({
 										row={row}
 										onRowClick={onRowClick}
 										primaryKey={primaryKey}
+										primaryKeyType={primaryKeyType}
 										rowSelection={isSelectable ? rowSelection : undefined}
 										onSelectRow={selectRow}
 										onBeginDrag={beginRowDrag}
@@ -592,18 +602,29 @@ function SelectCellLabel({ children }: { children: ReactNode }) {
 }
 
 function TableBodyRow<TData extends RowData>(
-	{ row, primaryKey, onRowClick, rowSelection, onSelectRow, onBeginDrag, onDragOver, pressedInGutterRef, dragMovedRef }:
-		{
-			row: Row<TData>;
-			primaryKey?: string;
-			onRowClick?: (row: Row<TData>) => void;
-			rowSelection?: TableRowSelection;
-			onSelectRow?: (key: unknown, extendRange: boolean) => void;
-			onBeginDrag?: (key: unknown, event: MouseEvent<HTMLElement>) => void;
-			onDragOver?: (key: unknown, buttonsHeld: number) => void;
-			pressedInGutterRef?: RefObject<boolean>;
-			dragMovedRef?: RefObject<boolean>;
-		},
+	{
+		row,
+		primaryKey,
+		primaryKeyType,
+		onRowClick,
+		rowSelection,
+		onSelectRow,
+		onBeginDrag,
+		onDragOver,
+		pressedInGutterRef,
+		dragMovedRef,
+	}: {
+		row: Row<TData>;
+		primaryKey?: string;
+		primaryKeyType?: string;
+		onRowClick?: (row: Row<TData>) => void;
+		rowSelection?: TableRowSelection;
+		onSelectRow?: (key: unknown, extendRange: boolean) => void;
+		onBeginDrag?: (key: unknown, event: MouseEvent<HTMLElement>) => void;
+		onDragOver?: (key: unknown, buttonsHeld: number) => void;
+		pressedInGutterRef?: RefObject<boolean>;
+		dragMovedRef?: RefObject<boolean>;
+	},
 ) {
 	// TanStack memoizes getVisibleCells() and returns a fresh array whenever the
 	// visible columns change, so depending on it keeps the body in step with the
@@ -627,7 +648,7 @@ function TableBodyRow<TData extends RowData>(
 		return visibleCells.map((cell) => <TableBodyRowCell key={cell.id} cell={cell} />);
 	}, [row, primaryKey, visibleCells]);
 
-	const selectionKey = rowSelection ? rowSelectionKey(row.original, primaryKey) : undefined;
+	const selectionKey = rowSelection ? rowSelectionKey(row.original, primaryKey, primaryKeyType) : undefined;
 	const isSelected = selectionKey !== undefined && !!rowSelection?.selectedKeys.has(selectionKey);
 
 	return (

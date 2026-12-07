@@ -10,6 +10,7 @@ import {
 } from '@/hooks/checkOperationPermission';
 import {
 	checkImportDataPermission,
+	checkInvalidateSelectionPermission,
 	checkSchemaTablePermission,
 	checkTableInvalidatePermission,
 	checkTablePutPermission,
@@ -316,14 +317,18 @@ export function useInstanceTablePutPermission(
 	return checkTablePutPermission(user?.role?.permission, databaseName, tableName);
 }
 
+/** With `selection`, whether `invalidate` may select by conditions on those attributes. */
 export function useInstanceTableInvalidatePermission(
 	entityId: EntityIds | undefined,
 	databaseName: string,
 	tableName: string,
+	selection?: { primaryKey: string | undefined; attributes: readonly string[] },
 ): boolean {
 	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
-	return checkTableInvalidatePermission(user?.role?.permission, databaseName, tableName);
+	return selection
+		? checkInvalidateSelectionPermission(user?.role?.permission, databaseName, tableName, selection)
+		: checkTableInvalidatePermission(user?.role?.permission, databaseName, tableName);
 }
 
 export function useInstanceImportDataPermission(

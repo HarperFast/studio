@@ -138,10 +138,11 @@ const selectableRows: Record<string, unknown>[] = [
 ];
 
 function SelectionHarness(
-	{ onRowClick, rows = selectableRows, resultSetKey = 'page-0' }: {
+	{ onRowClick, rows = selectableRows, resultSetKey = 'page-0', primaryKeyType }: {
 		onRowClick?: () => void;
 		rows?: Record<string, unknown>[];
 		resultSetKey?: string;
+		primaryKeyType?: string;
 	} = {},
 ) {
 	const columnFiltersForm = useForm<z.infer<typeof ColumnFiltersSchema>>({ defaultValues: {} });
@@ -160,6 +161,7 @@ function SelectionHarness(
 			pageIndex={0}
 			pageSize={20}
 			primaryKey="id"
+			primaryKeyType={primaryKeyType}
 			resultSetKey={resultSetKey}
 			tableIdentity="dev.dog"
 			rowSelection={{
@@ -261,6 +263,11 @@ describe('TableView row selection', () => {
 		);
 		render(<SelectionHarness rows={rows} />);
 		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([true, false, true, false, true]);
+	});
+
+	it('selects a row whose Float key is past the safe integer range, since a double holds it as stored', () => {
+		render(<SelectionHarness rows={[{ id: 2 ** 54 }, { id: 1.5 }]} primaryKeyType="Float" />);
+		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([false, false]);
 	});
 
 	it('will not select a row that only inherits its primary key from Object.prototype', () => {

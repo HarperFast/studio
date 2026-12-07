@@ -97,6 +97,40 @@ export function checkTableInvalidatePermission(
 }
 
 /**
+ * Harper also needs `read` on each condition attribute and on the primary key for `invalidate` with `conditions` from a
+ * role that scopes attributes, since the keys it acts on reveal which records match; an attribute such a role doesn't
+ * list is denied.
+ */
+export function checkInvalidateSelectionPermission(
+	permission: LocalRolePermission | undefined,
+	databaseName: string,
+	tableName: string,
+	selection: { primaryKey: string | undefined; attributes: readonly string[] },
+): boolean {
+	if (!permission || !checkTableInvalidatePermission(permission, databaseName, tableName)) {
+		return false;
+	}
+	if (permission.super_user === true) {
+		return true;
+	}
+	const table = getDatabasePermissionRecord(permission, databaseName, false)?.tables?.[tableName];
+	const scoped = [
+		...((table && 'attribute_permissions' in table && table.attribute_permissions) || []),
+		...((table && 'attribute_restrictions' in table && table.attribute_restrictions) || []),
+	];
+	if (!scoped.length) {
+		return true;
+	}
+	const { primaryKey, attributes } = selection;
+	return primaryKey !== undefined && [primaryKey, ...attributes].every((attribute) => {
+		const entries = scoped.filter((entry) => entry.attribute_name === attribute);
+		// `describe: false` hides the attribute, which Harper denies as not found
+		return entries.length > 0
+			&& entries.every((entry) => entry.read === true && (entry as { describe?: boolean }).describe !== false);
+	});
+}
+
+/**
  * Import Data needs the same insert grant Add Records needs, but its sources issue different
  * operations, so the allowlist half of the question differs.
  */

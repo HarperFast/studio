@@ -163,7 +163,6 @@ describe('useInvalidateTableRecords', () => {
 				.catch(() => undefined)
 		);
 
-		// the grid is read again without the request waiting for it
 		await vi.waitFor(() =>
 			expect(invalidatedKeys(invalidated)).toEqual([
 				searchByIdInvalidationKey('ins-1', 'data', 'dog'),
@@ -315,6 +314,13 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(typed('0x10', 'BigInt'), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(typed('12abc', 'Int'), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(typed('1.5', 'Int'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('1.5', 'Long'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('42.000000000000001', 'BigInt'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('1e-400', 'Float'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('0x10', 'Float'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('0.0', 'Float'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: 0 },
+		]);
 		expect(invalidateConditionsFor(typed('16', 'BigInt'), stored)).toEqual([
 			{ attribute: 'age', comparator: 'equals', value: 16 },
 		]);
@@ -334,6 +340,7 @@ describe('invalidateConditionsFor', () => {
 		} as never;
 		const byOwner = (value: string) => [translateColumnFilterToSearchCondition('owner', value, undefined, owner)];
 		expect(invalidateConditionsFor(byOwner('.id 0x10'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(byOwner('.id 42.000000000000001'), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(byOwner('.id 16'), stored)).toEqual([
 			{ attribute: 'ownerId', comparator: 'equals', value: 16 },
 		]);

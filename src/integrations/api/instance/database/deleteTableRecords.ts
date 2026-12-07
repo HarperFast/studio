@@ -1,9 +1,9 @@
-import { InstanceClientConfig, InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
 import { namesTable } from './namesTable';
 
-interface DeleteTableRecordsData extends InstanceClientConfig {
+interface DeleteTableRecordsData extends InstanceClientIdConfig {
 	databaseName: string;
 	tableName: string;
 	hashValues: unknown[];
