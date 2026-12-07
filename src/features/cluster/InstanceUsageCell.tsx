@@ -7,7 +7,6 @@ import { MetricUsage, USAGE_WINDOW_MINUTES } from './useClusterInstanceUsage';
 const WARNING_PERCENT = 80;
 const CRITICAL_PERCENT = 95;
 
-/** Fill and track are steps of one hue, so the severity reads across the whole bar. */
 function meterTone(percent: number) {
 	if (percent >= CRITICAL_PERCENT) {
 		return { fill: 'bg-destructive', track: 'bg-destructive/25' };
@@ -42,6 +41,7 @@ function UsageMeter({ label, percent, detail }: { label: string; percent: number
 			<TooltipTrigger asChild>
 				<div
 					role="meter"
+					tabIndex={0}
 					aria-label={label}
 					aria-valuemin={0}
 					aria-valuemax={100}
@@ -64,7 +64,7 @@ function Unavailable({ reason }: { reason: string }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<span className="text-muted-foreground">
+				<span tabIndex={0} className="text-muted-foreground">
 					<span aria-hidden="true">—</span>
 					<span className="sr-only">{reason}</span>
 				</span>
@@ -90,7 +90,6 @@ function pluralize(count: number, noun: string) {
 	return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/** Two lines fit the height the row's sign-in buttons already give it. */
 function ResourceCell({ children, detail }: { children: ReactNode; detail: ReactNode }) {
 	return (
 		<div className="flex flex-col">

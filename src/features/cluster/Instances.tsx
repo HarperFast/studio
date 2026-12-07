@@ -100,8 +100,6 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 		[instances, filter],
 	);
 	const usage = useClusterInstanceUsage({ clusterId, members, isSelfManaged });
-	// Usage rides on the rows rather than in the column definitions: `flexRender` mounts each `cell` function as a
-	// component, so rebuilding the columns every minute would remount every cell and restart each row's status poll.
 	const rows = useMemo(
 		(): InstanceRow[] =>
 			usage.visible
@@ -146,7 +144,6 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 					size: 1,
 					minSize: 1,
 					enableSorting: true,
-					// Problems first, then work in progress.
 					sortFn: (a, b) =>
 						statusRank(a.original.status) - statusRank(b.original.status)
 						|| (a.original.status ?? '').localeCompare(b.original.status ?? ''),
@@ -187,7 +184,6 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 				},
 				!isSelfManaged && {
 					id: 'cpu',
-					// Without usage the allotment is all there is to sort by.
 					accessorFn: usage.visible
 						? ({ usage }) => usage?.cpu.kind === 'measured' ? usage.cpu.percent : undefined
 						: ({ cpuCores }) => cpuCores,

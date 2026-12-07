@@ -37,7 +37,6 @@ export function supportsClusterInstanceUsage(harperVersion: string | undefined):
 		|| (harperVersion.startsWith('5.1.') && wasAReleasedBeforeB('5.1.20', harperVersion));
 }
 
-/** Each node's CPU time per wall-clock time over the window, in cores. */
 export function summarizeCpuUsage(rows: readonly ResourceUsageRow[]): NodeReadings {
 	const cpu = new Map<string, { weighted: number; weight: number }>();
 	for (const row of rows) {
@@ -54,7 +53,6 @@ export function summarizeCpuUsage(rows: readonly ResourceUsageRow[]): NodeReadin
 	return Object.fromEntries([...cpu].map(([node, { weighted, weight }]) => [node, weighted / weight]));
 }
 
-/** Each node's newest resident memory sample, in bytes. */
 export function summarizeMemoryUsage(rows: readonly MainThreadRow[]): NodeReadings {
 	const rss = new Map<string, { id: number; bytes: number }>();
 	for (const row of rows) {
@@ -110,7 +108,7 @@ export function getClusterInstanceUsageQueryOptions(
 				start_time: end_time - USAGE_WINDOW_MS,
 				end_time,
 				replicated: true,
-			}, { signal });
+			}, { signal, skipGatewayRetry: true });
 			return summarize(data ?? []);
 		},
 	});

@@ -99,6 +99,10 @@ describe('getClusterInstanceUsageQueryOptions', () => {
 				end_time: 1_000_000_000,
 				replicated: true,
 			}]);
+			// A gateway replay would fan out to every peer again; the query retries once on its own.
+			expect(post.mock.calls.map((call) => (call as unknown[])[2])).toEqual([
+				expect.objectContaining({ skipGatewayRetry: true }),
+			]);
 		},
 	);
 });

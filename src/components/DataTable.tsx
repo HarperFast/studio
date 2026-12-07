@@ -12,7 +12,6 @@ interface DataTableProps<TData extends RowData> {
 	/** Optionally wrap each rendered row, e.g. with a right-click context menu. */
 	renderRowWrapper?: (rowData: TData, row: ReactNode) => ReactNode;
 	emptyMessage?: ReactNode;
-	/** Keys rows by identity rather than position, so a row keeps its own state when `data` is filtered. */
 	getRowId?: (rowData: TData) => string;
 }
 

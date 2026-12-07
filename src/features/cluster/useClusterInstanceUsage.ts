@@ -1,3 +1,4 @@
+import { isRunning } from '@/components/ui/utils/badgeStatus';
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
@@ -9,8 +10,8 @@ import {
 	USAGE_WINDOW_MS,
 	UsageMetric,
 } from '@/integrations/api/instance/status/getClusterInstanceUsage';
-import { useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo } from 'react';
 
 const BYTES_PER_MIB = 1024 * 1024;
 
@@ -33,7 +34,6 @@ export interface InstanceUsage {
 
 export const USAGE_WINDOW_MINUTES = USAGE_WINDOW_MS / 60_000;
 
-/** Central manager keeps terminated members in the roster; one still answers its peers until its teardown is confirmed. */
 function mayAnswer(instance: Instance) {
 	if (instance.status === 'REMOVED') {
 		return false;
@@ -48,12 +48,12 @@ function runningVersionSupported(instance: Instance): boolean {
 }
 
 function useMetricReadings(params: InstanceClientIdConfig, metric: UsageMetric, enabled: boolean) {
-	const { data, dataUpdatedAt, isError, isPending, isFetching } = useQuery(
+	const { data, dataUpdatedAt, isError, isPending, isFetching, fetchStatus } = useQuery(
 		getClusterInstanceUsageQueryOptions(params, metric, enabled),
 	);
 	// Readings cached from before the query paused (every instance stopped) would otherwise show while it refetches.
 	const readings = data && Date.now() - dataUpdatedAt < USAGE_WINDOW_MS ? data : undefined;
-	const loading = !readings && (isPending || isFetching);
+	const loading = !readings && (isPending || isFetching || fetchStatus === 'paused');
 	return useMemo(() => ({ readings, isError, loading }), [readings, isError, loading]);
 }
 
@@ -98,11 +98,18 @@ export function useClusterInstanceUsage(
 		return {
 			// Stopped members count too: one can start inside a poll interval and would then scan its history.
 			everyNodeSupported: answering.length > 0 && answering.every(runningVersionSupported),
-			anyMeasurable: answering.some((instance) => instance.status === 'RUNNING' && !instance.useSharedProcess),
+			anyMeasurable: answering.some((instance) => isRunning(instance.status) && !instance.useSharedProcess),
 		};
 	}, [members, enabled]);
 	const instanceParams = useInstanceClientIdParams({ clusterId, forceFabricConnect: true });
 	const read = enabled && everyNodeSupported && anyMeasurable;
+	const queryClient = useQueryClient();
+	// Disabling a query leaves an in-flight read, gateway replays included, free to fan out after the gate closes.
+	useEffect(() => {
+		if (!read) {
+			void queryClient.cancelQueries({ queryKey: ['cluster_instance_usage', instanceParams.entityId] });
+		}
+	}, [read, queryClient, instanceParams.entityId]);
 	const cpu = useMetricReadings(instanceParams, 'cpu', read);
 	const memory = useMetricReadings(instanceParams, 'memory', read);
 
@@ -118,7 +125,7 @@ export function useClusterInstanceUsage(
 			return unavailable('Runs in a shared process, so its usage can’t be told apart');
 		}
 		// Ahead of the readings, which React Query keeps after the instance stops.
-		if (instance.status !== 'RUNNING') {
+		if (!isRunning(instance.status)) {
 			return unavailable('Not running');
 		}
 		const node = instance.replicationFqdn;
