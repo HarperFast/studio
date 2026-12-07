@@ -182,6 +182,20 @@ describe('formatRecordLiteralForViewing', () => {
 });
 
 describe('tryParseRecordLiteral', () => {
+	it('refuses an over-budget literal before decoding it', () => {
+		const budget = "The editor can't save more than 1 MiB of binary data";
+		const over = '00'.repeat(MAX_EDITABLE_BYTES);
+		for (
+			const text of [
+				`{"id": 1, "b": Uint8Array.fromHex("zz${over}")}`,
+				`{"id": 1, "b": Uint8Array.fromBase64("!${'A'.repeat(((MAX_EDITABLE_BYTES + 3) * 4) / 3)}")}`,
+				`{"id": 1, "b": new Uint8Array([${'0,'.repeat(MAX_EDITABLE_BYTES + 1)}999])}`,
+			]
+		) {
+			expect(tryParseRecordLiteral(text)).toMatchObject({ ok: false, error: { message: budget } });
+		}
+	});
+
 	it('refuses more binary than the editor could reopen, summed across every literal', () => {
 		const hex = (bytes: number) => '00'.repeat(bytes);
 		expect(tryParseRecordLiteral(`{"id": 1, "b": Uint8Array.fromHex("${hex(MAX_EDITABLE_BYTES)}")}`).ok).toBe(true);

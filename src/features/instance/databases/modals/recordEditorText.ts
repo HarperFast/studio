@@ -66,8 +66,12 @@ function showBlobsAsText(
 	for (const attribute of blobAttributes) {
 		const value = Object.hasOwn(record, attribute) ? record[attribute] : undefined;
 		if (typeof value === 'string') {
-			// Over JSON a Blob arrives as its text.
-			budget.bytes += value.length;
+			budget.bytes += utf8Length(value, MAX_EDITABLE_BYTES - budget.bytes);
+			if (budget.bytes > MAX_EDITABLE_BYTES) {
+				// The budget is already spent, so the formatter writes its over-budget placeholder for this.
+				shown ??= { ...record };
+				shown[attribute] = new Uint8Array(0);
+			}
 		} else if (value instanceof Uint8Array && budget.bytes + value.byteLength <= MAX_EDITABLE_BYTES) {
 			const text = decodeText(value);
 			if (text !== undefined) {
@@ -78,6 +82,25 @@ function showBlobsAsText(
 		}
 	}
 	return shown ?? record;
+}
+
+/** UTF-8 length of `text`, counted only until it passes `limit`. */
+function utf8Length(text: string, limit: number): number {
+	let bytes = 0;
+	for (let index = 0; index < text.length && bytes <= limit; index++) {
+		const unit = text.charCodeAt(index);
+		if (unit < 0x80) {
+			bytes += 1;
+		} else if (unit < 0x800) {
+			bytes += 2;
+		} else if ((unit & 0xfc00) === 0xd800 && (text.charCodeAt(index + 1) & 0xfc00) === 0xdc00) {
+			bytes += 4;
+			index++;
+		} else {
+			bytes += 3;
+		}
+	}
+	return bytes;
 }
 
 function decodeText(bytes: Uint8Array): string | undefined {

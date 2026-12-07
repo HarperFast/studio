@@ -579,6 +579,15 @@ describe('EditTableRowModal', () => {
 		expect(screen.getByRole('button', { name: /Delete Record/i }).hasAttribute('disabled')).toBe(true);
 	});
 
+	it.each([
+		['a save', { isUpdateTableRecordsPending: true }],
+		['a delete', { isDeleteTableRecordsPending: true }],
+	])('locks the editor while %s is in flight, since settling closes the dialog', (_, pending) => {
+		renderAddressableModal({ data: [{ id: 'abc-123', name: 'Ada' }], ...pending });
+
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+	});
+
 	it('disables Save Changes while a delete is in flight', () => {
 		renderModal({ isDeleteTableRecordsPending: true });
 
@@ -1056,6 +1065,18 @@ describe('EditTableRowModal', () => {
 				fireEvent.click(saveButton());
 
 				expect(onSaveChanges).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith("notes can't be edited here", expect.anything());
+			});
+
+			it('refuses clearing it while removing another attribute, as an edit to it is refused', () => {
+				const onReplaceRecord = vi.fn();
+				renderAddressableModal({ data: [withBlob], encoding: 'cbor', blobAttributes: ['notes'], onReplaceRecord });
+
+				editText('"notes": "hello"', '"notes": null');
+				editText(',\n        "city": "London"', '');
+				fireEvent.click(saveButton());
+
+				expect(onReplaceRecord).not.toHaveBeenCalled();
 				expect(toast.error).toHaveBeenCalledWith("notes can't be edited here", expect.anything());
 			});
 

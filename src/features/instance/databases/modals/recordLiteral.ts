@@ -548,6 +548,7 @@ class LiteralParser {
 				this.fail('A byte is a whole number from 0 to 255', start);
 			}
 			bytes.push(byte);
+			this.refuseBinaryPast(bytes.length, listStart);
 			this.skipWhitespace();
 			if (this.consume(']')) {
 				return this.chargeBinary(Uint8Array.from(bytes), listStart);
@@ -572,6 +573,10 @@ class LiteralParser {
 		const encoded = this.parseString();
 		this.skipWhitespace();
 		this.expect(')', 'Expected ")"');
+		this.refuseBinaryPast(
+			method === 'fromHex' ? Math.floor(encoded.length / 2) : base64Length(encoded),
+			argumentStart,
+		);
 		const bytes = method === 'fromHex' ? hexToBytes(encoded) : base64ToBytes(encoded);
 		if (!bytes) {
 			this.fail(
@@ -586,11 +591,15 @@ class LiteralParser {
 
 	/** Held to the formatter's budget: past it, the record would reopen view-only. */
 	private chargeBinary(bytes: Uint8Array, start: number): Uint8Array {
+		this.refuseBinaryPast(bytes.byteLength, start);
 		this.binaryBytes += bytes.byteLength;
-		if (this.binaryBytes > MAX_EDITABLE_BYTES) {
+		return bytes;
+	}
+
+	private refuseBinaryPast(bytes: number, start: number): void {
+		if (this.binaryBytes + bytes > MAX_EDITABLE_BYTES) {
 			this.fail(`The editor can't save ${tooMuchBinary()}`, start);
 		}
-		return bytes;
 	}
 
 	private skipWhitespace(): void {
@@ -669,5 +678,15 @@ function base64ToBytes(encoded: string): Uint8Array | undefined {
 	} catch {
 		return undefined;
 	}
-	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+/** The bytes a base64 string decodes to, read from its length. */
+function base64Length(encoded: string): number {
+	const digits = encoded.replace(/[\s=]+/g, '').length;
+	return Math.floor((digits * 3) / 4);
 }

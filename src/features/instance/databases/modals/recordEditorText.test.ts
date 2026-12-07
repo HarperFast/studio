@@ -47,6 +47,26 @@ describe('recordEditorText', () => {
 		expect(readOnly?.addressable).toBe(true);
 	});
 
+	it('counts string Blob text by its UTF-8 size, not its length', () => {
+		const notes = '漢'.repeat(400_000);
+		expect(notes.length).toBeLessThan(MAX_EDITABLE_BYTES);
+
+		expect(recordEditorText([{ id: 1, notes }], 'id', ['notes']).readOnly?.addressable).toBe(true);
+		expect(recordEditorText([{ id: 1, notes: '漢'.repeat(300_000) }], 'id', ['notes']).readOnly).toBeUndefined();
+	});
+
+	it('shows a placeholder for string Blob text past the budget instead of writing it out', () => {
+		const { text: shown } = recordEditorText(
+			[{ id: 1, notes: 'a'.repeat(4 << 20), summary: 'short' }],
+			'id',
+			['notes', 'summary'],
+		);
+
+		expect(shown.length).toBeLessThan(1000);
+		expect(shown).toContain('"notes": /* more than 1 MiB of binary data */');
+		expect(shown).toContain('"summary": /* more than 1 MiB of binary data */');
+	});
+
 	it('shows text Blobs within the budget as text', () => {
 		const { readOnly } = recordEditorText(
 			[{ id: 1, notes: text(512 << 10), summary: text(400 << 10) }],

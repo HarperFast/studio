@@ -121,7 +121,7 @@ export function AddTableRowModal({
 					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });
 					return;
 				}
-				const skipped = skippedAnswer.map(String);
+				const skipped = skippedAnswer.map(keyText);
 				if (mounted.current) {
 					if (!skipped.length) {
 						setIsModalOpen(false);
@@ -283,5 +283,13 @@ function defaultByAttributeType(type: InstanceAttribute['type'], encoding: Recor
 			return encoding === 'cbor' ? new Uint8Array() : null;
 		default:
 			return null;
+	}
+}
+
+function keyText(key: unknown): string {
+	try {
+		return String(key);
+	} catch {
+		return '(unreadable key)';
 	}
 }

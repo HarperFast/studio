@@ -316,6 +316,19 @@ export function EditTableRowModal({
 			);
 			return;
 		}
+		// `update` merges, so it is sent only what changed. The baseline is the records as the editor shows
+		// them, so a value shown in a different form (a Blob as text) never reads as an edit.
+		const changes = changedRecordAttributes(editorText?.records ?? [], records, primaryKey);
+		const editedBlobs = [...new Set(changes.flatMap(({ changed }) => changed))]
+			.filter((attribute) => blobAttributes?.includes(attribute));
+		if (editedBlobs.length) {
+			toast.error(`${listed(editedBlobs)} can't be edited here`, {
+				description: `Studio can only write a Blob as text/plain, so saving would change ${
+					editedBlobs.length === 1 ? 'its' : 'their'
+				} stored content type. Put the value back to save your other changes.`,
+			});
+			return;
+		}
 		// Removals go to `put` (a replace); everything else keeps merging through `update`.
 		// See `removedRecordAttributes` for why the split matters.
 		const removals = removedRecordAttributes(editableRecords, records, primaryKey);
@@ -370,21 +383,8 @@ export function EditTableRowModal({
 			onReplaceRecord(records);
 			return;
 		}
-		// `update` merges, so it is sent only what changed. The baseline is the records as the editor shows
-		// them, so a value shown in a different form (a Blob as text) never reads as an edit.
-		const changes = changedRecordAttributes(editorText?.records ?? [], records, primaryKey);
 		if (!changes.length) {
 			setIsModalOpen(false);
-			return;
-		}
-		const editedBlobs = [...new Set(changes.flatMap(({ changed }) => changed))]
-			.filter((attribute) => blobAttributes?.includes(attribute));
-		if (editedBlobs.length) {
-			toast.error(`${listed(editedBlobs)} can't be edited here`, {
-				description: `Studio can only write a Blob as text/plain, so saving would change ${
-					editedBlobs.length === 1 ? 'its' : 'their'
-				} stored content type. Put the value back to save your other changes.`,
-			});
 			return;
 		}
 		const updates = changes.map(({ record }) => record);
@@ -494,7 +494,7 @@ export function EditTableRowModal({
 								theme={monacoTheme}
 								// Read-only while the next record loads too: there is no record to edit yet, and
 								// anything typed would be overwritten the moment it arrives.
-								options={{ readOnly: isReadOnly || !data, automaticLayout: true }}
+								options={{ readOnly: isReadOnly || !data || isWritePending, automaticLayout: true }}
 								value={editorValue}
 								onMount={onEditorMount}
 								onChange={(updatedValue) => {

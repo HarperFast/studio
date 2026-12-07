@@ -186,6 +186,18 @@ describe('AddTableRowModal', () => {
 		expect(await screen.findByText('5')).toBeTruthy();
 	});
 
+	it('settles its toast even when a skipped key cannot be turned into text', async () => {
+		vi.mocked(toast.loading).mockReturnValueOnce('adding');
+		mutate.mockReturnValueOnce(Promise.resolve({ inserted_hashes: [], skipped_hashes: [Object.create(null)] }));
+		renderModal();
+
+		fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"id":5}' } });
+		fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+		expect(await screen.findByText('(unreadable key)')).toBeTruthy();
+		expect(toast.warning).toHaveBeenCalledWith('Warning!', expect.objectContaining({ id: 'adding' }));
+	});
+
 	it('locks the editor while the insert is in flight, since success closes the dialog', () => {
 		renderModal();
 		expect((screen.getByTestId('editor') as HTMLTextAreaElement).readOnly).toBe(false);
