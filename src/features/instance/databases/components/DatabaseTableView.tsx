@@ -524,7 +524,6 @@ export function DatabaseTableView({
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
 	const shownFilter = useFilteredList ? appliedSearchConditions : null;
-	// Harper selects the records itself, so the actions reach every match rather than the page on screen.
 	const invalidateMatchingConditions = useMemo(
 		() =>
 			canInvalidateRecords && shownFilter

@@ -61,8 +61,9 @@ const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
 };
 
 /**
- * A filter as `invalidate` takes it, or undefined when Harper would refuse it: `invalidate` tests only a table's own
- * stored attributes, so not a relationship path or a computed attribute.
+ * A filter as `invalidate` takes it, or undefined when Harper would refuse it or it can't be sent as typed:
+ * `invalidate` tests only a table's own stored attributes, so not a relationship path or a computed attribute, and a
+ * number past `Number.MAX_SAFE_INTEGER` was rounded to a neighbour, while JSON sends one that isn't finite as null.
  */
 export function invalidateConditionsFor(
 	conditions: SearchCondition[],
@@ -73,12 +74,23 @@ export function invalidateConditionsFor(
 		const comparator = Object.hasOwn(INVALIDATE_COMPARATORS, search_type)
 			? INVALIDATE_COMPARATORS[search_type]
 			: undefined;
-		if (typeof search_attribute !== 'string' || !comparator || !isStoredAttribute(search_attribute)) {
+		if (
+			typeof search_attribute !== 'string'
+			|| !comparator
+			|| !isStoredAttribute(search_attribute)
+			|| !isExactOperand(search_value)
+		) {
 			return undefined;
 		}
 		translated.push({ attribute: search_attribute, comparator, value: search_value });
 	}
 	return translated.length ? translated : undefined;
+}
+
+function isExactOperand(value: unknown): boolean {
+	return Array.isArray(value)
+		? value.every(isExactOperand)
+		: typeof value !== 'number' || Math.abs(value) <= Number.MAX_SAFE_INTEGER;
 }
 
 interface InvalidateTableRecordsResponse {
@@ -166,9 +178,9 @@ export async function invalidateTableRecords(
 			...(conditions ? { conditions, operator: 'and' } : { ids }),
 			refresh,
 		},
-		// Harper bounds a refresh by its own operations API timeout, which can outlast Studio's default; this bound
-		// only ends a wait on a dead connection.
-		refresh ? { timeout: REFRESH_TIMEOUT_MS } : undefined,
+		// Harper bounds a refresh, and a selection by conditions, by its own operations API timeout, which can outlast
+		// Studio's default; this bound only ends a wait on a dead connection.
+		refresh || conditions ? { timeout: REFRESH_TIMEOUT_MS } : undefined,
 	);
 	return data;
 }

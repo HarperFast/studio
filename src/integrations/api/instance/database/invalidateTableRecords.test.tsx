@@ -76,6 +76,13 @@ describe('invalidateTableRecords', () => {
 		});
 	});
 
+	it('gives a selection by conditions the longer timeout too, since Harper bounds it by its own', async () => {
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: [] } });
+		const conditions = [{ attribute: 'breed', comparator: 'equals', value: 'Husky' }];
+		await invalidateTableRecords({ ...request, instanceClient: { post } as never, conditions, refresh: false });
+		expect(post.mock.calls[0][2]).toEqual({ timeout: 300_000 });
+	});
+
 	it("gives a refresh longer than Studio's default timeout, since Harper bounds it by its own", async () => {
 		const post = vi.fn().mockResolvedValue({ data: { refreshed_hashes: ['a'] } });
 		await invalidateTableRecords({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true });
@@ -279,6 +286,15 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor([breed, { ...breed, search_attribute: 'ageInMonths' }], stored)).toBeUndefined();
 		expect(invalidateConditionsFor([{ ...breed, search_type: 'toString' as never }], stored)).toBeUndefined();
 		expect(invalidateConditionsFor([], stored)).toBeUndefined();
+	});
+
+	it("offers nothing for a number that can't be sent as typed: one rounded past the safe range, or one not finite", () => {
+		const age = (search_value: unknown) => [{ search_attribute: 'age', search_type: 'equals' as const, search_value }];
+		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER + 2), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(age([1, 2 ** 60]), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(age(NaN), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(age(-Infinity), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER), stored)).toHaveLength(1);
 	});
 });
 
