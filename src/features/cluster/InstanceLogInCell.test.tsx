@@ -87,6 +87,20 @@ describe(InstanceLogInCell, () => {
 		expect(screen.queryByRole('dialog')).toBeNull();
 	});
 
+	it('closes an open help dialog when the instance moves from stopped to an error state', () => {
+		state.user = member(true);
+		const { rerender } = renderCell('STOPPED');
+		fireEvent.click(help()!);
+		expect(screen.getByText(/while it's stopped/)).toBeTruthy();
+		rerender(
+			<InstanceLogInCell
+				isSelfManaged={false}
+				instance={{ id: 'ins-c', name: 'primary', status: 'ERROR', instanceFqdn: 'ins-c.example.com' } as Instance}
+			/>,
+		);
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
 	it.each(['STOPPING', 'STARTING', 'RESTARTING'])('waits out %s without offering help', (status) => {
 		state.user = member(true);
 		renderCell(status);

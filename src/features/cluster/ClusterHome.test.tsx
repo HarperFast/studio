@@ -232,6 +232,18 @@ describe(ClusterHome, () => {
 		expect(toastError.mock.calls[0][1].description).toBeUndefined();
 	});
 
+	it('keeps the safe-mode hint for staff who can connect to the instances read-only', async () => {
+		viewer.containerOps = true;
+		viewer.instanceUpdate = false;
+		viewer.readOnlyConnect = true;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][1].description).toContain('from the Instances page');
+	});
+
 	it('stays quiet when a sign-out interrupts connecting', async () => {
 		const connect = vi.spyOn(authStore, 'establishFabricConnectAuth')
 			.mockRejectedValue(Object.assign(new Error('signed out'), { name: 'SignedOutWhileConnectingError' }));

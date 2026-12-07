@@ -102,9 +102,11 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 	const navigate = useNavigate();
 	const { user, isLoading } = useInstanceAuth(cluster.id);
 	const [isConnecting, setIsConnecting] = useState(false);
-	const canFabricConnect = useStaffPermission('cluster:connectReadOnly') || update;
+	const hasStaffReadOnlyConnect = useStaffPermission('cluster:connectReadOnly');
+	const canFabricConnect = hasStaffReadOnlyConnect || update;
 	const canRunContainerOps = useContainerOpsPermission(cluster.organizationId);
 	const { update: canUpdateInstances } = useOrganizationClusterInstancePermissions(cluster.organizationId, cluster.id);
+	const canConnectToInstances = hasStaffReadOnlyConnect || canUpdateInstances;
 
 	const clusterHost = cluster.domains?.[0]?.domain || cluster.fqdn || '';
 	const [copyHostName, copyApiUrl] = useCopyToClipboard(clusterHost, clusterHost ? `https://${clusterHost}` : '');
@@ -130,7 +132,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 			}
 			if (update) {
 				toast.error('Could not connect to this cluster through Fabric Connect.', {
-					description: !canUpdateInstances
+					description: !canConnectToInstances
 						? undefined
 						: canRunContainerOps
 						? 'If an instance is stopped, or an application keeps Harper from starting, start or restart that instance in safe mode from the Instances page, then Fabric Connect to it to read its logs.'
@@ -143,7 +145,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 		} finally {
 			setIsConnecting(false);
 		}
-	}, [canRunContainerOps, canUpdateInstances, cluster, router, update]);
+	}, [canConnectToInstances, canRunContainerOps, cluster, router, update]);
 
 	const onDirectSignIn = useCallback(() => {
 		authStore.setUserForEntity(cluster, null);
