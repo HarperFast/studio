@@ -292,7 +292,7 @@ table's own stored attributes, so a filter on a relationship path, a computed at
 doesn't list offers neither action rather than draw a 400. Nor does a number Harper would not get as typed: one past
 `Number.MAX_SAFE_INTEGER`, one not finite, -0, or one parsing changed: other text such as `0x10` (0), anything but
 digits on an integer column, or a Float that underflowed to 0. The grid filters on that number, but the confirmation
-would print it in place of what was typed (`isReparsedOperand`). An Advanced Filter needs no mark: once applied, Browse shows its summary from the values sent, so the confirmation prints what is on screen. Nor does a filter applied without a condition that
+would print it in place of what was typed (`isReparsedOperand`). The Advanced Filter's builder marks its values by the same rule, a value read back into it keeps its mark until its text is edited, and the JSON tab marks its conditions when a nonzero number underflowed to 0. A Float rounded to the nearest double is not marked: Harper parses those digits to the same number. Nor does a filter applied without a condition that
 failed to parse (`partialFilters`), since the rest match more records than the filter typed. A role that scopes
 attributes must also be able to read, and see, each condition attribute and the primary key, which Harper checks for a
 selection by conditions (`checkInvalidateSelectionPermission`).

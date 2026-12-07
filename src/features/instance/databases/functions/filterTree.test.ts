@@ -1,6 +1,10 @@
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
-import { SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
+import {
+	isReparsedOperand,
+	SearchCondition,
+	SearchFilter,
+} from '@/integrations/api/instance/database/getSearchByConditions';
 import { describe, expect, it } from 'vitest';
 import {
 	comparatorsFor,
@@ -215,6 +219,31 @@ describe('filterTreeToConditions', () => {
 		expect(filterTreeToConditions(newFilterGroup('and', [rule([], 'equals', '', '9')]), schema)).toEqual([]);
 	});
 
+	it('marks a number parsing changed, as the column filter does, and keeps the mark of one read back', () => {
+		const sent = filterTreeToConditions(
+			newFilterGroup('and', [
+				rule(['price'], 'equals', '1e-400'),
+				rule(['count'], 'equals', '0x10'),
+				rule(['count'], 'between', '1', '9.5'),
+				rule(['count'], 'equals', '42'),
+				rule(['price'], 'equals', '1.5'),
+				// Harper parses these digits to the same double
+				rule(['price'], 'equals', '1.0000000000000001'),
+			]),
+			schema,
+		) as SearchCondition[];
+		expect(sent.map(isReparsedOperand)).toEqual([true, true, true, false, false, false]);
+
+		const tree = conditionsToFilterTree([sent[0], sent[3]], schema);
+		expect((filterTreeToConditions(tree, schema) as SearchCondition[]).map(isReparsedOperand)).toEqual([true, false]);
+		const [underflowed] = tree.children as FilterRule[];
+		const edited = filterTreeToConditions(
+			updateFilterNode(tree, underflowed.id, (node) => editFilterRule(node as FilterRule, { value: '2' })),
+			schema,
+		) as SearchCondition[];
+		expect(edited.map(isReparsedOperand)).toEqual([false, false]);
+	});
+
 	it('sends a path longer than one join whole', () => {
 		expect(filterTreeToConditions(newFilterGroup('and', [rule(['brand', 'id', 'x'], 'equals', 'v')]), schema))
 			.toEqual([{ search_attribute: ['brand', 'id', 'x'], search_type: 'equals', search_value: 'v' }]);
@@ -379,6 +408,22 @@ describe('parseConditionsJson', () => {
 				: { operator: 'and', conditions: [nested(depth - 1)] };
 		expect(() => parseConditionsJson(JSON.stringify([nested(32)]))).not.toThrow();
 		expect(() => parseConditionsJson(JSON.stringify([nested(33)]))).toThrow(/groups nest more than 32 deep$/);
+	});
+
+	it('marks every condition when a nonzero number underflowed to 0, but not for digits in a string', () => {
+		const leaves = (filters: SearchFilter[]): SearchCondition[] =>
+			filters.flatMap((filter) => 'operator' in filter ? leaves(filter.conditions) : [filter]);
+		const marked = (value: string) =>
+			leaves(
+				parseConditionsJson(
+					`[{"search_attribute":"name","search_type":"equals","search_value":"a"},{"operator":"or","conditions":[{"search_attribute":"price","search_type":"equals","search_value":${value}},{"search_attribute":"count","search_type":"equals","search_value":3}]}]`,
+				),
+			).map(isReparsedOperand);
+		expect(marked('1e-400')).toEqual([true, true, true]);
+		expect(marked('-2.5E-500')).toEqual([true, true, true]);
+		for (const value of ['0', '0.0', '0e5', '1.5', '"1e-400"', '"a \\" 1e-400"']) {
+			expect(marked(value)).toEqual([false, false, false]);
+		}
 	});
 
 	it('refuses a number JSON would send as null, however deep in the value', () => {

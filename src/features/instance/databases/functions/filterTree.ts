@@ -2,8 +2,12 @@ import { columnOffer } from '@/features/instance/databases/functions/columnInfo'
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
 import {
+	castAsTyped,
 	castFilterValue,
+	isReparsedOperand,
 	isSearchGroup,
+	markReparsedOperand,
+	parsedAsTyped,
 	SearchComparator,
 	SearchCondition,
 	SearchFilter,
@@ -128,6 +132,8 @@ export interface FilterRule {
 	typedValue?: unknown;
 	typedValueTo?: unknown;
 	typedPath?: string[];
+	/** a typed value read back from a filter whose operand parsing changed keeps that mark */
+	typedReparsed?: boolean;
 }
 
 export interface FilterGroup {
@@ -257,8 +263,10 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 	const attribute = attributeAt(rule.path, schema);
 	const typedHere = samePath(rule.path, rule.typedPath);
 	const matchesText = TEXT_COMPARATORS.includes(rule.comparator);
+	let reparsed = false;
 	const cast = (value: string, typed: unknown) => {
 		if (typedHere && typed !== undefined && (!matchesText || typeof typed === 'string')) {
+			reparsed ||= rule.typedReparsed === true;
 			return typed;
 		}
 		if (!value.trim().length) {
@@ -268,7 +276,10 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 			return value.trim();
 		}
 		try {
-			return castFilterValue(value.trim(), attribute);
+			const typed = value.trim();
+			const castValue = castFilterValue(typed, attribute);
+			reparsed ||= !castAsTyped(typed, attribute, castValue);
+			return castValue;
 		} catch (error) {
 			throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -295,6 +306,9 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 	const problem = searchValueProblem(condition.search_type, condition.search_value);
 	if (problem) {
 		throw new Error(`${label}: ${COMPARATOR_LABELS[rule.comparator]} ${problem}.`);
+	}
+	if (reparsed) {
+		markReparsedOperand(condition);
 	}
 	return condition;
 }
@@ -401,7 +415,10 @@ function joinForForeignKey(path: string[], schema: FilterSchema | undefined): st
 function ruleFields(
 	condition: SearchCondition,
 	schema?: FilterSchema,
-): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo' | 'typedValue' | 'typedValueTo' | 'typedPath'> {
+): Pick<
+	FilterRule,
+	'path' | 'comparator' | 'value' | 'valueTo' | 'typedValue' | 'typedValueTo' | 'typedPath' | 'typedReparsed'
+> {
 	const path = joinForForeignKey(
 		Array.isArray(condition.search_attribute) ? [...condition.search_attribute] : [condition.search_attribute],
 		schema,
@@ -420,6 +437,7 @@ function ruleFields(
 			typedValue: from,
 			typedValueTo: to,
 			typedPath: path,
+			typedReparsed: isReparsedOperand(condition),
 		};
 	}
 	return {
@@ -429,6 +447,7 @@ function ruleFields(
 		valueTo: '',
 		typedValue: condition.search_value,
 		typedPath: path,
+		typedReparsed: isReparsedOperand(condition),
 	};
 }
 
@@ -481,7 +500,30 @@ export function parseConditionsJson(text: string): SearchFilter[] {
 	if (!Array.isArray(parsed)) {
 		throw new Error('Not a list of conditions: expected an array');
 	}
-	return parsed.map((filter, index) => parseFilter(filter, [index]));
+	const filters = parsed.map((filter, index) => parseFilter(filter, [index]));
+	if (!jsonNumbersKept(text)) {
+		filters.forEach(markLeaves);
+	}
+	return filters;
+}
+
+// JSON.parse keeps no source text, so a nonzero number it underflowed to 0 is found in the text; valid JSON has
+// digits outside its strings only in numbers
+function jsonNumbersKept(text: string): boolean {
+	for (const [, number] of text.matchAll(/"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g)) {
+		if (number !== undefined && !parsedAsTyped(number, Number(number), false)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function markLeaves(filter: SearchFilter): void {
+	if (isSearchGroup(filter)) {
+		filter.conditions.forEach(markLeaves);
+	} else {
+		markReparsedOperand(filter);
+	}
 }
 
 function parseFilter(filter: unknown, at: (string | number)[]): SearchFilter {

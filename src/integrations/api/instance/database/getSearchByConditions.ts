@@ -172,9 +172,13 @@ export function isReparsedOperand(condition: SearchCondition): boolean {
 	return reparsedOperands.has(condition);
 }
 
+export function markReparsedOperand(condition: SearchCondition): void {
+	reparsedOperands.add(condition);
+}
+
 // The grid filters on what parsing kept: '0x10' and '12abc' on 0 and 12, '42.000000000000001' on an integer column
 // on 42, and '1e-400' on 0.
-function parsedAsTyped(typed: string, parsed: number, integer: boolean): boolean {
+export function parsedAsTyped(typed: string, parsed: number, integer: boolean): boolean {
 	const literal = typed.trim();
 	if (integer) {
 		return /^[+-]?\d+$/.test(literal);
@@ -228,7 +232,7 @@ function translateFilterValue(
 	return condition;
 }
 
-function castAsTyped(typed: string, attribute: InstanceAttribute | undefined, cast: unknown): boolean {
+export function castAsTyped(typed: string, attribute: InstanceAttribute | undefined, cast: unknown): boolean {
 	switch (attribute?.type) {
 		case 'Int':
 		case 'BigInt':

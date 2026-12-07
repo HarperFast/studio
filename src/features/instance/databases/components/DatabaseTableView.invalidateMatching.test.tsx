@@ -312,6 +312,24 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 		expect(refreshMatching()).toBeNull();
 	});
 
+	it('is not offered for an advanced filter whose JSON had a nonzero number underflow to 0', async () => {
+		renderView();
+		await findCell('t2');
+		fireEvent.click(screen.getByRole('button', { name: /advanced filter/i }));
+		await screen.findByRole('dialog', { name: 'Filter Thing' });
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'JSON' }));
+		fireEvent.change(screen.getByRole('textbox', { name: 'Conditions as JSON' }), {
+			target: {
+				value: '[{"search_attribute":"name","search_type":"equals","search_value":"John"},'
+					+ '{"search_attribute":"age","search_type":"equals","search_value":1e-400}]',
+			},
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Apply Filter' }));
+		await vi.waitFor(() => expect(screen.queryByRole('cell', { name: 't2' })).toBeNull());
+		expect(invalidateMatching()).toBeNull();
+		expect(refreshMatching()).toBeNull();
+	});
+
 	it('is not offered to a role that may not read the attributes it selects on, though selection still is', async () => {
 		selection.allowed = false;
 		route.search = { filters: { name: 'John' } };
