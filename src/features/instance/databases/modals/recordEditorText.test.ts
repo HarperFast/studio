@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { recordEditorText } from './recordEditorText';
+import { MAX_EDITABLE_BYTES } from './recordLiteral';
 
 describe('recordEditorText', () => {
 	it('shows a Blob holding UTF-8 text as that text', () => {
@@ -22,6 +23,15 @@ describe('recordEditorText', () => {
 
 		expect(text).toContain('"notes": Uint8Array.fromHex("ff00")');
 		expect(text).toContain('"hash": Uint8Array.fromHex("61")');
+	});
+
+	it('opens a record view-only when a text Blob is larger than the editor takes', () => {
+		const notes = new Uint8Array(MAX_EDITABLE_BYTES + 1).fill(0x61);
+
+		const { text, readOnly } = recordEditorText([{ id: 1, notes }], 'id', ['notes']);
+
+		expect(text).toContain('"notes": /* more than 1 MiB of binary data */');
+		expect(readOnly?.addressable).toBe(true);
 	});
 
 	it('does not change the records it was given', () => {

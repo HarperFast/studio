@@ -1,4 +1,4 @@
-import { formatRecordLiteralForViewing } from './recordLiteral';
+import { formatRecordLiteralForViewing, MAX_EDITABLE_BYTES } from './recordLiteral';
 
 interface RecordEditorText {
 	text: string;
@@ -15,7 +15,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /**
  * Format the records the edit modal opens. A `Blob` attribute arrives over CBOR as bytes; it is shown as
  * the text it holds when that is valid UTF-8, which is how the JSON read showed it. The modal refuses to
- * write a Blob, so this is presentation only.
+ * write a Blob, so this is presentation only. A larger one stays bytes, so the record opens view-only.
  */
 export function recordEditorText(
 	records: readonly Record<string, unknown>[],
@@ -57,7 +57,7 @@ function showBlobsAsText(record: Record<string, unknown>, blobAttributes: readon
 	let shown: Record<string, unknown> | undefined;
 	for (const attribute of blobAttributes) {
 		const value = Object.hasOwn(record, attribute) ? record[attribute] : undefined;
-		const text = value instanceof Uint8Array ? decodeText(value) : undefined;
+		const text = value instanceof Uint8Array && value.byteLength <= MAX_EDITABLE_BYTES ? decodeText(value) : undefined;
 		if (text !== undefined) {
 			shown ??= { ...record };
 			shown[attribute] = text;
