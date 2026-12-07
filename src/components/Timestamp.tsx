@@ -1,10 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import {
-	formatCompactDate,
-	formatFullTimestamp,
-	formatRelativeTime,
-} from '@/features/organization/serviceAccounts/lib/timeText';
 import { cn } from '@/lib/cn';
+import { formatCompactDate, formatFullTimestamp, formatRelativeTime } from '@/lib/timeText';
 
 export function Timestamp(
 	{ value, format, className }: { value: string; format: 'date' | 'relative'; className?: string },

@@ -41,4 +41,28 @@ if (typeof globalThis.Element !== 'undefined') {
 	// also reports a non-zero size.
 	Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: 800 });
 	Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 600 });
+
+	// Since recharts 3.11.3 a chart sizes itself from clientWidth / clientHeight
+	// (recharts#7898), not getBoundingClientRect, and both DOMs report 0 for
+	// them. Fake them only on the two elements recharts measures that way, so
+	// tests that set their own clientWidth / clientHeight see the DOM's value.
+	// jsdom defines them on Element.prototype, happy-dom on HTMLElement.prototype:
+	// patch whichever prototype owns them.
+	const measuredByRecharts = (element: Element) =>
+		element.classList.contains('recharts-responsive-container') || element.classList.contains('recharts-wrapper');
+	const fakeChartSize = (name: 'clientWidth' | 'clientHeight', fallback: number) => {
+		let owner: object | null = HTMLElement.prototype;
+		while (owner && !Object.hasOwn(owner, name)) { owner = Object.getPrototypeOf(owner); }
+		owner ??= HTMLElement.prototype;
+		const original = Object.getOwnPropertyDescriptor(owner, name);
+		Object.defineProperty(owner, name, {
+			configurable: true,
+			get(this: Element) {
+				const size = original?.get?.call(this) ?? 0;
+				return size === 0 && measuredByRecharts(this) ? fallback : size;
+			},
+		});
+	};
+	fakeChartSize('clientWidth', 800);
+	fakeChartSize('clientHeight', 600);
 }

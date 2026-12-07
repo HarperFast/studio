@@ -1,9 +1,9 @@
+import { Timestamp } from '@/components/Timestamp';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { initialsOf } from '@/features/admin/apiToken/components/StaffUserCell';
 import { UserActionsMenu } from '@/features/admin/users/components/UserActionsMenu';
 import { AdminUser } from '@/features/admin/users/userAdminApi';
-import { Timestamp } from '@/features/organization/serviceAccounts/components/Timestamp';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { cn } from '@/lib/cn';
 import { CopyIcon, FingerprintIcon, MailIcon } from 'lucide-react';

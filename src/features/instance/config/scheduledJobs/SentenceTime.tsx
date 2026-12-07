@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatFullTimestamp, formatRelativeTime } from '@/features/organization/serviceAccounts/lib/timeText';
+import { formatFullTimestamp, formatRelativeTime } from '@/lib/timeText';
 
 export function SentenceTime({ value }: { value: string }) {
 	// `Intl.RelativeTimeFormat` throws on an invalid date; a bad timestamp from Harper must not take the page down.

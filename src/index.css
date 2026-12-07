@@ -396,6 +396,11 @@
 	}
 }
 
+/* Popper content that lets clicks through would still lose them to its positioning wrapper. */
+[data-radix-popper-content-wrapper]:has(> [data-click-through]) {
+	pointer-events: none;
+}
+
 .tsqd-open-btn-container {
 	margin-bottom: 22px;
 }

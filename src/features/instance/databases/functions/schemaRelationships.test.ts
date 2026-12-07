@@ -1,6 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { getSchemaRelationshipsQueryOptions, parseSchemaRelationships } from './schemaRelationships';
+import {
+	getSchemaRelationshipsQueryOptions,
+	parseSchemaRelationships,
+	parseSchemaTableFiles,
+} from './schemaRelationships';
 
 // The live anvils app schema this feature was built against.
 const anvilsSchema = `type Category @table @export @sealed {
@@ -133,5 +137,39 @@ type Pet @table(database: "${database}") {
 	it('ignores unparseable sources and tables without relationships', () => {
 		expect(parseSchemaRelationships(['type Broken @table {'])).toEqual({});
 		expect(parseSchemaRelationships(['type Plain @table { id: ID @primaryKey }'])).toEqual({});
+	});
+});
+
+describe('parseSchemaTableFiles', () => {
+	const at = (project: string, source: string) => ({ project, file: 'schema.graphql', source });
+
+	it('maps each table, under its database and @table name, to the files declaring it', () => {
+		const map = parseSchemaTableFiles([
+			at('anvils', anvilsSchema),
+			at('other', 'type Widget @table(database: "inventory", table: "widgets") { id: ID @primaryKey }'),
+		]);
+		expect(map.data.Category).toEqual([{ project: 'anvils', file: 'schema.graphql' }]);
+		expect(map.data.Product).toEqual([{ project: 'anvils', file: 'schema.graphql' }]);
+		expect(map.inventory.widgets).toEqual([{ project: 'other', file: 'schema.graphql' }]);
+		expect(Object.hasOwn(map.inventory, 'Widget')).toBe(false);
+	});
+
+	it('keeps every file that declares a table, once each', () => {
+		const book = 'type Book @table { id: ID @primaryKey }';
+		const map = parseSchemaTableFiles([at('a', book + '\n' + book), at('b', book)]);
+		expect(map.data.Book).toEqual([{ project: 'a', file: 'schema.graphql' }, { project: 'b', file: 'schema.graphql' }]);
+	});
+
+	it('leaves out types without @table and unparseable sources', () => {
+		expect(parseSchemaTableFiles([at('a', 'type Plain { id: ID }'), at('b', 'type Broken @table {')])).toEqual({});
+	});
+
+	it('keeps a __proto__ database or table an ordinary entry', () => {
+		const map = parseSchemaTableFiles([
+			at('a', 'type T @table(database: "__proto__", table: "constructor") { id: ID }'),
+		]);
+		expect(Object.hasOwn(map, '__proto__')).toBe(true);
+		expect(Object.hasOwn(map['__proto__'], 'constructor')).toBe(true);
+		expect(({} as Record<string, unknown>).constructor).toBe(Object);
 	});
 });
