@@ -68,7 +68,7 @@ export function DownInstanceConnectHelp({ instance }: { readonly instance: Insta
 						<strong>{verb} in safe mode</strong>{' '}
 						if an application, component, or config change keeps it from starting. Harper starts without your
 						applications and components, so you can Fabric Connect, read the Logs, and fix the application or the
-						Config. Then restart it normally.
+						Config. Then use Restart in this instance's row menu to bring them back.
 					</li>
 				</ul>
 				{!canRunContainerOps && (
@@ -78,7 +78,7 @@ export function DownInstanceConnectHelp({ instance }: { readonly instance: Insta
 					</p>
 				)}
 				<DialogFooter>
-					<div className="flex justify-end gap-3">
+					<div className="flex flex-wrap justify-end gap-3">
 						<Button type="button" variant="defaultOutline" onClick={() => setOpen(false)}>Close</Button>
 						{canRunContainerOps && (
 							<>

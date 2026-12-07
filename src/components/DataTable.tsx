@@ -11,8 +11,8 @@ interface DataTableProps<TData extends RowData> {
 	data: TData[];
 	/** Optionally wrap each rendered row, e.g. with a right-click context menu. */
 	renderRowWrapper?: (rowData: TData, row: ReactNode) => ReactNode;
-	/** Keys each row by identity rather than position, so a row's component state never passes to another
-	 *  record when the data reorders or shrinks. */
+	/** Must be unique within the table and stable across refetches: rows are keyed by it rather than by position,
+	 *  so a row's component state stays with its record when the data reorders or shrinks. */
 	getRowId?: (rowData: TData, index: number) => string;
 }
 

@@ -107,6 +107,11 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 	const canRunContainerOps = useContainerOpsPermission(cluster.organizationId);
 	const { update: canUpdateInstances } = useOrganizationClusterInstancePermissions(cluster.organizationId, cluster.id);
 	const canConnectToInstances = hasStaffReadOnlyConnect || canUpdateInstances;
+	const safeModeHint = !canConnectToInstances
+		? undefined
+		: canRunContainerOps
+		? 'If an instance is stopped, or an application keeps Harper from starting, start or restart that instance in safe mode from the Instances page, then Fabric Connect to it to read its logs.'
+		: 'If an instance is stopped, or an application keeps Harper from starting, ask an organization admin to start or restart it in safe mode, then Fabric Connect to it from the Instances page to read its logs.';
 
 	const clusterHost = cluster.domains?.[0]?.domain || cluster.fqdn || '';
 	const [copyHostName, copyApiUrl] = useCopyToClipboard(clusterHost, clusterHost ? `https://${clusterHost}` : '');
@@ -131,21 +136,17 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 				return;
 			}
 			if (update) {
-				toast.error('Could not connect to this cluster through Fabric Connect.', {
-					description: !canConnectToInstances
-						? undefined
-						: canRunContainerOps
-						? 'If an instance is stopped, or an application keeps Harper from starting, start or restart that instance in safe mode from the Instances page, then Fabric Connect to it to read its logs.'
-						: 'If an instance is stopped, or an application keeps Harper from starting, ask an organization admin to start or restart it in safe mode, then Fabric Connect to it from the Instances page to read its logs.',
-				});
+				toast.error('Could not connect to this cluster through Fabric Connect.', { description: safeModeHint });
 			} else {
 				const { title, description } = describeError(err);
-				toast.error(`Read-only access unavailable: ${title}`, { description });
+				toast.error(`Read-only access unavailable: ${title}`, {
+					description: [description, safeModeHint].filter(Boolean).join(' ') || undefined,
+				});
 			}
 		} finally {
 			setIsConnecting(false);
 		}
-	}, [canConnectToInstances, canRunContainerOps, cluster, router, update]);
+	}, [cluster, router, safeModeHint, update]);
 
 	const onDirectSignIn = useCallback(() => {
 		authStore.setUserForEntity(cluster, null);

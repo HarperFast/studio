@@ -233,15 +233,20 @@ describe(ClusterHome, () => {
 	});
 
 	it('keeps the safe-mode hint for staff who can connect to the instances read-only', async () => {
-		viewer.containerOps = true;
+		viewer.update = false;
 		viewer.instanceUpdate = false;
 		viewer.readOnlyConnect = true;
-		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(
+			new DirectConnectionRequiredError('unreachable'),
+		);
 		await renderHome({ ...base, status: 'STOPPED' });
 		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
 
 		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-		expect(toastError.mock.calls[0][1].description).toContain('from the Instances page');
+		expect(toastError.mock.calls[0][0]).toMatch(/^Read-only access unavailable/);
+		const { description } = toastError.mock.calls[0][1];
+		expect(description).toContain('could not reach it');
+		expect(description).toContain('ask an organization admin to start or restart it in safe mode');
 	});
 
 	it('stays quiet when a sign-out interrupts connecting', async () => {
