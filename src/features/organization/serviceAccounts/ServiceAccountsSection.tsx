@@ -1,11 +1,11 @@
 import { ConfirmDeletionModal } from '@/components/ConfirmDeletionModal';
 import { Loading } from '@/components/Loading';
+import { Timestamp } from '@/components/Timestamp';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ServiceAccountTokens } from '@/features/organization/serviceAccounts/components/ServiceAccountTokens';
-import { Timestamp } from '@/features/organization/serviceAccounts/components/Timestamp';
 import { ChangeServiceAccountRoleModal } from '@/features/organization/serviceAccounts/modals/ChangeServiceAccountRoleModal';
 import { CreateServiceAccountModal } from '@/features/organization/serviceAccounts/modals/CreateServiceAccountModal';
 import {

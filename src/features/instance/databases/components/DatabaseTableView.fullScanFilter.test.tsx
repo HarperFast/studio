@@ -9,6 +9,9 @@ import { DatabaseTableView } from './DatabaseTableView';
 
 const route = vi.hoisted(() => ({ search: {} as { filters?: Record<string, string> } }));
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	return {

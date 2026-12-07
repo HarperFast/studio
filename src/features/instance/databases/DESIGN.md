@@ -23,14 +23,14 @@ deletes the records, and this view disables Export for it. So the panel's only a
 records into a new table that has a primary key.
 
 The grid's `hasPrimaryKey` reads true until a describe arrives, so that the spinner covers the
-schema load. Add Records, Import and Export CSV need the key itself, so they wait for a describe
+schema load. Add Records, Import and Export need the key itself, so they wait for a describe
 that names one (`hasKnownPrimaryKey`, in the toolbar and in
 [`TableContextMenuItems`](components/TableContextMenuItems.tsx), the tree and overview menus). A
 table nothing has described yet gets the same answer as one without a key, rather than an Export
 that then reports "no primary key found" (#1941). The menus' Drop Table waits for the map to hold
 the table too: one the map no longer holds may already have been dropped. The table view needs no
 such gate, because `resolveDatabasesRedirect` leaves a table the map no longer holds. Browse reads
-the describe map and the schema-relationship map by database and table name only through
+the describe map, the schema-relationship map and the schema-file map by database and table name only through
 [`describedTable.ts`](functions/describedTable.ts), which takes their own keys, so a table named like
 an `Object.prototype` member (`constructor`, `toString`) is never found there by mistake.
 
@@ -141,6 +141,11 @@ in Node 24. The JSON text is also one string, and longer than the CSV was, so th
 can be exported is smaller than before. Paging the read would bound both, at the cost of two reads
 (one for the columns, one for the rows) that no longer see one snapshot.
 
+Export JSON makes the same read and writes Harper's answer as it came
+([`tableJsonBlob`](functions/tableJson.ts)), so a `BigInt` keeps its digits with no quoting. Only its
+outer brackets are checked: parsing it would hold every record beside the text, so a malformed body that is
+still bracketed downloads as it came. Its peak is the text plus the `Blob`'s copy of it.
+
 ## Columns for undeclared properties come from the rows on screen
 
 `describe_table` lists only what a schema declares, and a table that isn't `@sealed` stores whatever
@@ -168,8 +173,22 @@ needs a scan of the whole table: it does when no condition can be served by an i
 `searchByIndex`). A relationship filter is a join that Harper answers by searching the related table,
 so it is judged by that table's attribute. Typed filters and deep-linked ones both reach the server only through `applySearchConditions` in
 [`DatabaseTableView`](components/DatabaseTableView.tsx), which asks first (#1285). The request then
-carries `allowFullScan: true`, and so does a CSV export of that filter. A new way to apply a filter
+carries `allowFullScan: true`, and so does an export of that filter. A new way to apply a filter
 has to go through that function.
+
+A header's hover text ([`describeColumn`](functions/columnInfo.ts)) states which filters and sorts the
+column offers. [`columnOffer`](functions/columnInfo.ts) decides both that text and the column's
+`enableSorting` and `enableColumnFilter` in
+[`formatBrowseDataTableHeader`](functions/formatBrowseDataTableHeader.ts), so they can't disagree.
+
+## A schema file's table is changed in that file
+
+A table a component's `schema.graphql` declares links to that file in the Applications editor, from
+the toolbar and the table menus alike ([`useSchemaFileLinks`](hooks/useSchemaFileLinks.ts)). The link
+is withheld where the cluster hides Applications: its index then sends the user to the landing page
+and drops `?open=`. So it also waits for the cluster's Studio configuration, which says whether it does. One read of every component's schema files, parsed once
+(`getComponentSchemasQueryOptions` in [`schemaRelationships.ts`](functions/schemaRelationships.ts)),
+serves both the relationship map and the schema-file map.
 
 ## Browse asks in a Studio dialog, and a question belongs to where it was asked
 

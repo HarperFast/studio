@@ -1,29 +1,31 @@
 'use client';
 
 import { ColumnDef, studioTableFeatures } from '@/lib/table';
-import { flexRender, RowData, useTable } from '@tanstack/react-table';
-import { Fragment, ReactNode } from 'react';
+import { flexRender, RowData, SortingState, useTable } from '@tanstack/react-table';
+import { Fragment, ReactNode, useState } from 'react';
 
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableSortButton } from '@/components/ui/table';
 
 interface DataTableProps<TData extends RowData> {
 	columns: ColumnDef<TData>[];
 	data: TData[];
 	/** Optionally wrap each rendered row, e.g. with a right-click context menu. */
 	renderRowWrapper?: (rowData: TData, row: ReactNode) => ReactNode;
-	/** Must be unique within the table and stable across refetches: rows are keyed by it rather than by position,
-	 *  so a row's component state stays with its record when the data reorders or shrinks. */
-	getRowId?: (rowData: TData, index: number) => string;
+	emptyMessage?: ReactNode;
+	getRowId?: (rowData: TData) => string;
 }
 
 export function DataTable<TData extends RowData>(
-	{ columns, data, renderRowWrapper, getRowId }: DataTableProps<TData>,
+	{ columns, data, renderRowWrapper, emptyMessage = 'No results.', getRowId }: DataTableProps<TData>,
 ) {
+	const [sorting, setSorting] = useState<SortingState>([]);
 	const table = useTable({
 		features: studioTableFeatures,
 		data,
 		columns,
-		getRowId,
+		...(getRowId && { getRowId: (rowData: TData) => getRowId(rowData) }),
+		state: { sorting },
+		onSortingChange: setSorting,
 	});
 
 	return (
@@ -33,9 +35,31 @@ export function DataTable<TData extends RowData>(
 					{table.getHeaderGroups().map((headerGroup) => (
 						<TableRow key={headerGroup.id} className="border-none">
 							{headerGroup.headers.map((header) => {
+								const sortable = header.column.columnDef.enableSorting === true && !header.isPlaceholder;
+								const sorted = header.column.getIsSorted();
+								const content = header.isPlaceholder
+									? null
+									: flexRender(header.column.columnDef.header, header.getContext());
 								return (
-									<TableHead key={header.id} className="p-4" style={{ width: `${header.getSize()}%` }}>
-										{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+									<TableHead
+										key={header.id}
+										className={sortable ? 'px-1 py-4' : 'p-4'}
+										style={{ width: `${header.getSize()}%` }}
+										aria-sort={sortable
+											? sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'
+											: undefined}
+									>
+										{sortable
+											? (
+												<TableSortButton
+													header={header}
+													onClick={header.column.getToggleSortingHandler()}
+													className="px-3"
+												>
+													{content}
+												</TableSortButton>
+											)
+											: content}
 									</TableHead>
 								);
 							})}
@@ -68,7 +92,7 @@ export function DataTable<TData extends RowData>(
 						: (
 							<TableRow>
 								<TableCell colSpan={columns.length} className="h-24 text-center">
-									No results.
+									{emptyMessage}
 								</TableCell>
 							</TableRow>
 						)}

@@ -10,17 +10,36 @@ import { NavigationMenuList } from '@/components/ui/navigation/NavigationMenuLis
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Version } from '@/components/Version';
 import { defaultInstanceRoute, isLocalStudio } from '@/config/constants';
+import { canSeeAdminSection } from '@/features/admin/components/AdminShell';
 import { useLogoutMutation } from '@/features/auth/hooks/useLogout';
 import { GlobalSearchTrigger } from '@/features/search/GlobalSearch';
 import { useOverallAuth } from '@/hooks/useAuth';
 import type { LocalUser, User } from '@/integrations/api/api.patch';
 import { getDefaultSignedInCloudRouteForUser } from '@/lib/urls/getDefaultSignedInCloudRouteForUser';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
-import { BookOpenTextIcon, BugIcon, LogInIcon, Menu, X } from 'lucide-react';
+import { BookOpenTextIcon, BugIcon, LogInIcon, Menu, ShieldIcon, X } from 'lucide-react';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 const activeLinkProps = { className: 'text-foreground dark:text-white font-semibold' };
+
+// Tailwind only generates classes it finds spelled out in the source, so a class built at runtime
+// (`${breakpoint}:inline-block`) never reaches the CSS.
+const textBreakpointClasses = {
+	md: { label: 'hidden md:inline-block', iconOnly: 'md:hidden' },
+	lg: { label: 'hidden lg:inline-block', iconOnly: 'lg:hidden' },
+	xl: { label: 'hidden xl:inline-block', iconOnly: 'xl:hidden' },
+} as const;
+type TextBreakpoint = keyof typeof textBreakpointClasses;
+
+const adminMenuItem: MenuItem = {
+	to: '/admin',
+	icon: <ShieldIcon />,
+	text: 'Admin',
+	textBreakpoint: 'xl',
+	// The link sits on the pointer's way to the bell, and /admin lands on Notifications, which many staff can't open.
+	preload: false,
+};
 
 export function Navbar() {
 	const { mutate: signOut, isPending: signingOut } = useLogoutMutation();
@@ -85,7 +104,7 @@ export function Navbar() {
 			<DesktopNav
 				menuItems={menuItems}
 				user={user}
-				accountMenu={<AccountMenu user={user} onSignOut={handleSignOut} signingOut={signingOut} />}
+				accountMenu={<AccountMenu user={user} onSignOut={handleSignOut} signingOut={signingOut} includeAdmin={false} />}
 			/>
 		</>
 	);
@@ -102,7 +121,8 @@ interface MenuItem {
 	icon: ReactNode;
 	text: string;
 	target?: string;
-	textBreakpoint?: string;
+	textBreakpoint: TextBreakpoint;
+	preload?: false;
 }
 
 function isMenuGroup(item: MenuGroup | MenuItem): item is MenuGroup {
@@ -161,7 +181,7 @@ function DesktopNav(
 		// Hover-capable devices get the inline nav from md up (tooltips cover the icon-only
 		// range). Touch-only devices can't hover those tooltips, so they stay on the hamburger
 		// until xl, where the word labels fit.
-		<div className="hidden md:[@media(hover:hover)]:block xl:block">
+		<div className="hidden md:[@media(hover:hover)]:block xl:block" id="desktop-menu">
 			<div className="flex items-center justify-between">
 				<div className="inline-block">
 					<Link to={isLocalStudio ? defaultInstanceRoute : defaultCloudRoute}>
@@ -187,6 +207,7 @@ function DesktopNav(
 								)
 								: <DesktopNavItem key={menuItem.text} menuItem={menuItem} />
 						)}
+						{!isLocalStudio && canSeeAdminSection(user) && <DesktopNavItem menuItem={adminMenuItem} />}
 						{!isLocalStudio && (
 							<NavigationMenuItem>
 								<NotificationBell />
@@ -201,6 +222,7 @@ function DesktopNav(
 }
 
 function DesktopNavItem({ menuItem }: { menuItem: MenuItem }) {
+	const classes = textBreakpointClasses[menuItem.textBreakpoint];
 	return (
 		<NavigationMenuItem className="text-muted-foreground dark:text-gray-400 hover:text-foreground dark:hover:text-white">
 			<Tooltip>
@@ -209,6 +231,7 @@ function DesktopNavItem({ menuItem }: { menuItem: MenuItem }) {
 						<Link
 							to={menuItem.to}
 							onClick={menuItem.onClick}
+							preload={menuItem.preload}
 							// The label is display:none below textBreakpoint, so give the link a stable
 							// accessible name (the tooltip only wires aria-describedby, not a name).
 							aria-label={menuItem.text}
@@ -217,13 +240,13 @@ function DesktopNavItem({ menuItem }: { menuItem: MenuItem }) {
 							activeProps={menuItem.to ? activeLinkProps : undefined}
 						>
 							{menuItem.icon}
-							<span className={`hidden ${menuItem.textBreakpoint}:inline-block`}>{menuItem.text}</span>
-							<span className={`${menuItem.textBreakpoint}:hidden`}>&nbsp;</span>
+							<span className={classes.label}>{menuItem.text}</span>
+							<span className={classes.iconOnly}>&nbsp;</span>
 						</Link>
 					</NavigationMenuLink>
 				</TooltipTrigger>
 				{/* The label is hidden until textBreakpoint, so the tooltip only helps in the narrower icon view. */}
-				<TooltipContent side="bottom" className={`${menuItem.textBreakpoint}:hidden`}>{menuItem.text}</TooltipContent>
+				<TooltipContent side="bottom" className={classes.iconOnly}>{menuItem.text}</TooltipContent>
 			</Tooltip>
 		</NavigationMenuItem>
 	);

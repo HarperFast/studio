@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/cn';
 import { Header } from '@/lib/table';
 import { flexRender, RowData } from '@tanstack/react-table';
@@ -13,6 +14,8 @@ const AUTO_FIT_MAX_SIZE = 500;
 const CELL_HORIZONTAL_PADDING = 16;
 // Width of the right-edge resize handle strip; reserved when auto-fitting so it never overlaps the title.
 const RESIZE_HANDLE_WIDTH = 16;
+// Long enough that sweeping the pointer across the header row opens nothing.
+const TITLE_TOOLTIP_DELAY_MS = 400;
 
 export interface TableProps extends React.ComponentProps<'table'> {
 	containerClassName?: string;
@@ -74,15 +77,45 @@ export function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
 	);
 }
 
+export function TableSortButton<TData extends RowData>({
+	header,
+	className,
+	children,
+	...props
+}: React.ComponentProps<'button'> & { header: Header<TData> }) {
+	const sorted = header.column.getIsSorted();
+	return (
+		<Button
+			type="button"
+			variant="ghost"
+			{...props}
+			className={cn(
+				'rounded-none min-w-0',
+				!sorted || sorted === 'asc' ? 'cursor-n-resize' : 'cursor-s-resize',
+				className,
+			)}
+		>
+			<span className="truncate">{children}</span>
+			{sorted === 'asc'
+				? <ArrowUp className="shrink-0" />
+				: sorted === 'desc'
+				? <ArrowDown className="shrink-0" />
+				: <ArrowUpDown className="shrink-0 text-gray-600" />}
+		</Button>
+	);
+}
+
 export function TableHeadSortable<TData extends RowData>({
 	header,
 	children,
 	onColumnClick,
+	titleTooltip,
 	className,
 	...props
 }: React.ComponentProps<'th'> & {
 	header: Header<TData>;
 	onColumnClick?: (accessorKey: string, willSortByAscending: boolean) => void;
+	titleTooltip?: React.ReactNode;
 }) {
 	const onClickSort = useCallback(() => {
 		// Read before toggling: v9's table store applies the toggle synchronously.
@@ -157,28 +190,15 @@ export function TableHeadSortable<TData extends RowData>({
 		>
 			{/* pr leaves room for the right-edge resize handle so the title never sits under it. */}
 			<div className={cn('flex items-center min-w-0 overflow-hidden', enableResizing && 'pr-4')}>
-				{enableSorting
-					? (
-						<Button
-							type="button"
-							variant="ghost"
-							className={cn(
-								'rounded-none min-w-0',
-								!header.column.getIsSorted() || header.column.getIsSorted() === 'asc'
-									? 'cursor-n-resize'
-									: 'cursor-s-resize',
-							)}
-							onClick={onClickSort}
-						>
-							<span className="truncate">{content}</span>
-							{header.column.getIsSorted() === 'asc'
-								? <ArrowUp className="shrink-0" />
-								: header.column.getIsSorted() === 'desc'
-								? <ArrowDown className="shrink-0" />
-								: <ArrowUpDown className="shrink-0 text-gray-600" />}
-						</Button>
-					)
-					: <span className="truncate">{content}</span>}
+				<HeadTitleTooltip content={titleTooltip}>
+					{enableSorting
+						? (
+							<TableSortButton header={header} onClick={onClickSort}>
+								{content}
+							</TableSortButton>
+						)
+						: <span className="truncate" tabIndex={titleTooltip ? 0 : undefined}>{content}</span>}
+				</HeadTitleTooltip>
 			</div>
 			{enableResizing && (
 				<div
@@ -216,5 +236,25 @@ export function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
 export function TableCaption({ className, ...props }: React.ComponentProps<'caption'>) {
 	return (
 		<caption data-slot="table-caption" className={cn('text-muted-foreground mt-4 text-sm', className)} {...props} />
+	);
+}
+
+function HeadTitleTooltip({ content, children }: { content: React.ReactNode; children: React.ReactElement }) {
+	if (!content) {
+		return children;
+	}
+	// It opens over the filter row and first rows, so leaving the header closes it and clicks pass through.
+	return (
+		<Tooltip delayDuration={TITLE_TOOLTIP_DELAY_MS} disableHoverableContent>
+			<TooltipTrigger asChild>{children}</TooltipTrigger>
+			<TooltipContent
+				side="bottom"
+				align="start"
+				className="pointer-events-none flex max-w-72 flex-col gap-1 p-3 text-left"
+				data-click-through=""
+			>
+				{content}
+			</TooltipContent>
+		</Tooltip>
 	);
 }

@@ -1,11 +1,13 @@
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/contextMenu';
+import { SchemaFileLink } from '@/features/instance/databases/components/SchemaFileLink';
 import {
 	describedDatabase,
 	describedTable,
 	describedTableNames,
 } from '@/features/instance/databases/functions/describedTable';
 import { browsePrimaryKey } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
-import { useExportTableCsv } from '@/features/instance/databases/hooks/useExportTableCsv';
+import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
+import { useSchemaFileLinks } from '@/features/instance/databases/hooks/useSchemaFileLinks';
 import {
 	useInstanceBrowseManagePermission,
 	useInstanceImportDataPermission,
@@ -18,9 +20,9 @@ import { useParams } from '@tanstack/react-router';
 import { CloudDownloadIcon, CloudUploadIcon, PlusIcon, TrashIcon } from 'lucide-react';
 
 /**
- * The per-table right-click actions (Add Records / Import / Export CSV / Drop Table), shared by the
+ * The per-table right-click actions (Add Records / Import / Export / Edit Schema / Drop Table), shared by the
  * sidebar tree and the database overview's table list so both menus stay identical. Fires the same
- * target-carrying watched values the toolbar uses; Export runs the shared CSV hook directly.
+ * target-carrying watched values the toolbar uses; Export runs the shared export hook directly.
  * Renders only `ContextMenuItem`s, so it must live inside a `ContextMenuContent`.
  */
 export function TableContextMenuItems({ databaseName, tableName, instanceDatabaseMap }: {
@@ -33,7 +35,8 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 	const canInsert = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'insert');
 	const canImport = useInstanceImportDataPermission(instanceId ?? clusterId, databaseName, tableName);
 	const readDenied = useInstanceSchemaTableReadDenied(instanceId ?? clusterId, databaseName, tableName);
-	const { exportCsv } = useExportTableCsv();
+	const { exportTable } = useExportTable();
+	const schemaFileLinks = useSchemaFileLinks(databaseName, tableName);
 
 	const databaseTables = describedDatabase(instanceDatabaseMap, databaseName);
 	const isLastTable = describedTableNames(instanceDatabaseMap, databaseName).length <= 1;
@@ -42,8 +45,9 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 	// Same withdrawal as the table view's toolbar: rows added here couldn't be listed there.
 	const hasKnownPrimaryKey = !!primaryKey;
 
-	const onExport = () => {
-		void exportCsv({
+	const onExport = (format: TableExportFormat) => {
+		void exportTable({
+			format,
 			databaseName,
 			tableName,
 			primaryKey,
@@ -67,10 +71,19 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 					Import Data
 				</ContextMenuItem>
 			)}
-			<ContextMenuItem onSelect={onExport} disabled={!hasKnownPrimaryKey || readDenied}>
+			<ContextMenuItem onSelect={() => onExport('csv')} disabled={!hasKnownPrimaryKey || readDenied}>
 				<CloudDownloadIcon />
 				Export CSV
 			</ContextMenuItem>
+			<ContextMenuItem onSelect={() => onExport('json')} disabled={!hasKnownPrimaryKey || readDenied}>
+				<CloudDownloadIcon />
+				Export JSON
+			</ContextMenuItem>
+			{schemaFileLinks.files.map((schemaFile) => (
+				<ContextMenuItem key={`${schemaFile.project}/${schemaFile.file}`} asChild>
+					<SchemaFileLink links={schemaFileLinks} schemaFile={schemaFile} />
+				</ContextMenuItem>
+			))}
 			{canManage && instanceTable && !isLastTable && (
 				<>
 					<ContextMenuSeparator />
