@@ -309,6 +309,32 @@ describe(useInstanceResetPasswordMutation, () => {
 		expect(user?.username).toBe(defaultClusterUsername);
 	});
 
+	it('writes nothing when the cluster is signed out while setup reads the user list', async () => {
+		vi.mocked(getListUsers).mockImplementationOnce(async () => {
+			authStore.signOutLocally('clu-1');
+			return [localUser(defaultClusterUsername)];
+		});
+
+		await expect(resetPassword(OWNER)).rejects.toThrow('signed out while it ran');
+
+		expect(onAddUserSubmit).not.toHaveBeenCalled();
+		expect(onAlterUser).not.toHaveBeenCalled();
+		expect(onDeleteUser).not.toHaveBeenCalled();
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
+
+	it('stops before the drop and the PATCH when the cluster is signed out after the admin is added', async () => {
+		vi.mocked(onAddUserSubmit).mockImplementationOnce(async () => {
+			authStore.signOutLocally('clu-1');
+		});
+
+		await expect(resetPassword(OWNER)).rejects.toThrow('signed out while it ran');
+
+		expect(onAddUserSubmit).toHaveBeenCalledTimes(1);
+		expect(onDeleteUser).not.toHaveBeenCalled();
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
+
 	describe('when an earlier attempt already left an admin and never dropped the setup account', () => {
 		const EARLIER = 'earlier@example.com';
 

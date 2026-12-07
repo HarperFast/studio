@@ -534,6 +534,16 @@ describe('a write that got no verdict', () => {
 		expect(shouldToastOwnFailure(refused)).toBe(true);
 	});
 
+	it.each([
+		['a problem document', { code: 'FORBIDDEN', title: 'Not authorized', detail: 'list_users needs super_user' }, {
+			title: 'FORBIDDEN',
+			description: 'Not authorized: list_users needs super_user',
+		}],
+		['a plain string', 'custody is not initialized', { description: 'custody is not initialized' }],
+	])('keeps the text of a sealed refusal whose body is %s', (_, body, expected) => {
+		expect(describeError(new SealedOperationError('list_users', { status: 403, body }))).toMatchObject(expected);
+	});
+
 	it('leaves a read with the same failure to the usual extraction', () => {
 		expect(describeError(gatewayTimeout(sent({ operation: 'get_job' })))).toEqual({
 			title: 'GATEWAY_TIMEOUT',

@@ -17,6 +17,8 @@ export class SealedOperationError extends Error {
 	status: number;
 	body: unknown;
 	executed?: true;
+	/** The opened body, so the usual error extraction reads a problem document or a plain string too. No status. */
+	response?: { data: unknown };
 
 	constructor(operation: string, { status, body, executed }: SealedResult) {
 		const detail = (body as { error?: unknown } | null | undefined)?.error;
@@ -26,6 +28,7 @@ export class SealedOperationError extends Error {
 		this.status = status;
 		this.body = body;
 		this.executed = executed;
+		this.response = body == null || body === '' ? undefined : { data: body };
 	}
 }
 
@@ -82,6 +85,7 @@ export async function runSealedOperation(
 	let clockRetried = false;
 	let keyRetried = false;
 	for (;;) {
+		throwIfCancelled?.();
 		const { request, responseKey, nonce } = await sealOperation({
 			op,
 			publicKey: currentKey.publicKey,

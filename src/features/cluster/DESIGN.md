@@ -106,8 +106,8 @@ the instance directly.
 The cluster record decides, in [`sealedSetup.ts`](sealedSetup.ts): a Fabric-hosted cluster whose every live member
 reports 5.4.0 or later and carries the same `secretsKeyFingerprint`. The fingerprint is what proves the key exists and
 reached each host; without it, asking central manager for the key would create one and restart the members
-(`ClusterSecretsKey.js`), in the middle of setup. Anything else keeps the `tempPassword` flow above, unchanged, and a
-5.4.0 prerelease counts as below the floor. The sealed path never reads `tempPassword`. Members that could seal but do
+(`ClusterSecretsKey.js`), in the middle of setup. Anything else keeps the `tempPassword` flow above, and a 5.4.0
+prerelease counts as below the floor. The sealed path never reads `tempPassword`. Members that could seal but do
 not all carry the key yet get their own message when there is no `tempPassword` either (`clusterKeyPending`): the key is
 on its way, not a permission problem.
 
@@ -191,7 +191,8 @@ after the list) reads the list again and adopts it the same way. Adopting sets t
 `HDB_ADMIN`, which still can, and the usual sign-in as the new admin then proves the password. It does not sign in first
 to see whether the old password matches: where the sign-in falls back to Fabric Connect, that still resolves to
 `HDB_ADMIN` and could not confirm the admin. Then it drops `HDB_ADMIN` and sends the PATCH as usual. It never alters or
-drops any other user.
+drops any other user. A sign-out stops this path as it stops the sealed one (`signOutGuard`): before the first write, the
+drop and the PATCH.
 
 ## A terminated cluster keeps only its overview and usage
 

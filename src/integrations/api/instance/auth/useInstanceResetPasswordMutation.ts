@@ -66,6 +66,7 @@ async function finishSetupWithTemporaryPassword({
 	// A connection made before setup is the provisioning account's: every step below would run as it, whatever
 	// credentials they present, and it stops working once that account is dropped.
 	authStore.signOutEntitiesLocally(signInIds);
+	const { throwIfSignedOut } = signOutGuard(clusterId);
 	let instanceClient = getInstanceClient({ id: clusterId, operationsUrl });
 	let loginResponse: LoginInfoResponse;
 	try {
@@ -94,6 +95,7 @@ async function finishSetupWithTemporaryPassword({
 			instanceClient = loginResponse.instanceClient;
 		}
 		const existing = existingAdminFor(await getListUsers({ instanceClient }), desiredUsername);
+		throwIfSignedOut();
 		// if the usernames match, we need to alter the user...
 		if (desiredUsername === defaultClusterUsername) {
 			await onAlterUser({
@@ -102,7 +104,7 @@ async function finishSetupWithTemporaryPassword({
 				instanceClient,
 			});
 		} else {
-			// ... or create a new user, unless an earlier attempt already did
+			// ... or create a new user!
 			if (existing) {
 				await onAlterUser({ username: desiredUsername, password: newPassword, instanceClient });
 			} else {
@@ -129,12 +131,14 @@ async function finishSetupWithTemporaryPassword({
 				entityId: clusterId,
 			});
 			// clean up the old one
+			throwIfSignedOut();
 			await onDeleteUser({
 				username: defaultClusterUsername,
 				instanceClient,
 			});
 		}
 		// and finally, tell the central manager that we changed their password.
+		throwIfSignedOut();
 		await resetPasswordUpdater(clusterId);
 	} catch (err) {
 		// If something went wrong, logout as well.
@@ -182,12 +186,7 @@ async function finishSetupSealed(
 	{ keyFingerprint, instanceId }: SealedSetupCapability,
 ): Promise<InstanceResetPasswordResponse> {
 	authStore.signOutEntitiesLocally(signInIds);
-	const signOutGeneration = authStore.getSignOutGeneration(clusterId);
-	const throwIfSignedOut = () => {
-		if (authStore.getSignOutGeneration(clusterId) !== signOutGeneration) {
-			throw new Error("Couldn't finish setup: the cluster was signed out while it ran. Sign in and try again.");
-		}
-	};
+	const { signedOut, throwIfSignedOut } = signOutGuard(clusterId);
 	// The members hold the key by its fingerprint; a cached key with another is stale, and one that stays different
 	// after a fresh read is a cluster whose key is changing under setup.
 	let key = await queryClient.ensureQueryData(clusterKeyQuery(clusterId));
@@ -239,7 +238,7 @@ async function finishSetupSealed(
 				active: true,
 			});
 		} catch (err) {
-			// An earlier attempt's copy of this user reached the node after the list: read again and adopt it.
+			// An earlier attempt's copy of this user reached the node after the list.
 			if (afterConflict || !isSealedRefusal(err, 409, `User ${desiredUsername} already exists`)) {
 				throw err;
 			}
@@ -269,7 +268,7 @@ async function finishSetupSealed(
 
 	// Setup is done; this only connects the browser as the admin, directly or not at all. A connect that fails has
 	// already cleared its own state, and one another connect replaced must not sign that one out.
-	if (authStore.getSignOutGeneration(clusterId) !== signOutGeneration) {
+	if (signedOut()) {
 		return { message: 'Login successful', user: null };
 	}
 	const user = await authStore.establishFabricConnectAuth({
@@ -341,6 +340,20 @@ function assertSignedInAsAdmin(user: LocalUser, desiredUsername: string): void {
 			`Couldn't finish setup: "${desiredUsername}" can sign in, but the cluster doesn't report it as a super user. Contact support to reset this cluster's setup.`,
 		);
 	}
+}
+
+/** A sign-out of the cluster since the guard was made stops setup before its next write and before the PATCH. */
+function signOutGuard(clusterId: string) {
+	const signOutGeneration = authStore.getSignOutGeneration(clusterId);
+	const signedOut = () => authStore.getSignOutGeneration(clusterId) !== signOutGeneration;
+	return {
+		signedOut,
+		throwIfSignedOut: () => {
+			if (signedOut()) {
+				throw new Error("Couldn't finish setup: the cluster was signed out while it ran. Sign in and try again.");
+			}
+		},
+	};
 }
 
 const isActiveAdmin = (user: LocalUser) => user.role?.permission?.super_user === true && !!user.active;
