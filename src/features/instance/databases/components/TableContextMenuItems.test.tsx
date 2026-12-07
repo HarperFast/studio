@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // The permission hooks read the signed-in role from the auth store and the ids from the router; both
 // are mocked so the real allowlist -> hook -> rendered control path is what the assertions exercise.
 const permission = vi.hoisted(() => ({ current: undefined as LocalRolePermission | undefined }));
-const exportCsvSpy = vi.hoisted(() => vi.fn());
+const exportTableSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ instanceId: 'instance-1' }),
@@ -22,8 +22,8 @@ vi.mock('@/hooks/useAuth', () => ({
 	useCloudAuth: () => ({ user: null }),
 }));
 
-vi.mock('@/features/instance/databases/hooks/useExportTableCsv', () => ({
-	useExportTableCsv: () => ({ exportCsv: exportCsvSpy }),
+vi.mock('@/features/instance/databases/hooks/useExportTable', () => ({
+	useExportTable: () => ({ exportTable: exportTableSpy }),
 }));
 
 const keyedTable = { primary_key: 'id', attributes: [{ attribute: 'id', is_primary_key: true }] };
@@ -48,11 +48,12 @@ function renderMenuOver(rolePermission: Record<string, unknown>, instanceDatabas
 const addRecords = () => screen.queryByText('Add New Record(s)');
 const importData = () => screen.queryByText('Import Data');
 const exportCsv = () => screen.getByRole('menuitem', { name: 'Export CSV' });
+const exportJson = () => screen.getByRole('menuitem', { name: 'Export JSON' });
 
 afterEach(() => {
 	cleanup();
 	permission.current = undefined;
-	exportCsvSpy.mockClear();
+	exportTableSpy.mockClear();
 });
 
 describe('TableContextMenuItems allowlist gating', () => {
@@ -100,6 +101,7 @@ describe('TableContextMenuItems on a table with no primary key', () => {
 		expect(addRecords()).toBeNull();
 		expect(importData()).toBeNull();
 		expect(exportCsv().hasAttribute('data-disabled')).toBe(true);
+		expect(exportJson().hasAttribute('data-disabled')).toBe(true);
 	});
 
 	it('leaves Export enabled on a keyed table', () => {
@@ -110,8 +112,10 @@ describe('TableContextMenuItems on a table with no primary key', () => {
 	it('disables Export on a keyed table the role cannot read, and sends nothing', () => {
 		renderMenu({ super_user: false, operations: ['describe_all', 'describe_table'] });
 		expect(exportCsv().hasAttribute('data-disabled')).toBe(true);
+		expect(exportJson().hasAttribute('data-disabled')).toBe(true);
 		fireEvent.click(exportCsv());
-		expect(exportCsvSpy).not.toHaveBeenCalled();
+		fireEvent.click(exportJson());
+		expect(exportTableSpy).not.toHaveBeenCalled();
 	});
 });
 
@@ -125,8 +129,10 @@ describe('TableContextMenuItems on a table the map does not describe', () => {
 		expect(importData()).toBeNull();
 		expect(dropTable()).toBeNull();
 		expect(exportCsv().hasAttribute('data-disabled')).toBe(true);
+		expect(exportJson().hasAttribute('data-disabled')).toBe(true);
 		fireEvent.click(exportCsv());
-		expect(exportCsvSpy).not.toHaveBeenCalled();
+		fireEvent.click(exportJson());
+		expect(exportTableSpy).not.toHaveBeenCalled();
 	}
 
 	it('offers nothing that needs its key while the map is missing', () => {
@@ -156,17 +162,25 @@ describe('TableContextMenuItems on a table the map does not describe', () => {
 	});
 });
 
-describe('TableContextMenuItems Export CSV', () => {
+describe('TableContextMenuItems Export', () => {
 	// The export names a table's computed attributes from its describe, which the browse page's
 	// describe_all carries; without it the exported file leaves their values out (#1820).
 	it('hands the export the table and its database from the map', () => {
 		renderMenu({ super_user: true });
 		fireEvent.click(exportCsv());
-		expect(exportCsvSpy).toHaveBeenCalledWith(expect.objectContaining({
+		expect(exportTableSpy).toHaveBeenCalledWith(expect.objectContaining({
+			format: 'csv',
 			primaryKey: 'id',
 			instanceTable: keyedTable,
 			databaseTables: { dog: keyedTable, cat: keyedTable },
 		}));
+	});
+
+	it('offers JSON beside CSV, under the same gate', () => {
+		renderMenu({ super_user: true });
+		expect(exportJson().hasAttribute('data-disabled')).toBe(false);
+		fireEvent.click(exportJson());
+		expect(exportTableSpy).toHaveBeenLastCalledWith(expect.objectContaining({ format: 'json', primaryKey: 'id' }));
 	});
 });
 

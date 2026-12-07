@@ -34,9 +34,9 @@ vi.mock('@/hooks/usePermissions', () => ({
 	useInstanceSchemaTableReadDenied: () => false,
 }));
 
-const exportCsv = vi.hoisted(() => vi.fn());
-vi.mock('@/features/instance/databases/hooks/useExportTableCsv', () => ({
-	useExportTableCsv: () => ({ exportCsv }),
+const exportTableMock = vi.hoisted(() => vi.fn());
+vi.mock('@/features/instance/databases/hooks/useExportTable', () => ({
+	useExportTable: () => ({ exportTable: exportTableMock }),
 }));
 
 const keyed = { primary_key: 'id', attributes: [{ attribute: 'id', is_primary_key: true }] };
@@ -77,7 +77,7 @@ afterEach(() => {
 	route.navigate.mockReset();
 	permission.canManage = true;
 	fired.mockReset();
-	exportCsv.mockReset();
+	exportTableMock.mockReset();
 });
 
 function renderTree(params: typeof route.params = {}) {
@@ -186,7 +186,7 @@ describe('DatabasesTree context menus', () => {
 		const target = { databaseName: 'data', tableName: 'dog' };
 
 		rightClick('data/dog');
-		expect(menuItems()).toEqual(['Add New Record(s)', 'Import Data', 'Export CSV', 'Drop Table']);
+		expect(menuItems()).toEqual(['Add New Record(s)', 'Import Data', 'Export CSV', 'Export JSON', 'Drop Table']);
 
 		fireEvent.click(screen.getByRole('menuitem', { name: 'Add New Record(s)' }));
 		expect(fired).toHaveBeenLastCalledWith('ShowAddTableRecords', target);
@@ -198,7 +198,14 @@ describe('DatabasesTree context menus', () => {
 		expect(fired).toHaveBeenLastCalledWith('ShowDeleteTable', target);
 		rightClick('data/dog');
 		fireEvent.click(screen.getByRole('menuitem', { name: 'Export CSV' }));
-		expect(exportCsv).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...target, primaryKey: 'id' }));
+		expect(exportTableMock).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ ...target, format: 'csv', primaryKey: 'id' }),
+		);
+		rightClick('data/dog');
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Export JSON' }));
+		expect(exportTableMock).toHaveBeenLastCalledWith(
+			expect.objectContaining({ ...target, format: 'json', primaryKey: 'id' }),
+		);
 
 		expect(fired).toHaveBeenCalledTimes(3);
 		expect(route.navigate).not.toHaveBeenCalled();
@@ -207,7 +214,7 @@ describe('DatabasesTree context menus', () => {
 	it('withholds Drop Table from the last table in its database', () => {
 		renderTree({ databaseName: 'solo' });
 		rightClick('solo/only');
-		expect(menuItems()).toEqual(['Add New Record(s)', 'Import Data', 'Export CSV']);
+		expect(menuItems()).toEqual(['Add New Record(s)', 'Import Data', 'Export CSV', 'Export JSON']);
 	});
 
 	it('opens no menu on the Create a Table row', () => {

@@ -1,4 +1,5 @@
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { applicationsPagePath } from '@/features/instance/applications/applicationsPagePath';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
 import { extensionPagePath } from '@/features/instance/extensions/extensionPagePath';
 import { useNavigationVisibility, useVisibleExtensionPages } from '@/features/instance/extensions/useStudioExtensions';
@@ -53,11 +54,7 @@ export function useInstanceNavLinks(version: string): { links: InstanceNavLink[]
 		const all = [
 			canBrowseComponents && {
 				key: 'applications',
-				// In cluster context the bare index is the cluster home, so Applications lives at /apps.
-				// Instance and local modes keep Applications at their index.
-				to: params.clusterId && !params.instanceId
-					? buildAbsoluteLinkToPage(params, 'apps')
-					: buildAbsoluteLinkToPage(params),
+				to: applicationsPagePath(params),
 				activeOptions: { exact: true },
 				name: 'Applications',
 				icon: <PackageIcon className="inline-block" />,

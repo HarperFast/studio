@@ -18,8 +18,10 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdownMenu';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { applicationsPagePath } from '@/features/instance/applications/applicationsPagePath';
 import {
 	declaredRelationships,
+	declaringSchemaFiles,
 	describedDatabase,
 	describedTable,
 	describedTableNames,
@@ -42,14 +44,17 @@ import {
 	getRelationshipInfoMap,
 	syntheticAttributeNames,
 } from '@/features/instance/databases/functions/relationshipAttributes';
-import { getSchemaRelationshipsQueryOptions } from '@/features/instance/databases/functions/schemaRelationships';
+import {
+	getSchemaRelationshipsQueryOptions,
+	getSchemaTableFilesQueryOptions,
+} from '@/features/instance/databases/functions/schemaRelationships';
 import {
 	similarRecordsSeed,
 	textSearchableVectors,
 	vectorAttributes,
 	vectorFilterAttribute,
 } from '@/features/instance/databases/functions/vectorAttributes';
-import { useExportTableCsv } from '@/features/instance/databases/hooks/useExportTableCsv';
+import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
@@ -111,6 +116,7 @@ import {
 	CloudUploadIcon,
 	EllipsisIcon,
 	ExternalLinkIcon,
+	FileCodeIcon,
 	FunnelIcon,
 	FunnelPlusIcon,
 	FunnelXIcon,
@@ -161,6 +167,7 @@ export function DatabaseTableView({
 	tableName: string;
 }) {
 	const allParams: {
+		organizationId?: string;
 		clusterId?: string;
 		instanceId?: string;
 	} = useParams({ strict: false });
@@ -217,6 +224,12 @@ export function DatabaseTableView({
 		getSchemaRelationshipsQueryOptions({ ...instanceParams, enabled: schemaFilesAccess === true }),
 	);
 	const schemaRelationshipsLoading = schemaRelationshipsQueryLoading || schemaFilesAccess === undefined;
+	// A table a component's schema declares is changed there, so its schema file is a link away.
+	const { data: schemaTableFileMap } = useQuery(
+		getSchemaTableFilesQueryOptions({ ...instanceParams, enabled: schemaFilesAccess === true }),
+	);
+	const schemaFiles = declaringSchemaFiles(schemaTableFileMap, databaseName, tableName);
+	const canEditSchemaFiles = useInstanceOperationAccess('set_component_file') === true;
 	// Removing an attribute needs the `put` operation, added in Harper 5.3.0, and searching by text needs
 	// 5.4.2. Both are offered only from the version, read here rather than discovered by a failure. A role
 	// Harper won't tell gets a settled answer at once, not retries: neither gate blocks on it.
@@ -760,9 +773,10 @@ export function DatabaseTableView({
 	// The toolbar exports what's on screen (active filters + sort); the tree/overview export the whole
 	// table. Both go through the shared hook, which never names a relationship attribute -- resolved
 	// relationship objects don't serialize usefully into CSV cells.
-	const { exportCsv, isExporting: isExportingCSV } = useExportTableCsv();
-	const onExportCSVClicked = useCallback(() => {
-		void exportCsv({
+	const { exportTable, isExporting } = useExportTable();
+	const onExportClicked = useCallback((format: TableExportFormat) => {
+		void exportTable({
+			format,
 			databaseName,
 			tableName,
 			primaryKey,
@@ -773,7 +787,7 @@ export function DatabaseTableView({
 			databaseTables,
 		});
 	}, [
-		exportCsv,
+		exportTable,
 		databaseName,
 		tableName,
 		primaryKey,
@@ -1221,12 +1235,30 @@ export function DatabaseTableView({
 								</DropdownMenuItem>
 							)}
 							<DropdownMenuItem
-								onSelect={onExportCSVClicked}
-								disabled={isExportingCSV || !hasKnownPrimaryKey || !canReadRecords}
+								onSelect={() => onExportClicked('csv')}
+								disabled={isExporting || !hasKnownPrimaryKey || !canReadRecords}
 							>
 								<CloudDownloadIcon />
 								Export CSV
 							</DropdownMenuItem>
+							<DropdownMenuItem
+								onSelect={() => onExportClicked('json')}
+								disabled={isExporting || !hasKnownPrimaryKey || !canReadRecords}
+							>
+								<CloudDownloadIcon />
+								Export JSON
+							</DropdownMenuItem>
+							{schemaFiles.map(({ project, file }) => (
+								<DropdownMenuItem key={`${project}/${file}`} asChild>
+									<Link to={applicationsPagePath(allParams)} search={{ open: `${project}/${file}` }}>
+										<FileCodeIcon />
+										{canEditSchemaFiles ? 'Edit Schema' : 'View Schema'}
+										{schemaFiles.length > 1 && (
+											<span className="ml-auto pl-2 text-xs text-muted-foreground">{project}/{file}</span>
+										)}
+									</Link>
+								</DropdownMenuItem>
+							))}
 							<DropdownMenuSeparator />
 							<DropdownMenuItem className="focus:bg-primary/70 focus:text-white" onClick={toggleOnlyCached}>
 								{onlyIfCached ? <CircleCheckBigIcon className="text-green" /> : <CircleIcon />}

@@ -1,0 +1,73 @@
+import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
+import { isHnswIndexed } from '@/features/instance/databases/functions/vectorAttributes';
+import { InstanceAttribute } from '@/integrations/api/api.patch';
+
+/** What a browse column's header tells on hover. */
+export interface ColumnInfo {
+	name: string;
+	/** As a schema file writes it (`String`, `[String]`, `Owner`, `[Track]`); absent when nothing declares one. */
+	type?: string;
+	notes: string[];
+}
+
+// A filter value is text; it can't describe binary content.
+export const UNFILTERABLE_TYPES: ReadonlySet<string> = new Set(['Blob', 'Bytes']);
+
+const UNDECLARED_NOTE =
+	'Not declared in the schema. Records on this page carry it, so Harper can’t filter or sort by it.';
+
+/**
+ * A column's declared shape, read from describe and the relationship map. Relationships come first
+ * because Harper 5.1 describes none, so a relationship column often has no attribute at all.
+ */
+export function describeColumn(
+	name: string,
+	attribute: InstanceAttribute | undefined,
+	relationshipInfo?: RelationshipAttributeInfo,
+): ColumnInfo {
+	if (relationshipInfo) {
+		const { relatedTableName, isToMany, foreignKeyAttribute, reverseForeignKey } = relationshipInfo;
+		const notes = [`Relationship to ${isToMany ? 'many' : 'one'} ${relatedTableName} record${isToMany ? 's' : ''}`];
+		if (foreignKeyAttribute) {
+			notes.push(`Holds the ${relatedTableName} key${isToMany ? 's' : ''} in ${foreignKeyAttribute}`);
+		} else if (reverseForeignKey) {
+			notes.push(`Found by ${relatedTableName}.${reverseForeignKey}`);
+		}
+		notes.push('Read-only: resolved when read, never stored');
+		return { name, type: isToMany ? `[${relatedTableName}]` : relatedTableName, notes };
+	}
+	if (!attribute) {
+		return { name, notes: [UNDECLARED_NOTE] };
+	}
+	const notes: string[] = [];
+	if (attribute.is_primary_key) {
+		notes.push('Primary key');
+	}
+	if (attribute.computed) {
+		notes.push('Computed: read-only, derived when read');
+	}
+	if (attribute.embed?.source) {
+		const { source, model } = attribute.embed;
+		notes.push(`Embedded from ${source}${model ? ` with ${model}` : ''}`);
+	}
+	if (isHnswIndexed(attribute.indexed)) {
+		notes.push('Vector index: searched by distance, so no filter or sort');
+	} else if (attribute.is_primary_key || attribute.indexed) {
+		notes.push('Indexed: sortable, and most filters use the index');
+	} else if (UNFILTERABLE_TYPES.has(attribute.type ?? '')) {
+		notes.push('Not indexed: no filter or sort');
+	} else {
+		notes.push('Not indexed: no sort, and a filter reads every record');
+	}
+	if (attribute.nullable === false) {
+		notes.push('Required');
+	}
+	return { name, type: declaredType(attribute), notes };
+}
+
+function declaredType({ type, elements }: InstanceAttribute): string | undefined {
+	if (type === 'array') {
+		return `[${elements ?? 'Any'}]`;
+	}
+	return type;
+}

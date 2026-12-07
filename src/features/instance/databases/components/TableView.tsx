@@ -36,6 +36,7 @@ import type { MouseEvent, RefObject } from 'react';
 import { UseFormReturn } from 'react-hook-form';
 import { z } from 'zod';
 import { ColumnFilters, ColumnFiltersSchema } from './ColumnFilters';
+import { ColumnHeaderTitle } from './ColumnHeaderTitle';
 import { TablePagination, UncountedPage } from './TablePagination';
 
 // Width of the sticky selection gutter. Not a TanStack column (it isn't sortable, resizable,
@@ -450,7 +451,10 @@ export function TableView<TData extends RowData>({
 										// A sortable title renders inside a Button carrying its own text-sm, so the
 										// size has to be restated there or those headers stay larger than the rest.
 										className="sticky top-0 z-10 bg-card dark:bg-black-dark border-b border-border font-mono text-[0.8rem] [&_button]:text-[0.8rem]"
-									/>
+									>
+										{header.column.columnDef.meta?.columnInfo
+											&& <ColumnHeaderTitle info={header.column.columnDef.meta.columnInfo} />}
+									</TableHeadSortable>
 								))}
 								{/* Filler column: takes the remaining width so real columns stay tight. */}
 								<TableHead

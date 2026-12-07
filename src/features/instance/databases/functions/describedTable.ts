@@ -1,4 +1,9 @@
-import { SchemaRelationship, SchemaRelationshipMap } from '@/features/instance/databases/functions/schemaRelationships';
+import {
+	SchemaFile,
+	SchemaRelationship,
+	SchemaRelationshipMap,
+	SchemaTableFileMap,
+} from '@/features/instance/databases/functions/schemaRelationships';
 import { InstanceDatabaseMap, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
 
 export function ownEntry<T>(record: Readonly<Record<string, T>> | null | undefined, key: string): T | undefined {
@@ -38,4 +43,14 @@ export function declaredRelationships(
 	tableName: string,
 ): SchemaRelationship[] | undefined {
 	return ownEntry(ownEntry(schemaRelationshipMap, databaseName), tableName);
+}
+
+const NO_SCHEMA_FILES: readonly SchemaFile[] = Object.freeze([]);
+
+export function declaringSchemaFiles(
+	schemaTableFileMap: SchemaTableFileMap | undefined,
+	databaseName: string,
+	tableName: string,
+): readonly SchemaFile[] {
+	return ownEntry(ownEntry(schemaTableFileMap, databaseName), tableName) ?? NO_SCHEMA_FILES;
 }
