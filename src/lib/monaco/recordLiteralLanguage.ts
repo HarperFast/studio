@@ -55,7 +55,6 @@ export type RecordLiteralMonaco = Pick<
 
 let registered = false;
 
-/** Idempotent; registers no worker-backed provider. */
 export function registerRecordLiteralLanguage(monaco: RecordLiteralMonaco): void {
 	if (registered) {
 		return;

@@ -31,8 +31,12 @@ export interface ReplicatedResponseFailure {
 	statusCode?: number;
 }
 
-export function replicationFailed(response: ReplicatedResponse): response is ReplicatedResponseNarrowed {
-	return response.replicated?.some(r => isReplicatedResponseFailure(r)) ?? false;
+/** Every write answer passes through here, so one that isn't a write acknowledgment must not throw. */
+export function replicationFailed(
+	response: ReplicatedResponse | null | undefined,
+): response is ReplicatedResponseNarrowed {
+	const replicated: unknown = response?.replicated;
+	return Array.isArray(replicated) && replicated.some(r => r != null && isReplicatedResponseFailure(r));
 }
 
 export function isReplicatedResponseSuccess(

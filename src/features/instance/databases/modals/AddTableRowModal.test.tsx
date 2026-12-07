@@ -9,9 +9,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { mutate, isSyntheticAttribute, client } = vi.hoisted(() => ({
+const { mutate, isSyntheticAttribute, client, preloadRecordCodec } = vi.hoisted(() => ({
 	mutate: vi.fn(),
-	// A direct connection unless a test says otherwise; a proxied one goes through central manager.
+	preloadRecordCodec: vi.fn(),
 	client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
 	isSyntheticAttribute: vi.fn((..._args: unknown[]) => false),
 }));
@@ -40,6 +40,10 @@ vi.mock('sonner', () => ({
 }));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({ instanceClient: client, entityId: 'entity-1', entityType: 'instance' }),
+}));
+vi.mock('@/integrations/api/instance/database/recordEncoding', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/integrations/api/instance/database/recordEncoding')>(),
+	preloadRecordCodec,
 }));
 vi.mock('@/integrations/api/instance/database/insertTableRecords', () => ({
 	useInsertTableRecords: () => ({ mutate, isPending: false }),
@@ -140,6 +144,18 @@ describe('AddTableRowModal', () => {
 		expect(mutate).toHaveBeenCalledTimes(1);
 		expect(mutate.mock.calls[0][0]).toMatchObject({ records: [{ name: 'Rex' }, { name: 'Fido' }], encoding: 'cbor' });
 		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('loads the CBOR codec as it opens, so Save never waits on it, and only on a direct connection', () => {
+		preloadRecordCodec.mockClear();
+		renderModal();
+		expect(preloadRecordCodec).toHaveBeenCalledTimes(1);
+		cleanup();
+
+		preloadRecordCodec.mockClear();
+		client.defaults.baseURL = PROXIED_URL;
+		renderModal();
+		expect(preloadRecordCodec).not.toHaveBeenCalled();
 	});
 
 	it('clears its progress toast when the insert fails', () => {

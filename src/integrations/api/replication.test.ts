@@ -52,6 +52,16 @@ describe('replicationFailed', () => {
 		expect(replicationFailed(resp)).toBe(false);
 	});
 
+	it.each([
+		['null', null],
+		['undefined', undefined],
+		['a string', 'ok'],
+		['a non-array replicated', { message: 'ok', replicated: 'x' }],
+		['a null entry', { message: 'ok', replicated: [null] }],
+	])('returns false for %s rather than throwing', (_label, response) => {
+		expect(replicationFailed(response as never)).toBe(false);
+	});
+
 	it('returns true when at least one node failed', () => {
 		const resp: ReplicatedResponse = {
 			message: 'partial',

@@ -17,6 +17,8 @@ describe('parseJsonRecords', () => {
 	it('rejects a number too large to store, which would be sent as null', () => {
 		expect(() => parseJsonRecords('[{"n": 1e309}]')).toThrow('too large to store');
 		expect(() => parseJsonRecords('{"n": -2E+400}')).toThrow('too large to store');
+		expect(() => parseJsonRecords(`{"n": 1${'0'.repeat(309)}}`)).toThrow('too large to store');
+		expect(() => parseJsonRecords(`{"n": ${'9'.repeat(210)}e99}`)).toThrow('too large to store');
 		expect(parseJsonRecords('[{"n": 1e308, "s": "1e999"}]')).toEqual([{ n: 1e308, s: '1e999' }]);
 	});
 

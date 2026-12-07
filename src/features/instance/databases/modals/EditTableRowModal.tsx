@@ -60,6 +60,7 @@ export function EditTableRowModal({
 	primaryKey,
 	missingPrimaryKey,
 	recordUnavailable,
+	keyTooLarge,
 	syntheticAttributes,
 	blobAttributes,
 	encoding = 'json',
@@ -91,6 +92,9 @@ export function EditTableRowModal({
 	 * under that key (the table isn't actually keyed by the declared primary key; see #1199). Shown
 	 * read-only with an explanation, since it can't be edited or deleted by that key. */
 	recordUnavailable?: boolean;
+	/** The clicked row's key is a whole number past 2^53, which the grid may have rounded, so it isn't
+	 * looked up and is shown read-only as listed. */
+	keyTooLarge?: boolean;
 	/** Relationship/computed attribute names — read-only, so they are hidden from the editable JSON
 	 * (saving a record that assigns one fails, even with null). */
 	syntheticAttributes?: string[];
@@ -122,7 +126,7 @@ export function EditTableRowModal({
 	// A row that can't be addressed by its declared primary key can't be saved or deleted
 	// individually, so force the editor read-only and hide the write actions regardless of the
 	// user's permissions.
-	const unaddressable = Boolean(missingPrimaryKey) || Boolean(recordUnavailable);
+	const unaddressable = Boolean(missingPrimaryKey) || Boolean(recordUnavailable) || Boolean(keyTooLarge);
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [updatedTableRecordData, setUpdatedTableRecordData] = useState<string>();
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
@@ -345,7 +349,6 @@ export function EditTableRowModal({
 				);
 				return;
 			}
-			// A replace rewrites every attribute, so the whole record has to survive the write.
 			const blobs = attributesHolding(records, blobAttributes ?? []);
 			if (blobs.length) {
 				toast.error(`Removing an attribute would reset ${listed(blobs)}`, {
@@ -411,7 +414,18 @@ export function EditTableRowModal({
 				<DialogHeader>
 					<DialogTitle>{isReadOnly ? 'View' : 'Edit'} Record</DialogTitle>
 				</DialogHeader>
-				{unaddressable && (
+				{keyTooLarge && (
+					<Alert variant="warning">
+						<TriangleAlert />
+						<AlertTitle>This record's key is too large to look up</AlertTitle>
+						<AlertDescription>
+							Its primary key <code>{primaryKey}</code>{' '}
+							is a whole number past 2^53, which the table list may have rounded, so opening it by that value could show
+							a different record. It's shown read-only, as listed.
+						</AlertDescription>
+					</Alert>
+				)}
+				{unaddressable && !keyTooLarge && (
 					<Alert variant="warning">
 						<TriangleAlert />
 						<AlertTitle>

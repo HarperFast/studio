@@ -161,6 +161,16 @@ describe('EditTableRowModal', () => {
 		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 	});
 
+	it('shows a row whose key the grid may have rounded read-only, with its own explanation', () => {
+		renderModal({ keyTooLarge: true });
+
+		expect(screen.getByText("This record's key is too large to look up")).toBeTruthy();
+		expect(screen.queryByText("This record couldn't be loaded")).toBeNull();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+	});
+
 	it('does not throw when Delete Record is clicked before the record has loaded', () => {
 		// The parent passes `data={searchByIdData?.data}`, which is undefined while the
 		// record fetch is in flight — but the Delete Record button renders regardless. Clicking

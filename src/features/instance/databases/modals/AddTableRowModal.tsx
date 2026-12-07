@@ -7,13 +7,17 @@ import { SchemaRelationship } from '@/features/instance/databases/functions/sche
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
-import { type RecordEncoding, recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
+import {
+	preloadRecordCodec,
+	type RecordEncoding,
+	recordEncodingFor,
+} from '@/integrations/api/instance/database/recordEncoding';
 import { Editor } from '@/lib/monaco/MonacoEditor';
 import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { pluralize } from '@/lib/pluralize';
 import type { EditorProps, OnMount } from '@monaco-editor/react';
 import { Save, TerminalIcon } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { describeRecordJsonError } from './recordEditorJson';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
@@ -39,6 +43,11 @@ export function AddTableRowModal({
 	const { mutate: addTableRecords, isPending: isAddTableRecordsPending } = useInsertTableRecords();
 	const instanceParams = useInstanceClientIdParams();
 	const encoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [instanceParams.instanceClient]);
+	useEffect(() => {
+		if (encoding === 'cbor') {
+			preloadRecordCodec();
+		}
+	}, [encoding]);
 	const blobAttributes = useMemo(
 		() => instanceTable.attributes.filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
 		[instanceTable.attributes],

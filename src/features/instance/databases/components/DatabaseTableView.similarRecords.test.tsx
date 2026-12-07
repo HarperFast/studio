@@ -30,6 +30,8 @@ const server = vi.hoisted(() => ({
 	noPrimaryKey: false,
 	readDenied: false,
 	entityId: 'instance-1',
+	rowId: 'b' as unknown,
+	byIdAnswer: undefined as unknown,
 }));
 
 const fixtures = vi.hoisted(() => ({
@@ -69,10 +71,10 @@ vi.mock('@/config/useInstanceClient', () => {
 					if (sort?.text) {
 						return { data: [{ $distance: 0.03, id: 'b', title: 'kitten' }] };
 					}
-					return { data: [{ id: 'b', title: 'kitten', embedding: EMBEDDING }] };
+					return { data: [{ id: server.rowId, title: 'kitten', embedding: EMBEDDING }] };
 				}
 				case 'search_by_id':
-					return { data: server.stored ? [server.stored] : [] };
+					return { data: server.byIdAnswer ?? (server.stored ? [server.stored] : []) };
 				case 'registration_info':
 					if (server.version === 'pending') {
 						return new Promise(() => {});
@@ -124,14 +126,21 @@ vi.mock('@/hooks/usePermissions', () => ({
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
 vi.mock('../modals/EditTableRowModal', () => ({
-	EditTableRowModal: ({ isModalOpen, data, onFindSimilar }: {
+	EditTableRowModal: ({ isModalOpen, data, onFindSimilar, recordUnavailable, keyTooLarge }: {
 		isModalOpen: boolean;
 		data?: unknown[];
 		onFindSimilar?: () => void;
+		recordUnavailable?: boolean;
+		keyTooLarge?: boolean;
 	}) =>
 		isModalOpen && data
 			? (
-				<div role="region" aria-label="Record editor">
+				<div
+					role="region"
+					aria-label="Record editor"
+					data-unavailable={String(Boolean(recordUnavailable))}
+					data-key-too-large={String(Boolean(keyTooLarge))}
+				>
 					{onFindSimilar && <button onClick={onFindSimilar}>Find Similar</button>}
 				</div>
 			)
@@ -154,6 +163,8 @@ afterEach(() => {
 	server.noPrimaryKey = false;
 	server.readDenied = false;
 	server.entityId = 'instance-1';
+	server.rowId = 'b';
+	server.byIdAnswer = undefined;
 	route.search = {};
 });
 
@@ -192,6 +203,22 @@ describe('DatabaseTableView similar records', { timeout: 30_000 }, () => {
 		server.stored = undefined;
 		const editor = await openTheRecord();
 		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
+	});
+
+	it('shows a row read-only, as listed, when search_by_id answers with something other than a list', async () => {
+		server.byIdAnswer = { message: 'not a list' };
+		const editor = await openTheRecord();
+		expect(editor.getAttribute('data-unavailable')).toBe('true');
+		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
+	});
+
+	it('does not look up a key the grid may have rounded', async () => {
+		server.rowId = 2 ** 53 + 2;
+		server.stored = { id: 2 ** 53 + 2, title: 'kitten', embedding: EMBEDDING };
+		const editor = await openTheRecord();
+		expect(editor.getAttribute('data-key-too-large')).toBe('true');
+		expect(editor.getAttribute('data-unavailable')).toBe('false');
+		expect(server.requests.some(request => request.operation === 'search_by_id')).toBe(false);
 	});
 
 	it('offers no Find Similar when the stored record has no vector', async () => {

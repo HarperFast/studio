@@ -58,18 +58,21 @@ function showBlobsAsText(record: Record<string, unknown>, blobAttributes: readon
 	let shown: Record<string, unknown> | undefined;
 	for (const attribute of blobAttributes) {
 		const value = Object.hasOwn(record, attribute) ? record[attribute] : undefined;
-		if (!(value instanceof Uint8Array)) {
-			continue;
-		}
-		try {
-			const text = utf8.decode(value);
+		const text = value instanceof Uint8Array ? decodeText(value) : undefined;
+		if (text !== undefined) {
 			shown ??= { ...record };
 			shown[attribute] = text;
-		} catch {
-			// Not text, so it stays bytes.
 		}
 	}
 	return shown ?? record;
+}
+
+function decodeText(bytes: Uint8Array): string | undefined {
+	try {
+		return utf8.decode(bytes);
+	} catch {
+		return undefined;
+	}
 }
 
 function describeKind(value: unknown): string {

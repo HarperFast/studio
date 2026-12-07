@@ -3,6 +3,7 @@ import { formatRecordJson } from './recordEditorJson';
 import {
 	formatRecordLiteral,
 	formatRecordLiteralForViewing,
+	MAX_EDITABLE_BYTES,
 	MAX_RECORD_DEPTH,
 	tryParseRecordLiteral,
 	UnrepresentableValueError,
@@ -91,10 +92,21 @@ describe('formatRecordLiteral', () => {
 				new (class Tag {})(),
 				{ nested: undefined },
 				[undefined],
+				'lone \ud800',
+				{ ['\udc00']: 1 },
+				new Map([['\ud800', 1]]),
+				new Uint8Array(MAX_EDITABLE_BYTES + 1),
 			]
 		) {
 			expect(() => formatRecordLiteral([{ id: 1, value }])).toThrow(UnrepresentableValueError);
 		}
+	});
+
+	it('writes binary up to the editable size, and shows a larger value as a placeholder', () => {
+		expect(formatRecordLiteral({ b: new Uint8Array(MAX_EDITABLE_BYTES) })).toContain('Uint8Array.fromHex("0000');
+		const viewed = formatRecordLiteralForViewing({ b: new Uint8Array(MAX_EDITABLE_BYTES + 1) });
+		expect(viewed.text).toContain('/* a binary value over 1 MiB */');
+		expect(viewed.unrepresentable).toMatch(/binary value over 1 MiB/);
 	});
 
 	it('refuses a cycle and excessive nesting instead of overflowing the stack', () => {
@@ -218,11 +230,25 @@ describe('tryParseRecordLiteral', () => {
 		expect(parse('{"when": new Date(8640000000000000)}')).toEqual({ when: new Date(8640000000000000) });
 	});
 
+	it('refuses an unpaired surrogate, which CBOR would carry as U+FFFD', () => {
+		for (
+			const text of ['{"a": "\\ud800"}', '{"a": "x\\udc00"}', '{"\\ud800": 1}', '{"m": new Map([["\\ud800", 1]])}']
+		) {
+			expect(parseError(text).message, text).toMatch(/Unpaired surrogate/);
+		}
+		expect(parse('{"a": "\\ud83d\\ude00", "b": "😀"}')).toEqual({ a: '😀', b: '😀' });
+	});
+
 	it('refuses a date string whose instant would depend on the browser time zone', () => {
 		for (const text of ['2026-01-02T03:04:05.678', '2026-01-02T03:04']) {
 			expect(parseError(`{"when": new Date("${text}")}`).message, text).toMatch(/time zone/);
 		}
 		expect(parseError('{"when": new Date("Jan 2 2026")}').message).toMatch(/ISO 8601/);
+		// The spec forbids year -000000, so V8 reads it with its legacy, zone-dependent parser.
+		expect(parseError('{"when": new Date("-000000-01-02")}').message).toMatch(/ISO 8601/);
+		expect(parse('{"when": new Date("-000001-01-01T00:00:00.000Z")}')).toEqual({
+			when: new Date('-000001-01-01T00:00:00.000Z'),
+		});
 		expect(parse(`{
 			"dateOnly": new Date("2026-01-02"),
 			"offset": new Date("2026-01-02T05:04:05+02:00"),

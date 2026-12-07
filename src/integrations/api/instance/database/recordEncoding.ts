@@ -37,6 +37,14 @@ function loadCborCodec(): Promise<CborCodec> {
 }
 
 /**
+ * Load the codec ahead of a write. The first CBOR request otherwise waits on the chunk after the user's
+ * Save, and the client stamps its connection only once the request reaches it.
+ */
+export function preloadRecordCodec(): void {
+	loadCborCodec().catch(() => undefined);
+}
+
+/**
  * CBOR for a client that reaches the instance directly; JSON through Fabric's proxy, which is JSON past
  * central manager whatever Studio sends (host-manager `helpers/common.js` stringifies the body). Read from
  * the client's own `baseURL`, which is where its requests actually go. A missing or relative one resolves

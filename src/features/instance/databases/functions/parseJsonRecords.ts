@@ -3,14 +3,15 @@
  * Accepts an array of objects or a single object (wrapped into a one-record array).
  * Throws a user-facing Error for anything else.
  */
-// Only a three-digit exponent can overflow, so most files skip the slower reviver.
-const LARGE_EXPONENT = /[eE][+-]?\d{3}/;
+// Overflow needs a three-digit exponent or, as JSON forbids leading zeros, 210 integer digits under a
+// two-digit one; most files have neither and skip the slower reviver.
+const MAY_OVERFLOW = /[eE][+-]?\d{3}|\d{210}/;
 
 export function parseJsonRecords(text: string): object[] {
 	let parsed: unknown;
 	let overflowed = false;
 	try {
-		parsed = LARGE_EXPONENT.test(text)
+		parsed = MAY_OVERFLOW.test(text)
 			? JSON.parse(text, (_key, value: unknown) => {
 				overflowed ||= typeof value === 'number' && !Number.isFinite(value);
 				return value;
@@ -20,7 +21,6 @@ export function parseJsonRecords(text: string): object[] {
 		throw new Error('The file is not valid JSON.');
 	}
 	if (overflowed) {
-		// JSON sends Infinity as null, so Harper would store null in its place.
 		throw new Error('The file has a number too large to store; write it as a string instead.');
 	}
 	const records = Array.isArray(parsed) ? parsed : [parsed];

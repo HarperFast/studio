@@ -14,6 +14,9 @@ import { locationOfOffset, type ParsedRecordJson, type RecordJsonValue, recordSh
 /** Deeper than any record the editor needs, and shallow enough that a recursive walk can't exhaust the stack. */
 export const MAX_RECORD_DEPTH = 256;
 
+/** Larger binary values open view-only: as hex they would stall formatting and swamp the editor. */
+export const MAX_EDITABLE_BYTES = 1 << 20;
+
 const INDENT = '    ';
 
 export class UnrepresentableValueError extends Error {
@@ -49,7 +52,6 @@ export function formatRecordLiteralForViewing(value: unknown): { text: string; u
 
 type Role = 'recordList' | 'record' | 'attribute' | 'nested';
 
-/** Handles a value the text form can't carry: throws, or returns the text to show in its place. */
 type Unrepresentable = (description: string) => string;
 
 function rootRole(value: unknown): Role {
@@ -69,7 +71,7 @@ function formatValue(
 	}
 	switch (typeof value) {
 		case 'string':
-			return JSON.stringify(value);
+			return isWellFormed(value) ? JSON.stringify(value) : fail('a string with an unpaired surrogate');
 		case 'boolean':
 			return String(value);
 		case 'bigint':
@@ -97,6 +99,9 @@ function formatValue(
 		return Number.isNaN(time) ? 'new Date(NaN)' : `new Date(${JSON.stringify(value.toISOString())})`;
 	}
 	if (value instanceof Uint8Array) {
+		if (value.byteLength > MAX_EDITABLE_BYTES) {
+			return fail(`a binary value over ${MAX_EDITABLE_BYTES / (1 << 20)} MiB`);
+		}
 		return `Uint8Array.fromHex("${bytesToHex(value)}")`;
 	}
 	if (open.has(value)) {
@@ -142,7 +147,7 @@ function formatValue(
 		const propertyRole = role === 'record' ? 'attribute' : 'nested';
 		return `{\n${
 			keys.map((key) =>
-				`${inner}${JSON.stringify(key)}: ${
+				`${inner}${formatValue(key, inner, depth + 1, 'nested', open, fail)}: ${
 					formatValue((value as Record<string, unknown>)[key], inner, depth + 1, propertyRole, open, fail)
 				}`
 			).join(',\n')
@@ -153,8 +158,15 @@ function formatValue(
 }
 
 const BYTE_HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));
+// ES2024; the app's `lib` setting predates it.
+const isWellFormed = (text: string) => (text as string & { isWellFormed(): boolean }).isWellFormed();
+// ES2026; Chrome 140, Firefox 133, Safari 18.2.
+const nativeToHex = (Uint8Array.prototype as { toHex?: (this: Uint8Array) => string }).toHex;
 
 function bytesToHex(bytes: Uint8Array): string {
+	if (nativeToHex) {
+		return nativeToHex.call(bytes);
+	}
 	let hex = '';
 	for (const byte of bytes) {
 		hex += BYTE_HEX[byte];
@@ -198,7 +210,8 @@ const BACKSLASH = 0x5c;
 const QUOTE = 0x22;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 // The ES date-time format. A date alone is UTC, but a time with no zone is read in the browser's own zone.
-const ISO_DATE = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+const ISO_DATE =
+	/^(?:\d{4}|\+\d{6}|-(?!0{6})\d{6})-\d{2}-\d{2}(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
 class LiteralParser {
 	private position = 0;
@@ -339,14 +352,20 @@ class LiteralParser {
 			end++;
 		}
 		this.position = end + 1;
+		let value: string;
 		if (plain) {
-			return this.text.slice(start + 1, end);
+			value = this.text.slice(start + 1, end);
+		} else {
+			try {
+				value = JSON.parse(this.text.slice(start, end + 1)) as string;
+			} catch {
+				this.fail('Invalid string: control characters and bad escapes are not allowed', start);
+			}
 		}
-		try {
-			return JSON.parse(this.text.slice(start, end + 1)) as string;
-		} catch {
-			this.fail('Invalid string: control characters and bad escapes are not allowed', start);
+		if (!isWellFormed(value)) {
+			this.fail('Unpaired surrogate: CBOR would carry it as U+FFFD, so the text would change', start);
 		}
+		return value;
 	}
 
 	private parseNumber(): number | bigint {
@@ -583,7 +602,7 @@ function hexToBytes(hex: string): Uint8Array | undefined {
 	return bytes;
 }
 
-/** A hex digit's value, for a character `HEX` has already checked. */
+// Only for a character `HEX` has already checked.
 function nibble(code: number): number {
 	return code <= 0x39 ? code - 0x30 : (code | 0x20) - 0x57;
 }

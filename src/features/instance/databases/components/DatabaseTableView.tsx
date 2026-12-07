@@ -35,6 +35,7 @@ import {
 } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { FullScan, fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { randomizableAttributes } from '@/features/instance/databases/functions/generateRandomRecords';
+import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
 import {
 	buildSyntheticGetAttributes,
@@ -677,11 +678,15 @@ export function DatabaseTableView({
 		[instanceTable],
 	);
 
+	// The grid reads rows as JSON, so a key past 2^53 may arrive rounded, and looking it up could
+	// open a different record stored under the rounded value.
+	const keyTooLarge = isEditModalOpen && !isStepPending && !!selectedIds?.some(isRoundedNumberKey);
+
 	// One by id
 	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
-			enabled: isEditModalOpen,
+			enabled: isEditModalOpen && !keyTooLarge,
 			databaseName: databaseName,
 			tableName: tableName,
 			ids: selectedIds,
@@ -699,19 +704,23 @@ export function DatabaseTableView({
 		&& (primaryKey ? clickedRow[primaryKey] == null : true);
 	const fetchedRecord = searchByIdData?.data;
 	const recordUnavailable = !missingPrimaryKey
+		&& !keyTooLarge
 		&& !isStepPending
 		&& !!selectedIds?.length
 		&& !isSearchByIdFetching
-		&& (isSearchByIdError || (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+		&& (isSearchByIdError
+			|| (searchByIdData !== undefined && !Array.isArray(fetchedRecord))
+			|| (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable;
 	const editorRecords = isStepPending
 		? undefined
-		: missingPrimaryKey || recordUnavailable
+		: unaddressable
 		? (clickedRow ? [clickedRow] : undefined)
 		: fetchedRecord;
 	// Only from the stored record, which an unaddressable row isn't.
 	const editorSeed = useMemo(
-		() => missingPrimaryKey || recordUnavailable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
-		[missingPrimaryKey, recordUnavailable, editorRecords, primaryKey, vectors],
+		() => unaddressable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
+		[unaddressable, editorRecords, primaryKey, vectors],
 	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
@@ -1353,6 +1362,7 @@ export function DatabaseTableView({
 				primaryKey={primaryKey}
 				missingPrimaryKey={missingPrimaryKey}
 				recordUnavailable={recordUnavailable}
+				keyTooLarge={keyTooLarge}
 				syntheticAttributes={syntheticAttributes}
 				blobAttributes={blobAttributes}
 				encoding={recordEncoding}
