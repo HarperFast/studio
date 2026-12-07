@@ -1,6 +1,6 @@
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
-import { SearchCondition } from '@/integrations/api/instance/database/getSearchByConditions';
+import { SearchCondition, SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 import { describe, expect, it } from 'vitest';
 import { fullScanAttributes, fullScanQuestion } from './fullScanFilter';
 
@@ -31,8 +31,29 @@ const where = (
 	search_attribute: SearchCondition['search_attribute'],
 	search_type: SearchCondition['search_type'] = 'equals',
 ): SearchCondition => ({ search_attribute, search_type, search_value: 'x' });
-const scan = (conditions: SearchCondition[]) =>
+const scan = (conditions: SearchFilter[]) =>
 	fullScanAttributes(conditions, attributesMap, relationshipInfoMap).map(({ attribute }) => attribute);
+
+const anyOf = (...conditions: SearchFilter[]): SearchFilter => ({ operator: 'or', conditions });
+const allOf = (...conditions: SearchFilter[]): SearchFilter => ({ operator: 'and', conditions });
+
+describe('fullScanAttributes on groups', () => {
+	it('needs every branch of an "any of" served by an index, since Harper reads their union', () => {
+		expect(scan([anyOf(where('name'), where('id'))])).toEqual([]);
+		expect(scan([anyOf(where('name'), where('note'))])).toEqual(['note']);
+		expect(scan([anyOf(where('name'), where('name', 'contains'))])).toEqual(['name']);
+	});
+
+	it('needs one served condition in an "all of", at any depth', () => {
+		expect(scan([where('note'), anyOf(where('name'), where('id'))])).toEqual([]);
+		expect(scan([anyOf(allOf(where('note'), where('name')), where('id'))])).toEqual([]);
+		expect(scan([anyOf(allOf(where('note'), where('category')), where('id'))])).toEqual(['note', 'category']);
+	});
+
+	it('names each unindexed attribute once', () => {
+		expect(scan([where('note'), anyOf(where('note'), where('category'))])).toEqual(['note', 'category']);
+	});
+});
 
 describe('fullScanAttributes', () => {
 	it('names the unindexed attributes when no condition can use an index', () => {

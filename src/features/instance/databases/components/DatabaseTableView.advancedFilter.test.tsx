@@ -1,0 +1,271 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { InstanceTable } from '@/integrations/api/api.patch';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DatabaseTableView } from './DatabaseTableView';
+
+const route = vi.hoisted(() => ({ search: {} as { filters?: Record<string, string> } }));
+
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
+}));
+vi.mock('@tanstack/react-router', () => {
+	const params = {};
+	return {
+		useParams: () => params,
+		useSearch: () => route.search,
+		Link: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+	};
+});
+
+type Filter =
+	| { search_attribute: string; search_type: string; search_value: unknown }
+	| { operator: 'and' | 'or'; conditions: Filter[] };
+
+interface SearchBody {
+	operation: string;
+	conditions?: Filter[];
+	allowFullScan?: boolean;
+}
+
+function matches(record: Record<string, unknown>, filter: Filter): boolean {
+	if ('conditions' in filter) {
+		return filter.operator === 'or'
+			? filter.conditions.some((child) => matches(record, child))
+			: filter.conditions.every((child) => matches(record, child));
+	}
+	const value = record[filter.search_attribute];
+	switch (filter.search_type) {
+		case 'equals':
+			return value === filter.search_value;
+		case 'starts_with':
+			return String(value).startsWith(String(filter.search_value));
+		default:
+			throw new Error(`unexpected ${filter.search_type}`);
+	}
+}
+
+const instance = vi.hoisted(() => ({ searches: [] as SearchBody[] }));
+
+const records = [
+	{ id: 't1', name: 'John', note: 'alpha note' },
+	{ id: 't2', name: 'Johanna', note: 'beta' },
+	{ id: 't3', name: 'Bohn', note: 'gamma alpha' },
+];
+
+// As harperdb 4.7.40 answers for `type Thing @table { id: ID @primaryKey name: String @indexed note: String }`.
+vi.mock('@/config/useInstanceClient', () => {
+	const instanceClient = {
+		post: async (_url: string, body: SearchBody) => {
+			switch (body.operation) {
+				case 'describe_table':
+					return {
+						data: {
+							schema: 'data',
+							name: 'Thing',
+							hash_attribute: 'id',
+							audit: true,
+							schema_defined: true,
+							attributes: [
+								{ attribute: 'id', type: 'ID', is_primary_key: true },
+								{ attribute: 'name', type: 'String', indexed: {} },
+								{ attribute: 'note', type: 'String' },
+							],
+							db_size: 65536,
+							sources: [],
+							record_count: records.length,
+							table_size: 4096,
+							db_audit_size: 4096,
+						} satisfies InstanceTable,
+						status: 200,
+					};
+				case 'registration_info':
+					return { data: { version: '4.7.40' }, status: 200 };
+				case 'search_by_value':
+					return { data: records, status: 200 };
+				case 'search_by_conditions': {
+					instance.searches.push(body);
+					return {
+						data: records.filter((record) => body.conditions!.every((filter) => matches(record, filter))),
+						status: 200,
+					};
+				}
+				default:
+					return { data: [], status: 200 };
+			}
+		},
+	};
+	const params = { entityId: 'instance-1', instanceClient, entityType: 'instance' };
+	return { useInstanceClientIdParams: () => params };
+});
+
+vi.mock('@/hooks/useAuth', () => ({
+	useStaffPermission: () => false,
+}));
+
+vi.mock('@/hooks/useInstanceOperationPermission', () => ({
+	useInstanceOperationPermission: () => true,
+	useInstanceOperationAccess: () => true,
+}));
+vi.mock('@/hooks/usePermissions', () => ({
+	useInstanceSchemaTableReadDenied: () => false,
+	useInstanceBrowseManagePermission: () => true,
+	useInstanceImportDataPermission: () => true,
+	useInstanceImportCapabilities: () => ({
+		methods: { sample: true, file: true, url: true },
+		allowsSource: () => true,
+		allowsDestination: () => true,
+	}),
+	useInstanceSchemaTablePermission: () => true,
+	useInstanceTablePutPermission: () => true,
+}));
+
+vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
+vi.mock('../modals/EditTableRowModal', () => ({ EditTableRowModal: () => null }));
+
+beforeAll(() => {
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.setPointerCapture ??= () => undefined;
+	Element.prototype.releasePointerCapture ??= () => undefined;
+	Element.prototype.scrollIntoView ??= () => undefined;
+	if (typeof window.PointerEvent === 'undefined') {
+		window.PointerEvent = class extends MouseEvent {} as typeof PointerEvent;
+	}
+});
+
+afterEach(() => {
+	cleanup();
+	instance.searches = [];
+	route.search = {};
+});
+
+const scanQuestion = () => screen.queryByRole('alertdialog', { name: /^Scan every record in/ });
+const findScanQuestion = () => screen.findByRole('alertdialog', { name: /^Scan every record in/ });
+const answer = (name: 'Scan anyway' | 'Cancel') => fireEvent.click(screen.getByRole('button', { name }));
+
+function renderView() {
+	return render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<DatabaseTableView databaseName="data" tableName="Thing" />
+		</QueryClientProvider>,
+	);
+}
+
+// The real grid renders slowly under a loaded test run, well past the one-second default.
+const findCell = (name: string) => screen.findByRole('cell', { name }, { timeout: 10_000 });
+const filterInput = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+const jsonBox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Conditions as JSON' });
+
+async function openAdvancedFilter() {
+	fireEvent.click(await screen.findByRole('button', { name: /advanced filter/i }));
+	return screen.findByRole('dialog', { name: 'Filter Thing' });
+}
+
+// Radix Tabs switch on mouse down, as a user's click does.
+function showJson() {
+	fireEvent.mouseDown(screen.getByRole('tab', { name: 'JSON' }));
+}
+
+async function applyJson(filters: unknown) {
+	await openAdvancedFilter();
+	showJson();
+	fireEvent.change(jsonBox(), { target: { value: JSON.stringify(filters) } });
+	fireEvent.click(screen.getByRole('button', { name: 'Apply Filter' }));
+}
+
+const nameOrNote = [{
+	operator: 'or',
+	conditions: [
+		{ search_attribute: 'name', search_type: 'equals', search_value: 'John' },
+		{ search_attribute: 'note', search_type: 'equals', search_value: 'beta' },
+	],
+}];
+
+describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
+	it('sends a nested group, then shows it in place of the column inputs', async () => {
+		renderView();
+		await findCell('t1');
+		const filters = [{
+			operator: 'or',
+			conditions: [
+				{ search_attribute: 'name', search_type: 'equals', search_value: 'Bohn' },
+				{ search_attribute: 'name', search_type: 'starts_with', search_value: 'Johan' },
+			],
+		}];
+		await applyJson(filters);
+
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+		expect(instance.searches[0].conditions).toEqual(filters);
+		expect(scanQuestion()).toBeNull();
+		await findCell('t3');
+		await findCell('t2');
+		expect(screen.queryByRole('cell', { name: 't1' })).toBeNull();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.getByRole('button', { name: /filtered by/i }).textContent).toContain(
+			'name equals Bohn or name starts with Johan',
+		);
+		expect(filterInput('name')).toBeNull();
+	});
+
+	it('asks before an "any of" with a branch no index can answer', async () => {
+		renderView();
+		await findCell('t1');
+		await applyJson(nameOrNote);
+
+		const question = await findScanQuestion();
+		expect(question.textContent).toContain('this filter on "note"');
+		expect(instance.searches).toEqual([]);
+		answer('Scan anyway');
+
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+		expect(instance.searches[0]).toMatchObject({ conditions: nameOrNote, allowFullScan: true });
+		await findCell('t2');
+		expect(screen.getByRole('button', { name: /filtered by/i })).toBeTruthy();
+	});
+
+	it('starts from what the column inputs hold, and reopens on the applied filter', async () => {
+		renderView();
+		await findCell('t1');
+		fireEvent.click(screen.getByRole('button', { name: /show filters/i }));
+		fireEvent.change(filterInput('name')!, { target: { value: 'Jo*' } });
+
+		await openAdvancedFilter();
+		showJson();
+		expect(JSON.parse(jsonBox().value)).toEqual([
+			{ search_attribute: 'name', search_type: 'starts_with', search_value: 'Jo' },
+		]);
+		fireEvent.click(screen.getByRole('button', { name: 'Apply Filter' }));
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+
+		await openAdvancedFilter();
+		showJson();
+		expect(JSON.parse(jsonBox().value)).toEqual(instance.searches[0].conditions);
+	});
+
+	it('keeps the dialog open and says why when the JSON isn’t a list of conditions', async () => {
+		renderView();
+		await findCell('t1');
+		await applyJson({ name: 'John' });
+
+		expect((await screen.findByRole('alert')).textContent).toMatch(/^Not a list of conditions/);
+		expect(screen.getByRole('dialog', { name: 'Filter Thing' })).toBeTruthy();
+		expect(instance.searches).toEqual([]);
+	});
+
+	it('clears the filter from the dialog', async () => {
+		renderView();
+		await findCell('t1');
+		await applyJson([{ search_attribute: 'name', search_type: 'equals', search_value: 'Bohn' }]);
+		await vi.waitFor(() => expect(screen.queryByRole('cell', { name: 't1' })).toBeNull());
+
+		await openAdvancedFilter();
+		fireEvent.click(screen.getByRole('button', { name: 'Clear Filter' }));
+
+		await findCell('t1');
+		expect(screen.queryByRole('button', { name: /filtered by/i })).toBeNull();
+		expect(screen.getByRole('button', { name: /^advanced filter$/i })).toBeTruthy();
+	});
+});

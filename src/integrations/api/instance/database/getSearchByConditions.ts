@@ -13,7 +13,7 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	enabled: boolean;
 	databaseName: string;
 	tableName: string;
-	conditions: SearchCondition[] | null;
+	conditions: SearchFilter[] | null;
 	sort: { attribute: string; descending: boolean };
 	pageIndex: number;
 	pageSize: number;
@@ -25,7 +25,7 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	responseType?: ResponseType;
 }
 
-type Comparator =
+export type SearchComparator =
 	| 'between'
 	| 'contains'
 	| 'ends_with'
@@ -43,15 +43,33 @@ export interface SearchCondition {
 	/** A single attribute, or a path into a relationship (e.g. `['owner', 'name']`) which the
 	 * server executes as a join against the related table. */
 	search_attribute: string | string[];
-	search_type: Comparator;
+	search_type: SearchComparator;
 	search_value: unknown;
+}
+
+/** Conditions Harper combines with `operator` (`and` unless it says `or`); groups nest. */
+export interface SearchGroup {
+	operator: 'and' | 'or';
+	conditions: SearchFilter[];
+}
+
+/** One entry of `search_by_conditions`' `conditions`, which Harper joins with `and`. */
+export type SearchFilter = SearchCondition | SearchGroup;
+
+export function isSearchGroup(filter: SearchFilter): filter is SearchGroup {
+	return 'conditions' in filter;
+}
+
+/** Every condition in the filters, however deeply grouped. */
+export function searchFilterLeaves(filters: readonly SearchFilter[]): SearchCondition[] {
+	return filters.flatMap((filter) => isSearchGroup(filter) ? searchFilterLeaves(filter.conditions) : [filter]);
 }
 
 interface SearchByConditionsRequest {
 	operation: 'search_by_conditions';
 	database: string;
 	table: string;
-	conditions: SearchCondition[];
+	conditions: SearchFilter[];
 	sort?: { attribute: string; descending: boolean };
 	offset: number;
 	limit: number;
@@ -171,15 +189,21 @@ export function translateColumnFilterToSearchCondition(
 		return translateRelationshipColumnFilter(key, rawValue, relationshipInfo);
 	}
 	const { comparator, value } = parseComparator(rawValue);
+	return {
+		search_attribute: key,
+		search_type: comparator,
+		search_value: castFilterValue(value, attribute),
+	};
+}
+
+/** A typed filter value as Harper compares it: the attribute's type decides, and an unknown one is guessed. */
+export function castFilterValue(value: string, attribute: InstanceAttribute | undefined): unknown {
 	switch (attribute?.type) {
 		case 'ID':
-		case 'String': {
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: value,
-			};
-		}
+		case 'String':
+		case 'Blob':
+		case 'Bytes':
+			return value;
 		case 'Int':
 		case 'BigInt':
 		case 'Long':
@@ -188,41 +212,20 @@ export function translateColumnFilterToSearchCondition(
 			if (isNaN(parsed)) {
 				throw new Error(`${value} does not appear to be a valid number.`);
 			}
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: parsed,
-			};
+			return parsed;
 		}
 		case 'Date': {
-			const parsed = new Date(value).toISOString();
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: parsed,
-			};
+			const date = new Date(value);
+			if (isNaN(date.getTime())) {
+				throw new Error(`${value} does not appear to be a valid date.`);
+			}
+			return date.toISOString();
 		}
-		case 'Boolean': {
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: translateKnownBooleanTypedValue(value),
-			};
-		}
-		case 'Blob':
-		case 'Bytes':
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: value,
-			};
+		case 'Boolean':
+			return translateKnownBooleanTypedValue(value);
 		case 'Any':
 		default:
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: autoCast(value),
-			};
+			return autoCast(value);
 	}
 }
 
@@ -260,7 +263,7 @@ function translateRelationshipColumnFilter(
 	};
 }
 
-const comparatorEqualityPrefixMappings: Record<string, Comparator> = {
+const comparatorEqualityPrefixMappings: Record<string, SearchComparator> = {
 	// equals
 	'=== ': 'equals',
 	'== ': 'eq',
@@ -276,7 +279,7 @@ const comparatorEqualityPrefixMappings: Record<string, Comparator> = {
 	'ne ': 'ne',
 };
 
-const comparatorNumericalPrefixMappings: Record<string, Comparator> = {
+const comparatorNumericalPrefixMappings: Record<string, SearchComparator> = {
 	// greater than
 	'>': 'greater_than',
 	'g': 'greater_than',
@@ -312,7 +315,7 @@ const comparatorNumericalPrefixMappings: Record<string, Comparator> = {
 	'lessthanorequal': 'less_than_equal',
 };
 
-export function parseComparator(value: string): { comparator: Comparator; value: string } {
+export function parseComparator(value: string): { comparator: SearchComparator; value: string } {
 	const lowered = value.toLowerCase();
 
 	// Three accepted prefix shapes:
