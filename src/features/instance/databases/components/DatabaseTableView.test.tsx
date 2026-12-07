@@ -142,7 +142,7 @@ vi.mock('@/integrations/api/instance/database/deleteTableRecords', async (import
 }));
 const invalidateRecords = vi.hoisted(() => ({
 	mutate: vi.fn(),
-	pendingIds: [] as unknown[][],
+	pendingIds: [] as (unknown[] | undefined)[],
 	settledTable: undefined as unknown[] | undefined,
 	settle: () => {},
 }));
@@ -656,6 +656,16 @@ describe('DatabaseTableView cache invalidation', () => {
 
 		act(() => tableViewRowClick.current!({ index: 1, original: { id: 'def' } }));
 		expect(editorProps.reloadPending).toBe(false);
+	});
+
+	it('opens any record read-only while a request by conditions runs, since it may reach any of them', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [undefined];
+		renderView();
+
+		act(() => tableViewRowClick.current!({ index: 1, original: { id: 'def' } }));
+
+		expect(editorProps.reloadPending).toBe(true);
 	});
 
 	it('matches a composite key being reloaded by value, not by array identity', () => {

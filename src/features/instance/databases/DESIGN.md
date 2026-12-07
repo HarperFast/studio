@@ -257,11 +257,18 @@ plus an `invalidate` allowlist entry, which `checkSchemaTablePermission('update'
 (`offersInvalidate`). A version Harper won't tell still offers them, as for `put`: an older Harper refuses the
 operation name unless a component registered one by that name.
 
+With a filter applied and no row checked, the same two actions are offered for every record the filter matches
+(`invalidateConditionsFor`): Browse sends the filter as `invalidate`'s `conditions` rather than the ids on screen, since
+a page holds only some of the matches and Harper selects them itself, with no limit. Harper's conditions test only the
+table's own stored attributes, so a filter on a relationship path, a computed attribute or an attribute `describe_table`
+doesn't list offers neither action rather than draw a 400.
+
 The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
 no cached copy of (for a refresh, no record), whose next read (other than an Only If Cached one) reaches the source
-anyway. A refresh that didn't finish reloading a record is one, because that record may still serve the copy the user
-asked to replace. Harper names each requested id in exactly one list, so an answer that accounts for a different
-number is reported as unconfirmed.
+anyway. A record Harper failed to refresh, or (after an earlier batch committed) to invalidate, is one, because it may
+still serve the copy the user asked to replace. Harper names each selected id in exactly one list, so for named ids an
+answer that accounts for a different number is reported as unconfirmed; a request by conditions has no count to check
+it against. While one runs, any record opens read-only, since it may reach any of them.
 `useInvalidateTableRecords` reports the answer and refetches the grid and the open record itself, the refetch after a
 failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
 refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, a read

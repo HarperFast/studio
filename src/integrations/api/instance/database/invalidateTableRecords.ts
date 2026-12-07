@@ -15,6 +15,7 @@ import {
 } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
+import type { SearchCondition } from './getSearchByConditions';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 import { namesTable } from './namesTable';
@@ -33,11 +34,51 @@ export function offersInvalidate(version: string | undefined, versionSettled: bo
 	return versionSettled && (version === undefined || supportsInvalidate(version));
 }
 
-interface InvalidateTableRecordsData extends InstanceClientIdConfig {
-	databaseName: string;
-	tableName: string;
-	ids: unknown[];
-	refresh: boolean;
+export interface InvalidateCondition {
+	attribute: string;
+	comparator: string;
+	value: unknown;
+}
+
+type InvalidateTableRecordsData =
+	& InstanceClientIdConfig
+	& { databaseName: string; tableName: string; refresh: boolean }
+	& ({ ids: unknown[]; conditions?: never } | { conditions: InvalidateCondition[]; ids?: never });
+
+const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
+	between: 'between',
+	contains: 'contains',
+	ends_with: 'ends_with',
+	eq: 'equals',
+	equals: 'equals',
+	greater_than: 'greater_than',
+	greater_than_equal: 'greater_than_equal',
+	less_than: 'less_than',
+	less_than_equal: 'less_than_equal',
+	ne: 'not_equal',
+	not_equal: 'not_equal',
+	starts_with: 'starts_with',
+};
+
+/**
+ * A filter as `invalidate` takes it, or undefined when Harper would refuse it: `invalidate` tests only a table's own
+ * stored attributes, so not a relationship path or a computed attribute.
+ */
+export function invalidateConditionsFor(
+	conditions: SearchCondition[],
+	isStoredAttribute: (attribute: string) => boolean,
+): InvalidateCondition[] | undefined {
+	const translated: InvalidateCondition[] = [];
+	for (const { search_attribute, search_type, search_value } of conditions) {
+		const comparator = Object.hasOwn(INVALIDATE_COMPARATORS, search_type)
+			? INVALIDATE_COMPARATORS[search_type]
+			: undefined;
+		if (typeof search_attribute !== 'string' || !comparator || !isStoredAttribute(search_attribute)) {
+			return undefined;
+		}
+		translated.push({ attribute: search_attribute, comparator, value: search_value });
+	}
+	return translated.length ? translated : undefined;
 }
 
 interface InvalidateTableRecordsResponse {
@@ -56,12 +97,13 @@ interface InvalidateResult {
 
 /**
  * A skipped record isn't a failure: Harper skips one it holds no cached copy of (or, for a refresh, no record at all),
- * so its next read (other than an Only If Cached one) reaches the source anyway. Harper reports every requested id in exactly one list, so an answer that
- * accounts for a different number can't be trusted.
+ * so its next read (other than an Only If Cached one) reaches the source anyway. Harper reports every record it selected
+ * in exactly one list, so an answer to a request for named records that accounts for a different number can't be
+ * trusted. A request by conditions has no count of its own: Harper selects the matching records itself.
  */
 export function describeInvalidateResult(
 	data: InvalidateTableRecordsResponse | undefined,
-	recordCount: number,
+	recordCount: number | undefined,
 	refresh: boolean,
 	tableLabel: string,
 ): InvalidateResult {
@@ -72,17 +114,17 @@ export function describeInvalidateResult(
 		title: `The records in ${tableLabel} may not have been ${verb}`,
 		description: `Harper's response didn't report which records it ${verb}.`,
 	};
-	if (
-		!Array.isArray(done)
-		|| isMalformedHashes(data?.skipped_hashes)
-		|| (refresh && isMalformedHashes(data?.failed_hashes))
-	) {
+	if (!Array.isArray(done) || isMalformedHashes(data?.skipped_hashes) || isMalformedHashes(data?.failed_hashes)) {
 		return unreadable;
 	}
 	const skipped = data?.skipped_hashes?.length ?? 0;
-	const failed = refresh ? data?.failed_hashes?.length ?? 0 : 0;
-	if (done.length + skipped + failed !== recordCount) {
+	const failed = data?.failed_hashes?.length ?? 0;
+	const total = done.length + skipped + failed;
+	if (recordCount !== undefined && total !== recordCount) {
 		return unreadable;
+	}
+	if (total === 0) {
+		return { failed: false, title: `No cached record in ${tableLabel} matches the filter` };
 	}
 	const skippedNote = skipped === 0
 		? ''
@@ -92,11 +134,15 @@ export function describeInvalidateResult(
 	if (failed > 0) {
 		return {
 			failed: true,
-			title: `Not every record in ${tableLabel} was refreshed`,
+			title: `Not every record in ${tableLabel} was ${verb}`,
 			description: [
-				`Harper refreshed ${done.length} of ${recordCount}. ${
-					pluralize(failed, "record didn't", "records didn't")
-				} finish reloading from the source; Harper's log has the reason.`,
+				refresh
+					? `Harper refreshed ${done.length} of ${total}. ${
+						pluralize(failed, "record didn't", "records didn't")
+					} finish reloading from the source; Harper's log has the reason.`
+					: `Harper invalidated ${done.length} of ${total}. ${
+						pluralize(failed, 'record was', 'records were')
+					} left as they were, because a batch failed or the request ran out of time; Harper's log has the reason.`,
 				skippedNote,
 			].filter(Boolean).join(' '),
 		};
@@ -109,7 +155,7 @@ export function describeInvalidateResult(
 }
 
 export async function invalidateTableRecords(
-	{ databaseName, tableName, ids, refresh, instanceClient }: InvalidateTableRecordsData,
+	{ databaseName, tableName, ids, conditions, refresh, instanceClient }: InvalidateTableRecordsData,
 ) {
 	const { data } = await instanceClient.post<InvalidateTableRecordsResponse>(
 		'/',
@@ -117,7 +163,7 @@ export async function invalidateTableRecords(
 			operation: 'invalidate',
 			database: databaseName,
 			table: tableName,
-			ids,
+			...(conditions ? { conditions, operator: 'and' } : { ids }),
 			refresh,
 		},
 		// Harper bounds a refresh by its own operations API timeout, which can outlast Studio's default; this bound
@@ -143,7 +189,7 @@ export function useInvalidateTableRecords() {
 		onSuccess: (data, { ids, refresh, databaseName, tableName }) => {
 			const { failed, title, description } = describeInvalidateResult(
 				data,
-				ids.length,
+				ids?.length,
 				refresh,
 				tableLabel(databaseName, tableName),
 			);
@@ -241,14 +287,15 @@ function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<
 }
 
 /**
- * The ids each unfinished invalidation or refresh of one table names, refetch included. From the mutation cache, not
- * the caller's observer, which follows only its latest request.
+ * The ids each unfinished invalidation or refresh of one table names, refetch included, or undefined for one that
+ * selects by conditions, which may reach any record. From the mutation cache, not the caller's observer, which follows
+ * only its latest request.
  */
 export function useRecordsBeingInvalidated(
 	entityId: InstanceClientIdConfig['entityId'],
 	databaseName: string,
 	tableName: string,
-): unknown[][] {
+): (unknown[] | undefined)[] {
 	return useMutationState({
 		filters: {
 			mutationKey: INVALIDATE_MUTATION_KEY,

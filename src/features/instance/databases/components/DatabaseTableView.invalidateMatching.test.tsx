@@ -1,0 +1,220 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { InstanceTable } from '@/integrations/api/api.patch';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { toast } from 'sonner';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DatabaseTableView } from './DatabaseTableView';
+
+// The grid, the request and React Query stay real, so the filter on screen has to reach Harper's `invalidate` the way
+// it does in production.
+
+const route = vi.hoisted(() => ({ search: {} as { filters?: Record<string, string> } }));
+
+vi.mock('@tanstack/react-router', () => {
+	const params = {};
+	return {
+		useParams: () => params,
+		useSearch: () => route.search,
+		Link: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+	};
+});
+
+interface Body {
+	operation: string;
+	conditions?: { search_attribute: string; search_value: unknown }[];
+	[key: string]: unknown;
+}
+
+const instance = vi.hoisted(() => ({ invalidations: [] as Body[] }));
+
+const records = [
+	{ id: 't1', name: 'John', note: 'alpha', label: 'x' },
+	{ id: 't2', name: 'Johanna', note: 'beta', label: 'y' },
+	{ id: 't3', name: 'John', note: 'gamma', label: 'x' },
+];
+
+vi.mock('@/config/useInstanceClient', () => {
+	const instanceClient = {
+		post: async (_url: string, body: Body) => {
+			switch (body.operation) {
+				case 'describe_table':
+					return {
+						data: {
+							schema: 'data',
+							name: 'Thing',
+							hash_attribute: 'id',
+							audit: true,
+							schema_defined: true,
+							attributes: [
+								{ attribute: 'id', type: 'ID', is_primary_key: true },
+								{ attribute: 'name', type: 'String', indexed: {} },
+								{ attribute: 'note', type: 'String' },
+								{ attribute: 'label', type: 'String', indexed: {}, computed: true },
+							],
+							db_size: 65536,
+							sources: [],
+							record_count: records.length,
+							table_size: 4096,
+							db_audit_size: 4096,
+						} satisfies InstanceTable,
+						status: 200,
+					};
+				case 'registration_info':
+					return { data: { version: '5.5.0' }, status: 200 };
+				case 'search_by_value':
+					return { data: records, status: 200 };
+				case 'search_by_conditions':
+					return {
+						data: records.filter((record) =>
+							body.conditions!.every((condition) =>
+								record[condition.search_attribute as keyof typeof record] === condition.search_value
+							)
+						),
+						status: 200,
+					};
+				case 'invalidate':
+					instance.invalidations.push(body);
+					return { data: { invalidated_hashes: ['t1', 't3'], skipped_hashes: [], failed_hashes: [] }, status: 200 };
+				default:
+					return { data: [], status: 200 };
+			}
+		},
+	};
+	const params = { entityId: 'instance-1', instanceClient, entityType: 'instance' };
+	return { useInstanceClientIdParams: () => params };
+});
+
+vi.mock('@/hooks/useAuth', () => ({
+	useStaffPermission: () => false,
+}));
+
+vi.mock('@/hooks/useInstanceOperationPermission', () => ({
+	useInstanceOperationPermission: () => true,
+	useInstanceOperationAccess: () => true,
+}));
+vi.mock('@/hooks/usePermissions', () => ({
+	useInstanceSchemaTableReadDenied: () => false,
+	useInstanceBrowseManagePermission: () => true,
+	useInstanceImportDataPermission: () => true,
+	useInstanceImportCapabilities: () => ({
+		methods: { sample: true, file: true, url: true },
+		allowsSource: () => true,
+		allowsDestination: () => true,
+	}),
+	useInstanceSchemaTablePermission: () => true,
+	useInstanceTablePutPermission: () => true,
+	useInstanceTableInvalidatePermission: () => true,
+}));
+
+vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
+vi.mock('../modals/EditTableRowModal', () => ({ EditTableRowModal: () => null }));
+
+beforeAll(() => {
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.setPointerCapture ??= () => undefined;
+	Element.prototype.releasePointerCapture ??= () => undefined;
+	Element.prototype.scrollIntoView ??= () => undefined;
+	if (typeof window.PointerEvent === 'undefined') {
+		window.PointerEvent = class extends MouseEvent {} as typeof PointerEvent;
+	}
+});
+
+afterEach(() => {
+	cleanup();
+	instance.invalidations = [];
+	route.search = {};
+	vi.restoreAllMocks();
+});
+
+function renderView() {
+	return render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<DatabaseTableView databaseName="data" tableName="Thing" />
+		</QueryClientProvider>,
+	);
+}
+
+// The real grid renders slowly under a loaded test run, well past the one-second default.
+const findCell = (name: string) => screen.findByRole('cell', { name }, { timeout: 10_000 });
+const invalidateMatching = () => screen.queryByRole('button', { name: 'Invalidate Cache (all matching)' });
+const refreshMatching = () => screen.queryByRole('button', { name: 'Refresh from Source (all matching)' });
+const question = (name: string | RegExp) => screen.queryByRole('alertdialog', { name });
+const answer = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+describe('DatabaseTableView invalidating every record a filter matches', { timeout: 30_000 }, () => {
+	it('is not offered without a filter', async () => {
+		renderView();
+		await findCell('t2');
+		expect(invalidateMatching()).toBeNull();
+		expect(refreshMatching()).toBeNull();
+	});
+
+	it('sends the filter itself, not the page on screen, once confirmed', async () => {
+		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
+		route.search = { filters: { name: 'John' } };
+		renderView();
+		await findCell('t3');
+		expect(screen.queryByRole('cell', { name: 't2' })).toBeNull();
+
+		fireEvent.click(invalidateMatching()!);
+		const asked = question('Invalidate every cached record in "Thing" that matches the filter?');
+		expect(asked!.textContent).toContain('where name = "John", on every page, not only this one.');
+		expect(instance.invalidations).toEqual([]);
+		answer('Invalidate');
+
+		await vi.waitFor(() => expect(instance.invalidations).toHaveLength(1));
+		expect(instance.invalidations[0]).toEqual({
+			operation: 'invalidate',
+			database: 'data',
+			table: 'Thing',
+			conditions: [{ attribute: 'name', comparator: 'equals', value: 'John' }],
+			operator: 'and',
+			refresh: false,
+		});
+		await vi.waitFor(() =>
+			expect(succeeded).toHaveBeenCalledWith('2 records invalidated in "data"."Thing"', expect.anything())
+		);
+	});
+
+	it('refreshes them from the source once confirmed, a filter no index covers included', async () => {
+		route.search = { filters: { note: 'beta' } };
+		renderView();
+		await screen.findByRole('alertdialog', { name: /^Scan every record in/ });
+		answer('Scan anyway');
+		await findCell('t2');
+
+		fireEvent.click(refreshMatching()!);
+		expect(question('Refresh every cached record in "Thing" that matches the filter from the source?')).not.toBeNull();
+		answer('Refresh');
+
+		await vi.waitFor(() => expect(instance.invalidations).toHaveLength(1));
+		expect(instance.invalidations[0]).toMatchObject({
+			conditions: [{ attribute: 'note', comparator: 'equals', value: 'beta' }],
+			refresh: true,
+		});
+		expect(instance.invalidations[0].ids).toBeUndefined();
+	});
+
+	it('is not offered for a filter on an attribute the table computes rather than stores', async () => {
+		route.search = { filters: { label: 'x' } };
+		renderView();
+		await findCell('t3');
+		expect(screen.queryByRole('cell', { name: 't2' })).toBeNull();
+		expect(invalidateMatching()).toBeNull();
+	});
+
+	it('gives way to the selection actions while rows are checked', async () => {
+		route.search = { filters: { name: 'John' } };
+		renderView();
+		await findCell('t3');
+		expect(invalidateMatching()).not.toBeNull();
+
+		fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select record' })[0]);
+
+		expect(invalidateMatching()).toBeNull();
+		expect(screen.getByRole('button', { name: 'Invalidate Cache (1)' })).toBeTruthy();
+	});
+});

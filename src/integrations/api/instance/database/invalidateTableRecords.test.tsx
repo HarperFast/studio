@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { searchByIdInvalidationKey } from './getSearchById';
 import {
 	describeInvalidateResult,
+	invalidateConditionsFor,
 	invalidateTableRecords,
 	offersInvalidate,
 	supportsInvalidate,
@@ -59,6 +60,20 @@ describe('invalidateTableRecords', () => {
 			refresh: false,
 		}, undefined);
 		expect(data).toEqual({ invalidated_hashes: [1, 'a'] });
+	});
+
+	it('sends conditions in place of ids, joined the way Browse joins its filters', async () => {
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: [] } });
+		const conditions = [{ attribute: 'breed', comparator: 'equals', value: 'Husky' }];
+		await invalidateTableRecords({ ...request, instanceClient: { post } as never, conditions, refresh: true });
+		expect(post.mock.calls[0][1]).toEqual({
+			operation: 'invalidate',
+			database: 'data',
+			table: 'dog',
+			conditions,
+			operator: 'and',
+			refresh: true,
+		});
 	});
 
 	it("gives a refresh longer than Studio's default timeout, since Harper bounds it by its own", async () => {
@@ -210,6 +225,60 @@ describe('useRecordsBeingInvalidated', () => {
 			await settled;
 		});
 		await vi.waitFor(() => expect(result.current.dog).toEqual([]));
+	});
+
+	it('names no records for a request by conditions, which can reach any of them', async () => {
+		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		let answer!: (value: unknown) => void;
+		const post = vi.fn().mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => ({
+			mutation: useInvalidateTableRecords(),
+			dog: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
+		}), { wrapper });
+
+		act(() => {
+			result.current.mutation.mutate({
+				...request,
+				instanceClient: { post } as never,
+				conditions: [{ attribute: 'breed', comparator: 'equals', value: 'Husky' }],
+				refresh: false,
+			});
+		});
+
+		await vi.waitFor(() => expect(result.current.dog).toEqual([undefined]));
+		await act(async () => answer({ data: { invalidated_hashes: [], skipped_hashes: [], failed_hashes: [] } }));
+		await vi.waitFor(() => expect(result.current.dog).toEqual([]));
+	});
+});
+
+describe('invalidateConditionsFor', () => {
+	const stored = (attribute: string) => ['breed', 'age', 'ownerId'].includes(attribute);
+
+	it("translates Browse's filter into Harper's condition shape, aliases included", () => {
+		expect(invalidateConditionsFor([
+			{ search_attribute: 'breed', search_type: 'eq', search_value: 'Husky' },
+			{ search_attribute: 'age', search_type: 'ne', search_value: 3 },
+			{ search_attribute: 'age', search_type: 'between', search_value: [1, 5] },
+			{ search_attribute: 'ownerId', search_type: 'starts_with', search_value: 'o' },
+		], stored)).toEqual([
+			{ attribute: 'breed', comparator: 'equals', value: 'Husky' },
+			{ attribute: 'age', comparator: 'not_equal', value: 3 },
+			{ attribute: 'age', comparator: 'between', value: [1, 5] },
+			{ attribute: 'ownerId', comparator: 'starts_with', value: 'o' },
+		]);
+	});
+
+	it('offers nothing for a filter Harper would refuse: a relationship path, or an attribute the table does not store', () => {
+		const breed = { search_attribute: 'breed', search_type: 'equals', search_value: 'Husky' } as const;
+		expect(invalidateConditionsFor([breed, { ...breed, search_attribute: ['owner', 'name'] }], stored))
+			.toBeUndefined();
+		expect(invalidateConditionsFor([breed, { ...breed, search_attribute: 'ageInMonths' }], stored)).toBeUndefined();
+		expect(invalidateConditionsFor([{ ...breed, search_type: 'toString' as never }], stored)).toBeUndefined();
+		expect(invalidateConditionsFor([], stored)).toBeUndefined();
 	});
 });
 
@@ -606,6 +675,49 @@ describe('describeInvalidateResult', () => {
 		).toContain("2 records didn't finish reloading");
 	});
 
+	it('reports an invalidation that left some records as they were as a failure', () => {
+		const result = describeInvalidateResult(
+			{ invalidated_hashes: ['a'], skipped_hashes: [], failed_hashes: ['b', 'c'] },
+			3,
+			false,
+			'"dog"',
+		);
+		expect(result).toEqual({
+			failed: true,
+			title: 'Not every record in "dog" was invalidated',
+			description: 'Harper invalidated 1 of 3. 2 records were left as they were, because a batch failed or the '
+				+ "request ran out of time; Harper's log has the reason.",
+		});
+	});
+
+	it('counts a request by conditions from the lists Harper answers with', () => {
+		expect(
+			describeInvalidateResult(
+				{ invalidated_hashes: ['a', 'b'], skipped_hashes: ['c'], failed_hashes: [] },
+				undefined,
+				false,
+				'"dog"',
+			),
+		).toEqual({
+			failed: false,
+			title: '2 records invalidated in "dog"',
+			description: '1 record has no cached copy to invalidate.',
+		});
+		expect(
+			describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: ['b'] }, undefined, true, '"dog"')
+				.description,
+		).toContain('Harper refreshed 1 of 2.');
+		expect(
+			describeInvalidateResult(
+				{ invalidated_hashes: [], skipped_hashes: [], failed_hashes: [] },
+				undefined,
+				false,
+				'"dog"',
+			),
+		).toEqual({ failed: false, title: 'No cached record in "dog" matches the filter' });
+		expect(describeInvalidateResult({ message: 'done' } as never, undefined, false, '"dog"').failed).toBe(true);
+	});
+
 	it('reads a refresh from its own list, not the invalidation one', () => {
 		expect(describeInvalidateResult({ refreshed_hashes: ['a'], failed_hashes: [] }, 1, true, '"dog"')).toEqual({
 			failed: false,
@@ -622,6 +734,7 @@ describe('describeInvalidateResult', () => {
 				[{ message: 'done' }, 1, false],
 				[{ invalidated_hashes: ['a'], skipped_hashes: null }, 1, false],
 				[{ refreshed_hashes: ['a'], failed_hashes: 'b' }, 1, true],
+				[{ invalidated_hashes: ['a'], failed_hashes: 'b' }, 1, false],
 				[{ invalidated_hashes: [], skipped_hashes: [] }, 2, false],
 				[{ refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] }, 2, true],
 				[{ refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: ['b'] }, 4, true],

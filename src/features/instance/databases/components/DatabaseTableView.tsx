@@ -84,6 +84,8 @@ import { getSearchByValueOptions } from '@/integrations/api/instance/database/ge
 import { getTableRecordCountQueryOptions } from '@/integrations/api/instance/database/getTableRecordCount';
 import { IncompleteWrite } from '@/integrations/api/instance/database/incompleteWrite';
 import {
+	type InvalidateCondition,
+	invalidateConditionsFor,
 	offersInvalidate,
 	useInvalidateTableRecords,
 	useInvalidationSettled,
@@ -157,6 +159,7 @@ type PendingConfirmation =
 		| { kind: 'cleanupOrphanBlobs' }
 		| { kind: 'deleteSelected'; hashValues: unknown[] }
 		| { kind: 'invalidateSelected'; hashValues: unknown[]; refresh: boolean }
+		| { kind: 'invalidateMatching'; conditions: InvalidateCondition[]; refresh: boolean }
 	);
 
 export function DatabaseTableView({
@@ -520,6 +523,18 @@ export function DatabaseTableView({
 	}
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
+	const shownFilter = useFilteredList ? appliedSearchConditions : null;
+	// Harper selects the records itself, so the actions reach every match rather than the page on screen.
+	const invalidateMatchingConditions = useMemo(
+		() =>
+			canInvalidateRecords && shownFilter
+				? invalidateConditionsFor(
+					shownFilter,
+					(attribute) => Object.hasOwn(attributesMap, attribute) && !syntheticAttributes.includes(attribute),
+				)
+				: undefined,
+		[canInvalidateRecords, shownFilter, attributesMap, syntheticAttributes],
+	);
 
 	// One identity owns everything scoped to the visible rows: selection, the shift anchor, and scroll.
 	// It is flat so names containing dots stay distinct without repeatedly escaping nested JSON keys.
@@ -733,7 +748,7 @@ export function DatabaseTableView({
 	// key's array.
 	const openKeyText = selectedIds?.length ? JSON.stringify(selectedIds[0]) : undefined;
 	const openRecordReloading = openKeyText !== undefined
-		&& recordsBeingInvalidated.some((ids) => ids.some((id) => JSON.stringify(id) === openKeyText));
+		&& recordsBeingInvalidated.some((ids) => ids === undefined || ids.some((id) => JSON.stringify(id) === openKeyText));
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
@@ -938,6 +953,16 @@ export function DatabaseTableView({
 			});
 		}
 	}, [visibleSelectedKeys, confirmationContext]);
+	const onInvalidateMatching = useCallback((refresh: boolean) => {
+		if (invalidateMatchingConditions) {
+			setPendingConfirmation({
+				kind: 'invalidateMatching',
+				context: confirmationContext,
+				conditions: invalidateMatchingConditions,
+				refresh,
+			});
+		}
+	}, [invalidateMatchingConditions, confirmationContext]);
 	// The question names the rows on screen; once a refetch moves them it names rows nobody can see.
 	if (
 		(pendingConfirmation?.kind === 'deleteSelected' || pendingConfirmation?.kind === 'invalidateSelected')
@@ -971,7 +996,10 @@ export function DatabaseTableView({
 			},
 		);
 	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
-	const invalidateSelectedNow = useCallback((hashValues: unknown[], refresh: boolean) => {
+	const invalidateNow = useCallback((
+		selection: { ids: unknown[] } | { conditions: InvalidateCondition[] },
+		refresh: boolean,
+	) => {
 		// A delete started while the question was open would race the reload.
 		if (tableDeletePending) {
 			toast.error("A delete on this table hasn't finished", {
@@ -984,7 +1012,7 @@ export function DatabaseTableView({
 				...instanceParams,
 				databaseName,
 				tableName,
-				ids: hashValues,
+				...selection,
 				refresh,
 			},
 		);
@@ -1005,7 +1033,10 @@ export function DatabaseTableView({
 				deleteSelectedNow(confirmation.hashValues);
 				return;
 			case 'invalidateSelected':
-				invalidateSelectedNow(confirmation.hashValues, confirmation.refresh);
+				invalidateNow({ ids: confirmation.hashValues }, confirmation.refresh);
+				return;
+			case 'invalidateMatching':
+				invalidateNow({ conditions: confirmation.conditions }, confirmation.refresh);
 				return;
 		}
 	};
@@ -1212,6 +1243,28 @@ export function DatabaseTableView({
 							>
 								<RotateCwIcon />
 								<span>Refresh from Source ({visibleSelectedKeys.length})</span>
+							</Button>
+						</>
+					)}
+					{invalidateMatchingConditions && visibleSelectedKeys.length === 0 && (
+						<>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateMatching(false)}
+								disabled={invalidationPending || tableDeletePending}
+								title="Mark stale every cached copy that matches the filter, on any page, so the next read of each, other than an Only If Cached one, loads it from the table's source"
+							>
+								<TimerOffIcon />
+								<span>Invalidate Cache (all matching)</span>
+							</Button>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateMatching(true)}
+								disabled={invalidationPending || tableDeletePending}
+								title="Reload every cached record that matches the filter, on any page, from the table's source; each keeps serving its cached copy until its reload is stored"
+							>
+								<RotateCwIcon />
+								<span>Refresh from Source (all matching)</span>
 							</Button>
 						</>
 					)}
@@ -1525,9 +1578,30 @@ function describeConfirmation(
 				variant: 'destructive',
 			};
 		}
+		case 'invalidateMatching': {
+			const matching = `every cached record in "${tableName}" that matches the filter`;
+			const selected = `Harper selects the records it holds a cached copy of where ${
+				describeInvalidateConditions(confirmation.conditions)
+			}, on every page, not only this one.`;
+			return confirmation.refresh
+				? {
+					title: `Refresh ${matching} from the source?`,
+					description: `${selected} It reloads each from the table's source and serves its cached copy until the `
+						+ `reload is stored. ${RECORD_GONE_FROM_SOURCE} On a cluster, only the node Studio reaches selects and `
+						+ 'reloads them.',
+					action: 'Refresh',
+				}
+				: {
+					title: `Invalidate ${matching}?`,
+					description: `${selected} The next read of each, other than an Only If Cached one, waits for the table's `
+						+ `source. ${RECORD_GONE_FROM_SOURCE}`,
+					action: 'Invalidate',
+					variant: 'warning',
+				};
+		}
 		case 'invalidateSelected': {
 			const records = pluralize(confirmation.hashValues.length, 'record', 'records');
-			const discarded = 'A record the source no longer has is removed from the cache.';
+			const discarded = RECORD_GONE_FROM_SOURCE;
 			return confirmation.refresh
 				? {
 					title: `Refresh ${records} in "${tableName}" from the source?`,
@@ -1545,4 +1619,31 @@ function describeConfirmation(
 				};
 		}
 	}
+}
+
+const RECORD_GONE_FROM_SOURCE = 'A record the source no longer has is removed from the cache.';
+
+const COMPARATOR_LABELS: Record<string, string> = {
+	equals: '=',
+	not_equal: '≠',
+	greater_than: '>',
+	greater_than_equal: '≥',
+	less_than: '<',
+	less_than_equal: '≤',
+	contains: 'contains',
+	starts_with: 'starts with',
+	ends_with: 'ends with',
+	between: 'between',
+};
+
+function describeInvalidateConditions(conditions: InvalidateCondition[]): string {
+	const describeValue = (value: unknown): string =>
+		Array.isArray(value)
+			? value.map(describeValue).join(' and ')
+			: typeof value === 'string'
+			? JSON.stringify(value)
+			: String(value);
+	return conditions.map(({ attribute, comparator, value }) =>
+		`${attribute} ${COMPARATOR_LABELS[comparator] ?? comparator} ${describeValue(value)}`
+	).join(' and ');
 }
