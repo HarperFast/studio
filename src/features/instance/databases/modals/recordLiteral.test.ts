@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { formatRecordJson } from './recordEditorJson';
 import {
 	formatRecordLiteral,
 	formatRecordLiteralForViewing,
@@ -26,7 +25,7 @@ function parseError(text: string) {
 }
 
 describe('formatRecordLiteral', () => {
-	it('writes a JSON-only record exactly as the JSON editor did', () => {
+	it('writes a JSON-only record as indented JSON, with a list of numbers on one line', () => {
 		const records = [{
 			id: 1,
 			name: 'Ada',
@@ -36,7 +35,9 @@ describe('formatRecordLiteral', () => {
 			empty: {},
 			list: [],
 		}];
-		expect(formatRecordLiteral(records)).toBe(formatRecordJson(records));
+		expect(formatRecordLiteral(records)).toBe(
+			JSON.stringify(records, null, 4).replace(/\[\s+0\.25,\s+-1\.5,\s+3\s+\]/, '[0.25, -1.5, 3]'),
+		);
 	});
 
 	it('writes every type Harper keeps as a literal', () => {

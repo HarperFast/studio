@@ -114,7 +114,7 @@ function formatValue(
 			if (value.length === 0) {
 				return '[]';
 			}
-			// One line for a list of numbers, as `formatRecordJson` does, so an embedding stays one line.
+			// One line for a list of numbers, so an embedding stays one line.
 			if (value.every((item) => typeof item === 'number')) {
 				return `[${value.map((item) => formatValue(item, inner, depth + 1, 'nested', open, fail)).join(', ')}]`;
 			}

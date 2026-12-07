@@ -1,11 +1,8 @@
 /**
- * The record editors highlight JSON with a worker-free language (see
- * `workerFreeJsonLanguage.ts`), so nothing validates the buffer as it is typed —
- * that is the point of it. This is the replacement signal, and it runs at submit
- * time: {@link tryParseRecordJson} is the authoritative, caught parse the submit
- * handlers run once, and a failure carries the parser's reason plus a 1-based
- * location, so Save can explain itself (a toast, and a marker on the offending
- * line — see `recordJsonErrorMarker.ts`) instead of going quietly dead.
+ * The record and operations editors highlight with worker-free languages, so nothing validates the buffer
+ * as it is typed. Their submit-time parses (`tryParseRecordLiteral` in `recordLiteral.ts`, and
+ * {@link tryParseJson}) report failures in the shape defined here, a reason plus a 1-based location, so
+ * Save can explain itself (a toast, and a marker on the offending line, `recordJsonErrorMarker.ts`).
  */
 
 /** Where a record buffer stopped parsing, 1-based, as Monaco counts lines and columns. */
@@ -24,47 +21,6 @@ export type RecordJsonError = {
 export type RecordJsonValue = Record<string, unknown> | Record<string, unknown>[];
 
 export type ParsedRecordJson = { ok: true; value: RecordJsonValue } | { ok: false; error: RecordJsonError };
-
-const FLAT_ARRAY = /\[([^[\]]+)\]/g;
-const JSON_NUMBER = '-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?';
-// Anchored, so a match that isn't a list of numbers (the whole record, an array of strings) fails at its
-// first item rather than being split.
-const NUMBER_LIST = new RegExp(`^\\s*${JSON_NUMBER}(?:\\s*,\\s*${JSON_NUMBER})*\\s*$`);
-
-/**
- * `JSON.stringify(value, null, 4)`, except that an array holding only numbers stays on one line, so an
- * embedding is one line rather than hundreds.
- *
- * A match is joined only when it spans a line break and every item is a JSON number. `JSON.stringify`
- * never writes a raw line break inside a string, so such a match is never inside one: one that began or
- * ended in a string would contain that string's quote, which no number does.
- */
-export function formatRecordJson(value: unknown): string {
-	return JSON.stringify(value, null, 4).replace(
-		FLAT_ARRAY,
-		(match, items: string) =>
-			items.includes('\n') && NUMBER_LIST.test(items)
-				? `[${items.trim().replace(/\s*,\s*/g, ', ')}]`
-				: match,
-	);
-}
-
-/** Parse `content` as one or more records, returning a result object rather than throwing. */
-export function tryParseRecordJson(content: string): ParsedRecordJson {
-	if (!content.trim()) {
-		// `JSON.parse('')` reports "Unexpected end of JSON input", which reads like a truncated
-		// record rather than an editor the user emptied.
-		return { ok: false, error: { message: 'The editor is empty, so there is nothing to save.' } };
-	}
-	const parsed = tryParseJson(content);
-	if (!parsed.ok) {
-		return parsed;
-	}
-	const shapeError = recordShapeError(parsed.value);
-	return shapeError
-		? { ok: false, error: { message: shapeError } }
-		: { ok: true, value: parsed.value as RecordJsonValue };
-}
 
 /** Parse `content` as any JSON value; on failure, the parser's reason and (when the engine says) where. */
 export function tryParseJson(content: string): { ok: true; value: unknown } | { ok: false; error: RecordJsonError } {
