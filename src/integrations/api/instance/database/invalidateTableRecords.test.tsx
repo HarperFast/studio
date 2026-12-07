@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { translateColumnFilterToSearchCondition } from './getSearchByConditions';
 import { getSearchByIdOptions, searchByIdInvalidationKey } from './getSearchById';
+import { getTableRecordCountQueryOptions } from './getTableRecordCount';
 import {
 	describeInvalidateResult,
 	invalidateConditionsFor,
@@ -132,11 +133,13 @@ describe('useInvalidateTableRecords', () => {
 		});
 		expect(succeeded).not.toHaveBeenCalled();
 
-		expect(invalidatedKeys(invalidated)).toEqual([
-			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
-			['ins-1', 'data', 'dog', 'record_count'],
-			['ins-1', 'data', 'dog', 'search_by_conditions'],
-		]);
+		// the grid is read again without the request waiting for it
+		await vi.waitFor(() =>
+			expect(invalidatedKeys(invalidated)).toEqual([
+				searchByIdInvalidationKey('ins-1', 'data', 'dog'),
+				['ins-1', 'data', 'dog', 'search_by_conditions'],
+			])
+		);
 	});
 
 	it('reports a clean answer as a success', async () => {
@@ -160,11 +163,13 @@ describe('useInvalidateTableRecords', () => {
 				.catch(() => undefined)
 		);
 
-		expect(invalidatedKeys(invalidated)).toEqual([
-			searchByIdInvalidationKey('ins-1', 'data', 'dog'),
-			['ins-1', 'data', 'dog', 'record_count'],
-			['ins-1', 'data', 'dog', 'search_by_conditions'],
-		]);
+		// the grid is read again without the request waiting for it
+		await vi.waitFor(() =>
+			expect(invalidatedKeys(invalidated)).toEqual([
+				searchByIdInvalidationKey('ins-1', 'data', 'dog'),
+				['ins-1', 'data', 'dog', 'search_by_conditions'],
+			])
+		);
 	});
 
 	it('names the table in the one toast a rejected request gets', async () => {
@@ -206,7 +211,10 @@ describe('useRecordsBeingInvalidated', () => {
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>
 		);
 		const { result } = renderHook(() => ({
-			record: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['a']], queryFn: async () => 'record' }),
+			record: useQuery({
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']],
+				queryFn: async () => 'record',
+			}),
 			mutation: useInvalidateTableRecords(),
 			dog: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
 			cat: useRecordsBeingInvalidated('ins-1', 'data', 'cat'),
@@ -223,7 +231,7 @@ describe('useRecordsBeingInvalidated', () => {
 				refresh: false,
 			});
 		});
-		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledTimes(1));
 
 		expect(result.current.dog).toEqual([['a']]);
 		expect(result.current.cat).toEqual([]);
@@ -349,7 +357,7 @@ describe('the refetch after a request', () => {
 		const answers: ((record: string) => void)[] = [];
 		const lookup = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)));
 		const { result } = renderHook(() => ({
-			record: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['a']], queryFn: lookup }),
+			record: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']], queryFn: lookup }),
 			mutation: useInvalidateTableRecords(),
 			pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
 		}), { wrapper });
@@ -373,7 +381,7 @@ describe('the refetch after a request', () => {
 	it('stays pending while the open record is read again offline, until that read lands', async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { client, wrapper } = clientWrapper();
-		const recordKey = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
+		const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
 		let reads = 0;
 		const lookup = vi.fn(async () => (++reads === 1 ? 'before' : 'after'));
 		const { result } = renderHook(() => ({
@@ -407,7 +415,7 @@ describe('the refetch after a request', () => {
 		async (_mode, offline) => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');
 			const { client, wrapper } = clientWrapper();
-			const recordKey = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
+			const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
 			let reads = 0;
 			const lookup = () => ++reads === 1 ? Promise.resolve('before') : new Promise<string>(() => {});
 			const { result, rerender } = renderHook(({ open }) => {
@@ -461,18 +469,17 @@ describe('the refetch after a request', () => {
 			return { client, result, count, countAnswers, rows, rowAnswers, invalidate };
 		}
 
-		it('reads them again once those already running have finished, without waiting for the count', async () => {
+		it('reads them again once those already running have finished, without holding the request', async () => {
 			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
 			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
 
 			invalidate();
+			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
 			await noFetchWithin();
 			expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]);
 			await act(async () => rowAnswers[0]('before'));
 			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
-			expect(result.current.pending).toEqual([['a']]);
 			await act(async () => rowAnswers[1]('after'));
-			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
 			expect(count).toHaveBeenCalledTimes(1);
 
 			await act(async () => countAnswers[0](21));
@@ -483,7 +490,7 @@ describe('the refetch after a request', () => {
 		});
 
 		it('reads cached ones again after their running refetch too', async () => {
-			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			const { client, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
 			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
 			await act(async () => {
 				countAnswers[0](21);
@@ -502,7 +509,6 @@ describe('the refetch after a request', () => {
 			await act(async () => rowAnswers[1]('during'));
 			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(3));
 			await act(async () => rowAnswers[2]('after'));
-			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
 			expect(count).toHaveBeenCalledTimes(2);
 
 			await act(async () => countAnswers[1](21));
@@ -512,7 +518,7 @@ describe('the refetch after a request', () => {
 			expect(client.getQueryData(rowsKey)).toBe('after');
 		});
 
-		it("rescans the cache for this table's reads only while it waits", async () => {
+		it("does not scan the cache again as other tables' reads change", async () => {
 			const { client, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
 			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
 			invalidate();
@@ -530,7 +536,7 @@ describe('the refetch after a request', () => {
 		});
 
 		it("reads the grid on screen again without waiting for an abandoned filter's read", async () => {
-			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			const { client, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
 			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
 			await act(async () => {
 				countAnswers[0](21);
@@ -548,7 +554,7 @@ describe('the refetch after a request', () => {
 			invalidate();
 			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
 			await act(async () => rowAnswers[1]('after'));
-			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+			await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('after'));
 			expect(client.getQueryState(filterKey)?.fetchStatus).toBe('fetching');
 
 			await act(async () => answerFilter('rex'));
@@ -556,7 +562,7 @@ describe('the refetch after a request', () => {
 		});
 
 		it.each([['its running read', 1], ['its reread', 2]])(
-			'stops waiting for a filter cleared during %s, which is still read again',
+			'reads a filter cleared during %s again once that read lands',
 			async (_phase, clearedDuringCall) => {
 				vi.spyOn(toast, 'success').mockImplementation(() => '');
 				const { client, wrapper } = clientWrapper();
@@ -582,7 +588,7 @@ describe('the refetch after a request', () => {
 				await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(clearedDuringCall + 1));
 				await act(async () => answers[clearedDuringCall]('unfiltered'));
 
-				await vi.waitFor(() => expect(result.current.pending).toEqual([]));
+				await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('unfiltered'));
 				expect(client.getQueryState(filterKey)?.fetchStatus).toBe('fetching');
 				await act(async () => answers[clearedDuringCall - 1]('rex'));
 				await vi.waitFor(() =>
@@ -591,7 +597,7 @@ describe('the refetch after a request', () => {
 			},
 		);
 
-		it('stays pending while a grid on screen is read again offline, until that read lands', async () => {
+		it('settles while a grid on screen waits offline to be read again, and reads it once back online', async () => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');
 			const { client, wrapper } = clientWrapper();
 			let reads = 0;
@@ -609,17 +615,42 @@ describe('the refetch after a request', () => {
 				onlineManager.setOnline(false);
 				await act(async () => answer({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } }));
 				await vi.waitFor(() => expect(client.getQueryState(rowsKey)?.fetchStatus).toBe('paused'));
-				await noFetchWithin();
-				expect(client.isMutating()).toBe(1);
+				await vi.waitFor(() => expect(client.isMutating()).toBe(0));
 			} finally {
 				act(() => onlineManager.setOnline(true));
 			}
 
-			await vi.waitFor(() => expect(client.isMutating()).toBe(0));
-			expect(client.getQueryData(rowsKey)).toBe('after');
+			await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('after'));
 		});
 
-		it('drops a count nothing shows once a running one has finished, rather than keep its total', async () => {
+		it('settles once the open record is read again, while a grid on screen is still being read', async () => {
+			vi.spyOn(toast, 'success').mockImplementation(() => '');
+			const { client, wrapper } = clientWrapper();
+			const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
+			const lookupAnswers: ((record: string) => void)[] = [];
+			const lookup = vi.fn(() => new Promise<string>((resolve) => lookupAnswers.push(resolve)));
+			const { result } = renderHook(() => {
+				useQuery({ queryKey: rowsKey, queryFn: () => new Promise<string>(() => {}) });
+				useQuery({ queryKey: recordKey, queryFn: lookup });
+				return useInvalidateTableRecords();
+			}, { wrapper });
+			await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+			await act(async () => lookupAnswers[0]('before'));
+			const post = vi.fn().mockResolvedValue({
+				data: { refreshed_hashes: ['a'], skipped_hashes: [], failed_hashes: [] },
+			});
+
+			act(() => result.current.mutate({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true }));
+			await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+			expect(client.isMutating()).toBe(1);
+			await act(async () => lookupAnswers[1]('after'));
+
+			await vi.waitFor(() => expect(client.isMutating()).toBe(0));
+			expect(client.getQueryState(rowsKey)?.fetchStatus).toBe('fetching');
+			expect(client.getQueryData(recordKey)).toBe('after');
+		});
+
+		it('drops a count nothing shows, rather than keep its total', async () => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');
 			const { client, wrapper } = clientWrapper();
 			client.setQueryData(countKey, 21);
@@ -638,8 +669,8 @@ describe('the refetch after a request', () => {
 	it("drops a closed editor's lookup of the table, so a row reopened later is read again", async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { client, wrapper } = clientWrapper();
-		const closedDog = ['ins-1', 'search_by_id', 'data', 'dog', ['a']];
-		const closedCat = ['ins-1', 'search_by_id', 'data', 'cat', ['a']];
+		const closedDog = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
+		const closedCat = [...searchByIdInvalidationKey('ins-1', 'data', 'cat'), ['a']];
 		client.setQueryData(closedDog, 'before');
 		client.setQueryData(closedCat, 'cat');
 		const { result } = renderHook(() => useInvalidateTableRecords(), { wrapper });
@@ -657,13 +688,13 @@ describe('the refetch after a request', () => {
 	it("reads only the requested rows' editors again, so a draft in another row's editor survives", async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { client, wrapper } = clientWrapper();
-		const closedC = ['ins-1', 'search_by_id', 'data', 'dog', ['c']];
+		const closedC = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['c']];
 		client.setQueryData(closedC, 'closed');
 		const lookupA = vi.fn(async () => 'a');
 		const lookupB = vi.fn(async () => 'b');
 		const { result } = renderHook(() => ({
-			a: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', [['x', 1]]], queryFn: lookupA }),
-			b: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['b']], queryFn: lookupB }),
+			a: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [['x', 1]]], queryFn: lookupA }),
+			b: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['b']], queryFn: lookupB }),
 			mutation: useInvalidateTableRecords(),
 		}), { wrapper });
 		await vi.waitFor(() => expect(result.current.a.isSuccess && result.current.b.isSuccess).toBe(true));
@@ -717,23 +748,50 @@ describe('the refetch after a request', () => {
 					refresh: false,
 				})
 			);
-			// the count is read again after the request settles, not before it
+			// the table's reads are read again after the request settles, not before it
 			await new Promise((resolve) => setTimeout(resolve, 0));
 
 			expect(lookupPost).toHaveBeenCalledTimes(1);
 		},
 	);
 
+	it('leaves a count of table data in a database named search_by_id alone after a request by conditions on table record_count', async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const { queryKey: otherCount } = getTableRecordCountQueryOptions({
+			enabled: true,
+			entityId: 'ins-1',
+			instanceClient: {} as never,
+			databaseName: 'search_by_id',
+			tableName: 'data',
+		});
+		client.setQueryData(otherCount, 21);
+		const { result } = renderHook(() => useInvalidateTableRecords(), { wrapper });
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+		await act(() =>
+			result.current.mutateAsync({
+				...request,
+				tableName: 'record_count',
+				instanceClient: { post } as never,
+				conditions: [{ attribute: 'breed', comparator: 'equals', value: 'Husky' }],
+				refresh: false,
+			})
+		);
+
+		expect(client.getQueryData(otherCount)).toBe(21);
+	});
+
 	it('reads every open record again after a request by conditions, since any of them may have matched', async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { client, wrapper } = clientWrapper();
-		const closedC = ['ins-1', 'search_by_id', 'data', 'dog', ['c']];
+		const closedC = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['c']];
 		client.setQueryData(closedC, 'closed');
 		const lookupA = vi.fn(async () => 'a');
 		const lookupB = vi.fn(async () => 'b');
 		const { result } = renderHook(() => ({
-			a: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['a']], queryFn: lookupA }),
-			b: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['b']], queryFn: lookupB }),
+			a: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']], queryFn: lookupA }),
+			b: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['b']], queryFn: lookupB }),
 			mutation: useInvalidateTableRecords(),
 		}), { wrapper });
 		await vi.waitFor(() => expect(result.current.a.isSuccess && result.current.b.isSuccess).toBe(true));

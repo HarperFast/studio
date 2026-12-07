@@ -8,17 +8,16 @@ interface SearchByIdParams extends InstanceClientIdConfig {
 	ids: unknown[] | null;
 }
 
+// Not a string, so no database name can put a table's reads, keyed `[entityId, databaseName, tableName, ...]`, under
+// this prefix, nor a lookup under theirs.
+const RECORD_LOOKUP = { lookup: 'search_by_id' } as const;
+
 /**
- * The key prefix that invalidates every open-record query for this table.
- *
- * Exported so callers can't hand-build it: `DatabaseTableView`'s table-wide refresher keys on
- * `[entityId, databaseName, tableName]`, which silently does NOT match the key below — `'search_by_id'`
- * sits where that prefix expects the database name, so partial matching fails and a write left the row
- * editor's cached record intact. `searchByIdInvalidationKey` is asserted against the real query key in
- * this module's tests, so the two can't drift apart again.
+ * The key prefix of every open-record query for this table, and the only way to build one: a table-wide refresh keyed
+ * `[entityId, databaseName, tableName]` does not reach these.
  */
 export function searchByIdInvalidationKey(entityId: string | undefined, databaseName: string, tableName: string) {
-	return [entityId, 'search_by_id', databaseName, tableName] as const;
+	return [entityId, RECORD_LOOKUP, databaseName, tableName] as const;
 }
 
 export function getSearchByIdOptions(
@@ -30,7 +29,7 @@ export function getSearchByIdOptions(
 	// caller (DatabaseTableView) detects the missing key up front and shows the row read-only instead.
 	const validIds = ids?.filter((id) => id != null) ?? null;
 	return queryOptions({
-		queryKey: [entityId, 'search_by_id', databaseName, tableName, validIds] as const,
+		queryKey: [...searchByIdInvalidationKey(entityId, databaseName, tableName), validIds] as const,
 		queryFn: () =>
 			instanceClient.post('/', {
 				get_attributes: ['*'],
@@ -48,7 +47,5 @@ export function getSearchByIdOptions(
 			}),
 		enabled: enabled && !!validIds?.length,
 		retry: false,
-		// its key starts with the grid's prefix when the database is named 'search_by_id'
-		meta: { recordLookup: true },
 	});
 }

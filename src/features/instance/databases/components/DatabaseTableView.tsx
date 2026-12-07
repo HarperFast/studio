@@ -782,10 +782,8 @@ export function DatabaseTableView({
 		},
 		[queryClient, instanceParams.entityId, databaseName, tableName, forgetPageState],
 	);
-	// `refreshTable`'s prefix does NOT reach the open record: `getSearchById` keys on
-	// `[entityId, 'search_by_id', databaseName, tableName, ids]`, so `'search_by_id'` sits where the
-	// prefix expects the database name and partial matching fails. Without this, a removal that landed
-	// left the row editor's cached record intact, and reopening that row within its gcTime rendered the
+	// `refreshTable`'s prefix does NOT reach the open record (see `searchByIdInvalidationKey`). Without this, a removal
+	// that landed left the row editor's cached record intact, and reopening that row within its gcTime rendered the
 	// attribute the user had just removed — the exact symptom #1643 is about.
 	const refreshOpenRecord = useCallback(
 		() =>

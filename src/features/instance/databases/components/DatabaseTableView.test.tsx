@@ -3,6 +3,7 @@
  */
 import type { SchemaRelationshipMap } from '@/features/instance/databases/functions/schemaRelationships';
 import { InstanceDatabaseMap, InstanceTable } from '@/integrations/api/api.patch';
+import { searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toast } from 'sonner';
@@ -203,7 +204,8 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 			if (options.queryKey.includes('schema-relationships')) {
 				recordQueries.schemaDiscoveryEnabled.push(options.enabled);
 			}
-			if (options.queryKey.includes('search_by_id')) {
+			const isRecordLookup = options.queryKey[1] === searchByIdInvalidationKey('', '', '')[1];
+			if (isRecordLookup) {
 				recordQueries.searchByIdIds.push(options.queryKey.at(-1));
 			}
 			return options.queryKey.includes('describe_table')
@@ -212,7 +214,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 				? { data: { data: pageRows.current }, isFetching: false, isError: false }
 				: options.queryKey.includes('schema-relationships')
 				? { data: schemaRelationshipMap.current, isFetching: false, isError: false }
-				: options.queryKey.includes('search_by_id') && recordQueries.searchById
+				: isRecordLookup && recordQueries.searchById
 				? recordQueries.searchById
 				: options.queryKey.includes('registration_info')
 				? { data: registrationVersion.current && { version: registrationVersion.current }, isPending: false }

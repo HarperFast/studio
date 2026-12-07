@@ -389,7 +389,7 @@ export function EditTableRowModal({
 									}}
 									// Cross-disabled against a save in flight (the parent folds `put` into that prop): a
 									// delete that landed while a `put` was still going would be undone by the replace
-									// re-creating the record. A reload still in flight could store it again too.
+									// re-creating the record.
 									disabled={isDeleteTableRecordsPending || isUpdateTableRecordsPending || reloadPending}
 								>
 									<Trash /> Delete Record

@@ -4,7 +4,6 @@ import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { errorHandler } from '@/react-query/queryClient';
 import {
 	matchMutation,
-	matchQuery,
 	type Query,
 	type QueryClient,
 	type QueryFilters,
@@ -216,8 +215,9 @@ export function useInvalidateTableRecords() {
 				error,
 				`${refresh ? 'Refresh from Source' : 'Invalidate Cache'} on ${tableLabel(databaseName, tableName)}`,
 			),
-		// After a failure too: a refresh that timed out may have stored some reloads. Awaited, so the request stays
-		// pending until the refetched records are shown.
+		// After a failure too: a refresh that timed out may have stored some reloads. Awaited only for the open records, so
+		// one the request may reach opens read-only until its own lookup is read again; a table read waits as long as
+		// Harper takes, which for a filtered read has no limit.
 		onSettled: async (_data, _error, { entityId, databaseName, tableName, ids }) => {
 			const requested = ids && new Set(ids.map((id) => JSON.stringify(id)));
 			const openRecord: QueryFilters = {
@@ -225,43 +225,28 @@ export function useInvalidateTableRecords() {
 				// Another row's editor stays writable during a request by ids, so rereading it could replace a draft.
 				predicate: requested && ((query) => looksUpAny(query.queryKey, requested)),
 			};
-			const exactCount: QueryFilters = {
-				queryKey: [entityId, databaseName, tableName, 'record_count'],
-				// in a database named 'search_by_id', an editor lookup's key can start with this one
-				predicate: (query) => !query.meta?.recordLookup,
-			};
-			const tableReads: QueryFilters = {
-				queryKey: [entityId, databaseName, tableName],
-				predicate: (query) => !matchQuery(exactCount, query) && !query.meta?.recordLookup,
-			};
 			// An invalidation joins a lookup that has no data yet instead of repeating it, and that lookup's answer from
 			// before the request would unlock the editor.
 			await queryClient.cancelQueries(openRecord);
 			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
-			// Table reads aren't cancelled: Harper finishes a read the client abandons, so each is sent again only after
-			// its own running read. The request waits only for reads on screen, while they stay there, since an abandoned
-			// filter's read may never time out, and not for the count, which can take far longer than the records. A count
-			// nothing shows is dropped: Browse turns its exact count off on return, and would show this one's total.
-			void readsSettled(queryClient, exactCount).then(() => {
-				void queryClient.resetQueries({ ...exactCount, type: 'inactive' });
-				return queryClient.invalidateQueries(exactCount, { cancelRefetch: false });
+			// A count nothing shows is reset, its running scan with it: Browse turns its exact count off on return, and
+			// would show this one's total.
+			void queryClient.resetQueries({
+				queryKey: [entityId, databaseName, tableName, 'record_count'],
+				type: 'inactive',
 			});
-			const shownReads: Promise<void>[] = [];
-			for (const query of queryClient.getQueryCache().findAll(tableReads)) {
-				const read = readAgainOnceRead(queryClient, query.queryKey);
-				if (query.isActive()) { shownReads.push(whileShown(queryClient, query, read)); }
+			for (const query of queryClient.getQueryCache().findAll({ queryKey: [entityId, databaseName, tableName] })) {
+				void readAgainAfterRunningRead(queryClient, query);
 			}
 			const lookupsRead = queryClient.invalidateQueries(openRecord);
-			const shownLookups = queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map(
-				async (query) => {
-					const lookup: QueryFilters = { queryKey: query.queryKey, exact: true };
-					await whileShown(queryClient, query, lookupsRead.then(() => readsSettled(queryClient, lookup)));
+			await Promise.all(
+				queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map(async (query) => {
+					await whileShown(queryClient, query, lookupsRead.then(() => readSettled(query)));
 					// Its editor closed meanwhile, so it's dropped like those above.
-					if (!query.isActive()) { queryClient.removeQueries(lookup); }
-				},
+					if (!query.isActive()) { queryClient.removeQueries({ queryKey: query.queryKey, exact: true }); }
+				}),
 			);
-			await Promise.all([...shownReads, ...shownLookups]);
 		},
 	});
 }
@@ -275,15 +260,21 @@ function tableLabel(databaseName: string, tableName: string): string {
 	return `${JSON.stringify(databaseName)}.${JSON.stringify(tableName)}`;
 }
 
-async function readAgainOnceRead(queryClient: QueryClient, queryKey: QueryKey): Promise<void> {
-	const filters: QueryFilters = { queryKey, exact: true };
-	await readsSettled(queryClient, filters);
-	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
-	// invalidateQueries() resolves without waiting for a read paused offline.
-	await readsSettled(queryClient, filters);
+// A table read isn't cancelled, since Harper finishes a read the client abandons, and one that began before the request
+// may answer with what it replaced, so it is sent again once its running read has finished.
+async function readAgainAfterRunningRead(queryClient: QueryClient, query: Query): Promise<void> {
+	await readSettled(query);
+	// one removed meanwhile was replaced by a read that began after the request
+	if (queryClient.getQueryCache().get(query.queryHash) !== query) { return; }
+	await queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false });
 }
 
-function whileShown(queryClient: QueryClient, query: Query, read: Promise<void>): Promise<void> {
+// invalidateQueries() resolves without waiting for a read paused offline, and this waits for it too.
+function readSettled(query: Query): Promise<unknown> {
+	return query.state.fetchStatus === 'idle' ? Promise.resolve() : Promise.resolve(query.promise).catch(() => {});
+}
+
+function whileShown(queryClient: QueryClient, query: Query, read: Promise<unknown>): Promise<void> {
 	return new Promise((resolve) => {
 		const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
 			if (event.query === query && !query.isActive()) {
@@ -291,26 +282,11 @@ function whileShown(queryClient: QueryClient, query: Query, read: Promise<void>)
 				resolve();
 			}
 		});
-		void read.finally(() => {
+		const settle = () => {
 			unsubscribe();
 			resolve();
-		});
-	});
-}
-
-function readsSettled(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
-	const queryCache = queryClient.getQueryCache();
-	const reading = () => queryCache.findAll(filters).some((query) => query.state.fetchStatus !== 'idle');
-	if (!reading()) {
-		return Promise.resolve();
-	}
-	return new Promise((resolve) => {
-		const unsubscribe = queryCache.subscribe((event) => {
-			if (matchQuery(filters, event.query) && !reading()) {
-				unsubscribe();
-				resolve();
-			}
-		});
+		};
+		void read.then(settle, settle);
 	});
 }
 
