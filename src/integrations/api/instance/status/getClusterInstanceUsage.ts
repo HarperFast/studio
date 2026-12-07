@@ -3,8 +3,7 @@ import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
-/** One node's recent resource use, from its own `hdb_analytics` rows. */
-export interface NodeUsage {
+interface NodeUsage {
 	/** CPU time per wall-clock time over the window, in cores: 0.5 is half of one core. */
 	cpuCoresUsed?: number;
 	/** The Harper process's resident memory at its latest sample, in bytes. */
@@ -62,7 +61,7 @@ export function summarizeClusterInstanceUsage(
 	}
 	const rss = new Map<string, { id: number; bytes: number }>();
 	for (const row of mainThreadRows) {
-		if (!row.node || !Number.isFinite(row.rss)) {
+		if (!row.node || !Number.isFinite(row.rss) || !Number.isFinite(row.id)) {
 			continue;
 		}
 		const latest = rss.get(row.node);
@@ -81,11 +80,8 @@ export function summarizeClusterInstanceUsage(
 }
 
 /**
- * Every node's CPU and memory in two requests per minute, however many instances the cluster has. `replicated: true`
- * matters: Fabric doesn't replicate `hdb_analytics`, so without it the answer holds only the node the proxy picked.
- * Harper skips that fan-out when the table does replicate. Each node then reads only the window's rows, by primary
- * key, and only on a version `supportsClusterInstanceUsage` accepts; the fan-out reaches every node, so the caller
- * must check them all.
+ * Every node's CPU and memory in two requests a minute. `replicated: true` fans each out to every node, so the caller
+ * must check that every node passes `supportsClusterInstanceUsage` first.
  */
 export function getClusterInstanceUsageQueryOptions(
 	{ entityId, instanceClient }: InstanceClientIdConfig,
@@ -103,7 +99,7 @@ export function getClusterInstanceUsageQueryOptions(
 		queryFn: async ({ signal }) => {
 			const end_time = Date.now();
 			const window = { start_time: end_time - USAGE_WINDOW_MS, end_time, replicated: true };
-			const [resourceUsage, mainThread] = await Promise.all([
+			const [resourceUsage, mainThread] = await Promise.allSettled([
 				instanceClient.post<ResourceUsageRow[]>('/', {
 					operation: 'get_analytics',
 					metric: 'resource-usage',
@@ -117,7 +113,14 @@ export function getClusterInstanceUsageQueryOptions(
 					...window,
 				}, { signal }),
 			]);
-			return summarizeClusterInstanceUsage(resourceUsage.data ?? [], mainThread.data ?? []);
+			// Fail only once both have answered: a retry while one is still in flight would start a second fan-out beside it.
+			if (resourceUsage.status === 'rejected') {
+				throw resourceUsage.reason;
+			}
+			if (mainThread.status === 'rejected') {
+				throw mainThread.reason;
+			}
+			return summarizeClusterInstanceUsage(resourceUsage.value.data ?? [], mainThread.value.data ?? []);
 		},
 	});
 }

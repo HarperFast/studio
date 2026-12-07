@@ -32,8 +32,13 @@ import { InstanceCpuCell, InstanceMemoryCell, InstanceStorageCell, reportedStora
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
 import { InstanceUsage, useClusterInstanceUsage } from './useClusterInstanceUsage';
 
-/** `usage` is undefined where it isn't shown at all. */
 type InstanceRow = Instance & { usage: InstanceUsage | undefined };
+
+const statusSeverity: Record<string, number> = { destructive: 0, warning: 1, success: 3 };
+
+function statusRank(status: string | undefined) {
+	return statusSeverity[renderBadgeStatusVariant(status ?? '')] ?? 2;
+}
 
 function instanceUrl(instance: Instance) {
 	const fqdn = getInstanceAddress(instance);
@@ -46,17 +51,20 @@ function instanceUrl(instance: Instance) {
 		: undefined;
 }
 
-export function instanceMatchesFilter(instance: Instance, filter: string) {
-	const needle = filter.trim().toLowerCase();
-	if (!needle) {
-		return true;
-	}
+function instanceMatchesFilter(instance: Instance, needle: string) {
 	return [instance.name, instance.instanceFqdn, instanceUrl(instance)]
 		.some((value) => value?.toLowerCase().includes(needle));
 }
 
+const noInstances: Instance[] = [];
+
 export function Instances() {
 	const { clusterId }: { clusterId: string } = useParams({ strict: false });
+	// Keyed so the filter and sort start over on another cluster.
+	return <ClusterInstances key={clusterId} clusterId={clusterId} />;
+}
+
+function ClusterInstances({ clusterId }: { clusterId: string }) {
 	const { data: cluster, isLoading: clusterIsLoading } = useQuery(
 		getClusterInfoQueryOptions(clusterId, true),
 	);
@@ -83,11 +91,13 @@ export function Instances() {
 		[cluster, restartVersion],
 	);
 	const filteredInstances = useMemo(
-		() => instances.filter((instance) => instanceMatchesFilter(instance, filter)),
+		() => {
+			const needle = filter.trim().toLowerCase();
+			return needle ? instances.filter((instance) => instanceMatchesFilter(instance, needle)) : instances;
+		},
 		[instances, filter],
 	);
-	// Every member, not just the filtered rows: the usage read reaches all of them.
-	const usage = useClusterInstanceUsage({ clusterId, instances, isSelfManaged });
+	const usage = useClusterInstanceUsage({ clusterId, members: cluster?.instances ?? noInstances, isSelfManaged });
 	// Usage rides on the rows rather than in the column definitions: `flexRender` mounts each `cell` function as a
 	// component, so rebuilding the columns every minute would remount every cell and restart each row's status poll.
 	const rows = useMemo(
@@ -135,6 +145,10 @@ export function Instances() {
 					size: 1,
 					minSize: 1,
 					enableSorting: true,
+					// Problems first, then work in progress.
+					sortFn: (a, b) =>
+						statusRank(a.original.status) - statusRank(b.original.status)
+						|| (a.original.status ?? '').localeCompare(b.original.status ?? ''),
 					cell: (cell) => {
 						const status = cell.getValue() as string;
 						return (
@@ -156,8 +170,7 @@ export function Instances() {
 						);
 					},
 				},
-				// Each resource is one column: the reading over what it's measured against. They sort by how full they
-				// are, and sit before Version, which changes least.
+				// Resources sort by how full they are, fullest first, and sit before Version, which changes least.
 				!isSelfManaged && {
 					id: 'storage',
 					accessorFn: (instance) => {
@@ -168,6 +181,7 @@ export function Instances() {
 					minSize: 1,
 					header: 'Storage',
 					enableSorting: true,
+					sortDescFirst: true,
 					sortUndefined: 'last',
 					cell: (cell) => <InstanceStorageCell instance={cell.row.original} />,
 				},
@@ -175,24 +189,26 @@ export function Instances() {
 					id: 'cpu',
 					// Without usage the allotment is all there is to sort by.
 					accessorFn: usage.visible
-						? ({ usage }) => usage?.kind === 'measured' ? usage.cpuPercent ?? usage.cpuCoresUsed : undefined
+						? ({ usage }) => usage?.kind === 'measured' ? usage.cpuPercent : undefined
 						: ({ cpuCores }) => cpuCores,
 					size: 1,
 					minSize: 1,
 					header: 'CPU',
 					enableSorting: true,
+					sortDescFirst: true,
 					sortUndefined: 'last',
 					cell: (cell) => <InstanceCpuCell instance={cell.row.original} usage={cell.row.original.usage} />,
 				},
 				!isSelfManaged && {
 					id: 'memory',
 					accessorFn: usage.visible
-						? ({ usage }) => usage?.kind === 'measured' ? usage.memoryPercent ?? usage.rssBytes : undefined
+						? ({ usage }) => usage?.kind === 'measured' ? usage.memoryPercent : undefined
 						: ({ memoryMb }) => memoryMb,
 					size: 1,
 					minSize: 1,
 					header: 'Memory',
 					enableSorting: true,
+					sortDescFirst: true,
 					sortUndefined: 'last',
 					cell: (cell) => <InstanceMemoryCell instance={cell.row.original} usage={cell.row.original.usage} />,
 				},
@@ -202,6 +218,7 @@ export function Instances() {
 					minSize: 1,
 					header: 'Version',
 					enableSorting: true,
+					sortUndefined: 'last',
 					sortFn: (a, b) => compareVersions(a.original.version ?? '', b.original.version ?? ''),
 				},
 				{

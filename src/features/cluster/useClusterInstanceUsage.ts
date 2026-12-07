@@ -1,5 +1,5 @@
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { useOrganizationClusterInstancePermissions } from '@/hooks/usePermissions';
+import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { Instance } from '@/integrations/api/api.patch';
 import {
 	ClusterInstanceUsage,
@@ -12,6 +12,7 @@ import { useCallback, useMemo } from 'react';
 
 const BYTES_PER_MIB = 1024 * 1024;
 
+/** Undefined where the table shows allotments only. */
 export type InstanceUsage =
 	| {
 		kind: 'measured';
@@ -26,15 +27,16 @@ export type InstanceUsage =
 
 export const USAGE_WINDOW_MINUTES = USAGE_WINDOW_MS / 60_000;
 
-/** A version central manager knows is running; null while an upgrade is replacing it. */
+/** A TERMINATING member still runs Harper, so the fan-out still reaches it. */
+const goneStatuses = new Set(['TERMINATED', 'REMOVED']);
+
+/** `reportedVersion` is null while an upgrade replaces Harper; an absent one is unknown. Both fail closed. */
 function runningVersionSupported(instance: Instance): boolean {
-	if (!supportsClusterInstanceUsage(instance.version)) {
-		return false;
-	}
-	return instance.reportedVersion === undefined || supportsClusterInstanceUsage(instance.reportedVersion ?? undefined);
+	return supportsClusterInstanceUsage(instance.version)
+		&& supportsClusterInstanceUsage(instance.reportedVersion ?? undefined);
 }
 
-export function toInstanceUsage(
+function toInstanceUsage(
 	instance: Instance,
 	usage: ClusterInstanceUsage | undefined,
 ): Extract<InstanceUsage, { kind: 'measured' }> | undefined {
@@ -55,22 +57,23 @@ export function toInstanceUsage(
 }
 
 /**
- * CPU and memory for every instance from one cluster-wide read (see `getClusterInstanceUsageQueryOptions`), not one
- * request per row. `enabled` is false when nothing should be asked at all: a self-managed cluster, a viewer central
- * manager would refuse (its operation proxy needs update permission), or any member on a Harper that would answer by
- * scanning a year of analytics.
+ * `members` is every instance the cluster has, not just the rows on screen: the read fans out to all of them. It is
+ * not asked for at all on a self-managed cluster, or by a viewer central manager would refuse (its operation proxy
+ * needs update permission on the cluster).
  */
 export function useClusterInstanceUsage(
-	{ clusterId, instances, isSelfManaged }: {
+	{ clusterId, members, isSelfManaged }: {
 		clusterId: string;
-		instances: readonly Instance[];
+		members: readonly Instance[];
 		isSelfManaged: boolean;
 	},
 ) {
-	const { update: canManage } = useOrganizationClusterInstancePermissions();
+	const { update: canManage } = useOrganizationClusterPermissions();
 	const enabled = !isSelfManaged && canManage;
-	const everyNodeSupported = instances.length > 0 && instances.every(runningVersionSupported);
-	const anyRunning = instances.some((instance) => instance.status === 'RUNNING');
+	const reachable = members.filter((instance) => !instance.status || !goneStatuses.has(instance.status));
+	// Stopped members count too: one can start inside a poll interval and would then answer by scanning its history.
+	const everyNodeSupported = reachable.length > 0 && reachable.every(runningVersionSupported);
+	const anyRunning = reachable.some((instance) => instance.status === 'RUNNING');
 	const instanceParams = useInstanceClientIdParams({ clusterId, forceFabricConnect: true });
 	const { data, isError, isPending } = useQuery(
 		getClusterInstanceUsageQueryOptions(instanceParams, enabled && everyNodeSupported && anyRunning),
@@ -83,16 +86,17 @@ export function useClusterInstanceUsage(
 		if (instance.useSharedProcess) {
 			return { kind: 'unavailable', reason: 'Runs in a shared process, so its usage can’t be told apart' };
 		}
-		// React Query keeps the last good answer through a failure; past the retry, those figures would go stale unseen.
+		// Ahead of the reading: React Query keeps the last answer, which would show a stopped instance still busy.
+		if (instance.status !== 'RUNNING') {
+			return { kind: 'unavailable', reason: 'Not running' };
+		}
+		// Same reason: past the retry, the last good figures would go stale unseen.
 		if (isError) {
 			return { kind: 'unavailable', reason: 'Couldn’t load usage' };
 		}
 		const measured = toInstanceUsage(instance, data);
 		if (measured) {
 			return measured;
-		}
-		if (instance.status !== 'RUNNING') {
-			return { kind: 'unavailable', reason: 'Not running' };
 		}
 		if (isPending) {
 			return { kind: 'loading' };

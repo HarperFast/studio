@@ -306,8 +306,9 @@ Three facts about Harper shape it, verified against a 5.4.3 cluster on stage:
   year of rows, because the planner drove it off the `metric` index instead of the primary-key window
   ([harper#1796](https://github.com/HarperFast/harper/issues/1796), fixed at [`read.ts#L203`](https://github.com/HarperFast/harper/blob/bf042750f1fe0fc4803bf49829114e0395ab826d/resources/analytics/read.ts#L203)).
   The fan-out reaches every node, so the read waits until every member's `version` and central manager's
-  `reportedVersion` are both on a fixed build. A null `reportedVersion`, which central manager sets for the length
-  of an upgrade, counts as not fixed.
+  `reportedVersion` are both on a fixed build (`useClusterInstanceUsage`). That counts stopped and TERMINATING
+  members, which can still answer, and treats a null `reportedVersion` (set for the length of an upgrade) or an absent
+  one as not fixed.
 - **Each row's `node` is Harper's hostname, which on Fabric is the instance's `replicationFqdn`** (for example
   `q9l-us-east1-b-1.<cluster>.harperfabric.com`), not its `instanceFqdn`.
 

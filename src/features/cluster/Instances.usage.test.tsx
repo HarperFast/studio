@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
+	clusterId: 'clu-1',
 	cluster: undefined as unknown,
 	canManage: true,
 	requests: [] as Array<{ entityId: string; body: { operation: string; metric?: string } }>,
@@ -13,7 +14,7 @@ const state = vi.hoisted(() => ({
 	analytics: {} as Record<string, unknown[]>,
 }));
 vi.mock('@tanstack/react-router', () => ({
-	useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1' }),
+	useParams: () => ({ organizationId: 'org-1', clusterId: state.clusterId }),
 }));
 vi.mock('@/components/SubNavMenu', () => ({ SubNavMenu: () => null }));
 vi.mock('@/features/cluster/components/ClusterPageLayout', () => ({
@@ -39,7 +40,7 @@ vi.mock('./InstanceRowContextMenu', () => ({
 	InstanceRowContextMenu: ({ children }: { children?: ReactNode }) => children,
 }));
 vi.mock('@/hooks/usePermissions', () => ({
-	useOrganizationClusterInstancePermissions: () => ({ update: state.canManage }),
+	useOrganizationClusterPermissions: () => ({ update: state.canManage }),
 }));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: ({ clusterId }: { clusterId: string }) => ({
@@ -85,6 +86,7 @@ const idle = instance({ id: 'ins-idl1', name: 'idle' });
 const stopped = instance({ id: 'ins-sto1', name: 'stopped', status: 'STOPPED' });
 
 beforeEach(() => {
+	state.clusterId = 'clu-1';
 	state.canManage = true;
 	state.requests = [];
 	state.statusCellMounts = [];
@@ -103,16 +105,24 @@ afterEach(() => {
 	cleanup();
 });
 
-async function renderInstances(cluster: Partial<Cluster>) {
-	state.cluster = { id: 'clu-1', organizationId: 'org-1', ...cluster };
-	const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-	render(
+function page(queryClient: QueryClient) {
+	return (
 		<QueryClientProvider client={queryClient}>
 			<Instances />
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+}
+
+async function renderInstances(cluster: Partial<Cluster>) {
+	state.cluster = { id: state.clusterId, organizationId: 'org-1', ...cluster };
+	const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+	const { rerender } = render(page(queryClient));
 	await screen.findByRole('table');
-	return queryClient;
+	return Object.assign(queryClient, { rerender: () => rerender(page(queryClient)) });
+}
+
+function sortBy(column: RegExp) {
+	fireEvent.click(within(screen.getByRole('columnheader', { name: column })).getByRole('button'));
 }
 
 function row(name: string) {
@@ -165,10 +175,29 @@ describe('Instances usage columns', () => {
 		queryClient.clear();
 	});
 
+	it('drops an instance’s last reading as soon as it stops', async () => {
+		const queryClient = await renderInstances({ instances: [busy, idle] });
+		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' })).toBeTruthy());
+
+		state.cluster = { ...state.cluster as Cluster, instances: [{ ...busy, status: 'STOPPED' }, idle] };
+		await act(() => queryClient.refetchQueries({ queryKey: ['cluster', 'clu-1'] }));
+
+		await waitFor(() => expect(within(row('busy')).getAllByText('Not running')).toHaveLength(2));
+		expect(within(row('busy')).queryByRole('meter', { name: /CPU|Memory/ })).toBeNull();
+		queryClient.clear();
+	});
+
 	it.each([
 		['an instance on a Harper without the bounded analytics read', { version: '5.1.19', reportedVersion: '5.1.19' }],
 		['an instance still running its old version mid-upgrade', { reportedVersion: '5.0.9' }],
 		['an instance whose running version is unknown during an upgrade', { reportedVersion: null }],
+		['an instance whose running version central manager hasn’t reported', { reportedVersion: undefined }],
+		['a stopped instance on an old Harper', { status: 'STOPPED', version: '5.1.19', reportedVersion: '5.1.19' }],
+		['a terminating instance on an old Harper', {
+			status: 'TERMINATING',
+			version: '5.1.19',
+			reportedVersion: '5.1.19',
+		}],
 	])('asks nothing while %s is in the cluster, even filtered out of view', async (_, override) => {
 		const old = instance({ id: 'ins-old1', name: 'legacy', ...override });
 		const queryClient = await renderInstances({ instances: [busy, idle, old] });
@@ -179,6 +208,14 @@ describe('Instances usage columns', () => {
 
 		expect(state.requests).toEqual([]);
 		expect(within(row('busy')).getAllByText('Needs Harper 5.1.20 or later on every instance')).toHaveLength(2);
+		queryClient.clear();
+	});
+
+	it.each(['TERMINATED', 'REMOVED'])('ignores a %s instance on an old Harper, which can’t answer', async (status) => {
+		const gone = instance({ id: 'ins-gon1', name: 'gone', status, version: '5.1.19', reportedVersion: '5.1.19' });
+		const queryClient = await renderInstances({ instances: [busy, gone] });
+
+		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' })).toBeTruthy());
 		queryClient.clear();
 	});
 
@@ -224,6 +261,32 @@ describe('Instances filter and sort', () => {
 		queryClient.clear();
 	});
 
+	it('starts the filter and sort over on another cluster', async () => {
+		const queryClient = await renderInstances({ instances: [busy, idle] });
+		fireEvent.change(screen.getByRole('searchbox', { name: 'Filter instances by name' }), {
+			target: { value: 'idle' },
+		});
+		sortBy(/^Name/);
+		expect(names()).toEqual(['idle']);
+
+		state.clusterId = 'clu-2';
+		queryClient.rerender();
+
+		await waitFor(() => expect(names()).toEqual(['busy', 'idle']));
+		expect((screen.getByRole('searchbox', { name: 'Filter instances by name' }) as HTMLInputElement).value).toBe('');
+		expect(screen.getByRole('columnheader', { name: /^Name/ }).getAttribute('aria-sort')).toBe('none');
+		queryClient.clear();
+	});
+
+	it('sorts by status with problems first', async () => {
+		const updating = instance({ id: 'ins-upd1', name: 'updating', status: 'UPDATING' });
+		const queryClient = await renderInstances({ instances: [busy, updating, stopped] });
+
+		sortBy(/^Status/);
+		expect(names()).toEqual(['stopped', 'updating', 'busy']);
+		queryClient.clear();
+	});
+
 	it('keeps each row’s status cell with its own instance as the filter removes rows above it', async () => {
 		const queryClient = await renderInstances({ instances: [busy, idle] });
 		fireEvent.change(screen.getByRole('searchbox', { name: 'Filter instances by name' }), {
@@ -247,6 +310,17 @@ describe('Instances filter and sort', () => {
 		fireEvent.click(within(header).getByRole('button'));
 		expect(header.getAttribute('aria-sort')).toBe('ascending');
 		expect(names()).toEqual(['idle', 'busy', 'stopped']);
+		queryClient.clear();
+	});
+
+	it('sorts memory by how full each instance is, leaving one whose plan has no size last', async () => {
+		const unsized = instance({ id: 'ins-uns1', name: 'unsized', memoryMb: undefined });
+		state.analytics['main-thread-utilization'].push({ id: 1, node: unsized.replicationFqdn, rss: 4000 * MiB });
+		const queryClient = await renderInstances({ instances: [idle, unsized, busy] });
+		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'Memory used' })).toBeTruthy());
+
+		sortBy(/^Memory/);
+		expect(names()).toEqual(['busy', 'idle', 'unsized']);
 		queryClient.clear();
 	});
 
@@ -292,12 +366,16 @@ describe('Instances filter and sort', () => {
 				instance({ id: 'ins-a', name: 'nine', version: '5.9.0' }),
 				instance({ id: 'ins-b', name: 'ten', version: '5.10.0' }),
 				instance({ id: 'ins-c', name: 'busy', version: '5.4.3' }),
+				instance({ id: 'ins-d', name: 'unknown', version: undefined }),
+				instance({ id: 'ins-e', name: 'release', version: '5.2.0' }),
+				instance({ id: 'ins-f', name: 'beta', version: '5.2.0-beta.1' }),
 			],
 		});
-		const header = screen.getByRole('columnheader', { name: /Version/ });
 
-		fireEvent.click(within(header).getByRole('button'));
-		expect(names()).toEqual(['busy', 'nine', 'ten']);
+		sortBy(/^Version/);
+		expect(names()).toEqual(['beta', 'release', 'busy', 'nine', 'ten', 'unknown']);
+		sortBy(/^Version/);
+		expect(names()).toEqual(['ten', 'nine', 'busy', 'release', 'beta', 'unknown']);
 		queryClient.clear();
 	});
 });

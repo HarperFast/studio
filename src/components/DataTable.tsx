@@ -11,16 +11,12 @@ interface DataTableProps<TData extends RowData> {
 	data: TData[];
 	/** Optionally wrap each rendered row, e.g. with a right-click context menu. */
 	renderRowWrapper?: (rowData: TData, row: ReactNode) => ReactNode;
-	/** Shown in place of the rows when `data` is empty. */
 	emptyMessage?: ReactNode;
 	/** Keys rows by identity rather than position, so a row keeps its own state when `data` is filtered. */
 	getRowId?: (rowData: TData) => string;
 }
 
-/**
- * Sorts on the client by any column that sets `enableSorting: true`; the rest stay plain headers. A header click
- * cycles that column through ascending, descending (numbers start descending) and back to `data`'s own order.
- */
+/** Sorts on the client by any column that sets `enableSorting: true`. */
 export function DataTable<TData extends RowData>(
 	{ columns, data, renderRowWrapper, emptyMessage = 'No results.', getRowId }: DataTableProps<TData>,
 ) {

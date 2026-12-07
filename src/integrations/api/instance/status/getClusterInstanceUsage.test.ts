@@ -39,6 +39,7 @@ describe('summarizeClusterInstanceUsage', () => {
 				{ id: 4, node: 'b' },
 			],
 			[
+				{ id: Number.NaN, node: 'a', rss: 999 },
 				{ id: 5, node: 'a', rss: 300 },
 				{ id: 7, node: 'a', rss: 320 },
 				{ id: 6, node: 'a', rss: 310 },
@@ -95,5 +96,29 @@ describe('getClusterInstanceUsageQueryOptions', () => {
 				...window,
 			},
 		]);
+	});
+
+	it('fails only once both requests have answered, so a retry never runs beside the first fan-out', async () => {
+		let answerMemory!: () => void;
+		const post = vi.fn((_url: string, body: { metric: string }) =>
+			body.metric === 'resource-usage'
+				? Promise.reject(new Error('resource-usage failed'))
+				: new Promise((resolve) => {
+					answerMemory = () => resolve({ data: [] });
+				})
+		);
+		const options = getClusterInstanceUsageQueryOptions(
+			{ entityId: 'clu-1', instanceClient: { post } as unknown as AxiosInstance },
+			true,
+		);
+		let settled = false;
+		const fetched = new QueryClient().fetchQuery({ ...options, retry: false }).finally(() => {
+			settled = true;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(settled).toBe(false);
+
+		answerMemory();
+		await expect(fetched).rejects.toThrow('resource-usage failed');
 	});
 });

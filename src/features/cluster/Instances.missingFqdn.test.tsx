@@ -17,6 +17,7 @@ vi.mock('@/features/cluster/components/ClusterPageLayout', () => ({
 }));
 vi.mock('@/hooks/usePermissions', () => ({
 	useOrganizationClusterInstancePermissions: () => ({ update: true }),
+	useOrganizationClusterPermissions: () => ({ update: true }),
 	useContainerOpsPermission: () => true,
 }));
 vi.mock(

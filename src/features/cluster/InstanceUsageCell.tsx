@@ -19,12 +19,12 @@ function meterTone(percent: number) {
 	return { fill: 'bg-primary dark:bg-violet-400', track: 'bg-primary/20 dark:bg-violet-400/25' };
 }
 
-export function formatPercent(percent: number) {
+function formatPercent(percent: number) {
 	return `${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`;
 }
 
 /** MiB-based but labelled MB and GB, like the table's Memory column and how memory is sold. */
-export function formatMemory(bytes: number) {
+function formatMemory(bytes: number) {
 	const mib = bytes / (1024 * 1024);
 	return mib < 1024 ? `${Math.round(mib)} MB` : `${Number((mib / 1024).toFixed(1))} GB`;
 }
@@ -163,7 +163,6 @@ function CpuReading({ instance, usage }: { instance: Instance; usage: InstanceUs
 	);
 }
 
-/** `usage` is undefined where usage isn't shown at all (no permission to read it), leaving the allotment. */
 export function InstanceCpuCell({ instance, usage }: { instance: Instance; usage: InstanceUsage | undefined }) {
 	const allotment = cpuAllotment(instance);
 	if (!usage) {
@@ -199,7 +198,6 @@ function MemoryReading({ instance, usage }: { instance: Instance; usage: Instanc
 	);
 }
 
-/** `usage` is undefined where usage isn't shown at all (no permission to read it), leaving the allotment. */
 export function InstanceMemoryCell({ instance, usage }: { instance: Instance; usage: InstanceUsage | undefined }) {
 	const total = instance.memoryMb === undefined ? undefined : formatMemory(instance.memoryMb * 1024 * 1024);
 	if (!usage) {
