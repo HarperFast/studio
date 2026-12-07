@@ -389,14 +389,11 @@ describe('Instances usage meters', () => {
 		queryClient.clear();
 	});
 
-	it('leaves a removed member out while a Studio restart still marks it down', async () => {
-		const gone = instance({
-			id: 'ins-gon1',
-			name: 'gone',
-			version: '5.1.19',
-			reportedVersion: '5.1.19',
-			status: 'REMOVED',
-		});
+	it.each([
+		['a removed member', { status: 'REMOVED', version: '5.1.19', reportedVersion: '5.1.19' }],
+		['a member without a status', { status: undefined }],
+	])('leaves %s out while a Studio restart still marks it down', async (_, override) => {
+		const gone = instance({ id: 'ins-gon1', name: 'gone', ...override });
 		const release = markRestarting([gone.id], { reach: 'down', ttlMs: 60_000 });
 		const queryClient = await renderInstances({ instances: [busy, gone] });
 
@@ -602,10 +599,12 @@ describe('Instances filter and sort', () => {
 			instances: [
 				instance({ id: 'ins-a', name: 'large', cpuCores: 4, memoryMb: 4096 }),
 				instance(
-					{ id: 'ins-b', name: 'nulled', cpuCores: null, memoryMb: null } as unknown as Partial<Instance> & {
-						id: string;
-						name: string;
-					},
+					{ id: 'ins-b', name: 'nulled', cpuCores: null, threads: null, memoryMb: null } as unknown as
+						& Partial<Instance>
+						& {
+							id: string;
+							name: string;
+						},
 				),
 				instance({ id: 'ins-c', name: 'small', cpuCores: 1, memoryMb: 512 }),
 			],
@@ -617,6 +616,10 @@ describe('Instances filter and sort', () => {
 		expect(names()).toEqual(['large', 'small', 'nulled']);
 		sortBy('Memory, lowest first');
 		expect(names()).toEqual(['small', 'large', 'nulled']);
+		expect(within(row('nulled')).getAllByRole('definition').slice(0, 2).map((dd) => dd.textContent)).toEqual([
+			'—',
+			'—',
+		]);
 		queryClient.clear();
 	});
 

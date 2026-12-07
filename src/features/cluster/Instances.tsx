@@ -135,8 +135,8 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 			// Central manager never hears of a Studio-driven Harper `restart`, so its status still
 			// reads RUNNING; the override also stops each card polling an instance that is down.
 			(cluster?.instances ?? []).map(instance =>
-				getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
-					&& !deletedClusterStatuses.includes(instance.status ?? '')
+				instance.status && !deletedClusterStatuses.includes(instance.status)
+					&& getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
 					? { ...instance, status: 'RESTARTING' }
 					: instance
 			),
