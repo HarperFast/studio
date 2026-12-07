@@ -649,18 +649,15 @@ export function DatabaseTableView({
 		}),
 	);
 	// a count turned off keeps its cached total, which a cache action may have changed
-	// A total from before a cache action is stale once it runs, and its settle resets the count.
 	const exactCount = wantExactCount && !invalidationPending ? exactCountData : undefined;
 	// First click enables the (initially disabled) query; later clicks retry a failed fetch via refetch.
 	const requestExactCount = useCallback(() => {
-		if (invalidationPending) {
-			setWantExactCount(true);
-		} else if (wantExactCount) {
+		if (wantExactCount) {
 			void refetchExactCount();
 		} else {
 			setWantExactCount(true);
 		}
-	}, [invalidationPending, wantExactCount, refetchExactCount, setWantExactCount]);
+	}, [wantExactCount, refetchExactCount, setWantExactCount]);
 
 	const totalRecords = exactCount ?? estimatedCount;
 	const totalPages = totalRecords && hasPrimaryKey ? Math.ceil(totalRecords / pageSize) : 0;
@@ -1728,7 +1725,7 @@ export function DatabaseTableView({
 				estimatedRange={estimatedRange}
 				isExactCountFetching={isExactCountFetching}
 				isExactCountError={isExactCountError}
-				onRequestExactCount={requestExactCount}
+				onRequestExactCount={invalidationPending ? undefined : requestExactCount}
 				pageIndex={pageIndex}
 				pageSize={pageSize}
 				resultSetKey={resultSetKey}
@@ -1931,11 +1928,13 @@ function describeInvalidateFilter(filter: InvalidateFilter, nested: boolean): st
 	}
 	const describeValue = (value: unknown): string =>
 		Array.isArray(value)
-			? value.map(describeValue).join(' and ')
+			? `[${value.map(describeValue).join(', ')}]`
 			: typeof value === 'string'
 			? JSON.stringify(value)
 			: String(value);
-	return `${filter.attribute} ${COMPARATOR_LABELS[filter.comparator] ?? filter.comparator} ${
-		describeValue(filter.value)
-	}`;
+	// a composite key is an array too, so only a range reads as two values
+	const operand = filter.comparator === 'between' && Array.isArray(filter.value)
+		? filter.value.map(describeValue).join(' and ')
+		: describeValue(filter.value);
+	return `${filter.attribute} ${COMPARATOR_LABELS[filter.comparator] ?? filter.comparator} ${operand}`;
 }

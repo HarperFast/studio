@@ -242,6 +242,29 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 		]);
 	});
 
+	it('names a list operand as one value, and only a range as two', async () => {
+		renderView();
+		await findCell('t2');
+		fireEvent.click(screen.getByRole('button', { name: /advanced filter/i }));
+		await screen.findByRole('dialog', { name: 'Filter Thing' });
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'JSON' }));
+		fireEvent.change(screen.getByRole('textbox', { name: 'Conditions as JSON' }), {
+			target: {
+				value: JSON.stringify([
+					{ search_attribute: 'name', search_type: 'equals', search_value: ['John', 7] },
+					{ search_attribute: 'age', search_type: 'between', search_value: [3, 7] },
+				]),
+			},
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Apply Filter' }));
+		await vi.waitFor(() => expect(invalidateMatching()).toBeTruthy());
+
+		fireEvent.click(invalidateMatching()!);
+		expect(question(/^Invalidate every cached record/)!.textContent).toContain(
+			'where name = ["John", 7] and age between 3 and 7, on every page',
+		);
+	});
+
 	it('refreshes them from the source once confirmed, a filter no index covers included', async () => {
 		route.search = { filters: { note: 'beta' } };
 		renderView();

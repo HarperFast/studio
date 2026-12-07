@@ -742,17 +742,23 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(recordQueries.countEnabled.at(-1)).toBe(false);
 	});
 
-	it('waits with an exact count asked for while a cache action runs, asked twice included', () => {
+	it('offers no exact count while a cache action runs, and hides the total a count had before it', () => {
 		permissionState.canInvalidateRecords = true;
 		recordQueries.exactCount = 123_456;
+		const { queryClient, rerender } = renderView();
+		act(() => tableViewExactCount.current!());
+		expect(tableViewTotal.current).toBe(123_456);
+
+		// sent from another view, so this one's send did not turn the count off
 		invalidateRecords.pendingIds = [['abc']];
-		renderView();
+		rerender(
+			<QueryClientProvider client={queryClient}>
+				<DatabaseTableView databaseName="data" tableName="dog" />
+			</QueryClientProvider>,
+		);
 
-		act(() => tableViewExactCount.current!());
-		act(() => tableViewExactCount.current!());
-
+		expect(tableViewExactCount.current).toBeUndefined();
 		expect(recordQueries.countEnabled.at(-1)).toBe(false);
-		expect(recordQueries.countRefetch).not.toHaveBeenCalled();
 		expect(tableViewTotal.current).not.toBe(123_456);
 	});
 
