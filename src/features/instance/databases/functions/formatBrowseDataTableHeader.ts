@@ -1,8 +1,9 @@
 import { RelationshipCell } from '@/features/instance/databases/components/RelationshipCell';
+import { ColumnInfo, columnOffer, describeColumn } from '@/features/instance/databases/functions/columnInfo';
 import { ExtraRecordAttribute } from '@/features/instance/databases/functions/extraRecordAttributes';
 import { filterSyntaxHint } from '@/features/instance/databases/functions/filterSyntaxHint';
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
-import { isHnswIndexed, summarizeNumberArray } from '@/features/instance/databases/functions/vectorAttributes';
+import { summarizeNumberArray } from '@/features/instance/databases/functions/vectorAttributes';
 import { InstanceAttribute, InstanceTable } from '@/integrations/api/api.patch';
 import { CellContext, ColumnDef } from '@/lib/table';
 import { CellData, RowData, TableFeatures } from '@tanstack/react-table';
@@ -17,6 +18,7 @@ declare module '@tanstack/react-table' {
 		in out TData extends RowData,
 		TValue extends CellData = CellData,
 	> {
+		columnInfo?: ColumnInfo;
 		/** Set on relationship columns; drives the cell renderer and the sub-property filter UI. */
 		relationshipInfo?: RelationshipAttributeInfo;
 		/** Set on a filterable column no index covers, whose filter alone reads every record. */
@@ -24,9 +26,6 @@ declare module '@tanstack/react-table' {
 		filterHint?: string;
 	}
 }
-
-// A filter value is text; it can't describe binary content.
-const UNFILTERABLE_TYPES: ReadonlySet<string> = new Set(['Blob', 'Bytes']);
 
 export function formatBrowseDataTableHeader(
 	instanceTable?: InstanceTable,
@@ -60,29 +59,30 @@ export function formatBrowseDataTableHeader(
 			});
 
 	for (let i = attributes.length - 1; i >= 0; i--) {
-		const { attribute, type, is_primary_key, indexed } = attributes[i];
+		const { attribute, type, is_primary_key } = attributes[i];
 		const relationshipInfo = Object.hasOwn(relationshipInfoMap, attribute) ? relationshipInfoMap[attribute] : undefined;
-		const isVectorIndex = isHnswIndexed(indexed);
-		const isIndexed = Boolean(is_primary_key || indexed) && !isVectorIndex;
-		// Relationship columns are filterable via sub-properties (`.name value`), which the server
-		// executes as a join against the related table. Any other column takes a filter too, but one no
-		// index covers asks before it runs (`fullScanAttributes`).
-		const isUnindexedFilter = !relationshipInfo && !isIndexed && !isVectorIndex
-			&& !UNFILTERABLE_TYPES.has(type ?? '');
-		const isPlainFilter = !relationshipInfo && (isIndexed || isUnindexedFilter);
+		const columnInfo = describeColumn(attribute, attributes[i], relationshipInfo);
+		// A filter no index covers asks before it runs (`fullScanAttributes`).
+		const offer = columnOffer(attributes[i], relationshipInfo);
+		const isUnindexedFilter = offer.filter === 'scan';
+		const isPlainFilter = offer.filter === 'index' || isUnindexedFilter;
 
 		const dataTableColumn: ColumnDef<Record<string, unknown>> = {
 			header: attribute,
 			accessorKey: attribute,
-			enableSorting: isIndexed,
-			enableColumnFilter: isPlainFilter || !!relationshipInfo,
+			enableSorting: offer.sortable,
+			enableColumnFilter: offer.filter !== 'none',
 			size: sizeByAttributeType(type),
 			cell: relationshipInfo ? relationshipCell(relationshipInfo) : renderPlainCell,
 			meta: relationshipInfo
-				? { relationshipInfo }
+				? { columnInfo, relationshipInfo }
 				: isPlainFilter
-				? { filterHint: filterSyntaxHint(type, isUnindexedFilter), unindexed: isUnindexedFilter || undefined }
-				: undefined,
+				? {
+					columnInfo,
+					filterHint: filterSyntaxHint(type, isUnindexedFilter),
+					unindexed: isUnindexedFilter || undefined,
+				}
+				: { columnInfo },
 		};
 		if (is_primary_key) {
 			primaryKeyColumns.push(dataTableColumn);
@@ -103,14 +103,15 @@ export function formatBrowseDataTableHeader(
 		if (describedAttributes.has(attribute)) {
 			continue;
 		}
+		const offer = columnOffer(undefined, relationshipInfo);
 		normalColumns.push({
 			header: attribute,
 			accessorKey: attribute,
-			enableSorting: false,
-			enableColumnFilter: true,
+			enableSorting: offer.sortable,
+			enableColumnFilter: offer.filter !== 'none',
 			size: sizeByAttributeType('String'),
 			cell: relationshipCell(relationshipInfo),
-			meta: { relationshipInfo },
+			meta: { columnInfo: describeColumn(attribute, undefined, relationshipInfo), relationshipInfo },
 		});
 	}
 
@@ -129,6 +130,7 @@ export function formatBrowseDataTableHeader(
 			enableColumnFilter: false,
 			size: sizeByAttributeType(type),
 			cell: renderPlainCell,
+			meta: { columnInfo: describeColumn(attribute, undefined) },
 		});
 	}
 

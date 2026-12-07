@@ -3,7 +3,7 @@
  */
 import { ColumnDef } from '@/lib/table';
 import { ColumnSizingState, ColumnVisibilityState } from '@tanstack/react-table';
-import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -851,5 +851,72 @@ describe('TableView empty state', () => {
 
 		rerender(<EmptyHarness rows={[]} isFetching emptyState={<p>Nothing here yet</p>} />);
 		expect(screen.getByText('Nothing here yet')).toBeTruthy();
+	});
+});
+
+describe('TableView column info', () => {
+	const infoColumns: ColumnDef<Record<string, unknown>>[] = [
+		{
+			header: 'id',
+			accessorKey: 'id',
+			enableSorting: true,
+			meta: { columnInfo: { name: 'id', type: 'ID', notes: ['Primary key'] } },
+		},
+		{
+			header: 'tags',
+			accessorKey: 'tags',
+			enableSorting: false,
+			meta: { columnInfo: { name: 'tags', type: '[String]', notes: ['Not indexed: no sort'] } },
+		},
+	];
+
+	function InfoHarness() {
+		const columnFiltersForm = useForm<z.infer<typeof ColumnFiltersSchema>>({ defaultValues: {} });
+		const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
+		return (
+			<TableView<Record<string, unknown>>
+				applyFilters={() => undefined}
+				columnFiltersForm={columnFiltersForm}
+				columns={infoColumns}
+				columnVisibility={{}}
+				columnSizing={columnSizing}
+				setColumnSizing={setColumnSizing}
+				data={[{ id: 'a', tags: ['x'] }]}
+				pageIndex={0}
+				pageSize={20}
+				primaryKey="id"
+				resultSetKey="page-0"
+				tableIdentity="dev.dog"
+				setPageIndex={() => undefined}
+				setPageSize={() => undefined}
+				filtersToggled={false}
+			/>
+		);
+	}
+
+	it('opens a sortable column’s info when its sort button takes keyboard focus', () => {
+		render(<InfoHarness />);
+		const sortButton = screen.getByRole('button', { name: 'id' });
+		expect(screen.queryByText('Primary key')).toBeNull();
+		act(() => sortButton.focus());
+		expect(document.activeElement).toBe(sortButton);
+		expect(screen.getAllByText('Primary key').length).toBeGreaterThan(0);
+	});
+
+	it('lets an unsortable column’s title take keyboard focus and open its info', () => {
+		render(<InfoHarness />);
+		const title = screen.getByText('tags');
+		act(() => title.focus());
+		expect(document.activeElement).toBe(title);
+		expect(screen.getAllByText('Not indexed: no sort').length).toBeGreaterThan(0);
+	});
+
+	it('closes a column’s info as soon as the pointer leaves the header, so it never covers a row being clicked', () => {
+		render(<InfoHarness />);
+		const sortButton = screen.getByRole('button', { name: 'id' });
+		act(() => sortButton.focus());
+		expect(screen.getAllByText('Primary key').length).toBeGreaterThan(0);
+		fireEvent.pointerLeave(sortButton);
+		expect(screen.queryByText('Primary key')).toBeNull();
 	});
 });
