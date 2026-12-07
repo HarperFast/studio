@@ -13,20 +13,25 @@ import {
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/buttonVariants';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { changedRecordAttributes } from '@/features/instance/databases/functions/changedRecordAttributes';
 import { primaryKeyMismatch } from '@/features/instance/databases/functions/primaryKeyMismatch';
 import {
 	removedAttributeNames,
 	removedRecordAttributes,
 } from '@/features/instance/databases/functions/removedRecordAttributes';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
+import type { RecordEncoding } from '@/integrations/api/instance/database/recordEncoding';
 import { addCommasToNumbers } from '@/lib/addCommasToNumbers';
 import { Editor } from '@/lib/monaco/MonacoEditor';
-import { WORKER_FREE_JSON_LANGUAGE_ID } from '@/lib/monaco/workerFreeJsonLanguage';
+import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { ChevronLeftIcon, ChevronRightIcon, Save, ScanSearchIcon, Trash, TriangleAlert } from 'lucide-react';
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { describeRecordJsonError, formatRecordJson, tryParseRecordJson } from './recordEditorJson';
+import { describeRecordJsonError, type RecordJsonValue } from './recordEditorJson';
+import { recordEditorText } from './recordEditorText';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
+import { tryParseRecordLiteral } from './recordLiteral';
+import { listed, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 /** Where the open record sits in the browse result set, and how to step through it. */
 export interface RecordNavigation {
@@ -56,6 +61,8 @@ export function EditTableRowModal({
 	missingPrimaryKey,
 	recordUnavailable,
 	syntheticAttributes,
+	blobAttributes,
+	encoding = 'json',
 	recordNavigation,
 	data,
 	onSaveChanges,
@@ -87,12 +94,20 @@ export function EditTableRowModal({
 	/** Relationship/computed attribute names — read-only, so they are hidden from the editable JSON
 	 * (saving a record that assigns one fails, even with null). */
 	syntheticAttributes?: string[];
+	/** Attributes the table declares as `Blob`. Studio can only write a Blob as `text/plain` (Harper's
+	 * `resources/Table.ts` turns a string or a Buffer into one), so editing one, or replacing a record that
+	 * holds one, would change its stored content type. */
+	blobAttributes?: string[];
+	/** How the record was read and how Save writes it. Through Fabric's proxy it is JSON, which can't carry a
+	 * Date, Map, binary or BigInt, so Save refuses an edit that holds one rather than store something else. */
+	encoding?: RecordEncoding;
 	/** Where this record sits in the browse result set, and how to step to its neighbours. Omitted
 	 * by a caller that doesn't have a result set to step through, which hides the nav entirely. */
 	recordNavigation?: RecordNavigation;
 	/** Undefined while the record fetch is in flight (the parent passes `searchByIdData?.data`), so
 	 * every read must tolerate it — the editor renders a loading state and the write actions guard it. */
 	data?: { __createdtime__?: number; __updatedtime__?: number; [record: string]: unknown }[];
+	/** Called with each changed record's primary key and only the attributes that changed. */
 	onSaveChanges: (data: Record<string, unknown>[]) => void;
 	/** Replace the record wholesale via `put`, which is what removing an attribute requires. One
 	 * atomic write: the record is never absent, and `__createdtime__` survives. */
@@ -108,7 +123,6 @@ export function EditTableRowModal({
 	// individually, so force the editor read-only and hide the write actions regardless of the
 	// user's permissions.
 	const unaddressable = Boolean(missingPrimaryKey) || Boolean(recordUnavailable);
-	const isReadOnly = !canEditRecords || unaddressable;
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [updatedTableRecordData, setUpdatedTableRecordData] = useState<string>();
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
@@ -126,8 +140,17 @@ export function EditTableRowModal({
 			}),
 		[data, syntheticAttributes],
 	);
-	const value = useMemo(() => editableRecords && formatRecordJson(editableRecords), [editableRecords]);
+	const editorText = useMemo(
+		() => editableRecords && recordEditorText(editableRecords, primaryKey, blobAttributes ?? []),
+		[editableRecords, primaryKey, blobAttributes],
+	);
+	const value = editorText?.text;
 	const editorValue = value ?? '';
+	// A record whose text wouldn't parse back to the same values can only be viewed; see `recordEditorText`.
+	const viewOnly = unaddressable ? undefined : editorText?.readOnly;
+	const isReadOnly = !canEditRecords || unaddressable || Boolean(viewOnly);
+	const canSave = canEditRecords && !unaddressable && !viewOnly;
+	const canDelete = canDeleteRecords && !unaddressable && viewOnly?.addressable !== false;
 	// A value this component hands the editor comes back through `onChange` when the editor is
 	// read-only (`setValue` fires the change; the writable path suppresses it), and it arrives at
 	// the PREVIOUS render's handler, because @monaco-editor/react refreshes its change subscription
@@ -236,6 +259,147 @@ export function EditTableRowModal({
 		stepToRecord(direction);
 	};
 
+	const save = () => {
+		// Undefined means the editor was never touched (or the draft was reset because
+		// the stored record changed), so there is nothing of the user's to save. An
+		// *emptied* editor is a real edit, and falls through to the parse below, which
+		// says why it can't be saved.
+		if (updatedTableRecordData === undefined) {
+			setIsModalOpen(false);
+			return;
+		}
+		// The only validation the record editors get. Save is deliberately not gated on
+		// it: a disabled button explained nothing and could outlive the edit that
+		// disabled it (#1600), so a bad record is reported here instead — the reason and
+		// its location in a toast, plus a marker on the offending line.
+		const parsed = tryParseRecordLiteral(updatedTableRecordData);
+		if (!parsed.ok) {
+			toast.error("This record isn't valid", {
+				description: describeRecordJsonError(parsed.error),
+			});
+			showRecordJsonError(parsed.error);
+			return;
+		}
+		// The editor opens on an array of one, but an edit that drops the brackets still
+		// means that record — `update` only takes a list, so send one either way.
+		const records = asRecordList(parsed.value);
+		// Checked before the routing below: a key edit is not an attribute removal, so nothing
+		// downstream would notice it. See `primaryKeyMismatch`.
+		const mismatch = primaryKeyMismatch(editableRecords, records, primaryKey);
+		if (mismatch) {
+			toast.error(
+				mismatch.kind === 'lost'
+					? `This record's ${primaryKey} is missing from the save`
+					: mismatch.kind === 'unknown'
+					? `This edit names a ${primaryKey} the editor didn't load`
+					: `This edit ${mismatch.added ? 'adds' : 'drops'} ${
+						(mismatch.added || mismatch.dropped) === 1
+							? 'a record'
+							: `${mismatch.added || mismatch.dropped} records`
+					} with no ${primaryKey}`,
+				{
+					description: mismatch.kind === 'lost'
+						? `${primaryKey} identifies the record, so restore ${
+							mismatch.keys.join(', ')
+						} to save this edit. Changing it doesn't rename a record — the save would do nothing, or overwrite whatever is stored under the new value. To delete the record, use Delete Record.`
+						: mismatch.kind === 'unknown'
+						? `Saving would edit the record stored under ${
+							mismatch.keys.join(', ')
+						}, which isn't the record open here. Remove it from the JSON and edit that record directly.`
+						: mismatch.added
+						? `A record with no ${primaryKey} can't be written from here — the save would skip it and still report success. Remove it, and use Add Record to create a record.`
+						: `Removing a record from the JSON doesn't delete it, so the save would report success having left it alone. Put it back, and use Delete Record to delete a record.`,
+				},
+			);
+			return;
+		}
+		// Removals go to `put` (a replace); everything else keeps merging through `update`.
+		// See `removedRecordAttributes` for why the split matters.
+		const removals = removedRecordAttributes(editableRecords, records, primaryKey);
+		if (removals.length) {
+			// A replace is last-writer-wins over the whole record, so it is only safe for a
+			// record the user is deliberately rewriting. The editor loads one record, but its
+			// JSON is free text: a pasted batch where only some records drop an attribute
+			// would send the untouched ones through `put` too, clobbering concurrent writes
+			// to them. Refuse rather than pick a victim.
+			if (removals.length < records.length) {
+				toast.error("Removing an attribute can't be combined with other record edits", {
+					description:
+						'Removing an attribute replaces the whole record, which would overwrite any concurrent change to the other records in this payload. Remove the same attribute from every record here, or put it back and save the value changes on their own — the records loaded together have to be saved together.',
+				});
+				return;
+			}
+			if (!canReplaceRecords) {
+				const attributes = removedAttributeNames(removals);
+				const subject = attributes.length === 1 ? 'an attribute' : 'attributes';
+				const removing = `Removing ${attributes.join(', ')}`;
+				toast.error(
+					replaceBlockedReason === 'permission'
+						? `You don't have permission to remove ${subject}`
+						: `This Harper version can't remove ${subject}`,
+					{
+						description: replaceBlockedReason === 'permission'
+							? `${removing} rewrites the record through the 'put' operation, which needs both insert and update on this table, and 'put' in the role's allowed operations. Ask an administrator for those grants, or set the value to null instead of removing it.`
+							: `${removing} needs the 'put' operation, added in Harper 5.3.0. On this instance the update operation can only merge, so the attribute would silently stay. Upgrade the instance, or set the value to null instead of removing it.`,
+					},
+				);
+				return;
+			}
+			// A replace rewrites every attribute, so the whole record has to survive the write.
+			const blobs = attributesHolding(records, blobAttributes ?? []);
+			if (blobs.length) {
+				toast.error(`Removing an attribute would reset ${listed(blobs)}`, {
+					description:
+						`Removing an attribute replaces the whole record, and Studio can only write a Blob as text/plain, so ${
+							listed(blobs)
+						} would lose ${
+							blobs.length === 1 ? 'its' : 'their'
+						} stored content type. Set the value to null instead of removing it.`,
+				});
+				return;
+			}
+			if (!refuseValuesJsonCantCarry(encoding, records)) {
+				onReplaceRecord(records);
+			}
+			return;
+		}
+		// `update` merges, so it is sent only what changed: an attribute the user didn't touch is left
+		// exactly as stored, whatever its type. The baseline is the text the editor opened with, parsed the
+		// same way, so a value shown in a different form (a Blob as text) never reads as an edit.
+		const baseline = tryParseRecordLiteral(value ?? '');
+		if (!baseline.ok) {
+			toast.error("This record couldn't be compared with the stored one", {
+				description: 'Close the editor and open the record again.',
+			});
+			return;
+		}
+		const changes = changedRecordAttributes(asRecordList(baseline.value), records, primaryKey);
+		if (!changes.length) {
+			setIsModalOpen(false);
+			return;
+		}
+		const editedBlobs = [...new Set(changes.flatMap(({ changed }) => changed))]
+			.filter((attribute) => blobAttributes?.includes(attribute));
+		if (editedBlobs.length) {
+			toast.error(`${listed(editedBlobs)} can't be edited here`, {
+				description: `Studio can only write a Blob as text/plain, so saving would change ${
+					editedBlobs.length === 1 ? 'its' : 'their'
+				} stored content type. Put the value back to save your other changes.`,
+			});
+			return;
+		}
+		const updates = changes.map(({ record }) => record);
+		if (
+			!refuseValuesJsonCantCarry(
+				encoding,
+				updates,
+				(record) => Object.keys(record).filter((key) => key !== primaryKey),
+			)
+		) {
+			onSaveChanges(updates);
+		}
+	};
+
 	return (
 		<Dialog onOpenChange={setIsModalOpen} open={isModalOpen}>
 			{/* NOTE - Is this okay to do for the aria describedby? */}
@@ -289,6 +453,13 @@ export function EditTableRowModal({
 						</AlertDescription>
 					</Alert>
 				)}
+				{viewOnly && (
+					<Alert variant="warning">
+						<TriangleAlert />
+						<AlertTitle>This record can only be viewed here</AlertTitle>
+						<AlertDescription>{viewOnly.reason}</AlertDescription>
+					</Alert>
+				)}
 				{discardedUnsavedEdits && (
 					<Alert variant="warning">
 						<TriangleAlert />
@@ -307,9 +478,9 @@ export function EditTableRowModal({
 						<div ref={editorContainerRef} className="flex-1 min-h-0 w-full">
 							<Editor
 								className="w-full h-full"
-								// Worker-free JSON: highlighting without a language worker that an oversized
-								// record could overflow and crash (studio#1370/#1499).
-								language={WORKER_FREE_JSON_LANGUAGE_ID}
+								// JSON plus literal forms for Date, Map, binary and BigInt, highlighted without a
+								// language worker that an oversized record could overflow (studio#1370/#1499).
+								language={RECORD_LITERAL_LANGUAGE_ID}
 								theme={monacoTheme}
 								// Read-only while the next record loads too: there is no record to edit yet, and
 								// anything typed would be overwritten the moment it arrives.
@@ -319,8 +490,8 @@ export function EditTableRowModal({
 								onChange={(updatedValue) => {
 									// The editor reporting back the value this component just pushed into it is not an
 									// edit (see `pushedValueRef`). Every other change is the user's, including one that
-									// restores the stored record exactly -- an undone edit is still an edit, and the text
-									// on screen is what Save must write.
+									// restores the stored record exactly: an undone edit is still an unsaved draft to
+									// protect, even though Save will find nothing in it to write.
 									const isEchoOfOurOwnPush = pushedValueRef.current !== null && updatedValue === pushedValueRef.current;
 									pushedValueRef.current = null;
 									if (isEchoOfOurOwnPush) {
@@ -343,7 +514,7 @@ export function EditTableRowModal({
 					}
 					<div className="flex items-center justify-between gap-3 w-full">
 						<div className="flex gap-2">
-							{canDeleteRecords && !unaddressable && (
+							{canDelete && (
 								<Button
 									variant="destructive"
 									type="button"
@@ -384,102 +555,12 @@ export function EditTableRowModal({
 							/>
 						)}
 						<div className="flex">
-							{canEditRecords && !unaddressable && (
+							{canSave && (
 								<Button
 									variant="submit"
 									autoFocus={true}
 									accessKey="s"
-									onClick={() => {
-										// Undefined means the editor was never touched (or the draft was reset because
-										// the stored record changed), so there is nothing of the user's to save. An
-										// *emptied* editor is a real edit, and falls through to the parse below, which
-										// says why it can't be saved.
-										if (updatedTableRecordData === undefined) {
-											setIsModalOpen(false);
-											return;
-										}
-										// The only validation the record editors get. Save is deliberately not gated on
-										// it: a disabled button explained nothing and could outlive the edit that
-										// disabled it (#1600), so a bad record is reported here instead — the reason and
-										// its location in a toast, plus a marker on the offending line.
-										const parsed = tryParseRecordJson(updatedTableRecordData);
-										if (!parsed.ok) {
-											toast.error("This record isn't valid JSON", {
-												description: describeRecordJsonError(parsed.error),
-											});
-											showRecordJsonError(parsed.error);
-											return;
-										}
-										// The editor opens on an array of one, but an edit that drops the brackets still
-										// means that record — `update` only takes a list, so send one either way.
-										const records = Array.isArray(parsed.value) ? parsed.value : [parsed.value];
-										// Checked before the routing below: a key edit is not an attribute removal, so nothing
-										// downstream would notice it. See `primaryKeyMismatch`.
-										const mismatch = primaryKeyMismatch(editableRecords, records, primaryKey);
-										if (mismatch) {
-											toast.error(
-												mismatch.kind === 'lost'
-													? `This record's ${primaryKey} is missing from the save`
-													: mismatch.kind === 'unknown'
-													? `This edit names a ${primaryKey} the editor didn't load`
-													: `This edit ${mismatch.added ? 'adds' : 'drops'} ${
-														(mismatch.added || mismatch.dropped) === 1
-															? 'a record'
-															: `${mismatch.added || mismatch.dropped} records`
-													} with no ${primaryKey}`,
-												{
-													description: mismatch.kind === 'lost'
-														? `${primaryKey} identifies the record, so restore ${
-															mismatch.keys.join(', ')
-														} to save this edit. Changing it doesn't rename a record — the save would do nothing, or overwrite whatever is stored under the new value. To delete the record, use Delete Record.`
-														: mismatch.kind === 'unknown'
-														? `Saving would edit the record stored under ${
-															mismatch.keys.join(', ')
-														}, which isn't the record open here. Remove it from the JSON and edit that record directly.`
-														: mismatch.added
-														? `A record with no ${primaryKey} can't be written from here — the save would skip it and still report success. Remove it, and use Add Record to create a record.`
-														: `Removing a record from the JSON doesn't delete it, so the save would report success having left it alone. Put it back, and use Delete Record to delete a record.`,
-												},
-											);
-											return;
-										}
-										// Removals go to `put` (a replace); everything else keeps merging through `update`.
-										// See `removedRecordAttributes` for why the split matters.
-										const removals = removedRecordAttributes(editableRecords, records, primaryKey);
-										if (removals.length) {
-											// A replace is last-writer-wins over the whole record, so it is only safe for a
-											// record the user is deliberately rewriting. The editor loads one record, but its
-											// JSON is free text: a pasted batch where only some records drop an attribute
-											// would send the untouched ones through `put` too, clobbering concurrent writes
-											// to them. Refuse rather than pick a victim.
-											if (removals.length < records.length) {
-												toast.error("Removing an attribute can't be combined with other record edits", {
-													description:
-														'Removing an attribute replaces the whole record, which would overwrite any concurrent change to the other records in this payload. Remove the same attribute from every record here, or put it back and save the value changes on their own — the records loaded together have to be saved together.',
-												});
-												return;
-											}
-											if (!canReplaceRecords) {
-												const attributes = removedAttributeNames(removals);
-												const subject = attributes.length === 1 ? 'an attribute' : 'attributes';
-												const removing = `Removing ${attributes.join(', ')}`;
-												toast.error(
-													replaceBlockedReason === 'permission'
-														? `You don't have permission to remove ${subject}`
-														: `This Harper version can't remove ${subject}`,
-													{
-														description: replaceBlockedReason === 'permission'
-															? `${removing} rewrites the record through the 'put' operation, which needs both insert and update on this table, and 'put' in the role's allowed operations. Ask an administrator for those grants, or set the value to null instead of removing it.`
-															: `${removing} needs the 'put' operation, added in Harper 5.3.0. On this instance the update operation can only merge, so the attribute would silently stay. Upgrade the instance, or set the value to null instead of removing it.`,
-													},
-												);
-												return;
-											}
-											onReplaceRecord(records);
-											return;
-										}
-										onSaveChanges(records);
-									}}
+									onClick={save}
 									// Also waits out a delete in flight: this modal offers Delete Record beside Save, and a
 									// `put` racing that delete would re-create the record the user just removed.
 									disabled={isUpdateTableRecordsPending || isDeleteTableRecordsPending}
@@ -528,6 +609,17 @@ export function EditTableRowModal({
 				</AlertDialogContent>
 			</AlertDialog>
 		</Dialog>
+	);
+}
+
+function asRecordList(value: RecordJsonValue): Record<string, unknown>[] {
+	return Array.isArray(value) ? value : [value];
+}
+
+/** The attributes, of those named, that hold a value in any of the records. */
+function attributesHolding(records: readonly Record<string, unknown>[], attributes: readonly string[]): string[] {
+	return attributes.filter((attribute) =>
+		records.some((record) => Object.hasOwn(record, attribute) && record[attribute] != null)
 	);
 }
 

@@ -3,14 +3,16 @@
  */
 import { AddTableRowModal } from '@/features/instance/databases/modals/AddTableRowModal';
 import type { InstanceTable } from '@/integrations/api/api.patch';
-import { WORKER_FREE_JSON_LANGUAGE_ID } from '@/lib/monaco/workerFreeJsonLanguage';
+import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { MAX_WORKER_MODEL_CHARS } from '@/lib/monaco/workerLimits';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { mutate, isSyntheticAttribute } = vi.hoisted(() => ({
+const { mutate, isSyntheticAttribute, client } = vi.hoisted(() => ({
 	mutate: vi.fn(),
+	// A direct connection unless a test says otherwise; a proxied one goes through central manager.
+	client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
 	isSyntheticAttribute: vi.fn((..._args: unknown[]) => false),
 }));
 
@@ -35,7 +37,7 @@ vi.mock('@/lib/monaco/MonacoEditor', () => ({
 vi.mock('@/hooks/useMonacoTheme', () => ({ useMonacoTheme: () => 'light' }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), loading: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/config/useInstanceClient', () => ({
-	useInstanceClientIdParams: () => ({ instanceClient: {}, entityId: 'entity-1', entityType: 'instance' }),
+	useInstanceClientIdParams: () => ({ instanceClient: client, entityId: 'entity-1', entityType: 'instance' }),
 }));
 vi.mock('@/integrations/api/instance/database/insertTableRecords', () => ({
 	useInsertTableRecords: () => ({ mutate, isPending: false }),
@@ -71,7 +73,11 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	client.defaults.baseURL = DIRECT_URL;
 });
+
+const DIRECT_URL = 'https://ins-1.example.com:9925/';
+const PROXIED_URL = 'https://cm.example.com/Cluster/cluster-1/operation';
 
 const instanceTable = {
 	schema: 'dev',
@@ -118,9 +124,9 @@ describe('AddTableRowModal', () => {
 		expect(Object.keys(sample)).toEqual(['age']);
 	});
 
-	it('edits with the worker-free JSON language, so no language worker can OOM', () => {
+	it('edits with the worker-free record language, so no language worker can OOM', () => {
 		renderModal();
-		expect(screen.getByTestId('editor').getAttribute('data-language')).toBe(WORKER_FREE_JSON_LANGUAGE_ID);
+		expect(screen.getByTestId('editor').getAttribute('data-language')).toBe(RECORD_LITERAL_LANGUAGE_ID);
 	});
 
 	it('inserts the parsed records when the JSON is valid', () => {
@@ -130,7 +136,7 @@ describe('AddTableRowModal', () => {
 		fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 
 		expect(mutate).toHaveBeenCalledTimes(1);
-		expect(mutate.mock.calls[0][0]).toMatchObject({ records: [{ name: 'Rex' }, { name: 'Fido' }] });
+		expect(mutate.mock.calls[0][0]).toMatchObject({ records: [{ name: 'Rex' }, { name: 'Fido' }], encoding: 'cbor' });
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
@@ -142,7 +148,7 @@ describe('AddTableRowModal', () => {
 
 		const oversizedMalformed = `[{"name":"${'x'.repeat(MAX_WORKER_MODEL_CHARS)}`; // unterminated
 		fireEvent.change(screen.getByTestId('editor'), { target: { value: oversizedMalformed } });
-		expect(screen.getByTestId('editor').getAttribute('data-language')).toBe(WORKER_FREE_JSON_LANGUAGE_ID);
+		expect(screen.getByTestId('editor').getAttribute('data-language')).toBe(RECORD_LITERAL_LANGUAGE_ID);
 
 		fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 
@@ -165,7 +171,7 @@ describe('AddTableRowModal', () => {
 
 		expect(mutate).not.toHaveBeenCalled();
 		expect(toast.error).toHaveBeenCalledWith(
-			"This record isn't valid JSON",
+			"This record isn't valid",
 			{ description: expect.stringContaining('Line 3') },
 		);
 	});
@@ -180,5 +186,91 @@ describe('AddTableRowModal', () => {
 		fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"name":"Rex"}' } });
 
 		expect(screen.getByRole('button', { name: /Save Changes/i }).hasAttribute('disabled')).toBe(false);
+	});
+
+	describe('values JSON cannot carry', () => {
+		const typedTable = {
+			...instanceTable,
+			attributes: [
+				{ attribute: 'id', type: 'ID', is_primary_key: true },
+				{ attribute: 'born', type: 'Date' },
+				{ attribute: 'chip', type: 'BigInt' },
+				{ attribute: 'photo', type: 'Bytes' },
+				{ attribute: 'notes', type: 'Blob' },
+			],
+		} as unknown as InstanceTable;
+		const save = () => fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+		const edit = (value: string) => fireEvent.change(screen.getByTestId('editor'), { target: { value } });
+
+		it('inserts a literal Date, Map, binary value and BigInt as those types, over CBOR', () => {
+			renderModal();
+			edit(
+				'{"born": new Date("2020-01-02T03:04:05.000Z"), "tags": new Map([["a", 1]]), "raw": Uint8Array.fromHex("0aff"), "big": 9007199254740993n}',
+			);
+			save();
+
+			expect(toast.error).not.toHaveBeenCalled();
+			const { records, encoding } = mutate.mock.calls[0][0];
+			expect(encoding).toBe('cbor');
+			expect(records[0].born).toEqual(new Date('2020-01-02T03:04:05.000Z'));
+			expect(records[0].tags).toEqual(new Map([['a', 1]]));
+			expect(Array.from(records[0].raw)).toEqual([0x0a, 0xff]);
+			expect(records[0].big).toBe(9007199254740993n);
+		});
+
+		it('fills the sample with the types themselves on a direct connection', () => {
+			renderModal({ instanceTable: typedTable });
+			const sample = (screen.getByTestId('editor') as HTMLTextAreaElement).value;
+
+			expect(sample).toMatch(/"born": new Date\("\d{4}-\d\d-\d\dT[^"]+Z"\)/);
+			expect(sample).toContain('"chip": 0n');
+			expect(sample).toContain('"photo": Uint8Array.fromHex("")');
+			expect(sample).toContain('"notes": null');
+			expect(screen.getByText(/Write a Date, Map, binary value or BigInt/)).toBeTruthy();
+		});
+
+		it('fills the sample with JSON Harper coerces, and refuses literal types, through the proxy', () => {
+			client.defaults.baseURL = PROXIED_URL;
+			renderModal({ instanceTable: typedTable });
+			const sample = JSON.parse((screen.getByTestId('editor') as HTMLTextAreaElement).value);
+
+			expect(sample).toMatchObject({ chip: 0, photo: null, notes: null });
+			expect(new Date(sample.born).toISOString()).toBe(sample.born);
+			expect(screen.queryByText(/Write a Date, Map, binary value or BigInt/)).toBeNull();
+
+			edit('[{"name": "Rex"}, {"name": "Fido", "born": new Date("2020-01-02T03:04:05.000Z")}]');
+			save();
+
+			expect(mutate).not.toHaveBeenCalled();
+			expect(toast.error).toHaveBeenCalledWith("born can't be saved over this connection", expect.anything());
+		});
+
+		it('inserts JSON as JSON through the proxy', () => {
+			client.defaults.baseURL = PROXIED_URL;
+			renderModal();
+			edit('{"name": "Rex"}');
+			save();
+
+			expect(toast.error).not.toHaveBeenCalled();
+			expect(mutate.mock.calls[0][0]).toMatchObject({ records: [{ name: 'Rex' }], encoding: 'json' });
+		});
+
+		it('refuses binary in a Blob attribute, which Studio could only label as text', () => {
+			renderModal({ instanceTable: typedTable });
+			edit('{"notes": Uint8Array.fromHex("0aff")}');
+			save();
+
+			expect(mutate).not.toHaveBeenCalled();
+			expect(toast.error).toHaveBeenCalledWith("notes can't take binary here", expect.anything());
+		});
+
+		it('inserts text into a Blob attribute', () => {
+			renderModal({ instanceTable: typedTable });
+			edit('{"notes": "hello", "photo": Uint8Array.fromHex("0aff")}');
+			save();
+
+			expect(toast.error).not.toHaveBeenCalled();
+			expect(mutate.mock.calls[0][0].records[0].notes).toBe('hello');
+		});
 	});
 });

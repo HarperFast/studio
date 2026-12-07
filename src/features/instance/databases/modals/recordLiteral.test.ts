@@ -1,0 +1,267 @@
+import { describe, expect, it } from 'vitest';
+import { formatRecordJson } from './recordEditorJson';
+import {
+	formatRecordLiteral,
+	formatRecordLiteralForViewing,
+	MAX_RECORD_DEPTH,
+	tryParseRecordLiteral,
+	UnrepresentableValueError,
+} from './recordLiteral';
+
+function parse(text: string) {
+	const parsed = tryParseRecordLiteral(text);
+	if (!parsed.ok) {
+		throw new Error(`expected a parse, got: ${parsed.error.message}`);
+	}
+	return parsed.value;
+}
+
+function parseError(text: string) {
+	const parsed = tryParseRecordLiteral(text);
+	if (parsed.ok) {
+		throw new Error('expected a parse error');
+	}
+	return parsed.error;
+}
+
+describe('formatRecordLiteral', () => {
+	it('writes a JSON-only record exactly as the JSON editor did', () => {
+		const records = [{
+			id: 1,
+			name: 'Ada',
+			tags: ['a', 'b'],
+			nested: { ok: true, none: null },
+			embedding: [0.25, -1.5, 3],
+			empty: {},
+			list: [],
+		}];
+		expect(formatRecordLiteral(records)).toBe(formatRecordJson(records));
+	});
+
+	it('writes every type Harper keeps as a literal', () => {
+		const text = formatRecordLiteral([{
+			id: 'o1',
+			when: new Date('2026-01-02T03:04:05.678Z'),
+			invalid: new Date(NaN),
+			lookup: new Map<unknown, unknown>([[1, 'a'], ['k', { x: 1n }]]),
+			none: new Map(),
+			bytes: new Uint8Array([0, 15, 255]),
+			big: 12345678901234567890n,
+			gone: undefined,
+		}]);
+		expect(text).toBe(`[
+    {
+        "id": "o1",
+        "when": new Date("2026-01-02T03:04:05.678Z"),
+        "invalid": new Date(NaN),
+        "lookup": new Map([
+            [1, "a"],
+            ["k", {
+                "x": 1n
+            }]
+        ]),
+        "none": new Map(),
+        "bytes": Uint8Array.fromHex("000fff"),
+        "big": 12345678901234567890n,
+        "gone": undefined
+    }
+]`);
+	});
+
+	it('round-trips through the parser to equal values', () => {
+		const records = [{
+			id: 'o1',
+			when: new Date('2026-01-02T03:04:05.678Z'),
+			lookup: new Map<unknown, unknown>([[new Date(0), new Uint8Array([1])], [[1, 2], new Map([['a', -3n]])]]),
+			bytes: new Uint8Array([0, 15, 255]),
+			big: -(2n ** 70n),
+			gone: undefined,
+			plain: { a: [1, 'two', { b: null }] },
+		}];
+		expect(parse(formatRecordLiteral(records))).toEqual(records);
+	});
+
+	it('refuses values it has no literal for, rather than writing text that would read back differently', () => {
+		for (
+			const value of [
+				NaN,
+				Infinity,
+				new Set([1]),
+				new Float32Array([1]),
+				new (class Tag {})(),
+				{ nested: undefined },
+				[undefined],
+			]
+		) {
+			expect(() => formatRecordLiteral([{ id: 1, value }])).toThrow(UnrepresentableValueError);
+		}
+	});
+
+	it('refuses a cycle and excessive nesting instead of overflowing the stack', () => {
+		const cyclic: Record<string, unknown> = { id: 1 };
+		cyclic.self = cyclic;
+		expect(() => formatRecordLiteral([cyclic])).toThrow(UnrepresentableValueError);
+
+		let deep: unknown = 1;
+		for (let level = 0; level < MAX_RECORD_DEPTH + 5; level++) {
+			deep = [deep];
+		}
+		expect(() => formatRecordLiteral([{ id: 1, deep }])).toThrow(UnrepresentableValueError);
+	});
+
+	it('allows the same object twice, which is not a cycle', () => {
+		const shared = { a: 1 };
+		expect(() => formatRecordLiteral([{ id: 1, first: shared, second: shared }])).not.toThrow();
+	});
+});
+
+describe('formatRecordLiteralForViewing', () => {
+	it('matches the editable text for a record it can hold', () => {
+		const records = [{ id: 1, when: new Date(0), lookup: new Map([[1, 'a']]) }];
+
+		expect(formatRecordLiteralForViewing(records)).toEqual({ text: formatRecordLiteral(records) });
+	});
+
+	it('names what it cannot hold in a comment, and reports the first one', () => {
+		const { text, unrepresentable } = formatRecordLiteralForViewing([
+			{ id: 1, tags: new Set(['a']), ratio: Number.NaN, list: [undefined] },
+		]);
+
+		expect(text).toContain('"tags": /* a Set value */');
+		expect(text).toContain('"ratio": /* the number NaN */');
+		expect(text).toContain('/* an undefined value inside another value */');
+		expect(unrepresentable).toBe("This record holds a Set value, which the editor can't show as text.");
+	});
+
+	it('stops at the depth limit instead of walking on', () => {
+		let deep: unknown = 'bottom';
+		for (let level = 0; level < MAX_RECORD_DEPTH * 4; level++) {
+			deep = { deep };
+		}
+
+		const { text, unrepresentable } = formatRecordLiteralForViewing([{ id: 1, deep }]);
+
+		expect(text).toContain(`/* values nested more than ${MAX_RECORD_DEPTH} levels deep */`);
+		expect(text).not.toContain('bottom');
+		expect(unrepresentable).toMatch(/nested more than/);
+	});
+});
+
+describe('tryParseRecordLiteral', () => {
+	it('accepts any JSON record', () => {
+		const json = '[{"id": 1, "name": "Ada \\"the\\" \\u00e9", "n": -1.5e3, "list": [true, false, null], "o": {}}]';
+		expect(parse(json)).toEqual(JSON.parse(json));
+	});
+
+	it('reads each literal form', () => {
+		const [record] = parse(`[{
+			"date": new Date("2026-01-02T03:04:05.678Z"),
+			"fromMillis": new Date(0),
+			"invalid": new Date(NaN),
+			"map": new Map([[1, "a"], ["k", new Map()]]),
+			"empty": new Map(),
+			"emptyList": new Map([]),
+			"hex": Uint8Array.fromHex("0aff"),
+			"base64": Uint8Array.fromBase64("AAH/"),
+			"unpadded": Uint8Array.fromBase64("AAE"),
+			"list": new Uint8Array([1, 2, 255]),
+			"big": 42n,
+			"negative": -42n,
+			"gone": undefined
+		}]`) as Record<string, unknown>[];
+		expect(record.date).toEqual(new Date('2026-01-02T03:04:05.678Z'));
+		expect(record.fromMillis).toEqual(new Date(0));
+		expect(Number.isNaN((record.invalid as Date).getTime())).toBe(true);
+		expect(record.map).toEqual(new Map<unknown, unknown>([[1, 'a'], ['k', new Map()]]));
+		expect(record.empty).toEqual(new Map());
+		expect(record.emptyList).toEqual(new Map());
+		expect(record.hex).toEqual(new Uint8Array([10, 255]));
+		expect(record.base64).toEqual(new Uint8Array([0, 1, 255]));
+		expect(record.unpadded).toEqual(new Uint8Array([0, 1]));
+		expect(record.list).toEqual(new Uint8Array([1, 2, 255]));
+		expect(record.big).toBe(42n);
+		expect(record.negative).toBe(-42n);
+		expect(Object.hasOwn(record, 'gone')).toBe(true);
+		expect(record.gone).toBeUndefined();
+	});
+
+	it('accepts a lone record, as the JSON editor did', () => {
+		expect(parse('{"id": 1}')).toEqual({ id: 1 });
+	});
+
+	it('keeps an attribute named like an Object.prototype member as an own property', () => {
+		const record = parse('{"constructor": 1, "toString": "x", "hasOwnProperty": null}') as Record<string, unknown>;
+		expect(Object.hasOwn(record, 'constructor')).toBe(true);
+		expect(record.constructor).toBe(1);
+		expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
+	});
+
+	it('refuses __proto__, which Harper refuses too', () => {
+		expect(parseError('{"id": 1, "__proto__": {"polluted": true}}').message).toMatch(/__proto__/);
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+	});
+
+	it('refuses NaN and Infinity, which Harper would store as null', () => {
+		for (const text of ['{"n": NaN}', '{"n": Infinity}', '{"n": -Infinity}']) {
+			expect(parseError(text).message).toMatch(/stores .*Infinity|stores NaN/);
+		}
+	});
+
+	it('only accepts undefined as a top-level attribute value, where Harper keeps it', () => {
+		expect(parseError('{"a": {"b": undefined}}').message).toMatch(/top-level attribute/);
+		expect(parseError('{"a": [undefined]}').message).toMatch(/top-level attribute/);
+		expect(parseError('[undefined]').message).toMatch(/top-level attribute/);
+		expect(parse('[{"a": undefined}]')).toEqual([{ a: undefined }]);
+	});
+
+	it('never evaluates anything', () => {
+		for (const text of ['{"a": alert(1)}', '{"a": new Function("x")}', '{"a": globalThis}', '{"a": `x`}']) {
+			expect(tryParseRecordLiteral(text).ok).toBe(false);
+		}
+	});
+
+	it('rejects malformed literals with a location', () => {
+		const cases: [string, RegExp][] = [
+			['{"a": 1.5n}', /whole number/],
+			['{"a": 1e3n}', /whole number/],
+			['{"a": new Date("not a date")}', /ISO 8601/],
+			['{"a": new Date(5n)}', /BigInt/],
+			['{"a": new Set([1])}', /Only new Date/],
+			['{"a": new Map([[1]])}', /\[key, value\]/],
+			['{"a": new Map({})}', /\[key, value\]/],
+			['{"a": Uint8Array.fromHex("abc")}', /hex/],
+			['{"a": Uint8Array.fromHex("zz")}', /hex/],
+			['{"a": Uint8Array.fromBase64("A")}', /base64/],
+			['{"a": Uint8Array.fromBase64("!!")}', /base64/],
+			['{"a": Uint8Array.from([1])}', /fromHex/],
+			['{"a": new Uint8Array([256])}', /0 to 255/],
+			['{"a": new Uint8Array([1.5])}', /0 to 255/],
+			['{"a": newDate(1)}', /Unexpected/],
+			['{a: 1}', /double-quoted/],
+			['{"a": 1,}', /double-quoted/],
+			['{"a": 1} x', /after the record/],
+			['{"a": "unterminated}', /Unterminated/],
+		];
+		for (const [text, message] of cases) {
+			const error = parseError(text);
+			expect(error.message, text).toMatch(message);
+			expect(error.location, text).toBeDefined();
+		}
+	});
+
+	it('points the location at the offending line', () => {
+		const error = parseError('[\n    {\n        "a": 1,\n        "b": new Date("nope")\n    }\n]');
+		expect(error.location).toEqual({ lineNumber: 4, column: 23 });
+	});
+
+	it('rejects excessive nesting instead of overflowing the stack', () => {
+		const deep = `{"a": ${'['.repeat(MAX_RECORD_DEPTH + 5)}${']'.repeat(MAX_RECORD_DEPTH + 5)}}`;
+		expect(parseError(deep).message).toMatch(/nested/);
+	});
+
+	it('names an emptied editor and a non-record value', () => {
+		expect(parseError('   ').message).toMatch(/empty/);
+		expect(parseError('42n').message).toMatch(/has to be a JSON object/);
+		expect(parseError('[{"a": 1}, new Date(0)]').message).toMatch(/Item 2/);
+	});
+});

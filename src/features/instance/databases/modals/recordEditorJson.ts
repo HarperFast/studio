@@ -97,7 +97,7 @@ function locate(message: string, content: string): RecordJsonLocation | undefine
 
 /** Walked rather than sliced/split: these buffers run to hundreds of KB, and neither a copy of
  * the prefix nor an array of its lines is worth allocating to count two numbers. */
-function locationOfOffset(content: string, offset: number): RecordJsonLocation {
+export function locationOfOffset(content: string, offset: number): RecordJsonLocation {
 	const end = Math.max(0, Math.min(offset, content.length));
 	let lineNumber = 1;
 	let lineStart = 0;
@@ -115,7 +115,7 @@ function locationOfOffset(content: string, offset: number): RecordJsonLocation {
 /** Records reach the ops API as `records`, which holds objects. A primitive, a `null`, or a
  * nested array parses cleanly and then fails on the wire in the server's wording (or, for the
  * edit modal, as a lone object the `update` operation won't take), so name it here instead. */
-function recordShapeError(value: unknown): string | undefined {
+export function recordShapeError(value: unknown): string | undefined {
 	if (Array.isArray(value)) {
 		const notARecord = value.findIndex(entry => !isRecord(entry));
 		return notARecord === -1 ? undefined : `Item ${notARecord + 1} of the array isn't a JSON object.`;
@@ -123,8 +123,10 @@ function recordShapeError(value: unknown): string | undefined {
 	return isRecord(value) ? undefined : 'A record has to be a JSON object, or an array of them.';
 }
 
+/** A plain object: the record editor's literal form can also produce a Date, Map or Uint8Array, none of
+ * which is a record. */
 function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
+	return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 }
 
 /** Strip the engine's own position clause: {@link describeRecordJsonError} renders the location

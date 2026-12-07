@@ -1,0 +1,127 @@
+import type { AxiosInstance, AxiosResponse, AxiosResponseHeaders, RawAxiosResponseHeaders } from 'axios';
+
+/**
+ * How an operation's records travel. CBOR keeps what JSON can't — Date, Map, binary, BigInt — and
+ * Harper's operations API has accepted and returned it since 4.2. JSON stays the default so callers that
+ * never see such values (the chat agent's tools, imports) are unchanged.
+ */
+export type RecordEncoding = 'json' | 'cbor';
+
+interface CborCodec {
+	encode: (value: unknown) => Uint8Array;
+	decode: (bytes: Uint8Array) => unknown;
+}
+
+let codec: Promise<CborCodec> | undefined;
+
+/** Loaded on first use, so cbor-x ships with the record editor rather than the app shell. */
+function loadCborCodec(): Promise<CborCodec> {
+	codec ??= import('cbor-x').then(({ Encoder, Decoder }) => {
+		// `tagUint8Array: false` sends bytes as a plain CBOR byte string, which Harper decodes to a Buffer.
+		// Tagged, it decodes to a bare Uint8Array, which a `Blob` attribute refuses
+		// (`resources/Table.ts` only turns a string or a Buffer into a Blob).
+		const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
+		const decoder = new Decoder({ useRecords: false });
+		return {
+			encode: (value) => encoder.encode(value),
+			decode: (bytes) => decoder.decode(bytes),
+		};
+	}).catch((error: unknown) => {
+		codec = undefined;
+		throw error;
+	});
+	return codec;
+}
+
+/**
+ * CBOR for a client that reaches the instance directly; JSON through Fabric's proxy, which is JSON past
+ * central manager whatever Studio sends (host-manager `helpers/common.js` stringifies the body). Read from
+ * the client's own `baseURL`, which is where its requests actually go. A missing or relative one resolves
+ * against the page: production Local Studio is served by the instance it talks to.
+ */
+export function recordEncodingFor(instanceClient: Pick<AxiosInstance, 'defaults'>): RecordEncoding {
+	let pathname: string;
+	try {
+		pathname = new URL(instanceClient.defaults.baseURL ?? '', globalThis.location?.href).pathname;
+	} catch {
+		return 'json';
+	}
+	return /\/(hdbinstance|cluster)/i.test(pathname) ? 'json' : 'cbor';
+}
+
+/** POST an operation, encoded as asked. Never falls back to JSON on its own: a CBOR write may have landed. */
+export async function postOperation<T>(
+	instanceClient: AxiosInstance,
+	body: object,
+	encoding: RecordEncoding = 'json',
+): Promise<AxiosResponse<T>> {
+	if (encoding === 'json') {
+		return instanceClient.post<T>('/', body);
+	}
+	const { encode, decode } = await loadCborCodec();
+	// A copy: the encoder returns a view into its reusable buffer, and the next encode overwrites it.
+	return instanceClient.post<T>('/', new Uint8Array(encode(body)), {
+		headers: { 'Content-Type': 'application/cbor', Accept: 'application/cbor' },
+		responseType: 'arraybuffer',
+		transformRequest: [(data: unknown) => data],
+		// Also applied to error responses, so `describeError` and the response interceptors see the same
+		// decoded body they would for JSON.
+		transformResponse: [
+			(data: unknown, headers?: AxiosResponseHeaders, status?: number) =>
+				decodeResponseBody(data, headers, decode, status),
+		],
+	});
+}
+
+/**
+ * Decode by what the response says it is, not by what was asked for: an error from an intermediary, or a
+ * server that ignored `Accept`, answers in JSON or text. An error body that won't decode comes back as
+ * text, so the caller still sees the status; a successful one throws, because its text is no record.
+ */
+export function decodeResponseBody(
+	data: unknown,
+	headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined,
+	decode: (bytes: Uint8Array) => unknown,
+	status?: number,
+): unknown {
+	let bytes: Uint8Array;
+	if (data instanceof ArrayBuffer) {
+		bytes = new Uint8Array(data);
+	} else if (ArrayBuffer.isView(data)) {
+		bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+	} else {
+		return data;
+	}
+	if (bytes.byteLength === 0) {
+		return '';
+	}
+	const contentType = String(headerValue(headers, 'content-type') ?? '').toLowerCase();
+	if (contentType.includes('cbor')) {
+		try {
+			return decode(bytes);
+		} catch (error) {
+			if (status !== undefined && status >= 200 && status < 300) {
+				throw new Error("Harper's answer couldn't be decoded as CBOR", { cause: error });
+			}
+		}
+	}
+	const text = new TextDecoder().decode(bytes);
+	if (contentType.includes('json')) {
+		try {
+			return JSON.parse(text);
+		} catch {
+			return text;
+		}
+	}
+	return text;
+}
+
+function headerValue(headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined, name: string): unknown {
+	if (!headers) {
+		return undefined;
+	}
+	if (typeof (headers as AxiosResponseHeaders).get === 'function') {
+		return (headers as AxiosResponseHeaders).get(name);
+	}
+	return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
+}

@@ -7,15 +7,18 @@ import { SchemaRelationship } from '@/features/instance/databases/functions/sche
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
+import { type RecordEncoding, recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { Editor } from '@/lib/monaco/MonacoEditor';
-import { WORKER_FREE_JSON_LANGUAGE_ID } from '@/lib/monaco/workerFreeJsonLanguage';
+import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { pluralize } from '@/lib/pluralize';
 import type { EditorProps, OnMount } from '@monaco-editor/react';
 import { Save, TerminalIcon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { describeRecordJsonError, tryParseRecordJson } from './recordEditorJson';
+import { describeRecordJsonError } from './recordEditorJson';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
+import { formatRecordLiteral, tryParseRecordLiteral } from './recordLiteral';
+import { refuseBinaryBlobs, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 export function AddTableRowModal({
 	isModalOpen,
@@ -35,6 +38,11 @@ export function AddTableRowModal({
 	const monacoTheme = useMonacoTheme();
 	const { mutate: addTableRecords, isPending: isAddTableRecordsPending } = useInsertTableRecords();
 	const instanceParams = useInstanceClientIdParams();
+	const encoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [instanceParams.instanceClient]);
+	const blobAttributes = useMemo(
+		() => instanceTable.attributes.filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
+		[instanceTable.attributes],
+	);
 
 	const [addTableRecordData, setAddTableRecordData] = useState<string>();
 	const [madeChanges, setMadeChanges] = useState(false);
@@ -53,10 +61,10 @@ export function AddTableRowModal({
 			) {
 				continue;
 			}
-			sample[attribute.attribute] = defaultByAttributeType(attribute.type);
+			sample[attribute.attribute] = defaultByAttributeType(attribute.type, encoding);
 		}
-		return JSON.stringify(sample, null, 4);
-	}, [instanceTable, databaseTables, schemaRelationships]);
+		return formatRecordLiteral(sample);
+	}, [instanceTable, databaseTables, schemaRelationships, encoding]);
 
 	const onSubmitClick = useCallback(() => {
 		if (addTableRecordData === undefined) {
@@ -65,13 +73,16 @@ export function AddTableRowModal({
 		// The only validation the record editors get. Save is deliberately not gated on it: a
 		// disabled button explained nothing (#1600), so a bad record is reported here instead — the
 		// reason and its location in a toast, plus a marker on the offending line.
-		const parsed = tryParseRecordJson(addTableRecordData);
+		const parsed = tryParseRecordLiteral(addTableRecordData);
 		if (!parsed.ok) {
-			toast.error("This record isn't valid JSON", { description: describeRecordJsonError(parsed.error) });
+			toast.error("This record isn't valid", { description: describeRecordJsonError(parsed.error) });
 			showRecordJsonError(parsed.error);
 			return;
 		}
 		const records = Array.isArray(parsed.value) ? parsed.value : [parsed.value];
+		if (refuseBinaryBlobs(records, blobAttributes) || refuseValuesJsonCantCarry(encoding, records)) {
+			return;
+		}
 		const toastId = toast.loading(`Adding ${records.length} records...`);
 		addTableRecords(
 			{
@@ -79,6 +90,7 @@ export function AddTableRowModal({
 				databaseName: instanceTable.schema,
 				tableName: instanceTable.name,
 				records,
+				encoding,
 			},
 			{
 				onSuccess: (response) => {
@@ -107,6 +119,8 @@ export function AddTableRowModal({
 	}, [
 		addTableRecordData,
 		addTableRecords,
+		blobAttributes,
+		encoding,
 		instanceParams,
 		instanceTable.name,
 		instanceTable.schema,
@@ -151,9 +165,9 @@ export function AddTableRowModal({
 				<div className="flex-1 min-h-0 w-full">
 					<Editor
 						className="w-full h-full"
-						// Worker-free JSON: highlighting without a language worker that a large bulk-insert
-						// array pasted here could overflow and crash (studio#1370/#1499).
-						language={WORKER_FREE_JSON_LANGUAGE_ID}
+						// Worker-free: highlighting without a language worker that a large bulk-insert array pasted
+						// here could overflow and crash (studio#1370/#1499).
+						language={RECORD_LITERAL_LANGUAGE_ID}
 						theme={monacoTheme}
 						value={sampleJSON}
 						onChange={(updatedValue) => {
@@ -168,6 +182,13 @@ export function AddTableRowModal({
 				</div>
 				<div className="text-sm text-gray-500">
 					<strong>Provide an [array]</strong> if you want to add more than one record at a time.
+					{encoding === 'cbor' && (
+						<>
+							{' '}Write a Date, Map, binary value or BigInt as <Literal>new Date("…")</Literal>,{' '}
+							<Literal>new Map([[key, value]])</Literal>, <Literal>Uint8Array.fromHex("…")</Literal> or{' '}
+							<Literal>123n</Literal>.
+						</>
+					)}
 				</div>
 
 				{skippedHashes.length > 0 && (
@@ -207,10 +228,15 @@ export function AddTableRowModal({
 	);
 }
 
-function defaultByAttributeType(type: InstanceAttribute['type']) {
+/** Over JSON, the forms Harper coerces (an ISO string to a Date, a number to a BigInt); over CBOR, the types themselves. */
+function Literal({ children }: { children: string }) {
+	return <code className="whitespace-nowrap">{children}</code>;
+}
+
+function defaultByAttributeType(type: InstanceAttribute['type'], encoding: RecordEncoding) {
 	switch (type) {
 		case 'Date':
-			return new Date().toISOString();
+			return encoding === 'cbor' ? new Date() : new Date().toISOString();
 		case 'Id':
 		case 'ID':
 		case 'String':
@@ -220,8 +246,11 @@ function defaultByAttributeType(type: InstanceAttribute['type']) {
 		case 'Int':
 		case 'Long':
 		case 'Float':
-		case 'BigInt':
 			return 0;
+		case 'BigInt':
+			return encoding === 'cbor' ? 0n : 0;
+		case 'Bytes':
+			return encoding === 'cbor' ? new Uint8Array() : null;
 		default:
 			return null;
 	}

@@ -22,6 +22,7 @@
  * so it is imported at the top of `main.tsx`.
  */
 import { reportPossibleStaleDeploy } from '@/lib/installStaleDeployReload';
+import { registerRecordLiteralLanguage } from '@/lib/monaco/recordLiteralLanguage';
 import { registerWorkerFreeJsonLanguage } from '@/lib/monaco/workerFreeJsonLanguage';
 import { loader } from '@monaco-editor/react';
 // Typed Monaco API namespace.
@@ -97,6 +98,7 @@ globalScope.MonacoEnvironment = {
 // editors — see `workerFreeJsonLanguage.ts`. Registered here, alongside the
 // built-in `json` contribution above, so it exists before the first editor mounts.
 registerWorkerFreeJsonLanguage(monaco.languages);
+registerRecordLiteralLanguage(monaco.languages);
 
 // Point @monaco-editor/react at the locally bundled Monaco rather than the CDN.
 loader.config({ monaco });

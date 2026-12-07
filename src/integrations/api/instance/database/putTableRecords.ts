@@ -2,6 +2,7 @@ import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
+import { postOperation, type RecordEncoding } from './recordEncoding';
 
 /**
  * The Harper release that added the `put` operation (HarperFast/harper#2347). Before it, the
@@ -62,6 +63,7 @@ interface PutTableRecordsData extends InstanceClientConfig {
 	databaseName: string;
 	tableName: string;
 	records: object[];
+	encoding?: RecordEncoding;
 }
 
 export interface PutTableRecordsResponse {
@@ -75,13 +77,15 @@ export interface PutTableRecordsResponse {
  * the record is never absent in between, `__createdtime__` survives, and subscribers see a single
  * write instead of a delete followed by an insert.
  */
-export async function putTableRecords({ databaseName, tableName, records, instanceClient }: PutTableRecordsData) {
-	const { data } = await instanceClient.post<PutTableRecordsResponse>('/', {
+export async function putTableRecords(
+	{ databaseName, tableName, records, instanceClient, encoding }: PutTableRecordsData,
+) {
+	const { data } = await postOperation<PutTableRecordsResponse>(instanceClient, {
 		operation: 'put',
 		database: databaseName,
 		table: tableName,
 		records,
-	});
+	}, encoding);
 	// The premise of this whole path is that a write which didn't land must never read as success, so
 	// the answer is checked rather than assumed. `put_hashes` names the records actually written; a
 	// short list means some record wasn't, and the caller would otherwise close the editor and report

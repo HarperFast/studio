@@ -86,6 +86,7 @@ import {
 	replaceRecordsBlockedReason,
 	usePutTableRecords,
 } from '@/integrations/api/instance/database/putTableRecords';
+import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
 	describeIncompleteUpdate,
@@ -668,6 +669,16 @@ export function DatabaseTableView({
 		[pageRows, primaryKey, selectedKeys],
 	);
 
+	// The record editor reads and writes in one encoding, decided by where this view's client sends
+	// requests: CBOR keeps Date, Map, binary and BigInt intact on a direct connection (studio#1255).
+	const recordEncoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [
+		instanceParams.instanceClient,
+	]);
+	const blobAttributes = useMemo(
+		() => (instanceTable?.attributes ?? []).filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
+		[instanceTable],
+	);
+
 	// One by id
 	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
 		getSearchByIdOptions({
@@ -676,6 +687,7 @@ export function DatabaseTableView({
 			databaseName: databaseName,
 			tableName: tableName,
 			ids: selectedIds,
+			encoding: recordEncoding,
 		}),
 	);
 
@@ -822,12 +834,13 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				records: data,
+				encoding: recordEncoding,
 			},
 			{
 				onSuccess: (response) => onWriteSettled(describeIncompleteUpdate(response, data.length)),
 			},
 		);
-	}, [updateTableRecords, instanceParams, databaseName, tableName, onWriteSettled]);
+	}, [updateTableRecords, instanceParams, databaseName, tableName, recordEncoding, onWriteSettled]);
 
 	// The modal routes here only for an edit that removes an attribute; see
 	// `removedRecordAttributes`. Shares `isUpdateTableRecordsPending` with the update path, so the
@@ -839,12 +852,13 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				records,
+				encoding: recordEncoding,
 			},
 			{
 				onSuccess: (response) => onWriteSettled(describeIncompletePut(response, records.length)),
 			},
 		);
-	}, [putTableRecords, instanceParams, databaseName, tableName, onWriteSettled]);
+	}, [putTableRecords, instanceParams, databaseName, tableName, recordEncoding, onWriteSettled]);
 
 	const onDeleteRecord = useCallback((hashes: unknown[]) => {
 		deleteTableRecords(
@@ -1342,6 +1356,8 @@ export function DatabaseTableView({
 				missingPrimaryKey={missingPrimaryKey}
 				recordUnavailable={recordUnavailable}
 				syntheticAttributes={syntheticAttributes}
+				blobAttributes={blobAttributes}
+				encoding={recordEncoding}
 				recordNavigation={recordNavigation}
 				data={editorRecords}
 				onFindSimilar={editorSeed && (() => setVectorSearch({ kind: 'record', seed: editorSeed }))}
