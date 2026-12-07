@@ -85,6 +85,14 @@ describe('fullScanAttributes', () => {
 		]);
 		expect(scan([where('note'), where(['brand', 'name'])])).toEqual([]);
 	});
+
+	// The JSON tab can send any path. Harper filters a nested property of a plain column record by record.
+	it('counts a path into a plain column, or past one join, as a scan', () => {
+		expect(scan([where(['name'])])).toEqual([]);
+		expect(scan([where(['name', 'first'])])).toEqual(['name.first']);
+		expect(scan([where(['brand', 'name', 'short'])])).toEqual(['brand.name.short']);
+		expect(scan([where('constructor')])).toEqual(['constructor']);
+	});
 });
 
 describe('fullScanQuestion', () => {

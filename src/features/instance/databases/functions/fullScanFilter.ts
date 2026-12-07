@@ -61,18 +61,20 @@ function conditionScans(
 	attributesMap: Readonly<Record<string, InstanceAttribute>>,
 	relationshipInfoMap: Readonly<Record<string, RelationshipAttributeInfo>>,
 ): FullScan[] {
-	const [name, subProperty] = Array.isArray(path) ? path : [path];
-	const info = subProperty !== undefined && Object.hasOwn(relationshipInfoMap, name)
+	const segments = Array.isArray(path) ? path : [path];
+	const [name, subProperty] = segments;
+	const info = segments.length === 2 && Object.hasOwn(relationshipInfoMap, name)
 		? relationshipInfoMap[name]
 		: undefined;
-	const attribute = info
-		? info.relatedAttributes.find((related) => related.attribute === subProperty)
-		: attributesMap[name];
+	// Only a column or a one-hop join is judged; a longer path, or a nested property of a plain
+	// column, is filtered record by record.
+	const attribute = segments.length === 1
+		? (Object.hasOwn(attributesMap, name) ? attributesMap[name] : undefined)
+		: info?.relatedAttributes.find((related) => related.attribute === subProperty);
 	if ((attribute?.is_primary_key || attribute?.indexed) && !SCANNING_COMPARATORS.has(comparator)) {
 		return [];
 	}
-	const label = subProperty === undefined ? name : `${name}.${subProperty}`;
-	return [{ attribute: label, relatedTableName: info?.relatedTableName }];
+	return [{ attribute: segments.join('.'), relatedTableName: info?.relatedTableName }];
 }
 
 export function fullScanQuestion(

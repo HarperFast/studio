@@ -68,11 +68,11 @@ export function comparatorsFor(type: string | undefined): FilterComparator[] {
 export interface FilterField {
 	/** `[attribute]`, or `[relationship, relatedAttribute]` for a join. */
 	path: [string] | [string, string];
+	key: string;
 	label: string;
 	type: string | undefined;
 	/** Whether an index can answer an `equals` on it. */
 	indexed: boolean;
-	relatedTableName?: string;
 }
 
 export function fieldKey(path: readonly string[]): string {
@@ -80,40 +80,38 @@ export function fieldKey(path: readonly string[]): string {
 }
 
 /**
- * The fields a filter can name: each described attribute the grid would filter, in describe order,
- * then each relationship's filterable related attributes, which Harper answers as a join.
+ * Each described attribute the grid would filter, in describe order, then each relationship's
+ * filterable related attributes, which Harper answers as a join.
  */
 export function filterFields(
 	attributes: readonly InstanceAttribute[],
 	relationshipInfoMap: Readonly<Record<string, RelationshipAttributeInfo>>,
 ): FilterField[] {
 	const fields: FilterField[] = [];
+	const field = (path: FilterField['path'], type: string | undefined, indexed: boolean) =>
+		fields.push({ path, key: fieldKey(path), label: path.join('.'), type, indexed });
 	for (const attribute of attributes) {
 		if (Object.hasOwn(relationshipInfoMap, attribute.attribute)) {
 			continue;
 		}
 		const { filter } = columnOffer(attribute);
 		if (filter === 'index' || filter === 'scan') {
-			fields.push({
-				path: [attribute.attribute],
-				label: attribute.attribute,
-				type: attribute.type,
-				indexed: filter === 'index',
-			});
+			field([attribute.attribute], attribute.type, filter === 'index');
 		}
 	}
 	for (const [name, info] of Object.entries(relationshipInfoMap)) {
 		for (const related of info.relatedAttributes) {
 			const { filter } = columnOffer(related);
-			if (filter === 'index' || filter === 'scan') {
-				fields.push({
-					path: [name, related.attribute],
-					label: `${name}.${related.attribute}`,
-					type: related.type,
-					indexed: filter === 'index',
-					relatedTableName: info.relatedTableName,
-				});
+			if (filter !== 'index' && filter !== 'scan') {
+				continue;
 			}
+			if (info.foreignKeyAttribute && related.attribute === info.relatedPrimaryKey) {
+				// Sent as the stored foreign key (`searchAttributeFor`), so that attribute's index decides.
+				const foreignKey = attributes.find((attribute) => attribute.attribute === info.foreignKeyAttribute);
+				field([name, related.attribute], related.type, columnOffer(foreignKey).filter === 'index');
+				continue;
+			}
+			field([name, related.attribute], related.type, filter === 'index');
 		}
 	}
 	return fields;
@@ -126,8 +124,13 @@ export interface FilterRule {
 	path: string[];
 	comparator: FilterComparator;
 	value: string;
-	/** The upper bound of `between`. */
 	valueTo: string;
+	/**
+	 * The condition this rule was read from, sent unchanged until the rule is edited, so reopening a
+	 * filter never re-casts a value that the text fields can't hold exactly (the string `"123"` on an
+	 * `Any` field would come back a number).
+	 */
+	source?: SearchCondition;
 }
 
 export interface FilterGroup {
@@ -153,8 +156,12 @@ export function newFilterGroup(operator: 'and' | 'or' = 'and', children: FilterN
 	return { kind: 'group', id: nextNodeId(), operator, children };
 }
 
-export function countFilterRules(node: FilterNode): number {
-	return node.kind === 'rule' ? 1 : node.children.reduce((count, child) => count + countFilterRules(child), 0);
+export function editFilterRule(
+	rule: FilterRule,
+	changes: Partial<Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo'>>,
+): FilterRule {
+	const { source: _source, ...edited } = rule;
+	return { ...edited, ...changes };
 }
 
 /** The tree with the node `id` replaced by what `update` returns for it, or removed when it returns null. */
@@ -180,13 +187,17 @@ export interface FilterSchema {
 	relationshipInfoMap: Readonly<Record<string, RelationshipAttributeInfo>>;
 }
 
+function relationshipAt(path: readonly string[], schema: FilterSchema): RelationshipAttributeInfo | undefined {
+	return path.length === 2 && Object.hasOwn(schema.relationshipInfoMap, path[0])
+		? schema.relationshipInfoMap[path[0]]
+		: undefined;
+}
+
 function attributeAt(path: readonly string[], schema: FilterSchema): InstanceAttribute | undefined {
-	const [name, subProperty] = path;
-	if (subProperty === undefined) {
-		return Object.hasOwn(schema.attributesMap, name) ? schema.attributesMap[name] : undefined;
+	if (path.length === 1) {
+		return Object.hasOwn(schema.attributesMap, path[0]) ? schema.attributesMap[path[0]] : undefined;
 	}
-	const info = Object.hasOwn(schema.relationshipInfoMap, name) ? schema.relationshipInfoMap[name] : undefined;
-	return info?.relatedAttributes.find((related) => related.attribute === subProperty);
+	return relationshipAt(path, schema)?.relatedAttributes.find((related) => related.attribute === path[1]);
 }
 
 /**
@@ -220,12 +231,18 @@ function convertNode(node: FilterNode, schema: FilterSchema): SearchFilter | und
 	return { operator: node.operator, conditions };
 }
 
-/** A row nothing has been entered in yet, which the dialog starts with. */
+/** The dialog starts with one of these. An upper bound left from `between` is hidden, so it doesn't count. */
 function isBlankRule(rule: FilterRule): boolean {
-	return !rule.path.length && !rule.value.trim() && !rule.valueTo.trim();
+	return !rule.source
+		&& !rule.path.length
+		&& !rule.value.trim()
+		&& (rule.comparator !== 'between' || !rule.valueTo.trim());
 }
 
 function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
+	if (rule.source) {
+		return rule.source;
+	}
 	if (!rule.path.length) {
 		throw new Error('Pick a field for every condition.');
 	}
@@ -242,31 +259,58 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 		}
 	};
 	const searchAttribute = searchAttributeFor(rule.path, schema);
+	let condition: SearchCondition;
 	switch (rule.comparator) {
 		case 'is_null':
 			return { search_attribute: searchAttribute, search_type: 'equals', search_value: null };
 		case 'between':
-			return {
+			condition = {
 				search_attribute: searchAttribute,
 				search_type: 'between',
 				search_value: [cast(rule.value), cast(rule.valueTo)],
 			};
+			break;
 		default:
-			return { search_attribute: searchAttribute, search_type: rule.comparator, search_value: cast(rule.value) };
+			condition = { search_attribute: searchAttribute, search_type: rule.comparator, search_value: cast(rule.value) };
 	}
+	const problem = searchValueProblem(condition.search_type, condition.search_value);
+	if (problem) {
+		throw new Error(`${label}: ${COMPARATOR_LABELS[rule.comparator]} ${problem}.`);
+	}
+	return condition;
 }
 
 /** A join on the related primary key queries the stored foreign key, as the grid's own filter does. */
 function searchAttributeFor(path: readonly string[], schema: FilterSchema): string | string[] {
-	const [name, subProperty] = path;
-	if (subProperty === undefined) {
-		return name;
+	if (path.length === 1) {
+		return path[0];
 	}
-	const info = Object.hasOwn(schema.relationshipInfoMap, name) ? schema.relationshipInfoMap[name] : undefined;
-	if (info?.foreignKeyAttribute && subProperty === info.relatedPrimaryKey) {
+	const info = relationshipAt(path, schema);
+	if (info?.foreignKeyAttribute && path[1] === info.relatedPrimaryKey) {
 		return info.foreignKeyAttribute;
 	}
-	return [name, subProperty];
+	return [...path];
+}
+
+/**
+ * What Harper's validator would refuse in a condition's value (`validation/searchValidator.ts`): any
+ * value but `undefined` with `equals`, two strings or numbers with `between`, otherwise one. Harper
+ * checks only top-level conditions, so Studio checks the nested ones it sends.
+ */
+function searchValueProblem(comparator: SearchComparator, value: unknown): string | undefined {
+	const scalar = (item: unknown) => typeof item === 'string' || typeof item === 'number';
+	if (value === undefined) {
+		return 'needs a value';
+	}
+	if (comparator === 'equals') {
+		return undefined;
+	}
+	if (comparator === 'between') {
+		return Array.isArray(value) && value.length === 2 && value.every(scalar)
+			? undefined
+			: 'needs two values, each a string or a number';
+	}
+	return scalar(value) ? undefined : 'needs a string or a number';
 }
 
 const COMPARATOR_FROM_SEARCH: Partial<Record<SearchComparator, FilterComparator>> = {
@@ -291,7 +335,6 @@ function valueText(value: unknown): string {
 	return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/** Conditions back into an editable tree: what's applied now, or what the JSON tab holds. */
 export function conditionsToFilterTree(filters: readonly SearchFilter[]): FilterGroup {
 	if (filters.length === 1 && isSearchGroup(filters[0])) {
 		return groupToTree(filters[0]);
@@ -302,22 +345,25 @@ export function conditionsToFilterTree(filters: readonly SearchFilter[]): Filter
 function groupToTree(group: { operator: 'and' | 'or'; conditions: SearchFilter[] }): FilterGroup {
 	return newFilterGroup(
 		group.operator,
-		group.conditions.map((filter) => isSearchGroup(filter) ? groupToTree(filter) : conditionToRule(filter)),
+		group.conditions.map((filter) =>
+			isSearchGroup(filter) ? groupToTree(filter) : { ...newFilterRule(), ...ruleFields(filter), source: filter }
+		),
 	);
 }
 
-function conditionToRule(condition: SearchCondition): FilterRule {
-	const path = Array.isArray(condition.search_attribute) ? condition.search_attribute : [condition.search_attribute];
-	const rule = { ...newFilterRule(), path: [...path] };
+function ruleFields(condition: SearchCondition): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo'> {
+	const path = Array.isArray(condition.search_attribute)
+		? [...condition.search_attribute]
+		: [condition.search_attribute];
 	if ((condition.search_type === 'equals' || condition.search_type === 'eq') && condition.search_value === null) {
-		return { ...rule, comparator: 'is_null' };
+		return { path, comparator: 'is_null', value: '', valueTo: '' };
 	}
 	const comparator = COMPARATOR_FROM_SEARCH[condition.search_type] ?? 'equals';
 	if (comparator === 'between' && Array.isArray(condition.search_value)) {
 		const [from, to] = condition.search_value;
-		return { ...rule, comparator, value: valueText(from), valueTo: valueText(to) };
+		return { path, comparator, value: valueText(from), valueTo: valueText(to) };
 	}
-	return { ...rule, comparator, value: valueText(condition.search_value) };
+	return { path, comparator, value: valueText(condition.search_value), valueTo: '' };
 }
 
 const SEARCH_COMPARATORS = [
@@ -339,16 +385,19 @@ const searchConditionSchema = z.strictObject({
 	search_attribute: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
 	search_type: z.enum(SEARCH_COMPARATORS),
 	search_value: z.unknown(),
+}).superRefine((condition, context) => {
+	const problem = searchValueProblem(condition.search_type, condition.search_value);
+	if (problem) {
+		context.addIssue({ code: 'custom', path: ['search_value'], message: `${condition.search_type} ${problem}` });
+	}
 });
 
-const searchFilterSchema: z.ZodType<SearchFilter> = z.lazy(() =>
-	z.union([
-		searchConditionSchema,
-		z.strictObject({ operator: z.enum(['and', 'or']), conditions: z.array(searchFilterSchema).min(1) }),
-	])
-);
+const searchGroupSchema = z.strictObject({
+	operator: z.enum(['and', 'or']),
+	conditions: z.array(z.unknown()).min(1),
+});
 
-/** Parses the JSON tab: the same shape Studio sends, so it reads back what it showed. */
+/** Parses the JSON tab, naming the first place it stops being a list of conditions. */
 export function parseConditionsJson(text: string): SearchFilter[] {
 	let parsed: unknown;
 	try {
@@ -356,16 +405,27 @@ export function parseConditionsJson(text: string): SearchFilter[] {
 	} catch (error) {
 		throw new Error(`Not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	const result = z.array(searchFilterSchema).safeParse(parsed);
+	if (!Array.isArray(parsed)) {
+		throw new Error('Not a list of conditions: expected an array');
+	}
+	return parsed.map((filter, index) => parseFilter(filter, [index]));
+}
+
+function parseFilter(filter: unknown, at: (string | number)[]): SearchFilter {
+	const isGroup = typeof filter === 'object' && filter !== null && Object.hasOwn(filter, 'conditions');
+	const result = isGroup ? searchGroupSchema.safeParse(filter) : searchConditionSchema.safeParse(filter);
 	if (!result.success) {
 		const issue = result.error.issues[0];
-		const where = issue.path.length ? ` at ${issue.path.join('.')}` : '';
-		throw new Error(`Not a list of conditions${where}: ${issue.message}`);
+		throw new Error(`Not a list of conditions at ${[...at, ...issue.path].join('.')}: ${issue.message}`);
+	}
+	if ('operator' in result.data) {
+		const { operator, conditions } = result.data;
+		return { operator, conditions: conditions.map((child, index) => parseFilter(child, [...at, 'conditions', index])) };
 	}
 	return result.data;
 }
 
-/** One line for the filter bar, e.g. `status = active and (owner.name starts with Da or priority between 2 and 5)`. */
+/** One line for the filter bar, e.g. `status equals active and (owner.name starts with Da or priority is between 2 and 5)`. */
 export function describeSearchFilters(filters: readonly SearchFilter[]): string {
 	return filters.map((filter) => describeFilter(filter, filters.length > 1)).join(' and ');
 }
@@ -375,14 +435,14 @@ function describeFilter(filter: SearchFilter, nested: boolean): string {
 		const text = filter.conditions.map((child) => describeFilter(child, true)).join(` ${filter.operator} `);
 		return nested && filter.conditions.length > 1 ? `(${text})` : text;
 	}
-	const rule = conditionToRule(filter);
-	const field = rule.path.join('.');
-	switch (rule.comparator) {
+	const { path, comparator, value, valueTo } = ruleFields(filter);
+	const field = path.join('.');
+	switch (comparator) {
 		case 'is_null':
 			return `${field} is null`;
 		case 'between':
-			return `${field} is between ${rule.value} and ${rule.valueTo}`;
+			return `${field} is between ${value} and ${valueTo}`;
 		default:
-			return `${field} ${COMPARATOR_LABELS[rule.comparator]} ${rule.value}`;
+			return `${field} ${COMPARATOR_LABELS[comparator]} ${value}`;
 	}
 }

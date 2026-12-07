@@ -47,20 +47,17 @@ export interface SearchCondition {
 	search_value: unknown;
 }
 
-/** Conditions Harper combines with `operator` (`and` unless it says `or`); groups nest. */
 export interface SearchGroup {
 	operator: 'and' | 'or';
 	conditions: SearchFilter[];
 }
 
-/** One entry of `search_by_conditions`' `conditions`, which Harper joins with `and`. */
 export type SearchFilter = SearchCondition | SearchGroup;
 
 export function isSearchGroup(filter: SearchFilter): filter is SearchGroup {
 	return 'conditions' in filter;
 }
 
-/** Every condition in the filters, however deeply grouped. */
 export function searchFilterLeaves(filters: readonly SearchFilter[]): SearchCondition[] {
 	return filters.flatMap((filter) => isSearchGroup(filter) ? searchFilterLeaves(filter.conditions) : [filter]);
 }

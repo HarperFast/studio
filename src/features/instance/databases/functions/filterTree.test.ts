@@ -5,6 +5,7 @@ import {
 	comparatorsFor,
 	conditionsToFilterTree,
 	describeSearchFilters,
+	editFilterRule,
 	filterFields,
 	FilterGroup,
 	FilterRule,
@@ -61,6 +62,14 @@ describe('filterFields', () => {
 			['brand.id', true],
 			['brand.name', false],
 		]);
+	});
+
+	it('judges a join on the related key by the stored foreign key it is sent as', () => {
+		const unindexed = attributes.map((attribute) =>
+			attribute.attribute === 'brandId' ? { attribute: 'brandId', type: 'ID' } : attribute
+		);
+		const field = filterFields(unindexed, relationshipInfoMap).find(({ label }) => label === 'brand.id');
+		expect(field?.indexed).toBe(false);
 	});
 });
 
@@ -139,6 +148,18 @@ describe('filterTreeToConditions', () => {
 			'createdAt: soon does not appear to be a valid date.',
 		);
 		expect(convert(rule(['price'], 'between', '1'))).toThrow('Enter a value for price.');
+		expect(convert(rule(['extra'], 'greater_than', 'true'))).toThrow(
+			'extra: is greater than needs a string or a number.',
+		);
+	});
+
+	it('ignores an upper bound left behind when the comparison stopped being "between"', () => {
+		expect(filterTreeToConditions(newFilterGroup('and', [rule([], 'equals', '', '9')]), schema)).toEqual([]);
+	});
+
+	it('sends a path longer than one join whole', () => {
+		expect(filterTreeToConditions(newFilterGroup('and', [rule(['brand', 'id', 'x'], 'equals', 'v')]), schema))
+			.toEqual([{ search_attribute: ['brand', 'id', 'x'], search_type: 'equals', search_value: 'v' }]);
 	});
 });
 
@@ -160,6 +181,24 @@ describe('conditionsToFilterTree', () => {
 		const sent = filterTreeToConditions(tree, schema);
 		expect(strip(conditionsToFilterTree(sent))).toEqual(strip(tree));
 		expect(filterTreeToConditions(conditionsToFilterTree(sent), schema)).toEqual(sent);
+	});
+
+	it('sends a condition it read back unchanged until its rule is edited', () => {
+		const typed = { search_attribute: 'extra', search_type: 'equals', search_value: '123' } as const;
+		const tree = conditionsToFilterTree([typed, { search_attribute: 'count', search_type: 'eq', search_value: 4 }]);
+		expect(filterTreeToConditions(tree, schema)).toEqual([typed, {
+			search_attribute: 'count',
+			search_type: 'eq',
+			search_value: 4,
+		}]);
+
+		const [first] = tree.children as FilterRule[];
+		const edited = updateFilterNode(tree, first.id, (node) => editFilterRule(node as FilterRule, { value: '124' }));
+		expect(filterTreeToConditions(edited, schema)[0]).toEqual({
+			search_attribute: 'extra',
+			search_type: 'equals',
+			search_value: 124,
+		});
 	});
 
 	it('reads the column filter’s shorthand comparators as the builder’s', () => {
@@ -194,6 +233,23 @@ describe('parseConditionsJson', () => {
 		expect(() => parseConditionsJson('[{"search_attribute":"a","search_type":"like","search_value":1}]')).toThrow(
 			/^Not a list of conditions at 0/,
 		);
+	});
+
+	// Harper's validator checks only top-level conditions, so a nested one Harper would refuse must stop here.
+	it('refuses a value Harper’s validator would, at any depth', () => {
+		const parse = (condition: object) => () =>
+			parseConditionsJson(JSON.stringify([{ operator: 'or', conditions: [condition, condition] }]));
+		expect(parse({ search_attribute: 'a', search_type: 'equals' })).toThrow(
+			/^Not a list of conditions at 0\.conditions\.0\.search_value: /,
+		);
+		expect(parse({ search_attribute: 'a', search_type: 'between', search_value: 5 })).toThrow(
+			'between needs two values, each a string or a number',
+		);
+		expect(parse({ search_attribute: 'a', search_type: 'not_equal', search_value: null })).toThrow(
+			'not_equal needs a string or a number',
+		);
+		expect(parse({ search_attribute: 'a', search_type: 'equals', search_value: null })).not.toThrow();
+		expect(parse({ search_attribute: 'a', search_type: 'between', search_value: ['a', 2] })).not.toThrow();
 	});
 });
 

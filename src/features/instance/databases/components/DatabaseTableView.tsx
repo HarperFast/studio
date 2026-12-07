@@ -327,7 +327,6 @@ export function DatabaseTableView({
 		databaseName,
 		tableName,
 	]);
-	// What the open Advanced Filter dialog started from; null while it's closed.
 	const [advancedFilterSeed, setAdvancedFilterSeed] = useEffectedState<SearchFilter[] | null>(null, [
 		allParams.clusterId,
 		allParams.instanceId,
@@ -380,8 +379,20 @@ export function DatabaseTableView({
 			setAppliedSearchConditions(conditions.length ? conditions : null);
 			setAdvancedFilterApplied(advanced && conditions.length > 0);
 			resetFiltersForm(onlyThese(formValues));
+			if (advanced) {
+				setAdvancedFilterSeed(null);
+				showFilters();
+			}
 		},
-		[setFullScanAllowed, setAppliedSearchConditions, setAdvancedFilterApplied, onlyThese, resetFiltersForm],
+		[
+			setFullScanAllowed,
+			setAppliedSearchConditions,
+			setAdvancedFilterApplied,
+			onlyThese,
+			resetFiltersForm,
+			setAdvancedFilterSeed,
+			showFilters,
+		],
 	);
 
 	// The only way a filter is applied, typed, deep-linked or advanced, so one that no index can answer never runs
@@ -431,6 +442,10 @@ export function DatabaseTableView({
 		hideFilters();
 	}, [hideFilters, resetFiltersForm, setAppliedSearchConditions, setFullScanAllowed, setAdvancedFilterApplied]);
 
+	const appliedFilterSummary = useMemo(
+		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions),
+		[appliedSearchConditions],
+	);
 	const advancedFilterFields = useMemo(
 		() => filterFields(instanceTable?.attributes ?? [], relationshipInfoMap),
 		[instanceTable, relationshipInfoMap],
@@ -439,7 +454,6 @@ export function DatabaseTableView({
 		() => ({ attributesMap, relationshipInfoMap }),
 		[attributesMap, relationshipInfoMap],
 	);
-	// It starts from the applied filter, or from what the column inputs hold, skipping any input it can't read.
 	const openAdvancedFilter = useCallback(() => {
 		if (appliedSearchConditions && (advancedFilterApplied || !columnFiltersForm.formState.isDirty)) {
 			setAdvancedFilterSeed(appliedSearchConditions);
@@ -473,15 +487,15 @@ export function DatabaseTableView({
 		relationshipInfoMap,
 		setAdvancedFilterSeed,
 	]);
+	// The dialog stays open until the filter is applied, so a refused vector or a declined scan returns to it.
 	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {
-		setAdvancedFilterSeed(null);
 		if (!conditions.length) {
+			setAdvancedFilterSeed(null);
 			clearFilters();
 			return;
 		}
-		showFilters();
 		applySearchConditions(conditions, {}, true);
-	}, [applySearchConditions, clearFilters, showFilters, setAdvancedFilterSeed]);
+	}, [applySearchConditions, clearFilters, setAdvancedFilterSeed]);
 
 	useEffect(function clearFiltersWhenParamsChange() {
 		return clearFilters();
@@ -507,8 +521,9 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters)) {
-				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't.
+			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters) && !advancedFilterApplied) {
+				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't. An advanced
+				// filter hides the inputs, so they'd hold values nobody can see.
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });
 			}
 			showFilters();
@@ -527,6 +542,7 @@ export function DatabaseTableView({
 		onlyThese,
 		translateFilterValues,
 		applySearchConditions,
+		advancedFilterApplied,
 		showFilters,
 		clearFilters,
 	]);
@@ -1404,7 +1420,7 @@ export function DatabaseTableView({
 				>
 					<ListFilterIcon className="size-4 shrink-0" />
 					<span className="text-muted-foreground shrink-0">Filtered by</span>
-					<span className="truncate">{describeSearchFilters(appliedSearchConditions)}</span>
+					<span className="truncate">{appliedFilterSummary}</span>
 				</button>
 			)}
 

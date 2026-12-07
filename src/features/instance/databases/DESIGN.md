@@ -173,7 +173,8 @@ dialog sends, reads the union of its branches' searches (`resources/search.ts` `
 it needs every branch served. `ne`, and the `*hn` (ends with) and `*oh*`
 (contains) wildcards (#1549), scan even on an indexed attribute (`resources/search.ts`
 `searchByIndex`). A relationship filter is a join that Harper answers by searching the related table,
-so it is judged by that table's attribute. Typed, deep-linked and Advanced Filter conditions all reach the server only through `applySearchConditions` in
+so it is judged by that table's attribute. A longer path, or one into a plain column's value, is
+filtered record by record (`searchByIndex`), so it counts as a scan. Typed, deep-linked and Advanced Filter conditions all reach the server only through `applySearchConditions` in
 [`DatabaseTableView`](components/DatabaseTableView.tsx), which asks first (#1285). The request then
 carries `allowFullScan: true`, and so does an export of that filter. A new way to apply a filter
 has to go through that function.

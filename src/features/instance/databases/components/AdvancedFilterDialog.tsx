@@ -15,6 +15,7 @@ import {
 	COMPARATOR_LABELS,
 	comparatorsFor,
 	conditionsToFilterTree,
+	editFilterRule,
 	fieldKey,
 	FilterComparator,
 	FilterField,
@@ -38,11 +39,7 @@ const MAX_GROUP_DEPTH = 2;
 type Tab = 'builder' | 'json';
 type UpdateNode = (id: string, update: (node: FilterNode) => FilterNode | null) => void;
 
-/**
- * Builds a `search_by_conditions` filter from the table's fields: conditions in groups that match all
- * (`and`) or any (`or`) of what they hold, nested two deep. The JSON tab shows and edits the
- * conditions Studio sends. Applying hands them to Browse, which asks first if no index can answer them.
- */
+/** The JSON tab shows and edits exactly the `search_by_conditions` conditions Studio sends. */
 export function AdvancedFilterDialog({
 	tableName,
 	initialFilters,
@@ -53,12 +50,10 @@ export function AdvancedFilterDialog({
 	onClose,
 }: {
 	tableName: string;
-	/** What's applied now, if anything; the dialog starts from it. */
 	initialFilters: readonly SearchFilter[] | null;
 	fields: readonly FilterField[];
 	schema: FilterSchema;
 	onApply: (filters: SearchFilter[]) => void;
-	/** Offered when a filter is applied. */
 	onClear?: () => void;
 	onClose: () => void;
 }) {
@@ -237,10 +232,10 @@ function RuleEditor({
 	updateNode: UpdateNode;
 }) {
 	const key = rule.path.length ? fieldKey(rule.path) : undefined;
-	const field = fields.find((candidate) => fieldKey(candidate.path) === key);
+	const field = fields.find((candidate) => candidate.key === key);
 	const comparators = comparatorsFor(field?.type);
-	const update = (changes: Partial<FilterRule>) =>
-		updateNode(rule.id, (current) => ({ ...current, ...changes } as FilterRule));
+	const update = (changes: Parameters<typeof editFilterRule>[1]) =>
+		updateNode(rule.id, (current) => editFilterRule(current as FilterRule, changes));
 	const label = rule.path.join('.');
 	return (
 		<div
@@ -251,7 +246,7 @@ function RuleEditor({
 			<Select
 				value={key}
 				onValueChange={(next) => {
-					const picked = fields.find((candidate) => fieldKey(candidate.path) === next);
+					const picked = fields.find((candidate) => candidate.key === next);
 					const allowed = comparatorsFor(picked?.type);
 					update({
 						path: JSON.parse(next) as string[],
@@ -265,7 +260,7 @@ function RuleEditor({
 				<SelectContent>
 					{key && !field && <SelectItem value={key}>{label}</SelectItem>}
 					{fields.map((candidate) => (
-						<SelectItem key={fieldKey(candidate.path)} value={fieldKey(candidate.path)}>
+						<SelectItem key={candidate.key} value={candidate.key}>
 							{candidate.label}
 							<span className="text-muted-foreground ml-2 text-xs">
 								{[candidate.type, candidate.indexed ? undefined : 'not indexed'].filter(Boolean).join(' · ')}

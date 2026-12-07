@@ -3,7 +3,7 @@
  */
 import { InstanceTable } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
@@ -224,6 +224,22 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 		expect(instance.searches[0]).toMatchObject({ conditions: nameOrNote, allowFullScan: true });
 		await findCell('t2');
 		expect(screen.getByRole('button', { name: /filtered by/i })).toBeTruthy();
+		expect(screen.queryByRole('dialog', { name: 'Filter Thing' })).toBeNull();
+	});
+
+	it('returns to the dialog, filter intact, when the scan is declined', async () => {
+		renderView();
+		await findCell('t1');
+		await applyJson(nameOrNote);
+
+		const question = await findScanQuestion();
+		fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+
+		await vi.waitFor(() => expect(scanQuestion()).toBeNull());
+		expect(screen.getByRole('dialog', { name: 'Filter Thing' })).toBeTruthy();
+		expect(JSON.parse(jsonBox().value)).toEqual(nameOrNote);
+		expect(instance.searches).toEqual([]);
+		expect(screen.queryByRole('button', { name: /filtered by/i })).toBeNull();
 	});
 
 	it('starts from what the column inputs hold, and reopens on the applied filter', async () => {
