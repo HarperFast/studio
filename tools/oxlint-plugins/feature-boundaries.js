@@ -1,9 +1,9 @@
-import { isAbsolute, posix, relative, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 
 const FEATURES_DIR = 'src/features';
 const ALIAS = '@/';
 const FEATURE_ALIAS = `${ALIAS}features/`;
-// This file sits in tools/oxlint-plugins, so the repo it guards is two levels up.
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
 const SOURCE_EXTENSION = /\.(?:d\.[cm]?ts|[cm]?[jt]sx?)$/;
 // Mocking another feature's internal module couples a test to it exactly as importing it does.
@@ -37,17 +37,31 @@ export function resolveSpecifier(importerRepoPath, specifier) {
 	return null;
 }
 
-// Not relative to cwd, which an editor or a run from a subdirectory moves. A file outside this repo
-// (the test's fixture trees) is placed by the last src/features in its path.
-function repoPathOf(filename) {
-	const fromRoot = relative(REPO_ROOT, filename);
-	if (!fromRoot.startsWith('..') && !isAbsolute(fromRoot)) {
-		return fromRoot.replaceAll('\\', '/');
+const isInside = (root, filename) => {
+	const path = relative(root, filename);
+	return !path.startsWith('..') && !isAbsolute(path);
+};
+
+// A file outside this repo (the test's fixture trees) belongs to the nearest directory holding src/features.
+function rootOf(filename) {
+	if (isInside(REPO_ROOT, filename)) {
+		return REPO_ROOT;
 	}
-	const path = filename.replaceAll('\\', '/');
-	return path.slice(path.lastIndexOf(`/${FEATURES_DIR}/`) + 1);
+	for (let dir = dirname(filename); dir !== dirname(dir); dir = dirname(dir)) {
+		if (existsSync(join(dir, FEATURES_DIR))) {
+			return dir;
+		}
+	}
+	return null;
 }
 
+// Not relative to cwd, which an editor or a run from a subdirectory moves.
+function repoPathOf(filename) {
+	const root = rootOf(filename);
+	return root && relative(root, filename).replaceAll('\\', '/');
+}
+
+const NO_OPTIONS = {};
 const compiledByOptions = new WeakMap();
 
 function compileOptions(options) {
@@ -87,13 +101,13 @@ function isVitest(sourceCode, node) {
 	for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
 		const variable = scope.set.get('vi');
 		if (variable) {
-			return variable.defs.every((def) => def.type === 'ImportBinding' && def.parent.source.value === 'vitest');
+			return variable.defs.every((def) => def.type === 'ImportBinding' && def.parent?.source?.value === 'vitest');
 		}
 	}
 	return true;
 }
 
-function isViModuleCall(sourceCode, node) {
+function isViModuleCall(node) {
 	const { callee } = node;
 	if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier' || callee.object.name !== 'vi') {
 		return false;
@@ -101,7 +115,7 @@ function isViModuleCall(sourceCode, node) {
 	const name = callee.computed
 		? stringValue(callee.property)
 		: callee.property.type === 'Identifier' && callee.property.name;
-	return VI_MODULE_CALLS.has(name) && isVitest(sourceCode, callee.object);
+	return VI_MODULE_CALLS.has(name);
 }
 
 const rule = {
@@ -124,11 +138,11 @@ const rule = {
 	},
 	create(context) {
 		const importerRepoPath = repoPathOf(context.filename);
-		const importer = locateInFeatures(importerRepoPath);
+		const importer = importerRepoPath && locateInFeatures(importerRepoPath);
 		if (!importer || !importerRepoPath.slice(FEATURES_DIR.length + 1).includes('/')) {
 			return {};
 		}
-		const compiled = compileOptions(context.options[0] ?? {});
+		const compiled = compileOptions(context.options[0] ?? NO_OPTIONS);
 		const importerOwner = compiled.ownerOf(importer.feature);
 		const checked = new WeakSet();
 		const check = (node) => {
@@ -147,8 +161,7 @@ const rule = {
 			}
 		};
 		// A string naming another feature's module by alias is a module path wherever it sits, so a path
-		// kept in a map or a constant for a `vi.doMock` loop is checked too. Relative paths are checked only
-		// where they are imported or mocked.
+		// kept in a map or a constant for a `vi.doMock` loop is checked too.
 		const checkAliasString = (node) => stringValue(node)?.startsWith(FEATURE_ALIAS) && check(node);
 		return {
 			ImportDeclaration: (node) => check(node.source),
@@ -156,7 +169,17 @@ const rule = {
 			ExportAllDeclaration: (node) => check(node.source),
 			ImportExpression: (node) => check(node.source),
 			TSImportType: (node) => check(node.source ?? node.argument?.literal),
-			CallExpression: (node) => isViModuleCall(context.sourceCode, node) && check(node.arguments[0]),
+			CallExpression(node) {
+				if (!isViModuleCall(node)) {
+					return;
+				}
+				if (isVitest(context.sourceCode, node.callee.object)) {
+					check(node.arguments[0]);
+				} else {
+					// Visited before its arguments, so marking them keeps a local `vi`'s strings out of the alias check.
+					node.arguments.forEach((argument) => checked.add(argument));
+				}
+			},
 			Literal: checkAliasString,
 			TemplateLiteral: checkAliasString,
 		};

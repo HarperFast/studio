@@ -63,10 +63,10 @@ const FIXTURES = {
 		"import { a } from '@/features/auth/store/authStore'; // ok",
 		"import { b } from '@/features/auth/store/internal'; // bad",
 		"import type { C } from '@/features/auth/types'; // bad",
-		"export { d } from '@/features/auth/d'; // bad",
-		"export * from '@/features/auth/e'; // bad",
-		"export const f = import('@/features/auth/f'); // bad",
-		"export type G = import('@/features/auth/g').G; // bad",
+		"export { d } from '../auth/d'; // bad",
+		"export * from '../auth/e'; // bad",
+		"export const f = import('../auth/f'); // bad",
+		"export type G = import('../auth/g').G; // bad",
 		"vi.mock('@/features/auth/h', () => ({})); // bad",
 		"import { i } from '../auth/i'; // bad",
 		"import { j } from './own/j'; // ok",
@@ -75,7 +75,7 @@ const FIXTURES = {
 		"import { m } from '@/features/auth/hooks/index'; // ok",
 		"import n from '@/features/auth/n.sql?raw'; // bad",
 		"import { o } from '@/features/auth'; // bad",
-		'vi.importActual(`@/features/auth/p`); // bad',
+		'vi.importActual(`../auth/p`); // bad',
 		"other.mock('../auth/q'); // ok",
 		"vi.mock('../auth/h2', () => ({})); // bad",
 		"import 'react'; // ok",
@@ -83,6 +83,7 @@ const FIXTURES = {
 		"vi['mock']('../auth/s'); // bad",
 		"vi[name]('../auth/t'); // ok",
 		"{ const vi = { mock() {} }; vi.mock('../auth/z'); } // ok",
+		"{ const vi = { mock() {} }; vi.mock('@/features/auth/z2'); } // ok",
 		"const STUBBED = { '@/features/auth/u': {} }; // bad",
 		"const PATHS = { w: '@/features/auth/w' }; // bad",
 		"const PUBLIC_PATH = '@/features/auth/store/authStore'; // ok",
@@ -93,6 +94,10 @@ const FIXTURES = {
 	'src/features/instance/imported.test.ts': [
 		"import { vi } from 'vitest'; // ok",
 		"vi.mock('../auth/k'); // bad",
+	],
+	'src/features/instance/equals.ts': [
+		'import vi = Foo.vi; // ok',
+		"vi.mock('../auth/eq'); // ok",
 	],
 	'src/features/instance/deep/nested.ts': [
 		"import { t } from '../../auth/t'; // bad",
@@ -118,11 +123,14 @@ const FIXTURES = {
 };
 
 describe('feature-boundaries/no-internal-imports under oxlint', () => {
+	let base;
 	let dir;
 	let reports;
 
 	beforeAll(() => {
-		dir = mkdtempSync(join(tmpdir(), 'feature-boundaries-'));
+		base = mkdtempSync(join(tmpdir(), 'feature-boundaries-'));
+		// Under an unrelated src/features, so the rule has to find the fixture tree's own root.
+		dir = join(base, 'src/features/cache/fixture');
 		for (const [file, lines] of Object.entries(FIXTURES)) {
 			mkdirSync(dirname(join(dir, file)), { recursive: true });
 			writeFileSync(join(dir, file), lines.join('\n'));
@@ -131,7 +139,7 @@ describe('feature-boundaries/no-internal-imports under oxlint', () => {
 	});
 
 	afterAll(() => {
-		rmSync(dir, { recursive: true, force: true });
+		rmSync(base, { recursive: true, force: true });
 	});
 
 	it('reports exactly the lines marked bad', () => {
