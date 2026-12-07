@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Navbar } from './Navbar';
+import navbarSource from './Navbar.tsx?raw';
 
 const auth = vi.hoisted(() => ({ user: null as User | null }));
 
@@ -74,5 +75,35 @@ describe('Navbar Admin placement', () => {
 		auth.user = member;
 		render(<Navbar />);
 		expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+	});
+});
+
+describe('Navbar labels', () => {
+	it('shows each desktop label from xl, with every breakpoint class spelled out where Tailwind can find it', () => {
+		auth.user = staff;
+		render(<Navbar />);
+		const links = within(desktopNav()).getAllByRole('link').filter(link => link.hasAttribute('aria-label'));
+		expect(links.map(link => link.getAttribute('aria-label'))).toEqual([
+			'Docs',
+			'Report an Issue',
+			'Discord',
+			'Admin',
+		]);
+		for (const link of links) {
+			const [label, spacer] = link.querySelectorAll('span');
+			expect(label.textContent).toBe(link.getAttribute('aria-label'));
+			expect(label.className).toBe('hidden xl:inline-block');
+			expect(spacer.className).toBe('xl:hidden');
+			// Quoted, because the same token can sit inside a longer class string elsewhere in the file.
+			expect(navbarSource).toContain(`'${label.className}'`);
+			expect(navbarSource).toContain(`'${spacer.className}'`);
+		}
+	});
+	it('hides the tooltip from xl, where the label takes over', () => {
+		auth.user = staff;
+		render(<Navbar />);
+		fireEvent.focus(within(desktopNav()).getByRole('link', { name: 'Admin' }));
+		const tooltip = document.querySelector('[data-slot="tooltip-content"]');
+		expect(tooltip?.className.split(' ')).toContain('xl:hidden');
 	});
 });

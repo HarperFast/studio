@@ -23,6 +23,15 @@ import { toast } from 'sonner';
 
 const activeLinkProps = { className: 'text-foreground dark:text-white font-semibold' };
 
+// Tailwind only generates classes it finds spelled out in the source, so a class built at runtime
+// (`${breakpoint}:inline-block`) never reaches the CSS.
+const textBreakpointClasses = {
+	md: { label: 'hidden md:inline-block', iconOnly: 'md:hidden' },
+	lg: { label: 'hidden lg:inline-block', iconOnly: 'lg:hidden' },
+	xl: { label: 'hidden xl:inline-block', iconOnly: 'xl:hidden' },
+} as const;
+type TextBreakpoint = keyof typeof textBreakpointClasses;
+
 const adminMenuItem: MenuItem = { to: '/admin', icon: <ShieldIcon />, text: 'Admin', textBreakpoint: 'xl' };
 
 export function Navbar() {
@@ -105,7 +114,7 @@ interface MenuItem {
 	icon: ReactNode;
 	text: string;
 	target?: string;
-	textBreakpoint?: string;
+	textBreakpoint: TextBreakpoint;
 }
 
 function isMenuGroup(item: MenuGroup | MenuItem): item is MenuGroup {
@@ -205,6 +214,7 @@ function DesktopNav(
 }
 
 function DesktopNavItem({ menuItem }: { menuItem: MenuItem }) {
+	const classes = textBreakpointClasses[menuItem.textBreakpoint];
 	return (
 		<NavigationMenuItem className="text-muted-foreground dark:text-gray-400 hover:text-foreground dark:hover:text-white">
 			<Tooltip>
@@ -221,13 +231,13 @@ function DesktopNavItem({ menuItem }: { menuItem: MenuItem }) {
 							activeProps={menuItem.to ? activeLinkProps : undefined}
 						>
 							{menuItem.icon}
-							<span className={`hidden ${menuItem.textBreakpoint}:inline-block`}>{menuItem.text}</span>
-							<span className={`${menuItem.textBreakpoint}:hidden`}>&nbsp;</span>
+							<span className={classes.label}>{menuItem.text}</span>
+							<span className={classes.iconOnly}>&nbsp;</span>
 						</Link>
 					</NavigationMenuLink>
 				</TooltipTrigger>
 				{/* The label is hidden until textBreakpoint, so the tooltip only helps in the narrower icon view. */}
-				<TooltipContent side="bottom" className={`${menuItem.textBreakpoint}:hidden`}>{menuItem.text}</TooltipContent>
+				<TooltipContent side="bottom" className={classes.iconOnly}>{menuItem.text}</TooltipContent>
 			</Tooltip>
 		</NavigationMenuItem>
 	);
