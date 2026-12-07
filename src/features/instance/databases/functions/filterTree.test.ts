@@ -141,6 +141,8 @@ describe('filterTreeToConditions', () => {
 	it('names the field when a rule is incomplete or its value doesn’t fit', () => {
 		const convert = (...rules: FilterRule[]) => () => filterTreeToConditions(newFilterGroup('and', rules), schema);
 		expect(convert(rule([], 'equals', 'x'))).toThrow('Pick a field for every condition.');
+		expect(convert(rule([], 'is_null'))).toThrow('Pick a field for every condition.');
+		expect(convert(rule([], 'greater_than'))).toThrow('Pick a field for every condition.');
 		expect(convert(rule(['name'], 'equals'))).toThrow('Enter a value for name.');
 		expect(convert(rule(['name'], 'equals', '  '))).toThrow('Enter a value for name.');
 		expect(convert(rule(['count'], 'equals', 'many'))).toThrow('count: many does not appear to be a valid number.');
@@ -150,6 +152,20 @@ describe('filterTreeToConditions', () => {
 		expect(convert(rule(['price'], 'between', '1'))).toThrow('Enter a value for price.');
 		expect(convert(rule(['extra'], 'greater_than', 'true'))).toThrow(
 			'extra: is greater than needs a string or a number.',
+		);
+	});
+
+	it('sends a guessed value as the JSON Harper would compare', () => {
+		const convert = (...rules: FilterRule[]) => filterTreeToConditions(newFilterGroup('and', rules), schema);
+		expect(convert(rule(['extra'], 'greater_than', '2026-01-31T00:00:00Z'))).toEqual([
+			{ search_attribute: 'extra', search_type: 'greater_than', search_value: '2026-01-31T00:00:00.000Z' },
+		]);
+		expect(convert(rule(['extra'], 'equals', 'NaN'), rule(['extra'], 'equals', 'toString'))).toEqual([
+			{ search_attribute: 'extra', search_type: 'equals', search_value: 'NaN' },
+			{ search_attribute: 'extra', search_type: 'equals', search_value: 'toString' },
+		]);
+		expect(() => convert(rule(['price'], 'greater_than', 'Infinity'))).toThrow(
+			'price: Infinity does not appear to be a valid number.',
 		);
 	});
 
@@ -183,21 +199,43 @@ describe('conditionsToFilterTree', () => {
 		expect(filterTreeToConditions(conditionsToFilterTree(sent), schema)).toEqual(sent);
 	});
 
-	it('sends a condition it read back unchanged until its rule is edited', () => {
-		const typed = { search_attribute: 'extra', search_type: 'equals', search_value: '123' } as const;
-		const tree = conditionsToFilterTree([typed, { search_attribute: 'count', search_type: 'eq', search_value: 4 }]);
-		expect(filterTreeToConditions(tree, schema)).toEqual([typed, {
-			search_attribute: 'count',
-			search_type: 'eq',
-			search_value: 4,
-		}]);
+	it('keeps a value it read back as it was until its text or field is edited', () => {
+		const tree = conditionsToFilterTree([
+			{ search_attribute: 'extra', search_type: 'equals', search_value: '123' },
+			{ search_attribute: 'count', search_type: 'eq', search_value: 4 },
+			{ search_attribute: 'extra', search_type: 'between', search_value: ['1', '9'] },
+		]);
+		expect(filterTreeToConditions(tree, schema)).toEqual([
+			{ search_attribute: 'extra', search_type: 'equals', search_value: '123' },
+			{ search_attribute: 'count', search_type: 'equals', search_value: 4 },
+			{ search_attribute: 'extra', search_type: 'between', search_value: ['1', '9'] },
+		]);
 
-		const [first] = tree.children as FilterRule[];
-		const edited = updateFilterNode(tree, first.id, (node) => editFilterRule(node as FilterRule, { value: '124' }));
-		expect(filterTreeToConditions(edited, schema)[0]).toEqual({
+		const [first, , range] = tree.children as FilterRule[];
+		const edit = (target: FilterRule, changes: Parameters<typeof editFilterRule>[1]) =>
+			filterTreeToConditions(
+				updateFilterNode(tree, target.id, (node) => editFilterRule(node as FilterRule, changes)),
+				schema,
+			);
+		expect(edit(first, { comparator: 'not_equal' })[0]).toEqual({
+			search_attribute: 'extra',
+			search_type: 'not_equal',
+			search_value: '123',
+		});
+		expect(edit(first, { value: '124' })[0]).toEqual({
 			search_attribute: 'extra',
 			search_type: 'equals',
 			search_value: 124,
+		});
+		expect(edit(first, { path: ['count'] })[0]).toEqual({
+			search_attribute: 'count',
+			search_type: 'equals',
+			search_value: 123,
+		});
+		expect(edit(range, { valueTo: '10' })[2]).toEqual({
+			search_attribute: 'extra',
+			search_type: 'between',
+			search_value: ['1', 10],
 		});
 	});
 
@@ -250,6 +288,25 @@ describe('parseConditionsJson', () => {
 		);
 		expect(parse({ search_attribute: 'a', search_type: 'equals', search_value: null })).not.toThrow();
 		expect(parse({ search_attribute: 'a', search_type: 'between', search_value: ['a', 2] })).not.toThrow();
+	});
+
+	it('reads the column filter’s shorthand comparators as the ones Harper’s validator lists', () => {
+		expect(parseConditionsJson(JSON.stringify([
+			{ search_attribute: 'active', search_type: 'eq', search_value: true },
+			{ search_attribute: 'name', search_type: 'ne', search_value: 'x' },
+		]))).toEqual([
+			{ search_attribute: 'active', search_type: 'equals', search_value: true },
+			{ search_attribute: 'name', search_type: 'not_equal', search_value: 'x' },
+		]);
+	});
+
+	it('refuses groups nested more than 32 deep', () => {
+		const nested = (depth: number): object =>
+			depth === 0
+				? { search_attribute: 'a', search_type: 'equals', search_value: 1 }
+				: { operator: 'and', conditions: [nested(depth - 1)] };
+		expect(() => parseConditionsJson(JSON.stringify([nested(32)]))).not.toThrow();
+		expect(() => parseConditionsJson(JSON.stringify([nested(33)]))).toThrow(/groups nest more than 32 deep$/);
 	});
 });
 

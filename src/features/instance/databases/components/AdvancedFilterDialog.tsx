@@ -31,15 +31,13 @@ import {
 } from '@/features/instance/databases/functions/filterTree';
 import { SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 import { PlusIcon, XIcon } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
-/** The root and two levels of groups below it: enough for "all of (any of (all of …))". */
 const MAX_GROUP_DEPTH = 2;
 
 type Tab = 'builder' | 'json';
 type UpdateNode = (id: string, update: (node: FilterNode) => FilterNode | null) => void;
 
-/** The JSON tab shows and edits exactly the `search_by_conditions` conditions Studio sends. */
 export function AdvancedFilterDialog({
 	tableName,
 	initialFilters,
@@ -93,12 +91,13 @@ export function AdvancedFilterDialog({
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="lg:max-w-4xl">
+			<DialogContent className="lg:max-w-4xl" onInteractOutside={(event) => event.preventDefault()}>
 				<DialogHeader>
 					<DialogTitle>Filter {tableName}</DialogTitle>
 					<DialogDescription>
-						Group conditions to mix "all of" with "any of". Fields marked not indexed make Harper read every record
-						unless another condition can use an index.
+						Group conditions to mix "all of" with "any of". Without an index to start from, Harper reads every record:
+						"all of" needs one indexed condition, "any of" needs every branch indexed, and contains, ends with and does
+						not equal never use one. Studio asks before that happens.
 					</DialogDescription>
 				</DialogHeader>
 				<Tabs value={tab} onValueChange={changeTab}>
@@ -144,7 +143,7 @@ export function AdvancedFilterDialog({
 	);
 }
 
-function GroupEditor({
+const GroupEditor = memo(function GroupEditor({
 	group,
 	depth,
 	fields,
@@ -220,9 +219,9 @@ function GroupEditor({
 			</div>
 		</div>
 	);
-}
+});
 
-function RuleEditor({
+const RuleEditor = memo(function RuleEditor({
 	rule,
 	fields,
 	updateNode,
@@ -231,8 +230,8 @@ function RuleEditor({
 	fields: readonly FilterField[];
 	updateNode: UpdateNode;
 }) {
-	const key = rule.path.length ? fieldKey(rule.path) : undefined;
-	const field = fields.find((candidate) => candidate.key === key);
+	const key = useMemo(() => rule.path.length ? fieldKey(rule.path) : undefined, [rule.path]);
+	const field = useMemo(() => fields.find((candidate) => candidate.key === key), [fields, key]);
 	const comparators = comparatorsFor(field?.type);
 	const update = (changes: Parameters<typeof editFilterRule>[1]) =>
 		updateNode(rule.id, (current) => editFilterRule(current as FilterRule, changes));
@@ -318,7 +317,7 @@ function RuleEditor({
 			</Button>
 		</div>
 	);
-}
+});
 
 function valuePlaceholder(type: string | undefined): string {
 	switch (type) {

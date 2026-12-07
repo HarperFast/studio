@@ -56,7 +56,8 @@ const records = [
 	{ id: 't3', name: 'Bohn', note: 'gamma alpha' },
 ];
 
-// As harperdb 4.7.40 answers for `type Thing @table { id: ID @primaryKey name: String @indexed note: String }`.
+// As harperdb 4.7.40 answers for
+// `type Thing @table { id: ID @primaryKey name: String @indexed note: String embedding: [Float] @indexed(type: "HNSW") }`.
 vi.mock('@/config/useInstanceClient', () => {
 	const instanceClient = {
 		post: async (_url: string, body: SearchBody) => {
@@ -73,6 +74,7 @@ vi.mock('@/config/useInstanceClient', () => {
 								{ attribute: 'id', type: 'ID', is_primary_key: true },
 								{ attribute: 'name', type: 'String', indexed: {} },
 								{ attribute: 'note', type: 'String' },
+								{ attribute: 'embedding', type: 'array', elements: 'Float', indexed: { type: 'HNSW' } },
 							],
 							db_size: 65536,
 							sources: [],
@@ -147,11 +149,14 @@ const findScanQuestion = () => screen.findByRole('alertdialog', { name: /^Scan e
 const answer = (name: 'Scan anyway' | 'Cancel') => fireEvent.click(screen.getByRole('button', { name }));
 
 function renderView() {
-	return render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const ui = () => (
+		<QueryClientProvider client={client}>
 			<DatabaseTableView databaseName="data" tableName="Thing" />
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const view = render(ui());
+	return { rerender: () => view.rerender(ui()) };
 }
 
 // The real grid renders slowly under a loaded test run, well past the one-second default.
@@ -240,6 +245,42 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 		expect(JSON.parse(jsonBox().value)).toEqual(nameOrNote);
 		expect(instance.searches).toEqual([]);
 		expect(screen.queryByRole('button', { name: /filtered by/i })).toBeNull();
+	});
+
+	it('keeps the dialog open, sending nothing, when the filter names a vector', async () => {
+		renderView();
+		await findCell('t1');
+		const filters = [{ search_attribute: 'embedding', search_type: 'equals', search_value: 'x' }];
+		await applyJson(filters);
+
+		await vi.waitFor(() => expect(screen.getByRole('dialog', { name: 'Filter Thing' })).toBeTruthy());
+		expect(JSON.parse(jsonBox().value)).toEqual(filters);
+		expect(scanQuestion()).toBeNull();
+		expect(instance.searches).toEqual([]);
+	});
+
+	it('offers a declined deep link in the column inputs in place of an advanced filter', async () => {
+		const view = renderView();
+		await findCell('t1');
+		await applyJson([{ search_attribute: 'name', search_type: 'equals', search_value: 'Bohn' }]);
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+
+		route.search = { filters: { note: 'beta' } };
+		view.rerender();
+		await findScanQuestion();
+		answer('Cancel');
+
+		await vi.waitFor(() => expect(filterInput('note')?.value).toBe('beta'));
+		expect(screen.queryByRole('button', { name: /filtered by/i })).toBeNull();
+		expect(instance.searches).toHaveLength(1);
+		fireEvent.click(screen.getByRole('button', { name: /apply filters/i }));
+		await findScanQuestion();
+		answer('Scan anyway');
+
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(2));
+		expect(instance.searches[1].conditions).toEqual([
+			{ search_attribute: 'note', search_type: 'equals', search_value: 'beta' },
+		]);
 	});
 
 	it('starts from what the column inputs hold, and reopens on the applied filter', async () => {

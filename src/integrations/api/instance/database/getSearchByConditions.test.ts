@@ -327,6 +327,19 @@ describe('translateColumnFilterToSearchCondition', () => {
 		});
 	});
 
+	it('sends a guessed value as the JSON Harper would compare', () => {
+		expect(translateColumnFilterToSearchCondition('misc', '2026-01-31T00:00:00Z', attr('Any'))).toEqual({
+			search_attribute: 'misc',
+			search_type: 'equals',
+			search_value: '2026-01-31T00:00:00.000Z',
+		});
+		expect(translateColumnFilterToSearchCondition('misc', 'NaN', attr('Any')).search_value).toBe('NaN');
+		expect(translateColumnFilterToSearchCondition('misc', '-Infinity', undefined).search_value).toBe('-Infinity');
+		expect(() => translateColumnFilterToSearchCondition('misc', 'Infinity', attr('Float'))).toThrow(
+			/^Infinity does not appear to be a valid number\.$/,
+		);
+	});
+
 	it('falls back to equals for unknown or undefined attribute types', () => {
 		expect(
 			translateColumnFilterToSearchCondition('misc', 'value', attr('Bytes')),

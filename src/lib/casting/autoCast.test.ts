@@ -60,6 +60,12 @@ describe('autoCast', () => {
 			expect(autoCast('UNDEFINED')).toBe('UNDEFINED');
 			expect(autoCast('nan')).toBe('nan');
 		});
+
+		it('leaves a name the table only inherits as a string', () => {
+			for (const name of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+				expect(autoCast(name)).toBe(name);
+			}
+		});
 	});
 
 	describe('numeric casting via autoCasterIsNumberCheck', () => {

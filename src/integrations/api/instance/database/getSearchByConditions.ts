@@ -193,7 +193,6 @@ export function translateColumnFilterToSearchCondition(
 	};
 }
 
-/** A typed filter value as Harper compares it: the attribute's type decides, and an unknown one is guessed. */
 export function castFilterValue(value: string, attribute: InstanceAttribute | undefined): unknown {
 	switch (attribute?.type) {
 		case 'ID':
@@ -206,7 +205,7 @@ export function castFilterValue(value: string, attribute: InstanceAttribute | un
 		case 'Long':
 		case 'Float': {
 			const parsed = attribute.type.includes('Int') ? parseInt(value, 10) : parseFloat(value);
-			if (isNaN(parsed)) {
+			if (!Number.isFinite(parsed)) {
 				throw new Error(`${value} does not appear to be a valid number.`);
 			}
 			return parsed;
@@ -221,8 +220,14 @@ export function castFilterValue(value: string, attribute: InstanceAttribute | un
 		case 'Boolean':
 			return translateKnownBooleanTypedValue(value);
 		case 'Any':
-		default:
-			return autoCast(value);
+		default: {
+			// Sent as JSON, where a Date is its ISO string and NaN or Infinity is null.
+			const cast = autoCast(value);
+			if (cast instanceof Date) {
+				return cast.toISOString();
+			}
+			return typeof cast === 'number' && !Number.isFinite(cast) ? value : cast;
+		}
 	}
 }
 

@@ -10,7 +10,6 @@ import {
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import { z } from 'zod';
 
-/** What the builder offers. `is_null` is sent as `equals null`. */
 export type FilterComparator =
 	| 'equals'
 	| 'not_equal'
@@ -66,12 +65,10 @@ export function comparatorsFor(type: string | undefined): FilterComparator[] {
 }
 
 export interface FilterField {
-	/** `[attribute]`, or `[relationship, relatedAttribute]` for a join. */
 	path: [string] | [string, string];
 	key: string;
 	label: string;
 	type: string | undefined;
-	/** Whether an index can answer an `equals` on it. */
 	indexed: boolean;
 }
 
@@ -120,17 +117,16 @@ export function filterFields(
 export interface FilterRule {
 	kind: 'rule';
 	id: string;
-	/** Empty until a field is picked. */
 	path: string[];
 	comparator: FilterComparator;
 	value: string;
 	valueTo: string;
 	/**
-	 * The condition this rule was read from, sent unchanged until the rule is edited, so reopening a
-	 * filter never re-casts a value that the text fields can't hold exactly (the string `"123"` on an
-	 * `Any` field would come back a number).
+	 * Values read back from the applied filter, sent as they were until their text is edited: the text can't
+	 * say whether `123` was the string `"123"` on an `Any` field.
 	 */
-	source?: SearchCondition;
+	typedValue?: unknown;
+	typedValueTo?: unknown;
 }
 
 export interface FilterGroup {
@@ -160,11 +156,15 @@ export function editFilterRule(
 	rule: FilterRule,
 	changes: Partial<Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo'>>,
 ): FilterRule {
-	const { source: _source, ...edited } = rule;
-	return { ...edited, ...changes };
+	const retyped = changes.path !== undefined;
+	return {
+		...rule,
+		...changes,
+		typedValue: retyped || changes.value !== undefined ? undefined : rule.typedValue,
+		typedValueTo: retyped || changes.valueTo !== undefined ? undefined : rule.typedValueTo,
+	};
 }
 
-/** The tree with the node `id` replaced by what `update` returns for it, or removed when it returns null. */
 export function updateFilterNode(
 	root: FilterGroup,
 	id: string,
@@ -231,24 +231,20 @@ function convertNode(node: FilterNode, schema: FilterSchema): SearchFilter | und
 	return { operator: node.operator, conditions };
 }
 
-/** The dialog starts with one of these. An upper bound left from `between` is hidden, so it doesn't count. */
 function isBlankRule(rule: FilterRule): boolean {
-	return !rule.source
-		&& !rule.path.length
-		&& !rule.value.trim()
-		&& (rule.comparator !== 'between' || !rule.valueTo.trim());
+	return !rule.path.length && rule.comparator === 'equals' && !rule.value.trim();
 }
 
 function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
-	if (rule.source) {
-		return rule.source;
-	}
 	if (!rule.path.length) {
 		throw new Error('Pick a field for every condition.');
 	}
 	const label = rule.path.join('.');
 	const attribute = attributeAt(rule.path, schema);
-	const cast = (value: string) => {
+	const cast = (value: string, typed: unknown) => {
+		if (typed !== undefined) {
+			return typed;
+		}
 		if (!value.trim().length) {
 			throw new Error(`Enter a value for ${label}.`);
 		}
@@ -267,11 +263,15 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 			condition = {
 				search_attribute: searchAttribute,
 				search_type: 'between',
-				search_value: [cast(rule.value), cast(rule.valueTo)],
+				search_value: [cast(rule.value, rule.typedValue), cast(rule.valueTo, rule.typedValueTo)],
 			};
 			break;
 		default:
-			condition = { search_attribute: searchAttribute, search_type: rule.comparator, search_value: cast(rule.value) };
+			condition = {
+				search_attribute: searchAttribute,
+				search_type: rule.comparator,
+				search_value: cast(rule.value, rule.typedValue),
+			};
 	}
 	const problem = searchValueProblem(condition.search_type, condition.search_value);
 	if (problem) {
@@ -298,7 +298,7 @@ function searchAttributeFor(path: readonly string[], schema: FilterSchema): stri
  * checks only top-level conditions, so Studio checks the nested ones it sends.
  */
 function searchValueProblem(comparator: SearchComparator, value: unknown): string | undefined {
-	const scalar = (item: unknown) => typeof item === 'string' || typeof item === 'number';
+	const scalar = (item: unknown) => typeof item === 'string' || Number.isFinite(item);
 	if (value === undefined) {
 		return 'needs a value';
 	}
@@ -346,12 +346,14 @@ function groupToTree(group: { operator: 'and' | 'or'; conditions: SearchFilter[]
 	return newFilterGroup(
 		group.operator,
 		group.conditions.map((filter) =>
-			isSearchGroup(filter) ? groupToTree(filter) : { ...newFilterRule(), ...ruleFields(filter), source: filter }
+			isSearchGroup(filter) ? groupToTree(filter) : { ...newFilterRule(), ...ruleFields(filter) }
 		),
 	);
 }
 
-function ruleFields(condition: SearchCondition): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo'> {
+function ruleFields(
+	condition: SearchCondition,
+): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo' | 'typedValue' | 'typedValueTo'> {
 	const path = Array.isArray(condition.search_attribute)
 		? [...condition.search_attribute]
 		: [condition.search_attribute];
@@ -361,9 +363,15 @@ function ruleFields(condition: SearchCondition): Pick<FilterRule, 'path' | 'comp
 	const comparator = COMPARATOR_FROM_SEARCH[condition.search_type] ?? 'equals';
 	if (comparator === 'between' && Array.isArray(condition.search_value)) {
 		const [from, to] = condition.search_value;
-		return { path, comparator, value: valueText(from), valueTo: valueText(to) };
+		return { path, comparator, value: valueText(from), valueTo: valueText(to), typedValue: from, typedValueTo: to };
 	}
-	return { path, comparator, value: valueText(condition.search_value), valueTo: '' };
+	return {
+		path,
+		comparator,
+		value: valueText(condition.search_value),
+		valueTo: '',
+		typedValue: condition.search_value,
+	};
 }
 
 const SEARCH_COMPARATORS = [
@@ -381,9 +389,17 @@ const SEARCH_COMPARATORS = [
 	'starts_with',
 ] as const satisfies readonly SearchComparator[];
 
+// Harper's validator lists neither shorthand, and gives `eq` none of the leeway it gives `equals`.
+const SEARCH_TYPE_SHORTHANDS: Partial<Record<SearchComparator, SearchComparator>> = {
+	eq: 'equals',
+	ne: 'not_equal',
+};
+
+const MAX_JSON_GROUP_DEPTH = 32;
+
 const searchConditionSchema = z.strictObject({
 	search_attribute: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-	search_type: z.enum(SEARCH_COMPARATORS),
+	search_type: z.enum(SEARCH_COMPARATORS).transform((type) => SEARCH_TYPE_SHORTHANDS[type] ?? type),
 	search_value: z.unknown(),
 }).superRefine((condition, context) => {
 	const problem = searchValueProblem(condition.search_type, condition.search_value);
@@ -397,7 +413,6 @@ const searchGroupSchema = z.strictObject({
 	conditions: z.array(z.unknown()).min(1),
 });
 
-/** Parses the JSON tab, naming the first place it stops being a list of conditions. */
 export function parseConditionsJson(text: string): SearchFilter[] {
 	let parsed: unknown;
 	try {
@@ -413,6 +428,9 @@ export function parseConditionsJson(text: string): SearchFilter[] {
 
 function parseFilter(filter: unknown, at: (string | number)[]): SearchFilter {
 	const isGroup = typeof filter === 'object' && filter !== null && Object.hasOwn(filter, 'conditions');
+	if (isGroup && at.length > MAX_JSON_GROUP_DEPTH * 2) {
+		throw new Error(`Not a list of conditions at ${at.join('.')}: groups nest more than ${MAX_JSON_GROUP_DEPTH} deep`);
+	}
 	const result = isGroup ? searchGroupSchema.safeParse(filter) : searchConditionSchema.safeParse(filter);
 	if (!result.success) {
 		const issue = result.error.issues[0];

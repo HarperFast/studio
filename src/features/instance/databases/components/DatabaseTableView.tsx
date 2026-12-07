@@ -320,7 +320,6 @@ export function DatabaseTableView({
 		databaseName,
 		tableName,
 	]);
-	// Set while the applied filter came from the Advanced Filter dialog, which the column inputs can't show.
 	const [advancedFilterApplied, setAdvancedFilterApplied] = useEffectedState(false, [
 		allParams.clusterId,
 		allParams.instanceId,
@@ -487,7 +486,6 @@ export function DatabaseTableView({
 		relationshipInfoMap,
 		setAdvancedFilterSeed,
 	]);
-	// The dialog stays open until the filter is applied, so a refused vector or a declined scan returns to it.
 	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {
 		if (!conditions.length) {
 			setAdvancedFilterSeed(null);
@@ -521,9 +519,10 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters) && !advancedFilterApplied) {
-				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't. An advanced
-				// filter hides the inputs, so they'd hold values nobody can see.
+			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters)) {
+				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
+				// advanced filter's summary, as it would replace a typed filter.
+				setAdvancedFilterApplied(false);
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });
 			}
 			showFilters();
@@ -542,7 +541,7 @@ export function DatabaseTableView({
 		onlyThese,
 		translateFilterValues,
 		applySearchConditions,
-		advancedFilterApplied,
+		setAdvancedFilterApplied,
 		showFilters,
 		clearFilters,
 	]);
@@ -1262,8 +1261,12 @@ export function DatabaseTableView({
 						</Button>
 					)}
 
-					{hasPrimaryKey && (
-						<Button variant="ghost" onClick={openAdvancedFilter}>
+					{hasKnownPrimaryKey && (
+						<Button
+							variant="ghost"
+							onClick={openAdvancedFilter}
+							disabled={schemaRelationshipsLoading || instanceDatabaseMapLoading}
+						>
 							<ListFilterIcon className="inline-block" />
 							{advancedFilterApplied ? 'Edit Advanced Filter' : 'Advanced Filter'}
 						</Button>
@@ -1510,7 +1513,12 @@ export function DatabaseTableView({
 							clearFilters();
 						}
 						: undefined}
-					onClose={() => setAdvancedFilterSeed(null)}
+					onClose={() => {
+						setAdvancedFilterSeed(null);
+						if (pendingConfirmation?.kind === 'fullScan' && pendingConfirmation.advanced) {
+							setPendingConfirmation(null);
+						}
+					}}
 				/>
 			)}
 			<FullTextSearchDialog
