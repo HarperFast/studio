@@ -408,7 +408,7 @@ export function DatabaseTableView({
 				toast.error(`${vector} is a vector, which can't be filtered`, {
 					description: 'Harper searches a vector only by distance. Open a record and use Find Similar instead.',
 				});
-				return false;
+				return 'refused';
 			}
 			const scans = fullScanAttributes(conditions, attributesMap, relationshipInfoMap);
 			if (scans.length) {
@@ -420,10 +420,10 @@ export function DatabaseTableView({
 					formValues,
 					advanced,
 				});
-				return false;
+				return 'asked';
 			}
 			commitSearchConditions(conditions, false, formValues, advanced);
-			return true;
+			return 'applied';
 		},
 		[attributesMap, relationshipInfoMap, databaseTables, confirmationContext, commitSearchConditions],
 	);
@@ -441,10 +441,6 @@ export function DatabaseTableView({
 		hideFilters();
 	}, [hideFilters, resetFiltersForm, setAppliedSearchConditions, setFullScanAllowed, setAdvancedFilterApplied]);
 
-	const appliedFilterSummary = useMemo(
-		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions),
-		[appliedSearchConditions],
-	);
 	const advancedFilterFields = useMemo(
 		() => filterFields(instanceTable?.attributes ?? [], relationshipInfoMap),
 		[instanceTable, relationshipInfoMap],
@@ -452,6 +448,10 @@ export function DatabaseTableView({
 	const advancedFilterSchema = useMemo(
 		() => ({ attributesMap, relationshipInfoMap }),
 		[attributesMap, relationshipInfoMap],
+	);
+	const appliedFilterSummary = useMemo(
+		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions, advancedFilterSchema),
+		[appliedSearchConditions, advancedFilterSchema],
 	);
 	const openAdvancedFilter = useCallback(() => {
 		if (appliedSearchConditions && (advancedFilterApplied || !columnFiltersForm.formState.isDirty)) {
@@ -519,9 +519,10 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters)) {
-				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
-				// advanced filter's summary, as it would replace a typed filter.
+			const outcome = applySearchConditions(translateFilterValues(urlFilters), urlFilters);
+			// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
+			// advanced filter's summary, as it would replace a typed filter. A refused vector leaves that summary.
+			if (outcome === 'asked' || (outcome === 'refused' && !advancedFilterApplied)) {
 				setAdvancedFilterApplied(false);
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });
 			}
@@ -541,6 +542,7 @@ export function DatabaseTableView({
 		onlyThese,
 		translateFilterValues,
 		applySearchConditions,
+		advancedFilterApplied,
 		setAdvancedFilterApplied,
 		showFilters,
 		clearFilters,

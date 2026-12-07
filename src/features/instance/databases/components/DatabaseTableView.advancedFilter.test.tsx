@@ -283,6 +283,21 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 		]);
 	});
 
+	it('keeps an advanced filter’s summary when a deep link names a vector', async () => {
+		const view = renderView();
+		await findCell('t1');
+		await applyJson([{ search_attribute: 'name', search_type: 'equals', search_value: 'Bohn' }]);
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+
+		route.search = { filters: { embedding: 'x' } };
+		view.rerender();
+
+		await vi.waitFor(() => expect(screen.getByRole('button', { name: /filtered by/i })).toBeTruthy());
+		expect(screen.queryByRole('button', { name: /apply filters/i })).toBeNull();
+		expect(scanQuestion()).toBeNull();
+		expect(instance.searches).toHaveLength(1);
+	});
+
 	it('starts from what the column inputs hold, and reopens on the applied filter', async () => {
 		renderView();
 		await findCell('t1');

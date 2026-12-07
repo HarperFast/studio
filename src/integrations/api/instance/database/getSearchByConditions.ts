@@ -224,7 +224,7 @@ export function castFilterValue(value: string, attribute: InstanceAttribute | un
 			// Sent as JSON, where a Date is its ISO string and NaN or Infinity is null.
 			const cast = autoCast(value);
 			if (cast instanceof Date) {
-				return cast.toISOString();
+				return isNaN(cast.getTime()) ? value : cast.toISOString();
 			}
 			return typeof cast === 'number' && !Number.isFinite(cast) ? value : cast;
 		}

@@ -199,6 +199,15 @@ describe('conditionsToFilterTree', () => {
 		expect(filterTreeToConditions(conditionsToFilterTree(sent), schema)).toEqual(sent);
 	});
 
+	it('reads a stored foreign key back as the join the builder offered, and sends it the same way', () => {
+		const sent = filterTreeToConditions(newFilterGroup('and', [rule(['brand', 'id'], 'equals', 'b1')]), schema);
+		expect(sent).toEqual([{ search_attribute: 'brandId', search_type: 'equals', search_value: 'b1' }]);
+		const tree = conditionsToFilterTree(sent, schema);
+		expect((tree.children[0] as FilterRule).path).toEqual(['brand', 'id']);
+		expect(filterTreeToConditions(tree, schema)).toEqual(sent);
+		expect((conditionsToFilterTree(sent).children[0] as FilterRule).path).toEqual(['brandId']);
+	});
+
 	it('keeps a value it read back as it was until its text or field is edited', () => {
 		const tree = conditionsToFilterTree([
 			{ search_attribute: 'extra', search_type: 'equals', search_value: '123' },
@@ -308,6 +317,12 @@ describe('parseConditionsJson', () => {
 		expect(() => parseConditionsJson(JSON.stringify([nested(32)]))).not.toThrow();
 		expect(() => parseConditionsJson(JSON.stringify([nested(33)]))).toThrow(/groups nest more than 32 deep$/);
 	});
+
+	it('refuses a number JSON would send as null', () => {
+		expect(() => parseConditionsJson('[{"search_attribute":"a","search_type":"equals","search_value":1e309}]')).toThrow(
+			'equals needs a finite number',
+		);
+	});
 });
 
 describe('describeSearchFilters', () => {
@@ -333,6 +348,12 @@ describe('describeSearchFilters', () => {
 			],
 		}])).toBe('a equals 1 or b equals 2');
 	});
+
+	it('names a stored foreign key by the join it stands for, given the schema', () => {
+		const filters = [{ search_attribute: 'brandId', search_type: 'equals', search_value: 'b1' }] as const;
+		expect(describeSearchFilters([...filters], schema)).toBe('brand.id equals b1');
+		expect(describeSearchFilters([...filters])).toBe('brandId equals b1');
+	});
 });
 
 describe('updateFilterNode', () => {
@@ -347,5 +368,17 @@ describe('updateFilterNode', () => {
 		expect(changed.children[1]).toBe(other);
 
 		expect(updateFilterNode(tree, group.id, () => null).children).toEqual([other]);
+	});
+
+	it('keeps every group the edit didn’t reach, so their editors can skip rendering', () => {
+		const target = rule(['name'], 'equals', 'a');
+		const untouched = newFilterGroup('or', [rule(['count'], 'equals', '1')]);
+		const tree = newFilterGroup('and', [newFilterGroup('or', [target]), untouched]);
+
+		const changed = updateFilterNode(tree, target.id, (node) => ({ ...node, value: 'b' } as FilterRule));
+		expect(changed).not.toBe(tree);
+		expect(changed.children[0]).not.toBe(tree.children[0]);
+		expect(changed.children[1]).toBe(untouched);
+		expect(updateFilterNode(tree, 'missing', () => null)).toBe(tree);
 	});
 });

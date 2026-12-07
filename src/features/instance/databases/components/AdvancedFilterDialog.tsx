@@ -56,7 +56,7 @@ export function AdvancedFilterDialog({
 	onClose: () => void;
 }) {
 	const [tree, setTree] = useState<FilterGroup>(() =>
-		initialFilters?.length ? conditionsToFilterTree(initialFilters) : newFilterGroup('and', [newFilterRule()])
+		initialFilters?.length ? conditionsToFilterTree(initialFilters, schema) : newFilterGroup('and', [newFilterRule()])
 	);
 	const [tab, setTab] = useState<Tab>('builder');
 	const [jsonText, setJsonText] = useState('');
@@ -72,7 +72,7 @@ export function AdvancedFilterDialog({
 			if (next === 'json') {
 				setJsonText(JSON.stringify(filterTreeToConditions(tree, schema), null, 2));
 			} else {
-				setTree(conditionsToFilterTree(parseConditionsJson(jsonText)));
+				setTree(conditionsToFilterTree(parseConditionsJson(jsonText), schema));
 			}
 			setError(null);
 			setTab(next as Tab);

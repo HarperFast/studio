@@ -76,10 +76,6 @@ export function fieldKey(path: readonly string[]): string {
 	return JSON.stringify(path);
 }
 
-/**
- * Each described attribute the grid would filter, in describe order, then each relationship's
- * filterable related attributes, which Harper answers as a join.
- */
 export function filterFields(
 	attributes: readonly InstanceAttribute[],
 	relationshipInfoMap: Readonly<Record<string, RelationshipAttributeInfo>>,
@@ -170,16 +166,21 @@ export function updateFilterNode(
 	id: string,
 	update: (node: FilterNode) => FilterNode | null,
 ): FilterGroup {
-	return {
-		...root,
-		children: root.children.flatMap((child) => {
-			if (child.id === id) {
-				const updated = update(child);
-				return updated ? [updated] : [];
-			}
-			return child.kind === 'group' ? [updateFilterNode(child, id, update)] : [child];
-		}),
-	};
+	let changed = false;
+	const children = root.children.flatMap((child) => {
+		if (child.id === id) {
+			changed = true;
+			const updated = update(child);
+			return updated ? [updated] : [];
+		}
+		if (child.kind === 'rule') {
+			return [child];
+		}
+		const updated = updateFilterNode(child, id, update);
+		changed ||= updated !== child;
+		return [updated];
+	});
+	return changed ? { ...root, children } : root;
 }
 
 export interface FilterSchema {
@@ -302,6 +303,9 @@ function searchValueProblem(comparator: SearchComparator, value: unknown): strin
 	if (value === undefined) {
 		return 'needs a value';
 	}
+	if (typeof value === 'number' && !Number.isFinite(value)) {
+		return 'needs a finite number';
+	}
 	if (comparator === 'equals') {
 		return undefined;
 	}
@@ -335,28 +339,49 @@ function valueText(value: unknown): string {
 	return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-export function conditionsToFilterTree(filters: readonly SearchFilter[]): FilterGroup {
+export function conditionsToFilterTree(filters: readonly SearchFilter[], schema?: FilterSchema): FilterGroup {
 	if (filters.length === 1 && isSearchGroup(filters[0])) {
-		return groupToTree(filters[0]);
+		return groupToTree(filters[0], schema);
 	}
-	return groupToTree({ operator: 'and', conditions: [...filters] });
+	return groupToTree({ operator: 'and', conditions: [...filters] }, schema);
 }
 
-function groupToTree(group: { operator: 'and' | 'or'; conditions: SearchFilter[] }): FilterGroup {
+function groupToTree(
+	group: { operator: 'and' | 'or'; conditions: SearchFilter[] },
+	schema?: FilterSchema,
+): FilterGroup {
 	return newFilterGroup(
 		group.operator,
 		group.conditions.map((filter) =>
-			isSearchGroup(filter) ? groupToTree(filter) : { ...newFilterRule(), ...ruleFields(filter) }
+			isSearchGroup(filter) ? groupToTree(filter, schema) : { ...newFilterRule(), ...ruleFields(filter, schema) }
 		),
 	);
 }
 
+/** The join a stored foreign key stands for, so a filter on it reads back as the field the builder offered. */
+function joinForForeignKey(path: string[], schema: FilterSchema | undefined): string[] {
+	if (!schema || path.length !== 1) {
+		return path;
+	}
+	for (const [name, info] of Object.entries(schema.relationshipInfoMap)) {
+		if (
+			info.foreignKeyAttribute === path[0]
+			&& info.relatedAttributes.some((related) => related.attribute === info.relatedPrimaryKey)
+		) {
+			return [name, info.relatedPrimaryKey];
+		}
+	}
+	return path;
+}
+
 function ruleFields(
 	condition: SearchCondition,
+	schema?: FilterSchema,
 ): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo' | 'typedValue' | 'typedValueTo'> {
-	const path = Array.isArray(condition.search_attribute)
-		? [...condition.search_attribute]
-		: [condition.search_attribute];
+	const path = joinForForeignKey(
+		Array.isArray(condition.search_attribute) ? [...condition.search_attribute] : [condition.search_attribute],
+		schema,
+	);
 	if ((condition.search_type === 'equals' || condition.search_type === 'eq') && condition.search_value === null) {
 		return { path, comparator: 'is_null', value: '', valueTo: '' };
 	}
@@ -443,17 +468,16 @@ function parseFilter(filter: unknown, at: (string | number)[]): SearchFilter {
 	return result.data;
 }
 
-/** One line for the filter bar, e.g. `status equals active and (owner.name starts with Da or priority is between 2 and 5)`. */
-export function describeSearchFilters(filters: readonly SearchFilter[]): string {
-	return filters.map((filter) => describeFilter(filter, filters.length > 1)).join(' and ');
+export function describeSearchFilters(filters: readonly SearchFilter[], schema?: FilterSchema): string {
+	return filters.map((filter) => describeFilter(filter, filters.length > 1, schema)).join(' and ');
 }
 
-function describeFilter(filter: SearchFilter, nested: boolean): string {
+function describeFilter(filter: SearchFilter, nested: boolean, schema: FilterSchema | undefined): string {
 	if (isSearchGroup(filter)) {
-		const text = filter.conditions.map((child) => describeFilter(child, true)).join(` ${filter.operator} `);
+		const text = filter.conditions.map((child) => describeFilter(child, true, schema)).join(` ${filter.operator} `);
 		return nested && filter.conditions.length > 1 ? `(${text})` : text;
 	}
-	const { path, comparator, value, valueTo } = ruleFields(filter);
+	const { path, comparator, value, valueTo } = ruleFields(filter, schema);
 	const field = path.join('.');
 	switch (comparator) {
 		case 'is_null':

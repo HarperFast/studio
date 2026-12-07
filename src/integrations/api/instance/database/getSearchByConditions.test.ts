@@ -333,6 +333,9 @@ describe('translateColumnFilterToSearchCondition', () => {
 			search_type: 'equals',
 			search_value: '2026-01-31T00:00:00.000Z',
 		});
+		expect(translateColumnFilterToSearchCondition('misc', '2026-13-01T00:00Z', attr('Any')).search_value).toBe(
+			'2026-13-01T00:00Z',
+		);
 		expect(translateColumnFilterToSearchCondition('misc', 'NaN', attr('Any')).search_value).toBe('NaN');
 		expect(translateColumnFilterToSearchCondition('misc', '-Infinity', undefined).search_value).toBe('-Infinity');
 		expect(() => translateColumnFilterToSearchCondition('misc', 'Infinity', attr('Float'))).toThrow(
