@@ -11,6 +11,9 @@ import { DatabaseTableView } from './DatabaseTableView';
 // The grid, its footer and React Query stay real, so a filtered page reaches the pager the way it
 // does in production.
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useNavigationVisibility: () => () => 'visible',
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	const search = { filters: { kind: 'cat' } };

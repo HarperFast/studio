@@ -11,9 +11,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // are mocked so the real allowlist -> hook -> rendered control path is what the assertions exercise.
 const permission = vi.hoisted(() => ({ current: undefined as LocalRolePermission | undefined }));
 const exportTableSpy = vi.hoisted(() => vi.fn());
+const schemaFileLinks = vi.hoisted(() => ({
+	files: [] as { project: string; file: string }[],
+	label: 'Edit Schema',
+	applicationsPath: '/instance-1',
+}));
 
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ instanceId: 'instance-1' }),
+	Link: ({ to, search, ...props }: React.ComponentProps<'a'> & { to: string; search?: { open?: string } }) => (
+		<a {...props} href={`${to}?open=${search?.open ?? ''}`} />
+	),
+}));
+
+vi.mock('@/features/instance/databases/hooks/useSchemaFileLinks', () => ({
+	useSchemaFileLinks: () => schemaFileLinks,
 }));
 
 vi.mock('@/hooks/useAuth', () => ({
@@ -54,6 +66,7 @@ afterEach(() => {
 	cleanup();
 	permission.current = undefined;
 	exportTableSpy.mockClear();
+	schemaFileLinks.files = [];
 });
 
 describe('TableContextMenuItems allowlist gating', () => {
@@ -187,3 +200,17 @@ describe('TableContextMenuItems Export', () => {
 function tableGrant() {
 	return { read: true, insert: true, update: false, delete: false, attribute_permissions: null };
 }
+
+describe('TableContextMenuItems schema link', () => {
+	it('opens the file that declares the table, as the table view’s menu does', () => {
+		schemaFileLinks.files = [{ project: 'library', file: 'schemas/schema.graphql' }];
+		renderMenu({ super_user: true });
+		const link = screen.getByRole('menuitem', { name: 'Edit Schema' });
+		expect(link.getAttribute('href')).toBe('/instance-1?open=library/schemas/schema.graphql');
+	});
+
+	it('offers none for a table no schema file declares', () => {
+		renderMenu({ super_user: true });
+		expect(screen.queryByRole('menuitem', { name: /Schema/ })).toBeNull();
+	});
+});

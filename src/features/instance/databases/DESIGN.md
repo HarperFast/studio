@@ -142,8 +142,8 @@ can be exported is smaller than before. Paging the read would bound both, at the
 (one for the columns, one for the rows) that no longer see one snapshot.
 
 Export JSON makes the same read and writes Harper's answer as it came
-([`tableJsonBlob`](functions/tableJson.ts)), so a `BigInt` keeps its digits with no quoting. It is
-parsed once only to check that it is a list of records.
+([`tableJsonBlob`](functions/tableJson.ts)), so a `BigInt` keeps its digits with no quoting. Only its
+outer brackets are checked: parsing it would hold every record beside the text.
 
 ## Columns for undeclared properties come from the rows on screen
 
@@ -176,17 +176,18 @@ carries `allowFullScan: true`, and so does an export of that filter. A new way t
 has to go through that function.
 
 A header's hover text ([`describeColumn`](functions/columnInfo.ts)) states which filters and sorts the
-column offers, so it must follow the same rules as the column built beside it in
-[`formatBrowseDataTableHeader`](functions/formatBrowseDataTableHeader.ts): `isHnswIndexed` and
-`UNFILTERABLE_TYPES` decide both.
+column offers. [`columnOffer`](functions/columnInfo.ts) decides both that text and the column's
+`enableSorting` and `enableColumnFilter` in
+[`formatBrowseDataTableHeader`](functions/formatBrowseDataTableHeader.ts), so they can't disagree.
 
 ## A schema file's table is changed in that file
 
-A table a component's `schema.graphql` declares links to that file in the Applications editor
-(`declaringSchemaFiles`). One read of every component's schema files
-(`getComponentSchemaSourcesQueryOptions` in [`schemaRelationships.ts`](functions/schemaRelationships.ts))
-serves both the relationship map and the schema-file map, so the link costs no second walk of the
-components.
+A table a component's `schema.graphql` declares links to that file in the Applications editor, from
+the toolbar and the table menus alike ([`useSchemaFileLinks`](hooks/useSchemaFileLinks.ts)). The link
+is withheld where the cluster hides Applications: its index then sends the user to the landing page
+and drops `?open=`. One read of every component's schema files, parsed once
+(`getComponentSchemasQueryOptions` in [`schemaRelationships.ts`](functions/schemaRelationships.ts)),
+serves both the relationship map and the schema-file map.
 
 ## Browse asks in a Studio dialog, and a question belongs to where it was asked
 

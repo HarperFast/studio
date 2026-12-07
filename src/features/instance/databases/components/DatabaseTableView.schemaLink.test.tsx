@@ -7,6 +7,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useNavigationVisibility: () => () => navigation.applications,
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = { organizationId: 'org-1', clusterId: 'cluster-1' };
 	const search = {};
@@ -17,6 +20,20 @@ vi.mock('@tanstack/react-router', () => {
 		Link: ({ to, search, ...props }: React.ComponentProps<'a'> & { to: string; search?: { open?: string } }) => (
 			<a {...props} href={`${to}?open=${search?.open ?? ''}`} />
 		),
+	};
+});
+
+const navigation = vi.hoisted(() => ({ applications: 'visible' }));
+const parsed = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock('@/features/instance/applications/lib/schema/parseSchema', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('@/features/instance/applications/lib/schema/parseSchema')>();
+	return {
+		...actual,
+		parseSchema: (source: string) => {
+			parsed.count++;
+			return actual.parseSchema(source);
+		},
 	};
 });
 
@@ -113,6 +130,8 @@ afterEach(() => {
 	instance.componentCalls = 0;
 	instance.files = {};
 	instance.canWriteComponentFiles = true;
+	navigation.applications = 'visible';
+	parsed.count = 0;
 });
 
 async function openTableOptions(tableName: string) {
@@ -126,7 +145,6 @@ async function openTableOptions(tableName: string) {
 	await vi.waitFor(() =>
 		expect(queryClient.getQueryState(['instance-1', 'schema-table-files'])?.status).toBe('success')
 	);
-	// The relationships read the same files, so one read serves both.
 	expect(queryClient.getQueryState(['instance-1', 'schema-relationships'])?.status).toBe('success');
 	expect(instance.componentCalls).toBe(1);
 	fireEvent.pointerDown(screen.getByLabelText('Table options').closest('button')!, { button: 0, ctrlKey: false });
@@ -143,6 +161,7 @@ describe('DatabaseTableView link to the schema file that declares the table', { 
 		expect(link.textContent).toBe('Edit Schema');
 		expect(link.getAttribute('href')).toBe('/org-1/cluster-1/apps?open=library/schemas/schema.graphql');
 		expect(instance.componentCalls).toBe(1);
+		expect(parsed.count).toBe(1);
 	});
 
 	it('offers nothing for a table no schema declares', async () => {
@@ -168,6 +187,13 @@ describe('DatabaseTableView link to the schema file that declares the table', { 
 			'/org-1/cluster-1/apps?open=library/schemas/schema.graphql',
 			'/org-1/cluster-1/apps?open=shop/schemas/schema.graphql',
 		]);
-		expect(schemaLinks()[1].textContent).toBe('Edit Schemashop/schemas/schema.graphql');
+		expect(schemaLinks()[1].textContent).toBe('Edit Schema shop/schemas/schema.graphql');
+	});
+
+	it('offers nothing where the cluster hides Applications, whose index would drop the file', async () => {
+		instance.files = { library: 'type Book @table { id: ID @primaryKey }' };
+		navigation.applications = 'hidden';
+		await openTableOptions('Book');
+		expect(schemaLinks()).toEqual([]);
 	});
 });

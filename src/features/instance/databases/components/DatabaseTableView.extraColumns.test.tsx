@@ -7,6 +7,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useNavigationVisibility: () => () => 'visible',
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	const search = {};

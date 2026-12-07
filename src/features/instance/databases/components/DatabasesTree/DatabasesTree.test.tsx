@@ -35,6 +35,9 @@ vi.mock('@/hooks/usePermissions', () => ({
 }));
 
 const exportTableMock = vi.hoisted(() => vi.fn());
+vi.mock('@/features/instance/databases/hooks/useSchemaFileLinks', () => ({
+	useSchemaFileLinks: () => ({ files: [], label: 'Edit Schema', applicationsPath: '/' }),
+}));
 vi.mock('@/features/instance/databases/hooks/useExportTable', () => ({
 	useExportTable: () => ({ exportTable: exportTableMock }),
 }));

@@ -10,6 +10,9 @@ import { DatabaseTableView } from './DatabaseTableView';
 // No `instanceDatabaseMap`, so the table's describe arrives after the view mounts: the fresh-load
 // and deep-link case (#1856). Navigating from the tree finds the table in the map at mount instead.
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useNavigationVisibility: () => () => 'visible',
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	const search = {};

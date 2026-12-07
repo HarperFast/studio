@@ -25,6 +25,9 @@ const permissionState = vi.hoisted(() => ({
 // router hooks only produce a new one when params/search actually change.
 const routerState = vi.hoisted(() => ({ params: {} as Record<string, string>, search: {} }));
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useNavigationVisibility: () => () => 'visible',
+}));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => routerState.params,
 	useSearch: () => routerState.search,

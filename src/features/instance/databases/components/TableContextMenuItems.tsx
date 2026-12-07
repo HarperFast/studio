@@ -1,4 +1,5 @@
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/contextMenu';
+import { SchemaFileLink } from '@/features/instance/databases/components/SchemaFileLink';
 import {
 	describedDatabase,
 	describedTable,
@@ -6,6 +7,7 @@ import {
 } from '@/features/instance/databases/functions/describedTable';
 import { browsePrimaryKey } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
+import { useSchemaFileLinks } from '@/features/instance/databases/hooks/useSchemaFileLinks';
 import {
 	useInstanceBrowseManagePermission,
 	useInstanceImportDataPermission,
@@ -18,7 +20,7 @@ import { useParams } from '@tanstack/react-router';
 import { CloudDownloadIcon, CloudUploadIcon, PlusIcon, TrashIcon } from 'lucide-react';
 
 /**
- * The per-table right-click actions (Add Records / Import / Export / Drop Table), shared by the
+ * The per-table right-click actions (Add Records / Import / Export / Edit Schema / Drop Table), shared by the
  * sidebar tree and the database overview's table list so both menus stay identical. Fires the same
  * target-carrying watched values the toolbar uses; Export runs the shared export hook directly.
  * Renders only `ContextMenuItem`s, so it must live inside a `ContextMenuContent`.
@@ -34,6 +36,7 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 	const canImport = useInstanceImportDataPermission(instanceId ?? clusterId, databaseName, tableName);
 	const readDenied = useInstanceSchemaTableReadDenied(instanceId ?? clusterId, databaseName, tableName);
 	const { exportTable } = useExportTable();
+	const schemaFileLinks = useSchemaFileLinks(databaseName, tableName);
 
 	const databaseTables = describedDatabase(instanceDatabaseMap, databaseName);
 	const isLastTable = describedTableNames(instanceDatabaseMap, databaseName).length <= 1;
@@ -76,6 +79,11 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 				<CloudDownloadIcon />
 				Export JSON
 			</ContextMenuItem>
+			{schemaFileLinks.files.map((schemaFile) => (
+				<ContextMenuItem key={`${schemaFile.project}/${schemaFile.file}`} asChild>
+					<SchemaFileLink links={schemaFileLinks} schemaFile={schemaFile} />
+				</ContextMenuItem>
+			))}
 			{canManage && instanceTable && !isLastTable && (
 				<>
 					<ContextMenuSeparator />

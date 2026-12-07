@@ -18,10 +18,9 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdownMenu';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { applicationsPagePath } from '@/features/instance/applications/applicationsPagePath';
+import { SchemaFileLink } from '@/features/instance/databases/components/SchemaFileLink';
 import {
 	declaredRelationships,
-	declaringSchemaFiles,
 	describedDatabase,
 	describedTable,
 	describedTableNames,
@@ -44,10 +43,7 @@ import {
 	getRelationshipInfoMap,
 	syntheticAttributeNames,
 } from '@/features/instance/databases/functions/relationshipAttributes';
-import {
-	getSchemaRelationshipsQueryOptions,
-	getSchemaTableFilesQueryOptions,
-} from '@/features/instance/databases/functions/schemaRelationships';
+import { getSchemaRelationshipsQueryOptions } from '@/features/instance/databases/functions/schemaRelationships';
 import {
 	similarRecordsSeed,
 	textSearchableVectors,
@@ -55,6 +51,7 @@ import {
 	vectorFilterAttribute,
 } from '@/features/instance/databases/functions/vectorAttributes';
 import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
+import { useSchemaFileLinks } from '@/features/instance/databases/hooks/useSchemaFileLinks';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
@@ -116,7 +113,6 @@ import {
 	CloudUploadIcon,
 	EllipsisIcon,
 	ExternalLinkIcon,
-	FileCodeIcon,
 	FunnelIcon,
 	FunnelPlusIcon,
 	FunnelXIcon,
@@ -224,12 +220,7 @@ export function DatabaseTableView({
 		getSchemaRelationshipsQueryOptions({ ...instanceParams, enabled: schemaFilesAccess === true }),
 	);
 	const schemaRelationshipsLoading = schemaRelationshipsQueryLoading || schemaFilesAccess === undefined;
-	// A table a component's schema declares is changed there, so its schema file is a link away.
-	const { data: schemaTableFileMap } = useQuery(
-		getSchemaTableFilesQueryOptions({ ...instanceParams, enabled: schemaFilesAccess === true }),
-	);
-	const schemaFiles = declaringSchemaFiles(schemaTableFileMap, databaseName, tableName);
-	const canEditSchemaFiles = useInstanceOperationAccess('set_component_file') === true;
+	const schemaFileLinks = useSchemaFileLinks(databaseName, tableName);
 	// Removing an attribute needs the `put` operation, added in Harper 5.3.0, and searching by text needs
 	// 5.4.2. Both are offered only from the version, read here rather than discovered by a failure. A role
 	// Harper won't tell gets a settled answer at once, not retries: neither gate blocks on it.
@@ -1248,15 +1239,9 @@ export function DatabaseTableView({
 								<CloudDownloadIcon />
 								Export JSON
 							</DropdownMenuItem>
-							{schemaFiles.map(({ project, file }) => (
-								<DropdownMenuItem key={`${project}/${file}`} asChild>
-									<Link to={applicationsPagePath(allParams)} search={{ open: `${project}/${file}` }}>
-										<FileCodeIcon />
-										{canEditSchemaFiles ? 'Edit Schema' : 'View Schema'}
-										{schemaFiles.length > 1 && (
-											<span className="ml-auto pl-2 text-xs text-muted-foreground">{project}/{file}</span>
-										)}
-									</Link>
+							{schemaFileLinks.files.map((schemaFile) => (
+								<DropdownMenuItem key={`${schemaFile.project}/${schemaFile.file}`} asChild>
+									<SchemaFileLink links={schemaFileLinks} schemaFile={schemaFile} />
 								</DropdownMenuItem>
 							))}
 							<DropdownMenuSeparator />

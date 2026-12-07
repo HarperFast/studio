@@ -33,30 +33,36 @@ export interface SchemaRelationship {
 /** database → table → relationships declared for that table. */
 export type SchemaRelationshipMap = Record<string, Record<string, SchemaRelationship[]>>;
 
-/** A component file that holds GraphQL, as `?open=` in the Applications editor addresses it. */
+/** As `?open=` in the Applications editor addresses a file. */
 export interface SchemaFile {
 	project: string;
 	file: string;
 }
 
-/** database → table → the component files that declare it, in component order. */
 export type SchemaTableFileMap = Record<string, Record<string, SchemaFile[]>>;
 
-interface ComponentSchemaSource extends SchemaFile {
-	source: string;
+interface SchemaTable {
+	table: TableModel;
+	tableName: string;
+	database: string;
+}
+
+interface ComponentSchema extends SchemaFile {
+	tables: SchemaTable[];
 }
 
 const DEFAULT_DATABASE = 'data';
 /** Backstop against pathological component trees; a real instance has a handful of schemas. */
 const MAX_SCHEMA_FILES = 25;
 
-/** Every component `.graphql` file's text. Shared by the maps below, so one read of them serves both. */
-function getComponentSchemaSourcesQueryOptions(params: InstanceClientIdConfig) {
+/** Every component `.graphql` file, read and parsed once for both maps below. */
+function getComponentSchemasQueryOptions(params: InstanceClientIdConfig) {
 	return queryOptions({
 		queryKey: [params.entityId, 'component-schemas'] as const,
 		staleTime: 60_000,
 		retry: false,
-		queryFn: async (): Promise<ComponentSchemaSource[]> => {
+		structuralSharing: false,
+		queryFn: async (): Promise<ComponentSchema[]> => {
 			// Best-effort: browse must keep working for users who can't read component files
 			// (or on servers without these operations), so any failure yields no sources.
 			try {
@@ -65,7 +71,9 @@ function getComponentSchemaSourcesQueryOptions(params: InstanceClientIdConfig) {
 				const sources = await Promise.all(
 					files.map((schemaFile) =>
 						getComponentFile({ ...params, ...schemaFile })
-							.then(({ message }) => (typeof message === 'string' ? { ...schemaFile, source: message } : undefined))
+							.then(({ message }) =>
+								typeof message === 'string' ? { ...schemaFile, tables: schemaTables(message) } : undefined
+							)
 							.catch(() => undefined)
 					),
 				);
@@ -87,8 +95,8 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 		structuralSharing: false,
 		enabled: params.enabled !== false,
 		queryFn: async ({ client }): Promise<SchemaRelationshipMap> =>
-			parseSchemaRelationships(
-				(await client.fetchQuery(getComponentSchemaSourcesQueryOptions(params))).map(({ source }) => source),
+			relationshipMap(
+				(await client.fetchQuery(getComponentSchemasQueryOptions(params))).flatMap(({ tables }) => tables),
 			),
 	});
 }
@@ -101,7 +109,7 @@ export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig &
 		structuralSharing: false,
 		enabled: params.enabled !== false,
 		queryFn: async ({ client }): Promise<SchemaTableFileMap> =>
-			parseSchemaTableFiles(await client.fetchQuery(getComponentSchemaSourcesQueryOptions(params))),
+			tableFileMap(await client.fetchQuery(getComponentSchemasQueryOptions(params))),
 	});
 }
 
@@ -127,6 +135,10 @@ function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ proje
 
 /** Parse schema sources into relationship declarations, resolving type names to table names. */
 export function parseSchemaRelationships(sources: string[]): SchemaRelationshipMap {
+	return relationshipMap(sources.flatMap(schemaTables));
+}
+
+function relationshipMap(declaredTables: readonly SchemaTable[]): SchemaRelationshipMap {
 	interface ParsedTable {
 		typeName: string;
 		tableName: string;
@@ -134,24 +146,22 @@ export function parseSchemaRelationships(sources: string[]): SchemaRelationshipM
 		relationships: Array<Omit<SchemaRelationship, 'relatedTableName'> & { relatedTypeName: string }>;
 	}
 	const tables: ParsedTable[] = [];
-	for (const source of sources) {
-		for (const { table, tableName, database } of schemaTables(source)) {
-			const relationships: ParsedTable['relationships'] = [];
-			for (const field of table.fields) {
-				const relationship = findDirective(field.directives, 'relationship');
-				if (!relationship) {
-					continue;
-				}
-				relationships.push({
-					attribute: field.name,
-					relatedTypeName: baseTypeName(field.type),
-					isToMany: isListType(field.type),
-					from: stringArgValue(findArg(relationship, 'from')?.value),
-					to: stringArgValue(findArg(relationship, 'to')?.value),
-				});
+	for (const { table, tableName, database } of declaredTables) {
+		const relationships: ParsedTable['relationships'] = [];
+		for (const field of table.fields) {
+			const relationship = findDirective(field.directives, 'relationship');
+			if (!relationship) {
+				continue;
 			}
-			tables.push({ typeName: table.typeName, tableName, database, relationships });
+			relationships.push({
+				attribute: field.name,
+				relatedTypeName: baseTypeName(field.type),
+				isToMany: isListType(field.type),
+				from: stringArgValue(findArg(relationship, 'from')?.value),
+				to: stringArgValue(findArg(relationship, 'to')?.value),
+			});
 		}
+		tables.push({ typeName: table.typeName, tableName, database, relationships });
 	}
 
 	// Without a prototype, a database or table named `__proto__` or `constructor` is an ordinary key
@@ -183,10 +193,16 @@ export function parseSchemaRelationships(sources: string[]): SchemaRelationshipM
  * Which component files declare each table. A table can be declared in more than one (two components
  * that both define it), so every file is kept, in the order the component tree lists them.
  */
-export function parseSchemaTableFiles(sources: readonly ComponentSchemaSource[]): SchemaTableFileMap {
+export function parseSchemaTableFiles(
+	sources: ReadonlyArray<SchemaFile & { source: string }>,
+): SchemaTableFileMap {
+	return tableFileMap(sources.map(({ project, file, source }) => ({ project, file, tables: schemaTables(source) })));
+}
+
+function tableFileMap(schemas: readonly ComponentSchema[]): SchemaTableFileMap {
 	const map: SchemaTableFileMap = Object.create(null);
-	for (const { project, file, source } of sources) {
-		for (const { tableName, database } of schemaTables(source)) {
+	for (const { project, file, tables } of schemas) {
+		for (const { tableName, database } of tables) {
 			const files = ((map[database] ??= Object.create(null))[tableName] ??= []);
 			if (!files.some((existing) => existing.project === project && existing.file === file)) {
 				files.push({ project, file });
@@ -196,13 +212,12 @@ export function parseSchemaTableFiles(sources: readonly ComponentSchemaSource[])
 	return map;
 }
 
-/** The `@table` types a schema source declares, under the database and table name Harper gives them. */
-function schemaTables(source: string): Array<{ table: TableModel; tableName: string; database: string }> {
+function schemaTables(source: string): SchemaTable[] {
 	const { document, ok } = parseSchema(source);
 	if (!ok) {
 		return [];
 	}
-	const tables: Array<{ table: TableModel; tableName: string; database: string }> = [];
+	const tables: SchemaTable[] = [];
 	for (const segment of document.segments) {
 		if (segment.kind !== 'table') {
 			continue;
