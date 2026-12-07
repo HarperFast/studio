@@ -30,6 +30,7 @@ import {
 	extraRecordAttributes,
 	sameExtraRecordAttributes,
 } from '@/features/instance/databases/functions/extraRecordAttributes';
+import { describeSearchFilters, filterFields } from '@/features/instance/databases/functions/filterTree';
 import {
 	browsePrimaryKey,
 	formatBrowseDataTableHeader,
@@ -77,6 +78,8 @@ import { getDescribeTableQueryOptions } from '@/integrations/api/instance/databa
 import {
 	getSearchByConditionsOptions,
 	SearchCondition,
+	SearchFilter,
+	searchFilterLeaves,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
@@ -116,6 +119,7 @@ import {
 	FunnelIcon,
 	FunnelPlusIcon,
 	FunnelXIcon,
+	ListFilterIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	ScanSearchIcon,
@@ -126,6 +130,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { AdvancedFilterDialog } from './AdvancedFilterDialog';
 import { ColumnFiltersSchema } from './ColumnFilters';
 import { EmptyResultSet } from './EmptyResultSet';
 import { FilterSyntaxHelp } from './FilterSyntaxHelp';
@@ -145,7 +150,13 @@ type FilterValues = Record<string, string | undefined>;
 type PendingConfirmation =
 	& { context: string }
 	& (
-		| { kind: 'fullScan'; conditions: SearchCondition[]; scans: FullScan[]; formValues: FilterValues }
+		| {
+			kind: 'fullScan';
+			conditions: SearchFilter[];
+			scans: FullScan[];
+			formValues: FilterValues;
+			advanced: boolean;
+		}
 		| { kind: 'cleanupOrphanBlobs' }
 		| { kind: 'deleteSelected'; hashValues: unknown[] }
 	);
@@ -297,13 +308,25 @@ export function DatabaseTableView({
 	const { reset: resetFiltersForm } = columnFiltersForm;
 	const columnFiltersValues = columnFiltersForm.watch();
 
-	const [appliedSearchConditions, setAppliedSearchConditions] = useEffectedState<SearchCondition[] | null>(null, [
+	const [appliedSearchConditions, setAppliedSearchConditions] = useEffectedState<SearchFilter[] | null>(null, [
 		allParams.clusterId,
 		allParams.instanceId,
 		databaseName,
 		tableName,
 	]);
 	const [fullScanAllowed, setFullScanAllowed] = useEffectedState(false, [
+		allParams.clusterId,
+		allParams.instanceId,
+		databaseName,
+		tableName,
+	]);
+	const [advancedFilterApplied, setAdvancedFilterApplied] = useEffectedState(false, [
+		allParams.clusterId,
+		allParams.instanceId,
+		databaseName,
+		tableName,
+	]);
+	const [advancedFilterSeed, setAdvancedFilterSeed] = useEffectedState<SearchFilter[] | null>(null, [
 		allParams.clusterId,
 		allParams.instanceId,
 		databaseName,
@@ -350,32 +373,60 @@ export function DatabaseTableView({
 		[getFilterValues],
 	);
 	const commitSearchConditions = useCallback(
-		(conditions: SearchCondition[], allowFullScan: boolean, formValues: FilterValues) => {
+		(conditions: SearchFilter[], allowFullScan: boolean, formValues: FilterValues, advanced: boolean) => {
 			setFullScanAllowed(allowFullScan);
 			setAppliedSearchConditions(conditions.length ? conditions : null);
+			setAdvancedFilterApplied(advanced && conditions.length > 0);
 			resetFiltersForm(onlyThese(formValues));
+			if (advanced) {
+				setAdvancedFilterSeed(null);
+				showFilters();
+			}
 		},
-		[setFullScanAllowed, setAppliedSearchConditions, onlyThese, resetFiltersForm],
+		[
+			setFullScanAllowed,
+			setAppliedSearchConditions,
+			setAdvancedFilterApplied,
+			onlyThese,
+			resetFiltersForm,
+			setAdvancedFilterSeed,
+			showFilters,
+		],
 	);
 
-	// The only way a filter is applied, typed or deep-linked, so one that no index can answer never runs
+	// The only way a filter is applied, typed, deep-linked or advanced, so one that no index can answer never runs
 	// without the user agreeing to read the whole table.
-	const applySearchConditions = useCallback((conditions: SearchCondition[], formValues: FilterValues) => {
-		const vector = vectorFilterAttribute(conditions, attributesMap, relationshipInfoMap, databaseTables);
-		if (vector) {
-			toast.error(`${vector} is a vector, which can't be filtered`, {
-				description: 'Harper searches a vector only by distance. Open a record and use Find Similar instead.',
-			});
-			return false;
-		}
-		const scans = fullScanAttributes(conditions, attributesMap, relationshipInfoMap);
-		if (scans.length) {
-			setPendingConfirmation({ kind: 'fullScan', context: confirmationContext, conditions, scans, formValues });
-			return false;
-		}
-		commitSearchConditions(conditions, false, formValues);
-		return true;
-	}, [attributesMap, relationshipInfoMap, databaseTables, confirmationContext, commitSearchConditions]);
+	const applySearchConditions = useCallback(
+		(conditions: SearchFilter[], formValues: FilterValues, advanced = false) => {
+			const vector = vectorFilterAttribute(
+				searchFilterLeaves(conditions),
+				attributesMap,
+				relationshipInfoMap,
+				databaseTables,
+			);
+			if (vector) {
+				toast.error(`${vector} is a vector, which can't be filtered`, {
+					description: 'Harper searches a vector only by distance. Open a record and use Find Similar instead.',
+				});
+				return 'refused';
+			}
+			const scans = fullScanAttributes(conditions, attributesMap, relationshipInfoMap);
+			if (scans.length) {
+				setPendingConfirmation({
+					kind: 'fullScan',
+					context: confirmationContext,
+					conditions,
+					scans,
+					formValues,
+					advanced,
+				});
+				return 'asked';
+			}
+			commitSearchConditions(conditions, false, formValues, advanced);
+			return 'applied';
+		},
+		[attributesMap, relationshipInfoMap, databaseTables, confirmationContext, commitSearchConditions],
+	);
 
 	const applyFilters = useCallback(() => {
 		applySearchConditions(translateFilterValues(columnFiltersValues), columnFiltersValues);
@@ -386,8 +437,63 @@ export function DatabaseTableView({
 		resetFiltersForm();
 		setAppliedSearchConditions(null);
 		setFullScanAllowed(false);
+		setAdvancedFilterApplied(false);
 		hideFilters();
-	}, [hideFilters, resetFiltersForm, setAppliedSearchConditions, setFullScanAllowed]);
+	}, [hideFilters, resetFiltersForm, setAppliedSearchConditions, setFullScanAllowed, setAdvancedFilterApplied]);
+
+	const advancedFilterFields = useMemo(
+		() => filterFields(instanceTable?.attributes ?? [], relationshipInfoMap),
+		[instanceTable, relationshipInfoMap],
+	);
+	const advancedFilterSchema = useMemo(
+		() => ({ attributesMap, relationshipInfoMap }),
+		[attributesMap, relationshipInfoMap],
+	);
+	const appliedFilterSummary = useMemo(
+		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions, advancedFilterSchema),
+		[appliedSearchConditions, advancedFilterSchema],
+	);
+	const openAdvancedFilter = useCallback(() => {
+		if (appliedSearchConditions && (advancedFilterApplied || !columnFiltersForm.formState.isDirty)) {
+			setAdvancedFilterSeed(appliedSearchConditions);
+			return;
+		}
+		const seed: SearchCondition[] = [];
+		for (const [key, value] of Object.entries(getFilterValues())) {
+			if (!value?.length) {
+				continue;
+			}
+			try {
+				seed.push(
+					...translateColumnFilterToSearchConditions(
+						key,
+						value,
+						attributesMap[key],
+						Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
+					),
+				);
+			} catch {
+				// An input that doesn't parse stays in the row for the user to fix.
+			}
+		}
+		setAdvancedFilterSeed(seed);
+	}, [
+		appliedSearchConditions,
+		advancedFilterApplied,
+		columnFiltersForm.formState.isDirty,
+		getFilterValues,
+		attributesMap,
+		relationshipInfoMap,
+		setAdvancedFilterSeed,
+	]);
+	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {
+		if (!conditions.length) {
+			setAdvancedFilterSeed(null);
+			clearFilters();
+			return;
+		}
+		applySearchConditions(conditions, {}, true);
+	}, [applySearchConditions, clearFilters, setAdvancedFilterSeed]);
 
 	useEffect(function clearFiltersWhenParamsChange() {
 		return clearFilters();
@@ -413,8 +519,11 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters)) {
-				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't.
+			const outcome = applySearchConditions(translateFilterValues(urlFilters), urlFilters);
+			// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
+			// advanced filter's summary, as it would replace a typed filter. A refused vector leaves that summary.
+			if (outcome === 'asked' || (outcome === 'refused' && !advancedFilterApplied)) {
+				setAdvancedFilterApplied(false);
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });
 			}
 			showFilters();
@@ -433,6 +542,8 @@ export function DatabaseTableView({
 		onlyThese,
 		translateFilterValues,
 		applySearchConditions,
+		advancedFilterApplied,
+		setAdvancedFilterApplied,
 		showFilters,
 		clearFilters,
 	]);
@@ -932,7 +1043,7 @@ export function DatabaseTableView({
 		setPendingConfirmation(null);
 		switch (confirmation?.kind) {
 			case 'fullScan':
-				commitSearchConditions(confirmation.conditions, true, confirmation.formValues);
+				commitSearchConditions(confirmation.conditions, true, confirmation.formValues, confirmation.advanced);
 				return;
 			case 'cleanupOrphanBlobs':
 				cleanupOrphanBlobsNow();
@@ -1152,7 +1263,18 @@ export function DatabaseTableView({
 						</Button>
 					)}
 
-					{filtersToggled && (
+					{hasKnownPrimaryKey && (
+						<Button
+							variant="ghost"
+							onClick={openAdvancedFilter}
+							disabled={schemaRelationshipsLoading || instanceDatabaseMapLoading}
+						>
+							<ListFilterIcon className="inline-block" />
+							{advancedFilterApplied ? 'Edit Advanced Filter' : 'Advanced Filter'}
+						</Button>
+					)}
+
+					{filtersToggled && !advancedFilterApplied && (
 						<Button
 							variant="ghost"
 							onClick={toggleFilterHelp}
@@ -1293,7 +1415,19 @@ export function DatabaseTableView({
 					</DropdownMenu>
 				</div>
 			</div>
-			{filtersToggled && filterHelpToggled && <FilterSyntaxHelp id="filter-syntax-help" />}
+			{filtersToggled && filterHelpToggled && !advancedFilterApplied && <FilterSyntaxHelp id="filter-syntax-help" />}
+			{filtersToggled && advancedFilterApplied && appliedSearchConditions && (
+				<button
+					type="button"
+					className="mx-4 mb-2 flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-left text-sm hover:bg-accent"
+					onClick={openAdvancedFilter}
+					title="Edit the filter"
+				>
+					<ListFilterIcon className="size-4 shrink-0" />
+					<span className="text-muted-foreground shrink-0">Filtered by</span>
+					<span className="truncate">{appliedFilterSummary}</span>
+				</button>
+			)}
 
 			<TableView<Record<string, unknown>>
 				primaryKey={primaryKey}
@@ -1323,7 +1457,7 @@ export function DatabaseTableView({
 						</p>
 					)}
 				isFetching={isFetching}
-				filtersToggled={filtersToggled}
+				filtersToggled={filtersToggled && !advancedFilterApplied}
 				columns={dataTableColumns}
 				columnVisibility={columnVisibility}
 				columnSizing={columnSizing}
@@ -1368,6 +1502,27 @@ export function DatabaseTableView({
 				isUpdateTableRecordsPending={isUpdateTableRecordsPending || isPutTableRecordsPending}
 				isDeleteTableRecordsPending={isDeleteTableRecordsPending}
 			/>
+			{advancedFilterSeed && (
+				<AdvancedFilterDialog
+					tableName={tableName}
+					initialFilters={advancedFilterSeed}
+					fields={advancedFilterFields}
+					schema={advancedFilterSchema}
+					onApply={applyAdvancedFilter}
+					onClear={appliedSearchConditions
+						? () => {
+							setAdvancedFilterSeed(null);
+							clearFilters();
+						}
+						: undefined}
+					onClose={() => {
+						setAdvancedFilterSeed(null);
+						if (pendingConfirmation?.kind === 'fullScan' && pendingConfirmation.advanced) {
+							setPendingConfirmation(null);
+						}
+					}}
+				/>
+			)}
 			<FullTextSearchDialog
 				open={isFullTextSearchOpen && fullTextIndexes.length > 0}
 				onOpenChange={setIsFullTextSearchOpen}
