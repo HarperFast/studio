@@ -32,7 +32,14 @@ const textBreakpointClasses = {
 } as const;
 type TextBreakpoint = keyof typeof textBreakpointClasses;
 
-const adminMenuItem: MenuItem = { to: '/admin', icon: <ShieldIcon />, text: 'Admin', textBreakpoint: 'xl' };
+const adminMenuItem: MenuItem = {
+	to: '/admin',
+	icon: <ShieldIcon />,
+	text: 'Admin',
+	textBreakpoint: 'xl',
+	// The link sits on the pointer's way to the bell, and /admin lands on Notifications, which many staff can't open.
+	preload: false,
+};
 
 export function Navbar() {
 	const { mutate: signOut, isPending: signingOut } = useLogoutMutation();
@@ -115,6 +122,7 @@ interface MenuItem {
 	text: string;
 	target?: string;
 	textBreakpoint: TextBreakpoint;
+	preload?: false;
 }
 
 function isMenuGroup(item: MenuGroup | MenuItem): item is MenuGroup {
@@ -223,6 +231,7 @@ function DesktopNavItem({ menuItem }: { menuItem: MenuItem }) {
 						<Link
 							to={menuItem.to}
 							onClick={menuItem.onClick}
+							preload={menuItem.preload}
 							// The label is display:none below textBreakpoint, so give the link a stable
 							// accessible name (the tooltip only wires aria-describedby, not a name).
 							aria-label={menuItem.text}

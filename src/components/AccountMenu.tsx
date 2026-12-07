@@ -27,7 +27,6 @@ export function AccountMenu(
 		user: User | LocalUser;
 		onSignOut: () => void;
 		signingOut: boolean;
-		/** Off where the header shows its own Admin link, so Admin is not listed twice. */
 		includeAdmin?: boolean;
 	},
 ) {

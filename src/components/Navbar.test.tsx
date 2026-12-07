@@ -13,8 +13,13 @@ vi.mock('@tanstack/react-router', () => ({
 	useNavigate: () => vi.fn(),
 	useRouter: () => ({ invalidate: vi.fn() }),
 	Link: (
-		{ to, children, activeProps: _activeProps, ...props }: { to: string; children: ReactNode; activeProps?: unknown },
-	) => <a href={to} {...props}>{children}</a>,
+		{ to, children, activeProps: _activeProps, preload, ...props }: {
+			to: string;
+			children: ReactNode;
+			activeProps?: unknown;
+			preload?: false;
+		},
+	) => <a href={to} data-preload={preload === undefined ? undefined : String(preload)} {...props}>{children}</a>,
 }));
 vi.mock('@/hooks/useAuth', async importOriginal => ({
 	...await importOriginal<typeof import('@/hooks/useAuth')>(),
@@ -49,7 +54,6 @@ const member = {
 } as User;
 const staff = { ...member, fabricRole: 'fabric_admin', staffPermissions: ['host:read'] } as User;
 
-// Both layouts are in the DOM; CSS picks one by width.
 const mobileNav = () => document.getElementById('mobile-menu')!;
 const desktopNav = () => document.getElementById('desktop-menu')!;
 const openAccountMenu = (layout: HTMLElement) =>
@@ -59,7 +63,10 @@ describe('Navbar Admin placement', () => {
 	it('puts Admin in the desktop bar and leaves it out of that layout’s account menu', () => {
 		auth.user = staff;
 		render(<Navbar />);
-		expect(within(desktopNav()).getByRole('link', { name: 'Admin' }).getAttribute('href')).toBe('/admin');
+		const admin = within(desktopNav()).getByRole('link', { name: 'Admin' });
+		expect(admin.getAttribute('href')).toBe('/admin');
+		expect(admin.getAttribute('data-preload')).toBe('false');
+		expect(within(desktopNav()).getByRole('link', { name: 'Docs' }).hasAttribute('data-preload')).toBe(false);
 		openAccountMenu(desktopNav());
 		expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeTruthy();
 		expect(screen.queryByRole('menuitem', { name: 'Admin' })).toBeNull();
