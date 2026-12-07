@@ -29,6 +29,17 @@ vi.mock('@/config/constants', async (importOriginal) => ({
 	},
 }));
 
+const perms = vi.hoisted(() => ({ containerOps: true, update: true, staffRead: false }));
+vi.mock('@/hooks/usePermissions', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/hooks/usePermissions')>(),
+	useContainerOpsPermission: () => perms.containerOps,
+	useOrganizationClusterInstancePermissions: () => ({ update: perms.update }),
+}));
+vi.mock('@/hooks/useAuth', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/hooks/useAuth')>(),
+	useStaffPermission: () => perms.staffRead,
+}));
+
 const instanceClient = { get: vi.fn(), post: vi.fn(), defaults: {} };
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({ entityId: 'clu-1', entityType: 'cluster', instanceClient }),
@@ -52,6 +63,7 @@ afterEach(() => {
 	routeParams = { clusterId: 'clu-1' };
 	page.local = false;
 	page.clusterLoading = false;
+	Object.assign(perms, { containerOps: true, update: true, staffRead: false });
 });
 
 function clusterWith(overrides: Partial<Cluster>): Cluster {
@@ -165,6 +177,39 @@ describe(ClusterInstanceSignIn, () => {
 		expect(screen.getByRole('button', { name: 'Sign In' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Cluster Terminated' })).toBeNull();
 		expect(instanceClient.get).toHaveBeenCalledWith('/health');
+	});
+});
+
+describe('the not-responding warning', () => {
+	it('points an admin at safe mode on the Instances page', async () => {
+		instanceClient.get.mockRejectedValue(new Error('down'));
+		await renderSignIn(clusterWith({}));
+		const link = await screen.findByRole('link', { name: 'Instances page' });
+		expect(link.getAttribute('href')).toBe('/org-1/clu-1/instances');
+		expect(screen.getByText(/Start or restart it in safe mode from the/)).toBeTruthy();
+	});
+
+	it('tells a member who cannot run container ops to ask an organization admin', async () => {
+		perms.containerOps = false;
+		instanceClient.get.mockRejectedValue(new Error('down'));
+		await renderSignIn(clusterWith({}));
+		expect(await screen.findByText(/Ask an organization admin to start or restart it in safe mode/)).toBeTruthy();
+		expect(screen.queryByText(/Start or restart it/)).toBeNull();
+	});
+
+	it('leaves safe mode out for a member who could not Fabric Connect to read the logs', async () => {
+		Object.assign(perms, { containerOps: false, update: false });
+		instanceClient.get.mockRejectedValue(new Error('down'));
+		await renderSignIn(clusterWith({}));
+		expect(await screen.findByText(/is not responding to GET/)).toBeTruthy();
+		expect(screen.queryByText(/safe mode/)).toBeNull();
+	});
+
+	it('leaves safe mode out for a self-hosted cluster, whose container Harper does not run', async () => {
+		instanceClient.get.mockRejectedValue(new Error('down'));
+		await renderSignIn(clusterWith({ plans: [{ planId: 'self-hosted' }] } as Partial<Cluster>));
+		expect(await screen.findByText(/is not responding to GET/)).toBeTruthy();
+		expect(screen.queryByText(/safe mode/)).toBeNull();
 	});
 });
 
