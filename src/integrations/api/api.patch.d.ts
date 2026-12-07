@@ -433,6 +433,9 @@ export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceF
 	// Returned by the CM on a Fabric-managed cluster (the host manager’s last `InstanceMonitoring` report) but not in the
 	// generated OpenAPI schema. Absent until the first report.
 	usedStorageGb?: number | null;
+	// Returned by the CM but not in the generated OpenAPI schema. Set once the host manager confirms a TERMINATED
+	// instance is torn down; until then it can still answer its peers.
+	terminationConfirmedAt?: string | null;
 	// The `models` entries central manager set up for the instance, with each token masked. Returned by
 	// the CM but not yet in the generated OpenAPI schema.
 	modelsConfig?: unknown;

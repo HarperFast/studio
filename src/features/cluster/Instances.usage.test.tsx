@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
 	requests: [] as Array<{ entityId: string; body: { operation: string; metric?: string } }>,
 	statusCellMounts: [] as string[],
 	analytics: {} as Record<string, unknown[]>,
+	failures: {} as Record<string, number>,
+	hang: false,
 }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-1', clusterId: state.clusterId }),
@@ -49,11 +51,19 @@ vi.mock('@/config/useInstanceClient', () => ({
 		instanceClient: {
 			post: async (_url: string, body: { operation: string; metric: string }) => {
 				state.requests.push({ entityId: clusterId, body });
+				if (state.hang) {
+					return new Promise(() => {});
+				}
+				const status = state.failures[body.metric];
+				if (status) {
+					throw Object.assign(new Error(`${body.metric} failed`), { response: { status } });
+				}
 				return { data: state.analytics[body.metric] ?? [] };
 			},
 		},
 	}),
 }));
+vi.mock('@/lib/restart/restartTracker', async (importOriginal) => importOriginal());
 vi.mock('./queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({
 		queryKey: ['cluster', clusterId],
@@ -62,6 +72,8 @@ vi.mock('./queries/getClusterInfoQuery', () => ({
 	}),
 }));
 
+import { USAGE_WINDOW_MS } from '@/integrations/api/instance/status/getClusterInstanceUsage';
+import { markRestarting } from '@/lib/restart/restartTracker';
 import { Instances } from './Instances';
 
 const MiB = 1024 * 1024;
@@ -89,6 +101,8 @@ beforeEach(() => {
 	state.clusterId = 'clu-1';
 	state.canManage = true;
 	state.requests = [];
+	state.failures = {};
+	state.hang = false;
 	state.statusCellMounts = [];
 	state.analytics = {
 		'resource-usage': [
@@ -129,6 +143,10 @@ function row(name: string) {
 	return screen.getByText(name).closest('tr')!;
 }
 
+function metrics() {
+	return state.requests.map(({ body }) => body.metric);
+}
+
 function names() {
 	return screen.getAllByRole('row').slice(1).map((tr) => (tr as HTMLTableRowElement).cells[1].textContent);
 }
@@ -143,7 +161,6 @@ describe('Instances usage columns', () => {
 			['clu-1', 'main-thread-utilization'],
 		]);
 
-		// 1.5 of 2 cores; 1000 of 1024 MiB, past the critical line.
 		const busyCpu = within(row('busy')).getByRole('meter', { name: 'CPU' });
 		expect(busyCpu.textContent).toBe('75%');
 		expect(busyCpu.getAttribute('aria-valuetext')).toBe('75%, 1.5 cores of 2 cores, averaged over the last 5 minutes');
@@ -153,7 +170,6 @@ describe('Instances usage columns', () => {
 		expect(within(row('idle')).getByRole('meter', { name: 'CPU' }).textContent).toBe('5.0%');
 		expect(within(row('idle')).getByRole('meter', { name: 'Memory used' }).textContent).toBe('25%');
 
-		// Under each reading, what it is measured against.
 		expect(within(row('busy')).getByText('2 cores · 2 threads')).toBeTruthy();
 		expect(within(row('busy')).getByText('1000 MB of 1 GB')).toBeTruthy();
 
@@ -187,6 +203,53 @@ describe('Instances usage columns', () => {
 		queryClient.clear();
 	});
 
+	it('keeps memory up and asks for it once when only the CPU read fails', async () => {
+		state.failures['resource-usage'] = 500;
+		const queryClient = await renderInstances({ instances: [busy] });
+
+		await waitFor(() => expect(metrics().filter((metric) => metric === 'resource-usage')).toHaveLength(2), {
+			timeout: 4000,
+		});
+		await waitFor(() => expect(within(row('busy')).getByText('Couldn’t load usage')).toBeTruthy());
+		expect(within(row('busy')).getByRole('meter', { name: 'Memory used' }).textContent).toBe('98%');
+		expect(metrics().filter((metric) => metric === 'main-thread-utilization')).toHaveLength(1);
+		queryClient.clear();
+	});
+
+	it('shows loading rather than readings older than the window while they refresh', async () => {
+		state.hang = true;
+		const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+		const old = { updatedAt: Date.now() - USAGE_WINDOW_MS - 1 };
+		queryClient.setQueryData(['cluster_instance_usage', 'clu-1', 'cpu'], { [busy.replicationFqdn!]: 1.5 }, old);
+		queryClient.setQueryData(
+			['cluster_instance_usage', 'clu-1', 'memory'],
+			{ [busy.replicationFqdn!]: 1000 * MiB },
+			old,
+		);
+		state.cluster = { id: 'clu-1', organizationId: 'org-1', instances: [busy] };
+		render(page(queryClient));
+		await screen.findByRole('table');
+
+		await waitFor(() => expect(within(row('busy')).getAllByText('Loading usage')).toHaveLength(2));
+		expect(within(row('busy')).queryByRole('meter', { name: /CPU|Memory/ })).toBeNull();
+		queryClient.clear();
+	});
+
+	it.each([
+		['every running instance shares a process', [{ ...busy, useSharedProcess: true }]],
+		['the only instance is restarting from Studio', [busy]],
+	])('asks nothing when %s', async (scenario, instances) => {
+		const release = scenario.includes('restarting')
+			? markRestarting([busy.id], { reach: 'down', ttlMs: 60_000 })
+			: () => {};
+		const queryClient = await renderInstances({ instances });
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+		expect(state.requests).toEqual([]);
+		release();
+		queryClient.clear();
+	});
+
 	it.each([
 		['an instance on a Harper without the bounded analytics read', { version: '5.1.19', reportedVersion: '5.1.19' }],
 		['an instance still running its old version mid-upgrade', { reportedVersion: '5.0.9' }],
@@ -195,6 +258,11 @@ describe('Instances usage columns', () => {
 		['a stopped instance on an old Harper', { status: 'STOPPED', version: '5.1.19', reportedVersion: '5.1.19' }],
 		['a terminating instance on an old Harper', {
 			status: 'TERMINATING',
+			version: '5.1.19',
+			reportedVersion: '5.1.19',
+		}],
+		['a terminated instance on an old Harper, not yet torn down', {
+			status: 'TERMINATED',
 			version: '5.1.19',
 			reportedVersion: '5.1.19',
 		}],
@@ -211,8 +279,11 @@ describe('Instances usage columns', () => {
 		queryClient.clear();
 	});
 
-	it.each(['TERMINATED', 'REMOVED'])('ignores a %s instance on an old Harper, which can’t answer', async (status) => {
-		const gone = instance({ id: 'ins-gon1', name: 'gone', status, version: '5.1.19', reportedVersion: '5.1.19' });
+	it.each([
+		['a removed', { status: 'REMOVED' }],
+		['a torn-down terminated', { status: 'TERMINATED', terminationConfirmedAt: '2026-12-01T00:00:00.000Z' }],
+	])('ignores %s instance on an old Harper, which can’t answer', async (_, override) => {
+		const gone = instance({ id: 'ins-gon1', name: 'gone', version: '5.1.19', reportedVersion: '5.1.19', ...override });
 		const queryClient = await renderInstances({ instances: [busy, gone] });
 
 		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' })).toBeTruthy());
@@ -328,7 +399,6 @@ describe('Instances filter and sort', () => {
 		const queryClient = await renderInstances({
 			instances: [
 				instance({ id: 'ins-a', name: 'roomy', usedStorageGb: 1 }),
-				// No report from the host manager yet.
 				instance({ id: 'ins-b', name: 'unmeasured' }),
 				instance({ id: 'ins-c', name: 'full', usedStorageGb: 9.6 }),
 			],

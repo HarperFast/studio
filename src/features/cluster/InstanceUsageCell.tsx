@@ -2,7 +2,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Instance } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
 import type { ReactNode } from 'react';
-import { InstanceUsage, USAGE_WINDOW_MINUTES } from './useClusterInstanceUsage';
+import { MetricUsage, USAGE_WINDOW_MINUTES } from './useClusterInstanceUsage';
 
 const WARNING_PERCENT = 80;
 const CRITICAL_PERCENT = 95;
@@ -90,10 +90,7 @@ function pluralize(count: number, noun: string) {
 	return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/**
- * Two lines that fit the height the row's sign-in buttons already give it: the reading, then what it is
- * measured against.
- */
+/** Two lines fit the height the row's sign-in buttons already give it. */
 function ResourceCell({ children, detail }: { children: ReactNode; detail: ReactNode }) {
 	return (
 		<div className="flex flex-col">
@@ -103,10 +100,6 @@ function ResourceCell({ children, detail }: { children: ReactNode; detail: React
 	);
 }
 
-/**
- * The storage the host manager last reported, from `xfs_quota` in base-10 GB like `storageGb` itself, or undefined
- * before its first report.
- */
 export function reportedStorageGb(instance: Instance) {
 	const used = instance.usedStorageGb;
 	return typeof used === 'number' && Number.isFinite(used) ? used : undefined;
@@ -140,30 +133,27 @@ function cpuAllotment(instance: Instance) {
 	].filter(Boolean).join(' · ');
 }
 
-function CpuReading({ instance, usage }: { instance: Instance; usage: InstanceUsage }) {
+function CpuReading({ instance, usage }: { instance: Instance; usage: MetricUsage }) {
 	if (usage.kind === 'loading') {
 		return <Loading />;
 	}
 	if (usage.kind === 'unavailable') {
 		return <Unavailable reason={usage.reason} />;
 	}
-	if (usage.cpuCoresUsed === undefined) {
-		return <Unavailable reason={`No CPU samples in the last ${USAGE_WINDOW_MINUTES} minutes`} />;
-	}
-	const used = formatCores(usage.cpuCoresUsed);
-	if (usage.cpuPercent === undefined) {
+	const used = formatCores(usage.used);
+	if (usage.percent === undefined) {
 		return <span className="tabular-nums">{used}</span>;
 	}
 	return (
 		<UsageMeter
 			label="CPU"
-			percent={usage.cpuPercent}
+			percent={usage.percent}
 			detail={`${used} of ${formatCores(instance.cpuCores!)}, averaged over the last ${USAGE_WINDOW_MINUTES} minutes`}
 		/>
 	);
 }
 
-export function InstanceCpuCell({ instance, usage }: { instance: Instance; usage: InstanceUsage | undefined }) {
+export function InstanceCpuCell({ instance, usage }: { instance: Instance; usage: MetricUsage | undefined }) {
 	const allotment = cpuAllotment(instance);
 	if (!usage) {
 		return allotment;
@@ -175,37 +165,32 @@ export function InstanceCpuCell({ instance, usage }: { instance: Instance; usage
 	);
 }
 
-function MemoryReading({ instance, usage }: { instance: Instance; usage: InstanceUsage }) {
+function MemoryReading({ instance, usage }: { instance: Instance; usage: MetricUsage }) {
 	if (usage.kind === 'loading') {
 		return <Loading />;
 	}
 	if (usage.kind === 'unavailable') {
 		return <Unavailable reason={usage.reason} />;
 	}
-	if (usage.rssBytes === undefined) {
-		return <Unavailable reason={`No memory samples in the last ${USAGE_WINDOW_MINUTES} minutes`} />;
-	}
-	const used = formatMemory(usage.rssBytes);
-	if (usage.memoryPercent === undefined) {
+	const used = formatMemory(usage.used);
+	if (usage.percent === undefined) {
 		return <span className="tabular-nums">{used}</span>;
 	}
 	return (
 		<UsageMeter
 			label="Memory used"
-			percent={usage.memoryPercent}
+			percent={usage.percent}
 			detail={`${used} of ${formatMemory(instance.memoryMb! * 1024 * 1024)} resident in Harper’s process`}
 		/>
 	);
 }
 
-export function InstanceMemoryCell({ instance, usage }: { instance: Instance; usage: InstanceUsage | undefined }) {
+export function InstanceMemoryCell({ instance, usage }: { instance: Instance; usage: MetricUsage | undefined }) {
 	const total = instance.memoryMb === undefined ? undefined : formatMemory(instance.memoryMb * 1024 * 1024);
 	if (!usage) {
 		return total;
 	}
-	const detail = usage.kind === 'measured' && usage.rssBytes !== undefined && total
-		? `${formatMemory(usage.rssBytes)} of ${total}`
-		: total;
+	const detail = usage.kind === 'measured' && total ? `${formatMemory(usage.used)} of ${total}` : total;
 	return (
 		<ResourceCell detail={detail}>
 			<MemoryReading instance={instance} usage={usage} />

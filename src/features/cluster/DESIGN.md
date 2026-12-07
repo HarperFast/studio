@@ -288,13 +288,14 @@ central manager would refuse.
 Nothing here can see whether a member runs the LMDB storage engine, where `lock()` doesn't work at all; central manager
 doesn't check that either, so the page says it instead.
 
-## Instance CPU and memory come from one cluster-wide analytics read
+## Instance CPU and memory come from cluster-wide analytics reads
 
 The usage readings in the Instances table's CPU and Memory columns cost two requests a minute for the whole cluster,
 not one per row. [`getClusterInstanceUsage.ts`](../../integrations/api/instance/status/getClusterInstanceUsage.ts) sends one
 `get_analytics` for `resource-usage` (process CPU time per period, in cores) and one for `main-thread-utilization`
 (which carries `process.memoryUsage()`, so RSS) through central manager's cluster proxy, each over the last five
-minutes. Harper aggregates about once a minute, so polling faster would only repeat the same rows.
+minutes. Harper aggregates about once a minute, so polling faster would only repeat the same rows. Each metric is its
+own query, so a failure retries only its own fan-out and leaves the other column up.
 
 Three facts about Harper shape it, verified against a 5.4.3 cluster on stage:
 
@@ -307,8 +308,11 @@ Three facts about Harper shape it, verified against a 5.4.3 cluster on stage:
   ([harper#1796](https://github.com/HarperFast/harper/issues/1796), fixed at [`read.ts#L203`](https://github.com/HarperFast/harper/blob/bf042750f1fe0fc4803bf49829114e0395ab826d/resources/analytics/read.ts#L203)).
   The fan-out reaches every node, so the read waits until every member's `version` and central manager's
   `reportedVersion` are both on a fixed build (`useClusterInstanceUsage`). That counts stopped and TERMINATING
-  members, which can still answer, and treats a null `reportedVersion` (set for the length of an upgrade) or an absent
-  one as not fixed.
+  members, and TERMINATED ones until the host manager confirms the teardown (`terminationConfirmedAt`,
+  [`incomingMsgHandler.js#L474-L487`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/lib/incomingMsgHandler.js#L474-L487)),
+  since the cluster GET returns them all
+  ([`Cluster.js#L357`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L357)).
+  A null `reportedVersion` (set for the length of an upgrade) or an absent one counts as not fixed.
 - **Each row's `node` is Harper's hostname, which on Fabric is the instance's `replicationFqdn`** (for example
   `q9l-us-east1-b-1.<cluster>.harperfabric.com`), not its `instanceFqdn`.
 

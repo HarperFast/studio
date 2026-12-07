@@ -16,7 +16,6 @@ interface DataTableProps<TData extends RowData> {
 	getRowId?: (rowData: TData) => string;
 }
 
-/** Sorts on the client by any column that sets `enableSorting: true`. */
 export function DataTable<TData extends RowData>(
 	{ columns, data, renderRowWrapper, emptyMessage = 'No results.', getRowId }: DataTableProps<TData>,
 ) {

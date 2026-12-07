@@ -32,7 +32,7 @@ import { InstanceCpuCell, InstanceMemoryCell, InstanceStorageCell, reportedStora
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
 import { InstanceUsage, useClusterInstanceUsage } from './useClusterInstanceUsage';
 
-type InstanceRow = Instance & { usage: InstanceUsage | undefined };
+type InstanceRow = Instance & { usage?: InstanceUsage };
 
 const statusSeverity: Record<string, number> = { destructive: 0, warning: 1, success: 3 };
 
@@ -51,12 +51,14 @@ function instanceUrl(instance: Instance) {
 		: undefined;
 }
 
-function instanceMatchesFilter(instance: Instance, needle: string) {
-	return [instance.name, instance.instanceFqdn, instanceUrl(instance)]
-		.some((value) => value?.toLowerCase().includes(needle));
+function matches(value: string | undefined, needle: string) {
+	return !!value?.toLowerCase().includes(needle);
 }
 
-const noInstances: Instance[] = [];
+function instanceMatchesFilter(instance: Instance, needle: string) {
+	return matches(instance.name, needle) || matches(instance.instanceFqdn, needle)
+		|| matches(instanceUrl(instance), needle);
+}
 
 export function Instances() {
 	const { clusterId }: { clusterId: string } = useParams({ strict: false });
@@ -72,23 +74,23 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 	const [filter, setFilter] = useState('');
 
 	const restartVersion = useRestartTrackerVersion();
-	const instances = useMemo(
-		() => {
-			if (!cluster?.instances) {
-				return [];
-			}
-			return cluster.instances
-				.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
-				// Central manager never hears of a Studio-driven Harper `restart`, so its status still
-				// reads RUNNING; the override also stops each cell polling an instance that is down.
-				.map(instance =>
-					getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
-						? { ...instance, status: 'RESTARTING' }
-						: instance
-				)
-				.sort(byInstanceFqdnThenPort);
-		},
+	const members = useMemo(
+		(): Instance[] =>
+			// Central manager never hears of a Studio-driven Harper `restart`, so its status still
+			// reads RUNNING; the override also stops each cell polling an instance that is down.
+			(cluster?.instances ?? []).map(instance =>
+				getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
+					? { ...instance, status: 'RESTARTING' }
+					: instance
+			),
 		[cluster, restartVersion],
+	);
+	const instances = useMemo(
+		() =>
+			members
+				.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
+				.sort(byInstanceFqdnThenPort),
+		[members],
 	);
 	const filteredInstances = useMemo(
 		() => {
@@ -97,15 +99,14 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 		},
 		[instances, filter],
 	);
-	const usage = useClusterInstanceUsage({ clusterId, members: cluster?.instances ?? noInstances, isSelfManaged });
+	const usage = useClusterInstanceUsage({ clusterId, members, isSelfManaged });
 	// Usage rides on the rows rather than in the column definitions: `flexRender` mounts each `cell` function as a
 	// component, so rebuilding the columns every minute would remount every cell and restart each row's status poll.
 	const rows = useMemo(
 		(): InstanceRow[] =>
-			filteredInstances.map((instance) => ({
-				...instance,
-				usage: usage.visible ? usage.usageFor(instance) : undefined,
-			})),
+			usage.visible
+				? filteredInstances.map((instance) => ({ ...instance, usage: usage.usageFor(instance) }))
+				: filteredInstances,
 		[filteredInstances, usage],
 	);
 
@@ -170,7 +171,6 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 						);
 					},
 				},
-				// Resources sort by how full they are, fullest first, and sit before Version, which changes least.
 				!isSelfManaged && {
 					id: 'storage',
 					accessorFn: (instance) => {
@@ -189,7 +189,7 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 					id: 'cpu',
 					// Without usage the allotment is all there is to sort by.
 					accessorFn: usage.visible
-						? ({ usage }) => usage?.kind === 'measured' ? usage.cpuPercent : undefined
+						? ({ usage }) => usage?.cpu.kind === 'measured' ? usage.cpu.percent : undefined
 						: ({ cpuCores }) => cpuCores,
 					size: 1,
 					minSize: 1,
@@ -197,12 +197,12 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 					enableSorting: true,
 					sortDescFirst: true,
 					sortUndefined: 'last',
-					cell: (cell) => <InstanceCpuCell instance={cell.row.original} usage={cell.row.original.usage} />,
+					cell: (cell) => <InstanceCpuCell instance={cell.row.original} usage={cell.row.original.usage?.cpu} />,
 				},
 				!isSelfManaged && {
 					id: 'memory',
 					accessorFn: usage.visible
-						? ({ usage }) => usage?.kind === 'measured' ? usage.memoryPercent : undefined
+						? ({ usage }) => usage?.memory.kind === 'measured' ? usage.memory.percent : undefined
 						: ({ memoryMb }) => memoryMb,
 					size: 1,
 					minSize: 1,
@@ -210,7 +210,7 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 					enableSorting: true,
 					sortDescFirst: true,
 					sortUndefined: 'last',
-					cell: (cell) => <InstanceMemoryCell instance={cell.row.original} usage={cell.row.original.usage} />,
+					cell: (cell) => <InstanceMemoryCell instance={cell.row.original} usage={cell.row.original.usage?.memory} />,
 				},
 				!isSelfManaged && {
 					accessorKey: 'version',

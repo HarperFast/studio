@@ -3,15 +3,13 @@ import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
-interface NodeUsage {
-	/** CPU time per wall-clock time over the window, in cores: 0.5 is half of one core. */
-	cpuCoresUsed?: number;
-	/** The Harper process's resident memory at its latest sample, in bytes. */
-	rssBytes?: number;
-}
+export type UsageMetric = 'cpu' | 'memory';
 
-/** Keyed by the analytics `node`, which is Harper's hostname: an instance's `replicationFqdn` on Fabric. */
-export type ClusterInstanceUsage = Record<string, NodeUsage>;
+/**
+ * One reading per analytics `node`, which is Harper's hostname: an instance's `replicationFqdn` on Fabric. CPU is in
+ * cores used, memory in resident bytes.
+ */
+export type NodeReadings = Record<string, number>;
 
 interface ResourceUsageRow {
 	id: number;
@@ -30,11 +28,7 @@ interface MainThreadRow {
 export const USAGE_WINDOW_MS = 5 * 60_000;
 const POLL_INTERVAL_MS = 60_000;
 
-/**
- * Before these builds a time-windowed `get_analytics` walked the metric index rather than the window, decoding the
- * metric's whole history (up to a year of rows) on every call (harper#1796). The fix shipped in 5.2.0 and was
- * backported to 5.1.20. Older 5.2.0 prereleases are treated as unfixed.
- */
+/** Older builds answer a windowed `get_analytics` by scanning the metric's whole history (harper#1796). */
 export function supportsClusterInstanceUsage(harperVersion: string | undefined): boolean {
 	if (!harperVersion) {
 		return false;
@@ -43,12 +37,10 @@ export function supportsClusterInstanceUsage(harperVersion: string | undefined):
 		|| (harperVersion.startsWith('5.1.') && wasAReleasedBeforeB('5.1.20', harperVersion));
 }
 
-export function summarizeClusterInstanceUsage(
-	resourceRows: readonly ResourceUsageRow[],
-	mainThreadRows: readonly MainThreadRow[],
-): ClusterInstanceUsage {
+/** Each node's CPU time per wall-clock time over the window, in cores. */
+export function summarizeCpuUsage(rows: readonly ResourceUsageRow[]): NodeReadings {
 	const cpu = new Map<string, { weighted: number; weight: number }>();
-	for (const row of resourceRows) {
+	for (const row of rows) {
 		if (!row.node || !Number.isFinite(row.cpuUtilization)) {
 			continue;
 		}
@@ -59,8 +51,13 @@ export function summarizeClusterInstanceUsage(
 		entry.weight += weight;
 		cpu.set(row.node, entry);
 	}
+	return Object.fromEntries([...cpu].map(([node, { weighted, weight }]) => [node, weighted / weight]));
+}
+
+/** Each node's newest resident memory sample, in bytes. */
+export function summarizeMemoryUsage(rows: readonly MainThreadRow[]): NodeReadings {
 	const rss = new Map<string, { id: number; bytes: number }>();
-	for (const row of mainThreadRows) {
+	for (const row of rows) {
 		if (!row.node || !Number.isFinite(row.rss) || !Number.isFinite(row.id)) {
 			continue;
 		}
@@ -69,26 +66,35 @@ export function summarizeClusterInstanceUsage(
 			rss.set(row.node, { id: row.id, bytes: row.rss! });
 		}
 	}
-	const usage: ClusterInstanceUsage = {};
-	for (const [node, { weighted, weight }] of cpu) {
-		usage[node] = { cpuCoresUsed: weighted / weight };
-	}
-	for (const [node, { bytes }] of rss) {
-		usage[node] = { ...usage[node], rssBytes: bytes };
-	}
-	return usage;
+	return Object.fromEntries([...rss].map(([node, { bytes }]) => [node, bytes]));
 }
 
+const metricReads = {
+	cpu: {
+		metric: 'resource-usage',
+		get_attributes: ['id', 'node', 'cpuUtilization', 'period'],
+		summarize: summarizeCpuUsage,
+	},
+	memory: {
+		metric: 'main-thread-utilization',
+		get_attributes: ['id', 'node', 'rss'],
+		summarize: summarizeMemoryUsage,
+	},
+} as const;
+
 /**
- * Every node's CPU and memory in two requests a minute. `replicated: true` fans each out to every node, so the caller
- * must check that every node passes `supportsClusterInstanceUsage` first.
+ * One metric for every node, in one request a minute. `replicated: true` fans it out to every node, so the caller
+ * must check that every node passes `supportsClusterInstanceUsage` first. Each metric is its own query so a failure
+ * retries only that metric's fan-out and leaves the other's readings up.
  */
 export function getClusterInstanceUsageQueryOptions(
 	{ entityId, instanceClient }: InstanceClientIdConfig,
+	usageMetric: UsageMetric,
 	enabled: boolean,
 ) {
+	const { summarize, ...read } = metricReads[usageMetric];
 	return queryOptions({
-		queryKey: ['cluster_instance_usage', entityId] as const,
+		queryKey: ['cluster_instance_usage', entityId, usageMetric] as const,
 		enabled,
 		staleTime: 30_000,
 		refetchInterval: pollUnlessForbidden(POLL_INTERVAL_MS),
@@ -96,31 +102,16 @@ export function getClusterInstanceUsageQueryOptions(
 		throwOnError: false,
 		// The table shows a failed read in its cells; a toast every minute would repeat it.
 		meta: { quietErrors: true },
-		queryFn: async ({ signal }) => {
+		queryFn: async ({ signal }): Promise<NodeReadings> => {
 			const end_time = Date.now();
-			const window = { start_time: end_time - USAGE_WINDOW_MS, end_time, replicated: true };
-			const [resourceUsage, mainThread] = await Promise.allSettled([
-				instanceClient.post<ResourceUsageRow[]>('/', {
-					operation: 'get_analytics',
-					metric: 'resource-usage',
-					get_attributes: ['id', 'node', 'cpuUtilization', 'period'],
-					...window,
-				}, { signal }),
-				instanceClient.post<MainThreadRow[]>('/', {
-					operation: 'get_analytics',
-					metric: 'main-thread-utilization',
-					get_attributes: ['id', 'node', 'rss'],
-					...window,
-				}, { signal }),
-			]);
-			// Fail only once both have answered: a retry while one is still in flight would start a second fan-out beside it.
-			if (resourceUsage.status === 'rejected') {
-				throw resourceUsage.reason;
-			}
-			if (mainThread.status === 'rejected') {
-				throw mainThread.reason;
-			}
-			return summarizeClusterInstanceUsage(resourceUsage.value.data ?? [], mainThread.value.data ?? []);
+			const { data } = await instanceClient.post<Array<ResourceUsageRow & MainThreadRow>>('/', {
+				operation: 'get_analytics',
+				...read,
+				start_time: end_time - USAGE_WINDOW_MS,
+				end_time,
+				replicated: true,
+			}, { signal });
+			return summarize(data ?? []);
 		},
 	});
 }
