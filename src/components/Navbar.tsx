@@ -10,17 +10,20 @@ import { NavigationMenuList } from '@/components/ui/navigation/NavigationMenuLis
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Version } from '@/components/Version';
 import { defaultInstanceRoute, isLocalStudio } from '@/config/constants';
+import { canSeeAdminSection } from '@/features/admin/components/AdminShell';
 import { useLogoutMutation } from '@/features/auth/hooks/useLogout';
 import { GlobalSearchTrigger } from '@/features/search/GlobalSearch';
 import { useOverallAuth } from '@/hooks/useAuth';
 import type { LocalUser, User } from '@/integrations/api/api.patch';
 import { getDefaultSignedInCloudRouteForUser } from '@/lib/urls/getDefaultSignedInCloudRouteForUser';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
-import { BookOpenTextIcon, BugIcon, LogInIcon, Menu, X } from 'lucide-react';
+import { BookOpenTextIcon, BugIcon, LogInIcon, Menu, ShieldIcon, X } from 'lucide-react';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 const activeLinkProps = { className: 'text-foreground dark:text-white font-semibold' };
+
+const adminMenuItem: MenuItem = { to: '/admin', icon: <ShieldIcon />, text: 'Admin', textBreakpoint: 'xl' };
 
 export function Navbar() {
 	const { mutate: signOut, isPending: signingOut } = useLogoutMutation();
@@ -85,7 +88,7 @@ export function Navbar() {
 			<DesktopNav
 				menuItems={menuItems}
 				user={user}
-				accountMenu={<AccountMenu user={user} onSignOut={handleSignOut} signingOut={signingOut} />}
+				accountMenu={<AccountMenu user={user} onSignOut={handleSignOut} signingOut={signingOut} includeAdmin={false} />}
 			/>
 		</>
 	);
@@ -161,7 +164,7 @@ function DesktopNav(
 		// Hover-capable devices get the inline nav from md up (tooltips cover the icon-only
 		// range). Touch-only devices can't hover those tooltips, so they stay on the hamburger
 		// until xl, where the word labels fit.
-		<div className="hidden md:[@media(hover:hover)]:block xl:block">
+		<div className="hidden md:[@media(hover:hover)]:block xl:block" id="desktop-menu">
 			<div className="flex items-center justify-between">
 				<div className="inline-block">
 					<Link to={isLocalStudio ? defaultInstanceRoute : defaultCloudRoute}>
@@ -187,6 +190,7 @@ function DesktopNav(
 								)
 								: <DesktopNavItem key={menuItem.text} menuItem={menuItem} />
 						)}
+						{!isLocalStudio && canSeeAdminSection(user) && <DesktopNavItem menuItem={adminMenuItem} />}
 						{!isLocalStudio && (
 							<NavigationMenuItem>
 								<NotificationBell />
