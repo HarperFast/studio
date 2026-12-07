@@ -292,10 +292,12 @@ describe('Instances usage columns', () => {
 	it('still loads usage under StrictMode, whose remount cancels the first read', async () => {
 		state.cluster = { id: 'clu-1', organizationId: 'org-1', instances: [busy] };
 		const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+		queryClient.setQueryData(['cluster', 'clu-1'], state.cluster);
 		render(<StrictMode>{page(queryClient)}</StrictMode>);
 
 		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' }).textContent).toBe('75%'));
 		expect(within(row('busy')).getByRole('meter', { name: 'Memory used' }).textContent).toBe('98%');
+		expect(state.signals.slice(0, 2).map((signal) => signal.aborted)).toEqual([true, true]);
 		queryClient.clear();
 	});
 

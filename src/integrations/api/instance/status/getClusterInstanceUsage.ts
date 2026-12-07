@@ -79,11 +79,7 @@ const metricReads = {
 	},
 } as const;
 
-/**
- * One metric for every node, in one request a minute. `replicated: true` fans it out to every node, so the caller
- * must check that every node passes `supportsClusterInstanceUsage` first. Each metric is its own query so a failure
- * retries only that metric's fan-out and leaves the other's readings up.
- */
+/** `replicated: true` fans the read out to every node: the caller checks each passes `supportsClusterInstanceUsage`. */
 export function getClusterInstanceUsageQueryOptions(
 	{ entityId, instanceClient }: InstanceClientIdConfig,
 	usageMetric: UsageMetric,

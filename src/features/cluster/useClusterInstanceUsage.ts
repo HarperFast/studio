@@ -29,7 +29,6 @@ export type MetricUsage =
 	| { kind: 'loading' }
 	| { kind: 'unavailable'; reason: string };
 
-/** Absent where the table shows allotments only. */
 export interface InstanceUsage {
 	cpu: MetricUsage;
 	memory: MetricUsage;
