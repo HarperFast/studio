@@ -193,7 +193,7 @@ describe('the not-responding warning', () => {
 		perms.containerOps = false;
 		instanceClient.get.mockRejectedValue(new Error('down'));
 		await renderSignIn(clusterWith({}));
-		expect(await screen.findByText(/Ask an organization admin to start it in safe mode/)).toBeTruthy();
+		expect(await screen.findByText(/Ask an organization admin to start or restart it in safe mode/)).toBeTruthy();
 		expect(screen.queryByText(/Start or restart it/)).toBeNull();
 	});
 

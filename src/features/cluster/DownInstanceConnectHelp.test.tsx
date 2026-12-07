@@ -49,6 +49,7 @@ describe(DownInstanceConnectHelp, () => {
 		state.user = member('admin');
 		openHelp('STOPPED');
 		expect(screen.getByText(/can't reach this instance while it's stopped/)).toBeTruthy();
+		expect(screen.queryByText(/interrupts/)).toBeNull();
 		fireEvent.click(screen.getByRole('button', { name: 'Start in safe mode' }));
 		expect(state.run).toHaveBeenCalledWith('start', { safeMode: true, label: 'Starting in safe mode' });
 		expect(screen.queryByRole('dialog')).toBeNull();
@@ -65,6 +66,7 @@ describe(DownInstanceConnectHelp, () => {
 		state.user = member('admin');
 		openHelp('ERROR');
 		expect(screen.getByText(/while it's in an error state/)).toBeTruthy();
+		expect(screen.getByText(/restarting interrupts it briefly/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Start in safe mode' })).toBeNull();
 		fireEvent.click(screen.getByRole('button', { name: 'Restart in safe mode' }));
 		expect(state.run).toHaveBeenCalledWith('restart', { safeMode: true, label: 'Restarting in safe mode' });

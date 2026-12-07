@@ -314,7 +314,8 @@ function SafeModeLogsHint({ cluster }: { readonly cluster: Cluster }) {
 				? <>Start or restart it in safe mode from the {instancesPage}, then Fabric Connect to read the logs.</>
 				: (
 					<>
-						Ask an organization admin to start it in safe mode, then Fabric Connect from the {instancesPage}{' '}
+						Ask an organization admin to start or restart it in safe mode, then Fabric Connect from the {instancesPage}
+						{' '}
 						to read the logs.
 					</>
 				)}

@@ -30,6 +30,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 	useOrganizationClusterPermissions: () => ({ view: true, update: true }),
 	useInstanceManagePermission: () => false,
 	useContainerOpsPermission: () => false,
+	useOrganizationClusterInstancePermissions: () => ({ update: true }),
 }));
 
 let cluster: Cluster;

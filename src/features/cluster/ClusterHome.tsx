@@ -19,6 +19,7 @@ import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import {
 	useContainerOpsPermission,
 	useInstanceManagePermission,
+	useOrganizationClusterInstancePermissions,
 	useOrganizationClusterPermissions,
 } from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
@@ -103,6 +104,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 	const [isConnecting, setIsConnecting] = useState(false);
 	const canFabricConnect = useStaffPermission('cluster:connectReadOnly') || update;
 	const canRunContainerOps = useContainerOpsPermission(cluster.organizationId);
+	const { update: canUpdateInstances } = useOrganizationClusterInstancePermissions(cluster.organizationId, cluster.id);
 
 	const clusterHost = cluster.domains?.[0]?.domain || cluster.fqdn || '';
 	const [copyHostName, copyApiUrl] = useCopyToClipboard(clusterHost, clusterHost ? `https://${clusterHost}` : '');
@@ -128,9 +130,11 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 			}
 			if (update) {
 				toast.error('Could not connect to this cluster through Fabric Connect.', {
-					description: canRunContainerOps
+					description: !canUpdateInstances
+						? undefined
+						: canRunContainerOps
 						? 'If an instance is stopped, or an application keeps Harper from starting, start or restart that instance in safe mode from the Instances page, then Fabric Connect to it to read its logs.'
-						: 'If an instance is stopped, or an application keeps Harper from starting, ask an organization admin to start it in safe mode, then Fabric Connect to it from the Instances page to read its logs.',
+						: 'If an instance is stopped, or an application keeps Harper from starting, ask an organization admin to start or restart it in safe mode, then Fabric Connect to it from the Instances page to read its logs.',
 				});
 			} else {
 				const { title, description } = describeError(err);
@@ -139,7 +143,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 		} finally {
 			setIsConnecting(false);
 		}
-	}, [canRunContainerOps, cluster, router, update]);
+	}, [canRunContainerOps, canUpdateInstances, cluster, router, update]);
 
 	const onDirectSignIn = useCallback(() => {
 		authStore.setUserForEntity(cluster, null);

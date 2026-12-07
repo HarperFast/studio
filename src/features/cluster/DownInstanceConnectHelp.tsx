@@ -16,7 +16,7 @@ import { useState } from 'react';
 
 /**
  * An ERROR or FAILED container may still be up, so those get Restart, which host-manager turns into a start when
- * it is not. Safe mode skips SafeModeConfirmDialog here: this dialog's own text is the confirmation.
+ * it is not.
  */
 export function DownInstanceConnectHelp({ instance }: { readonly instance: Instance }) {
 	const [open, setOpen] = useState(false);
@@ -51,7 +51,8 @@ export function DownInstanceConnectHelp({ instance }: { readonly instance: Insta
 						Connect to {name}
 					</DialogTitle>
 					<DialogDescription>
-						Fabric Connect can&apos;t reach this instance while it&apos;s {state}. {verb} it first.
+						Fabric Connect can&apos;t reach this instance while it&apos;s {state}. {verb}{' '}
+						it first.{!isStopped && ' If it is still serving anything, restarting interrupts it briefly.'}
 					</DialogDescription>
 				</DialogHeader>
 				<ul className="list-disc space-y-2 pl-5 text-sm">

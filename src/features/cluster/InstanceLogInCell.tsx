@@ -32,7 +32,7 @@ export function InstanceLogInCell(
 	}, [instance, instanceClient]);
 
 	const isDown = isOperationsProxyRefused(instance.status) && containerActionsForStatus(instance.status).start;
-	if (isDown && canFabricConnect && !isSelfManaged) {
+	if (operationsUrl && isDown && canFabricConnect && !isSelfManaged) {
 		// Keyed so a table re-sort never hands an open dialog, and its Start button, to another row.
 		return <DownInstanceConnectHelp key={instance.id} instance={instance} />;
 	}

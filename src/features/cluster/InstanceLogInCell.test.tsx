@@ -66,10 +66,11 @@ describe(InstanceLogInCell, () => {
 		expect(screen.queryByRole('button', { name: 'Fabric Connect' })).toBeNull();
 	});
 
-	it('explains how to connect to a down instance that has no address yet', () => {
+	it('shows a dash for a down instance with no address, which Fabric Connect could not reach after recovery either', () => {
 		state.user = member(true);
 		renderCell('ERROR', { instanceFqdn: '' });
-		expect(help()).toBeTruthy();
+		expect(help()).toBeNull();
+		expect(screen.getByText('—')).toBeTruthy();
 	});
 
 	it('closes an open help dialog when its row is replaced by another instance', () => {
