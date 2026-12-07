@@ -11,13 +11,19 @@ interface DataTableProps<TData extends RowData> {
 	data: TData[];
 	/** Optionally wrap each rendered row, e.g. with a right-click context menu. */
 	renderRowWrapper?: (rowData: TData, row: ReactNode) => ReactNode;
+	/** Keys each row by identity rather than position, so a row's component state never passes to another
+	 *  record when the data reorders or shrinks. */
+	getRowId?: (rowData: TData, index: number) => string;
 }
 
-export function DataTable<TData extends RowData>({ columns, data, renderRowWrapper }: DataTableProps<TData>) {
+export function DataTable<TData extends RowData>(
+	{ columns, data, renderRowWrapper, getRowId }: DataTableProps<TData>,
+) {
 	const table = useTable({
 		features: studioTableFeatures,
 		data,
 		columns,
+		getRowId,
 	});
 
 	return (

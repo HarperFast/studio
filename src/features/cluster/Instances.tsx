@@ -187,6 +187,7 @@ export function Instances() {
 								<DataTable
 									data={instances}
 									columns={columns}
+									getRowId={instance => instance.id}
 									renderRowWrapper={(instance, row) => (
 										<InstanceRowContextMenu instance={instance} isSelfManaged={isSelfManaged}>
 											{row}
