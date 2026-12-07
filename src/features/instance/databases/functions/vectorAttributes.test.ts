@@ -136,6 +136,8 @@ describe('similarRecordsSeed', () => {
 			.toBeUndefined();
 		expect(similarRecordsSeed([{ embedding: [1] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: null, embedding: [1] }], 'id', vectors)).toBeUndefined();
+		// Read over CBOR; a query key can't hash it.
+		expect(similarRecordsSeed([{ id: 5n, embedding: [1] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [1] }], 'id', [])).toBeUndefined();
 	});

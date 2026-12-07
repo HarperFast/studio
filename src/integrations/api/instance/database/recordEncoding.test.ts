@@ -1,6 +1,8 @@
 import axios, { AxiosError, AxiosHeaders, type AxiosRequestConfig } from 'axios';
 import { Decoder, Encoder } from 'cbor-x';
 import { describe, expect, it, vi } from 'vitest';
+import { isReadRequest } from '../../isReadOperation';
+import { UnconfirmedWriteError } from '../../unansweredWrite';
 import { decodeResponseBody, postOperation, recordEncodingFor } from './recordEncoding';
 
 // The same options Harper's operations API answers with (`server/serverHelpers/contentTypes.ts`).
@@ -87,6 +89,21 @@ describe('postOperation', () => {
 		expect(decoder.decode(sent[0].data as Uint8Array)).toEqual(body);
 	});
 
+	// A CBOR body is bytes, so the restart gate, gateway retry and unknown-outcome copy can't read its operation.
+	it('names its operation on the request, so a read is still treated as a read', async () => {
+		const sent: AxiosRequestConfig[] = [];
+		const client = clientReplying(
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode([]) },
+			sent,
+		);
+
+		await postOperation(client, { operation: 'search_by_id', ids: ['o1'] }, 'cbor');
+		await postOperation(client, body, 'cbor');
+
+		expect(isReadRequest(sent[0])).toBe(true);
+		expect(isReadRequest(sent[1])).toBe(false);
+	});
+
 	it('sends bytes as a plain byte string, which Harper turns into a Blob, not a tagged typed array it refuses', async () => {
 		const sent: AxiosRequestConfig[] = [];
 		const client = clientReplying(
@@ -170,6 +187,13 @@ describe('decodeResponseBody', () => {
 		await expect(postOperation(client, { operation: 'search_by_id' }, 'cbor')).rejects.toThrow(
 			"Harper's answer couldn't be decoded as CBOR",
 		);
+	});
+
+	it('reports a write whose successful answer is malformed as unconfirmed, since it may have landed', async () => {
+		const client = clientReplying({ status: 200, contentType: 'application/cbor', body: new Uint8Array([0xff, 0x41]) });
+
+		await expect(postOperation(client, { operation: 'update', records: [{ id: 'o1' }] }, 'cbor')).rejects
+			.toBeInstanceOf(UnconfirmedWriteError);
 	});
 
 	it('returns an empty body as an empty string, as axios does', () => {

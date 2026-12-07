@@ -7,7 +7,6 @@ interface SearchByIdParams extends InstanceClientIdConfig {
 	databaseName: string;
 	tableName: string;
 	ids: unknown[] | null;
-	/** CBOR for the record editor on a direct connection, so Date, Map, binary and BigInt arrive intact. */
 	encoding?: RecordEncoding;
 }
 

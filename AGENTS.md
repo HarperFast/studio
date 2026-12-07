@@ -572,19 +572,25 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   `Content-Type: application/json` (host-manager `proxyOperationToInstance`, `helpers/common.js`), so
   that path stays JSON and Save refuses a value JSON can't carry. A missing or relative `baseURL`
   (production Local Studio) counts as direct, which is why this isn't `isDirectOperationsUrl`: that
-  one fails closed on it.
+  one fails closed on it. Both test the path with `isProxiedOperationsPath`, and `getInstanceClient`
+  builds it with `proxiedOperationsPath` (`lib/urls/isDirectOperationsUrl.ts`), so they can't drift.
+- **A CBOR body is bytes, so `postOperation` names its operation in `config.harperOperation`.** The
+  restart gate, gateway retry and unknown-outcome copy tell a read from a write by operation
+  (`isReadRequest`); without it every CBOR request reads as a write.
 - **Bytes go as untagged CBOR byte strings** (`tagUint8Array: false`). Harper's `Blob` coercion
   accepts only a string or a Node `Buffer` (`resources/Table.ts`); a tagged Uint8Array decodes
   server-side as a plain Uint8Array and the write is refused.
 - **`update` gets only the changed top-level attributes** (`functions/changedRecordAttributes.ts`),
-  diffed against the parse of the text the editor opened with, not against `data`. A value shown in a
-  different form (a text Blob) then never reads as an edit, and an edit undone back to the original
-  writes nothing.
+  diffed against the records the editor showed (`recordEditorText`'s `records`), not against `data`. A
+  value shown in a different form (a text Blob) then never reads as an edit, and an edit undone back
+  to the original writes nothing. This relies on the formatter refusing anything it can't write so
+  that it parses back equal.
 - **Never `eval` the editor text.** `modals/recordLiteral.ts` is a hand-written parser: record contents
   come from any writer, and Studio's origin holds instance credentials. It accepts only what survives
   a round trip through Harper (verified on 5.4.3): a Set is stored as an array, other typed arrays as
-  bytes, `NaN`/`Infinity` as `null`, and a nested `undefined` is dropped, so none of them is
-  accepted. A record the formatter can't represent opens view-only (`modals/recordEditorText.ts`).
+  bytes, `NaN`/`Infinity` (and a number too large to be finite) as `null`, and a nested `undefined`
+  is dropped, so none of them is accepted. A record the formatter can't represent opens view-only
+  (`modals/recordEditorText.ts`).
 - **Blobs are only ever written as text.** Harper stores a string or Buffer as a `text/plain` Blob,
   so editing a Blob attribute, or a `put` on a record that holds one, would change its content type;
   both are refused. Add Record takes a string for one but refuses binary (`refuseBinaryBlobs` in

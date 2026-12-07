@@ -16,7 +16,6 @@ export const MAX_RECORD_DEPTH = 256;
 
 const INDENT = '    ';
 
-/** Thrown by {@link formatRecordLiteral} for a value the text form has no literal for. */
 export class UnrepresentableValueError extends Error {
 	constructor(description: string) {
 		super(`This record holds ${description}, which the editor can't show as text.`);
@@ -153,23 +152,25 @@ function formatValue(
 	}
 }
 
-const HEX_DIGITS = '0123456789abcdef';
+const BYTE_HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));
 
 function bytesToHex(bytes: Uint8Array): string {
 	let hex = '';
 	for (const byte of bytes) {
-		hex += HEX_DIGITS[byte >> 4] + HEX_DIGITS[byte & 15];
+		hex += BYTE_HEX[byte];
 	}
 	return hex;
 }
 
 class LiteralSyntaxError extends Error {
-	constructor(message: string, readonly offset: number) {
+	readonly offset: number;
+
+	constructor(message: string, offset: number) {
 		super(message);
+		this.offset = offset;
 	}
 }
 
-/** Parse the editor's text into one or more records, returning a result object rather than throwing. */
 export function tryParseRecordLiteral(content: string): ParsedRecordJson {
 	if (!content.trim()) {
 		return { ok: false, error: { message: 'The editor is empty, so there is nothing to save.' } };
@@ -193,12 +194,17 @@ export function tryParseRecordLiteral(content: string): ParsedRecordJson {
 const NUMBER = /-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?(n)?/y;
 const IDENTIFIER = /[A-Za-z_$][\w$]*/y;
 const HEX = /^(?:[0-9a-fA-F]{2})*$/;
+const BACKSLASH = 0x5c;
+const QUOTE = 0x22;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 class LiteralParser {
 	private position = 0;
+	private readonly text: string;
 
-	constructor(private readonly text: string) {}
+	constructor(text: string) {
+		this.text = text;
+	}
 
 	parseDocument(): unknown {
 		this.skipWhitespace();
@@ -311,21 +317,29 @@ class LiteralParser {
 	private parseString(): string {
 		const start = this.position;
 		let end = start + 1;
+		let plain = true;
 		for (;;) {
-			const char = this.text[end];
-			if (char === undefined) {
+			const code = this.text.charCodeAt(end);
+			if (Number.isNaN(code)) {
 				this.fail('Unterminated string', start);
 			}
-			if (char === '\\') {
+			if (code === BACKSLASH) {
+				plain = false;
 				end += 2;
 				continue;
 			}
-			if (char === '"') {
+			if (code === QUOTE) {
 				break;
+			}
+			if (code < 0x20) {
+				plain = false;
 			}
 			end++;
 		}
 		this.position = end + 1;
+		if (plain) {
+			return this.text.slice(start + 1, end);
+		}
 		try {
 			return JSON.parse(this.text.slice(start, end + 1)) as string;
 		} catch {
@@ -351,7 +365,14 @@ class LiteralParser {
 			}
 			return BigInt(literal.slice(0, -1));
 		}
-		return Number(literal);
+		const number = Number(literal);
+		if (!Number.isFinite(number)) {
+			this.fail(
+				'Too large for a number: Harper would store it as null. Write it as a BigInt (123n) or a string',
+				start,
+			);
+		}
+		return number;
 	}
 
 	private parseConstructor(depth: number, start: number): unknown {
@@ -400,6 +421,9 @@ class LiteralParser {
 				this.fail('new Date() takes milliseconds as a number, not a BigInt', argumentStart);
 			}
 			date = new Date(time);
+			if (Number.isNaN(date.getTime())) {
+				this.fail('Out of range for a date: new Date() takes milliseconds within ±8.64e15', argumentStart);
+			}
 		} else {
 			this.fail('new Date() takes an ISO 8601 string or a number of milliseconds', typeStart);
 		}
@@ -544,9 +568,14 @@ function hexToBytes(hex: string): Uint8Array | undefined {
 	}
 	const bytes = new Uint8Array(hex.length / 2);
 	for (let index = 0; index < bytes.length; index++) {
-		bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+		bytes[index] = (nibble(hex.charCodeAt(index * 2)) << 4) | nibble(hex.charCodeAt(index * 2 + 1));
 	}
 	return bytes;
+}
+
+/** A hex digit's value, for a character `HEX` has already checked. */
+function nibble(code: number): number {
+	return code <= 0x39 ? code - 0x30 : (code | 0x20) - 0x57;
 }
 
 function base64ToBytes(encoded: string): Uint8Array | undefined {

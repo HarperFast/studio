@@ -5,6 +5,7 @@ import {
 	describeIncompleteDelete,
 } from '@/integrations/api/instance/database/deleteTableRecords';
 import { isMalformedHashes } from '@/integrations/api/instance/database/incompleteWrite';
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { type AxiosInstance, isAxiosError } from 'axios';
 
 export type ExtensionRecord = Record<string, unknown>;
@@ -71,11 +72,7 @@ export interface ExtensionDataSource {
 	send(request: ExtensionRequest): Promise<unknown>;
 }
 
-/**
- * A write Harper answered without saying whether it landed. It may have, so it must not read as a plain
- * failure that invites a retry.
- */
-export class UnconfirmedWriteError extends Error {}
+export { UnconfirmedWriteError };
 
 /** A write Harper says it applied to some of the records it was sent and not the rest. */
 export class PartialWriteError extends Error {}

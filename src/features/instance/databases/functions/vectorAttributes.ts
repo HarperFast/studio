@@ -105,7 +105,8 @@ export function similarRecordsSeed(
 	}
 	const [record] = records;
 	const key = Object.hasOwn(record, primaryKey) ? record[primaryKey] : undefined;
-	if (key == null) {
+	// A key read over CBOR can be a BigInt, which a query key can't hash and Find Similar can't send.
+	if (typeof key !== 'string' && typeof key !== 'number') {
 		return undefined;
 	}
 	const found = new Map<string, number[]>();

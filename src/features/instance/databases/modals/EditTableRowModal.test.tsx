@@ -1077,6 +1077,15 @@ describe('EditTableRowModal', () => {
 				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
 			});
 
+			// JSON.stringify throws on a BigInt, and the dialog used it to tell one open record from another.
+			it('opens one keyed by a BigInt as view-only rather than crashing', () => {
+				renderAddressableModal({ data: [{ id: 5n, name: 'Ada' }], encoding: 'cbor' });
+
+				expect(screen.getByText(/holds a BigInt rather than a string or a number/)).toBeTruthy();
+				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+				expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+			});
+
 			it('opens one keyed by a value that is not a string or a number with no write actions', () => {
 				renderAddressableModal({ data: [{ id: new Uint8Array([1]), name: 'Ada' }], encoding: 'cbor' });
 

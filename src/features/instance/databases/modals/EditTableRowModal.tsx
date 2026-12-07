@@ -30,7 +30,7 @@ import { toast } from 'sonner';
 import { describeRecordJsonError, type RecordJsonValue } from './recordEditorJson';
 import { recordEditorText } from './recordEditorText';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
-import { tryParseRecordLiteral } from './recordLiteral';
+import { formatRecordLiteralForViewing, tryParseRecordLiteral } from './recordLiteral';
 import { listed, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 /** Where the open record sits in the browse result set, and how to step through it. */
@@ -146,7 +146,6 @@ export function EditTableRowModal({
 	);
 	const value = editorText?.text;
 	const editorValue = value ?? '';
-	// A record whose text wouldn't parse back to the same values can only be viewed; see `recordEditorText`.
 	const viewOnly = unaddressable ? undefined : editorText?.readOnly;
 	const isReadOnly = !canEditRecords || unaddressable || Boolean(viewOnly);
 	const canSave = canEditRecords && !unaddressable && !viewOnly;
@@ -178,7 +177,8 @@ export function EditTableRowModal({
 	// different record without closing (the footer's record nav), so a change of contents is only a
 	// refetch of the same record when the keys still match.
 	const recordIdentity = useMemo(
-		() => data && JSON.stringify(data.map((record) => record[primaryKey] ?? null)),
+		// Not JSON: a key read over CBOR can be a BigInt, which `JSON.stringify` throws on.
+		() => data && formatRecordLiteralForViewing(data.map((record) => record[primaryKey] ?? null)).text,
 		[data, primaryKey],
 	);
 	const openRecord = isModalOpen ? value : null;
@@ -363,17 +363,9 @@ export function EditTableRowModal({
 			}
 			return;
 		}
-		// `update` merges, so it is sent only what changed: an attribute the user didn't touch is left
-		// exactly as stored, whatever its type. The baseline is the text the editor opened with, parsed the
-		// same way, so a value shown in a different form (a Blob as text) never reads as an edit.
-		const baseline = tryParseRecordLiteral(value ?? '');
-		if (!baseline.ok) {
-			toast.error("This record couldn't be compared with the stored one", {
-				description: 'Close the editor and open the record again.',
-			});
-			return;
-		}
-		const changes = changedRecordAttributes(asRecordList(baseline.value), records, primaryKey);
+		// `update` merges, so it is sent only what changed. The baseline is the records as the editor shows
+		// them, so a value shown in a different form (a Blob as text) never reads as an edit.
+		const changes = changedRecordAttributes(editorText?.records ?? [], records, primaryKey);
 		if (!changes.length) {
 			setIsModalOpen(false);
 			return;

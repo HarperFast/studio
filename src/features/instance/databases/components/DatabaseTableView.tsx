@@ -669,8 +669,6 @@ export function DatabaseTableView({
 		[pageRows, primaryKey, selectedKeys],
 	);
 
-	// The record editor reads and writes in one encoding, decided by where this view's client sends
-	// requests: CBOR keeps Date, Map, binary and BigInt intact on a direct connection (studio#1255).
 	const recordEncoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [
 		instanceParams.instanceClient,
 	]);

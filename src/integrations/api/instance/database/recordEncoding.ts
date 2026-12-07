@@ -1,3 +1,6 @@
+import { isReadOperation } from '@/integrations/api/isReadOperation';
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
+import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
 import type { AxiosInstance, AxiosResponse, AxiosResponseHeaders, RawAxiosResponseHeaders } from 'axios';
 
 /**
@@ -46,7 +49,7 @@ export function recordEncodingFor(instanceClient: Pick<AxiosInstance, 'defaults'
 	} catch {
 		return 'json';
 	}
-	return /\/(hdbinstance|cluster)/i.test(pathname) ? 'json' : 'cbor';
+	return isProxiedOperationsPath(pathname) ? 'json' : 'cbor';
 }
 
 /** POST an operation, encoded as asked. Never falls back to JSON on its own: a CBOR write may have landed. */
@@ -59,16 +62,19 @@ export async function postOperation<T>(
 		return instanceClient.post<T>('/', body);
 	}
 	const { encode, decode } = await loadCborCodec();
+	const { operation } = body as { operation?: unknown };
 	// A copy: the encoder returns a view into its reusable buffer, and the next encode overwrites it.
 	return instanceClient.post<T>('/', new Uint8Array(encode(body)), {
 		headers: { 'Content-Type': 'application/cbor', Accept: 'application/cbor' },
+		// The restart gate, gateway retry and unknown-outcome copy tell reads from writes by operation.
+		harperOperation: typeof operation === 'string' ? operation : undefined,
 		responseType: 'arraybuffer',
 		transformRequest: [(data: unknown) => data],
 		// Also applied to error responses, so `describeError` and the response interceptors see the same
 		// decoded body they would for JSON.
 		transformResponse: [
 			(data: unknown, headers?: AxiosResponseHeaders, status?: number) =>
-				decodeResponseBody(data, headers, decode, status),
+				decodeResponseBody(data, headers, decode, status, operation),
 		],
 	});
 }
@@ -76,13 +82,15 @@ export async function postOperation<T>(
 /**
  * Decode by what the response says it is, not by what was asked for: an error from an intermediary, or a
  * server that ignored `Accept`, answers in JSON or text. An error body that won't decode comes back as
- * text, so the caller still sees the status; a successful one throws, because its text is no record.
+ * text, so the caller still sees the status; a successful one throws, because its text is no record — and
+ * for a write, as unconfirmed, since Harper answered after it may have applied the change.
  */
 export function decodeResponseBody(
 	data: unknown,
 	headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined,
 	decode: (bytes: Uint8Array) => unknown,
 	status?: number,
+	operation?: unknown,
 ): unknown {
 	let bytes: Uint8Array;
 	if (data instanceof ArrayBuffer) {
@@ -101,7 +109,14 @@ export function decodeResponseBody(
 			return decode(bytes);
 		} catch (error) {
 			if (status !== undefined && status >= 200 && status < 300) {
-				throw new Error("Harper's answer couldn't be decoded as CBOR", { cause: error });
+				throw isReadOperation(operation)
+					? new Error("Harper's answer couldn't be decoded as CBOR", { cause: error })
+					: new UnconfirmedWriteError(
+						"Harper's answer couldn't be read, so the change may or may not have been saved.",
+						{
+							cause: error,
+						},
+					);
 			}
 		}
 	}

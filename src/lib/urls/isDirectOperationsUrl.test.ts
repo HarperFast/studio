@@ -1,4 +1,8 @@
-import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
+import {
+	isDirectOperationsUrl,
+	isProxiedOperationsPath,
+	proxiedOperationsPath,
+} from '@/lib/urls/isDirectOperationsUrl';
 import { describe, expect, it } from 'vitest';
 
 describe('isDirectOperationsUrl', () => {
@@ -23,5 +27,19 @@ describe('isDirectOperationsUrl', () => {
 		expect(isDirectOperationsUrl(undefined)).toBe(false);
 		expect(isDirectOperationsUrl('')).toBe(false);
 		expect(isDirectOperationsUrl('/api')).toBe(false);
+	});
+});
+
+describe('proxiedOperationsPath', () => {
+	it('builds a path isProxiedOperationsPath recognizes, for a cluster and an instance', () => {
+		for (const id of ['clu-123', 'ins-123']) {
+			const url = new URL(`https://manager.example.com/api${proxiedOperationsPath(id)}`);
+			expect(isProxiedOperationsPath(url.pathname)).toBe(true);
+			expect(isDirectOperationsUrl(url.href)).toBe(false);
+		}
+	});
+
+	it('has no path for an id the proxy does not serve', () => {
+		expect(proxiedOperationsPath('local')).toBeUndefined();
 	});
 });

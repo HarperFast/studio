@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { connectsThroughProxy, getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
+import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const INSTANCE_ID = 'ins-123';
@@ -116,6 +117,16 @@ describe('getInstanceClient', () => {
 		expect(authHeader(client)).toBe('Bearer jwt-abc');
 		expect(client.defaults.auth).toBeUndefined();
 		expect(client.defaults.baseURL).toBe(DIRECT_URL);
+	});
+
+	// The record editor sends CBOR only where it reaches Harper unchanged; the proxy re-encodes as JSON.
+	it('builds clients the record editor reads as proxied or direct', () => {
+		stubAuthStore({ fabricConnect: true });
+		expect(recordEncodingFor(getInstanceClient({ id: INSTANCE_ID }))).toBe('json');
+		expect(recordEncodingFor(getInstanceClient({ id: 'clu-123' }))).toBe('json');
+
+		stubAuthStore({ operationToken: 'jwt-abc', fabricConnect: true });
+		expect(recordEncodingFor(getInstanceClient({ id: INSTANCE_ID }))).toBe('cbor');
 	});
 
 	it('routes a cluster id through the /Cluster proxy path under Fabric Connect', () => {

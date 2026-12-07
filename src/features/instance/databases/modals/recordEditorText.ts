@@ -1,8 +1,9 @@
 import { formatRecordLiteralForViewing } from './recordLiteral';
 
-/** The editor's text for the open records, and why they can only be viewed, when that is so. */
-export interface RecordEditorText {
+interface RecordEditorText {
 	text: string;
+	/** What `text` parses back to, which an `update` is diffed against. */
+	records: readonly Record<string, unknown>[];
 	readOnly?: {
 		reason: string;
 		/** False when the record can't be addressed by its primary key at all, so Delete is withheld too. */
@@ -30,6 +31,7 @@ export function recordEditorText(
 	if (key !== undefined) {
 		return {
 			text,
+			records: shown,
 			readOnly: {
 				reason: `Its primary key, ${primaryKey}, holds ${
 					describeKind(key)
@@ -41,6 +43,7 @@ export function recordEditorText(
 	if (unrepresentable) {
 		return {
 			text,
+			records: shown,
 			readOnly: {
 				reason:
 					`${unrepresentable} Saving it from the editor could change values you didn't edit, so it can't be edited here.`,
@@ -48,7 +51,7 @@ export function recordEditorText(
 			},
 		};
 	}
-	return { text };
+	return { text, records: shown };
 }
 
 function showBlobsAsText(record: Record<string, unknown>, blobAttributes: readonly string[]): Record<string, unknown> {

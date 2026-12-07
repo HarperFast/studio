@@ -1,17 +1,12 @@
-/** One edited record's merge payload: its primary key plus only the top-level attributes it changed. */
-export interface RecordAttributeChange {
+interface RecordAttributeChange {
 	record: Record<string, unknown>;
 	changed: string[];
 }
 
 /**
  * What an `update` save has to send: for each edited record, its key and the top-level attributes whose
- * value differs from the record the editor opened with. Records with no change are left out.
- *
- * Sending the whole record rewrote every attribute on every save — through JSON, a Map became `{}`, a
- * BigInt above 2^53 was rounded and binary became `{type, data}` (studio#1255) — and it also reverted any
- * other writer's change to an attribute this edit never touched. A merge only touches the attributes it
- * names, so naming just the edited ones leaves the rest exactly as stored.
+ * value differs from the record the editor opened with. Records with no change are left out. A merge only
+ * touches the attributes it names, so the rest stay exactly as stored, whatever their type.
  *
  * Removed attributes are not reported: dropping one needs `put` (see `removedRecordAttributes`), which
  * the editor routes before this is consulted. A change anywhere inside a top-level attribute sends that

@@ -4,6 +4,7 @@ import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { curryRecoverExpiredOperationToken } from '@/integrations/api/retryExpiredOperationToken';
 import { curryRetryGatewayErrors } from '@/integrations/api/retryGatewayErrors';
 import { installRestartGate } from '@/lib/restart/restartGate';
+import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
 import axios, { AxiosError } from 'axios';
 
 interface InstanceClient {
@@ -64,12 +65,9 @@ export function getInstanceClient(
 
 	const fabricConnect = !operationToken && !disableFabricConnect
 		&& (forceFabricConnect || authStore.checkForFabricConnect(id));
-	if (fabricConnect) {
-		if (id.startsWith('clu-')) {
-			baseURL = apiClient.defaults.baseURL + `/Cluster/${id}/operation`;
-		} else if (id.startsWith('ins-')) {
-			baseURL = apiClient.defaults.baseURL + `/HDBInstance/${id}/operation`;
-		}
+	const proxiedPath = fabricConnect ? proxiedOperationsPath(id) : undefined;
+	if (proxiedPath) {
+		baseURL = apiClient.defaults.baseURL + proxiedPath;
 	}
 
 	const client = axios.create({

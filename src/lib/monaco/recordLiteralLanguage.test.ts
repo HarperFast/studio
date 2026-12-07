@@ -118,6 +118,15 @@ describe('registerRecordLiteralLanguage', () => {
 			]);
 	});
 
+	it('shows the placeholder a view-only record writes for a value it cannot show as a comment', async () => {
+		expect(await tokenize('"tags": /* a Set value */,')).toEqual([
+			['"tags"', 'string.key.json'],
+			[':', 'delimiter.json'],
+			['/* a Set value */', 'comment.json'],
+			[',', 'delimiter.json'],
+		]);
+	});
+
 	it('does not read an escaped quote as the end of a key', async () => {
 		expect(await tokenize('"a\\"b": new Map()')).toEqual([
 			['"a\\"b"', 'string.key.json'],

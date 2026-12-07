@@ -228,11 +228,11 @@ export function AddTableRowModal({
 	);
 }
 
-/** Over JSON, the forms Harper coerces (an ISO string to a Date, a number to a BigInt); over CBOR, the types themselves. */
 function Literal({ children }: { children: string }) {
 	return <code className="whitespace-nowrap">{children}</code>;
 }
 
+/** Over JSON, the forms Harper coerces (an ISO string to a Date, a number to a BigInt); over CBOR, the types themselves. */
 function defaultByAttributeType(type: InstanceAttribute['type'], encoding: RecordEncoding) {
 	switch (type) {
 		case 'Date':

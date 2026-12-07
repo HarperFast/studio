@@ -36,6 +36,13 @@ const tokens: Monaco.languages.IMonarchLanguage = {
 			[/[{}()[\]]/, '@brackets'],
 			[/[,:.]/, 'delimiter'],
 			[/\s+/, 'white'],
+			// The placeholder a view-only record shows for a value it can't write out.
+			[/\/\*/, 'comment', '@comment'],
+		],
+		comment: [
+			[/[^*]+/, 'comment'],
+			[/\*\//, 'comment', '@pop'],
+			[/\*/, 'comment'],
 		],
 	},
 };
@@ -52,8 +59,8 @@ export function registerRecordLiteralLanguage(monaco: RecordLiteralMonaco): void
 	if (registered) {
 		return;
 	}
-	registered = true;
 	monaco.register({ id: RECORD_LITERAL_LANGUAGE_ID });
 	monaco.setLanguageConfiguration(RECORD_LITERAL_LANGUAGE_ID, languageConfiguration);
 	monaco.setMonarchTokensProvider(RECORD_LITERAL_LANGUAGE_ID, tokens);
+	registered = true;
 }

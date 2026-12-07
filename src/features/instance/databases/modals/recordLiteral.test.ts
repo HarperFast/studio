@@ -207,6 +207,30 @@ describe('tryParseRecordLiteral', () => {
 		}
 	});
 
+	it('refuses a number too large to store, which would become Infinity and then null', () => {
+		expect(parseError('{"n": 1e309}').message).toMatch(/Too large for a number/);
+		expect(parseError('{"n": -1e309}').message).toMatch(/Too large for a number/);
+		expect(parse('{"n": 1e308}')).toEqual({ n: 1e308 });
+	});
+
+	it('refuses a millisecond count outside the range a Date can hold', () => {
+		expect(parseError('{"when": new Date(1700000000000000000)}').message).toMatch(/Out of range for a date/);
+		expect(parse('{"when": new Date(8640000000000000)}')).toEqual({ when: new Date(8640000000000000) });
+	});
+
+	it('reads plain and escaped strings alike, and still refuses a raw control character', () => {
+		expect(parse('{"a": "plain", "b": "tab\\tquote\\"", "c": "\\u00e9"}')).toEqual({
+			a: 'plain',
+			b: 'tab\tquote"',
+			c: 'é',
+		});
+		expect(parseError('{"a": "line\nbreak"}').message).toMatch(/control characters/);
+	});
+
+	it('reads hex in either case', () => {
+		expect(parse('{"b": Uint8Array.fromHex("0aFf9C")}')).toEqual({ b: new Uint8Array([0x0a, 0xff, 0x9c]) });
+	});
+
 	it('only accepts undefined as a top-level attribute value, where Harper keeps it', () => {
 		expect(parseError('{"a": {"b": undefined}}').message).toMatch(/top-level attribute/);
 		expect(parseError('{"a": [undefined]}').message).toMatch(/top-level attribute/);
