@@ -8,7 +8,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
-	useNavigationVisibility: () => () => navigation.applications,
+	useStudioConfiguration: () => ({
+		configuration: { navigation: { applications: navigation.applications } },
+		isPending: navigation.pending,
+	}),
 }));
 vi.mock('@tanstack/react-router', () => {
 	const params = { organizationId: 'org-1', clusterId: 'cluster-1' };
@@ -23,7 +26,7 @@ vi.mock('@tanstack/react-router', () => {
 	};
 });
 
-const navigation = vi.hoisted(() => ({ applications: 'visible' }));
+const navigation = vi.hoisted(() => ({ applications: 'visible', pending: false }));
 const parsed = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock('@/features/instance/applications/lib/schema/parseSchema', async (importOriginal) => {
@@ -131,10 +134,11 @@ afterEach(() => {
 	instance.files = {};
 	instance.canWriteComponentFiles = true;
 	navigation.applications = 'visible';
+	navigation.pending = false;
 	parsed.count = 0;
 });
 
-async function openTableOptions(tableName: string) {
+async function openTableOptions(tableName: string, { linked = true } = {}) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={queryClient}>
@@ -143,9 +147,15 @@ async function openTableOptions(tableName: string) {
 	);
 	await screen.findByRole('cell', { name: 'b1' }, { timeout: 10_000 });
 	await vi.waitFor(() =>
-		expect(queryClient.getQueryState(['instance-1', 'schema-table-files'])?.status).toBe('success')
+		expect(queryClient.getQueryState(['instance-1', 'schema-relationships'])?.status).toBe('success')
 	);
-	expect(queryClient.getQueryState(['instance-1', 'schema-relationships'])?.status).toBe('success');
+	if (linked) {
+		await vi.waitFor(() =>
+			expect(queryClient.getQueryState(['instance-1', 'schema-table-files'])?.status).toBe('success')
+		);
+	} else {
+		expect(queryClient.getQueryState(['instance-1', 'schema-table-files'])?.status).not.toBe('success');
+	}
 	expect(instance.componentCalls).toBe(1);
 	fireEvent.pointerDown(screen.getByLabelText('Table options').closest('button')!, { button: 0, ctrlKey: false });
 	await screen.findByRole('menuitem', { name: 'Export CSV' });
@@ -193,7 +203,14 @@ describe('DatabaseTableView link to the schema file that declares the table', { 
 	it('offers nothing where the cluster hides Applications, whose index would drop the file', async () => {
 		instance.files = { library: 'type Book @table { id: ID @primaryKey }' };
 		navigation.applications = 'hidden';
-		await openTableOptions('Book');
+		await openTableOptions('Book', { linked: false });
+		expect(schemaLinks()).toEqual([]);
+	});
+
+	it('offers nothing until the cluster’s configuration says whether Applications is shown', async () => {
+		instance.files = { library: 'type Book @table { id: ID @primaryKey }' };
+		navigation.pending = true;
+		await openTableOptions('Book', { linked: false });
 		expect(schemaLinks()).toEqual([]);
 	});
 });

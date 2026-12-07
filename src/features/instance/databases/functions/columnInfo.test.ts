@@ -69,7 +69,7 @@ describe('describeColumn', () => {
 				'Relationship to many Track records',
 				'Found by Track.albumId',
 				'Read-only: resolved when read, never stored',
-				'Filter by a Track property (.id value); no sort',
+				'Filter by any Track property (e.g. .id value); no sort',
 			],
 		});
 		expect(
@@ -85,7 +85,7 @@ describe('describeColumn', () => {
 				'Relationship to one User record',
 				'Holds the User key in ownerId',
 				'Read-only: resolved when read, never stored',
-				'Filter by a User property (.id value); no sort',
+				'Filter by any User property (e.g. .id value); no sort',
 			],
 		});
 	});
@@ -94,7 +94,9 @@ describe('describeColumn', () => {
 		const owner = { attribute: 'owner', type: 'User', indexed: {} };
 		const info = relationship({ relatedTableName: 'User', isToMany: false, foreignKeyAttribute: 'ownerId' });
 		expect(columnOffer(owner, info)).toEqual({ sortable: true, filter: 'join' });
-		expect(describeColumn('owner', owner, info).notes).toContain('Filter by a User property (.id value), or sort');
+		expect(describeColumn('owner', owner, info).notes).toContain(
+			'Filter by any User property (e.g. .id value), or sort',
+		);
 	});
 
 	it('names no type for a property no schema declares', () => {

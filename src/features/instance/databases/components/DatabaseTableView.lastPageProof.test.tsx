@@ -13,7 +13,7 @@ import { DatabaseTableView } from './DatabaseTableView';
 // make, so a stubbed query would decide it for the test.
 
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
-	useNavigationVisibility: () => () => 'visible',
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};

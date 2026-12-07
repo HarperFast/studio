@@ -143,7 +143,8 @@ can be exported is smaller than before. Paging the read would bound both, at the
 
 Export JSON makes the same read and writes Harper's answer as it came
 ([`tableJsonBlob`](functions/tableJson.ts)), so a `BigInt` keeps its digits with no quoting. Only its
-outer brackets are checked: parsing it would hold every record beside the text.
+outer brackets are checked: parsing it would hold every record beside the text, so a malformed body that is
+still bracketed downloads as it came. Its peak is the text plus the `Blob`'s copy of it.
 
 ## Columns for undeclared properties come from the rows on screen
 

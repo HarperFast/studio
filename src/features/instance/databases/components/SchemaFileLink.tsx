@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { FileCodeIcon } from 'lucide-react';
 import { ComponentProps } from 'react';
 
-/** A menu item's link to one declaring file. Menus wrap it with `asChild`, so it takes their props. */
+/** Menus wrap it with `asChild`, so it takes their props. */
 export function SchemaFileLink({ links, schemaFile, ...props }: Omit<ComponentProps<'a'>, 'href'> & {
 	links: SchemaFileLinks;
 	schemaFile: SchemaFile;

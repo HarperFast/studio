@@ -10,7 +10,7 @@ import { DatabaseTableView } from './DatabaseTableView';
 // rendered cell the way it does in production.
 
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
-	useNavigationVisibility: () => () => 'visible',
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};

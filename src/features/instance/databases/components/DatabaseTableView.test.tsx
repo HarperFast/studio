@@ -26,7 +26,7 @@ const permissionState = vi.hoisted(() => ({
 const routerState = vi.hoisted(() => ({ params: {} as Record<string, string>, search: {} }));
 
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
-	useNavigationVisibility: () => () => 'visible',
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => routerState.params,

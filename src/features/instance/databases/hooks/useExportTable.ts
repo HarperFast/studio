@@ -69,7 +69,7 @@ export function useExportTable() {
 					pageSize: 1_000_000,
 					onlyIfCached: false,
 					getAttributes: buildExportGetAttributes(instanceTable),
-					// Parsed here, so an integer too large for a double keeps its digits.
+					// Text, so an integer too large for a double keeps its digits.
 					responseType: 'text' as const,
 				};
 				const read = conditions?.length

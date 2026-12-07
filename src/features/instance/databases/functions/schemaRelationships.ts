@@ -55,7 +55,6 @@ const DEFAULT_DATABASE = 'data';
 /** Backstop against pathological component trees; a real instance has a handful of schemas. */
 const MAX_SCHEMA_FILES = 25;
 
-/** Every component `.graphql` file, read and parsed once for both maps below. */
 function getComponentSchemasQueryOptions(params: InstanceClientIdConfig) {
 	return queryOptions({
 		queryKey: [params.entityId, 'component-schemas'] as const,
@@ -133,7 +132,7 @@ function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ proje
 	return files;
 }
 
-/** Parse schema sources into relationship declarations, resolving type names to table names. */
+/** For tests: production builds this map from the shared component-schemas query. */
 export function parseSchemaRelationships(sources: string[]): SchemaRelationshipMap {
 	return relationshipMap(sources.flatMap(schemaTables));
 }
@@ -190,8 +189,8 @@ function relationshipMap(declaredTables: readonly SchemaTable[]): SchemaRelation
 }
 
 /**
- * Which component files declare each table. A table can be declared in more than one (two components
- * that both define it), so every file is kept, in the order the component tree lists them.
+ * For tests: production builds this map from the shared component-schemas query. A table can be declared
+ * in more than one file, so every file is kept, in the order the component tree lists them.
  */
 export function parseSchemaTableFiles(
 	sources: ReadonlyArray<SchemaFile & { source: string }>,

@@ -11,7 +11,7 @@ import { DatabaseTableView } from './DatabaseTableView';
 // and deep-link case (#1856). Navigating from the tree finds the table in the map at mount instead.
 
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
-	useNavigationVisibility: () => () => 'visible',
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};

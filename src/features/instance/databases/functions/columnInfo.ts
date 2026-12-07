@@ -12,13 +12,11 @@ export interface ColumnInfo {
 // A filter value is text; it can't describe binary content.
 const UNFILTERABLE_TYPES: ReadonlySet<string> = new Set(['Blob', 'Bytes']);
 
-/** What the grid lets a column do. A relationship filter is a join on the related table's property. */
-export interface ColumnOffer {
+interface ColumnOffer {
 	sortable: boolean;
 	filter: 'index' | 'scan' | 'join' | 'none';
 }
 
-/** The one place a browse column's sort and filter are decided, so its hover text can't disagree. */
 export function columnOffer(
 	attribute: InstanceAttribute | undefined,
 	relationshipInfo?: RelationshipAttributeInfo,
@@ -63,7 +61,7 @@ export function describeColumn(
 		}
 		notes.push('Read-only: resolved when read, never stored');
 		notes.push(
-			`Filter by a ${relatedTableName} property (.${relatedPrimaryKey} value)${
+			`Filter by any ${relatedTableName} property (e.g. .${relatedPrimaryKey} value)${
 				offer.sortable ? ', or sort' : '; no sort'
 			}`,
 		);

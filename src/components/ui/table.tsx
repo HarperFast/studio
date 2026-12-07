@@ -226,15 +226,19 @@ export function TableCaption({ className, ...props }: React.ComponentProps<'capt
 	);
 }
 
-// The trigger is the header's focusable element, so keyboard focus opens the tooltip as hover does.
 function HeadTitleTooltip({ content, children }: { content: React.ReactNode; children: React.ReactElement }) {
 	if (!content) {
 		return children;
 	}
+	// It opens over the filter row and first rows, so leaving the header closes it and clicks pass through.
 	return (
-		<Tooltip delayDuration={TITLE_TOOLTIP_DELAY_MS}>
+		<Tooltip delayDuration={TITLE_TOOLTIP_DELAY_MS} disableHoverableContent>
 			<TooltipTrigger asChild>{children}</TooltipTrigger>
-			<TooltipContent side="bottom" align="start" className="flex max-w-72 flex-col gap-1 p-3 text-left">
+			<TooltipContent
+				side="bottom"
+				align="start"
+				className="pointer-events-none flex max-w-72 flex-col gap-1 p-3 text-left"
+			>
 				{content}
 			</TooltipContent>
 		</Tooltip>

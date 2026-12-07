@@ -910,4 +910,13 @@ describe('TableView column info', () => {
 		expect(document.activeElement).toBe(title);
 		expect(screen.getAllByText('Not indexed: no sort').length).toBeGreaterThan(0);
 	});
+
+	it('closes a column’s info as soon as the pointer leaves the header, so it never covers a row being clicked', () => {
+		render(<InfoHarness />);
+		const sortButton = screen.getByRole('button', { name: 'id' });
+		act(() => sortButton.focus());
+		expect(screen.getAllByText('Primary key').length).toBeGreaterThan(0);
+		fireEvent.pointerLeave(sortButton);
+		expect(screen.queryByText('Primary key')).toBeNull();
+	});
 });

@@ -12,7 +12,7 @@ import { DatabaseTableView } from './DatabaseTableView';
 // starts only hangs against a grid that waits for one, so stubbing either side hides it.
 
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
-	useNavigationVisibility: () => () => 'visible',
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
