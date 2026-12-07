@@ -249,6 +249,18 @@ describe(ClusterHome, () => {
 		expect(description).toContain('ask an organization admin to start or restart it in safe mode');
 	});
 
+	it('ends a bare server reason with a period before appending the safe-mode hint', async () => {
+		viewer.update = false;
+		viewer.instanceUpdate = false;
+		viewer.readOnlyConnect = true;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('Cluster is not active'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][1].description).toMatch(/[.!?] If an instance is stopped/);
+	});
+
 	it('stays quiet when a sign-out interrupts connecting', async () => {
 		const connect = vi.spyOn(authStore, 'establishFabricConnectAuth')
 			.mockRejectedValue(Object.assign(new Error('signed out'), { name: 'SignedOutWhileConnectingError' }));

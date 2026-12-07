@@ -140,7 +140,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 			} else {
 				const { title, description } = describeError(err);
 				toast.error(`Read-only access unavailable: ${title}`, {
-					description: [description, safeModeHint].filter(Boolean).join(' ') || undefined,
+					description: [description?.replace(/[^.!?]$/, '$&.'), safeModeHint].filter(Boolean).join(' ') || undefined,
 				});
 			}
 		} finally {
