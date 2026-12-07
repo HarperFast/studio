@@ -1,24 +1,54 @@
 import { execFileSync } from 'node:child_process';
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileOptions, locateInFeatures, resolveSpecifier } from './feature-boundaries.js';
+import { locateInFeatures, resolveSpecifier } from './feature-boundaries.js';
 
 const REPO = resolve(import.meta.dirname, '../..');
 const PLUGIN = resolve(import.meta.dirname, 'feature-boundaries.js');
 // The bin is a node script; running it through node keeps the test off the POSIX `.bin` shim.
 const OXLINT = resolve(REPO, 'node_modules/oxlint/bin/oxlint');
 const RULE = 'feature-boundaries/no-internal-imports';
+const MESSAGE = /is internal to the (\S+) feature\. .* add '(.+)' to \S+ public list/;
+
+/**
+ * Lint `target` under `cwd` with only this rule enabled, through the real oxlint: it is the only
+ * way to prove the rule still works against oxlint's own AST, which is where breakage would come from.
+ *
+ * @returns {{ at: string, message: string }[]}
+ */
+function lint(cwd, ruleOptions, target) {
+	const configDir = mkdtempSync(join(tmpdir(), 'feature-boundaries-config-'));
+	try {
+		const config = join(configDir, '.oxlintrc.json');
+		writeFileSync(config, JSON.stringify({ jsPlugins: [PLUGIN], rules: { [RULE]: ['error', ruleOptions] } }));
+		let stdout;
+		try {
+			stdout = execFileSync(process.execPath, [OXLINT, '-c', config, '--format', 'json', target], {
+				cwd,
+				encoding: 'utf8',
+				maxBuffer: 64 * 1024 * 1024,
+			});
+		} catch (error) {
+			// A run that reports anything exits non-zero; the report is still on stdout.
+			stdout = error.stdout;
+			if (!stdout) {
+				throw error;
+			}
+		}
+		return JSON.parse(stdout).diagnostics
+			.filter((diagnostic) => diagnostic.code === 'feature-boundaries(no-internal-imports)')
+			.map((diagnostic) => ({
+				at: `${relative(cwd, resolve(cwd, diagnostic.filename)).replaceAll('\\', '/')}:${
+					diagnostic.labels[0].span.line
+				}`,
+				message: diagnostic.message,
+			}));
+	} finally {
+		rmSync(configDir, { recursive: true, force: true });
+	}
+}
 
 // Each fixture line ends `// bad` when the rule must report it and `// ok` when it must not.
 const FIXTURES = {
@@ -41,7 +71,11 @@ const FIXTURES = {
 		'vi.importActual(`@/features/auth/p`); // bad',
 		"other.mock('@/features/auth/q'); // ok",
 		"import 'react'; // ok",
-		'export const used = [a, b, i, j, k, l, m, n, o];',
+		"import { r } from '@/features/auth/hooks/'; // ok",
+		"vi['mock']('@/features/auth/s'); // bad",
+		"vi[name]('@/features/auth/t'); // ok",
+		"import { up } from '..'; // ok",
+		'export const used = [a, b, i, j, k, l, m, n, o, r, up];',
 	],
 	'src/features/instance/deep/nested.ts': [
 		"import { t } from '../../auth/t'; // bad",
@@ -72,44 +106,11 @@ describe('feature-boundaries/no-internal-imports under oxlint', () => {
 
 	beforeAll(() => {
 		dir = mkdtempSync(join(tmpdir(), 'feature-boundaries-'));
-		writeFileSync(
-			join(dir, '.oxlintrc.json'),
-			JSON.stringify({
-				jsPlugins: [PLUGIN],
-				rules: {
-					[RULE]: ['error', {
-						groups: [['cluster', 'clusters']],
-						public: { auth: ['store/authStore', 'hooks'] },
-					}],
-				},
-			}),
-		);
 		for (const [file, lines] of Object.entries(FIXTURES)) {
 			mkdirSync(dirname(join(dir, file)), { recursive: true });
 			writeFileSync(join(dir, file), lines.join('\n'));
 		}
-
-		let stdout;
-		try {
-			stdout = execFileSync(process.execPath, [OXLINT, '-c', '.oxlintrc.json', '--format', 'json', 'src'], {
-				cwd: dir,
-				encoding: 'utf8',
-			});
-		} catch (error) {
-			// The rule is an error, so a correct run exits non-zero; the report is still on stdout.
-			stdout = error.stdout;
-			if (!stdout) {
-				throw error;
-			}
-		}
-		reports = JSON.parse(stdout).diagnostics
-			.filter((diagnostic) => diagnostic.code === 'feature-boundaries(no-internal-imports)')
-			.map((diagnostic) => ({
-				at: `${relative(dir, resolve(dir, diagnostic.filename)).replaceAll('\\', '/')}:${
-					diagnostic.labels[0].span.line
-				}`,
-				message: diagnostic.message,
-			}));
+		reports = lint(dir, { groups: [['cluster', 'clusters']], public: { auth: ['store/authStore', 'hooks'] } }, 'src');
 	});
 
 	afterAll(() => {
@@ -140,6 +141,8 @@ describe('feature-boundaries helpers', () => {
 		});
 		expect(locateInFeatures('src/features/auth/index.tsx')).toEqual({ feature: 'auth', module: 'index' });
 		expect(locateInFeatures('src/features/auth')).toEqual({ feature: 'auth', module: 'index' });
+		expect(locateInFeatures('src/features/auth/hooks/')).toEqual({ feature: 'auth', module: 'hooks' });
+		expect(locateInFeatures('src/features/')).toBeNull();
 		expect(locateInFeatures('src/lib/cn.ts')).toBeNull();
 	});
 
@@ -151,8 +154,7 @@ describe('feature-boundaries helpers', () => {
 	});
 });
 
-// The public list is the contract between features, so it must name only modules that exist and
-// that another feature actually uses. A stale entry is how an internal quietly becomes public.
+// A stale entry is how an internal module quietly becomes public.
 describe('the public list in .oxlintrc.json', () => {
 	const options = JSON.parse(readFileSync(join(REPO, '.oxlintrc.json'), 'utf8')).rules[RULE][1];
 	const featuresDir = join(REPO, 'src/features');
@@ -165,41 +167,32 @@ describe('the public list in .oxlintrc.json', () => {
 		expect(features).toEqual(expect.arrayContaining([...options.groups.flat(), ...Object.keys(options.public)]));
 	});
 
-	it('names only modules that exist', () => {
-		const missing = entries.filter((entry) => {
-			const base = entry.replace(/\/index$/, '');
-			return !['.ts', '.tsx', '/index.ts', '/index.tsx'].some((ext) => existsSync(join(featuresDir, base + ext)));
-		});
-		expect(missing).toEqual([]);
-	});
-
-	it('names only modules another feature imports', () => {
-		const compiled = compileOptions(options);
-		const specifier =
-			/(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"`]([^'"`]+)['"`]|import\s+['"]([^'"]+)['"]|vi\.\w+\(\s*['"`]([^'"`]+)['"`]/g;
-		const used = new Set();
+	it('names each module the way the rule does, and only modules that exist', () => {
+		const modules = new Set();
 		const walk = (path) => {
 			for (const name of readdirSync(path)) {
 				const child = join(path, name);
 				if (statSync(child).isDirectory()) {
 					walk(child);
-					continue;
-				}
-				if (!/\.[cm]?[jt]sx?$/.test(name)) {
-					continue;
-				}
-				const importer = relative(REPO, child).replaceAll('\\', '/');
-				const own = compiled.ownerOf(locateInFeatures(importer).feature);
-				for (const match of readFileSync(child, 'utf8').matchAll(specifier)) {
-					const resolved = resolveSpecifier(importer, match.slice(1).find(Boolean));
-					const target = resolved && locateInFeatures(resolved);
-					if (target && compiled.ownerOf(target.feature) !== own) {
-						used.add(`${target.feature}/${target.module}`);
-					}
+				} else {
+					const located = locateInFeatures(relative(REPO, child).replaceAll('\\', '/'));
+					modules.add(`${located.feature}/${located.module}`);
 				}
 			}
 		};
 		walk(featuresDir);
+		expect(entries.filter((entry) => !modules.has(entry))).toEqual([]);
+	});
+
+	it('names only modules another feature imports', () => {
+		// With nothing public, the rule reports every cross-feature import there is.
+		const used = new Set(
+			lint(REPO, { groups: options.groups, public: {} }, 'src/features').map((report) => {
+				const [, feature, module] = report.message.match(MESSAGE);
+				return `${feature}/${module}`;
+			}),
+		);
+		expect(used.size).toBeGreaterThan(0);
 		expect(entries.filter((entry) => !used.has(entry))).toEqual([]);
 	});
 });

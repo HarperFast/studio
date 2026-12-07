@@ -53,7 +53,8 @@ When `pnpm lint` reports a new reach-in, choose one:
   left `organization/serviceAccounts` this way (#1496), and `formatValue` left status analytics in
   #1494.
 - Add it to the owning feature's public list if it really is that feature's API (a query, a store, a
-  route, an embeddable panel). This makes the module part of the feature's contract.
+  route, an embeddable panel). This makes the module part of the feature's contract. An entry names
+  one module, not a directory: `hooks` covers `hooks.ts` or `hooks/index.ts`, never `hooks/foo`.
 
 The plugin's test fails if a public entry names a module that doesn't exist or that no other feature
 imports. So when you rename a public module or remove its last outside importer, update the list in
