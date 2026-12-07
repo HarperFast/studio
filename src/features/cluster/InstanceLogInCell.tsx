@@ -33,8 +33,7 @@ export function InstanceLogInCell(
 
 	const isDown = isOperationsProxyRefused(instance.status) && containerActionsForStatus(instance.status).start;
 	if (operationsUrl && isDown && canFabricConnect && !isSelfManaged) {
-		// Keyed so neither a table re-sort nor a status change swaps the instance or action under an open dialog.
-		return <DownInstanceConnectHelp key={`${instance.id}:${instance.status}`} instance={instance} />;
+		return <DownInstanceConnectHelp key={instance.id} instance={instance} />;
 	}
 
 	// A stopped / mid-transition instance, or one without an address yet, isn't reachable — you can't

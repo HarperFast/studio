@@ -17,8 +17,6 @@ vi.mock('./InstanceLogInCell', () => ({ InstanceLogInCell: () => null }));
 vi.mock('./InstanceRowContextMenu', () => ({
 	InstanceRowContextMenu: ({ children }: { children?: ReactNode }) => children,
 }));
-// Stands in for the row menu, whose open safe-mode confirmation is component state: it records the instance
-// it was mounted for, as that confirmation's pending action effectively does.
 vi.mock('./InstanceActionsMenu', () => ({
 	InstanceActionsMenu: ({ instance }: { instance: Instance }) => {
 		const [mountedFor] = useState(instance.id);

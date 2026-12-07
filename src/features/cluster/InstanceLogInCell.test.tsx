@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { Instance, User } from '@/integrations/api/api.patch';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InstanceLogInCell } from './InstanceLogInCell';
@@ -87,9 +87,10 @@ describe(InstanceLogInCell, () => {
 		expect(screen.queryByRole('dialog')).toBeNull();
 	});
 
-	it('closes an open help dialog when the instance moves from stopped to an error state', () => {
+	it('closes an open help dialog, returning focus to its button, when the instance moves from stopped to an error state', async () => {
 		state.user = member(true);
 		const { rerender } = renderCell('STOPPED');
+		help()!.focus();
 		fireEvent.click(help()!);
 		expect(screen.getByText(/while it's stopped/)).toBeTruthy();
 		rerender(
@@ -98,7 +99,8 @@ describe(InstanceLogInCell, () => {
 				instance={{ id: 'ins-c', name: 'primary', status: 'ERROR', instanceFqdn: 'ins-c.example.com' } as Instance}
 			/>,
 		);
-		expect(screen.queryByRole('dialog')).toBeNull();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(document.activeElement).toBe(help());
 	});
 
 	it.each(['STOPPING', 'STARTING', 'RESTARTING'])('waits out %s without offering help', (status) => {

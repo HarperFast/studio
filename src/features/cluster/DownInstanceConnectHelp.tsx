@@ -26,6 +26,11 @@ export function DownInstanceConnectHelp({ instance }: { readonly instance: Insta
 	const isStopped = instance.status === 'STOPPED';
 	const action = isStopped ? 'start' : 'restart';
 	const verb = isStopped ? 'Start' : 'Restart';
+	const [openedFor, setOpenedFor] = useState(action);
+	if (openedFor !== action) {
+		setOpenedFor(action);
+		setOpen(false);
+	}
 	const state = isStopped ? 'stopped' : instance.status === 'FAILED' ? 'in a failed state' : 'in an error state';
 
 	const runAndClose = (safeMode: boolean) => {
