@@ -3,24 +3,14 @@
  * Accepts an array of objects or a single object (wrapped into a one-record array).
  * Throws a user-facing Error for anything else.
  */
-// Overflow needs a three-digit exponent or, as JSON forbids leading zeros, 210 integer digits under a
-// two-digit one; most files have neither and skip the slower reviver.
-const MAY_OVERFLOW = /[eE][+-]?\d{3}|\d{210}/;
-
 export function parseJsonRecords(text: string): object[] {
 	let parsed: unknown;
-	let overflowed = false;
 	try {
-		parsed = MAY_OVERFLOW.test(text)
-			? JSON.parse(text, (_key, value: unknown) => {
-				overflowed ||= typeof value === 'number' && !Number.isFinite(value);
-				return value;
-			})
-			: JSON.parse(text);
+		parsed = JSON.parse(text);
 	} catch {
 		throw new Error('The file is not valid JSON.');
 	}
-	if (overflowed) {
+	if (hasNonFiniteNumber(parsed)) {
 		throw new Error('The file has a number too large to store; write it as a string instead.');
 	}
 	const records = Array.isArray(parsed) ? parsed : [parsed];
@@ -31,4 +21,21 @@ export function parseJsonRecords(text: string): object[] {
 		throw new Error('The JSON file must contain an object or an array of objects.');
 	}
 	return records as object[];
+}
+
+// JSON has no Infinity, so one in the parsed tree is a number too large for a double.
+function hasNonFiniteNumber(root: unknown): boolean {
+	const pending = [root];
+	while (pending.length) {
+		const value = pending.pop();
+		if (typeof value === 'number' && !Number.isFinite(value)) {
+			return true;
+		}
+		if (value !== null && typeof value === 'object') {
+			for (const child of Object.values(value)) {
+				pending.push(child);
+			}
+		}
+	}
+	return false;
 }
