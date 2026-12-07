@@ -1,13 +1,12 @@
 /** @vitest-environment jsdom */
 import type { Instance, User } from '@/integrations/api/api.patch';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DownInstanceConnectHelp } from './DownInstanceConnectHelp';
 
 const ORG = 'org-a';
 const state = vi.hoisted(() => ({ user: null as unknown, run: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: 'org-a', clusterId: 'clu-b' }) }));
-// Only the signed-in user is faked, so the real permission hook decides who may start the instance.
 vi.mock(
 	'@/hooks/useAuth',
 	async importOriginal => ({
@@ -69,6 +68,21 @@ describe(DownInstanceConnectHelp, () => {
 		expect(screen.queryByRole('button', { name: 'Start in safe mode' })).toBeNull();
 		fireEvent.click(screen.getByRole('button', { name: 'Restart in safe mode' }));
 		expect(state.run).toHaveBeenCalledWith('restart', { safeMode: true, label: 'Restarting in safe mode' });
+	});
+
+	it('says a FAILED instance failed rather than calling it an error state', () => {
+		state.user = member('admin');
+		openHelp('FAILED');
+		expect(screen.getByText(/while it's in a failed state/)).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Restart in safe mode' })).toBeTruthy();
+	});
+
+	it('returns keyboard focus to the button that opened it', async () => {
+		state.user = member('admin');
+		openHelp('STOPPED');
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'How to connect to primary instance' }));
 	});
 
 	it('tells a member who cannot start it to ask an organization admin', () => {

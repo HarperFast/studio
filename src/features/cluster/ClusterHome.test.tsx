@@ -205,7 +205,7 @@ describe(ClusterHome, () => {
 	});
 
 	it.each([
-		[true, 'start or restart it in safe mode from Cluster actions'],
+		[true, 'start or restart that instance in safe mode from the Instances page'],
 		[false, 'ask an organization admin to start it in safe mode'],
 	])('points an updater at safe mode when connecting fails (may run container ops: %s)', async (ops, hint) => {
 		viewer.containerOps = ops;

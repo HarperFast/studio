@@ -16,7 +16,9 @@ import { authStore } from '@/features/auth/store/authStore';
 import { allClusterInstancesRunning } from '@/features/cluster/allInstancesRunning';
 import { ClusterTerminated } from '@/features/cluster/components/ClusterTerminated';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
-import { Instance } from '@/integrations/api/api.patch';
+import { useStaffPermission } from '@/hooks/useAuth';
+import { useContainerOpsPermission, useOrganizationClusterInstancePermissions } from '@/hooks/usePermissions';
+import { Cluster, Instance } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { UsernameSignInSchema } from '@/integrations/api/instance/auth/signInSchema';
 import { getInstanceHealthQueryOptions } from '@/integrations/api/instance/status/getInstanceHealth';
@@ -219,18 +221,7 @@ export function ClusterInstanceSignIn() {
 									<ol className="list-decimal ml-8 mt-2">
 										<li>Is the server running?</li>
 										{cluster && !isLocalStudio && !clusterIsSelfManaged(cluster) && (
-											<li>
-												Is an application keeping Harper from starting? Restart in safe mode from the{' '}
-												<Link
-													to={buildAbsoluteLinkToPage(
-														{ organizationId: cluster.organizationId, clusterId: cluster.id },
-														'instances',
-													)}
-													className="underline"
-												>
-													Instances page
-												</Link>, then Fabric Connect to read the logs.
-											</li>
+											<SafeModeLogsHint cluster={cluster} />
 										)}
 										<li>
 											Have you{' '}
@@ -299,5 +290,34 @@ export function ClusterInstanceSignIn() {
 				</div>
 			</div>
 		</>
+	);
+}
+
+function SafeModeLogsHint({ cluster }: { readonly cluster: Cluster }) {
+	const canRunContainerOps = useContainerOpsPermission(cluster.organizationId);
+	const { update } = useOrganizationClusterInstancePermissions(cluster.organizationId, cluster.id);
+	const canFabricConnect = useStaffPermission('cluster:connectReadOnly') || update;
+	if (!canFabricConnect) {
+		return null;
+	}
+	const instancesPage = (
+		<Link
+			to={buildAbsoluteLinkToPage({ organizationId: cluster.organizationId, clusterId: cluster.id }, 'instances')}
+			className="underline"
+		>
+			Instances page
+		</Link>
+	);
+	return (
+		<li>
+			Is an application keeping Harper from starting? {canRunContainerOps
+				? <>Start or restart it in safe mode from the {instancesPage}, then Fabric Connect to read the logs.</>
+				: (
+					<>
+						Ask an organization admin to start it in safe mode, then Fabric Connect from the {instancesPage}{' '}
+						to read the logs.
+					</>
+				)}
+		</li>
 	);
 }

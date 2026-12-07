@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button';
-import { isStoppedOrTransitioning } from '@/components/ui/utils/badgeStatus';
+import { isOperationsProxyRefused, isStoppedOrTransitioning } from '@/components/ui/utils/badgeStatus';
 import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { containerActionsForStatus } from '@/features/cluster/containerActionsForStatus';
@@ -31,10 +31,10 @@ export function InstanceLogInCell(
 		await signOutOfInstance({ instance, instanceClient });
 	}, [instance, instanceClient]);
 
-	// STOPPED, ERROR and FAILED: at rest, but central manager won't proxy operations to them.
-	const isDown = containerActionsForStatus(instance.status).start;
-	if (operationsUrl && isDown && canFabricConnect && !isSelfManaged) {
-		return <DownInstanceConnectHelp instance={instance} />;
+	const isDown = isOperationsProxyRefused(instance.status) && containerActionsForStatus(instance.status).start;
+	if (isDown && canFabricConnect && !isSelfManaged) {
+		// Keyed so a table re-sort never hands an open dialog, and its Start button, to another row.
+		return <DownInstanceConnectHelp key={instance.id} instance={instance} />;
 	}
 
 	// A stopped / mid-transition instance, or one without an address yet, isn't reachable — you can't

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { Instance, User } from '@/integrations/api/api.patch';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InstanceLogInCell } from './InstanceLogInCell';
@@ -40,11 +40,11 @@ const member = (update: boolean) =>
 		},
 	}) as unknown as User;
 
-function renderCell(status: string, { isSelfManaged = false } = {}) {
-	render(
+function renderCell(status: string, { isSelfManaged = false, instanceFqdn = 'ins-c.example.com' } = {}) {
+	return render(
 		<InstanceLogInCell
 			isSelfManaged={isSelfManaged}
-			instance={{ id: 'ins-c', name: 'primary', status, instanceFqdn: 'ins-c.example.com' } as Instance}
+			instance={{ id: 'ins-c', name: 'primary', status, instanceFqdn } as Instance}
 		/>,
 	);
 }
@@ -64,6 +64,26 @@ describe(InstanceLogInCell, () => {
 		renderCell(status);
 		expect(help()).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Fabric Connect' })).toBeNull();
+	});
+
+	it('explains how to connect to a down instance that has no address yet', () => {
+		state.user = member(true);
+		renderCell('ERROR', { instanceFqdn: '' });
+		expect(help()).toBeTruthy();
+	});
+
+	it('closes an open help dialog when its row is replaced by another instance', () => {
+		state.user = member(true);
+		const { rerender } = renderCell('STOPPED');
+		fireEvent.click(help()!);
+		expect(screen.getByRole('dialog', { name: 'Connect to primary' })).toBeTruthy();
+		rerender(
+			<InstanceLogInCell
+				isSelfManaged={false}
+				instance={{ id: 'ins-d', name: 'secondary', status: 'ERROR', instanceFqdn: 'ins-d.example.com' } as Instance}
+			/>,
+		);
+		expect(screen.queryByRole('dialog')).toBeNull();
 	});
 
 	it.each(['STOPPING', 'STARTING', 'RESTARTING'])('waits out %s without offering help', (status) => {

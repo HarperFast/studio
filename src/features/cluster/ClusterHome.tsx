@@ -129,8 +129,8 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 			if (update) {
 				toast.error('Could not connect to this cluster through Fabric Connect.', {
 					description: canRunContainerOps
-						? 'If it is stopped, or an application keeps Harper from starting, start or restart it in safe mode from Cluster actions, then connect again to read its logs.'
-						: 'If it is stopped, or an application keeps Harper from starting, ask an organization admin to start it in safe mode, then connect again to read its logs.',
+						? 'If an instance is stopped, or an application keeps Harper from starting, start or restart that instance in safe mode from the Instances page, then Fabric Connect to it to read its logs.'
+						: 'If an instance is stopped, or an application keeps Harper from starting, ask an organization admin to start it in safe mode, then Fabric Connect to it from the Instances page to read its logs.',
 				});
 			} else {
 				const { title, description } = describeError(err);
