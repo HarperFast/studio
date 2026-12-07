@@ -143,6 +143,19 @@ describe('formatRecordLiteralForViewing', () => {
 		expect(formatRecordLiteralForViewing(records)).toEqual({ text: formatRecordLiteral(records) });
 	});
 
+	it('opens a record holding an own __proto__ key view-only, since the parser would refuse it', () => {
+		const { text, unrepresentable } = formatRecordLiteralForViewing(JSON.parse('[{"id": 1, "__proto__": {"x": 1}}]'));
+
+		expect(text).toContain('/* a property named __proto__ */');
+		expect(unrepresentable).toMatch(/__proto__/);
+	});
+
+	it('reports binary already shown as text that is over the budget on its own', () => {
+		expect(formatRecordLiteralForViewing([{ id: 1, notes: 'text' }], MAX_EDITABLE_BYTES + 1).unrepresentable)
+			.toMatch(/more than 1 MiB of binary data/);
+		expect(formatRecordLiteralForViewing([{ id: 1 }], MAX_EDITABLE_BYTES).unrepresentable).toBeUndefined();
+	});
+
 	it('names what it cannot hold in a comment, and reports the first one', () => {
 		const { text, unrepresentable } = formatRecordLiteralForViewing([
 			{ id: 1, tags: new Set(['a']), ratio: Number.NaN, list: [undefined] },

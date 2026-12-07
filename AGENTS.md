@@ -570,7 +570,9 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   (`integrations/api/instance/database/recordEncoding.ts`) reads the client's own `baseURL`. Through
   Fabric's proxy, host manager forwards the operation as `JSON.stringify` with a fixed
   `Content-Type: application/json` (host-manager `proxyOperationToInstance`, `helpers/common.js`), so
-  that path stays JSON and Save refuses a value JSON can't carry. A missing or relative `baseURL`
+  that path stays JSON and Save refuses a value JSON can't carry. A removal there rewrites the whole
+  record from its JSON read, so it is refused when the record holds a number past 2^53, which may be a
+  rounded BigInt (`refuseRoundedNumbers`). A missing or relative `baseURL`
   (production Local Studio) counts as direct, which is why this isn't `isDirectOperationsUrl`: that
   one fails closed on it. Both test the path with `isProxiedOperationsPath`, and `getInstanceClient`
   builds it with `proxiedOperationsPath` (`lib/urls/isDirectOperationsUrl.ts`), so they can't drift.

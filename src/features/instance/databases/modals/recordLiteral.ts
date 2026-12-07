@@ -52,10 +52,14 @@ export function formatRecordLiteralForViewing(
 	textBytes = 0,
 ): { text: string; unrepresentable?: string } {
 	let unrepresentable: string | undefined;
-	const text = formatValue(value, '', 0, rootRole(value), { open: new Set(), bytes: textBytes }, (description) => {
+	const walk: Walk = { open: new Set(), bytes: textBytes };
+	const text = formatValue(value, '', 0, rootRole(value), walk, (description) => {
 		unrepresentable ??= new UnrepresentableValueError(description).message;
 		return `/* ${description} */`;
 	});
+	if (walk.bytes > MAX_EDITABLE_BYTES) {
+		unrepresentable ??= new UnrepresentableValueError(tooMuchBinary()).message;
+	}
 	return { text, unrepresentable };
 }
 
@@ -110,7 +114,7 @@ function formatValue(
 	if (value instanceof Uint8Array) {
 		walk.bytes += value.byteLength;
 		if (walk.bytes > MAX_EDITABLE_BYTES) {
-			return fail(`more than ${MAX_EDITABLE_BYTES / (1 << 20)} MiB of binary data`);
+			return fail(tooMuchBinary());
 		}
 		return `Uint8Array.fromHex("${bytesToHex(value)}")`;
 	}
@@ -154,6 +158,9 @@ function formatValue(
 		if (keys.length === 0) {
 			return '{}';
 		}
+		if (keys.includes('__proto__')) {
+			return fail('a property named __proto__');
+		}
 		const propertyRole = role === 'record' ? 'attribute' : 'nested';
 		return `{\n${
 			keys.map((key) =>
@@ -165,6 +172,10 @@ function formatValue(
 	} finally {
 		walk.open.delete(value);
 	}
+}
+
+function tooMuchBinary(): string {
+	return `more than ${MAX_EDITABLE_BYTES / (1 << 20)} MiB of binary data`;
 }
 
 const BYTE_HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));

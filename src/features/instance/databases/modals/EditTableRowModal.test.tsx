@@ -363,6 +363,25 @@ describe('EditTableRowModal', () => {
 		// No confirmation any more: a `put` is one atomic write that keeps `__createdtime__`, so there
 		// is nothing left to warn about. The earlier delete-then-insert needed the prompt because it
 		// could leave the record deleted.
+		it('refuses over JSON when the record holds a number past 2^53, which the read may have rounded', () => {
+			const onReplaceRecord = vi.fn();
+			const data = [{ id: 'abc-123', name: 'Ada', big: 2 ** 53 + 2 }];
+			renderAddressableModal({ onReplaceRecord, data });
+
+			edit('[{"id":"abc-123","big":9007199254740994}]');
+			fireEvent.click(saveButton());
+
+			expect(onReplaceRecord).not.toHaveBeenCalled();
+			expect(toast.error).toHaveBeenCalledWith('Removing an attribute would round big', expect.anything());
+			cleanup();
+
+			renderAddressableModal({ onReplaceRecord, data, encoding: 'cbor' });
+			edit('[{"id":"abc-123","big":9007199254740994}]');
+			fireEvent.click(saveButton());
+
+			expect(onReplaceRecord).toHaveBeenCalledTimes(1);
+		});
+
 		it('saves without asking for confirmation', () => {
 			const onReplaceRecord = vi.fn();
 			renderAddressableModal({ onReplaceRecord });

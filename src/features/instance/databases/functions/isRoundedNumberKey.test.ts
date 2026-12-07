@@ -7,6 +7,8 @@ describe('isRoundedNumberKey', () => {
 		expect(isRoundedNumberKey(-(2 ** 53))).toBe(true);
 		expect(isRoundedNumberKey(Number(9007199254740993n))).toBe(true);
 		expect(isRoundedNumberKey(['a', 2 ** 53])).toBe(true);
+		expect(isRoundedNumberKey(Infinity)).toBe(true);
+		expect(isRoundedNumberKey(-Infinity)).toBe(true);
 	});
 
 	it('passes every key the grid can name exactly', () => {

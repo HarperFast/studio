@@ -6,7 +6,7 @@ import { isSyntheticAttribute } from '@/features/instance/databases/functions/re
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
-import { isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
+import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
 import {
 	preloadRecordCodec,
@@ -112,11 +112,16 @@ export function AddTableRowModal({
 		}).then(
 			(response) => {
 				void refreshTable();
-				if (!Array.isArray(response.inserted_hashes) || isMalformedHashes(response.skipped_hashes)) {
+				const inserted: unknown = response?.inserted_hashes;
+				const skippedAnswer: unknown = response?.skipped_hashes ?? [];
+				if (
+					!Array.isArray(inserted) || !Array.isArray(skippedAnswer)
+					|| inserted.length + skippedAnswer.length !== records.length
+				) {
 					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });
 					return;
 				}
-				const skipped = response.skipped_hashes ?? [];
+				const skipped = skippedAnswer.map(String);
 				if (mounted.current) {
 					if (!skipped.length) {
 						setIsModalOpen(false);
@@ -129,8 +134,7 @@ export function AddTableRowModal({
 						id: toastId,
 						description: (
 							<>
-								{response.inserted_hashes.length > 0
-									&& <p>Added {pluralize(response.inserted_hashes.length, 'record', 'records')}</p>}
+								{inserted.length > 0 && <p>Added {pluralize(inserted.length, 'record', 'records')}</p>}
 								{skipped.length > 0
 									&& <p>Skipped {pluralize(skipped.length, 'record', 'records')}</p>}
 							</>
@@ -201,7 +205,8 @@ export function AddTableRowModal({
 							// The marker from the last failed save described a buffer that no longer exists.
 							clearRecordJsonError();
 						}}
-						options={{ minimap: { enabled: false }, automaticLayout: true }}
+						// Read-only while saving: a success closes the dialog, which would drop later edits.
+						options={{ minimap: { enabled: false }, automaticLayout: true, readOnly: isAddTableRecordsPending }}
 						onMount={handleEditorDidMount}
 					/>
 				</div>

@@ -31,7 +31,7 @@ import { describeRecordJsonError, type RecordJsonValue } from './recordEditorJso
 import { recordEditorText } from './recordEditorText';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
 import { formatRecordLiteralForViewing, tryParseRecordLiteral } from './recordLiteral';
-import { listed, refuseValuesJsonCantCarry } from './recordWriteRefusals';
+import { listed, refuseRoundedNumbers, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 /** Where the open record sits in the browse result set, and how to step through it. */
 export interface RecordNavigation {
@@ -360,7 +360,7 @@ export function EditTableRowModal({
 				});
 				return;
 			}
-			if (!refuseValuesJsonCantCarry(encoding, records)) {
+			if (!refuseValuesJsonCantCarry(encoding, records) && !refuseRoundedNumbers(encoding, records)) {
 				onReplaceRecord(records);
 			}
 			return;

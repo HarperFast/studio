@@ -23,11 +23,11 @@ export function recordEditorText(
 	primaryKey: string,
 	blobAttributes: readonly string[],
 ): RecordEditorText {
-	const decoded = blobAttributes.length ? records.map((record) => showBlobsAsText(record, blobAttributes)) : [];
-	const textBytes = decoded.reduce((sum, { bytes }) => sum + bytes, 0);
-	const withinBudget = textBytes <= MAX_EDITABLE_BYTES;
-	const shown = withinBudget && decoded.length ? decoded.map(({ record }) => record) : records;
-	const { text, unrepresentable } = formatRecordLiteralForViewing(shown, withinBudget ? textBytes : 0);
+	const budget = { bytes: 0 };
+	const shown = blobAttributes.length
+		? records.map((record) => showBlobsAsText(record, blobAttributes, budget))
+		: records;
+	const { text, unrepresentable } = formatRecordLiteralForViewing(shown, budget.bytes);
 	const key = records.map((record) => record[primaryKey]).find((value) =>
 		value != null && typeof value !== 'string' && typeof value !== 'number'
 	);
@@ -60,19 +60,24 @@ export function recordEditorText(
 function showBlobsAsText(
 	record: Record<string, unknown>,
 	blobAttributes: readonly string[],
-): { record: Record<string, unknown>; bytes: number } {
+	budget: { bytes: number },
+): Record<string, unknown> {
 	let shown: Record<string, unknown> | undefined;
-	let bytes = 0;
 	for (const attribute of blobAttributes) {
 		const value = Object.hasOwn(record, attribute) ? record[attribute] : undefined;
-		const text = value instanceof Uint8Array ? decodeText(value) : undefined;
-		if (text !== undefined) {
-			shown ??= { ...record };
-			shown[attribute] = text;
-			bytes += (value as Uint8Array).byteLength;
+		if (typeof value === 'string') {
+			// Over JSON a Blob arrives as its text.
+			budget.bytes += value.length;
+		} else if (value instanceof Uint8Array && budget.bytes + value.byteLength <= MAX_EDITABLE_BYTES) {
+			const text = decodeText(value);
+			if (text !== undefined) {
+				budget.bytes += value.byteLength;
+				shown ??= { ...record };
+				shown[attribute] = text;
+			}
 		}
 	}
-	return { record: shown ?? record, bytes };
+	return shown ?? record;
 }
 
 function decodeText(bytes: Uint8Array): string | undefined {

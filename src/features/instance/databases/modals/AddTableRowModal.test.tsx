@@ -10,7 +10,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { mutate, isSyntheticAttribute, client, preloadRecordCodec } = vi.hoisted(() => ({
+const { mutate, insertState, isSyntheticAttribute, client, preloadRecordCodec } = vi.hoisted(() => ({
+	insertState: { isPending: false },
 	mutate: vi.fn((_params: { records: Record<string, unknown>[]; encoding: string }) => new Promise<unknown>(() => {})),
 	preloadRecordCodec: vi.fn(),
 	client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
@@ -21,15 +22,17 @@ const { mutate, isSyntheticAttribute, client, preloadRecordCodec } = vi.hoisted(
 // given and forwards edits (including a pasted bulk array) through `onChange`.
 vi.mock('@/lib/monaco/MonacoEditor', () => ({
 	Editor: (
-		{ value, language, onChange }: {
+		{ value, language, onChange, options }: {
 			value?: string;
 			language?: string;
 			onChange?: (value: string | undefined) => void;
+			options?: { readOnly?: boolean };
 		},
 	) => (
 		<textarea
 			data-testid="editor"
 			data-language={language}
+			readOnly={options?.readOnly}
 			value={value ?? ''}
 			onChange={event => onChange?.(event.target.value)}
 		/>
@@ -47,7 +50,7 @@ vi.mock('@/integrations/api/instance/database/recordEncoding', async (importOrig
 	preloadRecordCodec,
 }));
 vi.mock('@/integrations/api/instance/database/insertTableRecords', () => ({
-	useInsertTableRecords: () => ({ mutateAsync: mutate, isPending: false }),
+	useInsertTableRecords: () => ({ mutateAsync: mutate, isPending: insertState.isPending }),
 }));
 vi.mock(
 	'@/features/instance/databases/functions/relationshipAttributes',
@@ -173,6 +176,30 @@ describe('AddTableRowModal', () => {
 		await vi.waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith('adding'));
 	});
 
+	it('lists skipped keys as text, whatever type they arrive as', async () => {
+		mutate.mockReturnValueOnce(Promise.resolve({ inserted_hashes: [], skipped_hashes: [5, { id: 6 }] }));
+		renderModal();
+
+		fireEvent.change(screen.getByTestId('editor'), { target: { value: '[{"id":5},{"id":6}]' } });
+		fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+		expect(await screen.findByText('5')).toBeTruthy();
+	});
+
+	it('locks the editor while the insert is in flight, since success closes the dialog', () => {
+		renderModal();
+		expect((screen.getByTestId('editor') as HTMLTextAreaElement).readOnly).toBe(false);
+		cleanup();
+
+		insertState.isPending = true;
+		try {
+			renderModal();
+			expect((screen.getByTestId('editor') as HTMLTextAreaElement).readOnly).toBe(true);
+		} finally {
+			insertState.isPending = false;
+		}
+	});
+
 	it('closes on success, but not once it has closed, so a reopened dialog keeps its draft', async () => {
 		const setIsModalOpen = vi.fn();
 		const insert = () => {
@@ -197,7 +224,13 @@ describe('AddTableRowModal', () => {
 		expect(setIsModalOpen).not.toHaveBeenCalled();
 	});
 
-	it.each([{}, { message: 'inserted' }, { inserted_hashes: ['1'], skipped_hashes: 'none' }])(
+	it.each([
+		{},
+		null,
+		{ message: 'inserted' },
+		{ inserted_hashes: ['1'], skipped_hashes: 'none' },
+		{ inserted_hashes: [], skipped_hashes: [] },
+	])(
 		'warns that the insert may not have landed when its answer lists no records (%o)',
 		async (answer) => {
 			const setIsModalOpen = vi.fn();

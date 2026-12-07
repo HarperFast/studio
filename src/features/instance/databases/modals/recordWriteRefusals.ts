@@ -1,6 +1,7 @@
 import { containsNonJsonValue } from '@/features/instance/databases/functions/changedRecordAttributes';
 import type { RecordEncoding } from '@/integrations/api/instance/database/recordEncoding';
 import { toast } from 'sonner';
+import { MAX_RECORD_DEPTH } from './recordLiteral';
 
 export function listed(attributes: readonly string[]): string {
 	return attributes.join(', ');
@@ -31,6 +32,37 @@ export function refuseValuesJsonCantCarry(
 			"This instance is reached through Fabric's proxy, which carries records as JSON, so a Date, Map, binary, BigInt or undefined value would be stored as something else. Use a JSON value instead.",
 	});
 	return true;
+}
+
+/**
+ * Over JSON a BigInt past 2^53 reads back rounded, and a removal rewrites the whole record from that read,
+ * so it would store the rounded number. Returns true when the write must not go.
+ */
+export function refuseRoundedNumbers(encoding: RecordEncoding, records: readonly Record<string, unknown>[]): boolean {
+	if (encoding !== 'json') {
+		return false;
+	}
+	const attributes = [
+		...new Set(records.flatMap((record) => Object.keys(record).filter((key) => holdsRoundedNumber(record[key], 0)))),
+	];
+	if (!attributes.length) {
+		return false;
+	}
+	toast.error(`Removing an attribute would round ${listed(attributes)}`, {
+		description:
+			"This instance is reached through Fabric's proxy, which carries records as JSON, so a number past 2^53 may already have been rounded on the way here. Removing an attribute rewrites the whole record, which would store the rounded value. Set the value to null instead of removing it.",
+	});
+	return true;
+}
+
+function holdsRoundedNumber(value: unknown, depth: number): boolean {
+	if (typeof value === 'number') {
+		return Number.isInteger(value) && !Number.isSafeInteger(value);
+	}
+	if (value === null || typeof value !== 'object' || depth > MAX_RECORD_DEPTH) {
+		return false;
+	}
+	return Object.values(value).some((item) => holdsRoundedNumber(item, depth + 1));
 }
 
 /**

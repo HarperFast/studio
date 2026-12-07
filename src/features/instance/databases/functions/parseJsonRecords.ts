@@ -25,15 +25,31 @@ export function parseJsonRecords(text: string): object[] {
 
 // JSON has no Infinity, so one in the parsed tree is a number too large for a double.
 function hasNonFiniteNumber(root: unknown): boolean {
-	const pending = [root];
-	while (pending.length) {
-		const value = pending.pop();
-		if (typeof value === 'number' && !Number.isFinite(value)) {
-			return true;
+	const pending: object[] = [];
+	const nonFinite = (value: unknown): boolean => {
+		if (typeof value === 'number') {
+			return !Number.isFinite(value);
 		}
 		if (value !== null && typeof value === 'object') {
-			for (const child of Object.values(value)) {
-				pending.push(child);
+			pending.push(value);
+		}
+		return false;
+	};
+	if (nonFinite(root)) {
+		return true;
+	}
+	for (let value = pending.pop(); value; value = pending.pop()) {
+		if (Array.isArray(value)) {
+			for (const item of value) {
+				if (nonFinite(item)) {
+					return true;
+				}
+			}
+		} else {
+			for (const key in value) {
+				if (nonFinite((value as Record<string, unknown>)[key])) {
+					return true;
+				}
 			}
 		}
 	}

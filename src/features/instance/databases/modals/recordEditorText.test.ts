@@ -41,6 +41,12 @@ describe('recordEditorText', () => {
 		expect(readOnly?.addressable).toBe(true);
 	});
 
+	it('counts Blob text that arrives as a string, as it does over JSON', () => {
+		const { readOnly } = recordEditorText([{ id: 1, notes: 'a'.repeat(MAX_EDITABLE_BYTES + 1) }], 'id', ['notes']);
+
+		expect(readOnly?.addressable).toBe(true);
+	});
+
 	it('shows text Blobs within the budget as text', () => {
 		const { readOnly } = recordEditorText(
 			[{ id: 1, notes: text(512 << 10), summary: text(400 << 10) }],
