@@ -45,7 +45,8 @@ Code in `src/features/<X>/` may import `src/features/<Y>/` only for modules list
 is internal, and its owner may rename or delete it without checking other features. `cluster` +
 `clusters` and `organization` + `organizations` each count as one feature. The rule is a local JS
 plugin (`tools/oxlint-plugins/feature-boundaries.js`). It covers relative paths, `import type`,
-re-exports, `import()` and `vi.mock`, so mocking another feature's internal counts too.
+re-exports, `import()` and `vi.mock`, so mocking another feature's internal counts too. A `vi.mock`
+path held in a variable isn't checked, so an internal mocked that way goes unreported.
 
 When `pnpm lint` reports a new reach-in, choose one:
 

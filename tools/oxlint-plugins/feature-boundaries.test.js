@@ -22,7 +22,14 @@ function lint(cwd, ruleOptions, target) {
 	const configDir = mkdtempSync(join(tmpdir(), 'feature-boundaries-config-'));
 	try {
 		const config = join(configDir, '.oxlintrc.json');
-		writeFileSync(config, JSON.stringify({ jsPlugins: [PLUGIN], rules: { [RULE]: ['error', ruleOptions] } }));
+		writeFileSync(
+			config,
+			JSON.stringify({
+				jsPlugins: [PLUGIN],
+				categories: { correctness: 'off' },
+				rules: { [RULE]: ['error', ruleOptions] },
+			}),
+		);
 		let stdout;
 		try {
 			stdout = execFileSync(process.execPath, [OXLINT, '-c', config, '--format', 'json', target], {
@@ -124,6 +131,14 @@ describe('feature-boundaries/no-internal-imports under oxlint', () => {
 		expect(reports.map((report) => report.at).sort()).toEqual(expected.sort());
 	});
 
+	it('still checks every file when oxlint runs from a subdirectory', () => {
+		const fromSrc = lint(join(dir, 'src'), {
+			groups: [['cluster', 'clusters']],
+			public: { auth: ['store/authStore', 'hooks'] },
+		}, 'features');
+		expect(fromSrc.map((report) => `src/${report.at}`).sort()).toEqual(reports.map((report) => report.at).sort());
+	});
+
 	it('names the feature, the module and where to declare it', () => {
 		expect(reports.find((report) => report.at === 'src/features/instance/page.ts:2')?.message).toBe(
 			"'@/features/auth/store/internal' is internal to the auth feature. Use one of its public modules, "
@@ -143,6 +158,7 @@ describe('feature-boundaries helpers', () => {
 		expect(locateInFeatures('src/features/auth')).toEqual({ feature: 'auth', module: 'index' });
 		expect(locateInFeatures('src/features/auth/hooks/')).toEqual({ feature: 'auth', module: 'hooks' });
 		expect(locateInFeatures('src/features/')).toBeNull();
+		expect(locateInFeatures('src/features/auth/types.d.ts')).toEqual({ feature: 'auth', module: 'types' });
 		expect(locateInFeatures('src/lib/cn.ts')).toBeNull();
 	});
 
@@ -188,6 +204,7 @@ describe('the public list in .oxlintrc.json', () => {
 		// With nothing public, the rule reports every cross-feature import there is.
 		const used = new Set(
 			lint(REPO, { groups: options.groups, public: {} }, 'src/features').map((report) => {
+				expect(report.message).toMatch(MESSAGE);
 				const [, feature, module] = report.message.match(MESSAGE);
 				return `${feature}/${module}`;
 			}),

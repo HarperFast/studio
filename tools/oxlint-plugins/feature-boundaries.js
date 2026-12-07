@@ -1,11 +1,10 @@
-// Local oxlint JS plugin, written to the ESLint v9 rule API. See AGENTS.md, "Imports — a feature
-// reaches another feature only through its public modules".
-import { posix, relative } from 'node:path';
+// See AGENTS.md, "Imports — a feature reaches another feature only through its public modules".
+import { posix } from 'node:path';
 
 const FEATURES_DIR = 'src/features';
 // tsconfig.app.json maps `@/*` to `src/*`.
 const ALIAS = '@/';
-const SOURCE_EXTENSION = /\.(?:[cm]?[jt]sx?)$/;
+const SOURCE_EXTENSION = /\.(?:d\.[cm]?ts|[cm]?[jt]sx?)$/;
 // vitest calls that name a module path. Mocking another feature's internal module couples a test
 // to that internal exactly as importing it does.
 const VI_MODULE_CALLS = new Set(['mock', 'doMock', 'unmock', 'doUnmock', 'importActual', 'importMock']);
@@ -14,7 +13,6 @@ const VI_MODULE_CALLS = new Set(['mock', 'doMock', 'unmock', 'doUnmock', 'import
  * A directory's `index` is named by the directory (`hooks/index.ts` is `hooks`), and the feature
  * root's is `index`, so a public entry means the same module however it is imported.
  *
- * @param {string} repoPath
  * @returns {{ feature: string, module: string } | null}
  */
 export function locateInFeatures(repoPath) {
@@ -27,11 +25,7 @@ export function locateInFeatures(repoPath) {
 	return { feature, module: module || 'index' };
 }
 
-/**
- * @param {string} importerRepoPath
- * @param {string} specifier
- * @returns {string | null} null for a package import
- */
+/** @returns {string | null} null for a package import */
 export function resolveSpecifier(importerRepoPath, specifier) {
 	const path = specifier.split('?')[0];
 	if (path.startsWith(ALIAS)) {
@@ -43,7 +37,8 @@ export function resolveSpecifier(importerRepoPath, specifier) {
 	return null;
 }
 
-// oxlint hands every file the same frozen options object, so compile it once per run.
+// oxlint hands every file the same frozen options object (one miss over all of src/features), so
+// this compiles once per run.
 const compiledByOptions = new WeakMap();
 
 function compileOptions(options) {
@@ -106,7 +101,10 @@ const rule = {
 		},
 	},
 	create(context) {
-		const importerRepoPath = relative(context.cwd, context.filename).replaceAll('\\', '/');
+		// Found from the file's own path rather than relative to cwd, so a run from a subdirectory or an
+		// editor still checks it.
+		const filename = context.filename.replaceAll('\\', '/');
+		const importerRepoPath = filename.slice(filename.lastIndexOf(`/${FEATURES_DIR}/`) + 1);
 		const importer = locateInFeatures(importerRepoPath);
 		// A file sitting directly in src/features belongs to no feature.
 		if (!importer || !importerRepoPath.slice(FEATURES_DIR.length + 1).includes('/')) {
