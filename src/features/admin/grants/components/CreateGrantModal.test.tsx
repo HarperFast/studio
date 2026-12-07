@@ -432,6 +432,7 @@ describe('CreateGrantModal', () => {
 	it.each([
 		['a timeout', Object.assign(new Error('timeout of 30000ms exceeded'), { code: 'ECONNABORTED' })],
 		['a gateway error', Object.assign(new Error('Request failed'), { response: { status: 504, data: '' } })],
+		['a request timeout', Object.assign(new Error('Request failed'), { response: { status: 408, data: '' } })],
 	])('closes over a refreshed grants list when %s leaves the outcome unknown', async (_name, failure) => {
 		createFailure = failure;
 		const refreshed = vi.spyOn(QueryClient.prototype, 'invalidateQueries');

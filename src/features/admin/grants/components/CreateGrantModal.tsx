@@ -191,13 +191,13 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 			// violation, or the live grant already on that cluster.
 			onError: (error) => {
 				const status = (error as { response?: { status?: number } }).response?.status;
-				if (status != null && status < 500) {
+				if (status != null && status < 500 && status !== 408) {
 					toast.error(replacing ? 'Could not replace the grant' : 'Could not create the grant', {
 						description: describeError(error).message,
 					});
 					return;
 				}
-				// A timeout or 5xx may have committed it, and a second submit would mint the batch again.
+				// A timeout, 408 or 5xx may have committed it, and a second submit would mint the batch again.
 				void queryClient.invalidateQueries({ queryKey: grantsQueryKey });
 				toast.error(
 					replacing ? 'Could not confirm the grant was replaced' : 'Could not confirm the grant was created',
@@ -212,7 +212,12 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 	};
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
+		<Dialog
+			open={open}
+			// A create in flight closes or keeps the dialog itself: closing under it would let its late answer
+			// close a dialog reopened since.
+			onOpenChange={(next) => (next || (!isPending && !inFlight.current)) && onOpenChange(next)}
+		>
 			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-lg max-h-[calc(100%-2rem)] lg:max-w-lg">
 				<DialogTitle className="pr-8">{replacing ? 'Replace with comp' : 'Create grant'}</DialogTitle>
 				<DialogDescription>
@@ -431,7 +436,14 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 						/>
 
 						<DialogFooter className="gap-2">
-							<Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => !inFlight.current && onOpenChange(false)}
+								disabled={isPending}
+							>
+								Cancel
+							</Button>
 							<Button type="submit" variant="submit" disabled={isPending || !form.formState.isValid}>
 								{replacing ? 'Replace grant' : 'Create grant'}
 							</Button>
