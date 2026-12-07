@@ -182,6 +182,26 @@ describe('formatRecordLiteralForViewing', () => {
 });
 
 describe('tryParseRecordLiteral', () => {
+	it('refuses more binary than the editor could reopen, summed across every literal', () => {
+		const hex = (bytes: number) => '00'.repeat(bytes);
+		expect(tryParseRecordLiteral(`{"id": 1, "b": Uint8Array.fromHex("${hex(MAX_EDITABLE_BYTES)}")}`).ok).toBe(true);
+
+		const half = MAX_EDITABLE_BYTES / 2 + 1;
+		const base64 = Buffer.from(new Uint8Array(half)).toString('base64');
+		for (
+			const text of [
+				`{"id": 1, "a": Uint8Array.fromHex("${hex(half)}"), "b": Uint8Array.fromBase64("${base64}")}`,
+				`{"id": 1, "a": new Uint8Array([1]), "b": Uint8Array.fromHex("${hex(MAX_EDITABLE_BYTES)}")}`,
+				`{"id": 1, "b": Uint8Array.fromHex("${hex(MAX_EDITABLE_BYTES)}"), "a": new Uint8Array([1])}`,
+			]
+		) {
+			expect(tryParseRecordLiteral(text)).toMatchObject({
+				ok: false,
+				error: { message: "The editor can't save more than 1 MiB of binary data" },
+			});
+		}
+	});
+
 	it('accepts any JSON record', () => {
 		const json = '[{"id": 1, "name": "Ada \\"the\\" \\u00e9", "n": -1.5e3, "list": [true, false, null], "o": {}}]';
 		expect(parse(json)).toEqual(JSON.parse(json));

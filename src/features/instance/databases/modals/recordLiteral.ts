@@ -251,6 +251,7 @@ function isCalendarDate([, year, month, day]: RegExpExecArray): boolean {
 
 class LiteralParser {
 	private position = 0;
+	private binaryBytes = 0;
 	private readonly text: string;
 
 	constructor(text: string) {
@@ -532,6 +533,7 @@ class LiteralParser {
 	}
 
 	private parseByteList(): Uint8Array {
+		const listStart = this.position;
 		this.expect('[', 'new Uint8Array() takes a list of byte values');
 		const bytes: number[] = [];
 		this.skipWhitespace();
@@ -548,7 +550,7 @@ class LiteralParser {
 			bytes.push(byte);
 			this.skipWhitespace();
 			if (this.consume(']')) {
-				return Uint8Array.from(bytes);
+				return this.chargeBinary(Uint8Array.from(bytes), listStart);
 			}
 			this.expect(',', 'Expected "," or "]" after a byte');
 		}
@@ -578,6 +580,15 @@ class LiteralParser {
 					: 'Not valid base64',
 				argumentStart,
 			);
+		}
+		return this.chargeBinary(bytes, argumentStart);
+	}
+
+	/** Held to the formatter's budget: past it, the record would reopen view-only. */
+	private chargeBinary(bytes: Uint8Array, start: number): Uint8Array {
+		this.binaryBytes += bytes.byteLength;
+		if (this.binaryBytes > MAX_EDITABLE_BYTES) {
+			this.fail(`The editor can't save ${tooMuchBinary()}`, start);
 		}
 		return bytes;
 	}

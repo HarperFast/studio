@@ -27,7 +27,6 @@ const tokens: Monaco.languages.IMonarchLanguage = {
 	typeKeywords: ['Date', 'Map', 'Uint8Array'],
 	tokenizer: {
 		root: [
-			// One scan for any string: $1 is the closing quote, $2 the colon after a key.
 			[/"(?:[^"\\]|\\.)*(?:(")(?=(\s*:)|)|$)/, {
 				cases: { '$2~\\s*:': 'string.key', '$1~"': 'string.value', '@default': 'string.invalid' },
 			}],
