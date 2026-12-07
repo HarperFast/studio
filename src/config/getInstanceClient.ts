@@ -84,7 +84,7 @@ export function getInstanceClient(
 	// The Bearer comes from the store on every send, not from the header baked in at construction: a
 	// client outlives its token, so one refresh has to advance every client the page holds. A retry is
 	// not a new send — `curryRetryGatewayErrors` sleeps up to 20s, long enough to reconnect as someone
-	// else — so a request keeps the generation of its first send.
+	// else — so a request keeps the generation of its first send, or the one its caller stamped (`postOperation`).
 	if (operationToken && !disableTokenRecovery) {
 		client.interceptors.request.use((config) => {
 			const stamped = config as typeof config & { __connectionGeneration?: number };
@@ -93,7 +93,7 @@ export function getInstanceClient(
 				stamped.__connectionGeneration = generation;
 			} else if (stamped.__connectionGeneration !== generation) {
 				throw new AxiosError(
-					'Connection replaced before this request could be retried.',
+					'Connection replaced before this request could be sent.',
 					AxiosError.ERR_CANCELED,
 					config,
 				);

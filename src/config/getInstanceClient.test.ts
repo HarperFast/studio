@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { connectsThroughProxy, getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
-import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
+import { postOperation, recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const INSTANCE_ID = 'ins-123';
@@ -47,6 +47,25 @@ afterEach(() => {
 });
 
 describe('getInstanceClient', () => {
+	it.each(['json', 'cbor'] as const)(
+		'cancels a %s record write when the connection is replaced before it is sent',
+		async (encoding) => {
+			stubAuthStore({ operationToken: 'jwt-abc' });
+			// Read as 1 when the write is issued (and again after the CBOR codec loads), 2 by the time it is sent.
+			const generation = vi.spyOn(authStore, 'getConnectionGeneration').mockReturnValue(2).mockReturnValueOnce(1);
+			if (encoding === 'cbor') {
+				generation.mockReturnValueOnce(1);
+			}
+			const client = getInstanceClient({ id: INSTANCE_ID });
+			const adapter = vi.fn();
+			client.defaults.adapter = adapter;
+
+			await expect(postOperation(client, { operation: 'update', records: [{ id: 'o1' }] }, encoding)).rejects
+				.toMatchObject({ code: 'ERR_CANCELED' });
+			expect(adapter).not.toHaveBeenCalled();
+		},
+	);
+
 	it('connects directly with a Bearer token when a Fabric Connect JWT is held', () => {
 		stubAuthStore({ operationToken: 'jwt-abc', fabricConnect: true });
 

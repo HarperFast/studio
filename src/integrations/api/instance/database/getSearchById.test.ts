@@ -42,6 +42,7 @@ describe('getSearchByIdOptions', () => {
 			// onlyIfCached must be false: the edit fetch needs the real record, not a cache-only hit
 			// that answers "Entry is not cached" on a miss (#1199).
 			expect.objectContaining({ ids: ['abc', 5], operation: 'search_by_id', onlyIfCached: false }),
+			expect.anything(),
 		);
 	});
 

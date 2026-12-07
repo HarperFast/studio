@@ -68,10 +68,10 @@ describe('postOperation', () => {
 		records: [{ id: 'o1', when: new Date(0), lookup: new Map([[1, 'a']]), big: 2n ** 70n }],
 	};
 
-	it('posts JSON by default, exactly as before', async () => {
+	it('posts JSON by default', async () => {
 		const client = { post: vi.fn().mockResolvedValue({ data: 'ok' }) };
 		await postOperation(client as never, { operation: 'describe_all' });
-		expect(client.post).toHaveBeenCalledWith('/', { operation: 'describe_all' });
+		expect(client.post).toHaveBeenCalledWith('/', { operation: 'describe_all' }, { __connectionGeneration: undefined });
 	});
 
 	it('sends CBOR and decodes the CBOR answer', async () => {
@@ -208,6 +208,22 @@ describe('postOperation', () => {
 		await postOperation(client, { operation: 'insert', records: [{ id: 'o1' }] }, 'cbor');
 		expect(sent).toHaveLength(1);
 	});
+
+	it.each(['json', 'cbor'] as const)(
+		'stamps a %s request with the connection it was issued under, so a reconnect before it is sent cancels it',
+		async (encoding) => {
+			const sent: AxiosRequestConfig[] = [];
+			const client = clientReplying(
+				{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode({}) },
+				sent,
+			);
+			registerConnectionGeneration(client, () => 7);
+
+			await postOperation(client, { operation: 'insert', records: [{ id: 'o1' }] }, encoding);
+
+			expect(sent[0].__connectionGeneration).toBe(7);
+		},
+	);
 });
 
 async function failureOf(request: Promise<unknown>): Promise<AxiosError> {

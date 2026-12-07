@@ -67,11 +67,11 @@ export async function postOperation<T>(
 	body: object,
 	encoding: RecordEncoding = 'json',
 ): Promise<AxiosResponse<T>> {
-	if (encoding === 'json') {
-		return instanceClient.post<T>('/', body);
-	}
-	// Read before the codec wait: the request must not go out on a connection made while it waited.
+	// Read before any wait: the request must not go out on a connection made meanwhile.
 	const generation = connectionGenerationOf(instanceClient);
+	if (encoding === 'json') {
+		return instanceClient.post<T>('/', body, { __connectionGeneration: generation });
+	}
 	const { encode, decode } = await loadCborCodec();
 	if (connectionGenerationOf(instanceClient) !== generation) {
 		throw new Error(
@@ -82,6 +82,7 @@ export async function postOperation<T>(
 	// A copy: the encoder returns a view into its reusable buffer, and the next encode overwrites it.
 	return instanceClient.post<T>('/', new Uint8Array(encode(body)), {
 		headers: { 'Content-Type': 'application/cbor', Accept: 'application/cbor' },
+		__connectionGeneration: generation,
 		// The restart gate, gateway retry and unknown-outcome copy tell reads from writes by operation.
 		harperOperation: typeof operation === 'string' ? operation : undefined,
 		responseType: 'arraybuffer',
