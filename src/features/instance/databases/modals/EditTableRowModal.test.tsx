@@ -399,6 +399,16 @@ describe('EditTableRowModal', () => {
 			expect(setIsModalOpen).toHaveBeenCalledWith(false);
 		});
 
+		it('leaves the question to the cache-action alert while the record waits on a reread', () => {
+			const { rerender } = renderAddressableModal({ data: [{ id: 'a', name: 'A' }] });
+
+			edit(draft);
+			rerender(modal({ primaryKey: 'id', data: changed, reloadUnconfirmed: true }));
+
+			expect(warning()).toBeNull();
+			expect(screen.queryByText("Harper didn't confirm the cache action on this record")).not.toBeNull();
+		});
+
 		it('stops warning when the stored record is back to the one the draft was typed over', () => {
 			const original = [{ id: 'a', name: 'A' }];
 			const { rerender } = renderAddressableModal({ data: original });

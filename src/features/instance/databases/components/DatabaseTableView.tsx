@@ -170,6 +170,32 @@ type PendingConfirmation =
 // match would reach more records than the filter typed.
 const partialFilters = new WeakSet<SearchCondition[]>();
 
+interface UnconfirmedRecords {
+	/** Bumped by each unanswered request, so a reread that began before one releases nothing. */
+	generation: number;
+	/** A request by conditions may have reached any record. */
+	everyRecord: boolean;
+	keys: ReadonlySet<string>;
+	readAgain: ReadonlySet<string>;
+}
+
+const NO_UNCONFIRMED_RECORDS: UnconfirmedRecords = {
+	generation: 0,
+	everyRecord: false,
+	keys: new Set(),
+	readAgain: new Set(),
+};
+
+function withUnconfirmedRequest(current: UnconfirmedRecords, ids: unknown[] | undefined): UnconfirmedRecords {
+	const keys = ids?.map((id) => JSON.stringify(id));
+	return {
+		generation: current.generation + 1,
+		everyRecord: current.everyRecord || !keys,
+		keys: keys ? new Set([...current.keys, ...keys]) : current.keys,
+		readAgain: new Set(keys ? [...current.readAgain].filter((key) => !keys.includes(key)) : []),
+	};
+}
+
 export function DatabaseTableView({
 	instanceDatabaseMap,
 	instanceDatabaseMapLoading = false,
@@ -513,10 +539,16 @@ export function DatabaseTableView({
 	// Exact count is opt-in: it forces a full, unbounded scan, so we only run it when the user asks for
 	// it from the pagination tooltip. Reset the request when the table changes.
 	const [wantExactCount, setWantExactCount] = useEffectedState(false, [databaseName, tableName]);
-	const { data: exactCount, isFetching: isExactCountFetching, isError: isExactCountError, refetch: refetchExactCount } =
-		useQuery(
-			getTableRecordCountQueryOptions({ ...instanceParams, enabled: wantExactCount, databaseName, tableName }),
-		);
+	const {
+		data: exactCountData,
+		isFetching: isExactCountFetching,
+		isError: isExactCountError,
+		refetch: refetchExactCount,
+	} = useQuery(
+		getTableRecordCountQueryOptions({ ...instanceParams, enabled: wantExactCount, databaseName, tableName }),
+	);
+	// a count turned off keeps its cached total, which a cache action may have changed
+	const exactCount = wantExactCount ? exactCountData : undefined;
 	// First click enables the (initially disabled) query; later clicks retry a failed fetch via refetch.
 	const requestExactCount = useCallback(() => {
 		if (wantExactCount) {
@@ -751,7 +783,9 @@ export function DatabaseTableView({
 		&& isImprecisePrimaryKey(clickedRow[primaryKey], primaryKeyType);
 	const fetchedRecord = searchByIdData?.data;
 	// A proxy can answer 200 with a page of its own, which is no list of records for the editor to read.
-	const malformedLookup = fetchedRecord !== undefined && !Array.isArray(fetchedRecord);
+	const malformedLookup = fetchedRecord !== undefined
+		&& (!Array.isArray(fetchedRecord)
+			|| fetchedRecord.some((record) => record === null || typeof record !== 'object' || Array.isArray(record)));
 	const recordUnavailable = !missingPrimaryKey
 		&& !isStepPending
 		&& !!selectedIds?.length
@@ -781,21 +815,28 @@ export function DatabaseTableView({
 	const openKeyText = selectedIds?.length ? JSON.stringify(selectedIds[0]) : undefined;
 	const openRecordReloading = openKeyText !== undefined
 		&& recordsBeingInvalidated.some((ids) => ids === undefined || ids.some((id) => JSON.stringify(id) === openKeyText));
-	// A request that went unanswered may still be running in Harper, so the record read as it settled can be the copy it
-	// replaces. The editor stays read-only on it until the user reads it again.
-	const [unconfirmedRecord, setUnconfirmedRecord] = useState<string>();
-	const shownRecordKey = isEditModalOpen ? openKeyText : undefined;
-	if (unconfirmedRecord !== undefined && unconfirmedRecord !== shownRecordKey) {
-		setUnconfirmedRecord(undefined);
-	}
-	const shownRecordKeyRef = useRef(shownRecordKey);
-	useLayoutEffect(() => {
-		shownRecordKeyRef.current = shownRecordKey;
-	}, [shownRecordKey]);
+	// A request Harper didn't answer may still be running, so a record it may reach can be read before its write lands,
+	// cached copy included. Each opens read-only until the user reads it again after the latest such settle.
+	const [unconfirmed, setUnconfirmed] = useEffectedState(NO_UNCONFIRMED_RECORDS, [databaseName, tableName]);
+	const openRecordUnconfirmed = openKeyText !== undefined
+		&& (unconfirmed.everyRecord || unconfirmed.keys.has(openKeyText))
+		&& !unconfirmed.readAgain.has(openKeyText);
 	const reloadUnconfirmedRecord = useCallback(() => {
-		const key = shownRecordKeyRef.current;
-		void refetchOpenRecord().then(() => setUnconfirmedRecord((current) => current === key ? undefined : current));
-	}, [refetchOpenRecord]);
+		if (openKeyText === undefined) {
+			return;
+		}
+		const { generation } = unconfirmed;
+		void refetchOpenRecord().then((result) => {
+			if (result.isError) {
+				return;
+			}
+			setUnconfirmed((current) =>
+				current.generation === generation
+					? { ...current, readAgain: new Set([...current.readAgain, openKeyText]) }
+					: current
+			);
+		});
+	}, [openKeyText, unconfirmed, refetchOpenRecord, setUnconfirmed]);
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
@@ -1053,6 +1094,8 @@ export function DatabaseTableView({
 			});
 			return;
 		}
+		// Off before the request, so nothing restarts the scan while the request settles and resets the count.
+		setWantExactCount(false);
 		invalidateTableRecords(
 			{
 				...instanceParams,
@@ -1062,19 +1105,14 @@ export function DatabaseTableView({
 				refresh,
 			},
 		);
-	}, [tableDeletePending, invalidateTableRecords, instanceParams, databaseName, tableName]);
+	}, [tableDeletePending, setWantExactCount, invalidateTableRecords, instanceParams, databaseName, tableName]);
 	const onCacheActionSettled = useCallback((request: InvalidateTableRecordsData, error: unknown) => {
 		forgetPageState();
 		setWantExactCount(false);
-		const key = shownRecordKeyRef.current;
-		if (
-			key !== undefined
-			&& isUnansweredWrite(error)
-			&& (request.ids === undefined || request.ids.some((id) => JSON.stringify(id) === key))
-		) {
-			setUnconfirmedRecord(key);
+		if (isUnansweredWrite(error)) {
+			setUnconfirmed((current) => withUnconfirmedRequest(current, request.ids));
 		}
-	}, [forgetPageState, setWantExactCount]);
+	}, [forgetPageState, setWantExactCount, setUnconfirmed]);
 	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, onCacheActionSettled);
 
 	const onConfirmed = () => {
@@ -1091,6 +1129,12 @@ export function DatabaseTableView({
 				deleteSelectedNow(confirmation.hashValues);
 				return;
 			case 'invalidateSelected':
+				if (!canInvalidateRecords) {
+					toast.error("You can't run cache actions on this table anymore", {
+						description: 'Your permissions changed while the question was open.',
+					});
+					return;
+				}
 				invalidateNow({ ids: confirmation.hashValues }, confirmation.refresh);
 				return;
 			case 'invalidateMatching':
@@ -1570,7 +1614,7 @@ export function DatabaseTableView({
 				imprecisePrimaryKey={imprecisePrimaryKey}
 				recordUnavailable={recordUnavailable}
 				reloadPending={openRecordReloading}
-				reloadUnconfirmed={unconfirmedRecord !== undefined}
+				reloadUnconfirmed={openRecordUnconfirmed}
 				onReload={reloadUnconfirmedRecord}
 				syntheticAttributes={syntheticAttributes}
 				recordNavigation={recordNavigation}

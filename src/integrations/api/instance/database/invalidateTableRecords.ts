@@ -110,12 +110,6 @@ interface InvalidateResult {
 	description?: string;
 }
 
-/**
- * A skipped record isn't a failure: Harper skips one it holds no cached copy of (or, for a refresh, no record at all),
- * so its next read (other than an Only If Cached one) reaches the source anyway. Harper reports every record it selected
- * in exactly one list, so an answer to a request for named records that accounts for a different number can't be
- * trusted. A request by conditions has no count of its own: Harper selects the matching records itself.
- */
 export function describeInvalidateResult(
 	data: InvalidateTableRecordsResponse | undefined,
 	recordCount: number | undefined,

@@ -255,7 +255,6 @@ describe('checkTableInvalidatePermission', () => {
 		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: updateOnly } } }), 'data', 'dog')).toBe(false);
 	});
 
-	// Harper checks the allowlist for `invalidate` itself, not for `update`.
 	it("follows an allowlist entry for 'invalidate', or a group carrying it, and not one for 'update'", () => {
 		const tables = { data: { tables: { dog: cached } } };
 		expect(checkTableInvalidatePermission(perm({ operations: ['invalidate'], ...tables }), 'data', 'dog')).toBe(true);
@@ -286,7 +285,6 @@ describe('checkInvalidateSelectionPermission', () => {
 		expect(checkInvalidateSelectionPermission(undefined, 'data', 'dog', byBreed)).toBe(false);
 	});
 
-	// Harper checks them as it would a search returning the matched keys.
 	it('needs read on the primary key and each condition attribute from a role that scopes attributes', () => {
 		expect(
 			checkInvalidateSelectionPermission(
@@ -319,7 +317,6 @@ describe('checkInvalidateSelectionPermission', () => {
 		).toBe(false);
 	});
 
-	// The role editor steers away from a row for the key, so this is the usual shape.
 	it('reads an unlisted primary key the way Harper derives it, from the listed attributes', () => {
 		expect(checkInvalidateSelectionPermission(scoped(attribute('breed', true)), 'data', 'dog', byBreed)).toBe(true);
 		expect(

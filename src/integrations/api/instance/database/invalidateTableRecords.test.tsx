@@ -321,6 +321,7 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(typed('0.0', 'Float'), stored)).toEqual([
 			{ attribute: 'age', comparator: 'equals', value: 0 },
 		]);
+		expect(invalidateConditionsFor(typed('age42', 'Int'), stored)).toBeUndefined();
 		// The grid reads a spelling it doesn't know as false.
 		expect(invalidateConditionsFor(typed('truue', 'Boolean'), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(typed('No', 'Boolean'), stored)).toEqual([
@@ -733,7 +734,6 @@ describe('the refetch after a request', () => {
 		expect(client.getQueryData(closedC)).toBe('closed');
 	});
 
-	// the count's key is the grid's prefix with 'record_count' after it
 	it.each(['x', 'record_count'])(
 		"leaves an editor's lookup in table %s out of the grid's rereads, though a database named search_by_id gives them one prefix",
 		async (lookupTable) => {

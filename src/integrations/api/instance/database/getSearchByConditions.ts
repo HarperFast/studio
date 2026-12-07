@@ -183,9 +183,21 @@ export function translateColumnFilterToSearchCondition(
 	attribute: InstanceAttribute | undefined,
 	relationshipInfo?: RelationshipAttributeInfo,
 ): SearchCondition {
-	if (rawValue.startsWith(key)) {
-		rawValue = rawValue.substring(key.length);
+	if (!rawValue.startsWith(key)) {
+		return translateFilterValue(key, rawValue, attribute, relationshipInfo);
 	}
+	// The grid reads a value that starts with the column's name without it: `nameplate` in `name` filters on `plate`.
+	const condition = translateFilterValue(key, rawValue.substring(key.length), attribute, relationshipInfo);
+	reparsedOperands.add(condition);
+	return condition;
+}
+
+function translateFilterValue(
+	key: string,
+	rawValue: string,
+	attribute: InstanceAttribute | undefined,
+	relationshipInfo?: RelationshipAttributeInfo,
+): SearchCondition {
 	if (relationshipInfo) {
 		return translateRelationshipColumnFilter(key, rawValue, relationshipInfo);
 	}
