@@ -273,7 +273,8 @@ it against. While one runs, any record opens read-only, since it may reach any o
 failure too: a caller's `mutate` callbacks don't run after Browse unmounts, which a long refresh makes likely, and a
 refresh that timed out may have stored some reloads. The request stays pending until that refetch lands, a read
 paused offline included, and until then a record it names opens read-only (`useRecordsBeingInvalidated`), since the
-refetch would replace a draft. Browse learns of a settle from the mutation cache (`useInvalidationSettled`), not its
+refetch would replace a draft. For that reason it rereads only the lookups of the records it names, since another
+record's editor stays writable; a request by conditions rereads every lookup of the table. Browse learns of a settle from the mutation cache (`useInvalidationSettled`), not its
 `mutate` callbacks, which the observer drops once a request on another table starts. The refetch cancels the open
 record's lookup first, since a lookup with no data yet is joined rather than repeated, and one begun before the
 request would unlock the editor with the old copy. A lookup no editor shows is dropped rather than marked stale, since

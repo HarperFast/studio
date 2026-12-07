@@ -90,7 +90,7 @@ export function invalidateConditionsFor(
 function isExactOperand(value: unknown): boolean {
 	return Array.isArray(value)
 		? value.every(isExactOperand)
-		: typeof value !== 'number' || Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+		: typeof value !== 'number' || (Math.abs(value) <= Number.MAX_SAFE_INTEGER && !Object.is(value, -0));
 }
 
 interface InvalidateTableRecordsResponse {
@@ -215,8 +215,13 @@ export function useInvalidateTableRecords() {
 			),
 		// After a failure too: a refresh that timed out may have stored some reloads. Awaited, so the request stays
 		// pending until the refetched records are shown.
-		onSettled: async (_data, _error, { entityId, databaseName, tableName }) => {
-			const openRecord: QueryFilters = { queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName) };
+		onSettled: async (_data, _error, { entityId, databaseName, tableName, ids }) => {
+			const requested = ids && new Set(ids.map((id) => JSON.stringify(id)));
+			const openRecord: QueryFilters = {
+				queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName),
+				// Another row's editor stays writable during a request by ids, so rereading it could replace a draft.
+				predicate: requested && ((query) => looksUpAny(query.queryKey, requested)),
+			};
 			const exactCount: QueryFilters = { queryKey: [entityId, databaseName, tableName, 'record_count'] };
 			const tableReads: QueryFilters = {
 				queryKey: [entityId, databaseName, tableName],
@@ -253,6 +258,11 @@ export function useInvalidateTableRecords() {
 			await Promise.all([...shownReads, ...shownLookups]);
 		},
 	});
+}
+
+function looksUpAny(lookupKey: QueryKey, requested: Set<string>): boolean {
+	const lookupIds = lookupKey[lookupKey.length - 1];
+	return Array.isArray(lookupIds) && lookupIds.some((id) => requested.has(JSON.stringify(id)));
 }
 
 function tableLabel(databaseName: string, tableName: string): string {

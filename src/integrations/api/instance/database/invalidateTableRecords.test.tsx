@@ -288,12 +288,14 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor([], stored)).toBeUndefined();
 	});
 
-	it("offers nothing for a number that can't be sent as typed: one rounded past the safe range, or one not finite", () => {
+	it("offers nothing for a number that can't be sent as typed: one rounded past the safe range, -0, or one not finite", () => {
 		const age = (search_value: unknown) => [{ search_attribute: 'age', search_type: 'equals' as const, search_value }];
 		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER + 2), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(age([1, 2 ** 60]), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(age(NaN), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(age(-Infinity), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(age(-0), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(age(0), stored)).toHaveLength(1);
 		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER), stored)).toHaveLength(1);
 	});
 });
@@ -618,6 +620,66 @@ describe('the refetch after a request', () => {
 		await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(client.getQueryState(closedDog)).toBeUndefined();
 		expect(client.getQueryData(closedCat)).toBe('cat');
+	});
+
+	it("reads only the requested rows' editors again, so a draft in another row's editor survives", async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const closedC = ['ins-1', 'search_by_id', 'data', 'dog', ['c']];
+		client.setQueryData(closedC, 'closed');
+		const lookupA = vi.fn(async () => 'a');
+		const lookupB = vi.fn(async () => 'b');
+		const { result } = renderHook(() => ({
+			a: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', [['x', 1]]], queryFn: lookupA }),
+			b: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['b']], queryFn: lookupB }),
+			mutation: useInvalidateTableRecords(),
+		}), { wrapper });
+		await vi.waitFor(() => expect(result.current.a.isSuccess && result.current.b.isSuccess).toBe(true));
+		const post = vi.fn().mockResolvedValue({
+			data: { refreshed_hashes: [['x', 1]], skipped_hashes: [], failed_hashes: [] },
+		});
+
+		await act(() =>
+			result.current.mutation.mutateAsync({
+				...request,
+				instanceClient: { post } as never,
+				ids: [['x', 1]],
+				refresh: true,
+			})
+		);
+
+		expect(lookupA).toHaveBeenCalledTimes(2);
+		expect(lookupB).toHaveBeenCalledTimes(1);
+		expect(client.getQueryData(closedC)).toBe('closed');
+	});
+
+	it('reads every open record again after a request by conditions, since any of them may have matched', async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { client, wrapper } = clientWrapper();
+		const closedC = ['ins-1', 'search_by_id', 'data', 'dog', ['c']];
+		client.setQueryData(closedC, 'closed');
+		const lookupA = vi.fn(async () => 'a');
+		const lookupB = vi.fn(async () => 'b');
+		const { result } = renderHook(() => ({
+			a: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['a']], queryFn: lookupA }),
+			b: useQuery({ queryKey: ['ins-1', 'search_by_id', 'data', 'dog', ['b']], queryFn: lookupB }),
+			mutation: useInvalidateTableRecords(),
+		}), { wrapper });
+		await vi.waitFor(() => expect(result.current.a.isSuccess && result.current.b.isSuccess).toBe(true));
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+		await act(() =>
+			result.current.mutation.mutateAsync({
+				...request,
+				instanceClient: { post } as never,
+				conditions: [{ attribute: 'breed', comparator: 'equals', value: 'Husky' }],
+				refresh: false,
+			})
+		);
+
+		expect(lookupA).toHaveBeenCalledTimes(2);
+		expect(lookupB).toHaveBeenCalledTimes(2);
+		expect(client.getQueryState(closedC)).toBeUndefined();
 	});
 
 	it('tells each table when its own request settles, after the observer has moved on to another', async () => {
