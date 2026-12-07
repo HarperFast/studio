@@ -649,10 +649,10 @@ export function DatabaseTableView({
 		}),
 	);
 	// a count turned off keeps its cached total, which a cache action may have changed
-	const exactCount = wantExactCount ? exactCountData : undefined;
+	// A total from before a cache action is stale once it runs, and its settle resets the count.
+	const exactCount = wantExactCount && !invalidationPending ? exactCountData : undefined;
 	// First click enables the (initially disabled) query; later clicks retry a failed fetch via refetch.
 	const requestExactCount = useCallback(() => {
-		// a scan begun now would count the cache the request is still changing, and its settle resets the count
 		if (invalidationPending) {
 			setWantExactCount(true);
 		} else if (wantExactCount) {
@@ -874,13 +874,14 @@ export function DatabaseTableView({
 		isError: isSearchByIdError,
 	} = useQuery(openRecordLookup);
 
-	// The clicked row can't be shown from the server in three cases. Two stem from a table whose
+	// The clicked row can't be shown from the server in four cases. Two stem from a table whose
 	// declared primary key doesn't match how its rows are actually stored (see #1199):
 	//   - missingPrimaryKey: the row has no value for the declared primary key at all.
 	//   - recordUnavailable: it has a value, we looked it up, but nothing is stored under that key
 	//     (Harper kept keying rows by the original attribute), so the fetch comes back empty.
 	//   - imprecisePrimaryKey: its integer key was rounded when the page was parsed, so a lookup would
 	//     ask for a neighbouring key and could load another record.
+	//   - lookupFailed: the lookup failed, or answered with something other than a list of records.
 	// In each we show the row the list already gave us, read-only, with an explanation.
 	const clickedRowOpen = isEditModalOpen && !isStepPending && !!clickedRow;
 	const missingPrimaryKey = clickedRowOpen && (primaryKey ? clickedRow[primaryKey] == null : true);
@@ -931,7 +932,8 @@ export function DatabaseTableView({
 			const read = queryClient.getQueryState<{ data?: unknown }>(openRecordLookupKey);
 			// A cancelled or failed read leaves no new copy, and a malformed answer is no copy at all.
 			if (
-				read?.status === 'success' && read.dataUpdateCount > updatesBefore && !isMalformedLookup(read.data?.data)
+				read?.status === 'success' && read.dataUpdateCount > updatesBefore && Array.isArray(read.data?.data)
+				&& !isMalformedLookup(read.data.data)
 			) {
 				releaseUnconfirmedRecord(
 					queryClient,

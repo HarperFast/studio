@@ -345,8 +345,6 @@ describe('EditTableRowModal', () => {
 		expect(setIsModalOpen).toHaveBeenCalledWith(false);
 	});
 
-	// A refetch under an open editor -- a cache action, focus, another writer -- used to replace the draft with the
-	// stored record. The draft is the user's, so it stays, and Save waits for them to choose between the two.
 	it('explains a failed lookup as one, with a reload, not as a record missing under its key', () => {
 		const onReload = vi.fn();
 		renderAddressableModal({ lookupFailed: true, onReload });
@@ -358,6 +356,8 @@ describe('EditTableRowModal', () => {
 		expect(onReload).toHaveBeenCalledTimes(1);
 	});
 
+	// A refetch under an open editor -- a cache action, focus, another writer -- used to replace the draft with the
+	// stored record. The draft is the user's, so it stays, and Save waits for them to choose between the two.
 	describe('when the open record changes while a draft is unsaved', () => {
 		const draft = '[{"id":"a","name":"edited A"}]';
 		const changed = [{ id: 'a', name: 'A (changed elsewhere)' }];

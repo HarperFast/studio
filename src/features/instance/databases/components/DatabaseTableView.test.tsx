@@ -744,6 +744,7 @@ describe('DatabaseTableView cache invalidation', () => {
 
 	it('waits with an exact count asked for while a cache action runs, asked twice included', () => {
 		permissionState.canInvalidateRecords = true;
+		recordQueries.exactCount = 123_456;
 		invalidateRecords.pendingIds = [['abc']];
 		renderView();
 
@@ -752,6 +753,7 @@ describe('DatabaseTableView cache invalidation', () => {
 
 		expect(recordQueries.countEnabled.at(-1)).toBe(false);
 		expect(recordQueries.countRefetch).not.toHaveBeenCalled();
+		expect(tableViewTotal.current).not.toBe(123_456);
 	});
 
 	describe('after a cache action Harper did not answer', () => {
@@ -857,6 +859,7 @@ describe('DatabaseTableView cache invalidation', () => {
 				return never;
 			}],
 			['answers with no record', (_queryClient: QueryClient) => Promise.resolve({ data: '<html>gateway</html>' })],
+			['answers with no body', (_queryClient: QueryClient) => Promise.resolve({})],
 		])('keeps the hold when the reread %s', async (_case, answer) => {
 			permissionState.canInvalidateRecords = true;
 			const { queryClient } = renderView();
