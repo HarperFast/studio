@@ -26,7 +26,7 @@ interface Body {
 	[key: string]: unknown;
 }
 
-const instance = vi.hoisted(() => ({ invalidations: [] as Body[] }));
+const instance = vi.hoisted(() => ({ invalidations: [] as Body[], keyless: false }));
 
 const records = [
 	{ id: 't1', name: 'John', note: 'alpha', label: 'x', age: 3 },
@@ -43,11 +43,11 @@ vi.mock('@/config/useInstanceClient', () => {
 						data: {
 							schema: 'data',
 							name: 'Thing',
-							hash_attribute: 'id',
+							hash_attribute: instance.keyless ? undefined : 'id',
 							audit: true,
 							schema_defined: true,
 							attributes: [
-								{ attribute: 'id', type: 'ID', is_primary_key: true },
+								{ attribute: 'id', type: 'ID', is_primary_key: !instance.keyless },
 								{ attribute: 'name', type: 'String', indexed: {} },
 								{ attribute: 'note', type: 'String' },
 								{ attribute: 'label', type: 'String', indexed: {}, computed: true },
@@ -134,6 +134,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	instance.invalidations = [];
+	instance.keyless = false;
 	route.search = {};
 	selection.allowed = true;
 	selection.asked = [];
@@ -207,6 +208,15 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 			refresh: true,
 		});
 		expect(instance.invalidations[0].ids).toBeUndefined();
+	});
+
+	it('is not offered on a table with no primary key, whose records it could not name', async () => {
+		instance.keyless = true;
+		route.search = { filters: { name: 'John' } };
+		renderView();
+		await screen.findByRole('columnheader', { name: /name/ }, { timeout: 10_000 });
+		expect(invalidateMatching()).toBeNull();
+		expect(refreshMatching()).toBeNull();
 	});
 
 	it('is not offered for a filter on an attribute the table computes rather than stores', async () => {

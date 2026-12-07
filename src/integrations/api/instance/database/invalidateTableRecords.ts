@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { errorHandler } from '@/react-query/queryClient';
@@ -13,7 +14,7 @@ import {
 	useMutationState,
 	useQueryClient,
 } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { isReparsedOperand, type SearchCondition } from './getSearchByConditions';
 import { searchByIdInvalidationKey } from './getSearchById';
@@ -40,7 +41,7 @@ export interface InvalidateCondition {
 	value: unknown;
 }
 
-export type InvalidateTableRecordsData =
+type InvalidateTableRecordsData =
 	& InstanceClientIdConfig
 	& { databaseName: string; tableName: string; refresh: boolean }
 	& ({ ids: unknown[]; conditions?: never } | { conditions: InvalidateCondition[]; ids?: never });
@@ -213,7 +214,8 @@ export function useInvalidateTableRecords() {
 		// After a failure too: a refresh that timed out may have stored some reloads. Awaited only for the open records, so
 		// one the request may reach opens read-only until its own lookup is read again; a table read waits as long as
 		// Harper takes, which for a filtered read has no limit.
-		onSettled: async (_data, _error, { entityId, databaseName, tableName, ids }) => {
+		onSettled: async (_data, error, { entityId, databaseName, tableName, ids }) => {
+			if (isUnansweredWrite(error)) { holdUnconfirmedRecords(queryClient, entityId, databaseName, tableName, ids); }
 			const requested = ids && new Set(ids.map((id) => JSON.stringify(id)));
 			const openRecord: QueryFilters = {
 				queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName),
@@ -309,7 +311,7 @@ export function useInvalidationSettled(
 	entityId: InstanceClientIdConfig['entityId'],
 	databaseName: string,
 	tableName: string,
-	onSettled: (request: InvalidateTableRecordsData, error: unknown) => void,
+	onSettled: () => void,
 ) {
 	const queryClient = useQueryClient();
 	useEffect(() => {
@@ -320,11 +322,91 @@ export function useInvalidationSettled(
 				&& (event.action.type === 'success' || event.action.type === 'error')
 				&& matchMutation(filters, event.mutation)
 			) {
-				onSettled(
-					event.mutation.state.variables as InvalidateTableRecordsData,
-					event.action.type === 'error' ? event.action.error : undefined,
-				);
+				onSettled();
 			}
 		});
 	}, [queryClient, entityId, databaseName, tableName, onSettled]);
+}
+
+/** The records a request Harper didn't answer may have reached, on one table. */
+export interface UnconfirmedRecords {
+	/** Bumped by each unanswered request, so a reread that began before one releases nothing. */
+	generation: number;
+	/** A request by conditions may have reached any record. */
+	everyRecord: boolean;
+	keys: ReadonlySet<string>;
+	readAgain: ReadonlySet<string>;
+}
+
+const NO_UNCONFIRMED_RECORDS: UnconfirmedRecords = {
+	generation: 0,
+	everyRecord: false,
+	keys: new Set(),
+	readAgain: new Set(),
+};
+
+function unconfirmedRecordsKey(entityId: InstanceClientIdConfig['entityId'], databaseName: string, tableName: string) {
+	return [entityId, { hold: 'unconfirmed_records' }, databaseName, tableName] as const;
+}
+
+/** Kept in the cache, not a view: the request may still be running after the view that sent it is gone. */
+export function holdUnconfirmedRecords(
+	queryClient: QueryClient,
+	entityId: InstanceClientIdConfig['entityId'],
+	databaseName: string,
+	tableName: string,
+	ids: unknown[] | undefined,
+) {
+	const queryKey = unconfirmedRecordsKey(entityId, databaseName, tableName);
+	queryClient.setQueryDefaults(queryKey, { gcTime: Infinity });
+	queryClient.setQueryData<UnconfirmedRecords>(queryKey, (current = NO_UNCONFIRMED_RECORDS) => {
+		const keys = ids?.map((id) => JSON.stringify(id));
+		return {
+			generation: current.generation + 1,
+			everyRecord: current.everyRecord || !keys,
+			keys: keys ? new Set([...current.keys, ...keys]) : current.keys,
+			readAgain: new Set(keys ? [...current.readAgain].filter((key) => !keys.includes(key)) : []),
+		};
+	});
+}
+
+/** Releases a record read again after the request of `generation`, unless another unanswered one has settled since. */
+export function releaseUnconfirmedRecord(
+	queryClient: QueryClient,
+	entityId: InstanceClientIdConfig['entityId'],
+	databaseName: string,
+	tableName: string,
+	keyText: string,
+	generation: number,
+) {
+	queryClient.setQueryData<UnconfirmedRecords>(
+		unconfirmedRecordsKey(entityId, databaseName, tableName),
+		(current) =>
+			current?.generation === generation
+				? { ...current, readAgain: new Set([...current.readAgain, keyText]) }
+				: current,
+	);
+}
+
+export function useUnconfirmedRecords(
+	entityId: InstanceClientIdConfig['entityId'],
+	databaseName: string,
+	tableName: string,
+): UnconfirmedRecords {
+	const queryClient = useQueryClient();
+	const queryKey = useMemo(
+		() => unconfirmedRecordsKey(entityId, databaseName, tableName),
+		[entityId, databaseName, tableName],
+	);
+	const subscribe = useCallback(
+		(onChange: () => void) =>
+			queryClient.getQueryCache().subscribe((event) => {
+				if (matchQuery({ queryKey, exact: true }, event.query)) { onChange(); }
+			}),
+		[queryClient, queryKey],
+	);
+	return useSyncExternalStore(
+		subscribe,
+		() => queryClient.getQueryData<UnconfirmedRecords>(queryKey) ?? NO_UNCONFIRMED_RECORDS,
+	);
 }

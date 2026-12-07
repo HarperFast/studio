@@ -310,16 +310,20 @@ table's. Browse learns of a settle from the mutation cache (`useInvalidationSett
 the observer drops once a request on another table starts. The refetch cancels the open record's lookup first, since a
 lookup with no data yet is joined rather than repeated, and one begun before the request would unlock the editor with
 the old copy. A lookup no editor shows is dropped rather than marked stale, since it isn't refetched and a row reopened
-offline would offer its old copy for editing. A failed lookup stays read-only while it is retried, since its retry shows
-the copy from before it. A request Harper didn't answer may still be running, so each record it named, or every record
-for a request by conditions, opens read-only until the user rereads it (`UnconfirmedRecords`): the reread made at once
-may predate the write. The hold belongs to the table, not the editor, so closing and reopening a record keeps it, and
-a reread begun before a later unanswered request releases nothing (`generation`). The table's
+offline would offer its old copy for editing. A failed lookup, or an answer that isn't a list of records, stays
+read-only while it is retried (`lookupFailed`), since its retry shows the copy from before it; it says nothing of how the
+record is stored, so it is not told as one missing under its key. A request Harper didn't answer may still be running,
+so each record it named, or every record for a request by conditions, opens read-only until the user rereads it
+(`UnconfirmedRecords`): the reread made at once may predate the write. The mutation keeps the hold in the query cache
+under the table, so it outlives the view that sent the request, and a visit to another table. A reread releases a
+record only when it began after the latest unanswered settle (`generation`) and read a valid copy: a cancelled read
+keeps the copy from before it. The table's
 other reads are each read again once its own running read has finished: that read may predate the request, and Harper
 finishes a read the client abandons. The request does not wait for them, since a stalled grid read, or an abandoned
 filter's that may never time out, would keep every record read-only. The exact count is reset instead, its running
-scan cancelled: it is a full scan the user asked for once, so Browse turns it off when it sends the request, and again
-when it settles (`onCacheActionSettled`), and the footer shows the estimate, not the old total, until they ask again. Delete Selected, the editor's Delete and the cache actions each wait for the
+scan cancelled: it is a full scan the user asked for once, so Browse turns it off when it sends the request, holds a
+new one while the request runs, and turns it off again when it settles (`onCacheActionSettled`); the footer shows the
+estimate, not the old total, until they ask again. Delete Selected, the editor's Delete and the cache actions each wait for the
 other, since a delete and a reload of the same rows would race; they read the mutation cache (`useTableDeletePending`
 for deletes), so a request sent before Browse remounted still holds the others, and a confirmed cache action checks
 again before it is sent.

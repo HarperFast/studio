@@ -2,6 +2,7 @@
 import { describeError, mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
+import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,13 +11,16 @@ import { getSearchByIdOptions, searchByIdInvalidationKey } from './getSearchById
 import { getTableRecordCountQueryOptions } from './getTableRecordCount';
 import {
 	describeInvalidateResult,
+	holdUnconfirmedRecords,
 	invalidateConditionsFor,
 	invalidateTableRecords,
 	offersInvalidate,
+	releaseUnconfirmedRecord,
 	supportsInvalidate,
 	useInvalidateTableRecords,
 	useInvalidationSettled,
 	useRecordsBeingInvalidated,
+	useUnconfirmedRecords,
 } from './invalidateTableRecords';
 
 describe('supportsInvalidate', () => {
@@ -133,7 +137,6 @@ describe('useInvalidateTableRecords', () => {
 		});
 		expect(succeeded).not.toHaveBeenCalled();
 
-		// the grid is read again without the request waiting for it
 		await vi.waitFor(() =>
 			expect(invalidatedKeys(invalidated)).toEqual([
 				searchByIdInvalidationKey('ins-1', 'data', 'dog'),
@@ -194,6 +197,89 @@ describe('useInvalidateTableRecords', () => {
 		expect(warned.mock.calls[0][1]?.description).toBe(
 			`Refresh from Source on "data"."dog": ${describeError(rejection).description}`,
 		);
+	});
+});
+
+describe('the records a request Harper did not answer may have reached', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	const unanswered = () => {
+		const config = { method: 'post', data: '{"operation":"invalidate"}' } as InternalAxiosRequestConfig;
+		return new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+			status: 504,
+			statusText: '',
+			data: {},
+			headers: {},
+			config,
+		});
+	};
+
+	function renderClient() {
+		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		);
+		return { client, wrapper };
+	}
+
+	async function settleRequest(wrapper: ReturnType<typeof renderClient>['wrapper'], post: ReturnType<typeof vi.fn>) {
+		const { result, unmount } = renderHook(() => useInvalidateTableRecords(), { wrapper });
+		await act(() =>
+			result.current.mutateAsync({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true })
+				.catch(() => undefined)
+		);
+		unmount();
+	}
+
+	it('are held after the view that sent the request has gone, and held for a view opened later', async () => {
+		vi.spyOn(toast, 'error').mockImplementation(() => '');
+		const { client, wrapper } = renderClient();
+		await settleRequest(wrapper, vi.fn().mockRejectedValue(unanswered()));
+		expect(
+			client.getQueryCache().find({ queryKey: [request.entityId, { hold: 'unconfirmed_records' }, 'data', 'dog'] })
+				?.gcTime,
+		)
+			.toBe(Infinity);
+
+		const { result } = renderHook(() => useUnconfirmedRecords(request.entityId, 'data', 'dog'), { wrapper });
+
+		expect([...result.current.keys]).toEqual(['"a"']);
+		expect(result.current.everyRecord).toBe(false);
+	});
+
+	it.each([
+		['an answered refusal', () => vi.fn().mockRejectedValue(new Error('refused'))],
+		['a success', () => vi.fn().mockResolvedValue({ data: { refreshed_hashes: ['a'], skipped_hashes: [] } })],
+	])('are not held after %s', async (_case, post) => {
+		vi.spyOn(toast, 'error').mockImplementation(() => '');
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { wrapper } = renderClient();
+		await settleRequest(wrapper, post());
+
+		const { result } = renderHook(() => useUnconfirmedRecords(request.entityId, 'data', 'dog'), { wrapper });
+
+		expect(result.current.keys.size).toBe(0);
+	});
+
+	it('are released on their own table only, and not by a reread from before a later request', () => {
+		const { client, wrapper } = renderClient();
+		const { result } = renderHook(() => ({
+			dog: useUnconfirmedRecords(request.entityId, 'data', 'dog'),
+			cat: useUnconfirmedRecords(request.entityId, 'data', 'cat'),
+		}), { wrapper });
+		act(() => {
+			holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a']);
+			holdUnconfirmedRecords(client, request.entityId, 'data', 'cat', ['a']);
+		});
+
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', '"a"', 1));
+		expect(result.current.dog.readAgain.size).toBe(0);
+		expect([...result.current.cat.readAgain]).toEqual(['"a"']);
+
+		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', undefined));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', 1));
+		expect(result.current.dog.readAgain.size).toBe(0);
+		expect(result.current.dog.everyRecord).toBe(true);
 	});
 });
 

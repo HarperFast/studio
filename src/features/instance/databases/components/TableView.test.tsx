@@ -270,6 +270,11 @@ describe('TableView row selection', () => {
 		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([false, false]);
 	});
 
+	it('will not select a row whose Float key overflowed when the page was parsed, since it would be sent as null', () => {
+		render(<SelectionHarness rows={JSON.parse('[{"id":1e309},{"id":-1e309},{"id":1.5}]')} primaryKeyType="Float" />);
+		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([true, true, false]);
+	});
+
 	it('will not select a row that only inherits its primary key from Object.prototype', () => {
 		// `constructor` is a legal attribute name, and a row that doesn't carry it (the #1199 shape)
 		// resolves to the inherited function on a plain property read: non-null, so the row looks

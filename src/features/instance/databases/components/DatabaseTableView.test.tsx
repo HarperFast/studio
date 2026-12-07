@@ -4,9 +4,9 @@
 import type { SchemaRelationshipMap } from '@/features/instance/databases/functions/schemaRelationships';
 import { InstanceDatabaseMap, InstanceTable } from '@/integrations/api/api.patch';
 import { searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
+import { holdUnconfirmedRecords } from '@/integrations/api/instance/database/invalidateTableRecords';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
@@ -181,6 +181,7 @@ interface EditorProps {
 	reloadUnconfirmed?: boolean;
 	onReload?: () => void;
 	recordUnavailable?: boolean;
+	lookupFailed?: boolean;
 	data?: unknown;
 	isDeleteTableRecordsPending?: boolean;
 }
@@ -315,11 +316,14 @@ function renderView(
 	describeTableData.current = dogTable;
 	pageRows.current = rows ?? [{ id: 'abc' }, { id: 'def' }, { id: 1 }, { id: 2 }, { id: 3 }, { id: 'a' }, { id: 'b' }];
 	const queryClient = new QueryClient();
-	return render(
-		<QueryClientProvider client={queryClient}>
-			<DatabaseTableView databaseName="data" tableName="dog" instanceDatabaseMap={instanceDatabaseMap} />
-		</QueryClientProvider>,
-	);
+	return {
+		queryClient,
+		...render(
+			<QueryClientProvider client={queryClient}>
+				<DatabaseTableView databaseName="data" tableName="dog" instanceDatabaseMap={instanceDatabaseMap} />
+			</QueryClientProvider>,
+		),
+	};
 }
 
 function openTableOptions() {
@@ -728,34 +732,42 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(recordQueries.countEnabled.at(-1)).toBe(false);
 	});
 
-	describe('after a cache action Harper did not answer', () => {
-		const unanswered = () => {
-			const config = { method: 'post', data: '{"operation":"invalidate"}' } as InternalAxiosRequestConfig;
-			return new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
-				status: 504,
-				statusText: '',
-				data: {},
-				headers: {},
-				config,
-			});
-		};
-		const openRow = (id: string, index: number) => act(() => tableViewRowClick.current!({ index, original: { id } }));
+	it('waits with an exact count asked for while a cache action runs, since its settle resets the count', () => {
+		permissionState.canInvalidateRecords = true;
+		invalidateRecords.pendingIds = [['abc']];
+		renderView();
 
+		act(() => tableViewExactCount.current!());
+
+		expect(recordQueries.countEnabled.at(-1)).toBe(false);
+	});
+
+	describe('after a cache action Harper did not answer', () => {
+		const openRow = (id: string, index: number) => act(() => tableViewRowClick.current!({ index, original: { id } }));
 		const closeEditor = () =>
 			act(() => (editorProps as { setIsModalOpen: (open: boolean) => void }).setIsModalOpen(false));
+		const hold = (queryClient: QueryClient, ids: unknown[] | undefined, tableName = 'dog') =>
+			act(() =>
+				holdUnconfirmedRecords(queryClient, invalidateRecords.settledTable![0] as string, 'data', tableName, ids)
+			);
+		const freshRead = (data: unknown = [{ id: 'abc' }]) =>
+			vi.fn(async () => ({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data } }));
+		const viewOf = (queryClient: QueryClient, tableName: string) => (
+			<QueryClientProvider client={queryClient}>
+				<DatabaseTableView databaseName="data" tableName={tableName} />
+			</QueryClientProvider>
+		);
 
 		it('opens a record it named read-only, after a reopen too, until the user reads it again', async () => {
 			permissionState.canInvalidateRecords = true;
-			const refetch = vi.fn().mockResolvedValue({ isError: false });
+			const refetch = freshRead();
 			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
-			renderView();
+			const { queryClient } = renderView();
 			openRow('abc', 0);
 
-			act(() => invalidateRecords.settle({ ids: ['def'] }, unanswered()));
+			hold(queryClient, ['def']);
 			expect(editorProps.reloadUnconfirmed).toBe(false);
-			act(() => invalidateRecords.settle({ ids: ['abc'] }, new Error('refused')));
-			expect(editorProps.reloadUnconfirmed).toBe(false);
-			act(() => invalidateRecords.settle({ ids: ['abc'] }, unanswered()));
+			hold(queryClient, ['abc']);
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 			closeEditor();
 			openRow('abc', 0);
@@ -768,54 +780,91 @@ describe('DatabaseTableView cache invalidation', () => {
 
 		it('holds every record after a request by conditions, one opened after it settled included', () => {
 			permissionState.canInvalidateRecords = true;
-			renderView();
+			const { queryClient } = renderView();
 
-			act(() => invalidateRecords.settle({ conditions: [] }, unanswered()));
+			hold(queryClient, undefined);
 			openRow('def', 1);
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 			openRow('abc', 0);
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 
-		it('keeps the hold when a reread began before another unanswered request settled', async () => {
+		it('keeps the hold across a visit to another table, and releases none there', async () => {
 			permissionState.canInvalidateRecords = true;
-			let answerReread: (result: { isError: boolean }) => void = () => {};
+			let answerReread: (result: unknown) => void = () => {};
 			const refetch = vi.fn(() => new Promise((resolve) => (answerReread = resolve)));
 			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
-			renderView();
+			const { queryClient, rerender } = renderView();
 			openRow('abc', 0);
-			act(() => invalidateRecords.settle({ ids: ['abc'] }, unanswered()));
+			hold(queryClient, ['abc']);
+			act(() => editorProps.onReload!());
+
+			rerender(viewOf(queryClient, 'cat'));
+			hold(queryClient, ['abc'], 'cat');
+			openRow('abc', 0);
+			await act(async () =>
+				answerReread({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data: [{ id: 'abc' }] } })
+			);
+			expect(editorProps.reloadUnconfirmed).toBe(true);
+
+			rerender(viewOf(queryClient, 'dog'));
+			openRow('abc', 0);
+			expect(editorProps.reloadUnconfirmed).toBe(false);
+		});
+
+		it('keeps the hold when a reread began before another unanswered request settled', async () => {
+			permissionState.canInvalidateRecords = true;
+			let answerReread: (result: unknown) => void = () => {};
+			const refetch = vi.fn(() => new Promise((resolve) => (answerReread = resolve)));
+			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
+			const { queryClient } = renderView();
+			openRow('abc', 0);
+			hold(queryClient, ['abc']);
 
 			act(() => editorProps.onReload!());
-			act(() => invalidateRecords.settle({ ids: ['abc'] }, unanswered()));
-			await act(async () => answerReread({ isError: false }));
+			hold(queryClient, ['abc']);
+			await act(async () =>
+				answerReread({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data: [{ id: 'abc' }] } })
+			);
 
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 
-		it('keeps the hold when the reread fails', async () => {
+		it.each([
+			['fails', () => ({ isSuccess: false, isError: true })],
+			[
+				'is cancelled, keeping the copy from before',
+				() => ({ isSuccess: true, dataUpdatedAt: 0, data: { data: [{ id: 'abc' }] } }),
+			],
+			[
+				'answers with no record',
+				() => ({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data: '<html>gateway</html>' } }),
+			],
+		])('keeps the hold when the reread %s', async (_case, result) => {
 			permissionState.canInvalidateRecords = true;
-			const refetch = vi.fn().mockResolvedValue({ isError: true });
+			const refetch = vi.fn(async () => result());
 			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
-			renderView();
+			const { queryClient } = renderView();
 			openRow('abc', 0);
-			act(() => invalidateRecords.settle({ ids: ['abc'] }, unanswered()));
+			hold(queryClient, ['abc']);
 
 			await act(async () => editorProps.onReload!());
 
+			expect(refetch).toHaveBeenCalledTimes(1);
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 	});
 
 	it.each([['a page of HTML', '<html>gateway</html>'], ['a list with no record in it', [null]]])(
-		'shows the clicked row as unavailable when its lookup answers with %s',
+		'shows the clicked row read-only as a failed lookup, not a missing record, when it answers with %s',
 		(_case, answer) => {
 			recordQueries.searchById = { data: { data: answer }, isFetching: false, isError: false };
 			renderView();
 
 			act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc' } }));
 
-			expect(editorProps.recordUnavailable).toBe(true);
+			expect(editorProps.lookupFailed).toBe(true);
+			expect(editorProps.recordUnavailable).toBe(false);
 			expect(editorProps.data).toEqual([{ id: 'abc' }]);
 		},
 	);
@@ -1042,12 +1091,13 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 		renderView({ rows: [{ id: 'abc', name: 'old' }] });
 		recordQueries.searchById = { data: { data: [{ id: 'abc', name: 'old' }] }, isFetching: false, isError: true };
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
-		expect(editorProps.recordUnavailable).toBe(true);
+		expect(editorProps.lookupFailed).toBe(true);
 
 		recordQueries.searchById = { ...recordQueries.searchById, isFetching: true };
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
 
-		expect(editorProps.recordUnavailable).toBe(true);
+		expect(editorProps.lookupFailed).toBe(true);
+		expect(editorProps.recordUnavailable).toBe(false);
 	});
 
 	it('opens a row whose integer key was rounded read-only, without looking it up', () => {

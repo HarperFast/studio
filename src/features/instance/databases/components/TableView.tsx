@@ -65,7 +65,7 @@ const SELECT_COLUMN_DIVIDER = 'shadow-[inset_-1px_0_0_var(--color-border)]';
  */
 export function isImprecisePrimaryKey(value: unknown, keyType: string | undefined): boolean {
 	if (keyType === 'Float') {
-		return false;
+		return typeof value === 'number' && !Number.isFinite(value);
 	}
 	return Array.isArray(value)
 		? value.some((part) => isImprecisePrimaryKey(part, undefined))

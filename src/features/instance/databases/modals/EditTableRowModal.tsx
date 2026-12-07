@@ -56,6 +56,7 @@ export function EditTableRowModal({
 	missingPrimaryKey,
 	imprecisePrimaryKey,
 	recordUnavailable,
+	lookupFailed,
 	reloadPending,
 	reloadUnconfirmed,
 	onReload,
@@ -91,6 +92,9 @@ export function EditTableRowModal({
 	 * under that key (the table isn't actually keyed by the declared primary key; see #1199). Shown
 	 * read-only with an explanation, since it can't be edited or deleted by that key. */
 	recordUnavailable?: boolean;
+	/** Looking the record up failed, or Harper's answer wasn't a list of records, so nothing is known of how it is stored.
+	 * Shown read-only from the row, with a reload. */
+	lookupFailed?: boolean;
 	/** An invalidation or refresh of this record hasn't finished, so edits wait for the copy it leaves. */
 	reloadPending?: boolean;
 	/** Harper didn't answer a cache action on this record, so the copy shown may be from before it. Read-only until the
@@ -120,7 +124,8 @@ export function EditTableRowModal({
 	// A row that can't be addressed by its declared primary key can't be saved or deleted
 	// individually, so force the editor read-only and hide the write actions regardless of the
 	// user's permissions.
-	const unaddressable = Boolean(missingPrimaryKey) || Boolean(imprecisePrimaryKey) || Boolean(recordUnavailable);
+	const unaddressable = Boolean(missingPrimaryKey) || Boolean(imprecisePrimaryKey) || Boolean(recordUnavailable)
+		|| Boolean(lookupFailed);
 	const awaitingReload = Boolean(reloadPending) || Boolean(reloadUnconfirmed);
 	const isReadOnly = !canEditRecords || unaddressable || awaitingReload;
 	const [madeChanges, setMadeChanges] = useState(false);
@@ -290,10 +295,26 @@ export function EditTableRowModal({
 								? 'This record has no primary key value'
 								: imprecisePrimaryKey
 								? "This record's primary key is too large to read exactly"
+								: lookupFailed
+								? "This record couldn't be read"
 								: "This record couldn't be loaded"}
 						</AlertTitle>
 						<AlertDescription>
-							{imprecisePrimaryKey
+							{lookupFailed
+								? (
+									<>
+										<p>
+											Looking it up failed, or the answer wasn't a record, as when a proxy answers in Harper's place.
+											The row is shown as the list gave it, read-only.
+										</p>
+										<div className="pt-2">
+											<Button type="button" variant="outline" size="sm" autoFocus={false} onClick={onReload}>
+												<RefreshCw /> Reload Record
+											</Button>
+										</div>
+									</>
+								)
+								: imprecisePrimaryKey
 								? (
 									<p>
 										Its primary key <code>{primaryKey}</code>{' '}

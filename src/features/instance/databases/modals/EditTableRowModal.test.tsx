@@ -347,6 +347,17 @@ describe('EditTableRowModal', () => {
 
 	// A refetch under an open editor -- a cache action, focus, another writer -- used to replace the draft with the
 	// stored record. The draft is the user's, so it stays, and Save waits for them to choose between the two.
+	it('explains a failed lookup as one, with a reload, not as a record missing under its key', () => {
+		const onReload = vi.fn();
+		renderAddressableModal({ lookupFailed: true, onReload });
+
+		expect(screen.queryByText("This record couldn't be read")).not.toBeNull();
+		expect(screen.queryByText(/recreate the table/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: /Reload Record/i }));
+		expect(onReload).toHaveBeenCalledTimes(1);
+	});
+
 	describe('when the open record changes while a draft is unsaved', () => {
 		const draft = '[{"id":"a","name":"edited A"}]';
 		const changed = [{ id: 'a', name: 'A (changed elsewhere)' }];

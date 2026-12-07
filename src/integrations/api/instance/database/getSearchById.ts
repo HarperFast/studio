@@ -8,11 +8,12 @@ interface SearchByIdParams extends InstanceClientIdConfig {
 	ids: unknown[] | null;
 }
 
-// Not a string, so no database name can make a table's reads (`[entityId, databaseName, tableName, ...]`) and these
-// lookups share a prefix: a table-wide refresh doesn't reach them.
 const RECORD_LOOKUP = { lookup: 'search_by_id' } as const;
 
-/** The key prefix of every open-record query for this table, and the only way to build one. */
+/**
+ * The key prefix of every open-record query for this table. Its second part is not a string, so no database name makes
+ * a table's reads (`[entityId, databaseName, tableName, ...]`) and these lookups share a prefix.
+ */
 export function searchByIdInvalidationKey(entityId: string | undefined, databaseName: string, tableName: string) {
 	return [entityId, RECORD_LOOKUP, databaseName, tableName] as const;
 }

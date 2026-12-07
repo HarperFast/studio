@@ -88,11 +88,12 @@ import { IncompleteWrite } from '@/integrations/api/instance/database/incomplete
 import {
 	type InvalidateCondition,
 	invalidateConditionsFor,
-	type InvalidateTableRecordsData,
 	offersInvalidate,
+	releaseUnconfirmedRecord,
 	useInvalidateTableRecords,
 	useInvalidationSettled,
 	useRecordsBeingInvalidated,
+	useUnconfirmedRecords,
 } from '@/integrations/api/instance/database/invalidateTableRecords';
 import {
 	describeIncompletePut,
@@ -105,7 +106,6 @@ import {
 	useUpdateTableRecords,
 } from '@/integrations/api/instance/database/updateTableRecords';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
-import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
@@ -170,30 +170,11 @@ type PendingConfirmation =
 // match would reach more records than the filter typed.
 const partialFilters = new WeakSet<SearchCondition[]>();
 
-interface UnconfirmedRecords {
-	/** Bumped by each unanswered request, so a reread that began before one releases nothing. */
-	generation: number;
-	/** A request by conditions may have reached any record. */
-	everyRecord: boolean;
-	keys: ReadonlySet<string>;
-	readAgain: ReadonlySet<string>;
-}
-
-const NO_UNCONFIRMED_RECORDS: UnconfirmedRecords = {
-	generation: 0,
-	everyRecord: false,
-	keys: new Set(),
-	readAgain: new Set(),
-};
-
-function withUnconfirmedRequest(current: UnconfirmedRecords, ids: unknown[] | undefined): UnconfirmedRecords {
-	const keys = ids?.map((id) => JSON.stringify(id));
-	return {
-		generation: current.generation + 1,
-		everyRecord: current.everyRecord || !keys,
-		keys: keys ? new Set([...current.keys, ...keys]) : current.keys,
-		readAgain: new Set(keys ? [...current.readAgain].filter((key) => !keys.includes(key)) : []),
-	};
+// A proxy can answer 200 with a page of its own, which is no list of records for the editor to read.
+function isMalformedLookup(records: unknown): boolean {
+	return records !== undefined
+		&& (!Array.isArray(records)
+			|| records.some((record) => record === null || typeof record !== 'object' || Array.isArray(record)));
 }
 
 export function DatabaseTableView({
@@ -539,13 +520,21 @@ export function DatabaseTableView({
 	// Exact count is opt-in: it forces a full, unbounded scan, so we only run it when the user asks for
 	// it from the pagination tooltip. Reset the request when the table changes.
 	const [wantExactCount, setWantExactCount] = useEffectedState(false, [databaseName, tableName]);
+	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
+	const invalidationPending = recordsBeingInvalidated.length > 0;
 	const {
 		data: exactCountData,
 		isFetching: isExactCountFetching,
 		isError: isExactCountError,
 		refetch: refetchExactCount,
 	} = useQuery(
-		getTableRecordCountQueryOptions({ ...instanceParams, enabled: wantExactCount, databaseName, tableName }),
+		getTableRecordCountQueryOptions({
+			...instanceParams,
+			// the request's settle resets the count, and a scan started before then would count the old cache
+			enabled: wantExactCount && !invalidationPending,
+			databaseName,
+			tableName,
+		}),
 	);
 	// a count turned off keeps its cached total, which a cache action may have changed
 	const exactCount = wantExactCount ? exactCountData : undefined;
@@ -576,13 +565,13 @@ export function DatabaseTableView({
 	const shownFilter = useFilteredList ? appliedSearchConditions : null;
 	const matchingConditions = useMemo(
 		() =>
-			canInvalidateRecords && shownFilter && !partialFilters.has(shownFilter)
+			canInvalidateRecords && hasKnownPrimaryKey && shownFilter && !partialFilters.has(shownFilter)
 				? invalidateConditionsFor(
 					shownFilter,
 					(attribute) => Object.hasOwn(attributesMap, attribute) && !syntheticAttributes.includes(attribute),
 				)
 				: undefined,
-		[canInvalidateRecords, shownFilter, attributesMap, syntheticAttributes],
+		[canInvalidateRecords, hasKnownPrimaryKey, shownFilter, attributesMap, syntheticAttributes],
 	);
 	const canInvalidateMatching = useInstanceTableInvalidatePermission(
 		instanceId ?? clusterId,
@@ -782,16 +771,11 @@ export function DatabaseTableView({
 	const imprecisePrimaryKey = clickedRowOpen && !!primaryKey
 		&& isImprecisePrimaryKey(clickedRow[primaryKey], primaryKeyType);
 	const fetchedRecord = searchByIdData?.data;
-	// A proxy can answer 200 with a page of its own, which is no list of records for the editor to read.
-	const malformedLookup = fetchedRecord !== undefined
-		&& (!Array.isArray(fetchedRecord)
-			|| fetchedRecord.some((record) => record === null || typeof record !== 'object' || Array.isArray(record)));
-	const recordUnavailable = !missingPrimaryKey
-		&& !isStepPending
-		&& !!selectedIds?.length
-		// A failed lookup's retry keeps the copy from before it, which may be one an invalidation replaced.
-		&& (isSearchByIdError || malformedLookup || (!isSearchByIdFetching && fetchedRecord?.length === 0));
-	const unaddressableRow = missingPrimaryKey || imprecisePrimaryKey || recordUnavailable;
+	const lookingUp = !missingPrimaryKey && !isStepPending && !!selectedIds?.length;
+	// A failed lookup's retry keeps the copy from before it, which may be one an invalidation replaced.
+	const lookupFailed = lookingUp && (isSearchByIdError || isMalformedLookup(fetchedRecord));
+	const recordUnavailable = lookingUp && !lookupFailed && !isSearchByIdFetching && fetchedRecord?.length === 0;
+	const unaddressableRow = missingPrimaryKey || imprecisePrimaryKey || recordUnavailable || lookupFailed;
 	const editorRecords = isStepPending
 		? undefined
 		: unaddressableRow
@@ -808,37 +792,39 @@ export function DatabaseTableView({
 	const tableDeletePending = useTableDeletePending(instanceParams.entityId, databaseName, tableName);
 	const { mutate: putTableRecords, isPending: isPutTableRecordsPending } = usePutTableRecords();
 	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
-	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
-	const invalidationPending = recordsBeingInvalidated.length > 0;
 	// Edits wait for the copy the request leaves. Compared by value, since a refetch replaces a composite key's array.
 	const openKeyText = selectedIds?.length ? JSON.stringify(selectedIds[0]) : undefined;
 	const openRecordReloading = openKeyText !== undefined
 		&& recordsBeingInvalidated.some((ids) => ids === undefined || ids.some((id) => JSON.stringify(id) === openKeyText));
 	// A request Harper didn't answer may still be running, so a record it may reach can be read before its write lands,
 	// cached copy included. Each opens read-only until the user reads it again after the latest such settle.
-	const [unconfirmed, setUnconfirmed] = useEffectedState(NO_UNCONFIRMED_RECORDS, [databaseName, tableName]);
+	const unconfirmed = useUnconfirmedRecords(instanceParams.entityId, databaseName, tableName);
 	const openRecordUnconfirmed = openKeyText !== undefined
 		&& (unconfirmed.everyRecord || unconfirmed.keys.has(openKeyText))
 		&& !unconfirmed.readAgain.has(openKeyText);
-	const reloadUnconfirmedRecord = useCallback(() => {
+	const queryClient = useQueryClient();
+	const reloadOpenRecord = useCallback(() => {
 		if (openKeyText === undefined) {
 			return;
 		}
 		const { generation } = unconfirmed;
+		const requestedAt = Date.now();
 		void refetchOpenRecord().then((result) => {
-			if (result.isError) {
-				return;
+			// A cancelled read keeps the copy from before it, and a malformed answer is no copy at all.
+			if (result.isSuccess && result.dataUpdatedAt >= requestedAt && !isMalformedLookup(result.data?.data)) {
+				releaseUnconfirmedRecord(
+					queryClient,
+					instanceParams.entityId,
+					databaseName,
+					tableName,
+					openKeyText,
+					generation,
+				);
 			}
-			setUnconfirmed((current) =>
-				current.generation === generation
-					? { ...current, readAgain: new Set([...current.readAgain, openKeyText]) }
-					: current
-			);
 		});
-	}, [openKeyText, unconfirmed, refetchOpenRecord, setUnconfirmed]);
+	}, [openKeyText, unconfirmed, refetchOpenRecord, queryClient, instanceParams.entityId, databaseName, tableName]);
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
-	const queryClient = useQueryClient();
 	// The view stays mounted when the route moves to another table, so a request can settle after the user
 	// has left the table it named. Its refetch doesn't reach the table on screen, so neither does its reset.
 	const tableScope = JSON.stringify([instanceParams.entityId, databaseName, tableName]);
@@ -1105,13 +1091,10 @@ export function DatabaseTableView({
 			},
 		);
 	}, [tableDeletePending, setWantExactCount, invalidateTableRecords, instanceParams, databaseName, tableName]);
-	const onCacheActionSettled = useCallback((request: InvalidateTableRecordsData, error: unknown) => {
+	const onCacheActionSettled = useCallback(() => {
 		forgetPageState();
 		setWantExactCount(false);
-		if (isUnansweredWrite(error)) {
-			setUnconfirmed((current) => withUnconfirmedRequest(current, request.ids));
-		}
-	}, [forgetPageState, setWantExactCount, setUnconfirmed]);
+	}, [forgetPageState, setWantExactCount]);
 	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, onCacheActionSettled);
 
 	const onConfirmed = () => {
@@ -1612,9 +1595,10 @@ export function DatabaseTableView({
 				missingPrimaryKey={missingPrimaryKey}
 				imprecisePrimaryKey={imprecisePrimaryKey}
 				recordUnavailable={recordUnavailable}
+				lookupFailed={lookupFailed}
 				reloadPending={openRecordReloading}
 				reloadUnconfirmed={openRecordUnconfirmed}
-				onReload={reloadUnconfirmedRecord}
+				onReload={reloadOpenRecord}
 				syntheticAttributes={syntheticAttributes}
 				recordNavigation={recordNavigation}
 				data={editorRecords}
