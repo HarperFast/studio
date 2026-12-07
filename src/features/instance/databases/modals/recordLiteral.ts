@@ -14,10 +14,15 @@ import { locationOfOffset, type ParsedRecordJson, type RecordJsonValue, recordSh
 /** Deeper than any record the editor needs, and shallow enough that a recursive walk can't exhaust the stack. */
 export const MAX_RECORD_DEPTH = 256;
 
-/** Larger binary values open view-only: as hex they would stall formatting and swamp the editor. */
+/** A record holding more binary than this opens view-only: as hex it would stall formatting and swamp the editor. */
 export const MAX_EDITABLE_BYTES = 1 << 20;
 
 const INDENT = '    ';
+
+interface Walk {
+	open: Set<object>;
+	bytes: number;
+}
 
 export class UnrepresentableValueError extends Error {
 	constructor(description: string) {
@@ -32,7 +37,7 @@ export class UnrepresentableValueError extends Error {
  * it opens, not at Save.
  */
 export function formatRecordLiteral(value: unknown): string {
-	return formatValue(value, '', 0, rootRole(value), new Set(), (description) => {
+	return formatValue(value, '', 0, rootRole(value), { open: new Set(), bytes: 0 }, (description) => {
 		throw new UnrepresentableValueError(description);
 	});
 }
@@ -43,7 +48,7 @@ export function formatRecordLiteral(value: unknown): string {
  */
 export function formatRecordLiteralForViewing(value: unknown): { text: string; unrepresentable?: string } {
 	let unrepresentable: string | undefined;
-	const text = formatValue(value, '', 0, rootRole(value), new Set(), (description) => {
+	const text = formatValue(value, '', 0, rootRole(value), { open: new Set(), bytes: 0 }, (description) => {
 		unrepresentable ??= new UnrepresentableValueError(description).message;
 		return `/* ${description} */`;
 	});
@@ -63,7 +68,7 @@ function formatValue(
 	indent: string,
 	depth: number,
 	role: Role,
-	open: Set<object>,
+	walk: Walk,
 	fail: Unrepresentable,
 ): string {
 	if (depth > MAX_RECORD_DEPTH) {
@@ -99,15 +104,16 @@ function formatValue(
 		return Number.isNaN(time) ? 'new Date(NaN)' : `new Date(${JSON.stringify(value.toISOString())})`;
 	}
 	if (value instanceof Uint8Array) {
-		if (value.byteLength > MAX_EDITABLE_BYTES) {
-			return fail(`a binary value over ${MAX_EDITABLE_BYTES / (1 << 20)} MiB`);
+		walk.bytes += value.byteLength;
+		if (walk.bytes > MAX_EDITABLE_BYTES) {
+			return fail(`more than ${MAX_EDITABLE_BYTES / (1 << 20)} MiB of binary data`);
 		}
 		return `Uint8Array.fromHex("${bytesToHex(value)}")`;
 	}
-	if (open.has(value)) {
+	if (walk.open.has(value)) {
 		return fail('a value that contains itself');
 	}
-	open.add(value);
+	walk.open.add(value);
 	try {
 		const inner = indent + INDENT;
 		if (Array.isArray(value)) {
@@ -116,11 +122,11 @@ function formatValue(
 			}
 			// One line for a list of numbers, so an embedding stays one line.
 			if (value.every((item) => typeof item === 'number')) {
-				return `[${value.map((item) => formatValue(item, inner, depth + 1, 'nested', open, fail)).join(', ')}]`;
+				return `[${value.map((item) => formatValue(item, inner, depth + 1, 'nested', walk, fail)).join(', ')}]`;
 			}
 			const itemRole = role === 'recordList' ? 'record' : 'nested';
 			return `[\n${
-				value.map((item) => inner + formatValue(item, inner, depth + 1, itemRole, open, fail)).join(',\n')
+				value.map((item) => inner + formatValue(item, inner, depth + 1, itemRole, walk, fail)).join(',\n')
 			}\n${indent}]`;
 		}
 		if (value instanceof Map) {
@@ -130,8 +136,8 @@ function formatValue(
 			const entries = Array.from(
 				value,
 				([key, entry]) =>
-					`${inner}[${formatValue(key, inner, depth + 2, 'nested', open, fail)}, ${
-						formatValue(entry, inner, depth + 2, 'nested', open, fail)
+					`${inner}[${formatValue(key, inner, depth + 2, 'nested', walk, fail)}, ${
+						formatValue(entry, inner, depth + 2, 'nested', walk, fail)
 					}]`,
 			);
 			return `new Map([\n${entries.join(',\n')}\n${indent}])`;
@@ -147,19 +153,24 @@ function formatValue(
 		const propertyRole = role === 'record' ? 'attribute' : 'nested';
 		return `{\n${
 			keys.map((key) =>
-				`${inner}${formatValue(key, inner, depth + 1, 'nested', open, fail)}: ${
-					formatValue((value as Record<string, unknown>)[key], inner, depth + 1, propertyRole, open, fail)
+				`${inner}${formatValue(key, inner, depth + 1, 'nested', walk, fail)}: ${
+					formatValue((value as Record<string, unknown>)[key], inner, depth + 1, propertyRole, walk, fail)
 				}`
 			).join(',\n')
 		}\n${indent}}`;
 	} finally {
-		open.delete(value);
+		walk.open.delete(value);
 	}
 }
 
 const BYTE_HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));
-// ES2024; the app's `lib` setting predates it.
-const isWellFormed = (text: string) => (text as string & { isWellFormed(): boolean }).isWellFormed();
+// No lookbehind: Safari before 16.4 can't parse one.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+// ES2024 (Firefox 119, Safari 16.4), newer than the build target, so read at call time with a fallback.
+function isWellFormed(text: string): boolean {
+	const native = (String.prototype as { isWellFormed?: (this: string) => boolean }).isWellFormed;
+	return native ? native.call(text) : !LONE_SURROGATE.test(text);
+}
 // ES2026; Chrome 140, Firefox 133, Safari 18.2.
 const nativeToHex = (Uint8Array.prototype as { toHex?: (this: Uint8Array) => string }).toHex;
 
@@ -209,9 +220,19 @@ const HEX = /^(?:[0-9a-fA-F]{2})*$/;
 const BACKSLASH = 0x5c;
 const QUOTE = 0x22;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-// The ES date-time format. A date alone is UTC, but a time with no zone is read in the browser's own zone.
+// The ES date-time format, with every field in range: `new Date` reads an out-of-range one with a lenient
+// parser in the browser's own zone, or rolls it into the next month. A date alone is UTC, but a time with no
+// zone is read in the browser's zone too.
 const ISO_DATE =
-	/^(?:\d{4}|\+\d{6}|-(?!0{6})\d{6})-\d{2}-\d{2}(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+	/^(\d{4}|\+\d{6}|-(?!0{6})\d{6})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/;
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function isCalendarDate([, year, month, day]: RegExpExecArray): boolean {
+	const y = Number(year);
+	const m = Number(month);
+	const leap = m === 2 && y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+	return Number(day) <= DAYS_IN_MONTH[m - 1] + (leap ? 1 : 0);
+}
 
 class LiteralParser {
 	private position = 0;
@@ -429,13 +450,13 @@ class LiteralParser {
 		if (this.text[this.position] === '"') {
 			const text = this.parseString();
 			const iso = ISO_DATE.exec(text);
-			if (iso?.[1] && !iso[2]) {
+			if (iso?.[4] && !iso[5]) {
 				this.fail(
 					'Give the time zone, like "2026-01-02T03:04:05.678Z" or "…T05:04:05+02:00": without one, the time would depend on this browser\'s zone',
 					argumentStart,
 				);
 			}
-			date = iso ? new Date(text) : new Date(NaN);
+			date = iso && isCalendarDate(iso) ? new Date(text) : new Date(NaN);
 			if (Number.isNaN(date.getTime())) {
 				this.fail(
 					'Not a date this editor can read; use an ISO 8601 string like "2026-01-02T03:04:05.678Z"',

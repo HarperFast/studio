@@ -102,6 +102,17 @@ describe('rejectReplicationFailures', () => {
 		);
 	});
 
+	it('skips a null entry beside a failure instead of throwing on it', async () => {
+		const resp = makeAxiosResponse({
+			message: 'partial',
+			replicated: [null, failure('b', 'timeout')] as never,
+		});
+		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+			'Failed to replicate to 1 of 2 peer nodes:\n'
+				+ 'b: timeout',
+		);
+	});
+
 	it('names the failed share of peers when several failed', async () => {
 		const resp = makeAxiosResponse({
 			message: 'partial',

@@ -6,7 +6,6 @@ interface RecordEditorText {
 	records: readonly Record<string, unknown>[];
 	readOnly?: {
 		reason: string;
-		/** False when the record can't be addressed by its primary key at all, so Delete is withheld too. */
 		addressable: boolean;
 	};
 }

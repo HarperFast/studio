@@ -106,8 +106,16 @@ describe('formatRecordLiteral', () => {
 	it('writes binary up to the editable size, and shows a larger value as a placeholder', () => {
 		expect(formatRecordLiteral({ b: new Uint8Array(MAX_EDITABLE_BYTES) })).toContain('Uint8Array.fromHex("0000');
 		const viewed = formatRecordLiteralForViewing({ b: new Uint8Array(MAX_EDITABLE_BYTES + 1) });
-		expect(viewed.text).toContain('/* a binary value over 1 MiB */');
-		expect(viewed.unrepresentable).toMatch(/binary value over 1 MiB/);
+		expect(viewed.text).toContain('/* more than 1 MiB of binary data */');
+		expect(viewed.unrepresentable).toMatch(/more than 1 MiB of binary data/);
+	});
+
+	it('counts binary across the whole record, so many smaller values open view-only too', () => {
+		const over = MAX_EDITABLE_BYTES / 2 + 1;
+		expect(() => formatRecordLiteral({ a: new Uint8Array(over), b: new Uint8Array(over) })).toThrow(/more than 1 MiB/);
+		expect(() => formatRecordLiteral([{ a: new Uint8Array(over) }, { m: new Map([[1, new Uint8Array(over)]]) }]))
+			.toThrow(/more than 1 MiB/);
+		expect(formatRecordLiteral({ a: new Uint8Array(over - 2), b: new Uint8Array(over - 2) })).toContain('fromHex');
 	});
 
 	it('refuses a cycle and excessive nesting instead of overflowing the stack', () => {
@@ -238,6 +246,47 @@ describe('tryParseRecordLiteral', () => {
 			expect(parseError(text).message, text).toMatch(/Unpaired surrogate/);
 		}
 		expect(parse('{"a": "\\ud83d\\ude00", "b": "😀"}')).toEqual({ a: '😀', b: '😀' });
+	});
+
+	it('finds an unpaired surrogate without String.prototype.isWellFormed, which older browsers lack', () => {
+		const native = Object.getOwnPropertyDescriptor(String.prototype, 'isWellFormed');
+		delete (String.prototype as { isWellFormed?: unknown }).isWellFormed;
+		try {
+			expect('isWellFormed' in String.prototype).toBe(false);
+			for (
+				const text of ['"\\ud800"', '"x\\udc00"', '"\\udc00x"', '"\\ud83d\\ude00\\udc00"', '"\\ud800\\ud800\\udc00"']
+			) {
+				expect(parseError(`{"a": ${text}}`).message, text).toMatch(/Unpaired surrogate/);
+			}
+			expect(parse('{"a": "\\ud83d\\ude00x\\ud83d\\ude00"}')).toEqual({ a: '😀x😀' });
+			expect(formatRecordLiteralForViewing({ a: 'x\ud800' }).unrepresentable).toMatch(/unpaired surrogate/);
+		} finally {
+			Object.defineProperty(String.prototype, 'isWellFormed', native!);
+		}
+	});
+
+	it('refuses a date with a field out of range, which V8 would read leniently or roll into the next month', () => {
+		for (
+			const text of [
+				'0012-13-02',
+				'2026-00-10',
+				'2026-02-31',
+				'2026-04-31',
+				'2026-02-29',
+				'1900-02-29',
+				'2026-01-02T24:00Z',
+				'2026-01-02T03:60Z',
+				'2026-01-02T03:04:05+24:00',
+			]
+		) {
+			expect(parseError(`{"when": new Date("${text}")}`).message, text).toMatch(/ISO 8601/);
+		}
+		expect(parse('{"a": new Date("2024-02-29"), "b": new Date("2000-02-29"), "c": new Date("2026-12-31T23:59:59Z")}'))
+			.toEqual({
+				a: new Date(Date.UTC(2024, 1, 29)),
+				b: new Date(Date.UTC(2000, 1, 29)),
+				c: new Date(Date.UTC(2026, 11, 31, 23, 59, 59)),
+			});
 	});
 
 	it('refuses a date string whose instant would depend on the browser time zone', () => {

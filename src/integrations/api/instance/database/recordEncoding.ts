@@ -1,3 +1,4 @@
+import { connectionGenerationOf } from '@/integrations/api/connectionGeneration';
 import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
@@ -69,7 +70,14 @@ export async function postOperation<T>(
 	if (encoding === 'json') {
 		return instanceClient.post<T>('/', body);
 	}
+	// Read before the codec wait: the request must not go out on a connection made while it waited.
+	const generation = connectionGenerationOf(instanceClient);
 	const { encode, decode } = await loadCborCodec();
+	if (connectionGenerationOf(instanceClient) !== generation) {
+		throw new Error(
+			'The connection to this instance changed before the request was sent, so it was not sent. Try again.',
+		);
+	}
 	const { operation } = body as { operation?: unknown };
 	// A copy: the encoder returns a view into its reusable buffer, and the next encode overwrites it.
 	return instanceClient.post<T>('/', new Uint8Array(encode(body)), {
@@ -88,11 +96,10 @@ export async function postOperation<T>(
 }
 
 /**
- * Decode by what the response says it is, not by what was asked for: an error from an intermediary, or a
- * server that ignored `Accept`, answers in JSON or text. An error body that won't decode comes back as
- * text, so the caller still sees the status; a successful one throws, because its text is no record — and
- * for a write, as unconfirmed, since Harper answered after it may have applied the change. Harper answers
- * every write it accepts with an object, so a successful write answered with anything else is unconfirmed too.
+ * Decode by the response's content type, not the `Accept` sent: an intermediary's error, or a server that
+ * ignored `Accept`, answers in JSON or text. An error body that won't decode comes back as text, so the
+ * status still reaches the caller. A successful write answered with anything but a plain object is
+ * unconfirmed, since Harper may have applied it.
  */
 export function decodeResponseBody(
 	data: unknown,
@@ -103,10 +110,18 @@ export function decodeResponseBody(
 ): unknown {
 	const succeeded = status !== undefined && status >= 200 && status < 300;
 	const answer = decodeBody(data, headers, decode, succeeded, operation);
-	if (succeeded && !isReadOperation(operation) && (answer === null || typeof answer !== 'object')) {
+	if (succeeded && !isReadOperation(operation) && !isPlainObject(answer)) {
 		throw unconfirmedWrite();
 	}
 	return answer;
+}
+
+function isPlainObject(value: unknown): boolean {
+	if (typeof value !== 'object' || value === null) {
+		return false;
+	}
+	const prototype: unknown = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
 }
 
 function decodeBody(

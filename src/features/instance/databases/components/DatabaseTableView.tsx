@@ -52,6 +52,7 @@ import {
 } from '@/features/instance/databases/functions/vectorAttributes';
 import { useExportTableCsv } from '@/features/instance/databases/hooks/useExportTableCsv';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
+import { recordShapeError } from '@/features/instance/databases/modals/recordEditorJson';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
 import { useInstanceOperationAccess } from '@/hooks/useInstanceOperationPermission';
@@ -680,13 +681,14 @@ export function DatabaseTableView({
 
 	// The grid reads rows as JSON, so a key past 2^53 may arrive rounded, and looking it up could
 	// open a different record stored under the rounded value.
-	const keyTooLarge = isEditModalOpen && !isStepPending && !!selectedIds?.some(isRoundedNumberKey);
+	const hasRoundedKey = !!selectedIds?.some(isRoundedNumberKey);
+	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
 
 	// One by id
 	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
-			enabled: isEditModalOpen && !keyTooLarge,
+			enabled: isEditModalOpen && !hasRoundedKey,
 			databaseName: databaseName,
 			tableName: tableName,
 			ids: selectedIds,
@@ -703,20 +705,20 @@ export function DatabaseTableView({
 	const missingPrimaryKey = isEditModalOpen && !isStepPending && !!clickedRow
 		&& (primaryKey ? clickedRow[primaryKey] == null : true);
 	const fetchedRecord = searchByIdData?.data;
+	// Checked even mid-refetch, when a cached malformed answer would otherwise reach the editor and crash it.
+	const fetchedRecords = Array.isArray(fetchedRecord) && !recordShapeError(fetchedRecord) ? fetchedRecord : undefined;
 	const recordUnavailable = !missingPrimaryKey
 		&& !keyTooLarge
 		&& !isStepPending
 		&& !!selectedIds?.length
 		&& !isSearchByIdFetching
-		&& (isSearchByIdError
-			|| (searchByIdData !== undefined && !Array.isArray(fetchedRecord))
-			|| (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+		&& (isSearchByIdError || (searchByIdData !== undefined && !fetchedRecords?.length));
 	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable;
 	const editorRecords = isStepPending
 		? undefined
 		: unaddressable
 		? (clickedRow ? [clickedRow] : undefined)
-		: fetchedRecord;
+		: fetchedRecords;
 	// Only from the stored record, which an unaddressable row isn't.
 	const editorSeed = useMemo(
 		() => unaddressable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),

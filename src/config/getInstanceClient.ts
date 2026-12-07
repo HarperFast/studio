@@ -1,5 +1,6 @@
 import { apiClient } from '@/config/apiClient';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { registerConnectionGeneration } from '@/integrations/api/connectionGeneration';
 import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { curryRecoverExpiredOperationToken } from '@/integrations/api/retryExpiredOperationToken';
 import { curryRetryGatewayErrors } from '@/integrations/api/retryGatewayErrors';
@@ -108,6 +109,7 @@ export function getInstanceClient(
 			return config;
 		});
 	}
+	registerConnectionGeneration(client, () => authStore.getConnectionGeneration(id));
 	// After the Bearer interceptor, so it runs first: a request held through a restart picks up its
 	// token (and connection generation) when it is finally sent.
 	installRestartGate(client, id, {

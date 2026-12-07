@@ -1,6 +1,7 @@
 import axios, { AxiosError, AxiosHeaders, type AxiosRequestConfig } from 'axios';
 import { Decoder, Encoder } from 'cbor-x';
 import { describe, expect, it, vi } from 'vitest';
+import { registerConnectionGeneration } from '../../connectionGeneration';
 import { isReadRequest } from '../../isReadOperation';
 import { UnconfirmedWriteError } from '../../unansweredWrite';
 import { decodeResponseBody, postOperation, recordEncodingFor } from './recordEncoding';
@@ -75,7 +76,7 @@ describe('postOperation', () => {
 
 	it('sends CBOR and decodes the CBOR answer', async () => {
 		const sent: AxiosRequestConfig[] = [];
-		const answer = [{ id: 'o1', bytes: new Uint8Array([1, 2]), when: new Date(5) }];
+		const answer = { message: 'updated 1 of 1 records', bytes: new Uint8Array([1, 2]), when: new Date(5) };
 		const client = clientReplying(
 			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode(answer) },
 			sent,
@@ -93,7 +94,7 @@ describe('postOperation', () => {
 	it('names its operation on the request, so a read is still treated as a read', async () => {
 		const sent: AxiosRequestConfig[] = [];
 		const client = clientReplying(
-			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode([]) },
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode({}) },
 			sent,
 		);
 
@@ -129,15 +130,15 @@ describe('postOperation', () => {
 			nested: { inner: new Map([['a', 'b']]) },
 		};
 		const client = clientReplying(
-			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode([record]) },
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode({ records: [record] }) },
 			sent,
 		);
 
-		const response = await postOperation<(typeof record)[]>(client, { records: [record] }, 'cbor');
+		const response = await postOperation<{ records: (typeof record)[] }>(client, { records: [record] }, 'cbor');
 
 		expect(Buffer.from(sent[0].data as Uint8Array).toString('hex')).toContain('d90103');
 		expect(decoder.decode(sent[0].data as Uint8Array)).toEqual({ records: [record] });
-		const [answer] = response.data;
+		const [answer] = response.data.records;
 		expect(answer.empty).toBeInstanceOf(Map);
 		expect(answer.strMap).toEqual(record.strMap);
 		expect(answer.strMap).toBeInstanceOf(Map);
@@ -189,6 +190,24 @@ describe('postOperation', () => {
 		expect(html.response?.status).toBe(502);
 		expect(html.response?.data).toBe('<h1>Bad Gateway</h1>');
 	});
+
+	it('sends nothing when the connection is replaced while the codec loads', async () => {
+		const sent: AxiosRequestConfig[] = [];
+		const client = clientReplying(
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode({}) },
+			sent,
+		);
+		let generation = 1;
+		registerConnectionGeneration(client, () => generation);
+
+		const pending = postOperation(client, { operation: 'insert', records: [{ id: 'o1' }] }, 'cbor');
+		generation = 2;
+
+		await expect(pending).rejects.toThrow(/connection to this instance changed/);
+		expect(sent).toHaveLength(0);
+		await postOperation(client, { operation: 'insert', records: [{ id: 'o1' }] }, 'cbor');
+		expect(sent).toHaveLength(1);
+	});
 });
 
 async function failureOf(request: Promise<unknown>): Promise<AxiosError> {
@@ -227,6 +246,9 @@ describe('decodeResponseBody', () => {
 			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode(null) },
 			{ status: 204, body: new Uint8Array() },
 			{ status: 200, contentType: 'text/plain', body: 'ok' },
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode([]) },
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode(new Uint8Array([1])) },
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode(new Map([['a', 1]])) },
 		];
 		for (const answer of answers) {
 			await expect(postOperation(clientReplying(answer), { operation: 'insert', records: [{ id: 'o1' }] }, 'cbor'))

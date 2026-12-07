@@ -205,8 +205,11 @@ describe('DatabaseTableView similar records', { timeout: 30_000 }, () => {
 		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
 	});
 
-	it('shows a row read-only, as listed, when search_by_id answers with something other than a list', async () => {
-		server.byIdAnswer = { message: 'not a list' };
+	it.each([
+		['something other than a list', { message: 'not a list' }],
+		['a list holding something other than a record', [null]],
+	])('shows a row read-only, as listed, when search_by_id answers with %s', async (_label, answer) => {
+		server.byIdAnswer = answer;
 		const editor = await openTheRecord();
 		expect(editor.getAttribute('data-unavailable')).toBe('true');
 		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();

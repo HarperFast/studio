@@ -99,7 +99,7 @@ export function rejectReplicationFailures(
 	if (!response.config?.keepReplicationFailures && replicationFailed(response.data)) {
 		// `replicated` lists the called node's peers, not the called node itself.
 		const peerCount = response.data.replicated.length;
-		const failures = response.data.replicated.filter(isReplicatedResponseFailure);
+		const failures = response.data.replicated.filter(r => r != null && isReplicatedResponseFailure(r));
 		const failedPeers = failures.length === peerCount
 			? peerCount === 1 ? 'the peer node' : `all ${peerCount} peer nodes`
 			: `${failures.length} of ${pluralize(peerCount, 'peer node', 'peer nodes')}`;

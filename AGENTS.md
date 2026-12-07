@@ -574,12 +574,13 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   (production Local Studio) counts as direct, which is why this isn't `isDirectOperationsUrl`: that
   one fails closed on it. Both test the path with `isProxiedOperationsPath`, and `getInstanceClient`
   builds it with `proxiedOperationsPath` (`lib/urls/isDirectOperationsUrl.ts`), so they can't drift.
-  Add Record calls `preloadRecordCodec` on open: the codec chunk loads lazily, and the first write
-  would otherwise wait on it after Save, before `getInstanceClient` stamps the connection generation.
+  The codec chunk loads lazily, and `getInstanceClient` stamps a request's connection generation only
+  once the request reaches it, so `postOperation` reads the generation (`connectionGeneration.ts`)
+  before that wait and sends nothing if it changed. Add Record also preloads the codec on open.
 - **A CBOR body is bytes, so `postOperation` names its operation in `config.harperOperation`.** The
   restart gate, gateway retry and unknown-outcome copy tell a read from a write by operation
   (`isReadRequest`); without it every CBOR request reads as a write. A successful write answered with
-  anything but a record (undecodable, `null`, empty, text) throws `UnconfirmedWriteError`: Harper may
+  anything but a plain object (undecodable, `null`, empty, text, a list) throws `UnconfirmedWriteError`: Harper may
   have applied it, and the replication interceptor would otherwise throw on it as a plain error.
 - **Bytes go as untagged CBOR byte strings** (`tagUint8Array: false`). Harper's `Blob` coercion
   accepts only a string or a Node `Buffer` (`resources/Table.ts`); a tagged Uint8Array decodes
@@ -593,10 +594,11 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   come from any writer, and Studio's origin holds instance credentials. It accepts only what survives
   a round trip through Harper (verified on 5.4.3): a Set is stored as an array, other typed arrays as
   bytes, `NaN`/`Infinity` (and a number too large to be finite) as `null`, and a nested `undefined`
-  is dropped, so none of them is accepted. A date-time string needs `Z` or an offset, since `new Date`
-  reads one without in the browser's zone. An unpaired surrogate is refused both ways: CBOR carries
-  it as U+FFFD. A record the formatter can't represent, or binary over `MAX_EDITABLE_BYTES` (1 MiB,
-  which as hex would stall the editor), opens view-only (`modals/recordEditorText.ts`).
+  is dropped, so none of them is accepted. A date string needs every field in range, and a date-time
+  needs `Z` or an offset: otherwise `new Date` reads it in the browser's zone or rolls it over. An
+  unpaired surrogate is refused both ways: CBOR carries it as U+FFFD. A record the formatter can't
+  represent, or holding more than `MAX_EDITABLE_BYTES` of binary in all (1 MiB, which as hex would
+  stall the editor), opens view-only (`modals/recordEditorText.ts`).
 - **A number key past 2^53 opens view-only** (`functions/isRoundedNumberKey.ts`). The grid's JSON
   read rounds a BigInt key to the nearest double, which may name a different record, so the editor
   sends no `search_by_id` for it and shows the listed row instead.

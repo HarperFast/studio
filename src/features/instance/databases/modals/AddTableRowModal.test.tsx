@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { mutate, isSyntheticAttribute, client, preloadRecordCodec } = vi.hoisted(() => ({
-	mutate: vi.fn(),
+	mutate: vi.fn((_params: { records: Record<string, unknown>[]; encoding: string }) => new Promise<unknown>(() => {})),
 	preloadRecordCodec: vi.fn(),
 	client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
 	isSyntheticAttribute: vi.fn((..._args: unknown[]) => false),
@@ -46,7 +46,7 @@ vi.mock('@/integrations/api/instance/database/recordEncoding', async (importOrig
 	preloadRecordCodec,
 }));
 vi.mock('@/integrations/api/instance/database/insertTableRecords', () => ({
-	useInsertTableRecords: () => ({ mutate, isPending: false }),
+	useInsertTableRecords: () => ({ mutateAsync: mutate, isPending: false }),
 }));
 vi.mock(
 	'@/features/instance/databases/functions/relationshipAttributes',
@@ -158,15 +158,18 @@ describe('AddTableRowModal', () => {
 		expect(preloadRecordCodec).not.toHaveBeenCalled();
 	});
 
-	it('clears its progress toast when the insert fails', () => {
+	it('clears its progress toast when the insert fails, even after the dialog has closed', async () => {
+		let fail = (_error: Error) => {};
+		mutate.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
 		vi.mocked(toast.loading).mockReturnValueOnce('adding');
-		renderModal();
+		const { unmount } = renderModal();
 
 		fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"name":"Rex"}' } });
 		fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
-		mutate.mock.calls[0][1].onError(new Error('refused'));
+		unmount();
+		fail(new Error('refused'));
 
-		expect(toast.dismiss).toHaveBeenCalledWith('adding');
+		await vi.waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith('adding'));
 	});
 
 	// Regression for the reported crash vector: a large bulk-insert array pasted into "Add row".
@@ -243,7 +246,7 @@ describe('AddTableRowModal', () => {
 			expect(encoding).toBe('cbor');
 			expect(records[0].born).toEqual(new Date('2020-01-02T03:04:05.000Z'));
 			expect(records[0].tags).toEqual(new Map([['a', 1]]));
-			expect(Array.from(records[0].raw)).toEqual([0x0a, 0xff]);
+			expect(Array.from(records[0].raw as Uint8Array)).toEqual([0x0a, 0xff]);
 			expect(records[0].big).toBe(9007199254740993n);
 		});
 

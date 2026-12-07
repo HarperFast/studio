@@ -111,7 +111,6 @@ export function EditTableRowModal({
 	/** Undefined while the record fetch is in flight (the parent passes `searchByIdData?.data`), so
 	 * every read must tolerate it — the editor renders a loading state and the write actions guard it. */
 	data?: { __createdtime__?: number; __updatedtime__?: number; [record: string]: unknown }[];
-	/** Called with each changed record's primary key and only the attributes that changed. */
 	onSaveChanges: (data: Record<string, unknown>[]) => void;
 	/** Replace the record wholesale via `put`, which is what removing an attribute requires. One
 	 * atomic write: the record is never absent, and `__createdtime__` survives. */

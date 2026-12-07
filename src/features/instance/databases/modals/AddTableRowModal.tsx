@@ -40,7 +40,7 @@ export function AddTableRowModal({
 	refreshTable: () => void;
 }) {
 	const monacoTheme = useMonacoTheme();
-	const { mutate: addTableRecords, isPending: isAddTableRecordsPending } = useInsertTableRecords();
+	const { mutateAsync: addTableRecords, isPending: isAddTableRecordsPending } = useInsertTableRecords();
 	const instanceParams = useInstanceClientIdParams();
 	const encoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [instanceParams.instanceClient]);
 	useEffect(() => {
@@ -93,39 +93,37 @@ export function AddTableRowModal({
 			return;
 		}
 		const toastId = toast.loading(`Adding ${records.length} records...`);
-		addTableRecords(
-			{
-				...instanceParams,
-				databaseName: instanceTable.schema,
-				tableName: instanceTable.name,
-				records,
-				encoding,
+		// A promise rather than per-call callbacks, which are dropped if the dialog closes before the insert settles.
+		addTableRecords({
+			...instanceParams,
+			databaseName: instanceTable.schema,
+			tableName: instanceTable.name,
+			records,
+			encoding,
+		}).then(
+			(response) => {
+				void refreshTable();
+				if (!response.skipped_hashes?.length) {
+					setIsModalOpen(false);
+				}
+				setSkippedHashes(response.skipped_hashes);
+				(response.skipped_hashes?.length > 0 ? toast.warning : toast.success)(
+					response.skipped_hashes?.length > 0 ? 'Warning!' : 'Success!',
+					{
+						id: toastId,
+						description: (
+							<>
+								{response.inserted_hashes?.length > 0
+									&& <p>Added {pluralize(response.inserted_hashes.length, 'record', 'records')}</p>}
+								{response.skipped_hashes?.length > 0
+									&& <p>Skipped {pluralize(response.skipped_hashes.length, 'record', 'records')}</p>}
+							</>
+						),
+					},
+				);
 			},
-			{
-				// The mutation cache's handler shows the failure.
-				onError: () => toast.dismiss(toastId),
-				onSuccess: (response) => {
-					void refreshTable();
-					if (!response.skipped_hashes?.length) {
-						setIsModalOpen(false);
-					}
-					setSkippedHashes(response.skipped_hashes);
-					(response.skipped_hashes?.length > 0 ? toast.warning : toast.success)(
-						response.skipped_hashes?.length > 0 ? 'Warning!' : 'Success!',
-						{
-							id: toastId,
-							description: (
-								<>
-									{response.inserted_hashes.length > 0
-										&& <p>Added {pluralize(response.inserted_hashes.length, 'record', 'records')}</p>}
-									{response.skipped_hashes.length > 0
-										&& <p>Skipped {pluralize(response.skipped_hashes.length, 'record', 'records')}</p>}
-								</>
-							),
-						},
-					);
-				},
-			},
+			// The mutation cache's handler shows the failure.
+			() => toast.dismiss(toastId),
 		);
 	}, [
 		addTableRecordData,

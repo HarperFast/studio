@@ -1085,7 +1085,6 @@ describe('EditTableRowModal', () => {
 				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
 			});
 
-			// JSON.stringify throws on a BigInt.
 			it('opens one keyed by a BigInt as view-only rather than crashing', () => {
 				renderAddressableModal({ data: [{ id: 5n, name: 'Ada' }], encoding: 'cbor' });
 

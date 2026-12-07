@@ -119,7 +119,6 @@ describe('getInstanceClient', () => {
 		expect(client.defaults.baseURL).toBe(DIRECT_URL);
 	});
 
-	// The record editor sends CBOR only where it reaches Harper unchanged; the proxy re-encodes as JSON.
 	it('builds clients the record editor reads as proxied or direct', () => {
 		stubAuthStore({ fabricConnect: true });
 		expect(recordEncodingFor(getInstanceClient({ id: INSTANCE_ID }))).toBe('json');

@@ -4,16 +4,10 @@ interface RecordAttributeChange {
 }
 
 /**
- * What an `update` save has to send: for each edited record, its key and the top-level attributes whose
- * value differs from the record the editor opened with. Records with no change are left out. A merge only
- * touches the attributes it names, so the rest stay exactly as stored, whatever their type.
- *
- * Removed attributes are not reported: dropping one needs `put` (see `removedRecordAttributes`), which
- * the editor routes before this is consulted. A change anywhere inside a top-level attribute sends that
- * whole attribute, which is what `update` does to a nested value anyway (it replaces it).
- *
- * Records are paired by primary key, as `removedRecordAttributes` pairs them; an edited record with no
- * stored counterpart is sent whole, so Harper's `skipped_hashes` reports it rather than it vanishing.
+ * For each edited record, its key and the top-level attributes that differ from the record the editor
+ * opened with, paired by primary key. Removals need `put` (`removedRecordAttributes`), so they aren't
+ * reported. An edited record with no stored counterpart is sent whole, so Harper's `skipped_hashes`
+ * reports it rather than it vanishing.
  */
 export function changedRecordAttributes(
 	baselineRecords: readonly Record<string, unknown>[],
@@ -43,12 +37,7 @@ export function changedRecordAttributes(
 	return changes;
 }
 
-/**
- * Value equality for the types the record editor's literal form produces: a Date by its time, a Map by
- * its entries in order (Harper keeps insertion order), a Uint8Array by its bytes, a plain object by its
- * own keys regardless of order. Numbers compare with `===`, so `-0` equals `0` (Harper stores both as
- * `0`). Inputs come from the parser, which bounds their depth.
- */
+/** Maps compare entries in order, which Harper keeps; numbers use `===`, since Harper stores `-0` as `0`. */
 export function recordValuesEqual(left: unknown, right: unknown): boolean {
 	if (left === right) {
 		return true;
