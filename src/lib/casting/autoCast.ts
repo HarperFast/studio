@@ -29,7 +29,7 @@ export function autoCast(data: unknown) {
 	}
 
 	// Try to make it a common string
-	if (autoCastCommonStringsMap[data] !== undefined) {
+	if (Object.hasOwn(autoCastCommonStringsMap, data)) {
 		return autoCastCommonStringsMap[data];
 	}
 

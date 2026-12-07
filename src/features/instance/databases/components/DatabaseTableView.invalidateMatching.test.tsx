@@ -20,10 +20,22 @@ vi.mock('@tanstack/react-router', () => {
 	};
 });
 
+type Filter = { search_attribute: string; search_value: unknown } | { operator: 'and' | 'or'; conditions: Filter[] };
+
 interface Body {
 	operation: string;
-	conditions?: { search_attribute: string; search_value: unknown }[];
+	conditions?: Filter[];
 	[key: string]: unknown;
+}
+
+// Equality only, which is all these tests filter on.
+function matches(record: Record<string, unknown>, filter: Filter): boolean {
+	if ('conditions' in filter) {
+		return filter.operator === 'or'
+			? filter.conditions.some((child) => matches(record, child))
+			: filter.conditions.every((child) => matches(record, child));
+	}
+	return record[filter.search_attribute] === filter.search_value;
 }
 
 const instance = vi.hoisted(() => ({ invalidations: [] as Body[], keyless: false }));
@@ -67,11 +79,7 @@ vi.mock('@/config/useInstanceClient', () => {
 					return { data: records, status: 200 };
 				case 'search_by_conditions':
 					return {
-						data: records.filter((record) =>
-							body.conditions!.every((condition) =>
-								record[condition.search_attribute as keyof typeof record] === condition.search_value
-							)
-						),
+						data: records.filter((record) => body.conditions!.every((condition) => matches(record, condition))),
 						status: 200,
 					};
 				case 'invalidate':
@@ -189,6 +197,49 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 		await vi.waitFor(() =>
 			expect(succeeded).toHaveBeenCalledWith('2 records invalidated in "data"."Thing"', expect.anything())
 		);
+	});
+
+	it("sends an advanced filter's groups as groups, asking for read on each attribute they test", async () => {
+		renderView();
+		await findCell('t2');
+		fireEvent.click(screen.getByRole('button', { name: /advanced filter/i }));
+		await screen.findByRole('dialog', { name: 'Filter Thing' });
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'JSON' }));
+		fireEvent.change(screen.getByRole('textbox', { name: 'Conditions as JSON' }), {
+			target: {
+				value: JSON.stringify([
+					{ search_attribute: 'name', search_type: 'equals', search_value: 'John' },
+					{
+						operator: 'or',
+						conditions: [
+							{ search_attribute: 'age', search_type: 'equals', search_value: 3 },
+							{ search_attribute: 'age', search_type: 'equals', search_value: 7 },
+						],
+					},
+				]),
+			},
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Apply Filter' }));
+		await vi.waitFor(() => expect(screen.queryByRole('cell', { name: 't2' })).toBeNull());
+		expect(selection.asked.at(-1)).toEqual({ primaryKey: 'id', attributes: ['name', 'age'] });
+
+		fireEvent.click(invalidateMatching()!);
+		expect(question(/^Invalidate every cached record/)!.textContent).toContain(
+			'where name = "John" and (age = 3 or age = 7), on every page',
+		);
+		answer('Invalidate');
+
+		await vi.waitFor(() => expect(instance.invalidations).toHaveLength(1));
+		expect(instance.invalidations[0].conditions).toEqual([
+			{ attribute: 'name', comparator: 'equals', value: 'John' },
+			{
+				operator: 'or',
+				conditions: [
+					{ attribute: 'age', comparator: 'equals', value: 3 },
+					{ attribute: 'age', comparator: 'equals', value: 7 },
+				],
+			},
+		]);
 	});
 
 	it('refreshes them from the source once confirmed, a filter no index covers included', async () => {

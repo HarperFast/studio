@@ -168,9 +168,14 @@ export function getRelationshipInfoMap(
 			isToMany: declared.isToMany,
 			// Nested selects only resolve when the server reports the attribute in describe.
 			resolvable: detected?.resolvable ?? false,
-			reverseForeignKey: (declared.isToMany ? declared.to : undefined) ?? detected?.reverseForeignKey,
+			// With both `from` and `to`, Harper matches the related `to` against this record's `from` value, not
+			// either table's primary key (harper `resources/Table.ts`, the relationship resolvers), so neither
+			// key below holds.
+			reverseForeignKey: declared.isToMany && declared.to
+				? declared.from ? undefined : declared.to
+				: detected?.reverseForeignKey,
 			// Only the exact declared key — describe-detected relationships carry none (see above).
-			foreignKeyAttribute: declared.from,
+			foreignKeyAttribute: declared.to ? undefined : declared.from,
 		};
 	}
 	return map;

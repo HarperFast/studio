@@ -1,9 +1,9 @@
+import { Timestamp } from '@/components/Timestamp';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Timestamp } from '@/features/organization/serviceAccounts/components/Timestamp';
 import {
 	SCHEDULER_LOG_LIMIT,
 	schedulerJobRowId,

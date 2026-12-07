@@ -399,6 +399,43 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor([], stored)).toBeUndefined();
 	});
 
+	it("keeps an advanced filter's groups, and offers nothing when Harper would refuse any part of one", () => {
+		const breed = { search_attribute: 'breed', search_type: 'equals', search_value: 'Husky' } as const;
+		const age = { search_attribute: 'age', search_type: 'greater_than', search_value: 3 } as const;
+		expect(
+			invalidateConditionsFor([breed, {
+				operator: 'or',
+				conditions: [age, { operator: 'and', conditions: [breed, age] }],
+			}], stored),
+		)
+			.toEqual([
+				{ attribute: 'breed', comparator: 'equals', value: 'Husky' },
+				{
+					operator: 'or',
+					conditions: [
+						{ attribute: 'age', comparator: 'greater_than', value: 3 },
+						{
+							operator: 'and',
+							conditions: [
+								{ attribute: 'breed', comparator: 'equals', value: 'Husky' },
+								{ attribute: 'age', comparator: 'greater_than', value: 3 },
+							],
+						},
+					],
+				},
+			]);
+		expect(
+			invalidateConditionsFor([{
+				operator: 'or',
+				conditions: [age, { ...breed, search_attribute: ['owner', 'name'] }],
+			}], stored),
+		)
+			.toBeUndefined();
+		expect(invalidateConditionsFor([breed, { operator: 'or', conditions: [age] }], stored)).toBeUndefined();
+		expect(invalidateConditionsFor([breed, { operator: 'and', conditions: [age] }], stored)).toHaveLength(2);
+		expect(invalidateConditionsFor([breed, { operator: 'and', conditions: [] }], stored)).toBeUndefined();
+	});
+
 	it("offers nothing for a number that can't be sent as typed: one rounded past the safe range, -0, or one not finite", () => {
 		const age = (search_value: unknown) => [{ search_attribute: 'age', search_type: 'equals' as const, search_value }];
 		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER + 2), stored)).toBeUndefined();

@@ -16,7 +16,7 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
-import { isReparsedOperand, type SearchCondition } from './getSearchByConditions';
+import { isReparsedOperand, isSearchGroup, type SearchCondition, type SearchFilter } from './getSearchByConditions';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 import { namesTable } from './namesTable';
@@ -41,10 +41,21 @@ export interface InvalidateCondition {
 	value: unknown;
 }
 
+export interface InvalidateGroup {
+	operator: 'and' | 'or';
+	conditions: InvalidateFilter[];
+}
+
+export type InvalidateFilter = InvalidateCondition | InvalidateGroup;
+
+export function invalidateFilterLeaves(filters: readonly InvalidateFilter[]): InvalidateCondition[] {
+	return filters.flatMap((filter) => 'conditions' in filter ? invalidateFilterLeaves(filter.conditions) : [filter]);
+}
+
 type InvalidateTableRecordsData =
 	& InstanceClientIdConfig
 	& { databaseName: string; tableName: string; refresh: boolean }
-	& ({ ids: unknown[]; conditions?: never } | { conditions: InvalidateCondition[]; ids?: never });
+	& ({ ids: unknown[]; conditions?: never } | { conditions: InvalidateFilter[]; ids?: never });
 
 const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
 	between: 'between',
@@ -68,11 +79,20 @@ const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
  * one typed, and JSON sends -0 as 0 and one that isn't finite as null.
  */
 export function invalidateConditionsFor(
-	conditions: SearchCondition[],
+	conditions: readonly SearchFilter[],
 	isStoredAttribute: (attribute: string) => boolean,
-): InvalidateCondition[] | undefined {
-	const translated: InvalidateCondition[] = [];
+): InvalidateFilter[] | undefined {
+	const translated: InvalidateFilter[] = [];
 	for (const condition of conditions) {
+		if (isSearchGroup(condition)) {
+			const group = invalidateConditionsFor(condition.conditions, isStoredAttribute);
+			// Harper refuses an `or` of one condition.
+			if (!group || (condition.operator === 'or' && group.length < 2)) {
+				return undefined;
+			}
+			translated.push({ operator: condition.operator, conditions: group });
+			continue;
+		}
 		const { search_attribute, search_type, search_value } = condition;
 		const comparator = Object.hasOwn(INVALIDATE_COMPARATORS, search_type)
 			? INVALIDATE_COMPARATORS[search_type]

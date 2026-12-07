@@ -1,4 +1,4 @@
-import { formatRelativeTime } from '@/features/organization/serviceAccounts/lib/timeText';
+import { formatRelativeTime } from '@/lib/timeText';
 import { useEffect, useState } from 'react';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });

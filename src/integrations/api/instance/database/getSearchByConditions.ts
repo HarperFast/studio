@@ -16,7 +16,7 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	enabled: boolean;
 	databaseName: string;
 	tableName: string;
-	conditions: SearchCondition[] | null;
+	conditions: SearchFilter[] | null;
 	sort: { attribute: string; descending: boolean };
 	pageIndex: number;
 	pageSize: number;
@@ -28,7 +28,7 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	responseType?: ResponseType;
 }
 
-type Comparator =
+export type SearchComparator =
 	| 'between'
 	| 'contains'
 	| 'ends_with'
@@ -46,15 +46,30 @@ export interface SearchCondition {
 	/** A single attribute, or a path into a relationship (e.g. `['owner', 'name']`) which the
 	 * server executes as a join against the related table. */
 	search_attribute: string | string[];
-	search_type: Comparator;
+	search_type: SearchComparator;
 	search_value: unknown;
+}
+
+export interface SearchGroup {
+	operator: 'and' | 'or';
+	conditions: SearchFilter[];
+}
+
+export type SearchFilter = SearchCondition | SearchGroup;
+
+export function isSearchGroup(filter: SearchFilter): filter is SearchGroup {
+	return 'conditions' in filter;
+}
+
+export function searchFilterLeaves(filters: readonly SearchFilter[]): SearchCondition[] {
+	return filters.flatMap((filter) => isSearchGroup(filter) ? searchFilterLeaves(filter.conditions) : [filter]);
 }
 
 interface SearchByConditionsRequest {
 	operation: 'search_by_conditions';
 	database: string;
 	table: string;
-	conditions: SearchCondition[];
+	conditions: SearchFilter[];
 	sort?: { attribute: string; descending: boolean };
 	offset: number;
 	limit: number;
@@ -202,66 +217,66 @@ function translateFilterValue(
 		return translateRelationshipColumnFilter(key, rawValue, relationshipInfo);
 	}
 	const { comparator, value } = parseComparator(rawValue);
+	const condition: SearchCondition = {
+		search_attribute: key,
+		search_type: comparator,
+		search_value: castFilterValue(value, attribute),
+	};
+	if (!castAsTyped(value, attribute, condition.search_value)) {
+		reparsedOperands.add(condition);
+	}
+	return condition;
+}
+
+function castAsTyped(typed: string, attribute: InstanceAttribute | undefined, cast: unknown): boolean {
+	switch (attribute?.type) {
+		case 'Int':
+		case 'BigInt':
+		case 'Long':
+		case 'Float':
+			return parsedAsTyped(typed, cast as number, attribute.type !== 'Float');
+		case 'Boolean':
+			return isKnownBooleanTypedValue(typed);
+		default:
+			return true;
+	}
+}
+
+export function castFilterValue(value: string, attribute: InstanceAttribute | undefined): unknown {
 	switch (attribute?.type) {
 		case 'ID':
-		case 'String': {
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: value,
-			};
-		}
+		case 'String':
+		case 'Blob':
+		case 'Bytes':
+			return value;
 		case 'Int':
 		case 'BigInt':
 		case 'Long':
 		case 'Float': {
 			const parsed = attribute.type.includes('Int') ? parseInt(value, 10) : parseFloat(value);
-			if (isNaN(parsed)) {
+			if (!Number.isFinite(parsed)) {
 				throw new Error(`${value} does not appear to be a valid number.`);
 			}
-			const condition: SearchCondition = {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: parsed,
-			};
-			if (!parsedAsTyped(value, parsed, attribute.type !== 'Float')) {
-				reparsedOperands.add(condition);
-			}
-			return condition;
+			return parsed;
 		}
 		case 'Date': {
-			const parsed = new Date(value).toISOString();
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: parsed,
-			};
-		}
-		case 'Boolean': {
-			const condition: SearchCondition = {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: translateKnownBooleanTypedValue(value),
-			};
-			if (!isKnownBooleanTypedValue(value)) {
-				reparsedOperands.add(condition);
+			const date = new Date(value);
+			if (isNaN(date.getTime())) {
+				throw new Error(`${value} does not appear to be a valid date.`);
 			}
-			return condition;
+			return date.toISOString();
 		}
-		case 'Blob':
-		case 'Bytes':
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: value,
-			};
+		case 'Boolean':
+			return translateKnownBooleanTypedValue(value);
 		case 'Any':
-		default:
-			return {
-				search_attribute: key,
-				search_type: comparator,
-				search_value: autoCast(value),
-			};
+		default: {
+			// Sent as JSON, where a Date is its ISO string and NaN or Infinity is null.
+			const cast = autoCast(value);
+			if (cast instanceof Date) {
+				return isNaN(cast.getTime()) ? value : cast.toISOString();
+			}
+			return typeof cast === 'number' && !Number.isFinite(cast) ? value : cast;
+		}
 	}
 }
 
@@ -302,7 +317,7 @@ function onAttribute(
 	return moved;
 }
 
-const comparatorEqualityPrefixMappings: Record<string, Comparator> = {
+const comparatorEqualityPrefixMappings: Record<string, SearchComparator> = {
 	// equals
 	'=== ': 'equals',
 	'== ': 'eq',
@@ -318,7 +333,7 @@ const comparatorEqualityPrefixMappings: Record<string, Comparator> = {
 	'ne ': 'ne',
 };
 
-const comparatorNumericalPrefixMappings: Record<string, Comparator> = {
+const comparatorNumericalPrefixMappings: Record<string, SearchComparator> = {
 	// greater than
 	'>': 'greater_than',
 	'g': 'greater_than',
@@ -354,7 +369,7 @@ const comparatorNumericalPrefixMappings: Record<string, Comparator> = {
 	'lessthanorequal': 'less_than_equal',
 };
 
-export function parseComparator(value: string): { comparator: Comparator; value: string } {
+export function parseComparator(value: string): { comparator: SearchComparator; value: string } {
 	const lowered = value.toLowerCase();
 
 	// Three accepted prefix shapes:
