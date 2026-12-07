@@ -5,7 +5,8 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { searchByIdInvalidationKey } from './getSearchById';
+import { translateColumnFilterToSearchCondition } from './getSearchByConditions';
+import { getSearchByIdOptions, searchByIdInvalidationKey } from './getSearchById';
 import {
 	describeInvalidateResult,
 	invalidateConditionsFor,
@@ -297,6 +298,21 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(age(-0), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(age(0), stored)).toHaveLength(1);
 		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER), stored)).toHaveLength(1);
+	});
+
+	it('offers nothing for a number the filter parsed into another, though the grid filters on it', () => {
+		const typed = (value: string, type: string) => [
+			translateColumnFilterToSearchCondition('age', value, { type } as never),
+		];
+		expect(invalidateConditionsFor(typed('0x10', 'BigInt'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('12abc', 'Int'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('1.5', 'Int'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('16', 'BigInt'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: 16 },
+		]);
+		expect(invalidateConditionsFor(typed('>=2.50', 'Float'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'greater_than_equal', value: 2.5 },
+		]);
 	});
 });
 
@@ -651,6 +667,39 @@ describe('the refetch after a request', () => {
 		expect(lookupA).toHaveBeenCalledTimes(2);
 		expect(lookupB).toHaveBeenCalledTimes(1);
 		expect(client.getQueryData(closedC)).toBe('closed');
+	});
+
+	it("leaves an editor's lookup out of the grid's rereads, though a database named search_by_id gives them one prefix", async () => {
+		vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const { wrapper } = clientWrapper();
+		const lookupPost = vi.fn().mockResolvedValue({ data: [{ id: 'b' }] });
+		const { result } = renderHook(() => ({
+			lookup: useQuery(
+				getSearchByIdOptions({
+					enabled: true,
+					entityId: 'ins-1',
+					instanceClient: { post: lookupPost } as never,
+					databaseName: 'dog',
+					tableName: 'x',
+					ids: ['b'],
+				}),
+			),
+			mutation: useInvalidateTableRecords(),
+		}), { wrapper });
+		await vi.waitFor(() => expect(result.current.lookup.isSuccess).toBe(true));
+		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+
+		await act(() =>
+			result.current.mutation.mutateAsync({
+				...request,
+				databaseName: 'search_by_id',
+				instanceClient: { post } as never,
+				ids: ['a'],
+				refresh: false,
+			})
+		);
+
+		expect(lookupPost).toHaveBeenCalledTimes(1);
 	});
 
 	it('reads every open record again after a request by conditions, since any of them may have matched', async () => {

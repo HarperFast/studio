@@ -48,5 +48,7 @@ export function getSearchByIdOptions(
 			}),
 		enabled: enabled && !!validIds?.length,
 		retry: false,
+		// its key starts with the grid's prefix when the database is named 'search_by_id'
+		meta: { recordLookup: true },
 	});
 }

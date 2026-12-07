@@ -148,6 +148,13 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 	);
 }
 
+const reparsedOperands = new WeakSet<SearchCondition>();
+
+/** Whether the condition's number is not the one typed, but what parsing kept of it. */
+export function isReparsedOperand(condition: SearchCondition): boolean {
+	return reparsedOperands.has(condition);
+}
+
 export function translateColumnFilterToSearchConditions(
 	key: string,
 	rawValues: string,
@@ -188,11 +195,16 @@ export function translateColumnFilterToSearchCondition(
 			if (isNaN(parsed)) {
 				throw new Error(`${value} does not appear to be a valid number.`);
 			}
-			return {
+			const condition: SearchCondition = {
 				search_attribute: key,
 				search_type: comparator,
 				search_value: parsed,
 			};
+			// '0x10' and '12abc' filter on what parsing kept of them, 0 and 12
+			if (Number(value) !== parsed) {
+				reparsedOperands.add(condition);
+			}
+			return condition;
 		}
 		case 'Date': {
 			const parsed = new Date(value).toISOString();

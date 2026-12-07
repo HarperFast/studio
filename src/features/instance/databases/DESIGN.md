@@ -280,7 +280,9 @@ With a filter applied and no row checked, the same two actions are offered for e
 (`invalidateConditionsFor`): Browse sends the filter as `invalidate`'s `conditions` rather than the ids on screen, since
 a page holds only some of the matches and Harper selects them itself, with no limit. Harper's conditions test only the
 table's own stored attributes, so a filter on a relationship path, a computed attribute or an attribute `describe_table`
-doesn't list offers neither action rather than draw a 400.
+doesn't list offers neither action rather than draw a 400. Nor does a number Harper would not get as typed: one past
+`Number.MAX_SAFE_INTEGER`, one not finite, -0, or one the filter parsed out of other text, such as `0x10` (0), which
+the grid filters on but the confirmation would print in place of what was typed (`isReparsedOperand`).
 
 The answer is read by `describeInvalidateResult`. A skipped record is not a failure, since Harper skips one it holds
 no cached copy of (for a refresh, no record), whose next read (other than an Only If Cached one) reaches the source

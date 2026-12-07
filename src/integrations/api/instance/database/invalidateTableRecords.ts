@@ -15,7 +15,7 @@ import {
 } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
-import type { SearchCondition } from './getSearchByConditions';
+import { isReparsedOperand, type SearchCondition } from './getSearchByConditions';
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 import { namesTable } from './namesTable';
@@ -62,15 +62,17 @@ const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
 
 /**
  * A filter as `invalidate` takes it, or undefined when Harper would refuse it or it can't be sent as typed:
- * `invalidate` tests only a table's own stored attributes, so not a relationship path or a computed attribute, and a
- * number past `Number.MAX_SAFE_INTEGER` was rounded to a neighbour, while JSON sends one that isn't finite as null.
+ * `invalidate` tests only a table's own stored attributes, so not a relationship path or a computed attribute. A number
+ * past `Number.MAX_SAFE_INTEGER` was rounded to a neighbour, one the filter parsed from text such as `0x10` is not the
+ * one typed, and JSON sends -0 as 0 and one that isn't finite as null.
  */
 export function invalidateConditionsFor(
 	conditions: SearchCondition[],
 	isStoredAttribute: (attribute: string) => boolean,
 ): InvalidateCondition[] | undefined {
 	const translated: InvalidateCondition[] = [];
-	for (const { search_attribute, search_type, search_value } of conditions) {
+	for (const condition of conditions) {
+		const { search_attribute, search_type, search_value } = condition;
 		const comparator = Object.hasOwn(INVALIDATE_COMPARATORS, search_type)
 			? INVALIDATE_COMPARATORS[search_type]
 			: undefined;
@@ -79,6 +81,7 @@ export function invalidateConditionsFor(
 			|| !comparator
 			|| !isStoredAttribute(search_attribute)
 			|| !isExactOperand(search_value)
+			|| isReparsedOperand(condition)
 		) {
 			return undefined;
 		}
@@ -225,7 +228,7 @@ export function useInvalidateTableRecords() {
 			const exactCount: QueryFilters = { queryKey: [entityId, databaseName, tableName, 'record_count'] };
 			const tableReads: QueryFilters = {
 				queryKey: [entityId, databaseName, tableName],
-				predicate: (query) => !matchQuery(exactCount, query),
+				predicate: (query) => !matchQuery(exactCount, query) && !query.meta?.recordLookup,
 			};
 			// An invalidation joins a lookup that has no data yet instead of repeating it, and that lookup's answer from
 			// before the request would unlock the editor.
