@@ -473,8 +473,11 @@ export function EditTableRowModal({
 										: `Nothing is stored under its primary key, so it can't be edited or deleted individually.`)}
 							</p>
 							<p>
-								This usually means the table's primary key was changed after the record was created, so the value shown
-								here isn't the key the record is actually stored under. To remove it, recreate the table or restore the
+								{missingPrimaryKey
+									? 'This'
+									: 'It may have been deleted since the table loaded, so refresh the table first. Otherwise, this'}{' '}
+								usually means the table's primary key was changed after the record was created, so the value shown here
+								isn't the key the record is actually stored under. To remove it, recreate the table or restore the
 								original primary key attribute.
 							</p>
 						</AlertDescription>

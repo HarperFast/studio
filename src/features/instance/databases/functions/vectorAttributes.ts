@@ -98,7 +98,9 @@ export interface SimilarRecordsSeed {
 function isScalarOrCompositeKey(key: unknown): boolean {
 	return typeof key === 'string' || typeof key === 'number'
 		|| (Array.isArray(key) && key.length > 0
-			&& key.every((part) => typeof part === 'string' || typeof part === 'number'));
+			&& key.every((part) =>
+				part === null || typeof part === 'string' || typeof part === 'number' || typeof part === 'boolean'
+			));
 }
 
 export function similarRecordsSeed(

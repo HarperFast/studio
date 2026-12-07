@@ -916,6 +916,13 @@ export function DatabaseTableView({
 	// Bulk delete from the toolbar. Unlike the editor's single-record delete there is no record in
 	// front of the user to check against, so it confirms first; both read the answer the same way.
 	const onDeleteSelected = useCallback(() => {
+		if (visibleSelectedKeys.some(isRoundedNumberKey)) {
+			toast.error("Some selected records can't be deleted from here", {
+				description:
+					'Their primary key is a whole number past 2^53, which the table list may have rounded, so deleting by that value could remove a different record. Unselect them to delete the rest.',
+			});
+			return;
+		}
 		if (visibleSelectedKeys.length) {
 			setPendingConfirmation({ kind: 'deleteSelected', context: confirmationContext, hashValues: visibleSelectedKeys });
 		}

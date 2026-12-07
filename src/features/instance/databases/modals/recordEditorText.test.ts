@@ -98,6 +98,7 @@ describe('recordEditorText', () => {
 			reason: "Its primary key, id, is composite, and the editor can't yet match an edit to a composite key.",
 			addressable: true,
 		});
+		expect(recordEditorText([{ id: ['a', true, null], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(true);
 		expect(recordEditorText([{ id: ['a', 5n], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
 		expect(recordEditorText([{ id: [], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
 	});

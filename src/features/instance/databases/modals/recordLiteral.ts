@@ -32,9 +32,8 @@ export class UnrepresentableValueError extends Error {
 }
 
 /**
- * Format records for the editor. Throws {@link UnrepresentableValueError} rather than writing text the
- * parser would reject or read back as a different value, so a record that can't round-trip is caught when
- * it opens, not at Save.
+ * Throws {@link UnrepresentableValueError} rather than writing text the parser would reject or read back
+ * as a different value, so a record that can't round-trip is caught when it opens, not at Save.
  */
 export function formatRecordLiteral(value: unknown): string {
 	return formatValue(value, '', 0, rootRole(value), { open: new Set(), bytes: 0 }, (description) => {
@@ -43,8 +42,8 @@ export function formatRecordLiteral(value: unknown): string {
 }
 
 /**
- * Format records for reading only: what {@link formatRecordLiteral} would refuse is written as a comment
- * naming it, and the first such value is reported so the editor can say why the record can't be edited.
+ * What {@link formatRecordLiteral} would refuse is written as a comment naming it, and the first such value
+ * is reported so the editor can say why the record can't be edited.
  * `textBytes` is binary already shown as text, which counts toward {@link MAX_EDITABLE_BYTES}.
  */
 export function formatRecordLiteralForViewing(
@@ -128,7 +127,7 @@ function formatValue(
 			if (value.length === 0) {
 				return '[]';
 			}
-			// One line for a list of numbers, so an embedding stays one line.
+			// So a vector embedding stays readable as one line.
 			if (value.every((item) => typeof item === 'number')) {
 				return `[${value.map((item) => formatValue(item, inner, depth + 1, 'nested', walk, fail)).join(', ')}]`;
 			}

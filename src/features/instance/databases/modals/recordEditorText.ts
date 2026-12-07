@@ -127,7 +127,10 @@ function decodeText(bytes: Uint8Array): string | undefined {
 
 function isCompositeKey(value: unknown): boolean {
 	return Array.isArray(value) && value.length > 0
-		&& value.every((part) => typeof part === 'string' || (typeof part === 'number' && Number.isFinite(part)));
+		&& value.every((part) =>
+			part === null || typeof part === 'string' || typeof part === 'boolean'
+			|| (typeof part === 'number' && Number.isFinite(part))
+		);
 }
 
 function describeKind(value: unknown): string {

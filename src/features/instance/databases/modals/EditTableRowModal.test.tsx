@@ -142,6 +142,7 @@ describe('EditTableRowModal', () => {
 		renderModal({ missingPrimaryKey: true });
 
 		expect(screen.getByText('This record has no primary key value')).toBeTruthy();
+		expect(screen.queryByText(/It may have been deleted/)).toBeNull();
 		// The banner names the missing primary-key attribute.
 		expect(screen.getByText('email')).toBeTruthy();
 		expect(screen.getByRole('heading').textContent).toContain('View');
@@ -155,6 +156,8 @@ describe('EditTableRowModal', () => {
 		renderModal({ recordUnavailable: true });
 
 		expect(screen.getByText("This record couldn't be loaded")).toBeTruthy();
+		// Another writer may have deleted it since the grid loaded, which says nothing about the table.
+		expect(screen.getByText(/It may have been deleted since the table loaded/)).toBeTruthy();
 		expect(screen.getByText('email')).toBeTruthy();
 		expect(screen.getByRole('heading').textContent).toContain('View');
 		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');

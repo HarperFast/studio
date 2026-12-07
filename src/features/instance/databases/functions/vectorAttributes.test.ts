@@ -132,6 +132,8 @@ describe('similarRecordsSeed', () => {
 
 	it('seeds from a composite key', () => {
 		expect(similarRecordsSeed([{ id: ['a', 2], embedding: [1] }], 'id', vectors)?.key).toEqual(['a', 2]);
+		expect(similarRecordsSeed([{ id: ['a', false, null], embedding: [1] }], 'id', vectors)?.key)
+			.toEqual(['a', false, null]);
 	});
 
 	it('has no seed without exactly one record, a key, or a vector', () => {
