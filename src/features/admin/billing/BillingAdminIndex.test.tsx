@@ -59,6 +59,7 @@ vi.mock('@/features/admin/plans/queries/getPlans', () => ({
 		queryFn: async () => [
 			{ id: 'fabric-block-hobbyist', priceUsd: 20 },
 			{ id: 'fabric-block-level-1', priceUsd: 85 },
+			{ id: 'fabric-block-quarterly', priceUsd: 90, planLimits: { expirationMonths: 3 } },
 		],
 		retry: false,
 	}),
@@ -164,7 +165,7 @@ describe('BillingAdminIndex', () => {
 	// Price comes from the plan catalogue, summed across the cluster's region plans.
 	// Spend is what will be invoiced: plan price × the region's block multiplier, for a live grant
 	// Stripe or a contract bills. Bare list price per region plan read a 2-unit region at half.
-	it('totals what the cluster costs per period, weighted by the region multiplier', async () => {
+	it('totals what the cluster costs per month, weighted by the region multiplier', async () => {
 		await mount(
 			[cluster({ plans: [{ planId: 'fabric-block-hobbyist', regionId: 'us-1' }, { planId: 'fabric-block-level-1' }] })],
 			[grant()],
@@ -172,6 +173,20 @@ describe('BillingAdminIndex', () => {
 		expect(cellOf('clu-a', 4)).toBe('$125');
 		// The row and the fleet total agree.
 		expect(screen.getAllByText('$125')).toHaveLength(2);
+	});
+
+	// A plan's price covers its term, so a quarterly $90 and a monthly $20 are $50 a month, not $110 a "period".
+	it('brings plans of different terms to one month before adding them', async () => {
+		await mount(
+			[
+				cluster({ plans: [{ planId: 'fabric-block-quarterly' }] }),
+				cluster({ id: 'clu-b', name: 'second', plans: [{ planId: 'fabric-block-hobbyist' }] }),
+			],
+			[grant(), grant({ id: 'cgr-b', clusterId: 'clu-b' })],
+		);
+		expect(cellOf('clu-a', 4)).toBe('$30');
+		expect(screen.getByText('$50')).toBeTruthy();
+		expect(screen.getByText(/per month/)).toBeTruthy();
 	});
 
 	// A price built from a plan the catalogue doesn't have would be quietly short.

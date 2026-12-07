@@ -42,10 +42,11 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 		}
 	}, [onReplacingPaymentMethod, refetch]);
 
-	// A contract bills an unrestricted organization's clusters, and the page stays as it always was until
-	// one of them is on paid terms; from then on its card is managed here like anyone else's.
+	// A contract bills an unrestricted organization's clusters. Its billing managers can still add a card:
+	// moving a first cluster onto paid terms is refused without one on file. Everyone else sees the page as
+	// it always was until a cluster is on paid terms and has a card to show.
 	const contracted = isUnrestrictedOrgType(organization?.type);
-	if (contracted && (!billedThroughStripe(organization) || (!paymentMethod && !manage))) {
+	if (contracted && !manage && !(paymentMethod && billedThroughStripe(organization))) {
 		return (
 			<span>
 				You are part of an enterprise organization! We don&rsquo;t currently show your payment methods on this page.

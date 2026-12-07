@@ -1,7 +1,7 @@
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { GrantShapeEntry } from '@/integrations/api/api.patch';
 import { describe, expect, it } from 'vitest';
-import { plansFromShape, prefillFromGrant } from './grantPrefill';
+import { plansFromShape, prefillFromGrant, selfHostedRowCount } from './grantPrefill';
 
 const plan = (id: string, deployment: string, performance: string) =>
 	({ id, deploymentDescription: deployment, performanceDescription: performance }) as SchemaPlan;
@@ -28,6 +28,7 @@ describe('prefillFromGrant', () => {
 			performanceDescription: 'Medium',
 			regionPlans: [{ regionId: 'us-1' }, { regionId: 'eu-1' }],
 			otherPlanIds: [],
+			instanceCount: null,
 		});
 	});
 
@@ -53,12 +54,13 @@ describe('prefillFromGrant', () => {
 		expect(result?.regionPlans).toEqual([{ regionId: 'us-ded' }]);
 	});
 
-	it('gives a self-hosted plan no regions', () => {
+	it('gives a self-hosted plan no regions, and one instance per row', () => {
 		expect(prefill(shape([SELF_HOSTED.id, null]))).toEqual({
 			deploymentDescription: 'Self-Hosted',
 			performanceDescription: 'Standard',
 			regionPlans: [],
 			otherPlanIds: [],
+			instanceCount: 1,
 		});
 	});
 });
@@ -85,6 +87,20 @@ describe('plansFromShape', () => {
 		expect(prefill([{ planId: LEVEL_1.id, regionId: 'oreg-1', quantity: 3 }])?.regionPlans).toEqual([
 			{ regionId: 'oreg-1', quantity: 3 },
 		]);
+	});
+
+	it('pairs self-hosted instances with the shape rows in order', () => {
+		expect(
+			plansFromShape(shape([SELF_HOSTED.id, null], ['self-hosted-other', null]), instances, 9925).map((row) =>
+				row.planId
+			),
+		).toEqual([SELF_HOSTED.id, 'self-hosted-other']);
+	});
+
+	it('counts the instances a self-hosted shape covers, and none for a hosted one', () => {
+		expect(selfHostedRowCount(shape([SELF_HOSTED.id, null], [SELF_HOSTED.id, null]))).toBe(2);
+		expect(selfHostedRowCount(shape([LEVEL_1.id, 'us-1']))).toBeNull();
+		expect(selfHostedRowCount([])).toBeNull();
 	});
 
 	it('gives every instance the self-hosted plan when the shape has no regions', () => {

@@ -8,6 +8,8 @@ export interface GrantPrefill {
 	regionPlans: UpsertClusterSchemaType['regionPlans'];
 	/** Plans the shape also names that a one-plan form cannot show alongside the first. */
 	otherPlanIds: string[];
+	/** How many instances a self-hosted shape covers: the claim needs exactly that many. Null when hosted. */
+	instanceCount: number | null;
 }
 
 /**
@@ -37,13 +39,20 @@ export function prefillFromGrant(
 		performanceDescription: plan.performanceDescription,
 		regionPlans,
 		otherPlanIds,
+		instanceCount: selfHostedRowCount(shape),
 	};
+}
+
+/** The instances a self-hosted shape names, one per row; null for a shape with a hosted row. */
+export function selfHostedRowCount(shape: GrantShapeEntry[]): number | null {
+	return shape.length > 0 && shape.every((entry) => entry.regionId == null) ? shape.length : null;
 }
 
 /**
  * The regionPlans a claim must carry: the comp's shape, verbatim, since central-manager admits the
  * claim only when the pairs match exactly. Hosted rows are the pairs as given; a self-hosted row
- * has no region, so each of the form's instances takes that plan.
+ * has no region, so the form's instances take the shape's rows in order: one instance per row, or
+ * central-manager refuses the claim.
  */
 export function plansFromShape(
 	shape: GrantShapeEntry[],
@@ -65,8 +74,8 @@ export function plansFromShape(
 			...(entry.quantity ? { quantity: entry.quantity } : {}),
 		}));
 	}
-	return instances.map((instance) => ({
-		planId: shape[0].planId,
+	return instances.map((instance, index) => ({
+		planId: (shape[index] ?? shape[0]).planId,
 		instanceFqdn: instance.fqdn,
 		operationsApiPort: instance.port || defaultOperationsApiPort,
 		operationsApiSecure: instance.secure === 'true',

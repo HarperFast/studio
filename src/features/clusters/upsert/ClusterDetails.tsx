@@ -438,7 +438,7 @@ export function ClusterDetails({
 							/>
 
 							{isSelfManaged
-								? <ClusterInstances form={form} />
+								? <ClusterInstances form={form} countSetByGrant={lockedByGrant} />
 								: (
 									<ClusterRegions
 										disabled={regionSetFrozen || lockedByGrant}

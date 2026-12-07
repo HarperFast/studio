@@ -16,7 +16,7 @@ import { terminateCluster } from '@/features/clusters/mutations/terminateCluster
 import { harperSupportsPresets } from '@/features/clusters/presets/clusterPresets';
 import { rememberPendingPresetSetup } from '@/features/clusters/presets/pendingPresetSetup';
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
-import { plansFromShape, prefillFromGrant } from '@/features/clusters/upsert/lib/grantPrefill';
+import { plansFromShape, prefillFromGrant, selfHostedRowCount } from '@/features/clusters/upsert/lib/grantPrefill';
 import { allowedRegionIdsFor, shapeCoversRequest, trialScope } from '@/features/clusters/upsert/lib/grantScope';
 import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingStep';
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
@@ -566,6 +566,17 @@ export function ClusterForm({
 		form.setValue('deploymentDescription', grantPrefill.deploymentDescription);
 		form.setValue('performanceDescription', grantPrefill.performanceDescription);
 		if (grantPrefill.regionPlans.length) { form.setValue('regionPlans', grantPrefill.regionPlans); }
+		const { instanceCount } = grantPrefill;
+		const instances = form.getValues('instances');
+		if (instanceCount != null && instances.length !== instanceCount) {
+			form.setValue(
+				'instances',
+				Array.from(
+					{ length: instanceCount },
+					(_, index) => instances[index] ?? { secure: 'true' as const, fqdn: '', port: defaultOperationsApiPort },
+				),
+			);
+		}
 		void form.trigger();
 	}, [form, grantPrefill]);
 
@@ -818,6 +829,13 @@ export function ClusterForm({
 		if (!plan && !shape.length && mode !== 'version') {
 			submitInFlight.current = false;
 			toast.error('The selected performance tier is no longer available. Please choose another.');
+			setConfirmingPaymentDetails(false);
+			return;
+		}
+		const coveredInstances = selfHostedRowCount(shape);
+		if (coveredInstances != null && formData.instances.length !== coveredInstances) {
+			submitInFlight.current = false;
+			toast.error(`The selected grant covers exactly ${pluralize(coveredInstances, 'instance', 'instances')}.`);
 			setConfirmingPaymentDetails(false);
 			return;
 		}

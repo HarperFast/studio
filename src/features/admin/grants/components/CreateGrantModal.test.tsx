@@ -1,7 +1,9 @@
 /**
  * @vitest-environment jsdom
  */
+import { grantsQueryKey } from '@/features/admin/grants/queries/getGrants';
 import { TestProvider } from '@/lib/test/TestProvider';
+import { QueryClient } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -108,16 +110,18 @@ afterEach(() => {
 	cleanup();
 	createGrant.mockClear();
 	onCreated.mockClear();
+	onOpenChange.mockClear();
 	toastSuccess.mockClear();
 	toastError.mockClear();
 	createFailure = null;
 	createdOverride = null;
 });
 
+const onOpenChange = vi.fn();
 async function mount() {
 	const result = render(
 		<TestProvider>
-			<CreateGrantModal open onOpenChange={() => {}} onCreated={onCreated} />
+			<CreateGrantModal open onOpenChange={onOpenChange} onCreated={onCreated} />
 		</TestProvider>,
 	);
 	await act(() => null);
@@ -421,6 +425,29 @@ describe('CreateGrantModal', () => {
 		expect(toastError).toHaveBeenCalledWith('Could not create the grant', {
 			description: "expiryPolicy: a comped grant with no endsAt must use 'none'",
 		});
+	});
+
+	// The batch may have been minted before the reply was lost: the same filled form behind a
+	// released latch would mint it again on the next click.
+	it.each([
+		['a timeout', Object.assign(new Error('timeout of 30000ms exceeded'), { code: 'ECONNABORTED' })],
+		['a gateway error', Object.assign(new Error('Request failed'), { response: { status: 504, data: '' } })],
+	])('closes over a refreshed grants list when %s leaves the outcome unknown', async (_name, failure) => {
+		createFailure = failure;
+		const refreshed = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+		await mount();
+		await pick('Organization', /org-1/);
+		await fillCompedScope();
+		fireEvent.change(reasonBox(), { target: { value: 'conference comp' } });
+		await act(() => null);
+		fireEvent.click(submit());
+		await act(() => null);
+		expect(toastError).toHaveBeenCalledWith('Could not confirm the grant was created', {
+			description: 'Check the grants list before trying again.',
+		});
+		expect(refreshed).toHaveBeenCalledWith({ queryKey: grantsQueryKey });
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+		refreshed.mockRestore();
 	});
 
 	it('reports a success that returned no grants, instead of opening nothing', async () => {

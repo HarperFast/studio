@@ -18,6 +18,7 @@ type InstanceFormInputsProps = {
 	fieldArray: UseFieldArrayReturn<UpsertClusterSchemaType, 'instances'>;
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	index: number;
+	removable?: boolean;
 };
 
 export function InstanceFormInputs({
@@ -25,6 +26,7 @@ export function InstanceFormInputs({
 	fieldArray,
 	form,
 	index,
+	removable = true,
 }: InstanceFormInputsProps) {
 	const onRemoveClicked = useCallback(() => {
 		fieldArray?.remove(index);
@@ -119,7 +121,7 @@ export function InstanceFormInputs({
 				)}
 			/>
 
-			{fieldArray?.fields?.length && fieldArray?.fields?.length > 1 && (
+			{removable && fieldArray?.fields?.length > 1 && (
 				<div className="flex-none mt-6">
 					<Button
 						type="button"

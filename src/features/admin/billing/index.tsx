@@ -13,6 +13,7 @@ import { getGrantsQueryOptions } from '@/features/admin/grants/queries/getGrants
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
 import { getRegionsQueryOptions } from '@/features/admin/regions/queries/getRegions';
 import { AdminClusterGrant } from '@/integrations/api/api.patch';
+import { isPositive } from '@/lib/types/isPositive';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ChevronRightIcon } from 'lucide-react';
@@ -166,23 +167,27 @@ export function BillingAdminIndex() {
 		!!grant && grant.isActive !== false && (grant.source === 'purchased' || grant.source === 'contracted');
 
 	/**
-	 * What the cluster's region plans cost per period, or null when a plan or a region's multiplier is
-	 * not known — a region the catalogue has not loaded is "—", never priced as one block.
+	 * What the cluster's region plans cost per month, or null when a plan or a region's multiplier is
+	 * not known — a region the catalogue has not loaded is "—", never priced as one block. A plan's
+	 * price covers its whole term, so each is divided by its term: plans of different terms share no
+	 * other period to add up in.
 	 */
-	const periodCost = (
+	const monthlyCost = (
 		plansOnCluster: { planId: string; regionId?: string | null }[] | null | undefined,
 	): number | null => {
 		let total = 0;
 		for (const rp of plansOnCluster ?? []) {
 			const plan = planById.get(rp.planId);
 			if (!plan) { return null; }
+			const termMonths = plan.planLimits?.expirationMonths;
+			const perMonth = plan.priceUsd / (isPositive(termMonths) && termMonths < 1000 ? termMonths : 1);
 			if (!rp.regionId) {
-				total += plan.priceUsd;
+				total += perMonth;
 				continue;
 			}
 			const multiplier = multiplierByRegion.get(rp.regionId);
 			if (multiplier == null) { return null; }
-			total += plan.priceUsd * multiplier;
+			total += perMonth * multiplier;
 		}
 		return total;
 	};
@@ -194,7 +199,7 @@ export function BillingAdminIndex() {
 		// With the grants list capped, a missing grant is unknown coverage, not a known $0.
 		if (!grant && grantsCapped) { return '—'; }
 		if (!billable(grant)) { return price.format(0); }
-		const cost = periodCost(plansOnCluster);
+		const cost = monthlyCost(plansOnCluster);
 		return cost == null ? '—' : price.format(cost);
 	};
 
@@ -206,7 +211,7 @@ export function BillingAdminIndex() {
 		let counted = 0;
 		for (const { cluster, grant } of rows) {
 			if (!billable(grant) || !(cluster.plans ?? []).length) { continue; }
-			const cost = periodCost(cluster.plans);
+			const cost = monthlyCost(cluster.plans);
 			if (cost == null) { continue; }
 			total += cost;
 			counted += 1;
@@ -284,7 +289,7 @@ export function BillingAdminIndex() {
 								<span className="text-foreground">
 									<span className="font-semibold tabular-nums">{price.format(spend.total)}</span>
 									<span className="text-muted-foreground">
-										{' '}per period{spend.counted === rows.length ? '' : ` across ${spend.counted} priced`}
+										{' '}per month{spend.counted === rows.length ? '' : ` across ${spend.counted} priced`}
 									</span>
 								</span>
 								{usageQuery.isError && (
@@ -314,7 +319,7 @@ export function BillingAdminIndex() {
 												<TableHead>Organization</TableHead>
 												<TableHead>Status</TableHead>
 												<TableHead>Plans</TableHead>
-												<TableHead className="text-right">Spend</TableHead>
+												<TableHead className="text-right">Per month</TableHead>
 												<TableHead title="How close the cluster is to its tightest per-region ceiling. Quota is enforced per region, so this is the single most constrained region and metric, not a cluster-wide average.">
 													Usage
 												</TableHead>

@@ -189,10 +189,22 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 			},
 			// The server's message is the useful part: it names the missing cluster, the scope
 			// violation, or the live grant already on that cluster.
-			onError: (error) =>
-				toast.error(replacing ? 'Could not replace the grant' : 'Could not create the grant', {
-					description: describeError(error).message,
-				}),
+			onError: (error) => {
+				const status = (error as { response?: { status?: number } }).response?.status;
+				if (status != null && status < 500) {
+					toast.error(replacing ? 'Could not replace the grant' : 'Could not create the grant', {
+						description: describeError(error).message,
+					});
+					return;
+				}
+				// A timeout or 5xx may have committed it, and a second submit would mint the batch again.
+				void queryClient.invalidateQueries({ queryKey: grantsQueryKey });
+				toast.error(
+					replacing ? 'Could not confirm the grant was replaced' : 'Could not confirm the grant was created',
+					{ description: 'Check the grants list before trying again.' },
+				);
+				onOpenChange(false);
+			},
 			onSettled: () => {
 				inFlight.current = false;
 			},

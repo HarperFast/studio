@@ -168,6 +168,33 @@ describe('ClusterForm — a shaped voucher fills the pickers', () => {
 	});
 });
 
+describe('ClusterForm — a self-hosted comp names how many instances it covers', () => {
+	const selfHostedComp = (id: string, rows: number): ClusterGrant =>
+		({
+			...comped(id, 'us-1'),
+			shape: Array.from({ length: rows }, () => ({ planId: SELF_HOSTED.id, regionId: null })),
+		}) as unknown as ClusterGrant;
+	const instanceRows = () => screen.getAllByText('Operations API Port').length;
+
+	// central-manager matches the claim pair for pair, so one host name against a two-instance comp is refused.
+	it('gives the form one editable row per covered instance, and no way to add or remove one', async () => {
+		await mountCreate([selfHostedComp('cgr-sh', 2), COMPED], 'cgr-sh');
+		expect(nativeValue('deploymentDescription')).toBe('Self-Hosted');
+		expect(instanceRows()).toBe(2);
+		expect(screen.queryByRole('button', { name: /Add Instance/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+		expect(screen.getByText(/The grant chosen above sets the number of instances/)).toBeTruthy();
+	});
+
+	it('hands the rows back once no grant is chosen', async () => {
+		await mountCreate([selfHostedComp('cgr-sh', 2), COMPED], 'cgr-sh');
+		await pick('Available grants', /^None$/);
+		expect(instanceRows()).toBe(2);
+		expect(screen.getByRole('button', { name: /Add Instance/ })).toBeTruthy();
+		expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+	});
+});
+
 describe('ClusterForm — two vouchers on the same plan, different regions (the rig case)', () => {
 	it('switching only moves the region', async () => {
 		const SA = comped('cgr-sa', 'south-america-1');

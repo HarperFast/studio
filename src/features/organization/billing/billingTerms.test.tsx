@@ -58,10 +58,28 @@ const withPaidCluster = {
 };
 
 describe('card screen', () => {
-	it('shows an unrestricted organization with no paid cluster what it always has, its admins included', async () => {
+	// Switch to paid is refused without a card on file, so the card has to be addable before any cluster is paid.
+	it('lets a billing manager of an unrestricted organization add a card before any cluster is paid', async () => {
+		renderWith(contracted, <PaymentMethodsDisplay />);
+		expect(await screen.findByText(/charged only for a cluster your account team moves onto paid terms/)).toBeTruthy();
+		expect(screen.getByText('card form')).toBeTruthy();
+	});
+
+	it('shows a member of an unrestricted organization with no paid cluster what it always has', async () => {
+		state.canManage = false;
 		renderWith(contracted, <PaymentMethodsDisplay />);
 		expect(await screen.findByText(/We don.t currently show your payment methods/)).toBeTruthy();
 		expect(screen.queryByText('card form')).toBeNull();
+	});
+
+	it('keeps a card added early from a member until a cluster is on paid terms', async () => {
+		state.canManage = false;
+		renderWith(
+			{ ...contracted, billing: { paymentMethod: { brand: 'visa', last4: '4242' } } },
+			<PaymentMethodsDisplay />,
+		);
+		expect(await screen.findByText(/We don.t currently show your payment methods/)).toBeTruthy();
+		expect(screen.queryByText(/ending in 4242/)).toBeNull();
 	});
 
 	it('lets an unrestricted organization with a paid cluster manage its card, saying what it is charged for', async () => {
