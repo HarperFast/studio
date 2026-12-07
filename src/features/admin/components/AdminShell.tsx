@@ -4,6 +4,7 @@ import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
 import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
+	BotIcon,
 	CreditCardIcon,
 	GlobeIcon,
 	KeyRoundIcon,
@@ -34,34 +35,8 @@ const items: Array<
 		needsPermissionsField?: boolean;
 	}
 > = [
-	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
-	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
-	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
-	{ to: '/admin/grants', label: 'Grants', icon: ReceiptTextIcon, permission: 'grant:read' },
-	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
-	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
-	// Reads the fleet through the org collection, so org:read is the gate that actually matters.
-	{ to: '/admin/billing', label: 'Billing', icon: CreditCardIcon, permission: 'org:read' },
-	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
-	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
-	// A central manager that predates staffPermissions predates the workflow endpoints too.
-	{
-		to: '/admin/workflows',
-		label: 'Workflows',
-		icon: WorkflowIcon,
-		permission: 'workflow:read',
-		needsPermissionsField: true,
-	},
-	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
-	{
-		to: '/admin/users',
-		label: 'Users',
-		icon: UsersIcon,
-		permission: 'user:status',
-		alsoNeeds: ['user:read', 'cluster:read'],
-	},
-	// Gated on write, not read: every staff role can read Configuration, but the page is for editing it.
-	{ to: '/admin/configuration', label: 'Configuration', icon: SlidersHorizontalIcon, permission: 'config:write' },
+	// A central manager that predates staffPermissions predates the agent endpoints too.
+	{ to: '/admin/agent', label: 'Agent', icon: BotIcon, permission: 'agent:read', needsPermissionsField: true },
 	// Only an API that sends apiToken:self has the token endpoints this page drives (DESIGN.md);
 	// super_user cannot mint a staff credential.
 	{
@@ -72,11 +47,17 @@ const items: Array<
 		ssoAccountOnly: true,
 		needsPermissionsField: true,
 	},
+	// Reads the fleet through the org collection, so org:read is the gate that actually matters.
+	{ to: '/admin/billing', label: 'Billing', icon: CreditCardIcon, permission: 'org:read' },
 	// Gated on write, not read: every staff role can read Configuration, but the page is for editing it.
 	{ to: '/admin/configuration', label: 'Configuration', icon: SlidersHorizontalIcon, permission: 'config:write' },
+	{ to: '/admin/grants', label: 'Grants', icon: ReceiptTextIcon, permission: 'grant:read' },
 	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
 	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
 	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
+	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
+	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
+	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
 	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
 	{

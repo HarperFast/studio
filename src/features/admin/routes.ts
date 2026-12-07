@@ -164,4 +164,6 @@ export const adminRoutes = [
 	apiTokenRoute,
 	workflowsRoute,
 	workflowDetailRoute,
+	agentRoute,
+	agentRunRoute,
 ];
