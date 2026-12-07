@@ -100,7 +100,7 @@ import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
 import { pluralize } from '@/lib/pluralize';
 import { Row } from '@/lib/table';
-import { shouldToastOwnFailure } from '@/react-query/queryClient';
+import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
@@ -685,7 +685,12 @@ export function DatabaseTableView({
 	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
 
 	// One by id
-	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
+	const {
+		data: searchByIdData,
+		isFetching: isSearchByIdFetching,
+		isError: isSearchByIdError,
+		error: searchByIdError,
+	} = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
 			enabled: isEditModalOpen && !hasRoundedKey,
@@ -707,13 +712,13 @@ export function DatabaseTableView({
 	const fetchedRecord = searchByIdData?.data;
 	// Checked even mid-refetch, when a cached malformed answer would otherwise reach the editor and crash it.
 	const fetchedRecords = Array.isArray(fetchedRecord) && !recordShapeError(fetchedRecord) ? fetchedRecord : undefined;
-	const recordUnavailable = !missingPrimaryKey
-		&& !keyTooLarge
-		&& !isStepPending
-		&& !!selectedIds?.length
-		&& !isSearchByIdFetching
-		&& (isSearchByIdError || (searchByIdData !== undefined && !fetchedRecords?.length));
-	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable;
+	const lookupSettled = !missingPrimaryKey && !keyTooLarge && !isStepPending && !!selectedIds?.length
+		&& !isSearchByIdFetching;
+	// A failed lookup says nothing about the key, so it gets its own reason rather than the #1199 one.
+	const recordReadError = lookupSettled && isSearchByIdError ? describeError(searchByIdError).message : undefined;
+	const recordUnavailable = lookupSettled && !isSearchByIdError && searchByIdData !== undefined
+		&& !fetchedRecords?.length;
+	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable || recordReadError !== undefined;
 	const editorRecords = isStepPending
 		? undefined
 		: unaddressable
@@ -1364,6 +1369,7 @@ export function DatabaseTableView({
 				primaryKey={primaryKey}
 				missingPrimaryKey={missingPrimaryKey}
 				recordUnavailable={recordUnavailable}
+				recordReadError={recordReadError}
 				keyTooLarge={keyTooLarge}
 				syntheticAttributes={syntheticAttributes}
 				blobAttributes={blobAttributes}

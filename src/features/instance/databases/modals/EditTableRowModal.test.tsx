@@ -162,6 +162,17 @@ describe('EditTableRowModal', () => {
 		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 	});
 
+	it('says why the record failed to load, rather than that nothing is stored under its key', () => {
+		renderModal({ recordReadError: "Harper didn't answer in CBOR, so the record's types couldn't be read" });
+
+		expect(screen.getByText("This record couldn't be loaded")).toBeTruthy();
+		expect(screen.getByText(/didn't answer in CBOR/)).toBeTruthy();
+		expect(screen.queryByText(/Nothing is stored under/)).toBeNull();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+	});
+
 	it('shows a row whose key the grid may have rounded read-only, with its own explanation', () => {
 		renderModal({ keyTooLarge: true });
 
@@ -1031,6 +1042,44 @@ describe('EditTableRowModal', () => {
 			fireEvent.click(saveButton());
 
 			expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', name: 'Grace' }]);
+		});
+
+		describe('a stored object or array over JSON', () => {
+			const nested = { id: 'abc-123', name: 'Ada', settings: { label: 'home', theme: {} } };
+
+			it('refuses an edit inside it, which would store the copy JSON already converted', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [nested], encoding: 'json', onSaveChanges });
+
+				editText('"label": "home"', '"label": "work"');
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith("settings can't be edited over this connection", expect.anything());
+			});
+
+			it('still saves an edit to another attribute, or setting it to null', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [nested], encoding: 'json', onSaveChanges });
+
+				editText('"name": "Ada"', '"name": "Grace"');
+				fireEvent.click(saveButton());
+				expect(onSaveChanges).toHaveBeenLastCalledWith([{ id: 'abc-123', name: 'Grace' }]);
+
+				edit('{"id": "abc-123", "name": "Grace", "settings": null}');
+				fireEvent.click(saveButton());
+				expect(onSaveChanges).toHaveBeenLastCalledWith([{ id: 'abc-123', name: 'Grace', settings: null }]);
+			});
+
+			it('saves an edit inside it over CBOR, which read it unchanged', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [nested], encoding: 'cbor', onSaveChanges });
+
+				editText('"label": "home"', '"label": "work"');
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', settings: { label: 'work', theme: {} } }]);
+			});
 		});
 
 		describe('a Blob attribute', () => {

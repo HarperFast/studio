@@ -38,8 +38,7 @@ function loadCborCodec(): Promise<CborCodec> {
 }
 
 /**
- * Load the codec ahead of a write. The first CBOR request otherwise waits on the chunk after the user's
- * Save, and the client stamps its connection only once the request reaches it.
+ * So the first CBOR write doesn't wait on the codec chunk after the user has already pressed Save.
  */
 export function preloadRecordCodec(): void {
 	loadCborCodec().catch(() => undefined);
@@ -113,7 +112,7 @@ export function decodeResponseBody(
 	const succeeded = status !== undefined && status >= 200 && status < 300;
 	if (
 		succeeded && isReadOperation(operation)
-		&& !String(headerValue(headers, 'content-type') ?? '').toLowerCase().includes('cbor')
+		&& mediaType(headers) !== 'application/cbor'
 	) {
 		throw new Error("Harper didn't answer in CBOR, so the record's types couldn't be read");
 	}
@@ -150,8 +149,8 @@ function decodeBody(
 	if (bytes.byteLength === 0) {
 		return '';
 	}
-	const contentType = String(headerValue(headers, 'content-type') ?? '').toLowerCase();
-	if (contentType.includes('cbor')) {
+	const contentType = mediaType(headers);
+	if (contentType === 'application/cbor') {
 		try {
 			return decode(bytes);
 		} catch (error) {
@@ -177,6 +176,10 @@ function unconfirmedWrite(cause?: unknown): UnconfirmedWriteError {
 	return new UnconfirmedWriteError("Harper's answer couldn't be read, so the change may or may not have been saved.", {
 		cause,
 	});
+}
+
+function mediaType(headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined): string {
+	return String(headerValue(headers, 'content-type') ?? '').split(';')[0].trim().toLowerCase();
 }
 
 function headerValue(headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined, name: string): unknown {

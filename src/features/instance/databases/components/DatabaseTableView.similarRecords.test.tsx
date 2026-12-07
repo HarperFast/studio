@@ -32,6 +32,7 @@ const server = vi.hoisted(() => ({
 	entityId: 'instance-1',
 	rowId: 'b' as unknown,
 	byIdAnswer: undefined as unknown,
+	byIdError: undefined as Error | undefined,
 }));
 
 const fixtures = vi.hoisted(() => ({
@@ -74,6 +75,9 @@ vi.mock('@/config/useInstanceClient', () => {
 					return { data: [{ id: server.rowId, title: 'kitten', embedding: EMBEDDING }] };
 				}
 				case 'search_by_id':
+					if (server.byIdError) {
+						throw server.byIdError;
+					}
 					return { data: server.byIdAnswer ?? (server.stored ? [server.stored] : []) };
 				case 'registration_info':
 					if (server.version === 'pending') {
@@ -126,11 +130,12 @@ vi.mock('@/hooks/usePermissions', () => ({
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
 vi.mock('../modals/EditTableRowModal', () => ({
-	EditTableRowModal: ({ isModalOpen, data, onFindSimilar, recordUnavailable, keyTooLarge }: {
+	EditTableRowModal: ({ isModalOpen, data, onFindSimilar, recordUnavailable, recordReadError, keyTooLarge }: {
 		isModalOpen: boolean;
 		data?: unknown[];
 		onFindSimilar?: () => void;
 		recordUnavailable?: boolean;
+		recordReadError?: string;
 		keyTooLarge?: boolean;
 	}) =>
 		isModalOpen && data
@@ -139,6 +144,7 @@ vi.mock('../modals/EditTableRowModal', () => ({
 					role="region"
 					aria-label="Record editor"
 					data-unavailable={String(Boolean(recordUnavailable))}
+					data-read-error={recordReadError ?? ''}
 					data-key-too-large={String(Boolean(keyTooLarge))}
 				>
 					{onFindSimilar && <button onClick={onFindSimilar}>Find Similar</button>}
@@ -165,6 +171,7 @@ afterEach(() => {
 	server.entityId = 'instance-1';
 	server.rowId = 'b';
 	server.byIdAnswer = undefined;
+	server.byIdError = undefined;
 	route.search = {};
 });
 
@@ -212,6 +219,14 @@ describe('DatabaseTableView similar records', { timeout: 30_000 }, () => {
 		server.byIdAnswer = answer;
 		const editor = await openTheRecord();
 		expect(editor.getAttribute('data-unavailable')).toBe('true');
+		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
+	});
+
+	it('passes a failed lookup on as its own reason, not as a record nothing is stored under', async () => {
+		server.byIdError = new Error("Harper didn't answer in CBOR, so the record's types couldn't be read");
+		const editor = await openTheRecord();
+		expect(editor.getAttribute('data-read-error')).toContain("didn't answer in CBOR");
+		expect(editor.getAttribute('data-unavailable')).toBe('false');
 		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
 	});
 

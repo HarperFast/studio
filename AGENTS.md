@@ -572,7 +572,9 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   `Content-Type: application/json` (host-manager `proxyOperationToInstance`, `helpers/common.js`), so
   that path stays JSON and Save refuses a value JSON can't carry. A removal there is refused: `put`
   would rewrite the whole record from its JSON read, which can't tell a Map, binary, Date or rounded
-  BigInt from plain JSON. A direct read answered in anything but CBOR fails for the same reason. A missing or relative `baseURL`
+  BigInt from plain JSON. For the same reason an edit that replaces a stored object or array with another
+  is refused there (one nested inside may already be converted), and a direct read answered in anything
+  but CBOR fails. A missing or relative `baseURL`
   (production Local Studio) counts as direct, which is why this isn't `isDirectOperationsUrl`: that
   one fails closed on it. Both test the path with `isProxiedOperationsPath`, and `getInstanceClient`
   builds it with `proxiedOperationsPath` (`lib/urls/isDirectOperationsUrl.ts`), so they can't drift.

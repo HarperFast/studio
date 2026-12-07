@@ -286,9 +286,24 @@ describe('decodeResponseBody', () => {
 		}
 	});
 
-	it('reads a CBOR answer whatever the case of its content type', async () => {
+	it('refuses a read whose media type only mentions CBOR', async () => {
+		const client = clientReplying({
+			status: 200,
+			contentType: 'application/cbor-seq',
+			body: harperEncoder.encode([{ id: 'o1' }]),
+		});
+		await expect(postOperation(client, { operation: 'search_by_id', ids: ['o1'] }, 'cbor')).rejects.toThrow(
+			"Harper didn't answer in CBOR",
+		);
+	});
+
+	it('reads a CBOR answer whatever the case of its content type, or its parameters', async () => {
 		const answer = [{ id: 'o1' }];
-		const client = clientReplying({ status: 200, contentType: 'Application/CBOR', body: harperEncoder.encode(answer) });
+		const client = clientReplying({
+			status: 200,
+			contentType: 'Application/CBOR; charset=binary',
+			body: harperEncoder.encode(answer),
+		});
 		await expect(postOperation(client, { operation: 'search_by_id', ids: ['o1'] }, 'cbor')).resolves.toMatchObject({
 			data: answer,
 		});

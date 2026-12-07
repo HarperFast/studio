@@ -31,7 +31,7 @@ import { describeRecordJsonError, type RecordJsonValue } from './recordEditorJso
 import { recordEditorText } from './recordEditorText';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
 import { formatRecordLiteralForViewing, tryParseRecordLiteral } from './recordLiteral';
-import { listed, refuseValuesJsonCantCarry } from './recordWriteRefusals';
+import { listed, refuseCompositesResentOverJson, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 /** Where the open record sits in the browse result set, and how to step through it. */
 export interface RecordNavigation {
@@ -60,6 +60,7 @@ export function EditTableRowModal({
 	primaryKey,
 	missingPrimaryKey,
 	recordUnavailable,
+	recordReadError,
 	keyTooLarge,
 	syntheticAttributes,
 	blobAttributes,
@@ -92,6 +93,8 @@ export function EditTableRowModal({
 	 * under that key (the table isn't actually keyed by the declared primary key; see #1199). Shown
 	 * read-only with an explanation, since it can't be edited or deleted by that key. */
 	recordUnavailable?: boolean;
+	/** Why the stored record couldn't be read, when the lookup failed rather than came back empty. */
+	recordReadError?: string;
 	/** The clicked row's key is a whole number past 2^53, which the grid may have rounded, so it isn't
 	 * looked up and is shown read-only as listed. */
 	keyTooLarge?: boolean;
@@ -125,7 +128,8 @@ export function EditTableRowModal({
 	// A row that can't be addressed by its declared primary key can't be saved or deleted
 	// individually, so force the editor read-only and hide the write actions regardless of the
 	// user's permissions.
-	const unaddressable = Boolean(missingPrimaryKey) || Boolean(recordUnavailable) || Boolean(keyTooLarge);
+	const unaddressable = Boolean(missingPrimaryKey) || Boolean(recordUnavailable) || Boolean(keyTooLarge)
+		|| recordReadError !== undefined;
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [updatedTableRecordData, setUpdatedTableRecordData] = useState<string>();
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
@@ -387,6 +391,9 @@ export function EditTableRowModal({
 			setIsModalOpen(false);
 			return;
 		}
+		if (refuseCompositesResentOverJson(encoding, editorText?.records ?? [], changes, primaryKey)) {
+			return;
+		}
 		const updates = changes.map(({ record }) => record);
 		if (
 			!refuseValuesJsonCantCarry(
@@ -429,7 +436,17 @@ export function EditTableRowModal({
 						</AlertDescription>
 					</Alert>
 				)}
-				{unaddressable && !keyTooLarge && (
+				{recordReadError !== undefined && !missingPrimaryKey && !keyTooLarge && (
+					<Alert variant="warning">
+						<TriangleAlert />
+						<AlertTitle>This record couldn't be loaded</AlertTitle>
+						<AlertDescription>
+							<p>{recordReadError}</p>
+							<p>It's shown read-only, as the table listed it.</p>
+						</AlertDescription>
+					</Alert>
+				)}
+				{unaddressable && !keyTooLarge && recordReadError === undefined && (
 					<Alert variant="warning">
 						<TriangleAlert />
 						<AlertTitle>
@@ -488,8 +505,7 @@ export function EditTableRowModal({
 						<div ref={editorContainerRef} className="flex-1 min-h-0 w-full">
 							<Editor
 								className="w-full h-full"
-								// JSON plus literal forms for Date, Map, binary and BigInt, highlighted without a
-								// language worker that an oversized record could overflow (studio#1370/#1499).
+								// Worker-free: a language worker can overflow on an oversized record (studio#1370/#1499).
 								language={RECORD_LITERAL_LANGUAGE_ID}
 								theme={monacoTheme}
 								// Read-only while the next record loads too: there is no record to edit yet, and
