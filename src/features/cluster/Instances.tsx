@@ -15,7 +15,7 @@ import { byInstanceFqdnThenPort } from '@/lib/arrays/sort/byInstanceFqdnThenPort
 import { cn } from '@/lib/cn';
 import { getRestartState } from '@/lib/restart/restartTracker';
 import { capitalizeWords } from '@/lib/string/capitalizeWords';
-import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
+import { compareVersions, parseSemVer } from '@/lib/string/wasAReleasedBeforeB';
 import { getInstanceAddress } from '@/lib/urls/getOperationsUrlForInstance';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
@@ -71,7 +71,7 @@ const compareText = (a: string, b: string) => a.localeCompare(b, undefined, { nu
 const compareNumbers = (a: number, b: number) => a - b;
 const compareStatus = (a: string, b: string) => statusRank(a) - statusRank(b) || a.localeCompare(b);
 
-/** Rows without a value go last in either direction; ties keep the address order. */
+/** Cards without a value go last in either direction; ties keep the address order. */
 function order<T>(read: (row: InstanceRow) => T | undefined, compare: (a: T, b: T) => number, descending = false) {
 	return (a: InstanceRow, b: InstanceRow) => {
 		const left = read(a);
@@ -92,9 +92,9 @@ interface SortOption {
 const byName = (row: InstanceRow) => row.name || undefined;
 const byStatus = (row: InstanceRow) => row.status || undefined;
 // Without usage (the viewer can't read it) the allotment stands in, as the plan size is all there is to compare.
-const byCpu = (row: InstanceRow) => row.usage ? measuredPercent(row.usage.cpu) : row.cpuCores;
-const byMemory = (row: InstanceRow) => row.usage ? measuredPercent(row.usage.memory) : row.memoryMb;
-const byVersion = (row: InstanceRow) => row.version || undefined;
+const byCpu = (row: InstanceRow) => row.usage ? measuredPercent(row.usage.cpu) : row.cpuCores ?? undefined;
+const byMemory = (row: InstanceRow) => row.usage ? measuredPercent(row.usage.memory) : row.memoryMb ?? undefined;
+const byVersion = (row: InstanceRow) => row.version && parseSemVer(row.version) ? row.version : undefined;
 
 const managedSortOptions: SortOption[] = [
 	{ value: 'name', label: 'Name, A to Z', compare: order(byName, compareText) },
@@ -136,6 +136,7 @@ function ClusterInstances({ clusterId }: { clusterId: string }) {
 			// reads RUNNING; the override also stops each card polling an instance that is down.
 			(cluster?.instances ?? []).map(instance =>
 				getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
+					&& !deletedClusterStatuses.includes(instance.status ?? '')
 					? { ...instance, status: 'RESTARTING' }
 					: instance
 			),
@@ -305,11 +306,11 @@ function InstanceResource(
 ) {
 	return (
 		<div className={cn('min-w-0 dark:border-white/10 @3xl:flex @3xl:items-start @3xl:gap-x-2', className)}>
-			<dt className="flex items-center gap-1.5 text-xs text-muted-foreground @3xl:h-5">
+			<dt className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground @3xl:h-5">
 				<Icon className="size-3.5" aria-hidden="true" />
 				{label}
 			</dt>
-			<dd className="mt-0.5 @3xl:mt-0">{children}</dd>
+			<dd className="mt-0.5 min-w-0 @3xl:mt-0">{children}</dd>
 		</div>
 	);
 }

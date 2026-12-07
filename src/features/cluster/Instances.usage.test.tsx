@@ -389,6 +389,41 @@ describe('Instances usage meters', () => {
 		queryClient.clear();
 	});
 
+	it('leaves a removed member out while a Studio restart still marks it down', async () => {
+		const gone = instance({
+			id: 'ins-gon1',
+			name: 'gone',
+			version: '5.1.19',
+			reportedVersion: '5.1.19',
+			status: 'REMOVED',
+		});
+		const release = markRestarting([gone.id], { reach: 'down', ttlMs: 60_000 });
+		const queryClient = await renderInstances({ instances: [busy, gone] });
+
+		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' })).toBeTruthy());
+		expect(names()).toEqual(['busy']);
+		release();
+		queryClient.clear();
+	});
+
+	it('shows a dash for an allotment the plan doesn’t give, when usage is hidden', async () => {
+		state.canManage = false;
+		const unsized = instance({
+			id: 'ins-uns1',
+			name: 'unsized',
+			cpuCores: undefined,
+			threads: undefined,
+			memoryMb: undefined,
+		});
+		const queryClient = await renderInstances({ instances: [unsized] });
+
+		expect(within(row('unsized')).getAllByRole('definition').slice(0, 2).map((dd) => dd.textContent)).toEqual([
+			'—',
+			'—',
+		]);
+		queryClient.clear();
+	});
+
 	it('shows only the allotment and asks nothing for a member who can’t operate the cluster', async () => {
 		state.canManage = false;
 		const queryClient = await renderInstances({ instances: [busy, idle] });
@@ -561,6 +596,30 @@ describe('Instances filter and sort', () => {
 		queryClient.clear();
 	});
 
+	it('sorts by plan size when usage is hidden, with an unsized instance last', async () => {
+		state.canManage = false;
+		const queryClient = await renderInstances({
+			instances: [
+				instance({ id: 'ins-a', name: 'large', cpuCores: 4, memoryMb: 4096 }),
+				instance(
+					{ id: 'ins-b', name: 'nulled', cpuCores: null, memoryMb: null } as unknown as Partial<Instance> & {
+						id: string;
+						name: string;
+					},
+				),
+				instance({ id: 'ins-c', name: 'small', cpuCores: 1, memoryMb: 512 }),
+			],
+		});
+
+		sortBy('CPU, lowest first');
+		expect(names()).toEqual(['small', 'large', 'nulled']);
+		sortBy('CPU, highest first');
+		expect(names()).toEqual(['large', 'small', 'nulled']);
+		sortBy('Memory, lowest first');
+		expect(names()).toEqual(['small', 'large', 'nulled']);
+		queryClient.clear();
+	});
+
 	it('sorts by how full storage is, with an unreported instance last', async () => {
 		const queryClient = await renderInstances({
 			instances: [
@@ -602,13 +661,14 @@ describe('Instances filter and sort', () => {
 				instance({ id: 'ins-d', name: 'unknown', version: undefined }),
 				instance({ id: 'ins-e', name: 'release', version: '5.2.0' }),
 				instance({ id: 'ins-f', name: 'beta', version: '5.2.0-beta.1' }),
+				instance({ id: 'ins-g', name: 'custom', version: 'custom-build' }),
 			],
 		});
 
 		sortBy('Version, oldest first');
-		expect(names()).toEqual(['beta', 'release', 'busy', 'nine', 'ten', 'unknown']);
+		expect(names()).toEqual(['beta', 'release', 'busy', 'nine', 'ten', 'custom', 'unknown']);
 		sortBy('Version, newest first');
-		expect(names()).toEqual(['ten', 'nine', 'busy', 'release', 'beta', 'unknown']);
+		expect(names()).toEqual(['ten', 'nine', 'busy', 'release', 'beta', 'custom', 'unknown']);
 		queryClient.clear();
 	});
 });

@@ -155,7 +155,7 @@ function CpuReading({ instance, usage }: { instance: Instance; usage: MetricUsag
 export function InstanceCpuCell({ instance, usage }: { instance: Instance; usage: MetricUsage | undefined }) {
 	const allotment = cpuAllotment(instance);
 	if (!usage) {
-		return allotment;
+		return allotment || '—';
 	}
 	return (
 		<ResourceCell detail={allotment}>
@@ -187,7 +187,7 @@ function MemoryReading({ instance, usage }: { instance: Instance; usage: MetricU
 export function InstanceMemoryCell({ instance, usage }: { instance: Instance; usage: MetricUsage | undefined }) {
 	const total = instance.memoryMb === undefined ? undefined : formatMemory(instance.memoryMb * 1024 * 1024);
 	if (!usage) {
-		return total;
+		return total ?? '—';
 	}
 	const detail = usage.kind === 'measured' && total ? `${formatMemory(usage.used)} of ${total}` : total;
 	return (
