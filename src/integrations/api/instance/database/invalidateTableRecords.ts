@@ -225,7 +225,11 @@ export function useInvalidateTableRecords() {
 				// Another row's editor stays writable during a request by ids, so rereading it could replace a draft.
 				predicate: requested && ((query) => looksUpAny(query.queryKey, requested)),
 			};
-			const exactCount: QueryFilters = { queryKey: [entityId, databaseName, tableName, 'record_count'] };
+			const exactCount: QueryFilters = {
+				queryKey: [entityId, databaseName, tableName, 'record_count'],
+				// in a database named 'search_by_id', an editor lookup's key can start with this one
+				predicate: (query) => !query.meta?.recordLookup,
+			};
 			const tableReads: QueryFilters = {
 				queryKey: [entityId, databaseName, tableName],
 				predicate: (query) => !matchQuery(exactCount, query) && !query.meta?.recordLookup,
@@ -252,9 +256,8 @@ export function useInvalidateTableRecords() {
 			const shownLookups = queryClient.getQueryCache().findAll(openRecord).filter((query) => query.isActive()).map(
 				async (query) => {
 					const lookup: QueryFilters = { queryKey: query.queryKey, exact: true };
-					// A lookup paused offline lets the invalidation resolve without it.
 					await whileShown(queryClient, query, lookupsRead.then(() => readsSettled(queryClient, lookup)));
-					// Its editor closed first, so it's dropped like any closed editor's: it still holds the old copy.
+					// Its editor closed meanwhile, so it's dropped like those above.
 					if (!query.isActive()) { queryClient.removeQueries(lookup); }
 				},
 			);
@@ -276,7 +279,7 @@ async function readAgainOnceRead(queryClient: QueryClient, queryKey: QueryKey): 
 	const filters: QueryFilters = { queryKey, exact: true };
 	await readsSettled(queryClient, filters);
 	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
-	// A read paused offline lets the invalidation resolve without it.
+	// invalidateQueries() resolves without waiting for a read paused offline.
 	await readsSettled(queryClient, filters);
 }
 

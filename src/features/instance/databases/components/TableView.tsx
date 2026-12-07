@@ -112,7 +112,7 @@ interface BrowseDataTableProps<TData extends RowData> {
 	pageIndex: number;
 	pageSize: number;
 	primaryKey: string;
-	// Omitted when the user can't act on selected records: no selection column is rendered at all.
+	// Omitted when the user can't act on selected records.
 	rowSelection?: TableRowSelection;
 	// Canonical identity for the rows on screen (instance + table + page + sort + filters + cache mode).
 	resultSetKey: string;

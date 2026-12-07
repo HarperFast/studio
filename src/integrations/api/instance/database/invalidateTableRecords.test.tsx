@@ -314,6 +314,22 @@ describe('invalidateConditionsFor', () => {
 			{ attribute: 'age', comparator: 'greater_than_equal', value: 2.5 },
 		]);
 	});
+
+	it("keeps that mark when a filter on a relationship's key moves to the stored foreign key", () => {
+		const owner = {
+			relatedTableName: 'owner',
+			relatedPrimaryKey: 'id',
+			relatedAttributes: [{ attribute: 'id', type: 'BigInt' }],
+			isToMany: false,
+			resolvable: true,
+			foreignKeyAttribute: 'ownerId',
+		} as never;
+		const byOwner = (value: string) => [translateColumnFilterToSearchCondition('owner', value, undefined, owner)];
+		expect(invalidateConditionsFor(byOwner('.id 0x10'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(byOwner('.id 16'), stored)).toEqual([
+			{ attribute: 'ownerId', comparator: 'equals', value: 16 },
+		]);
+	});
 });
 
 describe('the refetch after a request', () => {
@@ -669,38 +685,44 @@ describe('the refetch after a request', () => {
 		expect(client.getQueryData(closedC)).toBe('closed');
 	});
 
-	it("leaves an editor's lookup out of the grid's rereads, though a database named search_by_id gives them one prefix", async () => {
-		vi.spyOn(toast, 'success').mockImplementation(() => '');
-		const { wrapper } = clientWrapper();
-		const lookupPost = vi.fn().mockResolvedValue({ data: [{ id: 'b' }] });
-		const { result } = renderHook(() => ({
-			lookup: useQuery(
-				getSearchByIdOptions({
-					enabled: true,
-					entityId: 'ins-1',
-					instanceClient: { post: lookupPost } as never,
-					databaseName: 'dog',
-					tableName: 'x',
-					ids: ['b'],
-				}),
-			),
-			mutation: useInvalidateTableRecords(),
-		}), { wrapper });
-		await vi.waitFor(() => expect(result.current.lookup.isSuccess).toBe(true));
-		const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
+	// the count's key is the grid's prefix with 'record_count' after it
+	it.each(['x', 'record_count'])(
+		"leaves an editor's lookup in table %s out of the grid's rereads, though a database named search_by_id gives them one prefix",
+		async (lookupTable) => {
+			vi.spyOn(toast, 'success').mockImplementation(() => '');
+			const { wrapper } = clientWrapper();
+			const lookupPost = vi.fn().mockResolvedValue({ data: [{ id: 'b' }] });
+			const { result } = renderHook(() => ({
+				lookup: useQuery(
+					getSearchByIdOptions({
+						enabled: true,
+						entityId: 'ins-1',
+						instanceClient: { post: lookupPost } as never,
+						databaseName: 'dog',
+						tableName: lookupTable,
+						ids: ['b'],
+					}),
+				),
+				mutation: useInvalidateTableRecords(),
+			}), { wrapper });
+			await vi.waitFor(() => expect(result.current.lookup.isSuccess).toBe(true));
+			const post = vi.fn().mockResolvedValue({ data: { invalidated_hashes: ['a'], skipped_hashes: [] } });
 
-		await act(() =>
-			result.current.mutation.mutateAsync({
-				...request,
-				databaseName: 'search_by_id',
-				instanceClient: { post } as never,
-				ids: ['a'],
-				refresh: false,
-			})
-		);
+			await act(() =>
+				result.current.mutation.mutateAsync({
+					...request,
+					databaseName: 'search_by_id',
+					instanceClient: { post } as never,
+					ids: ['a'],
+					refresh: false,
+				})
+			);
+			// the count is read again after the request settles, not before it
+			await new Promise((resolve) => setTimeout(resolve, 0));
 
-		expect(lookupPost).toHaveBeenCalledTimes(1);
-	});
+			expect(lookupPost).toHaveBeenCalledTimes(1);
+		},
+	);
 
 	it('reads every open record again after a request by conditions, since any of them may have matched', async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');

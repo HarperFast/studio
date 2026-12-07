@@ -150,7 +150,6 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 
 const reparsedOperands = new WeakSet<SearchCondition>();
 
-/** Whether the condition's number is not the one typed, but what parsing kept of it. */
 export function isReparsedOperand(condition: SearchCondition): boolean {
 	return reparsedOperands.has(condition);
 }
@@ -261,15 +260,18 @@ function translateRelationshipColumnFilter(
 	if (subProperty === relationshipInfo.relatedPrimaryKey && relationshipInfo.foreignKeyAttribute) {
 		// The stored foreign key holds exactly the related primary key: query it directly (uses
 		// its index, and works on servers whose operations API can't execute relationship joins).
-		return {
-			...condition,
-			search_attribute: relationshipInfo.foreignKeyAttribute,
-		};
+		return onAttribute(condition, relationshipInfo.foreignKeyAttribute);
 	}
-	return {
-		...condition,
-		search_attribute: [key, subProperty],
-	};
+	return onAttribute(condition, [key, subProperty]);
+}
+
+function onAttribute(
+	condition: SearchCondition,
+	search_attribute: SearchCondition['search_attribute'],
+): SearchCondition {
+	const moved = { ...condition, search_attribute };
+	if (reparsedOperands.has(condition)) { reparsedOperands.add(moved); }
+	return moved;
 }
 
 const comparatorEqualityPrefixMappings: Record<string, Comparator> = {

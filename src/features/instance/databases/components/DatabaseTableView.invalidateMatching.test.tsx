@@ -8,8 +8,8 @@ import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
-// The grid, the request and React Query stay real, so the filter on screen has to reach Harper's `invalidate` the way
-// it does in production.
+// The grid, the filter parser, the request and React Query stay real; routing, the instance client, permissions and the
+// editor are mocked.
 
 const route = vi.hoisted(() => ({ search: {} as { filters?: Record<string, string> } }));
 
