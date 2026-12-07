@@ -38,6 +38,27 @@ exempt (decided in #1994). Reviewers: don't raise a missing extension as a findi
 Adding one wouldn't compile anyway: neither `tsconfig.app.json` nor `tsconfig.node.json` sets
 `allowImportingTsExtensions`, so a `.ts` specifier fails `tsc -b` with TS5097.
 
+## Imports — a feature reaches another feature only through its public modules
+
+Code in `src/features/<X>/` may import `src/features/<Y>/` only for modules listed under `Y` in the
+`feature-boundaries/no-internal-imports` options in `.oxlintrc.json`. Everything else in a feature
+is internal, and its owner may rename or delete it without checking other features. `cluster` +
+`clusters` and `organization` + `organizations` each count as one feature. The rule is a local JS
+plugin (`tools/oxlint-plugins/feature-boundaries.js`). It covers relative paths, `import type`,
+re-exports, `import()` and `vi.mock`, so mocking another feature's internal counts too.
+
+When `pnpm lint` reports a new reach-in, choose one:
+
+- Promote the module to `src/lib` or `src/components` if it's generic. `Timestamp` and `timeText`
+  left `organization/serviceAccounts` this way (#1496), and `formatValue` left status analytics in
+  #1494.
+- Add it to the owning feature's public list if it really is that feature's API (a query, a store, a
+  route, an embeddable panel). This makes the module part of the feature's contract.
+
+The plugin's test fails if a public entry names a module that doesn't exist or that no other feature
+imports. So when you rename a public module or remove its last outside importer, update the list in
+the same change. Files outside `src/features` (`src/lib`, `src/router`, …) aren't checked.
+
 ## Routing — keep `getParentRoute` and `addChildren` in lockstep
 
 In the TanStack Router setup (`src/router/rootRouteTree.ts`), every route's declared

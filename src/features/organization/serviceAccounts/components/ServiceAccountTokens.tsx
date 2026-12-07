@@ -1,9 +1,9 @@
 import { Loading } from '@/components/Loading';
+import { Timestamp } from '@/components/Timestamp';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { RevokeApiTokenButton } from '@/features/organization/serviceAccounts/components/RevokeApiTokenButton';
-import { Timestamp } from '@/features/organization/serviceAccounts/components/Timestamp';
 import { CreateApiTokenModal } from '@/features/organization/serviceAccounts/modals/CreateApiTokenModal';
 import { getServiceAccountTokensQueryOptions } from '@/features/organization/serviceAccounts/queries/serviceAccounts';
 import { OrganizationApiToken, ServiceAccount } from '@/integrations/api/api.patch';

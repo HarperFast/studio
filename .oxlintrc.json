@@ -1,10 +1,100 @@
 {
 	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"jsPlugins": [
+		"./tools/oxlint-plugins/feature-boundaries.js"
+	],
 	"ignorePatterns": [
 		"src/integrations/api/*.gen.d.ts",
 		"src/assets/**"
 	],
 	"rules": {
-		"react/exhaustive-deps": "error"
+		"react/exhaustive-deps": "error",
+		"feature-boundaries/no-internal-imports": [
+			"error",
+			{
+				"groups": [
+					["cluster", "clusters"],
+					["organization", "organizations"]
+				],
+				"public": {
+					"admin": [
+						"organizationRegions/components/OrganizationRegionFormModal",
+						"organizationRegions/queries/getOrganizationRegions",
+						"workflows/workflowAdminApi",
+						"workflows/workflowProgress"
+					],
+					"auth": [
+						"ClusterInstanceSignIn",
+						"components/SubmitErrorMessage",
+						"handlers/logoutOnSuccess",
+						"queries/getCurrentUser",
+						"scopedOperationToken",
+						"store/authStore",
+						"store/signInMarkers",
+						"store/signInMarkersTestHelpers"
+					],
+					"changeRequests": [
+						"paymentReturn"
+					],
+					"cluster": [
+						"allInstancesRunning",
+						"clusterLayoutRoute",
+						"components/ClusterTerminated",
+						"domains/Management",
+						"queries/getClusterInfoQuery",
+						"queries/getInstanceInfoQuery",
+						"redirectAwayFromDeletedCluster"
+					],
+					"clusters": [
+						"components/ClusterCard",
+						"components/ClusterProgress",
+						"lib/clusterListModel",
+						"mutations/terminateCluster",
+						"presets/PresetSetup",
+						"upsert/PriceDisplay",
+						"upsert/draftClusterIdOf",
+						"upsert/lib/regionLookup"
+					],
+					"instance": [
+						"apis/explorer/settings",
+						"applications/hooks/useSupportsDeploymentSSE",
+						"config/useConfigNavigation",
+						"extensions/ExtensionIcon",
+						"extensions/manifest",
+						"extensions/parseStudioConfiguration",
+						"instanceLayoutRoute",
+						"useInstanceNavLinks"
+					],
+					"layouts": [
+						"Dashboard"
+					],
+					"notifications": [
+						"components/NotificationLink",
+						"hooks",
+						"notificationHelpers",
+						"queries"
+					],
+					"organization": [
+						"billing/paymentMethod/PaymentMethodsDisplay",
+						"components/OrgPageLayout",
+						"mutations/addDomainToOrganization",
+						"mutations/deleteDomain",
+						"mutations/validateDomainInOrganization",
+						"queries/getOrganizationDomains",
+						"queries/getOrganizationQuery",
+						"routes"
+					],
+					"organizations": [
+						"lib/organizationTargets"
+					],
+					"restart": [
+						"RestartingNotice"
+					],
+					"search": [
+						"GlobalSearch"
+					]
+				}
+			}
+		]
 	}
 }
