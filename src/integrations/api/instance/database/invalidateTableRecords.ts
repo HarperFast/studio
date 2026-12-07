@@ -345,6 +345,9 @@ const NO_UNCONFIRMED_RECORDS: UnconfirmedRecords = {
 	readAgain: new Set(),
 };
 
+// Shared by every table, so a reread begun before a hold was retired never matches the next one.
+let lastGeneration = 0;
+
 function unconfirmedRecordsKey(entityId: InstanceClientIdConfig['entityId'], databaseName: string, tableName: string) {
 	return [entityId, { hold: 'unconfirmed_records' }, databaseName, tableName] as const;
 }
@@ -358,11 +361,12 @@ export function holdUnconfirmedRecords(
 	ids: unknown[] | undefined,
 ) {
 	const queryKey = unconfirmedRecordsKey(entityId, databaseName, tableName);
-	queryClient.setQueryDefaults(queryKey, { gcTime: Infinity });
+	// Built with its own gcTime rather than through a per-table default, which would outlive the hold.
+	queryClient.getQueryCache().build(queryClient, { queryKey, gcTime: Infinity });
 	queryClient.setQueryData<UnconfirmedRecords>(queryKey, (current = NO_UNCONFIRMED_RECORDS) => {
 		const keys = ids?.map((id) => JSON.stringify(id));
 		return {
-			generation: current.generation + 1,
+			generation: ++lastGeneration,
 			everyRecord: current.everyRecord || !keys,
 			keys: keys ? new Set([...current.keys, ...keys]) : current.keys,
 			readAgain: new Set(keys ? [...current.readAgain].filter((key) => !keys.includes(key)) : []),
@@ -379,13 +383,17 @@ export function releaseUnconfirmedRecord(
 	keyText: string,
 	generation: number,
 ) {
-	queryClient.setQueryData<UnconfirmedRecords>(
-		unconfirmedRecordsKey(entityId, databaseName, tableName),
+	const queryKey = unconfirmedRecordsKey(entityId, databaseName, tableName);
+	const released = queryClient.setQueryData<UnconfirmedRecords>(
+		queryKey,
 		(current) =>
 			current?.generation === generation
 				? { ...current, readAgain: new Set([...current.readAgain, keyText]) }
 				: current,
 	);
+	if (released && !released.everyRecord && [...released.keys].every((key) => released.readAgain.has(key))) {
+		queryClient.removeQueries({ queryKey, exact: true });
+	}
 }
 
 export function useUnconfirmedRecords(

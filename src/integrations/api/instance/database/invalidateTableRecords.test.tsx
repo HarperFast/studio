@@ -235,11 +235,9 @@ describe('the records a request Harper did not answer may have reached', () => {
 		vi.spyOn(toast, 'error').mockImplementation(() => '');
 		const { client, wrapper } = renderClient();
 		await settleRequest(wrapper, vi.fn().mockRejectedValue(unanswered()));
-		expect(
-			client.getQueryCache().find({ queryKey: [request.entityId, { hold: 'unconfirmed_records' }, 'data', 'dog'] })
-				?.gcTime,
-		)
-			.toBe(Infinity);
+		const holdKey = [request.entityId, { hold: 'unconfirmed_records' }, 'data', 'dog'];
+		expect(client.getQueryCache().find({ queryKey: holdKey })?.gcTime).toBe(Infinity);
+		expect(client.getQueryDefaults(holdKey)).toEqual({});
 
 		const { result } = renderHook(() => useUnconfirmedRecords(request.entityId, 'data', 'dog'), { wrapper });
 
@@ -268,18 +266,37 @@ describe('the records a request Harper did not answer may have reached', () => {
 			cat: useUnconfirmedRecords(request.entityId, 'data', 'cat'),
 		}), { wrapper });
 		act(() => {
-			holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a']);
-			holdUnconfirmedRecords(client, request.entityId, 'data', 'cat', ['a']);
+			holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a', 'b']);
+			holdUnconfirmedRecords(client, request.entityId, 'data', 'cat', ['a', 'b']);
 		});
+		const before = result.current.dog.generation;
 
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', '"a"', 1));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', '"a"', before));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', '"a"', result.current.cat.generation));
 		expect(result.current.dog.readAgain.size).toBe(0);
 		expect([...result.current.cat.readAgain]).toEqual(['"a"']);
 
 		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', undefined));
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', 1));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', before));
 		expect(result.current.dog.readAgain.size).toBe(0);
 		expect(result.current.dog.everyRecord).toBe(true);
+	});
+
+	it('are retired once every record held is read again, and a reread from before stays out of the next hold', () => {
+		const { client, wrapper } = renderClient();
+		const holdKey = [request.entityId, { hold: 'unconfirmed_records' }, 'data', 'dog'];
+		const { result } = renderHook(() => useUnconfirmedRecords(request.entityId, 'data', 'dog'), { wrapper });
+		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a']));
+		const retired = result.current.generation;
+
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', retired));
+		expect(client.getQueryCache().find({ queryKey: holdKey })).toBeUndefined();
+		expect(result.current.keys.size).toBe(0);
+
+		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a']));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', retired));
+		expect([...result.current.keys]).toEqual(['"a"']);
+		expect(result.current.readAgain.size).toBe(0);
 	});
 });
 

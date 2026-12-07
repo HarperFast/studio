@@ -208,9 +208,11 @@ const recordQueries = vi.hoisted(() => ({
 	schemaDiscoveryEnabled: [] as unknown[],
 	searchByIdIds: [] as unknown[],
 	searchById: undefined as
-		| { data?: unknown; isFetching: boolean; isError: boolean; refetch?: () => Promise<unknown> }
+		| { data?: unknown; isFetching: boolean; isError: boolean }
 		| undefined,
+	searchByIdKey: undefined as readonly unknown[] | undefined,
 	countEnabled: [] as unknown[],
+	countRefetch: vi.fn(),
 	exactCount: undefined as number | undefined,
 }));
 
@@ -227,11 +229,17 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 			}
 			if (options.queryKey.includes('record_count')) {
 				recordQueries.countEnabled.push(options.enabled);
-				return { data: recordQueries.exactCount, isFetching: false, isError: false, refetch: vi.fn() };
+				return {
+					data: recordQueries.exactCount,
+					isFetching: false,
+					isError: false,
+					refetch: recordQueries.countRefetch,
+				};
 			}
 			const isRecordLookup = options.queryKey[1] === searchByIdInvalidationKey('', '', '')[1];
 			if (isRecordLookup) {
 				recordQueries.searchByIdIds.push(options.queryKey.at(-1));
+				recordQueries.searchByIdKey = options.queryKey;
 			}
 			return options.queryKey.includes('describe_table')
 				? { data: describeTableData.current, isFetching: false, isError: false }
@@ -276,6 +284,8 @@ afterEach(() => {
 	recordQueries.searchById = undefined;
 	recordQueries.countEnabled = [];
 	recordQueries.exactCount = undefined;
+	recordQueries.searchByIdKey = undefined;
+	recordQueries.countRefetch = vi.fn();
 	tableViewRowClick.current = undefined;
 	tableViewExactCount.current = undefined;
 	invalidateRecords.pendingIds = [];
@@ -732,14 +742,16 @@ describe('DatabaseTableView cache invalidation', () => {
 		expect(recordQueries.countEnabled.at(-1)).toBe(false);
 	});
 
-	it('waits with an exact count asked for while a cache action runs, since its settle resets the count', () => {
+	it('waits with an exact count asked for while a cache action runs, asked twice included', () => {
 		permissionState.canInvalidateRecords = true;
 		invalidateRecords.pendingIds = [['abc']];
 		renderView();
 
 		act(() => tableViewExactCount.current!());
+		act(() => tableViewExactCount.current!());
 
 		expect(recordQueries.countEnabled.at(-1)).toBe(false);
+		expect(recordQueries.countRefetch).not.toHaveBeenCalled();
 	});
 
 	describe('after a cache action Harper did not answer', () => {
@@ -750,20 +762,30 @@ describe('DatabaseTableView cache invalidation', () => {
 			act(() =>
 				holdUnconfirmedRecords(queryClient, invalidateRecords.settledTable![0] as string, 'data', tableName, ids)
 			);
-		const freshRead = (data: unknown = [{ id: 'abc' }]) =>
-			vi.fn(async () => ({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data } }));
 		const viewOf = (queryClient: QueryClient, tableName: string) => (
 			<QueryClientProvider client={queryClient}>
 				<DatabaseTableView databaseName="data" tableName={tableName} />
 			</QueryClientProvider>
 		);
+		const valid = { data: [{ id: 'abc' }] };
+		// The open record's lookup, in the view's own client, answered by the test.
+		async function seedLookup(queryClient: QueryClient) {
+			const lookup = { answer: () => Promise.resolve<unknown>(valid), key: recordQueries.searchByIdKey! };
+			await queryClient.prefetchQuery({ queryKey: lookup.key, queryFn: () => lookup.answer(), retry: false });
+			return lookup;
+		}
+		function deferred() {
+			let settle!: (value: unknown) => void;
+			const promise = new Promise<unknown>((resolve) => (settle = resolve));
+			return { promise, settle };
+		}
+		const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 		it('opens a record it named read-only, after a reopen too, until the user reads it again', async () => {
 			permissionState.canInvalidateRecords = true;
-			const refetch = freshRead();
-			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
 			const { queryClient } = renderView();
 			openRow('abc', 0);
+			await seedLookup(queryClient);
 
 			hold(queryClient, ['def']);
 			expect(editorProps.reloadUnconfirmed).toBe(false);
@@ -773,8 +795,8 @@ describe('DatabaseTableView cache invalidation', () => {
 			openRow('abc', 0);
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 
-			await act(async () => editorProps.onReload!());
-			expect(refetch).toHaveBeenCalledTimes(1);
+			act(() => editorProps.onReload!());
+			await settled();
 			expect(editorProps.reloadUnconfirmed).toBe(false);
 		});
 
@@ -789,68 +811,64 @@ describe('DatabaseTableView cache invalidation', () => {
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 
-		it('keeps the hold across a visit to another table, and releases none there', async () => {
+		it('keeps the hold across a visit to another table, judging a reread by its own lookup', async () => {
 			permissionState.canInvalidateRecords = true;
-			let answerReread: (result: unknown) => void = () => {};
-			const refetch = vi.fn(() => new Promise((resolve) => (answerReread = resolve)));
-			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
 			const { queryClient, rerender } = renderView();
 			openRow('abc', 0);
+			const lookup = await seedLookup(queryClient);
 			hold(queryClient, ['abc']);
+			const reread = deferred();
+			lookup.answer = () => reread.promise;
 			act(() => editorProps.onReload!());
 
 			rerender(viewOf(queryClient, 'cat'));
-			hold(queryClient, ['abc'], 'cat');
 			openRow('abc', 0);
-			await act(async () =>
-				answerReread({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data: [{ id: 'abc' }] } })
-			);
-			expect(editorProps.reloadUnconfirmed).toBe(true);
+			await seedLookup(queryClient);
+			reread.settle({ data: '<html>gateway</html>' });
+			await settled();
 
 			rerender(viewOf(queryClient, 'dog'));
 			openRow('abc', 0);
-			expect(editorProps.reloadUnconfirmed).toBe(false);
+			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 
 		it('keeps the hold when a reread began before another unanswered request settled', async () => {
 			permissionState.canInvalidateRecords = true;
-			let answerReread: (result: unknown) => void = () => {};
-			const refetch = vi.fn(() => new Promise((resolve) => (answerReread = resolve)));
-			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
 			const { queryClient } = renderView();
 			openRow('abc', 0);
+			const lookup = await seedLookup(queryClient);
 			hold(queryClient, ['abc']);
+			const reread = deferred();
+			lookup.answer = () => reread.promise;
 
 			act(() => editorProps.onReload!());
 			hold(queryClient, ['abc']);
-			await act(async () =>
-				answerReread({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data: [{ id: 'abc' }] } })
-			);
+			reread.settle(valid);
+			await settled();
 
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 
 		it.each([
-			['fails', () => ({ isSuccess: false, isError: true })],
-			[
-				'is cancelled, keeping the copy from before',
-				() => ({ isSuccess: true, dataUpdatedAt: 0, data: { data: [{ id: 'abc' }] } }),
-			],
-			[
-				'answers with no record',
-				() => ({ isSuccess: true, dataUpdatedAt: Date.now(), data: { data: '<html>gateway</html>' } }),
-			],
-		])('keeps the hold when the reread %s', async (_case, result) => {
+			['fails', (_queryClient: QueryClient) => Promise.reject(new Error('timeout'))],
+			['is cancelled, keeping the copy from before', (queryClient: QueryClient) => {
+				const never = new Promise<unknown>(() => {});
+				setTimeout(() => void queryClient.cancelQueries({ queryKey: recordQueries.searchByIdKey }));
+				return never;
+			}],
+			['answers with no record', (_queryClient: QueryClient) => Promise.resolve({ data: '<html>gateway</html>' })],
+		])('keeps the hold when the reread %s', async (_case, answer) => {
 			permissionState.canInvalidateRecords = true;
-			const refetch = vi.fn(async () => result());
-			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
 			const { queryClient } = renderView();
 			openRow('abc', 0);
+			const lookup = await seedLookup(queryClient);
 			hold(queryClient, ['abc']);
+			lookup.answer = () => answer(queryClient);
 
-			await act(async () => editorProps.onReload!());
+			act(() => editorProps.onReload!());
+			await settled();
+			await settled();
 
-			expect(refetch).toHaveBeenCalledTimes(1);
 			expect(editorProps.reloadUnconfirmed).toBe(true);
 		});
 	});

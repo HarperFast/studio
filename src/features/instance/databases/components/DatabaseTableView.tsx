@@ -540,12 +540,15 @@ export function DatabaseTableView({
 	const exactCount = wantExactCount ? exactCountData : undefined;
 	// First click enables the (initially disabled) query; later clicks retry a failed fetch via refetch.
 	const requestExactCount = useCallback(() => {
-		if (wantExactCount) {
+		// a scan begun now would count the cache the request is still changing, and its settle resets the count
+		if (invalidationPending) {
+			setWantExactCount(true);
+		} else if (wantExactCount) {
 			void refetchExactCount();
 		} else {
 			setWantExactCount(true);
 		}
-	}, [wantExactCount, refetchExactCount, setWantExactCount]);
+	}, [invalidationPending, wantExactCount, refetchExactCount, setWantExactCount]);
 
 	const totalRecords = exactCount ?? estimatedCount;
 	const totalPages = totalRecords && hasPrimaryKey ? Math.ceil(totalRecords / pageSize) : 0;
@@ -743,20 +746,18 @@ export function DatabaseTableView({
 	);
 
 	// One by id
+	const openRecordLookup = getSearchByIdOptions({
+		...instanceParams,
+		enabled: isEditModalOpen,
+		databaseName: databaseName,
+		tableName: tableName,
+		ids: selectedIds,
+	});
 	const {
 		data: searchByIdData,
 		isFetching: isSearchByIdFetching,
 		isError: isSearchByIdError,
-		refetch: refetchOpenRecord,
-	} = useQuery(
-		getSearchByIdOptions({
-			...instanceParams,
-			enabled: isEditModalOpen,
-			databaseName: databaseName,
-			tableName: tableName,
-			ids: selectedIds,
-		}),
-	);
+	} = useQuery(openRecordLookup);
 
 	// The clicked row can't be shown from the server in three cases. Two stem from a table whose
 	// declared primary key doesn't match how its rows are actually stored (see #1199):
@@ -803,15 +804,20 @@ export function DatabaseTableView({
 		&& (unconfirmed.everyRecord || unconfirmed.keys.has(openKeyText))
 		&& !unconfirmed.readAgain.has(openKeyText);
 	const queryClient = useQueryClient();
+	const openRecordLookupKey = openRecordLookup.queryKey;
 	const reloadOpenRecord = useCallback(() => {
 		if (openKeyText === undefined) {
 			return;
 		}
 		const { generation } = unconfirmed;
-		const requestedAt = Date.now();
-		void refetchOpenRecord().then((result) => {
-			// A cancelled read keeps the copy from before it, and a malformed answer is no copy at all.
-			if (result.isSuccess && result.dataUpdatedAt >= requestedAt && !isMalformedLookup(result.data?.data)) {
+		// That lookup's own state, not the editor's observer, which may have moved on to another record by the answer.
+		const updatesBefore = queryClient.getQueryState(openRecordLookupKey)?.dataUpdateCount ?? 0;
+		void queryClient.refetchQueries({ queryKey: openRecordLookupKey, exact: true }).then(() => {
+			const read = queryClient.getQueryState<{ data?: unknown }>(openRecordLookupKey);
+			// A cancelled or failed read leaves no new copy, and a malformed answer is no copy at all.
+			if (
+				read?.status === 'success' && read.dataUpdateCount > updatesBefore && !isMalformedLookup(read.data?.data)
+			) {
 				releaseUnconfirmedRecord(
 					queryClient,
 					instanceParams.entityId,
@@ -822,7 +828,15 @@ export function DatabaseTableView({
 				);
 			}
 		});
-	}, [openKeyText, unconfirmed, refetchOpenRecord, queryClient, instanceParams.entityId, databaseName, tableName]);
+	}, [
+		openKeyText,
+		unconfirmed,
+		openRecordLookupKey,
+		queryClient,
+		instanceParams.entityId,
+		databaseName,
+		tableName,
+	]);
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	// The view stays mounted when the route moves to another table, so a request can settle after the user

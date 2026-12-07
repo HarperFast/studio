@@ -149,7 +149,8 @@ still bracketed downloads as it came. Its peak is the text plus the `Blob`'s cop
 The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so an integer key, or an integer part of a
 composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded, or as `Infinity`, and may be another record's key.
 `isImprecisePrimaryKey` keeps such a row out of the selection, and the editor shows it read-only without looking it up.
-A `Float` key is exempt: it is stored as the double it parses to.
+A `Float` key is exempt, since it is stored as the double it parses to, unless it overflowed to `Infinity`, which
+would be sent as `null`.
 
 ## Columns for undeclared properties come from the rows on screen
 

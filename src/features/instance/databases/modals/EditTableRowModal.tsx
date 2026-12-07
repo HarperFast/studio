@@ -318,8 +318,8 @@ export function EditTableRowModal({
 								? (
 									<p>
 										Its primary key <code>{primaryKey}</code>{' '}
-										is an integer larger than Studio can read without rounding, so the value shown here may name another
-										record. It can't be edited or deleted here.
+										is a number Studio can't read exactly, so the value shown here may name another record, or none. It
+										can't be edited or deleted here.
 									</p>
 								)
 								: (
