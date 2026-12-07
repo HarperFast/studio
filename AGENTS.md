@@ -576,7 +576,9 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   builds it with `proxiedOperationsPath` (`lib/urls/isDirectOperationsUrl.ts`), so they can't drift.
 - **A CBOR body is bytes, so `postOperation` names its operation in `config.harperOperation`.** The
   restart gate, gateway retry and unknown-outcome copy tell a read from a write by operation
-  (`isReadRequest`); without it every CBOR request reads as a write.
+  (`isReadRequest`); without it every CBOR request reads as a write. A successful write answered with
+  anything but a record (undecodable, `null`, empty, text) throws `UnconfirmedWriteError`: Harper may
+  have applied it, and the replication interceptor would otherwise throw on it as a plain error.
 - **Bytes go as untagged CBOR byte strings** (`tagUint8Array: false`). Harper's `Blob` coercion
   accepts only a string or a Node `Buffer` (`resources/Table.ts`); a tagged Uint8Array decodes
   server-side as a plain Uint8Array and the write is refused.
@@ -589,7 +591,8 @@ field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and 
   come from any writer, and Studio's origin holds instance credentials. It accepts only what survives
   a round trip through Harper (verified on 5.4.3): a Set is stored as an array, other typed arrays as
   bytes, `NaN`/`Infinity` (and a number too large to be finite) as `null`, and a nested `undefined`
-  is dropped, so none of them is accepted. A record the formatter can't represent opens view-only
+  is dropped, so none of them is accepted. A date-time string needs `Z` or an offset, since `new Date`
+  reads one without in the browser's zone. A record the formatter can't represent opens view-only
   (`modals/recordEditorText.ts`).
 - **Blobs are only ever written as text.** Harper stores a string or Buffer as a `text/plain` Blob,
   so editing a Blob attribute, or a `put` on a record that holds one, would change its content type;

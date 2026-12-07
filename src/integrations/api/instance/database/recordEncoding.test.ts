@@ -119,6 +119,32 @@ describe('postOperation', () => {
 		expect(Buffer.from(sentBytes).toString('hex')).not.toContain('d840');
 	});
 
+	// With `useRecords: false` an untagged CBOR map decodes as a plain object, so a Map survives only as tag 259.
+	it('keeps empty, string-keyed and nested Maps as Maps both ways', async () => {
+		const sent: AxiosRequestConfig[] = [];
+		const record = {
+			empty: new Map(),
+			strMap: new Map<string, unknown>([['k', 1], ['j', { x: 2 }]]),
+			obj: { k: 1 },
+			nested: { inner: new Map([['a', 'b']]) },
+		};
+		const client = clientReplying(
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode([record]) },
+			sent,
+		);
+
+		const response = await postOperation<(typeof record)[]>(client, { records: [record] }, 'cbor');
+
+		expect(Buffer.from(sent[0].data as Uint8Array).toString('hex')).toContain('d90103');
+		expect(decoder.decode(sent[0].data as Uint8Array)).toEqual({ records: [record] });
+		const [answer] = response.data;
+		expect(answer.empty).toBeInstanceOf(Map);
+		expect(answer.strMap).toEqual(record.strMap);
+		expect(answer.strMap).toBeInstanceOf(Map);
+		expect(answer.obj).not.toBeInstanceOf(Map);
+		expect(answer.nested.inner).toBeInstanceOf(Map);
+	});
+
 	it('sends its own copy of the encoded bytes, which the next encode cannot overwrite', async () => {
 		const sent: AxiosRequestConfig[] = [];
 		const client = clientReplying(
@@ -194,6 +220,20 @@ describe('decodeResponseBody', () => {
 
 		await expect(postOperation(client, { operation: 'update', records: [{ id: 'o1' }] }, 'cbor')).rejects
 			.toBeInstanceOf(UnconfirmedWriteError);
+	});
+
+	it('reports a successful write answered with no record as unconfirmed, before any interceptor reads it', async () => {
+		const answers: Reply[] = [
+			{ status: 200, contentType: 'application/cbor', body: harperEncoder.encode(null) },
+			{ status: 204, body: new Uint8Array() },
+			{ status: 200, contentType: 'text/plain', body: 'ok' },
+		];
+		for (const answer of answers) {
+			await expect(postOperation(clientReplying(answer), { operation: 'insert', records: [{ id: 'o1' }] }, 'cbor'))
+				.rejects.toBeInstanceOf(UnconfirmedWriteError);
+		}
+		const read = clientReplying({ status: 200, contentType: 'application/cbor', body: harperEncoder.encode(null) });
+		expect((await postOperation(read, { operation: 'search_by_id', ids: ['o1'] }, 'cbor')).data).toBeNull();
 	});
 
 	it('returns an empty body as an empty string, as axios does', () => {

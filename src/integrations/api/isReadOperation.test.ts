@@ -7,6 +7,7 @@ describe('isReadOperation', () => {
 		'describe_table',
 		'search_by_value',
 		'search_by_conditions',
+		'search',
 		'get_configuration',
 		'list_users',
 		'read_log',
@@ -34,6 +35,7 @@ describe('isReadOperation', () => {
 		'user_info_reset',
 		'registration_information',
 		'package_component_project',
+		'searching',
 	])('treats %s as able to change something', (operation) => {
 		expect(isReadOperation(operation)).toBe(false);
 	});

@@ -4,10 +4,10 @@
  * before sending anything else. Token minting is deliberately not one — held, it would stall a route
  * guard's Fabric Connect attempt behind a notice that cannot mount yet; refused, the guard falls
  * through to sign-in at once. `package_component` reads despite its name: it packs a project's files
- * into an archive and changes nothing.
+ * into an archive and changes nothing. `search` takes only a SQL SELECT.
  */
 const READ_OPERATION =
-	/^(?:get_|search_|describe_|list_|read_|user_info$|system_information$|cluster_status$|registration_info$|package_component$)/;
+	/^(?:get_|search_|describe_|list_|read_|search$|user_info$|system_information$|cluster_status$|registration_info$|package_component$)/;
 
 declare module 'axios' {
 	interface AxiosRequestConfig {

@@ -83,7 +83,8 @@ export async function postOperation<T>(
  * Decode by what the response says it is, not by what was asked for: an error from an intermediary, or a
  * server that ignored `Accept`, answers in JSON or text. An error body that won't decode comes back as
  * text, so the caller still sees the status; a successful one throws, because its text is no record — and
- * for a write, as unconfirmed, since Harper answered after it may have applied the change.
+ * for a write, as unconfirmed, since Harper answered after it may have applied the change. Harper answers
+ * every write it accepts with an object, so a successful write answered with anything else is unconfirmed too.
  */
 export function decodeResponseBody(
 	data: unknown,
@@ -91,6 +92,21 @@ export function decodeResponseBody(
 	decode: (bytes: Uint8Array) => unknown,
 	status?: number,
 	operation?: unknown,
+): unknown {
+	const succeeded = status !== undefined && status >= 200 && status < 300;
+	const answer = decodeBody(data, headers, decode, succeeded, operation);
+	if (succeeded && !isReadOperation(operation) && (answer === null || typeof answer !== 'object')) {
+		throw unconfirmedWrite();
+	}
+	return answer;
+}
+
+function decodeBody(
+	data: unknown,
+	headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined,
+	decode: (bytes: Uint8Array) => unknown,
+	succeeded: boolean,
+	operation: unknown,
 ): unknown {
 	let bytes: Uint8Array;
 	if (data instanceof ArrayBuffer) {
@@ -108,15 +124,10 @@ export function decodeResponseBody(
 		try {
 			return decode(bytes);
 		} catch (error) {
-			if (status !== undefined && status >= 200 && status < 300) {
+			if (succeeded) {
 				throw isReadOperation(operation)
 					? new Error("Harper's answer couldn't be decoded as CBOR", { cause: error })
-					: new UnconfirmedWriteError(
-						"Harper's answer couldn't be read, so the change may or may not have been saved.",
-						{
-							cause: error,
-						},
-					);
+					: unconfirmedWrite(error);
 			}
 		}
 	}
@@ -129,6 +140,12 @@ export function decodeResponseBody(
 		}
 	}
 	return text;
+}
+
+function unconfirmedWrite(cause?: unknown): UnconfirmedWriteError {
+	return new UnconfirmedWriteError("Harper's answer couldn't be read, so the change may or may not have been saved.", {
+		cause,
+	});
 }
 
 function headerValue(headers: AxiosResponseHeaders | RawAxiosResponseHeaders | undefined, name: string): unknown {

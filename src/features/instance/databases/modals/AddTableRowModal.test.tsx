@@ -35,7 +35,9 @@ vi.mock('@/lib/monaco/MonacoEditor', () => ({
 	),
 }));
 vi.mock('@/hooks/useMonacoTheme', () => ({ useMonacoTheme: () => 'light' }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), loading: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
+vi.mock('sonner', () => ({
+	toast: { error: vi.fn(), loading: vi.fn(), success: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({ instanceClient: client, entityId: 'entity-1', entityType: 'instance' }),
 }));
@@ -138,6 +140,17 @@ describe('AddTableRowModal', () => {
 		expect(mutate).toHaveBeenCalledTimes(1);
 		expect(mutate.mock.calls[0][0]).toMatchObject({ records: [{ name: 'Rex' }, { name: 'Fido' }], encoding: 'cbor' });
 		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('clears its progress toast when the insert fails', () => {
+		vi.mocked(toast.loading).mockReturnValueOnce('adding');
+		renderModal();
+
+		fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"name":"Rex"}' } });
+		fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+		mutate.mock.calls[0][1].onError(new Error('refused'));
+
+		expect(toast.dismiss).toHaveBeenCalledWith('adding');
 	});
 
 	// Regression for the reported crash vector: a large bulk-insert array pasted into "Add row".

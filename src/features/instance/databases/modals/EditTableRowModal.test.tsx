@@ -924,8 +924,6 @@ describe('EditTableRowModal', () => {
 		expect(onReplaceRecord).not.toHaveBeenCalled();
 	});
 
-	// studio#1255: a direct connection reads the record over CBOR, so values JSON can't carry reach the
-	// editor intact, and `update` is sent only what the user changed.
 	describe('values JSON cannot carry', () => {
 		const typed = {
 			id: 'abc-123',
@@ -1077,7 +1075,7 @@ describe('EditTableRowModal', () => {
 				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
 			});
 
-			// JSON.stringify throws on a BigInt, and the dialog used it to tell one open record from another.
+			// JSON.stringify throws on a BigInt.
 			it('opens one keyed by a BigInt as view-only rather than crashing', () => {
 				renderAddressableModal({ data: [{ id: 5n, name: 'Ada' }], encoding: 'cbor' });
 

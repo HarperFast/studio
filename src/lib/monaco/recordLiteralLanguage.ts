@@ -27,9 +27,10 @@ const tokens: Monaco.languages.IMonarchLanguage = {
 	typeKeywords: ['Date', 'Map', 'Uint8Array'],
 	tokenizer: {
 		root: [
-			[/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'string.key'],
-			[/"(?:[^"\\]|\\.)*"/, 'string.value'],
-			[/"(?:[^"\\]|\\.)*$/, 'string.invalid'],
+			// One scan for any string: $1 is the closing quote, $2 the colon after a key.
+			[/"(?:[^"\\]|\\.)*(?:(")(?=(\s*:)|)|$)/, {
+				cases: { '$2~\\s*:': 'string.key', '$1~"': 'string.value', '@default': 'string.invalid' },
+			}],
 			[/-?(?:0|[1-9]\d*)n/, 'number'],
 			[/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, 'number'],
 			[/[A-Za-z_$][\w$]*/, { cases: { '@keywords': 'keyword', '@typeKeywords': 'type', '@default': 'identifier' } }],
@@ -54,7 +55,7 @@ export type RecordLiteralMonaco = Pick<
 
 let registered = false;
 
-/** Register {@link RECORD_LITERAL_LANGUAGE_ID}. Idempotent, and registers no worker-backed provider. */
+/** Idempotent; registers no worker-backed provider. */
 export function registerRecordLiteralLanguage(monaco: RecordLiteralMonaco): void {
 	if (registered) {
 		return;

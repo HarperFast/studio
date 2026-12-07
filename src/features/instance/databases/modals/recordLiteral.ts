@@ -197,6 +197,8 @@ const HEX = /^(?:[0-9a-fA-F]{2})*$/;
 const BACKSLASH = 0x5c;
 const QUOTE = 0x22;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+// The ES date-time format. A date alone is UTC, but a time with no zone is read in the browser's own zone.
+const ISO_DATE = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
 class LiteralParser {
 	private position = 0;
@@ -406,7 +408,15 @@ class LiteralParser {
 		const argumentStart = this.position;
 		let date: Date;
 		if (this.text[this.position] === '"') {
-			date = new Date(this.parseString());
+			const text = this.parseString();
+			const iso = ISO_DATE.exec(text);
+			if (iso?.[1] && !iso[2]) {
+				this.fail(
+					'Give the time zone, like "2026-01-02T03:04:05.678Z" or "…T05:04:05+02:00": without one, the time would depend on this browser\'s zone',
+					argumentStart,
+				);
+			}
+			date = iso ? new Date(text) : new Date(NaN);
 			if (Number.isNaN(date.getTime())) {
 				this.fail(
 					'Not a date this editor can read; use an ISO 8601 string like "2026-01-02T03:04:05.678Z"',

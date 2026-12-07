@@ -93,6 +93,8 @@ export function AddTableRowModal({
 				encoding,
 			},
 			{
+				// The mutation cache's handler shows the failure.
+				onError: () => toast.dismiss(toastId),
 				onSuccess: (response) => {
 					void refreshTable();
 					if (!response.skipped_hashes?.length) {

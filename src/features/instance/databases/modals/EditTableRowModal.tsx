@@ -608,7 +608,6 @@ function asRecordList(value: RecordJsonValue): Record<string, unknown>[] {
 	return Array.isArray(value) ? value : [value];
 }
 
-/** The attributes, of those named, that hold a value in any of the records. */
 function attributesHolding(records: readonly Record<string, unknown>[], attributes: readonly string[]): string[] {
 	return attributes.filter((attribute) =>
 		records.some((record) => Object.hasOwn(record, attribute) && record[attribute] != null)

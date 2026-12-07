@@ -127,6 +127,16 @@ describe('registerRecordLiteralLanguage', () => {
 		]);
 	});
 
+	it('tells a key from a value from an unterminated string', async () => {
+		expect(await tokenize('"k" : "v", "open')).toEqual([
+			['"k"', 'string.key.json'],
+			[':', 'delimiter.json'],
+			['"v"', 'string.value.json'],
+			[',', 'delimiter.json'],
+			['"open', 'string.invalid.json'],
+		]);
+	});
+
 	it('does not read an escaped quote as the end of a key', async () => {
 		expect(await tokenize('"a\\"b": new Map()')).toEqual([
 			['"a\\"b"', 'string.key.json'],

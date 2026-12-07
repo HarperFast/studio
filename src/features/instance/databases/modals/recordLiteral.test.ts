@@ -218,6 +218,22 @@ describe('tryParseRecordLiteral', () => {
 		expect(parse('{"when": new Date(8640000000000000)}')).toEqual({ when: new Date(8640000000000000) });
 	});
 
+	it('refuses a date string whose instant would depend on the browser time zone', () => {
+		for (const text of ['2026-01-02T03:04:05.678', '2026-01-02T03:04']) {
+			expect(parseError(`{"when": new Date("${text}")}`).message, text).toMatch(/time zone/);
+		}
+		expect(parseError('{"when": new Date("Jan 2 2026")}').message).toMatch(/ISO 8601/);
+		expect(parse(`{
+			"dateOnly": new Date("2026-01-02"),
+			"offset": new Date("2026-01-02T05:04:05+02:00"),
+			"extended": new Date("+275760-09-13T00:00:00.000Z")
+		}`)).toEqual({
+			dateOnly: new Date(Date.UTC(2026, 0, 2)),
+			offset: new Date('2026-01-02T03:04:05Z'),
+			extended: new Date(8640000000000000),
+		});
+	});
+
 	it('reads plain and escaped strings alike, and still refuses a raw control character', () => {
 		expect(parse('{"a": "plain", "b": "tab\\tquote\\"", "c": "\\u00e9"}')).toEqual({
 			a: 'plain',
