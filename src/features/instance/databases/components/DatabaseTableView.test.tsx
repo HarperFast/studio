@@ -6,6 +6,7 @@ import { InstanceDatabaseMap, InstanceTable } from '@/integrations/api/api.patch
 import { searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
@@ -105,19 +106,22 @@ const tableViewData = vi.hoisted(() => ({ current: undefined as unknown[] | unde
 const tableViewRowClick = vi.hoisted(() => ({
 	current: undefined as ((row: { index: number; original: Record<string, unknown> }) => void) | undefined,
 }));
+const tableViewExactCount = vi.hoisted(() => ({ current: undefined as (() => void) | undefined }));
 
 // Only the component is stubbed: `rowSelectionKey` is the real helper deciding which rows this
 // component can address, and the derived-selection tests below turn on it behaving as shipped.
 vi.mock('./TableView', async (importOriginal) => ({
 	...await importOriginal<typeof import('./TableView')>(),
-	TableView: ({ columns, data, emptyState, onRowClick, rowSelection, resultSetKey }: {
+	TableView: ({ columns, data, emptyState, onRowClick, rowSelection, resultSetKey, onRequestExactCount }: {
 		columns: { accessorKey?: string }[];
 		data?: unknown[];
 		emptyState?: React.ReactNode;
 		onRowClick?: (row: { index: number; original: Record<string, unknown> }) => void;
 		rowSelection?: TableRowSelection;
 		resultSetKey: string;
+		onRequestExactCount?: () => void;
 	}) => {
+		tableViewExactCount.current = onRequestExactCount;
 		tableViewColumns.current = columns;
 		tableViewRowClick.current = onRowClick;
 		tableViewSelection.current = rowSelection;
@@ -148,13 +152,18 @@ const invalidateRecords = vi.hoisted(() => ({
 	mutate: vi.fn(),
 	pendingIds: [] as (unknown[] | undefined)[],
 	settledTable: undefined as unknown[] | undefined,
-	settle: () => {},
+	settle: (() => {}) as (request?: unknown, error?: unknown) => void,
 }));
 vi.mock('@/integrations/api/instance/database/invalidateTableRecords', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/invalidateTableRecords')>(),
 	useInvalidateTableRecords: () => ({ mutate: invalidateRecords.mutate }),
 	useRecordsBeingInvalidated: () => invalidateRecords.pendingIds,
-	useInvalidationSettled: (entityId: string, databaseName: string, tableName: string, onSettled: () => void) => {
+	useInvalidationSettled: (
+		entityId: string,
+		databaseName: string,
+		tableName: string,
+		onSettled: (request?: unknown, error?: unknown) => void,
+	) => {
 		invalidateRecords.settledTable = [entityId, databaseName, tableName];
 		invalidateRecords.settle = onSettled;
 	},
@@ -164,6 +173,8 @@ interface EditorProps {
 	syntheticAttributes?: string[];
 	imprecisePrimaryKey?: boolean;
 	reloadPending?: boolean;
+	reloadUnconfirmed?: boolean;
+	onReload?: () => void;
 	recordUnavailable?: boolean;
 	data?: unknown;
 	isDeleteTableRecordsPending?: boolean;
@@ -190,7 +201,10 @@ const recordQueries = vi.hoisted(() => ({
 	enabled: [] as unknown[],
 	schemaDiscoveryEnabled: [] as unknown[],
 	searchByIdIds: [] as unknown[],
-	searchById: undefined as { data?: unknown; isFetching: boolean; isError: boolean } | undefined,
+	searchById: undefined as
+		| { data?: unknown; isFetching: boolean; isError: boolean; refetch?: () => Promise<unknown> }
+		| undefined,
+	countEnabled: [] as unknown[],
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -203,6 +217,9 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 			}
 			if (options.queryKey.includes('schema-relationships')) {
 				recordQueries.schemaDiscoveryEnabled.push(options.enabled);
+			}
+			if (options.queryKey.includes('record_count')) {
+				recordQueries.countEnabled.push(options.enabled);
 			}
 			const isRecordLookup = options.queryKey[1] === searchByIdInvalidationKey('', '', '')[1];
 			if (isRecordLookup) {
@@ -249,7 +266,9 @@ afterEach(() => {
 	recordQueries.schemaDiscoveryEnabled = [];
 	recordQueries.searchByIdIds = [];
 	recordQueries.searchById = undefined;
+	recordQueries.countEnabled = [];
 	tableViewRowClick.current = undefined;
+	tableViewExactCount.current = undefined;
 	invalidateRecords.pendingIds = [];
 	invalidateRecords.settledTable = undefined;
 	invalidateRecords.settle = () => {};
@@ -671,6 +690,73 @@ describe('DatabaseTableView cache invalidation', () => {
 		act(() => tableViewRowClick.current!({ index: 1, original: { id: 'def' } }));
 
 		expect(editorProps.reloadPending).toBe(true);
+	});
+
+	// A full scan the user asked for once, and a cache action can change the total: back to the estimate.
+	it('turns the exact count off when a cache action on the table settles', () => {
+		permissionState.canInvalidateRecords = true;
+		renderView();
+		act(() => tableViewExactCount.current!());
+		expect(recordQueries.countEnabled.at(-1)).toBe(true);
+
+		act(() => invalidateRecords.settle({ ids: ['abc'] }, undefined));
+
+		expect(recordQueries.countEnabled.at(-1)).toBe(false);
+	});
+
+	describe('after a cache action Harper did not answer', () => {
+		const unanswered = () => {
+			const config = { method: 'post', data: '{"operation":"invalidate"}' } as InternalAxiosRequestConfig;
+			return new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+				status: 504,
+				statusText: '',
+				data: {},
+				headers: {},
+				config,
+			});
+		};
+		const openRow = (id: string, index: number) => act(() => tableViewRowClick.current!({ index, original: { id } }));
+
+		it('keeps the open record it named read-only until the user reads it again', async () => {
+			permissionState.canInvalidateRecords = true;
+			const refetch = vi.fn().mockResolvedValue({});
+			recordQueries.searchById = { data: { data: [{ id: 'abc' }] }, isFetching: false, isError: false, refetch };
+			renderView();
+			openRow('abc', 0);
+
+			act(() => invalidateRecords.settle({ ids: ['def'] }, unanswered()));
+			expect(editorProps.reloadUnconfirmed).toBe(false);
+			act(() => invalidateRecords.settle({ ids: ['abc'] }, new Error('refused')));
+			expect(editorProps.reloadUnconfirmed).toBe(false);
+			act(() => invalidateRecords.settle({ ids: ['abc'] }, unanswered()));
+			expect(editorProps.reloadUnconfirmed).toBe(true);
+
+			await act(async () => editorProps.onReload!());
+			expect(refetch).toHaveBeenCalledTimes(1);
+			expect(editorProps.reloadUnconfirmed).toBe(false);
+		});
+
+		it('holds any open record after a request by conditions, and lets go when the editor moves on', () => {
+			permissionState.canInvalidateRecords = true;
+			renderView();
+			openRow('def', 1);
+
+			act(() => invalidateRecords.settle({ conditions: [] }, unanswered()));
+			expect(editorProps.reloadUnconfirmed).toBe(true);
+
+			openRow('abc', 0);
+			expect(editorProps.reloadUnconfirmed).toBe(false);
+		});
+	});
+
+	it('shows the clicked row as unavailable when its lookup answers with something other than a list', () => {
+		recordQueries.searchById = { data: { data: '<html>gateway</html>' }, isFetching: false, isError: false };
+		renderView();
+
+		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc' } }));
+
+		expect(editorProps.recordUnavailable).toBe(true);
+		expect(editorProps.data).toEqual([{ id: 'abc' }]);
 	});
 
 	it('matches a composite key being reloaded by value, not by array identity', () => {

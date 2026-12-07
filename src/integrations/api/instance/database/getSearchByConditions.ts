@@ -4,7 +4,10 @@ import {
 	RelationshipAttributeInfo,
 } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
-import { translateKnownBooleanTypedValue } from '@/lib/boolean/translateKnownBooleanTypedValue';
+import {
+	isKnownBooleanTypedValue,
+	translateKnownBooleanTypedValue,
+} from '@/lib/boolean/translateKnownBooleanTypedValue';
 import { autoCast } from '@/lib/casting/autoCast';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
@@ -223,11 +226,15 @@ export function translateColumnFilterToSearchCondition(
 			};
 		}
 		case 'Boolean': {
-			return {
+			const condition: SearchCondition = {
 				search_attribute: key,
 				search_type: comparator,
 				search_value: translateKnownBooleanTypedValue(value),
 			};
+			if (!isKnownBooleanTypedValue(value)) {
+				reparsedOperands.add(condition);
+			}
+			return condition;
 		}
 		case 'Blob':
 		case 'Bytes':

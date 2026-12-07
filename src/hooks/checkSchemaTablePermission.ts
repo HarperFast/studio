@@ -122,12 +122,17 @@ export function checkInvalidateSelectionPermission(
 		return true;
 	}
 	const { primaryKey, attributes } = selection;
-	return primaryKey !== undefined && [primaryKey, ...attributes].every((attribute) => {
+	const readable = (attribute: string): boolean => {
 		const entries = scoped.filter((entry) => entry.attribute_name === attribute);
+		if (!entries.length) {
+			// Harper gives an unlisted primary key each action any listed attribute has (`getAttributeViews`).
+			return attribute === primaryKey
+				&& scoped.some((entry) => entry.attribute_name !== primaryKey && entry.read === true);
+		}
 		// `describe: false` hides the attribute, which Harper denies as not found
-		return entries.length > 0
-			&& entries.every((entry) => entry.read === true && (entry as { describe?: boolean }).describe !== false);
-	});
+		return entries.every((entry) => entry.read === true && (entry as { describe?: boolean }).describe !== false);
+	};
+	return primaryKey !== undefined && [primaryKey, ...attributes].every(readable);
 }
 
 /**

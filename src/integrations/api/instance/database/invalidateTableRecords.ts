@@ -4,6 +4,7 @@ import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { errorHandler } from '@/react-query/queryClient';
 import {
 	matchMutation,
+	matchQuery,
 	type Query,
 	type QueryClient,
 	type QueryFilters,
@@ -39,7 +40,7 @@ export interface InvalidateCondition {
 	value: unknown;
 }
 
-type InvalidateTableRecordsData =
+export type InvalidateTableRecordsData =
 	& InstanceClientIdConfig
 	& { databaseName: string; tableName: string; refresh: boolean }
 	& ({ ids: unknown[]; conditions?: never } | { conditions: InvalidateCondition[]; ids?: never });
@@ -230,13 +231,17 @@ export function useInvalidateTableRecords() {
 			await queryClient.cancelQueries(openRecord);
 			// A closed editor's lookup isn't refetched, and a row reopened offline would offer its old copy for editing.
 			queryClient.removeQueries({ ...openRecord, type: 'inactive' });
-			// A count nothing shows is reset, its running scan with it: Browse turns its exact count off on return, and
-			// would show this one's total.
-			void queryClient.resetQueries({
-				queryKey: [entityId, databaseName, tableName, 'record_count'],
-				type: 'inactive',
+			// An exact count is a full scan the user asked for once, so it goes back to the estimate instead of running
+			// again, its running scan cancelled: Browse turns it off, and the next "Get exact count" starts one.
+			const countKey = [entityId, databaseName, tableName, 'record_count'];
+			for (const count of queryClient.getQueryCache().findAll({ queryKey: countKey })) {
+				count.reset();
+			}
+			const tableReads = queryClient.getQueryCache().findAll({
+				queryKey: [entityId, databaseName, tableName],
+				predicate: (query) => !matchQuery({ queryKey: countKey }, query),
 			});
-			for (const query of queryClient.getQueryCache().findAll({ queryKey: [entityId, databaseName, tableName] })) {
+			for (const query of tableReads) {
 				void readAgainAfterRunningRead(queryClient, query);
 			}
 			const lookupsRead = queryClient.invalidateQueries(openRecord);
@@ -289,11 +294,7 @@ function whileShown(queryClient: QueryClient, query: Query, read: Promise<unknow
 	});
 }
 
-/**
- * The ids each unfinished invalidation or refresh of one table names, refetch included, or undefined for one that
- * selects by conditions, which may reach any record. From the mutation cache, not the caller's observer, which follows
- * only its latest request.
- */
+/** The ids of each unfinished request on this table, refetch included; undefined for one by conditions. */
 export function useRecordsBeingInvalidated(
 	entityId: InstanceClientIdConfig['entityId'],
 	databaseName: string,
@@ -309,15 +310,12 @@ export function useRecordsBeingInvalidated(
 	});
 }
 
-/**
- * Calls `onSettled` as each invalidation or refresh of one table settles, refetch included, whichever request the
- * caller's observer follows.
- */
+/** Calls `onSettled` for every request on this table, not only the one the caller's observer follows. */
 export function useInvalidationSettled(
 	entityId: InstanceClientIdConfig['entityId'],
 	databaseName: string,
 	tableName: string,
-	onSettled: () => void,
+	onSettled: (request: InvalidateTableRecordsData, error: unknown) => void,
 ) {
 	const queryClient = useQueryClient();
 	useEffect(() => {
@@ -328,7 +326,10 @@ export function useInvalidationSettled(
 				&& (event.action.type === 'success' || event.action.type === 'error')
 				&& matchMutation(filters, event.mutation)
 			) {
-				onSettled();
+				onSettled(
+					event.mutation.state.variables as InvalidateTableRecordsData,
+					event.action.type === 'error' ? event.action.error : undefined,
+				);
 			}
 		});
 	}, [queryClient, entityId, databaseName, tableName, onSettled]);

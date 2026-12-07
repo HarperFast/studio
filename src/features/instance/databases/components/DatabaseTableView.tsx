@@ -88,6 +88,7 @@ import { IncompleteWrite } from '@/integrations/api/instance/database/incomplete
 import {
 	type InvalidateCondition,
 	invalidateConditionsFor,
+	type InvalidateTableRecordsData,
 	offersInvalidate,
 	useInvalidateTableRecords,
 	useInvalidationSettled,
@@ -104,6 +105,7 @@ import {
 	useUpdateTableRecords,
 } from '@/integrations/api/instance/database/updateTableRecords';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
+import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
@@ -550,10 +552,12 @@ export function DatabaseTableView({
 				: undefined,
 		[canInvalidateRecords, shownFilter, attributesMap, syntheticAttributes],
 	);
-	const canInvalidateMatching = useInstanceTableInvalidatePermission(instanceId ?? clusterId, databaseName, tableName, {
-		primaryKey,
-		attributes: matchingConditions?.map((condition) => condition.attribute) ?? [],
-	});
+	const canInvalidateMatching = useInstanceTableInvalidatePermission(
+		instanceId ?? clusterId,
+		databaseName,
+		tableName,
+		matchingConditions && { primaryKey, attributes: matchingConditions.map((condition) => condition.attribute) },
+	);
 	const invalidateMatchingConditions = canInvalidateMatching ? matchingConditions : undefined;
 
 	// One identity owns everything scoped to the visible rows: selection, the shift anchor, and scroll.
@@ -718,7 +722,12 @@ export function DatabaseTableView({
 	);
 
 	// One by id
-	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
+	const {
+		data: searchByIdData,
+		isFetching: isSearchByIdFetching,
+		isError: isSearchByIdError,
+		refetch: refetchOpenRecord,
+	} = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
 			enabled: isEditModalOpen,
@@ -741,11 +750,13 @@ export function DatabaseTableView({
 	const imprecisePrimaryKey = clickedRowOpen && !!primaryKey
 		&& isImprecisePrimaryKey(clickedRow[primaryKey], primaryKeyType);
 	const fetchedRecord = searchByIdData?.data;
+	// A proxy can answer 200 with a page of its own, which is no list of records for the editor to read.
+	const malformedLookup = fetchedRecord !== undefined && !Array.isArray(fetchedRecord);
 	const recordUnavailable = !missingPrimaryKey
 		&& !isStepPending
 		&& !!selectedIds?.length
 		// A failed lookup's retry keeps the copy from before it, which may be one an invalidation replaced.
-		&& (isSearchByIdError || (!isSearchByIdFetching && Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+		&& (isSearchByIdError || malformedLookup || (!isSearchByIdFetching && fetchedRecord?.length === 0));
 	const unaddressableRow = missingPrimaryKey || imprecisePrimaryKey || recordUnavailable;
 	const editorRecords = isStepPending
 		? undefined
@@ -770,6 +781,21 @@ export function DatabaseTableView({
 	const openKeyText = selectedIds?.length ? JSON.stringify(selectedIds[0]) : undefined;
 	const openRecordReloading = openKeyText !== undefined
 		&& recordsBeingInvalidated.some((ids) => ids === undefined || ids.some((id) => JSON.stringify(id) === openKeyText));
+	// A request that went unanswered may still be running in Harper, so the record read as it settled can be the copy it
+	// replaces. The editor stays read-only on it until the user reads it again.
+	const [unconfirmedRecord, setUnconfirmedRecord] = useState<string>();
+	const shownRecordKey = isEditModalOpen ? openKeyText : undefined;
+	if (unconfirmedRecord !== undefined && unconfirmedRecord !== shownRecordKey) {
+		setUnconfirmedRecord(undefined);
+	}
+	const shownRecordKeyRef = useRef(shownRecordKey);
+	useLayoutEffect(() => {
+		shownRecordKeyRef.current = shownRecordKey;
+	}, [shownRecordKey]);
+	const reloadUnconfirmedRecord = useCallback(() => {
+		const key = shownRecordKeyRef.current;
+		void refetchOpenRecord().then(() => setUnconfirmedRecord((current) => current === key ? undefined : current));
+	}, [refetchOpenRecord]);
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
 	const queryClient = useQueryClient();
@@ -1037,7 +1063,19 @@ export function DatabaseTableView({
 			},
 		);
 	}, [tableDeletePending, invalidateTableRecords, instanceParams, databaseName, tableName]);
-	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, forgetPageState);
+	const onCacheActionSettled = useCallback((request: InvalidateTableRecordsData, error: unknown) => {
+		forgetPageState();
+		setWantExactCount(false);
+		const key = shownRecordKeyRef.current;
+		if (
+			key !== undefined
+			&& isUnansweredWrite(error)
+			&& (request.ids === undefined || request.ids.some((id) => JSON.stringify(id) === key))
+		) {
+			setUnconfirmedRecord(key);
+		}
+	}, [forgetPageState, setWantExactCount]);
+	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, onCacheActionSettled);
 
 	const onConfirmed = () => {
 		const confirmation = pendingConfirmation;
@@ -1056,6 +1094,13 @@ export function DatabaseTableView({
 				invalidateNow({ ids: confirmation.hashValues }, confirmation.refresh);
 				return;
 			case 'invalidateMatching':
+				// A role or schema refetch while the question was open can withdraw the filter's eligibility.
+				if (JSON.stringify(invalidateMatchingConditions) !== JSON.stringify(confirmation.conditions)) {
+					toast.error('The filter or your permissions changed', {
+						description: 'Run the cache action again on the filter as it is now.',
+					});
+					return;
+				}
 				invalidateNow({ conditions: confirmation.conditions }, confirmation.refresh);
 				return;
 		}
@@ -1525,6 +1570,8 @@ export function DatabaseTableView({
 				imprecisePrimaryKey={imprecisePrimaryKey}
 				recordUnavailable={recordUnavailable}
 				reloadPending={openRecordReloading}
+				reloadUnconfirmed={unconfirmedRecord !== undefined}
+				onReload={reloadUnconfirmedRecord}
 				syntheticAttributes={syntheticAttributes}
 				recordNavigation={recordNavigation}
 				data={editorRecords}

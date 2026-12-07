@@ -306,7 +306,6 @@ describe('checkInvalidateSelectionPermission', () => {
 			),
 		)
 			.toBe(false);
-		expect(checkInvalidateSelectionPermission(scoped(attribute('breed', true)), 'data', 'dog', byBreed)).toBe(false);
 		const hidden = { ...attribute('breed', true), describe: false };
 		expect(checkInvalidateSelectionPermission(scoped(attribute('id', true), hidden), 'data', 'dog', byBreed)).toBe(
 			false,
@@ -316,6 +315,29 @@ describe('checkInvalidateSelectionPermission', () => {
 			checkInvalidateSelectionPermission(scoped(attribute('breed', true)), 'data', 'dog', {
 				primaryKey: undefined,
 				attributes: ['breed'],
+			}),
+		).toBe(false);
+	});
+
+	// The role editor steers away from a row for the key, so this is the usual shape.
+	it('reads an unlisted primary key the way Harper derives it, from the listed attributes', () => {
+		expect(checkInvalidateSelectionPermission(scoped(attribute('breed', true)), 'data', 'dog', byBreed)).toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', true), attribute('age', false)), 'data', 'dog', {
+				primaryKey: 'id',
+				attributes: ['id', 'breed'],
+			}),
+		).toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', false), attribute('age', true)), 'data', 'dog', {
+				primaryKey: 'id',
+				attributes: ['age'],
+			}),
+		).toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', false), attribute('age', false)), 'data', 'dog', {
+				primaryKey: 'id',
+				attributes: [],
 			}),
 		).toBe(false);
 	});

@@ -240,6 +240,28 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 		expect(screen.getByRole('button', { name: 'Invalidate Cache (1)' })).toBeTruthy();
 	});
 
+	it('is not sent once the role or the schema withdraws it while the question is open', async () => {
+		const refused = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		route.search = { filters: { name: 'John' } };
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = () => (
+			<QueryClientProvider client={client}>
+				<DatabaseTableView databaseName="data" tableName="Thing" />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(view());
+		await findCell('t3');
+		fireEvent.click(invalidateMatching()!);
+
+		selection.allowed = false;
+		rerender(view());
+		answer('Invalidate');
+
+		expect(refused).toHaveBeenCalledWith('The filter or your permissions changed', expect.anything());
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(instance.invalidations).toEqual([]);
+	});
+
 	it('gives way to the selection actions while rows are checked', async () => {
 		route.search = { filters: { name: 'John' } };
 		renderView();

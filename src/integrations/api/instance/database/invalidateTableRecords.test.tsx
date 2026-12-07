@@ -307,7 +307,7 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER), stored)).toHaveLength(1);
 	});
 
-	it('offers nothing for a number the filter parsed into another, though the grid filters on it', () => {
+	it('offers nothing for a value the filter parsed into another, though the grid filters on it', () => {
 		const typed = (value: string, type: string) => [
 			translateColumnFilterToSearchCondition('age', value, { type } as never),
 		];
@@ -320,6 +320,14 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(typed('0x10', 'Float'), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(typed('0.0', 'Float'), stored)).toEqual([
 			{ attribute: 'age', comparator: 'equals', value: 0 },
+		]);
+		// The grid reads a spelling it doesn't know as false.
+		expect(invalidateConditionsFor(typed('truue', 'Boolean'), stored)).toBeUndefined();
+		expect(invalidateConditionsFor(typed('No', 'Boolean'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: false },
+		]);
+		expect(invalidateConditionsFor(typed('yes', 'Boolean'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: true },
 		]);
 		expect(invalidateConditionsFor(typed('16', 'BigInt'), stored)).toEqual([
 			{ attribute: 'age', comparator: 'equals', value: 16 },
@@ -477,22 +485,16 @@ describe('the refetch after a request', () => {
 		}
 
 		it('reads them again once those already running have finished, without holding the request', async () => {
-			const { client, result, count, countAnswers, rows, rowAnswers, invalidate } = renderTable();
+			const { client, result, count, rows, rowAnswers, invalidate } = renderTable();
 			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]));
 
 			invalidate();
 			await vi.waitFor(() => expect(result.current.pending).toEqual([]));
 			await noFetchWithin();
-			expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([1, 1]);
+			expect(rows).toHaveBeenCalledTimes(1);
 			await act(async () => rowAnswers[0]('before'));
 			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
 			await act(async () => rowAnswers[1]('after'));
-			expect(count).toHaveBeenCalledTimes(1);
-
-			await act(async () => countAnswers[0](21));
-			await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(2));
-			await act(async () => countAnswers[1](20));
-			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(20));
 			expect(client.getQueryData(rowsKey)).toBe('after');
 		});
 
@@ -504,25 +506,33 @@ describe('the refetch after a request', () => {
 				rowAnswers[0]('before');
 			});
 			await vi.waitFor(() => expect(client.getQueryData(rowsKey)).toBe('before'));
-			act(() => {
-				void client.refetchQueries({ queryKey: countKey });
-				void client.refetchQueries({ queryKey: rowsKey });
-			});
-			await vi.waitFor(() => expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([2, 2]));
+			act(() => void client.refetchQueries({ queryKey: rowsKey }));
+			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(2));
 
 			invalidate();
 			await noFetchWithin();
-			expect([count.mock.calls.length, rows.mock.calls.length]).toEqual([2, 2]);
+			expect(rows).toHaveBeenCalledTimes(2);
 			await act(async () => rowAnswers[1]('during'));
 			await vi.waitFor(() => expect(rows).toHaveBeenCalledTimes(3));
 			await act(async () => rowAnswers[2]('after'));
-			expect(count).toHaveBeenCalledTimes(2);
-
-			await act(async () => countAnswers[1](21));
-			await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(3));
-			await act(async () => countAnswers[2](20));
-			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(20));
 			expect(client.getQueryData(rowsKey)).toBe('after');
+		});
+
+		// A full scan the user asked for once: the footer goes back to the estimate until they ask again.
+		it('puts an exact count back to nothing, its running scan cancelled, without scanning again', async () => {
+			const { client, count, countAnswers, invalidate } = renderTable();
+			await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(1));
+			await act(async () => countAnswers[0](21));
+			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBe(21));
+			act(() => void client.refetchQueries({ queryKey: countKey }));
+			await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(2));
+
+			invalidate();
+			await vi.waitFor(() => expect(client.getQueryData(countKey)).toBeUndefined());
+			await act(async () => countAnswers[1](22));
+			await noFetchWithin();
+			expect(client.getQueryData(countKey)).toBeUndefined();
+			expect(count).toHaveBeenCalledTimes(2);
 		});
 
 		it("does not scan the cache again as other tables' reads change", async () => {

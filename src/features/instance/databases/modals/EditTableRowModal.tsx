@@ -57,6 +57,8 @@ export function EditTableRowModal({
 	imprecisePrimaryKey,
 	recordUnavailable,
 	reloadPending,
+	reloadUnconfirmed,
+	onReload,
 	syntheticAttributes,
 	recordNavigation,
 	data,
@@ -92,6 +94,10 @@ export function EditTableRowModal({
 	/** An invalidation or refresh of this record hasn't finished. The record is refetched when it
 	 * does, which would replace a draft typed in the meantime, so the editor waits for it. */
 	reloadPending?: boolean;
+	/** Harper didn't answer a cache action on this record, so the copy shown may be from before it. Read-only until the
+	 * user reads it again with `onReload`. */
+	reloadUnconfirmed?: boolean;
+	onReload?: () => void;
 	/** Relationship/computed attribute names — read-only, so they are hidden from the editable JSON
 	 * (saving a record that assigns one fails, even with null). */
 	syntheticAttributes?: string[];
@@ -116,7 +122,8 @@ export function EditTableRowModal({
 	// individually, so force the editor read-only and hide the write actions regardless of the
 	// user's permissions.
 	const unaddressable = Boolean(missingPrimaryKey) || Boolean(imprecisePrimaryKey) || Boolean(recordUnavailable);
-	const isReadOnly = !canEditRecords || unaddressable || Boolean(reloadPending);
+	const awaitingReload = Boolean(reloadPending) || Boolean(reloadUnconfirmed);
+	const isReadOnly = !canEditRecords || unaddressable || awaitingReload;
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [updatedTableRecordData, setUpdatedTableRecordData] = useState<string>();
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
@@ -135,7 +142,13 @@ export function EditTableRowModal({
 		[data, syntheticAttributes],
 	);
 	const value = useMemo(() => editableRecords && formatRecordJson(editableRecords), [editableRecords]);
-	const editorValue = value ?? '';
+	const storedValue = value ?? '';
+	// What the editor is given. A draft is the user's until they save, reload, or leave the record, so while one exists
+	// the editor keeps the text it was typed over: a new stored copy pushed in would replace the draft.
+	const [editorValue, setEditorValue] = useState(storedValue);
+	if (!madeChanges && editorValue !== storedValue) {
+		setEditorValue(storedValue);
+	}
 	// A value this component hands the editor comes back through `onChange` when the editor is
 	// read-only (`setValue` fires the change; the writable path suppresses it), and it arrives at
 	// the PREVIOUS render's handler, because @monaco-editor/react refreshes its change subscription
@@ -170,23 +183,26 @@ export function EditTableRowModal({
 	const openIdentity = isModalOpen ? recordIdentity : null;
 	const [recordSnapshot, setRecordSnapshot] = useState(openRecord);
 	const [identitySnapshot, setIdentitySnapshot] = useState(openIdentity);
-	const [discardedUnsavedEdits, setDiscardedUnsavedEdits] = useState(false);
+	const [storedRecordChanged, setStoredRecordChanged] = useState(false);
 	// Whether this open dialog has had a record in it yet, which is what the loading logo is for.
 	// Stepping to another record leaves `data` undefined until it arrives, and swapping the editor
 	// out for the logo each time made the whole dialog flash — so from the second record on, the
 	// editor stays mounted and simply empties. Unsticks when the dialog closes.
 	const [hasShownARecord, setHasShownARecord] = useState(false);
 	if (openRecord !== recordSnapshot) {
-		// The stored record changing under an open editor takes the user's edits with it, and a Save
-		// that silently closed instead of saving was the only sign. Only warn when it really is that:
-		// the same record, with different contents. Stepping to another record discards nothing that
-		// belonged to it, and the draft is dropped by `stepToRecord` before it gets here.
+		// The same record with new contents keeps the draft, which was written against the old ones, and the user
+		// decides between them. Stepping to another record is not this: `takeStep` drops the draft first.
 		const isSameRecord = openIdentity != null && openIdentity === identitySnapshot;
-		setDiscardedUnsavedEdits(isModalOpen && isSameRecord && madeChanges);
 		setRecordSnapshot(openRecord);
 		setIdentitySnapshot(openIdentity);
-		setUpdatedTableRecordData(undefined);
-		setMadeChanges(false);
+		if (isModalOpen && isSameRecord && madeChanges) {
+			// The editor still holds the text the draft was typed over, and a stored copy back at that text is no change.
+			setStoredRecordChanged((openRecord ?? '') !== editorValue);
+		} else {
+			setStoredRecordChanged(false);
+			setUpdatedTableRecordData(undefined);
+			setMadeChanges(false);
+		}
 	}
 	// Sticky for as long as the dialog stays open, and independent of the snapshot above: a dialog
 	// that opens straight onto a cached record never changes snapshot, but it has still shown one.
@@ -196,6 +212,12 @@ export function EditTableRowModal({
 	}
 
 	const isWritePending = isUpdateTableRecordsPending || isDeleteTableRecordsPending;
+	const dropDraft = () => {
+		setUpdatedTableRecordData(undefined);
+		setMadeChanges(false);
+		setStoredRecordChanged(false);
+		clearRecordJsonError();
+	};
 
 	// Stepping to another record replaces what the editor is showing, so an unsaved draft has to be
 	// dealt with first (Escape is blocked for the same reason). Dropping the draft here rather than
@@ -206,9 +228,7 @@ export function EditTableRowModal({
 		if (!recordNavigation || !allowed || isWritePending) {
 			return;
 		}
-		setUpdatedTableRecordData(undefined);
-		setMadeChanges(false);
-		setDiscardedUnsavedEdits(false);
+		dropDraft();
 		(direction === 'previous' ? recordNavigation.onPrevious : recordNavigation.onNext)();
 	};
 	// The question is about this draft. A draft that is gone (the record was replaced, or the dialog
@@ -322,13 +342,46 @@ export function EditTableRowModal({
 						</AlertDescription>
 					</Alert>
 				)}
-				{discardedUnsavedEdits && (
+				{reloadUnconfirmed && !reloadPending && !unaddressable && (
+					<Alert variant="warning">
+						<TriangleAlert />
+						<AlertTitle>Harper didn't confirm the cache action on this record</AlertTitle>
+						<AlertDescription>
+							<p>
+								It may still be reloading the record, so the copy shown may be from before. Reload it once the action
+								has had time to finish, and edit it then.
+							</p>
+							<div className="pt-2">
+								<Button type="button" variant="outline" size="sm" autoFocus={false} onClick={onReload}>
+									<RefreshCw /> Reload Record
+								</Button>
+							</div>
+						</AlertDescription>
+					</Alert>
+				)}
+				{storedRecordChanged && (
 					<Alert variant="warning">
 						<TriangleAlert />
 						<AlertTitle>This record changed while you were editing it</AlertTitle>
 						<AlertDescription>
-							The editor was refreshed with the stored record, so the unsaved changes were discarded. Make them again
-							and save.
+							<p>
+								Your unsaved changes are still in the editor, but they were made to the record as it was before. Reload
+								to edit the stored record, or keep your changes and save them over it.
+							</p>
+							<div className="flex gap-2 pt-2">
+								<Button type="button" variant="outline" size="sm" autoFocus={false} onClick={dropDraft}>
+									<RefreshCw /> Reload Record
+								</Button>
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									autoFocus={false}
+									onClick={() => setStoredRecordChanged(false)}
+								>
+									Keep My Changes
+								</Button>
+							</div>
 						</AlertDescription>
 					</Alert>
 				)}
@@ -361,7 +414,6 @@ export function EditTableRowModal({
 									}
 									setUpdatedTableRecordData(updatedValue);
 									setMadeChanges(true);
-									setDiscardedUnsavedEdits(false);
 									// The marker from the last failed save described a buffer that no longer exists.
 									clearRecordJsonError();
 								}}
@@ -390,7 +442,7 @@ export function EditTableRowModal({
 									// Cross-disabled against a save in flight (the parent folds `put` into that prop): a
 									// delete that landed while a `put` was still going would be undone by the replace
 									// re-creating the record.
-									disabled={isDeleteTableRecordsPending || isUpdateTableRecordsPending || reloadPending}
+									disabled={isDeleteTableRecordsPending || isUpdateTableRecordsPending || awaitingReload}
 								>
 									<Trash /> Delete Record
 								</Button>
@@ -423,10 +475,9 @@ export function EditTableRowModal({
 									autoFocus={true}
 									accessKey="s"
 									onClick={() => {
-										// Undefined means the editor was never touched (or the draft was reset because
-										// the stored record changed), so there is nothing of the user's to save. An
-										// *emptied* editor is a real edit, and falls through to the parse below, which
-										// says why it can't be saved.
+										// Undefined means the editor was never touched (or its draft was dropped), so
+										// there is nothing of the user's to save. An *emptied* editor is a real edit, and
+										// falls through to the parse below, which says why it can't be saved.
 										if (updatedTableRecordData === undefined) {
 											setIsModalOpen(false);
 											return;
@@ -515,7 +566,8 @@ export function EditTableRowModal({
 									}}
 									// Also waits out a delete in flight: this modal offers Delete Record beside Save, and a
 									// `put` racing that delete would re-create the record the user just removed.
-									disabled={isUpdateTableRecordsPending || isDeleteTableRecordsPending || reloadPending}
+									disabled={isUpdateTableRecordsPending || isDeleteTableRecordsPending || awaitingReload
+										|| storedRecordChanged}
 								>
 									<Save />{' '}
 									<span>
