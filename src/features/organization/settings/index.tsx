@@ -14,6 +14,7 @@ import { OrgPageLayout } from '@/features/organization/components/OrgPageLayout'
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { ApiAccessSettings } from '@/features/organization/settings/ApiAccessSettings';
 import { HarperVersionsSetting } from '@/features/organization/settings/HarperVersionsSetting';
+import { OrganizationNameSetting } from '@/features/organization/settings/OrganizationNameSetting';
 import { SettingsSection } from '@/features/organization/settings/SettingsSection';
 import { useCloudAuth, useStaffPermission } from '@/hooks/useAuth';
 import { writeToClipboard } from '@/hooks/useCopyToClipboard';
@@ -178,6 +179,13 @@ export function OrgSettingsIndex() {
 			<SubNavMenu />
 			<OrgPageLayout>
 				<div className="max-w-5xl space-y-6 pb-12">
+					<h2 className="text-2xl text-foreground font-light">General</h2>
+					<OrganizationNameSetting
+						key={organizationId}
+						organizationId={organizationId}
+						name={organization.name}
+						subdomain={organization.subdomain}
+					/>
 					<div>
 						<h2 className="text-2xl text-foreground font-light">Authentication</h2>
 						<p className="text-sm text-muted-foreground">

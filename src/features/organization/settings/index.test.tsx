@@ -15,7 +15,10 @@ vi.mock('@/hooks/useAuth', () => ({
 	useCloudAuth: () => ({ user: {} }),
 	useStaffPermission: (permission: string) => staffPermissions.has(permission),
 }));
-vi.mock('@/hooks/usePermissions', () => ({ useOrganizationPermissions: () => ({ update: true }) }));
+vi.mock('@/hooks/usePermissions', () => ({
+	useOrganizationPermissions: () => ({ update: true }),
+	useCanRenameOrganization: () => false,
+}));
 vi.mock('@/components/SubNavMenu', () => ({ SubNavMenu: () => null }));
 vi.mock('@/features/organization/components/OrgPageLayout', () => ({
 	OrgPageLayout: ({ children }: { children: ReactNode }) => <>{children}</>,

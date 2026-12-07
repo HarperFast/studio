@@ -4,6 +4,7 @@ import type { User } from '@/integrations/api/api.patch';
 import { describe, expect, it } from 'vitest';
 import {
 	canManageServiceAccounts,
+	canRenameOrganization,
 	getChatPermission,
 	getContainerOpsPermission,
 	getOrganizationClusterInstancePermissions,
@@ -186,5 +187,31 @@ describe('canManageServiceAccounts', () => {
 			.toBe(
 				false,
 			);
+	});
+});
+
+describe('canRenameOrganization', () => {
+	const withRole = (role: object | undefined, overrides: Partial<User> = {}) =>
+		({
+			fabricRole: 'least_privileged',
+			staffPermissions: [],
+			roles: role ? { [ORG]: role } : {},
+			...overrides,
+		}) as unknown as User;
+
+	it('admits an admin of the organization', () => {
+		expect(canRenameOrganization(withRole({ role: 'admin', organization: { update: true } }), ORG)).toBe(true);
+	});
+
+	it('refuses a member whose role grants organization update but is not admin, as central manager does', () => {
+		expect(canRenameOrganization(withRole({ role: 'billing', organization: { update: true } }), ORG)).toBe(false);
+		expect(canRenameOrganization(withRole({ role: 'admin', organization: {} }), 'org-other')).toBe(false);
+		expect(canRenameOrganization(null, ORG)).toBe(false);
+	});
+
+	it('admits staff with org:update whether or not they are members, and the core super user', () => {
+		expect(canRenameOrganization(staff(['org:update']), ORG)).toBe(true);
+		expect(canRenameOrganization(staff(['org:read']), ORG)).toBe(false);
+		expect(canRenameOrganization(withRole(undefined, { fabricRole: 'super_user' }), ORG)).toBe(true);
 	});
 });

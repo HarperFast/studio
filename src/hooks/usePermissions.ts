@@ -87,6 +87,20 @@ export function useCanManageServiceAccounts(orgId?: string): boolean {
 	return canManageServiceAccounts(user, orgId ?? orgIdFromRoute);
 }
 
+/**
+ * Mirrors central manager's rename (`PATCH /Organization/:id`): an admin of the organization, or staff with
+ * org:update. A custom role that grants organization update is not enough.
+ */
+export function canRenameOrganization(user: User | null, orgId: string): boolean {
+	return hasStaffPermission(user, 'org:update') || canManageServiceAccounts(user, orgId);
+}
+
+export function useCanRenameOrganization(orgId?: string): boolean {
+	const { user } = useCloudAuth();
+	const { organizationId: orgIdFromRoute }: { organizationId: string } = useParams({ strict: false });
+	return canRenameOrganization(user, orgId ?? orgIdFromRoute);
+}
+
 export function useOrganizationRolePermissions(orgId?: string): CRUV {
 	const { user } = useCloudAuth();
 	const { organizationId: orgIdFromRoute }: { organizationId: string } = useParams({ strict: false });
