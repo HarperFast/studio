@@ -42,11 +42,15 @@ Adding one wouldn't compile anyway: neither `tsconfig.app.json` nor `tsconfig.no
 
 Code in `src/features/<X>/` may import `src/features/<Y>/` only for modules listed under `Y` in the
 `feature-boundaries/no-internal-imports` options in `.oxlintrc.json`. Everything else in a feature
-is internal, and its owner may rename or delete it without checking other features. `cluster` +
-`clusters` and `organization` + `organizations` each count as one feature. The rule is a local JS
-plugin (`tools/oxlint-plugins/feature-boundaries.js`). It covers relative paths, `import type`,
-re-exports, `import()` and `vi.mock`, so mocking another feature's internal counts too. A `vi.mock`
-path held in a variable isn't checked, so an internal mocked that way goes unreported.
+is internal: no other feature may depend on it, so its owner can change it without reading other
+features. Code outside `src/features` isn't checked, and some of it does use feature internals, so
+`tsc -b` still has the last word on a rename. `cluster` + `clusters` and `organization` +
+`organizations` each count as one feature.
+
+The rule is a local JS plugin (`tools/oxlint-plugins/feature-boundaries.js`). It covers relative
+paths, `import type`, re-exports, `import()` and `vi.mock`, so mocking another feature's internal
+counts too. It also checks any string that starts with `@/features/`, which catches a mock path kept
+in a map for a `vi.doMock` loop. A relative path held in a variable isn't checked.
 
 When `pnpm lint` reports a new reach-in, choose one:
 
@@ -59,7 +63,7 @@ When `pnpm lint` reports a new reach-in, choose one:
 
 The plugin's test fails if a public entry names a module that doesn't exist or that no other feature
 imports. So when you rename a public module or remove its last outside importer, update the list in
-the same change. Files outside `src/features` (`src/lib`, `src/router`, …) aren't checked.
+the same change.
 
 ## Routing — keep `getParentRoute` and `addChildren` in lockstep
 

@@ -76,13 +76,23 @@ const FIXTURES = {
 		"import n from '@/features/auth/n.sql?raw'; // bad",
 		"import { o } from '@/features/auth'; // bad",
 		'vi.importActual(`@/features/auth/p`); // bad',
-		"other.mock('@/features/auth/q'); // ok",
+		"other.mock('../auth/q'); // ok",
+		"vi.mock('../auth/h2', () => ({})); // bad",
 		"import 'react'; // ok",
 		"import { r } from '@/features/auth/hooks/'; // ok",
-		"vi['mock']('@/features/auth/s'); // bad",
-		"vi[name]('@/features/auth/t'); // ok",
+		"vi['mock']('../auth/s'); // bad",
+		"vi[name]('../auth/t'); // ok",
+		"{ const vi = { mock() {} }; vi.mock('../auth/z'); } // ok",
+		"const STUBBED = { '@/features/auth/u': {} }; // bad",
+		"const PATHS = { w: '@/features/auth/w' }; // bad",
+		"const PUBLIC_PATH = '@/features/auth/store/authStore'; // ok",
+		"const note = 'see @/features/auth/x'; // ok",
 		"import { up } from '..'; // ok",
 		'export const used = [a, b, i, j, k, l, m, n, o, r, up];',
+	],
+	'src/features/instance/imported.test.ts': [
+		"import { vi } from 'vitest'; // ok",
+		"vi.mock('../auth/k'); // bad",
 	],
 	'src/features/instance/deep/nested.ts': [
 		"import { t } from '../../auth/t'; // bad",
@@ -200,7 +210,8 @@ describe('the public list in .oxlintrc.json', () => {
 		expect(entries.filter((entry) => !modules.has(entry))).toEqual([]);
 	});
 
-	it('names only modules another feature imports', () => {
+	// Lints the whole of src/features, which outlasts the default 5s on a busy machine.
+	it('names only modules another feature imports', { timeout: 60_000 }, () => {
 		// With nothing public, the rule reports every cross-feature import there is.
 		const used = new Set(
 			lint(REPO, { groups: options.groups, public: {} }, 'src/features').map((report) => {

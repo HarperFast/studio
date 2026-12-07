@@ -1,12 +1,12 @@
-// See AGENTS.md, "Imports — a feature reaches another feature only through its public modules".
-import { posix } from 'node:path';
+import { isAbsolute, posix, relative, resolve } from 'node:path';
 
 const FEATURES_DIR = 'src/features';
-// tsconfig.app.json maps `@/*` to `src/*`.
 const ALIAS = '@/';
+const FEATURE_ALIAS = `${ALIAS}features/`;
+// This file sits in tools/oxlint-plugins, so the repo it guards is two levels up.
+const REPO_ROOT = resolve(import.meta.dirname, '../..');
 const SOURCE_EXTENSION = /\.(?:d\.[cm]?ts|[cm]?[jt]sx?)$/;
-// vitest calls that name a module path. Mocking another feature's internal module couples a test
-// to that internal exactly as importing it does.
+// Mocking another feature's internal module couples a test to it exactly as importing it does.
 const VI_MODULE_CALLS = new Set(['mock', 'doMock', 'unmock', 'doUnmock', 'importActual', 'importMock']);
 
 /**
@@ -37,8 +37,17 @@ export function resolveSpecifier(importerRepoPath, specifier) {
 	return null;
 }
 
-// oxlint hands every file the same frozen options object (one miss over all of src/features), so
-// this compiles once per run.
+// Not relative to cwd, which an editor or a run from a subdirectory moves. A file outside this repo
+// (the test's fixture trees) is placed by the last src/features in its path.
+function repoPathOf(filename) {
+	const fromRoot = relative(REPO_ROOT, filename);
+	if (!fromRoot.startsWith('..') && !isAbsolute(fromRoot)) {
+		return fromRoot.replaceAll('\\', '/');
+	}
+	const path = filename.replaceAll('\\', '/');
+	return path.slice(path.lastIndexOf(`/${FEATURES_DIR}/`) + 1);
+}
+
 const compiledByOptions = new WeakMap();
 
 function compileOptions(options) {
@@ -72,14 +81,27 @@ function stringValue(node) {
 	return null;
 }
 
-function isViModuleCall({ callee }) {
+// `vi` is vitest's unless the file declares its own: vitest's global has no definition here, and
+// `import { vi } from 'vitest'` is the only definition that still means vitest.
+function isVitest(sourceCode, node) {
+	for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+		const variable = scope.set.get('vi');
+		if (variable) {
+			return variable.defs.every((def) => def.type === 'ImportBinding' && def.parent.source.value === 'vitest');
+		}
+	}
+	return true;
+}
+
+function isViModuleCall(sourceCode, node) {
+	const { callee } = node;
 	if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier' || callee.object.name !== 'vi') {
 		return false;
 	}
 	const name = callee.computed
 		? stringValue(callee.property)
 		: callee.property.type === 'Identifier' && callee.property.name;
-	return VI_MODULE_CALLS.has(name);
+	return VI_MODULE_CALLS.has(name) && isVitest(sourceCode, callee.object);
 }
 
 const rule = {
@@ -101,18 +123,19 @@ const rule = {
 		},
 	},
 	create(context) {
-		// Found from the file's own path rather than relative to cwd, so a run from a subdirectory or an
-		// editor still checks it.
-		const filename = context.filename.replaceAll('\\', '/');
-		const importerRepoPath = filename.slice(filename.lastIndexOf(`/${FEATURES_DIR}/`) + 1);
+		const importerRepoPath = repoPathOf(context.filename);
 		const importer = locateInFeatures(importerRepoPath);
-		// A file sitting directly in src/features belongs to no feature.
 		if (!importer || !importerRepoPath.slice(FEATURES_DIR.length + 1).includes('/')) {
 			return {};
 		}
 		const compiled = compileOptions(context.options[0] ?? {});
 		const importerOwner = compiled.ownerOf(importer.feature);
+		const checked = new WeakSet();
 		const check = (node) => {
+			if (!node || checked.has(node)) {
+				return;
+			}
+			checked.add(node);
 			const specifier = stringValue(node);
 			const resolved = specifier && resolveSpecifier(importerRepoPath, specifier);
 			const target = resolved && locateInFeatures(resolved);
@@ -123,13 +146,19 @@ const rule = {
 				context.report({ node, messageId: 'internal', data: { specifier, ...target } });
 			}
 		};
+		// A string naming another feature's module by alias is a module path wherever it sits, so a path
+		// kept in a map or a constant for a `vi.doMock` loop is checked too. Relative paths are checked only
+		// where they are imported or mocked.
+		const checkAliasString = (node) => stringValue(node)?.startsWith(FEATURE_ALIAS) && check(node);
 		return {
 			ImportDeclaration: (node) => check(node.source),
-			ExportNamedDeclaration: (node) => node.source && check(node.source),
+			ExportNamedDeclaration: (node) => check(node.source),
 			ExportAllDeclaration: (node) => check(node.source),
 			ImportExpression: (node) => check(node.source),
 			TSImportType: (node) => check(node.source ?? node.argument?.literal),
-			CallExpression: (node) => isViModuleCall(node) && check(node.arguments[0]),
+			CallExpression: (node) => isViModuleCall(context.sourceCode, node) && check(node.arguments[0]),
+			Literal: checkAliasString,
+			TemplateLiteral: checkAliasString,
 		};
 	},
 };
