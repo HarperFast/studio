@@ -217,7 +217,7 @@ export function useInvalidateTableRecords() {
 			const requested = ids && new Set(ids.map((id) => JSON.stringify(id)));
 			const openRecord: QueryFilters = {
 				queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName),
-				// Another row's editor stays writable during a request by ids, so rereading it could replace a draft.
+				// A request by ids changes only the records it names.
 				predicate: requested && ((query) => looksUpAny(query.queryKey, requested)),
 			};
 			// An invalidation joins a lookup that has no data yet instead of repeating it, and that lookup's answer from

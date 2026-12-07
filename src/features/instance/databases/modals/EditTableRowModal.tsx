@@ -91,8 +91,7 @@ export function EditTableRowModal({
 	 * under that key (the table isn't actually keyed by the declared primary key; see #1199). Shown
 	 * read-only with an explanation, since it can't be edited or deleted by that key. */
 	recordUnavailable?: boolean;
-	/** An invalidation or refresh of this record hasn't finished. The record is refetched when it
-	 * does, which would replace a draft typed in the meantime, so the editor waits for it. */
+	/** An invalidation or refresh of this record hasn't finished, so edits wait for the copy it leaves. */
 	reloadPending?: boolean;
 	/** Harper didn't answer a cache action on this record, so the copy shown may be from before it. Read-only until the
 	 * user reads it again with `onReload`. */

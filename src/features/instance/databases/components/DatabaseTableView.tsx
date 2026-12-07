@@ -810,8 +810,7 @@ export function DatabaseTableView({
 	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
 	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
 	const invalidationPending = recordsBeingInvalidated.length > 0;
-	// Its refetch would replace a draft typed before it lands. Compared by value, since a refetch replaces a composite
-	// key's array.
+	// Edits wait for the copy the request leaves. Compared by value, since a refetch replaces a composite key's array.
 	const openKeyText = selectedIds?.length ? JSON.stringify(selectedIds[0]) : undefined;
 	const openRecordReloading = openKeyText !== undefined
 		&& recordsBeingInvalidated.some((ids) => ids === undefined || ids.some((id) => JSON.stringify(id) === openKeyText));
