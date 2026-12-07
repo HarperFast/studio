@@ -238,6 +238,7 @@ function HeadTitleTooltip({ content, children }: { content: React.ReactNode; chi
 				side="bottom"
 				align="start"
 				className="pointer-events-none flex max-w-72 flex-col gap-1 p-3 text-left"
+				data-click-through=""
 			>
 				{content}
 			</TooltipContent>

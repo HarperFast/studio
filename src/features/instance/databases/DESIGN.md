@@ -186,7 +186,7 @@ column offers. [`columnOffer`](functions/columnInfo.ts) decides both that text a
 A table a component's `schema.graphql` declares links to that file in the Applications editor, from
 the toolbar and the table menus alike ([`useSchemaFileLinks`](hooks/useSchemaFileLinks.ts)). The link
 is withheld where the cluster hides Applications: its index then sends the user to the landing page
-and drops `?open=`. One read of every component's schema files, parsed once
+and drops `?open=`. So it also waits for the cluster's Studio configuration, which says whether it does. One read of every component's schema files, parsed once
 (`getComponentSchemasQueryOptions` in [`schemaRelationships.ts`](functions/schemaRelationships.ts)),
 serves both the relationship map and the schema-file map.
 
