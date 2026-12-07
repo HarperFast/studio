@@ -3,7 +3,7 @@
  */
 import { InstanceTable } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
@@ -174,6 +174,15 @@ function showJson() {
 	fireEvent.mouseDown(screen.getByRole('tab', { name: 'JSON' }));
 }
 
+async function pick(trigger: HTMLElement, option: RegExp) {
+	await act(async () => {
+		fireEvent.click(trigger);
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole('option', { name: option }));
+	});
+}
+
 async function applyJson(filters: unknown) {
 	await openAdvancedFilter();
 	showJson();
@@ -213,6 +222,33 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 			'name equals Bohn or name starts with Johan',
 		);
 		expect(filterInput('name')).toBeNull();
+	});
+
+	it('sends an "any of" built from the field and comparison pickers', async () => {
+		renderView();
+		await findCell('t1');
+		const dialog = await openAdvancedFilter();
+		await pick(within(dialog).getByRole('combobox', { name: 'Match all or any' }), /^any$/);
+		await pick(within(dialog).getByRole('combobox', { name: 'Field' }), /^name/);
+		await pick(within(dialog).getByRole('combobox', { name: 'Comparison' }), /^starts with$/);
+		fireEvent.change(within(dialog).getByRole('textbox', { name: 'Value' }), { target: { value: 'Boh' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Condition' }));
+		const second = within(dialog).getByRole('group', { name: 'Condition' });
+		await pick(within(second).getByRole('combobox', { name: 'Field' }), /^name/);
+		fireEvent.change(within(second).getByRole('textbox', { name: 'Value' }), { target: { value: 'Johanna' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Filter' }));
+
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+		expect(instance.searches[0].conditions).toEqual([{
+			operator: 'or',
+			conditions: [
+				{ search_attribute: 'name', search_type: 'starts_with', search_value: 'Boh' },
+				{ search_attribute: 'name', search_type: 'equals', search_value: 'Johanna' },
+			],
+		}]);
+		await findCell('t3');
+		await findCell('t2');
+		expect(screen.queryByRole('cell', { name: 't1' })).toBeNull();
 	});
 
 	it('asks before an "any of" with a branch no index can answer', async () => {

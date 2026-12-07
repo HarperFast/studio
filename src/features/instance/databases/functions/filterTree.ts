@@ -99,9 +99,9 @@ export function filterFields(
 				continue;
 			}
 			if (info.foreignKeyAttribute && related.attribute === info.relatedPrimaryKey) {
-				// Sent as the stored foreign key (`searchAttributeFor`), so that attribute's index decides.
+				// Sent as the stored foreign key (`searchAttributeFor`), so that attribute's type and index decide.
 				const foreignKey = attributes.find((attribute) => attribute.attribute === info.foreignKeyAttribute);
-				field([name, related.attribute], related.type, columnOffer(foreignKey).filter === 'index');
+				field([name, related.attribute], foreignKey?.type ?? related.type, columnOffer(foreignKey).filter === 'index');
 				continue;
 			}
 			field([name, related.attribute], related.type, filter === 'index');
@@ -118,11 +118,12 @@ export interface FilterRule {
 	value: string;
 	valueTo: string;
 	/**
-	 * Values read back from the applied filter, sent as they were until their text is edited: the text can't
-	 * say whether `123` was the string `"123"` on an `Any` field.
+	 * Values read back from the applied filter, sent as they were while the rule names `typedPath` and their
+	 * text is unedited: the text can't say whether `123` was the string `"123"` on an `Any` field.
 	 */
 	typedValue?: unknown;
 	typedValueTo?: unknown;
+	typedPath?: string[];
 }
 
 export interface FilterGroup {
@@ -152,13 +153,16 @@ export function editFilterRule(
 	rule: FilterRule,
 	changes: Partial<Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo'>>,
 ): FilterRule {
-	const retyped = changes.path !== undefined;
 	return {
 		...rule,
 		...changes,
-		typedValue: retyped || changes.value !== undefined ? undefined : rule.typedValue,
-		typedValueTo: retyped || changes.valueTo !== undefined ? undefined : rule.typedValueTo,
+		typedValue: changes.value !== undefined ? undefined : rule.typedValue,
+		typedValueTo: changes.valueTo !== undefined ? undefined : rule.typedValueTo,
 	};
+}
+
+function samePath(a: readonly string[], b: readonly string[] | undefined): boolean {
+	return !!b && a.length === b.length && a.every((part, index) => part === b[index]);
 }
 
 export function updateFilterNode(
@@ -198,24 +202,29 @@ function attributeAt(path: readonly string[], schema: FilterSchema): InstanceAtt
 	if (path.length === 1) {
 		return Object.hasOwn(schema.attributesMap, path[0]) ? schema.attributesMap[path[0]] : undefined;
 	}
-	return relationshipAt(path, schema)?.relatedAttributes.find((related) => related.attribute === path[1]);
+	const info = relationshipAt(path, schema);
+	const foreignKey = info?.foreignKeyAttribute && path[1] === info.relatedPrimaryKey
+			&& Object.hasOwn(schema.attributesMap, info.foreignKeyAttribute)
+		? schema.attributesMap[info.foreignKeyAttribute]
+		: undefined;
+	return foreignKey ?? info?.relatedAttributes.find((related) => related.attribute === path[1]);
 }
 
-/**
- * The builder's tree as `search_by_conditions` conditions. The top-level array is an `and`, so an
- * `or` at the root is sent as one group. Blank rows and empty groups are dropped, and a group of one is
- * unwrapped.
- * Throws, naming the field, when a rule is incomplete or its value doesn't fit the field's type.
- */
+/** The top-level array is an `and`, so an `or` at the root is sent as one group. */
 export function filterTreeToConditions(root: FilterGroup, schema: FilterSchema): SearchFilter[] {
 	const converted = convertNode(root, schema);
 	if (!converted) {
 		return [];
 	}
-	if (isSearchGroup(converted) && converted.operator === 'and') {
-		return converted.conditions;
+	const conditions = isSearchGroup(converted) && converted.operator === 'and' ? converted.conditions : [converted];
+	if (Math.max(...conditions.map(groupDepth)) > MAX_JSON_GROUP_DEPTH) {
+		throw new Error(`Groups nest more than ${MAX_JSON_GROUP_DEPTH} deep.`);
 	}
-	return [converted];
+	return conditions;
+}
+
+function groupDepth(filter: SearchFilter): number {
+	return isSearchGroup(filter) ? 1 + Math.max(...filter.conditions.map(groupDepth)) : 0;
 }
 
 function convertNode(node: FilterNode, schema: FilterSchema): SearchFilter | undefined {
@@ -242,12 +251,16 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 	}
 	const label = rule.path.join('.');
 	const attribute = attributeAt(rule.path, schema);
+	const typedHere = samePath(rule.path, rule.typedPath);
 	const cast = (value: string, typed: unknown) => {
-		if (typed !== undefined) {
+		if (typedHere && typed !== undefined) {
 			return typed;
 		}
 		if (!value.trim().length) {
 			throw new Error(`Enter a value for ${label}.`);
+		}
+		if (TEXT_COMPARATORS.includes(rule.comparator)) {
+			return value.trim();
 		}
 		try {
 			return castFilterValue(value.trim(), attribute);
@@ -281,7 +294,6 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 	return condition;
 }
 
-/** A join on the related primary key queries the stored foreign key, as the grid's own filter does. */
 function searchAttributeFor(path: readonly string[], schema: FilterSchema): string | string[] {
 	if (path.length === 1) {
 		return path[0];
@@ -303,7 +315,7 @@ function searchValueProblem(comparator: SearchComparator, value: unknown): strin
 	if (value === undefined) {
 		return 'needs a value';
 	}
-	if (typeof value === 'number' && !Number.isFinite(value)) {
+	if (hasNonFiniteNumber(value)) {
 		return 'needs a finite number';
 	}
 	if (comparator === 'equals') {
@@ -315,6 +327,14 @@ function searchValueProblem(comparator: SearchComparator, value: unknown): strin
 			: 'needs two values, each a string or a number';
 	}
 	return scalar(value) ? undefined : 'needs a string or a number';
+}
+
+// JSON sends a non-finite number as `null`.
+function hasNonFiniteNumber(value: unknown): boolean {
+	if (typeof value === 'number') {
+		return !Number.isFinite(value);
+	}
+	return typeof value === 'object' && value !== null && Object.values(value).some(hasNonFiniteNumber);
 }
 
 const COMPARATOR_FROM_SEARCH: Partial<Record<SearchComparator, FilterComparator>> = {
@@ -358,7 +378,6 @@ function groupToTree(
 	);
 }
 
-/** The join a stored foreign key stands for, so a filter on it reads back as the field the builder offered. */
 function joinForForeignKey(path: string[], schema: FilterSchema | undefined): string[] {
 	if (!schema || path.length !== 1) {
 		return path;
@@ -377,7 +396,7 @@ function joinForForeignKey(path: string[], schema: FilterSchema | undefined): st
 function ruleFields(
 	condition: SearchCondition,
 	schema?: FilterSchema,
-): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo' | 'typedValue' | 'typedValueTo'> {
+): Pick<FilterRule, 'path' | 'comparator' | 'value' | 'valueTo' | 'typedValue' | 'typedValueTo' | 'typedPath'> {
 	const path = joinForForeignKey(
 		Array.isArray(condition.search_attribute) ? [...condition.search_attribute] : [condition.search_attribute],
 		schema,
@@ -388,7 +407,15 @@ function ruleFields(
 	const comparator = COMPARATOR_FROM_SEARCH[condition.search_type] ?? 'equals';
 	if (comparator === 'between' && Array.isArray(condition.search_value)) {
 		const [from, to] = condition.search_value;
-		return { path, comparator, value: valueText(from), valueTo: valueText(to), typedValue: from, typedValueTo: to };
+		return {
+			path,
+			comparator,
+			value: valueText(from),
+			valueTo: valueText(to),
+			typedValue: from,
+			typedValueTo: to,
+			typedPath: path,
+		};
 	}
 	return {
 		path,
@@ -396,6 +423,7 @@ function ruleFields(
 		value: valueText(condition.search_value),
 		valueTo: '',
 		typedValue: condition.search_value,
+		typedPath: path,
 	};
 }
 

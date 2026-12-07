@@ -1,5 +1,6 @@
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
+import { SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 import { describe, expect, it } from 'vitest';
 import {
 	comparatorsFor,
@@ -66,10 +67,10 @@ describe('filterFields', () => {
 
 	it('judges a join on the related key by the stored foreign key it is sent as', () => {
 		const unindexed = attributes.map((attribute) =>
-			attribute.attribute === 'brandId' ? { attribute: 'brandId', type: 'ID' } : attribute
+			attribute.attribute === 'brandId' ? { attribute: 'brandId', type: 'Int' } : attribute
 		);
 		const field = filterFields(unindexed, relationshipInfoMap).find(({ label }) => label === 'brand.id');
-		expect(field?.indexed).toBe(false);
+		expect(field).toMatchObject({ indexed: false, type: 'Int' });
 	});
 });
 
@@ -169,6 +170,40 @@ describe('filterTreeToConditions', () => {
 		);
 	});
 
+	it('casts a join on the related key by the stored foreign key’s type', () => {
+		const intKeys = {
+			attributesMap: { ...attributesMap, brandId: { attribute: 'brandId', type: 'Int' } },
+			relationshipInfoMap,
+		};
+		expect(filterTreeToConditions(newFilterGroup('and', [rule(['brand', 'id'], 'equals', '42')]), intKeys)).toEqual([
+			{ search_attribute: 'brandId', search_type: 'equals', search_value: 42 },
+		]);
+	});
+
+	it('matches text as typed', () => {
+		const convert = (...rules: FilterRule[]) => filterTreeToConditions(newFilterGroup('and', rules), schema);
+		expect(
+			convert(
+				rule(['extra'], 'contains', 'true'),
+				rule(['extra'], 'starts_with', '123'),
+				rule(['extra'], 'ends_with', ' null '),
+			),
+		).toEqual([
+			{ search_attribute: 'extra', search_type: 'contains', search_value: 'true' },
+			{ search_attribute: 'extra', search_type: 'starts_with', search_value: '123' },
+			{ search_attribute: 'extra', search_type: 'ends_with', search_value: 'null' },
+		]);
+	});
+
+	it('refuses to build what the JSON tab would refuse, groups nested more than 32 deep', () => {
+		const leaf = { search_attribute: 'a', search_type: 'equals', search_value: 1 } as const;
+		const nested = (depth: number): SearchFilter =>
+			depth === 0 ? leaf : { operator: 'and', conditions: [nested(depth - 1), leaf] };
+		const tree = conditionsToFilterTree([nested(32), leaf]);
+		expect(() => filterTreeToConditions(tree, schema)).not.toThrow();
+		expect(() => filterTreeToConditions({ ...tree, operator: 'or' }, schema)).toThrow('Groups nest more than 32 deep.');
+	});
+
 	it('ignores an upper bound left behind when the comparison stopped being "between"', () => {
 		expect(filterTreeToConditions(newFilterGroup('and', [rule([], 'equals', '', '9')]), schema)).toEqual([]);
 	});
@@ -208,7 +243,7 @@ describe('conditionsToFilterTree', () => {
 		expect((conditionsToFilterTree(sent).children[0] as FilterRule).path).toEqual(['brandId']);
 	});
 
-	it('keeps a value it read back as it was until its text or field is edited', () => {
+	it('keeps a value it read back as it was while its text is unedited and it names the same field', () => {
 		const tree = conditionsToFilterTree([
 			{ search_attribute: 'extra', search_type: 'equals', search_value: '123' },
 			{ search_attribute: 'count', search_type: 'eq', search_value: 4 },
@@ -241,6 +276,10 @@ describe('conditionsToFilterTree', () => {
 			search_type: 'equals',
 			search_value: 123,
 		});
+		const back = editFilterRule(editFilterRule(first, { path: ['count'] }), { path: ['extra'] });
+		expect(filterTreeToConditions(newFilterGroup('and', [back]), schema)).toEqual([
+			{ search_attribute: 'extra', search_type: 'equals', search_value: '123' },
+		]);
 		expect(edit(range, { valueTo: '10' })[2]).toEqual({
 			search_attribute: 'extra',
 			search_type: 'between',
@@ -318,10 +357,11 @@ describe('parseConditionsJson', () => {
 		expect(() => parseConditionsJson(JSON.stringify([nested(33)]))).toThrow(/groups nest more than 32 deep$/);
 	});
 
-	it('refuses a number JSON would send as null', () => {
-		expect(() => parseConditionsJson('[{"search_attribute":"a","search_type":"equals","search_value":1e309}]')).toThrow(
-			'equals needs a finite number',
-		);
+	it('refuses a number JSON would send as null, however deep in the value', () => {
+		for (const value of ['1e309', '[1e309]', '{"a":[1,-1e309]}']) {
+			expect(() => parseConditionsJson(`[{"search_attribute":"a","search_type":"equals","search_value":${value}}]`))
+				.toThrow('equals needs a finite number');
+		}
 	});
 });
 
