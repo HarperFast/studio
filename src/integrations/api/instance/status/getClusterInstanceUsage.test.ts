@@ -52,7 +52,7 @@ describe('summarizeCpuUsage', () => {
 });
 
 describe('summarizeMemoryUsage', () => {
-	it('keeps each node 19s newest sample, ignoring rows without a usable id', () => {
+	it('keeps each node’s newest sample, ignoring rows without a usable id', () => {
 		const usage = summarizeMemoryUsage([
 			{ id: Number.NaN, node: 'a', rss: 999 },
 			{ id: 5, node: 'a', rss: 300 },

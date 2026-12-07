@@ -15,6 +15,9 @@ import { useCallback, useEffect, useMemo } from 'react';
 
 const BYTES_PER_MIB = 1024 * 1024;
 
+/** Central manager's operation proxy forwards only through these, and answers 400 when the cluster has none. */
+const PROXY_ROUTES_THROUGH: ReadonlySet<string | undefined> = new Set(['RUNNING', 'PENDING_UPGRADE', 'DRAINING']);
+
 export type MetricUsage =
 	| {
 		kind: 'measured';
@@ -48,12 +51,12 @@ function runningVersionSupported(instance: Instance): boolean {
 }
 
 function useMetricReadings(params: InstanceClientIdConfig, metric: UsageMetric, enabled: boolean) {
-	const { data, dataUpdatedAt, isError, isPending, isFetching, fetchStatus } = useQuery(
+	const { data, dataUpdatedAt, isError, isPending, isFetching } = useQuery(
 		getClusterInstanceUsageQueryOptions(params, metric, enabled),
 	);
-	// Readings cached from before the query paused (every instance stopped) would otherwise show while it refetches.
+	// Readings cached from before the query paused (every instance stopped, or offline) wait for the next answer.
 	const readings = data && Date.now() - dataUpdatedAt < USAGE_WINDOW_MS ? data : undefined;
-	const loading = !readings && (isPending || isFetching || fetchStatus === 'paused');
+	const loading = !readings && (isPending || isFetching || data !== undefined);
 	return useMemo(() => ({ readings, isError, loading }), [readings, isError, loading]);
 }
 
@@ -76,11 +79,7 @@ function metricUsage(
 	return { kind: 'unavailable', reason: `No samples in the last ${USAGE_WINDOW_MINUTES} minutes` };
 }
 
-/**
- * `members` is every instance in the cluster's roster, not just the rows on screen: the reads fan out to all of them.
- * Nothing is asked on a self-managed cluster, or by a viewer central manager would refuse (its operation proxy needs
- * update permission on the cluster).
- */
+/** `members` is every instance in the cluster's roster, not just the rows on screen: the reads fan out to all of them. */
 export function useClusterInstanceUsage(
 	{ clusterId, members, isSelfManaged }: {
 		clusterId: string;
@@ -90,21 +89,22 @@ export function useClusterInstanceUsage(
 ) {
 	const { update: canManage } = useOrganizationClusterPermissions();
 	const enabled = !isSelfManaged && canManage;
-	const { everyNodeSupported, anyMeasurable } = useMemo(() => {
+	const { everyNodeSupported, anyMeasurable, anyRoutable } = useMemo(() => {
 		if (!enabled) {
-			return { everyNodeSupported: false, anyMeasurable: false };
+			return { everyNodeSupported: false, anyMeasurable: false, anyRoutable: false };
 		}
 		const answering = members.filter(mayAnswer);
 		return {
 			// Stopped members count too: one can start inside a poll interval and would then scan its history.
 			everyNodeSupported: answering.length > 0 && answering.every(runningVersionSupported),
 			anyMeasurable: answering.some((instance) => isRunning(instance.status) && !instance.useSharedProcess),
+			anyRoutable: members.some((instance) => PROXY_ROUTES_THROUGH.has(instance.status)),
 		};
 	}, [members, enabled]);
 	const instanceParams = useInstanceClientIdParams({ clusterId, forceFabricConnect: true });
-	const read = enabled && everyNodeSupported && anyMeasurable;
+	const read = enabled && everyNodeSupported && anyMeasurable && anyRoutable;
 	const queryClient = useQueryClient();
-	// Disabling a query leaves an in-flight read, gateway replays included, free to fan out after the gate closes.
+	// Disabling a query doesn’t cancel a read already in flight, which could still reach a member the gate now excludes.
 	useEffect(() => {
 		if (!read) {
 			void queryClient.cancelQueries({ queryKey: ['cluster_instance_usage', instanceParams.entityId] });

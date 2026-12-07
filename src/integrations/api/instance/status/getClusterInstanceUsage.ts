@@ -24,7 +24,6 @@ interface MainThreadRow {
 	rss?: number;
 }
 
-/** Harper aggregates analytics about once a minute, so a 5-minute window holds a few samples per node. */
 export const USAGE_WINDOW_MS = 5 * 60_000;
 const POLL_INTERVAL_MS = 60_000;
 

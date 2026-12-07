@@ -62,7 +62,6 @@ function instanceMatchesFilter(instance: Instance, needle: string) {
 
 export function Instances() {
 	const { clusterId }: { clusterId: string } = useParams({ strict: false });
-	// Keyed so the filter and sort start over on another cluster.
 	return <ClusterInstances key={clusterId} clusterId={clusterId} />;
 }
 

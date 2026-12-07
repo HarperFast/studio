@@ -179,7 +179,6 @@ describe('Instances usage columns', () => {
 
 		expect(within(row('stopped')).queryByRole('meter', { name: /CPU|Memory/ })).toBeNull();
 		expect(within(row('stopped')).getAllByText('Not running')).toHaveLength(2);
-		// Tooltip triggers, so keyboard users can open the detail and the reason.
 		expect(busyCpu.tabIndex).toBe(0);
 		expect(within(row('stopped')).getAllByText('Not running')[0].parentElement!.tabIndex).toBe(0);
 		expect(within(row('stopped')).getByText('1 GB')).toBeTruthy();
@@ -262,10 +261,42 @@ describe('Instances usage columns', () => {
 	});
 
 	it('reads usage for an instance central manager still marks UPDATED', async () => {
-		const queryClient = await renderInstances({ instances: [{ ...busy, status: 'UPDATED' }] });
+		const queryClient = await renderInstances({ instances: [{ ...busy, status: 'UPDATED' }, idle] });
 
 		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' }).textContent).toBe('75%'));
 		expect(within(row('busy')).getByRole('meter', { name: 'Memory used' }).textContent).toBe('98%');
+		queryClient.clear();
+	});
+
+	it('asks nothing while no member is one central manager’s proxy can route through', async () => {
+		const queryClient = await renderInstances({ instances: [{ ...busy, status: 'UPDATED' }] });
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+		expect(state.requests).toEqual([]);
+		expect(within(row('busy')).getAllByText('Loading usage')).toHaveLength(2);
+		queryClient.clear();
+	});
+
+	it('shows loading, not an empty answer, for readings that aged past the window with no fetch running', async () => {
+		const queryClient = await renderInstances({ instances: [{ ...busy, status: 'UPDATED' }] });
+		queryClient.setQueryData(['cluster_instance_usage', 'clu-1', 'cpu'], { [busy.replicationFqdn!]: 1.5 }, {
+			updatedAt: Date.now() - USAGE_WINDOW_MS - 1,
+		});
+		queryClient.rerender();
+
+		await waitFor(() => expect(within(row('busy')).getAllByText('Loading usage')).toHaveLength(2));
+		expect(within(row('busy')).queryByText(/No samples/)).toBeNull();
+		queryClient.clear();
+	});
+
+	it('cancels a read still in flight when the page closes', async () => {
+		state.hang = true;
+		const queryClient = await renderInstances({ instances: [busy] });
+		await waitFor(() => expect(state.signals).toHaveLength(2));
+
+		cleanup();
+
+		await waitFor(() => expect(state.signals.map((signal) => signal.aborted)).toEqual([true, true]));
 		queryClient.clear();
 	});
 
