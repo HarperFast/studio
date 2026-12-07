@@ -115,7 +115,8 @@ describe.each([undefined, '   ', 'https://'])('Instances with an instance whose 
 		expect(state.statusRequests).toContain('ins-1');
 
 		const addresslessRow = rowContaining('addressless');
-		expect(within((addresslessRow as HTMLTableRowElement).cells[0]).getByText('—')).toBeTruthy();
+		// The resource strip has dashes of its own; the one outside it stands in for the sign-in buttons.
+		expect(within(addresslessRow).getAllByText('—').filter((dash) => !dash.closest('dl'))).toHaveLength(1);
 		expect(within(addresslessRow).queryByText('Direct Sign In')).toBeNull();
 		expect(within(addresslessRow).queryByText('Fabric Connect')).toBeNull();
 		expect(within(addresslessRow).getByLabelText('Status unavailable')).toBeTruthy();

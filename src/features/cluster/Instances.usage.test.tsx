@@ -135,16 +135,23 @@ async function renderInstances(cluster: Partial<Cluster>) {
 	state.cluster = { id: state.clusterId, organizationId: 'org-1', ...cluster };
 	const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
 	const { rerender } = render(page(queryClient));
-	await screen.findByRole('table');
+	await screen.findByRole('list', { name: 'Cluster instances' });
 	return Object.assign(queryClient, { rerender: () => rerender(page(queryClient)) });
 }
 
-function sortBy(column: RegExp) {
-	fireEvent.click(within(screen.getByRole('columnheader', { name: column })).getByRole('button'));
+function sortControl() {
+	return screen.getByRole('combobox', { name: 'Sort instances' }) as HTMLSelectElement;
+}
+
+function sortBy(option: string) {
+	const select = sortControl();
+	fireEvent.change(select, {
+		target: { value: (within(select).getByRole('option', { name: `Sort: ${option}` }) as HTMLOptionElement).value },
+	});
 }
 
 function row(name: string) {
-	return screen.getByText(name).closest('tr')!;
+	return screen.getByRole('heading', { level: 2, name }).closest('li')!;
 }
 
 function metrics() {
@@ -152,10 +159,12 @@ function metrics() {
 }
 
 function names() {
-	return screen.getAllByRole('row').slice(1).map((tr) => (tr as HTMLTableRowElement).cells[1].textContent);
+	return within(screen.getByRole('list', { name: 'Cluster instances' }))
+		.getAllByRole('heading', { level: 2 })
+		.map((heading) => heading.textContent);
 }
 
-describe('Instances usage columns', () => {
+describe('Instances usage meters', () => {
 	it('reads every instance’s usage in one cluster-wide request per metric', async () => {
 		const queryClient = await renderInstances({ instances: [busy, idle, stopped] });
 
@@ -234,7 +243,7 @@ describe('Instances usage columns', () => {
 		);
 		state.cluster = { id: 'clu-1', organizationId: 'org-1', instances: [busy] };
 		render(page(queryClient));
-		await screen.findByRole('table');
+		await screen.findByRole('list', { name: 'Cluster instances' });
 
 		await waitFor(() => expect(within(row('busy')).getAllByText('Loading usage')).toHaveLength(2));
 		expect(within(row('busy')).queryByRole('meter', { name: /CPU|Memory/ })).toBeNull();
@@ -253,7 +262,7 @@ describe('Instances usage columns', () => {
 		);
 		queryClient.setQueryData(['cluster', 'clu-1'], { id: 'clu-1', organizationId: 'org-1', instances: [busy] });
 		render(page(queryClient));
-		await screen.findByRole('table');
+		await screen.findByRole('list', { name: 'Cluster instances' });
 
 		await waitFor(() => expect(within(row('busy')).getAllByText('Loading usage')).toHaveLength(2));
 		expect(state.requests).toEqual([]);
@@ -392,15 +401,17 @@ describe('Instances usage columns', () => {
 		queryClient.clear();
 	});
 
-	it('hides the columns and asks nothing on a self-hosted cluster', async () => {
+	it('hides the meters and asks nothing on a self-hosted cluster', async () => {
 		const queryClient = await renderInstances({
 			plans: [{ planId: 'self-hosted-basic' }] as Cluster['plans'],
 			instances: [busy, idle],
 		});
 		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-		expect(screen.queryByRole('columnheader', { name: /^CPU/ })).toBeNull();
-		expect(screen.queryByRole('columnheader', { name: /^Memory/ })).toBeNull();
+		expect(screen.queryByText('CPU')).toBeNull();
+		expect(screen.queryByText('Memory')).toBeNull();
+		expect(screen.queryByText('Storage')).toBeNull();
+		expect(screen.queryByRole('meter')).toBeNull();
 		expect(state.requests).toEqual([]);
 		queryClient.clear();
 	});
@@ -427,7 +438,7 @@ describe('Instances filter and sort', () => {
 		fireEvent.change(screen.getByRole('searchbox', { name: 'Filter instances by name' }), {
 			target: { value: 'idle' },
 		});
-		sortBy(/^Name/);
+		sortBy('Name, Z to A');
 		expect(names()).toEqual(['idle']);
 
 		state.clusterId = 'clu-2';
@@ -435,7 +446,70 @@ describe('Instances filter and sort', () => {
 
 		await waitFor(() => expect(names()).toEqual(['busy', 'idle']));
 		expect((screen.getByRole('searchbox', { name: 'Filter instances by name' }) as HTMLInputElement).value).toBe('');
-		expect(screen.getByRole('columnheader', { name: /^Name/ }).getAttribute('aria-sort')).toBe('none');
+		expect(sortControl().value).toBe('');
+		queryClient.clear();
+	});
+
+	it('offers every order the instances table had, starting from the address order', async () => {
+		const queryClient = await renderInstances({ instances: [idle, busy] });
+		expect(within(sortControl()).getAllByRole('option').map((option) => option.textContent)).toEqual([
+			'Sort: Default order',
+			'Sort: Name, A to Z',
+			'Sort: Name, Z to A',
+			'Sort: Status, problems first',
+			'Sort: Status, running first',
+			'Sort: CPU, highest first',
+			'Sort: CPU, lowest first',
+			'Sort: Memory, highest first',
+			'Sort: Memory, lowest first',
+			'Sort: Storage, fullest first',
+			'Sort: Storage, emptiest first',
+			'Sort: Version, oldest first',
+			'Sort: Version, newest first',
+		]);
+		expect(names()).toEqual(['busy', 'idle']);
+
+		sortBy('Name, Z to A');
+		expect(names()).toEqual(['idle', 'busy']);
+		sortBy('Name, A to Z');
+		expect(names()).toEqual(['busy', 'idle']);
+		sortBy('Name, Z to A');
+		sortBy('Default order');
+		expect(names()).toEqual(['busy', 'idle']);
+		queryClient.clear();
+	});
+
+	it('sorts only the cards the filter leaves', async () => {
+		const busier = instance({ id: 'ins-bsr1', name: 'busier' });
+		const queryClient = await renderInstances({ instances: [busy, idle, busier] });
+		sortBy('Name, Z to A');
+		fireEvent.change(screen.getByRole('searchbox', { name: 'Filter instances by name' }), { target: { value: 'bus' } });
+
+		expect(names()).toEqual(['busy', 'busier']);
+		queryClient.clear();
+	});
+
+	it('sorts and filters a self-hosted cluster by URL', async () => {
+		const queryClient = await renderInstances({
+			plans: [{ planId: 'self-hosted-basic' }] as Cluster['plans'],
+			instances: [
+				instance({ id: 'ins-a', name: 'alpha', instanceFqdn: 'b.example.com', operationsApiPort: 9925 }),
+				instance({ id: 'ins-b', name: 'beta', instanceFqdn: 'a.example.com', operationsApiPort: 9925 }),
+				instance({ id: 'ins-c', name: 'gamma', instanceFqdn: 'c.other.com', operationsApiPort: 9925 }),
+			],
+		});
+		expect(within(sortControl()).getAllByRole('option').map((option) => option.textContent)).toEqual([
+			'Sort: Default order',
+			'Sort: URL, A to Z',
+			'Sort: URL, Z to A',
+		]);
+
+		sortBy('URL, Z to A');
+		expect(names()).toEqual(['gamma', 'alpha', 'beta']);
+		fireEvent.change(screen.getByRole('searchbox', { name: 'Filter instances by URL' }), {
+			target: { value: 'example.com:9925' },
+		});
+		expect(names()).toEqual(['alpha', 'beta']);
 		queryClient.clear();
 	});
 
@@ -443,8 +517,10 @@ describe('Instances filter and sort', () => {
 		const updating = instance({ id: 'ins-upd1', name: 'updating', status: 'UPDATING' });
 		const queryClient = await renderInstances({ instances: [busy, updating, stopped] });
 
-		sortBy(/^Status/);
+		sortBy('Status, problems first');
 		expect(names()).toEqual(['stopped', 'updating', 'busy']);
+		sortBy('Status, running first');
+		expect(names()).toEqual(['busy', 'updating', 'stopped']);
 		queryClient.clear();
 	});
 
@@ -458,18 +534,16 @@ describe('Instances filter and sort', () => {
 		queryClient.clear();
 	});
 
-	it('sorts by a usage column, busiest first, with unmeasured rows last', async () => {
+	it('sorts by a usage reading, busiest first, with unmeasured cards last', async () => {
 		const queryClient = await renderInstances({ instances: [idle, stopped, busy] });
 		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' })).toBeTruthy());
-		const header = screen.getByRole('columnheader', { name: /^CPU/ });
-		expect(header.getAttribute('aria-sort')).toBe('none');
-
-		fireEvent.click(within(header).getByRole('button'));
-		expect(header.getAttribute('aria-sort')).toBe('descending');
+		expect(sortControl().value).toBe('');
 		expect(names()).toEqual(['busy', 'idle', 'stopped']);
 
-		fireEvent.click(within(header).getByRole('button'));
-		expect(header.getAttribute('aria-sort')).toBe('ascending');
+		sortBy('CPU, highest first');
+		expect(names()).toEqual(['busy', 'idle', 'stopped']);
+
+		sortBy('CPU, lowest first');
 		expect(names()).toEqual(['idle', 'busy', 'stopped']);
 		queryClient.clear();
 	});
@@ -480,8 +554,10 @@ describe('Instances filter and sort', () => {
 		const queryClient = await renderInstances({ instances: [idle, unsized, busy] });
 		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'Memory used' })).toBeTruthy());
 
-		sortBy(/^Memory/);
+		sortBy('Memory, highest first');
 		expect(names()).toEqual(['busy', 'idle', 'unsized']);
+		sortBy('Memory, lowest first');
+		expect(names()).toEqual(['idle', 'busy', 'unsized']);
 		queryClient.clear();
 	});
 
@@ -500,23 +576,20 @@ describe('Instances filter and sort', () => {
 		expect(within(row('unmeasured')).queryByRole('meter', { name: 'Storage used' })).toBeNull();
 		expect(within(row('unmeasured')).getByText('Storage use isn’t reported yet')).toBeTruthy();
 
-		fireEvent.click(within(screen.getByRole('columnheader', { name: /^Storage/ })).getByRole('button'));
+		sortBy('Storage, fullest first');
 		expect(names()).toEqual(['full', 'roomy', 'unmeasured']);
+		sortBy('Storage, emptiest first');
+		expect(names()).toEqual(['roomy', 'full', 'unmeasured']);
 		queryClient.clear();
 	});
 
-	it('puts the readings that change before Version, which rarely does', async () => {
+	it('keeps the readings that change in the card’s resource strip, apart from the version beside its status', async () => {
 		const queryClient = await renderInstances({ instances: [busy] });
-		expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
-			'',
-			'Name',
-			'Status',
-			'Storage',
-			'CPU',
-			'Memory',
-			'Version',
-			'',
-		]);
+		const card = row('busy');
+		expect(within(card).getAllByRole('term').map((term) => term.textContent)).toEqual(['CPU', 'Memory', 'Storage']);
+		const version = within(card).getByText('Harper 5.4.3');
+		expect(version.closest('dl')).toBeNull();
+		expect(version.parentElement!.contains(within(card).getByText('Running'))).toBe(true);
 		queryClient.clear();
 	});
 
@@ -532,9 +605,9 @@ describe('Instances filter and sort', () => {
 			],
 		});
 
-		sortBy(/^Version/);
+		sortBy('Version, oldest first');
 		expect(names()).toEqual(['beta', 'release', 'busy', 'nine', 'ten', 'unknown']);
-		sortBy(/^Version/);
+		sortBy('Version, newest first');
 		expect(names()).toEqual(['ten', 'nine', 'busy', 'release', 'beta', 'unknown']);
 		queryClient.clear();
 	});

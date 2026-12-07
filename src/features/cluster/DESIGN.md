@@ -291,12 +291,12 @@ doesn't check that either, so the page says it instead.
 
 ## Instance CPU and memory come from cluster-wide analytics reads
 
-The usage readings in the Instances table's CPU and Memory columns cost two requests a minute for the whole cluster,
-not one per row. [`getClusterInstanceUsage.ts`](../../integrations/api/instance/status/getClusterInstanceUsage.ts) sends one
+The CPU and Memory meters on the Instances page's cards cost two requests a minute for the whole cluster, not one
+per card. [`getClusterInstanceUsage.ts`](../../integrations/api/instance/status/getClusterInstanceUsage.ts) sends one
 `get_analytics` for `resource-usage` (process CPU time per period, in cores) and one for `main-thread-utilization`
 (which carries `process.memoryUsage()`, so RSS) through central manager's cluster proxy, each over the last five
 minutes. Harper aggregates about once a minute, so polling faster would only repeat the same rows. Each metric is its
-own query, so a failure retries only its own fan-out and leaves the other column up.
+own query, so a failure retries only its own fan-out and leaves the other meter up.
 
 Three facts about Harper shape it, verified against a 5.4.3 cluster on stage:
 
@@ -324,9 +324,9 @@ leans on, so it reads lower than the container's own accounting.
 
 Central manager's operation proxy needs update permission on the cluster and logs every call in `ProxiedRequestLog`
 ([`Cluster.js#L676`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L676), [`#L733`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L733)), so members without it see only each instance's allotment rather than
-a poll into a 403. The usage rides on the row data, not in the column definitions: `flexRender` mounts each column's
-`cell` function as a component, so rebuilding the columns on every refresh would remount every row and restart its
-`get_status` poll.
+a poll into a 403. Cards are keyed by instance id, so a usage refresh, a re-sort or a filter that
+removes cards above one never remounts it or hands its `InstanceStatusCell` (and that cell's `get_status` poll) to
+another instance.
 
 Storage costs no request at all: central manager's cluster GET copies each instance's `usedStorageGb` from its
 `InstanceMonitoring` record
