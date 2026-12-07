@@ -104,11 +104,10 @@ export function useClusterInstanceUsage(
 	const instanceParams = useInstanceClientIdParams({ clusterId, forceFabricConnect: true });
 	const read = enabled && everyNodeSupported && anyMeasurable && anyRoutable;
 	const queryClient = useQueryClient();
-	// Disabling a query doesn’t cancel a read already in flight, which could still reach a member the gate now excludes.
-	useEffect(() => {
-		if (!read) {
-			void queryClient.cancelQueries({ queryKey: ['cluster_instance_usage', instanceParams.entityId] });
-		}
+	// Runs when the gate closes as well as on unmount: disabling a query doesn’t cancel a read already in flight, which
+	// could still reach a member the gate now excludes.
+	useEffect(() => () => {
+		void queryClient.cancelQueries({ queryKey: ['cluster_instance_usage', instanceParams.entityId] });
 	}, [read, queryClient, instanceParams.entityId]);
 	const cpu = useMetricReadings(instanceParams, 'cpu', read);
 	const memory = useMetricReadings(instanceParams, 'memory', read);

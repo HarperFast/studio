@@ -2,7 +2,7 @@
 import type { Cluster, Instance } from '@/integrations/api/api.patch';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -286,6 +286,16 @@ describe('Instances usage columns', () => {
 
 		await waitFor(() => expect(within(row('busy')).getAllByText('Loading usage')).toHaveLength(2));
 		expect(within(row('busy')).queryByText(/No samples/)).toBeNull();
+		queryClient.clear();
+	});
+
+	it('still loads usage under StrictMode, whose remount cancels the first read', async () => {
+		state.cluster = { id: 'clu-1', organizationId: 'org-1', instances: [busy] };
+		const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+		render(<StrictMode>{page(queryClient)}</StrictMode>);
+
+		await waitFor(() => expect(within(row('busy')).getByRole('meter', { name: 'CPU' }).textContent).toBe('75%'));
+		expect(within(row('busy')).getByRole('meter', { name: 'Memory used' }).textContent).toBe('98%');
 		queryClient.clear();
 	});
 

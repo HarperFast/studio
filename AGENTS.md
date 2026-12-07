@@ -112,7 +112,8 @@ Two consequences worth knowing before you touch a table:
 - **Row models are shared, so opt out per table.** The sorted row model is registered globally;
   the browse table (`src/features/instance/databases/components/TableView.tsx`) sorts and pages
   on the server and therefore sets `manualSorting: true`. Without it the client would re-sort
-  the page behind the query — `TableView.test.tsx` guards this.
+  the page behind the query — `TableView.test.tsx` guards this. The shared `DataTable` sorts in the client too,
+  for any column that sets `enableSorting`, so a caller whose rows are one server page leaves its columns unsortable.
 
 Also: TanStack builds initial state as `{ sorting: [], ...initialState }`, so passing an
 explicit `sorting: undefined` _replaces_ the default and the first header click throws inside
