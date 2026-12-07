@@ -1,0 +1,99 @@
+import { Button } from '@/components/ui/button';
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from '@/components/ui/dialog';
+import { useInstanceContainerOps } from '@/hooks/useInstanceContainerOps';
+import { useContainerOpsPermission } from '@/hooks/usePermissions';
+import { Instance } from '@/integrations/api/api.patch';
+import { LifeBuoyIcon } from 'lucide-react';
+import { useState } from 'react';
+
+/**
+ * Stands in for Fabric Connect on an instance central manager won't proxy to (STOPPED, ERROR, FAILED), and
+ * explains the way back in: start it in safe mode, which skips the applications that may be keeping it down,
+ * then connect. An ERROR or FAILED container may still be up, so those get Restart, which host-manager turns
+ * into a start when it is not.
+ */
+export function DownInstanceConnectHelp({ instance }: { readonly instance: Instance }) {
+	const [open, setOpen] = useState(false);
+	const canRunContainerOps = useContainerOpsPermission();
+	const { run, isPending } = useInstanceContainerOps(instance);
+	const name = instance.name ?? instance.id;
+	const isStopped = instance.status === 'STOPPED';
+	const action = isStopped ? 'start' : 'restart';
+	const verb = isStopped ? 'Start' : 'Restart';
+
+	const runAndClose = (safeMode: boolean) => {
+		setOpen(false);
+		void run(action, safeMode ? { safeMode, label: `${verb}ing in safe mode` } : { safeMode });
+	};
+
+	return (
+		<>
+			<Button
+				variant="defaultOutline"
+				onClick={() => setOpen(true)}
+				aria-label={`How to connect to ${name} instance`}
+				title={`How to connect to ${name} instance`}
+			>
+				<LifeBuoyIcon className="text-yellow" /> How to connect
+			</Button>
+			<Dialog open={open} onOpenChange={setOpen}>
+				<DialogContent className="sm:max-w-[560px]">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2">
+							<LifeBuoyIcon className="size-5 text-yellow" />
+							Connect to {name}
+						</DialogTitle>
+						<DialogDescription>
+							Fabric Connect can&apos;t reach this instance while it&apos;s{' '}
+							{isStopped ? 'stopped' : 'in an error state'}. {verb} it first.
+						</DialogDescription>
+					</DialogHeader>
+					<ul className="list-disc space-y-2 pl-5 text-sm">
+						<li>
+							<strong>{verb}</strong> brings it back with your applications, if nothing is wrong with them.
+						</li>
+						<li>
+							<strong>{verb} in safe mode</strong>{' '}
+							if an application, component, or config change keeps it from starting. Harper starts without your
+							applications and components, so you can Fabric Connect, read the Logs, and fix the application or the
+							Config. Then restart it normally.
+						</li>
+					</ul>
+					{!canRunContainerOps && (
+						<p className="text-sm text-muted-foreground">
+							Only an organization admin can {action} an instance. Ask one to {action}{' '}
+							it in safe mode if you need its logs.
+						</p>
+					)}
+					<DialogFooter>
+						<div className="flex justify-end gap-3">
+							<Button type="button" variant="defaultOutline" onClick={() => setOpen(false)}>Close</Button>
+							{canRunContainerOps && (
+								<>
+									<Button
+										type="button"
+										variant="defaultOutline"
+										onClick={() => runAndClose(false)}
+										disabled={isPending}
+									>
+										{verb}
+									</Button>
+									<Button type="button" variant="warning" onClick={() => runAndClose(true)} disabled={isPending}>
+										<LifeBuoyIcon /> {verb} in safe mode
+									</Button>
+								</>
+							)}
+						</div>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</>
+	);
+}

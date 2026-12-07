@@ -16,7 +16,11 @@ import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMen
 import { useOwedPresetSetup } from '@/features/clusters/presets/usePresetSetup';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { useInstanceManagePermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
+import {
+	useContainerOpsPermission,
+	useInstanceManagePermission,
+	useOrganizationClusterPermissions,
+} from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
@@ -98,6 +102,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 	const { user, isLoading } = useInstanceAuth(cluster.id);
 	const [isConnecting, setIsConnecting] = useState(false);
 	const canFabricConnect = useStaffPermission('cluster:connectReadOnly') || update;
+	const canRunContainerOps = useContainerOpsPermission(cluster.organizationId);
 
 	const clusterHost = cluster.domains?.[0]?.domain || cluster.fqdn || '';
 	const [copyHostName, copyApiUrl] = useCopyToClipboard(clusterHost, clusterHost ? `https://${clusterHost}` : '');
@@ -122,7 +127,11 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 				return;
 			}
 			if (update) {
-				toast.error('Could not connect to this cluster through Fabric Connect.');
+				toast.error('Could not connect to this cluster through Fabric Connect.', {
+					description: canRunContainerOps
+						? 'If it is stopped, or an application keeps Harper from starting, start or restart it in safe mode from Cluster actions, then connect again to read its logs.'
+						: 'If it is stopped, or an application keeps Harper from starting, ask an organization admin to start it in safe mode, then connect again to read its logs.',
+				});
 			} else {
 				const { title, description } = describeError(err);
 				toast.error(`Read-only access unavailable: ${title}`, { description });
@@ -130,7 +139,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 		} finally {
 			setIsConnecting(false);
 		}
-	}, [cluster, router, update]);
+	}, [canRunContainerOps, cluster, router, update]);
 
 	const onDirectSignIn = useCallback(() => {
 		authStore.setUserForEntity(cluster, null);

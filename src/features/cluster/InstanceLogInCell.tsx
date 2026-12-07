@@ -2,6 +2,8 @@ import { Button } from '@/components/ui/button';
 import { isStoppedOrTransitioning } from '@/components/ui/utils/badgeStatus';
 import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
+import { containerActionsForStatus } from '@/features/cluster/containerActionsForStatus';
+import { DownInstanceConnectHelp } from '@/features/cluster/DownInstanceConnectHelp';
 import { signOutOfInstance } from '@/features/cluster/signOutOfInstance';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useOrganizationClusterInstancePermissions } from '@/hooks/usePermissions';
@@ -29,10 +31,16 @@ export function InstanceLogInCell(
 		await signOutOfInstance({ instance, instanceClient });
 	}, [instance, instanceClient]);
 
+	// STOPPED, ERROR and FAILED: at rest, but central manager won't proxy operations to them.
+	const isDown = containerActionsForStatus(instance.status).start;
+	if (operationsUrl && isDown && canFabricConnect && !isSelfManaged) {
+		return <DownInstanceConnectHelp instance={instance} />;
+	}
+
 	// A stopped / mid-transition instance, or one without an address yet, isn't reachable — you can't
 	// connect or sign in — so show a neutral placeholder instead of the perpetual spinner (which is meant
 	// for instances coming up).
-	if (!operationsUrl || isStoppedOrTransitioning(instance.status)) {
+	if (!operationsUrl || isDown || isStoppedOrTransitioning(instance.status)) {
 		return <span className="text-muted-foreground text-sm">—</span>;
 	}
 

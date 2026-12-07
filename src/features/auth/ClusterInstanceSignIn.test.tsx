@@ -168,6 +168,23 @@ describe(ClusterInstanceSignIn, () => {
 	});
 });
 
+describe('the not-responding warning', () => {
+	it('points a Fabric cluster at safe mode on its Instances page', async () => {
+		instanceClient.get.mockRejectedValue(new Error('down'));
+		await renderSignIn(clusterWith({}));
+		const link = await screen.findByRole('link', { name: 'Instances page' });
+		expect(link.getAttribute('href')).toBe('/org-1/clu-1/instances');
+		expect(screen.getByText(/Restart in safe mode from the/)).toBeTruthy();
+	});
+
+	it('leaves safe mode out for a self-hosted cluster, whose container Harper does not run', async () => {
+		instanceClient.get.mockRejectedValue(new Error('down'));
+		await renderSignIn(clusterWith({ plans: [{ planId: 'self-hosted' }] } as Partial<Cluster>));
+		expect(await screen.findByText(/is not responding to GET/)).toBeTruthy();
+		expect(screen.queryByText(/safe mode/)).toBeNull();
+	});
+});
+
 describe('the sign-in health probe', () => {
 	it('waits for the cluster before probing anything', async () => {
 		page.clusterLoading = true;

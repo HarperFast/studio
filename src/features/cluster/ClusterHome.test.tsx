@@ -10,7 +10,13 @@ const toastError = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 const { viewer, useOwedPresetSetup } = vi.hoisted(() => ({
-	viewer: { user: null as { username: string } | null, superUser: false, update: true, readOnlyConnect: false },
+	viewer: {
+		user: null as { username: string } | null,
+		superUser: false,
+		update: true,
+		readOnlyConnect: false,
+		containerOps: false,
+	},
 	useOwedPresetSetup: vi.fn(),
 }));
 
@@ -39,6 +45,7 @@ vi.mock('@/hooks/useAuth', () => ({
 vi.mock('@/hooks/usePermissions', () => ({
 	useOrganizationClusterPermissions: () => ({ view: true, update: viewer.update }),
 	useInstanceManagePermission: () => viewer.superUser,
+	useContainerOpsPermission: () => viewer.containerOps,
 }));
 vi.mock('@/features/clusters/presets/usePresetSetup', () => ({ useOwedPresetSetup }));
 
@@ -60,6 +67,7 @@ beforeEach(() => {
 	viewer.superUser = false;
 	viewer.update = true;
 	viewer.readOnlyConnect = false;
+	viewer.containerOps = false;
 	useOwedPresetSetup.mockReset();
 });
 afterEach(() => {
@@ -194,6 +202,20 @@ describe(ClusterHome, () => {
 		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
 		expect(toastError.mock.calls[0][0]).toMatch(/^Read-only access unavailable/);
 		expect(JSON.stringify(toastError.mock.calls[0])).toContain('could not reach it');
+	});
+
+	it.each([
+		[true, 'start or restart it in safe mode from Cluster actions'],
+		[false, 'ask an organization admin to start it in safe mode'],
+	])('points an updater at safe mode when connecting fails (may run container ops: %s)', async (ops, hint) => {
+		viewer.containerOps = ops;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][0]).toBe('Could not connect to this cluster through Fabric Connect.');
+		expect(toastError.mock.calls[0][1].description).toContain(hint);
 	});
 
 	it('stays quiet when a sign-out interrupts connecting', async () => {

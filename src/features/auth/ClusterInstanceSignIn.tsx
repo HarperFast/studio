@@ -17,6 +17,7 @@ import { allClusterInstancesRunning } from '@/features/cluster/allInstancesRunni
 import { ClusterTerminated } from '@/features/cluster/components/ClusterTerminated';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { Instance } from '@/integrations/api/api.patch';
+import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { UsernameSignInSchema } from '@/integrations/api/instance/auth/signInSchema';
 import { getInstanceHealthQueryOptions } from '@/integrations/api/instance/status/getInstanceHealth';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
@@ -217,6 +218,20 @@ export function ClusterInstanceSignIn() {
 									checks.
 									<ol className="list-decimal ml-8 mt-2">
 										<li>Is the server running?</li>
+										{cluster && !isLocalStudio && !clusterIsSelfManaged(cluster) && (
+											<li>
+												Is an application keeping Harper from starting? Restart in safe mode from the{' '}
+												<Link
+													to={buildAbsoluteLinkToPage(
+														{ organizationId: cluster.organizationId, clusterId: cluster.id },
+														'instances',
+													)}
+													className="underline"
+												>
+													Instances page
+												</Link>, then Fabric Connect to read the logs.
+											</li>
+										)}
 										<li>
 											Have you{' '}
 											<a
