@@ -101,7 +101,11 @@ export function filterFields(
 			if (info.foreignKeyAttribute && related.attribute === info.relatedPrimaryKey) {
 				// Sent as the stored foreign key (`searchAttributeFor`), so that attribute's type and index decide.
 				const foreignKey = attributes.find((attribute) => attribute.attribute === info.foreignKeyAttribute);
-				field([name, related.attribute], foreignKey?.type ?? related.type, columnOffer(foreignKey).filter === 'index');
+				field(
+					[name, related.attribute],
+					foreignKey?.type ? foreignKey.type : related.type,
+					columnOffer(foreignKey).filter === 'index',
+				);
 				continue;
 			}
 			field([name, related.attribute], related.type, filter === 'index');
@@ -207,7 +211,7 @@ function attributeAt(path: readonly string[], schema: FilterSchema): InstanceAtt
 			&& Object.hasOwn(schema.attributesMap, info.foreignKeyAttribute)
 		? schema.attributesMap[info.foreignKeyAttribute]
 		: undefined;
-	return foreignKey ?? info?.relatedAttributes.find((related) => related.attribute === path[1]);
+	return foreignKey?.type ? foreignKey : info?.relatedAttributes.find((related) => related.attribute === path[1]);
 }
 
 /** The top-level array is an `and`, so an `or` at the root is sent as one group. */
@@ -252,14 +256,15 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 	const label = rule.path.join('.');
 	const attribute = attributeAt(rule.path, schema);
 	const typedHere = samePath(rule.path, rule.typedPath);
+	const matchesText = TEXT_COMPARATORS.includes(rule.comparator);
 	const cast = (value: string, typed: unknown) => {
-		if (typedHere && typed !== undefined) {
+		if (typedHere && typed !== undefined && (!matchesText || typeof typed === 'string')) {
 			return typed;
 		}
 		if (!value.trim().length) {
 			throw new Error(`Enter a value for ${label}.`);
 		}
-		if (TEXT_COMPARATORS.includes(rule.comparator)) {
+		if (matchesText) {
 			return value.trim();
 		}
 		try {

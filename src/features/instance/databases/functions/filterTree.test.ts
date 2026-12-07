@@ -66,11 +66,14 @@ describe('filterFields', () => {
 	});
 
 	it('judges a join on the related key by the stored foreign key it is sent as', () => {
-		const unindexed = attributes.map((attribute) =>
-			attribute.attribute === 'brandId' ? { attribute: 'brandId', type: 'Int' } : attribute
-		);
-		const field = filterFields(unindexed, relationshipInfoMap).find(({ label }) => label === 'brand.id');
-		expect(field).toMatchObject({ indexed: false, type: 'Int' });
+		const withKey = (brandId: InstanceAttribute) =>
+			filterFields(
+				attributes.map((attribute) => attribute.attribute === 'brandId' ? brandId : attribute),
+				relationshipInfoMap,
+			)
+				.find(({ label }) => label === 'brand.id');
+		expect(withKey({ attribute: 'brandId', type: 'Int' })).toMatchObject({ indexed: false, type: 'Int' });
+		expect(withKey({ attribute: 'brandId' })).toMatchObject({ indexed: false, type: 'ID' });
 	});
 });
 
@@ -178,6 +181,10 @@ describe('filterTreeToConditions', () => {
 		expect(filterTreeToConditions(newFilterGroup('and', [rule(['brand', 'id'], 'equals', '42')]), intKeys)).toEqual([
 			{ search_attribute: 'brandId', search_type: 'equals', search_value: 42 },
 		]);
+		const untyped = { attributesMap: { ...attributesMap, brandId: { attribute: 'brandId' } }, relationshipInfoMap };
+		expect(filterTreeToConditions(newFilterGroup('and', [rule(['brand', 'id'], 'equals', '42')]), untyped)).toEqual([
+			{ search_attribute: 'brandId', search_type: 'equals', search_value: '42' },
+		]);
 	});
 
 	it('matches text as typed', () => {
@@ -276,6 +283,23 @@ describe('conditionsToFilterTree', () => {
 			search_type: 'equals',
 			search_value: 123,
 		});
+		const seeded = conditionsToFilterTree([
+			{ search_attribute: 'extra', search_type: 'equals', search_value: true },
+			{ search_attribute: 'extra', search_type: 'equals', search_value: 123 },
+		]);
+		const asText = updateFilterNode(
+			updateFilterNode(
+				seeded,
+				seeded.children[0].id,
+				(node) => editFilterRule(node as FilterRule, { comparator: 'contains' }),
+			),
+			seeded.children[1].id,
+			(node) => editFilterRule(node as FilterRule, { comparator: 'starts_with' }),
+		);
+		expect(filterTreeToConditions(asText, schema)).toEqual([
+			{ search_attribute: 'extra', search_type: 'contains', search_value: 'true' },
+			{ search_attribute: 'extra', search_type: 'starts_with', search_value: '123' },
+		]);
 		const back = editFilterRule(editFilterRule(first, { path: ['count'] }), { path: ['extra'] });
 		expect(filterTreeToConditions(newFilterGroup('and', [back]), schema)).toEqual([
 			{ search_attribute: 'extra', search_type: 'equals', search_value: '123' },
