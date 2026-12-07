@@ -427,6 +427,12 @@ export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceF
 	// Returned by the CM but not yet in the generated OpenAPI schema. True when the instance was
 	// (re)started in safe mode — Harper core is up but user apps/components are not loaded.
 	safeMode?: boolean;
+	// Returned by the CM but not yet in the generated OpenAPI schema. The Harper version host manager last saw running;
+	// null from the start of an upgrade until the new version reports in.
+	reportedVersion?: string | null;
+	// Returned by the CM on a Fabric-managed cluster (the host manager’s last `InstanceMonitoring` report) but not in the
+	// generated OpenAPI schema. Absent until the first report.
+	usedStorageGb?: number | null;
 	// The `models` entries central manager set up for the instance, with each token masked. Returned by
 	// the CM but not yet in the generated OpenAPI schema.
 	modelsConfig?: unknown;

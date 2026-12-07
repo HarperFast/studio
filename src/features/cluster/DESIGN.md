@@ -287,3 +287,44 @@ central manager would refuse.
 
 Nothing here can see whether a member runs the LMDB storage engine, where `lock()` doesn't work at all; central manager
 doesn't check that either, so the page says it instead.
+
+## Instance CPU and memory come from one cluster-wide analytics read
+
+The usage readings in the Instances table's CPU and Memory columns cost two requests a minute for the whole cluster,
+not one per row. [`getClusterInstanceUsage.ts`](../../integrations/api/instance/status/getClusterInstanceUsage.ts) sends one
+`get_analytics` for `resource-usage` (process CPU time per period, in cores) and one for `main-thread-utilization`
+(which carries `process.memoryUsage()`, so RSS) through central manager's cluster proxy, each over the last five
+minutes. Harper aggregates about once a minute, so polling faster would only repeat the same rows.
+
+Three facts about Harper shape it, verified against a 5.4.3 cluster on stage:
+
+- **Fabric doesn't replicate `hdb_analytics`.** A plain query returns only the node the proxy picked.
+  `replicated: true` fans the read out to every peer and merges the rows
+  ([`read.ts#L86-L87`](https://github.com/HarperFast/harper/blob/bf042750f1fe0fc4803bf49829114e0395ab826d/resources/analytics/read.ts#L86-L87)); Harper skips the fan-out when the table does replicate, so the flag is
+  safe either way.
+- **Before 5.2.0 (and 5.1.20 on the 5.1 line), a time-windowed read scanned the metric's whole history**, up to a
+  year of rows, because the planner drove it off the `metric` index instead of the primary-key window
+  ([harper#1796](https://github.com/HarperFast/harper/issues/1796), fixed at [`read.ts#L203`](https://github.com/HarperFast/harper/blob/bf042750f1fe0fc4803bf49829114e0395ab826d/resources/analytics/read.ts#L203)).
+  The fan-out reaches every node, so the read waits until every member's `version` and central manager's
+  `reportedVersion` are both on a fixed build. A null `reportedVersion`, which central manager sets for the length
+  of an upgrade, counts as not fixed.
+- **Each row's `node` is Harper's hostname, which on Fabric is the instance's `replicationFqdn`** (for example
+  `q9l-us-east1-b-1.<cluster>.harperfabric.com`), not its `instanceFqdn`.
+
+CPU is the period-weighted mean of `cpuUtilization` over the window (Harper rounds it to 0.01 cores per cycle, and
+cycles alternate between 30 and 90 seconds), divided by the plan's `cpuCores`; it can pass 100% while an instance
+bursts. Memory is the newest RSS sample over the plan's `memoryMb`. RSS leaves out the page cache the storage engine
+leans on, so it reads lower than the container's own accounting.
+
+Central manager's operation proxy needs update permission on the cluster and logs every call in `ProxiedRequestLog`
+([`Cluster.js#L676`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L676), [`#L733`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L733)), so members without it see only each instance's allotment rather than
+a poll into a 403. The usage rides on the row data, not in the column definitions: `flexRender` mounts each column's
+`cell` function as a component, so rebuilding the columns on every refresh would remount every row and restart its
+`get_status` poll.
+
+Storage costs no request at all: central manager's cluster GET copies each instance's `usedStorageGb` from its
+`InstanceMonitoring` record
+([`Cluster.js#L372-L377`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L372-L377)),
+which the host manager fills from `xfs_quota` in base-10 GB, the same unit as the `storageGb` quota
+([`monitoringController.js#L607-L609`](https://github.com/HarperFast/host-manager/blob/393319c361dd1685bb8ae1b44ea7efbc4831afdc/src/controllers/monitoringController.js#L607-L609)).
+It is absent until the first report.

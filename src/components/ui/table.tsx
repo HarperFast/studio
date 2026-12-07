@@ -77,6 +77,34 @@ export function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
 	);
 }
 
+export function TableSortButton<TData extends RowData>({
+	header,
+	className,
+	children,
+	...props
+}: React.ComponentProps<'button'> & { header: Header<TData> }) {
+	const sorted = header.column.getIsSorted();
+	return (
+		<Button
+			type="button"
+			variant="ghost"
+			{...props}
+			className={cn(
+				'rounded-none min-w-0',
+				!sorted || sorted === 'asc' ? 'cursor-n-resize' : 'cursor-s-resize',
+				className,
+			)}
+		>
+			<span className="truncate">{children}</span>
+			{sorted === 'asc'
+				? <ArrowUp className="shrink-0" />
+				: sorted === 'desc'
+				? <ArrowDown className="shrink-0" />
+				: <ArrowUpDown className="shrink-0 text-gray-600" />}
+		</Button>
+	);
+}
+
 export function TableHeadSortable<TData extends RowData>({
 	header,
 	children,
@@ -165,24 +193,9 @@ export function TableHeadSortable<TData extends RowData>({
 				<HeadTitleTooltip content={titleTooltip}>
 					{enableSorting
 						? (
-							<Button
-								type="button"
-								variant="ghost"
-								className={cn(
-									'rounded-none min-w-0',
-									!header.column.getIsSorted() || header.column.getIsSorted() === 'asc'
-										? 'cursor-n-resize'
-										: 'cursor-s-resize',
-								)}
-								onClick={onClickSort}
-							>
-								<span className="truncate">{content}</span>
-								{header.column.getIsSorted() === 'asc'
-									? <ArrowUp className="shrink-0" />
-									: header.column.getIsSorted() === 'desc'
-									? <ArrowDown className="shrink-0" />
-									: <ArrowUpDown className="shrink-0 text-gray-600" />}
-							</Button>
+							<TableSortButton header={header} onClick={onClickSort}>
+								{content}
+							</TableSortButton>
 						)
 						: <span className="truncate" tabIndex={titleTooltip ? 0 : undefined}>{content}</span>}
 				</HeadTitleTooltip>

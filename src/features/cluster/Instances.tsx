@@ -3,6 +3,7 @@ import { SubNavMenu } from '@/components/SubNavMenu';
 import { TextLoadingSkeleton } from '@/components/TextLoadingSkeleton';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { isStoppedOrTransitioning, renderBadgeStatusVariant } from '@/components/ui/utils/badgeStatus';
 import { deletedClusterStatuses } from '@/config/clusterStatuses';
 import { InstanceCloneProgress } from '@/features/cluster/components/CloneProgress';
@@ -15,18 +16,44 @@ import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
 import { byInstanceFqdnThenPort } from '@/lib/arrays/sort/byInstanceFqdnThenPort';
 import { getRestartState } from '@/lib/restart/restartTracker';
 import { capitalizeWords } from '@/lib/string/capitalizeWords';
+import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
 import { ColumnDef } from '@/lib/table';
 import { getInstanceAddress } from '@/lib/urls/getOperationsUrlForInstance';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { LifeBuoyIcon } from 'lucide-react';
-import { useMemo } from 'react';
+import { LifeBuoyIcon, SearchIcon } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { EmptyCluster } from './EmptyCluster';
 import { InstanceActionsMenu } from './InstanceActionsMenu';
 import { InstanceLogInCell } from './InstanceLogInCell';
 import { InstanceRowContextMenu } from './InstanceRowContextMenu';
 import { InstanceStatusCell } from './InstanceStatusCell';
+import { InstanceCpuCell, InstanceMemoryCell, InstanceStorageCell, reportedStorageGb } from './InstanceUsageCell';
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
+import { InstanceUsage, useClusterInstanceUsage } from './useClusterInstanceUsage';
+
+/** `usage` is undefined where it isn't shown at all. */
+type InstanceRow = Instance & { usage: InstanceUsage | undefined };
+
+function instanceUrl(instance: Instance) {
+	const fqdn = getInstanceAddress(instance);
+	return fqdn
+		? calculateInstanceFQDN({
+			secure: instance.operationsApiSecure ? 'true' : 'false',
+			port: instance.operationsApiPort,
+			fqdn,
+		})
+		: undefined;
+}
+
+export function instanceMatchesFilter(instance: Instance, filter: string) {
+	const needle = filter.trim().toLowerCase();
+	if (!needle) {
+		return true;
+	}
+	return [instance.name, instance.instanceFqdn, instanceUrl(instance)]
+		.some((value) => value?.toLowerCase().includes(needle));
+}
 
 export function Instances() {
 	const { clusterId }: { clusterId: string } = useParams({ strict: false });
@@ -34,8 +61,45 @@ export function Instances() {
 		getClusterInfoQueryOptions(clusterId, true),
 	);
 	const isSelfManaged = clusterIsSelfManaged(cluster);
+	const [filter, setFilter] = useState('');
 
-	const columns: ColumnDef<Instance>[] = useMemo(
+	const restartVersion = useRestartTrackerVersion();
+	const instances = useMemo(
+		() => {
+			if (!cluster?.instances) {
+				return [];
+			}
+			return cluster.instances
+				.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
+				// Central manager never hears of a Studio-driven Harper `restart`, so its status still
+				// reads RUNNING; the override also stops each cell polling an instance that is down.
+				.map(instance =>
+					getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
+						? { ...instance, status: 'RESTARTING' }
+						: instance
+				)
+				.sort(byInstanceFqdnThenPort);
+		},
+		[cluster, restartVersion],
+	);
+	const filteredInstances = useMemo(
+		() => instances.filter((instance) => instanceMatchesFilter(instance, filter)),
+		[instances, filter],
+	);
+	// Every member, not just the filtered rows: the usage read reaches all of them.
+	const usage = useClusterInstanceUsage({ clusterId, instances, isSelfManaged });
+	// Usage rides on the rows rather than in the column definitions: `flexRender` mounts each `cell` function as a
+	// component, so rebuilding the columns every minute would remount every cell and restart each row's status poll.
+	const rows = useMemo(
+		(): InstanceRow[] =>
+			filteredInstances.map((instance) => ({
+				...instance,
+				usage: usage.visible ? usage.usageFor(instance) : undefined,
+			})),
+		[filteredInstances, usage],
+	);
+
+	const columns: ColumnDef<InstanceRow>[] = useMemo(
 		() =>
 			([
 				{
@@ -49,25 +113,19 @@ export function Instances() {
 					),
 				},
 				isSelfManaged && {
-					accessorKey: 'instanceFqdn',
+					id: 'url',
+					accessorFn: instanceUrl,
 					size: 90,
 					header: 'URL',
-					cell: (cell) => {
-						const fqdn = getInstanceAddress(cell.row.original);
-						if (!fqdn) {
-							return <span className="text-muted-foreground text-sm">—</span>;
-						}
-						return calculateInstanceFQDN({
-							secure: cell.row.original.operationsApiSecure ? 'true' : 'false',
-							port: cell.row.original.operationsApiPort,
-							fqdn,
-						});
-					},
+					enableSorting: true,
+					sortUndefined: 'last',
+					cell: (cell) => cell.getValue() ?? <span className="text-muted-foreground text-sm">—</span>,
 				},
 				!isSelfManaged && {
 					accessorKey: 'name',
 					size: 90,
 					header: 'Name',
+					enableSorting: true,
 				},
 				// Self-hosted instances aren't monitored from here — no status column, and no per-instance
 				// status requests (InstanceStatusCell polls each instance's operations API).
@@ -76,6 +134,7 @@ export function Instances() {
 					header: 'Status',
 					size: 1,
 					minSize: 1,
+					enableSorting: true,
 					cell: (cell) => {
 						const status = cell.getValue() as string;
 						return (
@@ -97,50 +156,53 @@ export function Instances() {
 						);
 					},
 				},
+				// Each resource is one column: the reading over what it's measured against. They sort by how full they
+				// are, and sit before Version, which changes least.
+				!isSelfManaged && {
+					id: 'storage',
+					accessorFn: (instance) => {
+						const used = reportedStorageGb(instance);
+						return instance.storageGb && used !== undefined ? used / instance.storageGb : undefined;
+					},
+					size: 1,
+					minSize: 1,
+					header: 'Storage',
+					enableSorting: true,
+					sortUndefined: 'last',
+					cell: (cell) => <InstanceStorageCell instance={cell.row.original} />,
+				},
+				!isSelfManaged && {
+					id: 'cpu',
+					// Without usage the allotment is all there is to sort by.
+					accessorFn: usage.visible
+						? ({ usage }) => usage?.kind === 'measured' ? usage.cpuPercent ?? usage.cpuCoresUsed : undefined
+						: ({ cpuCores }) => cpuCores,
+					size: 1,
+					minSize: 1,
+					header: 'CPU',
+					enableSorting: true,
+					sortUndefined: 'last',
+					cell: (cell) => <InstanceCpuCell instance={cell.row.original} usage={cell.row.original.usage} />,
+				},
+				!isSelfManaged && {
+					id: 'memory',
+					accessorFn: usage.visible
+						? ({ usage }) => usage?.kind === 'measured' ? usage.memoryPercent ?? usage.rssBytes : undefined
+						: ({ memoryMb }) => memoryMb,
+					size: 1,
+					minSize: 1,
+					header: 'Memory',
+					enableSorting: true,
+					sortUndefined: 'last',
+					cell: (cell) => <InstanceMemoryCell instance={cell.row.original} usage={cell.row.original.usage} />,
+				},
 				!isSelfManaged && {
 					accessorKey: 'version',
 					size: 1,
 					minSize: 1,
 					header: 'Version',
-				},
-				!isSelfManaged && {
-					accessorKey: 'storageGb',
-					size: 1,
-					minSize: 1,
-					header: 'Storage',
-					cell: (cell) => {
-						const value = cell.getValue() as number;
-						return `${value} GB`; // This is already in GB
-					},
-				},
-				!isSelfManaged && {
-					accessorKey: 'usedStorageGb',
-					size: 1,
-					minSize: 1,
-					header: 'Used Storage',
-					cell: (cell) => {
-						const value = cell.getValue();
-						return value === undefined ? '-' : `${value} GB`;
-					},
-				},
-				!isSelfManaged && {
-					accessorKey: 'cpuCores',
-					size: 1,
-					minSize: 1,
-					header: 'Cores/Threads',
-					cell: (cell) => {
-						return <>{cell.row.original.cpuCores} / {cell.row.original.threads}</>;
-					},
-				},
-				!isSelfManaged && {
-					accessorKey: 'memoryMb',
-					size: 1,
-					minSize: 1,
-					header: 'Memory',
-					cell: (cell) => {
-						const value = cell.getValue() as number;
-						return `${value / 1024} GB`; // The value is in MiB since that's how memory is sold, but alwayas says MB or GB instead of MiB or GiB
-					},
+					enableSorting: true,
+					sortFn: (a, b) => compareVersions(a.original.version ?? '', b.original.version ?? ''),
 				},
 				{
 					id: 'instanceMenu',
@@ -152,28 +214,10 @@ export function Instances() {
 						</div>
 					),
 				},
-			] satisfies Array<ColumnDef<Instance> | false>).filter(excludeFalsy),
-		[isSelfManaged],
+			] satisfies Array<ColumnDef<InstanceRow> | false>).filter(excludeFalsy),
+		[isSelfManaged, usage.visible],
 	);
-	const restartVersion = useRestartTrackerVersion();
-	const instances = useMemo(
-		() => {
-			if (!cluster?.instances) {
-				return [];
-			}
-			return cluster.instances
-				.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
-				// Central manager never hears of a Studio-driven Harper `restart`, so its status still
-				// reads RUNNING; the override also stops each cell polling an instance that is down.
-				.map(instance =>
-					getRestartState(instance.id)?.reach === 'down' && !isStoppedOrTransitioning(instance.status)
-						? { ...instance, status: 'RESTARTING' }
-						: instance
-				)
-				.sort(byInstanceFqdnThenPort);
-		},
-		[cluster, restartVersion],
-	);
+	const filterLabel = isSelfManaged ? 'Filter instances by URL' : 'Filter instances by name';
 	return (
 		<>
 			<SubNavMenu />
@@ -184,15 +228,35 @@ export function Instances() {
 							? <TextLoadingSkeleton />
 							: instances.length
 							? (
-								<DataTable
-									data={instances}
-									columns={columns}
-									renderRowWrapper={(instance, row) => (
-										<InstanceRowContextMenu instance={instance} isSelfManaged={isSelfManaged}>
-											{row}
-										</InstanceRowContextMenu>
-									)}
-								/>
+								<>
+									<div className="w-full max-w-xs p-4 pb-0">
+										<div className="relative">
+											<SearchIcon
+												className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+												aria-hidden="true"
+											/>
+											<Input
+												type="search"
+												aria-label={filterLabel}
+												placeholder={filterLabel}
+												className="pl-9"
+												value={filter}
+												onChange={(event) => setFilter(event.target.value)}
+											/>
+										</div>
+									</div>
+									<DataTable
+										data={rows}
+										columns={columns}
+										getRowId={(instance) => instance.id}
+										emptyMessage={`No instances match “${filter.trim()}”.`}
+										renderRowWrapper={(instance, row) => (
+											<InstanceRowContextMenu instance={instance} isSelfManaged={isSelfManaged}>
+												{row}
+											</InstanceRowContextMenu>
+										)}
+									/>
+								</>
 							)
 							: <EmptyCluster />}
 					</CardContent>
