@@ -218,6 +218,8 @@ beforeEach(() => {
 	provisioningAccountDropped = false;
 	ownerIsSuperUser = true;
 	sealedNode.reset();
+	vi.mocked(getListUsers).mockReset();
+	vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername)]);
 	fetchClusterKey.mockResolvedValue(CLUSTER_KEY);
 	runSealedOperation.mockImplementation((params: Parameters<SealedNode['run']>[0]) => sealedNode.run(params));
 	onInstanceLoginSubmit.mockReset();
@@ -307,12 +309,58 @@ describe(useInstanceResetPasswordMutation, () => {
 		expect(user?.username).toBe(defaultClusterUsername);
 	});
 
-	describe('when an earlier attempt created the admin but never dropped the setup account', () => {
+	describe('when an earlier attempt already left an admin and never dropped the setup account', () => {
+		const EARLIER = 'earlier@example.com';
+
+		it("adopts the form's admin without adding it again, then drops the setup account", async () => {
+			vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername), localUser(OWNER)]);
+
+			const { user } = await resetPassword(OWNER);
+
+			expect(user?.username).toBe(OWNER);
+			expect(onAddUserSubmit).not.toHaveBeenCalled();
+			expect(vi.mocked(onAlterUser).mock.calls).toEqual([
+				[expect.objectContaining({ username: OWNER, password: 'new-password' })],
+			]);
+			expect(vi.mocked(onDeleteUser).mock.invocationCallOrder[0]).toBeGreaterThan(
+				vi.mocked(onAlterUser).mock.invocationCallOrder[0],
+			);
+			expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
+		});
+
+		it.each([
+			['a new username', OWNER],
+			['the setup account', defaultClusterUsername],
+		])('refuses %s beside it, changing nothing', async (_, desiredUsername) => {
+			vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername), localUser(EARLIER)]);
+
+			await expect(resetPassword(desiredUsername)).rejects.toThrow(
+				`this cluster's admin user is already "${EARLIER}". Enter that username to finish.`,
+			);
+
+			expect(onAddUserSubmit).not.toHaveBeenCalled();
+			expect(onAlterUser).not.toHaveBeenCalled();
+			expect(onDeleteUser).not.toHaveBeenCalled();
+			expect(resetPasswordUpdater).not.toHaveBeenCalled();
+		});
+
+		it('does not count an inactive super user as an admin to keep', async () => {
+			vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername), localUser(EARLIER, true, false)]);
+
+			const { user } = await resetPassword(OWNER);
+
+			expect(user?.username).toBe(OWNER);
+			expect(onAddUserSubmit).toHaveBeenCalledWith(expect.objectContaining({ username: OWNER }));
+		});
+	});
+
+	describe("when an earlier attempt's admin reaches the node after setup's user list", () => {
 		let ownerPassword: string;
 
 		beforeEach(() => {
 			ownerPassword = 'first-password';
 			vi.mocked(onAddUserSubmit).mockRejectedValueOnce(conflict(`User ${OWNER} already exists`));
+			vi.mocked(getListUsers).mockResolvedValueOnce([localUser(defaultClusterUsername)]);
 			vi.mocked(getListUsers).mockResolvedValue([
 				localUser(defaultClusterUsername),
 				localUser(OWNER, ownerIsSuperUser),
@@ -355,7 +403,9 @@ describe(useInstanceResetPasswordMutation, () => {
 		it("refuses, changing nothing, when that user isn't a super user", async () => {
 			vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername), localUser(OWNER, false)]);
 
-			await expect(resetPassword(OWNER)).rejects.toThrow("already exists on this cluster but isn't a super user");
+			await expect(resetPassword(OWNER)).rejects.toThrow(
+				"already exists on this cluster but isn't an active super user",
+			);
 
 			expect(onAlterUser).not.toHaveBeenCalled();
 			expect(onDeleteUser).not.toHaveBeenCalled();
@@ -379,7 +429,8 @@ describe(useInstanceResetPasswordMutation, () => {
 
 			await expect(resetPassword(OWNER)).rejects.toBe(duplicateRoles);
 
-			expect(getListUsers).not.toHaveBeenCalled();
+			// Only setup's own read before add_user; the conflict is not an admin to adopt.
+			expect(getListUsers).toHaveBeenCalledTimes(1);
 			expect(onDeleteUser).not.toHaveBeenCalled();
 		});
 	});

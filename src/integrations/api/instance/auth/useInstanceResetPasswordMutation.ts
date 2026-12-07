@@ -93,6 +93,7 @@ async function finishSetupWithTemporaryPassword({
 		if (loginResponse.instanceClient) {
 			instanceClient = loginResponse.instanceClient;
 		}
+		const existing = existingAdminFor(await getListUsers({ instanceClient }), desiredUsername);
 		// if the usernames match, we need to alter the user...
 		if (desiredUsername === defaultClusterUsername) {
 			await onAlterUser({
@@ -101,20 +102,24 @@ async function finishSetupWithTemporaryPassword({
 				instanceClient,
 			});
 		} else {
-			// ... or create a new user!
-			try {
-				await onAddUserSubmit({
-					username: desiredUsername,
-					password: newPassword,
-					role: 'super_user',
-					active: true,
-					instanceClient,
-				});
-			} catch (err) {
-				if (!isUserAlreadyExists(err, desiredUsername)) {
-					throw err;
+			// ... or create a new user, unless an earlier attempt already did
+			if (existing) {
+				await onAlterUser({ username: desiredUsername, password: newPassword, instanceClient });
+			} else {
+				try {
+					await onAddUserSubmit({
+						username: desiredUsername,
+						password: newPassword,
+						role: 'super_user',
+						active: true,
+						instanceClient,
+					});
+				} catch (err) {
+					if (!isUserAlreadyExists(err, desiredUsername)) {
+						throw err;
+					}
+					await adoptExistingAdmin({ desiredUsername, newPassword, instanceClient });
 				}
-				await adoptExistingAdmin({ desiredUsername, newPassword, instanceClient });
 			}
 			// since we created a new user, we should log in with the new one
 			loginResponse = await onInstanceLoginSubmit({
@@ -210,35 +215,12 @@ async function finishSetupSealed(
 			visibleFields: SETUP_VISIBLE_FIELDS,
 		});
 
-	// An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
-	// name would leave a super user nobody meant to keep.
 	const writeAdmin = async (afterConflict: boolean): Promise<void> => {
 		const listed = (await seal({ operation: 'list_users' })).body;
 		if (!Array.isArray(listed)) {
 			throw new Error("Couldn't finish setup: the cluster's user list could not be read.");
 		}
-		const users = listed as LocalUser[];
-		const existing = users.find((user) => user.username === desiredUsername);
-		const existingIsAdmin = existing?.role?.permission?.super_user === true && !!existing.active;
-		// A new name, or the provisioning account kept, beside an earlier attempt's admin is refused; an admin an attempt
-		// made is adopted, so a cluster where overlapping attempts left two can still finish with either.
-		const earlierAdmin = !(existingIsAdmin && desiredUsername !== defaultClusterUsername)
-			&& users.find((user) =>
-				user.role?.permission?.super_user === true
-				&& user.active
-				&& user.username !== defaultClusterUsername
-			);
-		if (earlierAdmin) {
-			throw new Error(
-				`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
-			);
-		}
-		// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
-		if (existing && !existingIsAdmin) {
-			throw new Error(
-				`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
-			);
-		}
+		const existing = existingAdminFor(listed as LocalUser[], desiredUsername);
 		if (desiredUsername === defaultClusterUsername && !existing) {
 			throw new Error(
 				"Couldn't finish setup: this cluster has no HDB_ADMIN account to set the password on. Contact support to reset this cluster's setup.",
@@ -361,21 +343,46 @@ function assertSignedInAsAdmin(user: LocalUser, desiredUsername: string): void {
 	}
 }
 
+const isActiveAdmin = (user: LocalUser) => user.role?.permission?.super_user === true && !!user.active;
+
 /**
- * `add_user` found the form's admin already there: an earlier attempt created it and stopped before dropping the setup
- * account. That account still signs in, so it sets the typed password, and the sign-in that follows proves it. Signing
- * in first instead would not tell the admin apart where Fabric Connect is the fallback: it still resolves to the setup
- * account.
+ * An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
+ * name would leave a super user nobody meant to keep. Returns the form's user when it already exists as an active
+ * super user, to adopt; throws when the form names anyone else beside such an admin. Two overlapping attempts can each
+ * leave one, and either may then finish.
+ */
+function existingAdminFor(users: LocalUser[], desiredUsername: string): LocalUser | undefined {
+	const existing = users.find((user) => user.username === desiredUsername);
+	const existingIsAdmin = !!existing && isActiveAdmin(existing);
+	const earlierAdmin = !(existingIsAdmin && desiredUsername !== defaultClusterUsername)
+		&& users.find((user) => isActiveAdmin(user) && user.username !== defaultClusterUsername);
+	if (earlierAdmin) {
+		throw new Error(
+			`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
+		);
+	}
+	// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
+	if (existing && !existingIsAdmin) {
+		throw new Error(
+			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
+		);
+	}
+	return existing;
+}
+
+/**
+ * `add_user` found the form's admin already there: an earlier attempt's copy reached the node after setup's list. The
+ * setup account still signs in, so it sets the typed password, and the sign-in that follows proves it. Signing in first
+ * instead would not tell the admin apart where Fabric Connect is the fallback: it still resolves to the setup account.
  */
 async function adoptExistingAdmin(
 	{ desiredUsername, newPassword, instanceClient }: Pick<FormCredentials, 'desiredUsername' | 'newPassword'> & {
 		instanceClient: AxiosInstance;
 	},
 ): Promise<void> {
-	const existing = (await getListUsers({ instanceClient })).find((user) => user.username === desiredUsername);
-	if (existing?.role?.permission?.super_user !== true) {
+	if (!existingAdminFor(await getListUsers({ instanceClient }), desiredUsername)) {
 		throw new Error(
-			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't a super user. Choose another username.`,
+			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but the user list doesn't show it. Try again.`,
 		);
 	}
 	await onAlterUser({ username: desiredUsername, password: newPassword, instanceClient });

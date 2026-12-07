@@ -131,10 +131,11 @@ node resolves, so `authStore` pins the connection to its token's user (`subject`
 anyone else, where an ordinary connection takes whoever the proxy resolves. Only a claim or a sign-out replaces that
 connection: an ordinary connect that fails before claiming leaves it alone.
 
-A retry reads the cluster's state the same way, from that first `list_users`. A super user an earlier attempt created
-under another name stops setup from adding a new name, or keeping `HDB_ADMIN`, and names it: setup finishes with an
-admin an attempt made, never beside it, and an admin the form names is adopted even where overlapping attempts left two,
-so a retry from one browser never leaves a super user nobody meant to keep. That is the contract, not one admin under
+A retry reads the cluster's state the same way, from that first `list_users`, and both paths apply one rule to it
+(`existingAdminFor`). A super user an earlier attempt created under another name stops setup from adding a new name, or
+keeping `HDB_ADMIN`, and names it: setup finishes with an admin an attempt made, never beside it, and an admin the form
+names is adopted even where overlapping attempts left two, so a retry from one browser never leaves a super user nobody
+meant to keep. That is the contract, not one admin under
 every interleaving: two setups running at once are not serialized, as on the `tempPassword` path, and neither is a retry
 sent to a new leader before an earlier attempt's admin replicated to it. Closing those needs a claim held outside the
 browser, in central manager or in a Harper setup operation. A sign-out of the cluster stops setup before its next
@@ -183,11 +184,14 @@ cluster out again, since setup is still pending; its logout is best effort, so t
 step's own.
 
 An attempt that stopped after `add_user` but before `drop_user` looks different: the temporary password still signs
-in, and `add_user` answers "User … already exists". Setup then adopts that user, but only if `list_users` reports it as
-a super user. It sets the typed password on it with `alter_user` as `HDB_ADMIN`, which still can, and the usual sign-in
-as the new admin then proves the password. It does not sign in first to see whether the old password matches: where
-the sign-in falls back to Fabric Connect, that still resolves to `HDB_ADMIN` and could not confirm the admin. Then it
-drops `HDB_ADMIN` and sends the PATCH as usual. It never alters or drops any other user.
+in. Setup reads `list_users` as `HDB_ADMIN` before writing and applies the sealed path's rule (`existingAdminFor`): the
+form's name, already an active super user, is adopted, and a new name, or keeping `HDB_ADMIN`, beside an earlier
+attempt's admin is refused and names that admin. An `add_user` answering "User … already exists" (a copy that arrived
+after the list) reads the list again and adopts it the same way. Adopting sets the typed password with `alter_user` as
+`HDB_ADMIN`, which still can, and the usual sign-in as the new admin then proves the password. It does not sign in first
+to see whether the old password matches: where the sign-in falls back to Fabric Connect, that still resolves to
+`HDB_ADMIN` and could not confirm the admin. Then it drops `HDB_ADMIN` and sends the PATCH as usual. It never alters or
+drops any other user.
 
 ## A terminated cluster keeps only its overview and usage
 
