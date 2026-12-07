@@ -6,6 +6,7 @@ import {
 	findDirective,
 	isListType,
 	stringArgValue,
+	TableModel,
 } from '@/features/instance/applications/lib/schema/types';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { APIDirectoryEntry, APIFileEntry, getComponents } from '@/integrations/api/instance/applications/getComponents';
@@ -32,9 +33,56 @@ export interface SchemaRelationship {
 /** database → table → relationships declared for that table. */
 export type SchemaRelationshipMap = Record<string, Record<string, SchemaRelationship[]>>;
 
+/** As `?open=` in the Applications editor addresses a file. */
+export interface SchemaFile {
+	project: string;
+	file: string;
+}
+
+export type SchemaTableFileMap = Record<string, Record<string, SchemaFile[]>>;
+
+interface SchemaTable {
+	table: TableModel;
+	tableName: string;
+	database: string;
+}
+
+interface ComponentSchema extends SchemaFile {
+	tables: SchemaTable[];
+}
+
 const DEFAULT_DATABASE = 'data';
 /** Backstop against pathological component trees; a real instance has a handful of schemas. */
 const MAX_SCHEMA_FILES = 25;
+
+function getComponentSchemasQueryOptions(params: InstanceClientIdConfig) {
+	return queryOptions({
+		queryKey: [params.entityId, 'component-schemas'] as const,
+		staleTime: 60_000,
+		retry: false,
+		structuralSharing: false,
+		queryFn: async (): Promise<ComponentSchema[]> => {
+			// Best-effort: browse must keep working for users who can't read component files
+			// (or on servers without these operations), so any failure yields no sources.
+			try {
+				const tree = await getComponents(params);
+				const files = collectGraphqlFiles(tree).slice(0, MAX_SCHEMA_FILES);
+				const sources = await Promise.all(
+					files.map((schemaFile) =>
+						getComponentFile({ ...params, ...schemaFile })
+							.then(({ message }) =>
+								typeof message === 'string' ? { ...schemaFile, tables: schemaTables(message) } : undefined
+							)
+							.catch(() => undefined)
+					),
+				);
+				return sources.filter((source) => source !== undefined);
+			} catch {
+				return [];
+			}
+		},
+	});
+}
 
 export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfig & { enabled?: boolean }) {
 	return queryOptions({
@@ -45,24 +93,22 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 		// sets the prototype instead of staying an entry.
 		structuralSharing: false,
 		enabled: params.enabled !== false,
-		queryFn: async (): Promise<SchemaRelationshipMap> => {
-			// Best-effort: browse must keep working for users who can't read component files
-			// (or on servers without these operations), so any failure yields an empty map.
-			try {
-				const tree = await getComponents(params);
-				const files = collectGraphqlFiles(tree).slice(0, MAX_SCHEMA_FILES);
-				const sources = await Promise.all(
-					files.map(({ project, file }) =>
-						getComponentFile({ ...params, project, file })
-							.then((response) => response.message)
-							.catch(() => undefined)
-					),
-				);
-				return parseSchemaRelationships(sources.filter((source): source is string => typeof source === 'string'));
-			} catch {
-				return {};
-			}
-		},
+		queryFn: async ({ client }): Promise<SchemaRelationshipMap> =>
+			relationshipMap(
+				(await client.fetchQuery(getComponentSchemasQueryOptions(params))).flatMap(({ tables }) => tables),
+			),
+	});
+}
+
+export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig & { enabled?: boolean }) {
+	return queryOptions({
+		queryKey: [params.entityId, 'schema-table-files'] as const,
+		staleTime: 60_000,
+		retry: false,
+		structuralSharing: false,
+		enabled: params.enabled !== false,
+		queryFn: async ({ client }): Promise<SchemaTableFileMap> =>
+			tableFileMap(await client.fetchQuery(getComponentSchemasQueryOptions(params))),
 	});
 }
 
@@ -86,8 +132,12 @@ function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ proje
 	return files;
 }
 
-/** Parse schema sources into relationship declarations, resolving type names to table names. */
+/** For tests: production builds this map from the shared component-schemas query. */
 export function parseSchemaRelationships(sources: string[]): SchemaRelationshipMap {
+	return relationshipMap(sources.flatMap(schemaTables));
+}
+
+function relationshipMap(declaredTables: readonly SchemaTable[]): SchemaRelationshipMap {
 	interface ParsedTable {
 		typeName: string;
 		tableName: string;
@@ -95,35 +145,22 @@ export function parseSchemaRelationships(sources: string[]): SchemaRelationshipM
 		relationships: Array<Omit<SchemaRelationship, 'relatedTableName'> & { relatedTypeName: string }>;
 	}
 	const tables: ParsedTable[] = [];
-	for (const source of sources) {
-		const { document, ok } = parseSchema(source);
-		if (!ok) {
-			continue;
-		}
-		for (const segment of document.segments) {
-			if (segment.kind !== 'table') {
+	for (const { table, tableName, database } of declaredTables) {
+		const relationships: ParsedTable['relationships'] = [];
+		for (const field of table.fields) {
+			const relationship = findDirective(field.directives, 'relationship');
+			if (!relationship) {
 				continue;
 			}
-			const { table } = segment;
-			const tableDirective = findDirective(table.directives, 'table');
-			const tableName = stringArgValue(findArg(tableDirective, 'table')?.value) ?? table.typeName;
-			const database = stringArgValue(findArg(tableDirective, 'database')?.value) ?? DEFAULT_DATABASE;
-			const relationships: ParsedTable['relationships'] = [];
-			for (const field of table.fields) {
-				const relationship = findDirective(field.directives, 'relationship');
-				if (!relationship) {
-					continue;
-				}
-				relationships.push({
-					attribute: field.name,
-					relatedTypeName: baseTypeName(field.type),
-					isToMany: isListType(field.type),
-					from: stringArgValue(findArg(relationship, 'from')?.value),
-					to: stringArgValue(findArg(relationship, 'to')?.value),
-				});
-			}
-			tables.push({ typeName: table.typeName, tableName, database, relationships });
+			relationships.push({
+				attribute: field.name,
+				relatedTypeName: baseTypeName(field.type),
+				isToMany: isListType(field.type),
+				from: stringArgValue(findArg(relationship, 'from')?.value),
+				to: stringArgValue(findArg(relationship, 'to')?.value),
+			});
 		}
+		tables.push({ typeName: table.typeName, tableName, database, relationships });
 	}
 
 	// Without a prototype, a database or table named `__proto__` or `constructor` is an ordinary key
@@ -149,4 +186,48 @@ export function parseSchemaRelationships(sources: string[]): SchemaRelationshipM
 		}
 	}
 	return map;
+}
+
+/**
+ * For tests: production builds this map from the shared component-schemas query. A table can be declared
+ * in more than one file, so every file is kept, in the order the component tree lists them.
+ */
+export function parseSchemaTableFiles(
+	sources: ReadonlyArray<SchemaFile & { source: string }>,
+): SchemaTableFileMap {
+	return tableFileMap(sources.map(({ project, file, source }) => ({ project, file, tables: schemaTables(source) })));
+}
+
+function tableFileMap(schemas: readonly ComponentSchema[]): SchemaTableFileMap {
+	const map: SchemaTableFileMap = Object.create(null);
+	for (const { project, file, tables } of schemas) {
+		for (const { tableName, database } of tables) {
+			const files = ((map[database] ??= Object.create(null))[tableName] ??= []);
+			if (!files.some((existing) => existing.project === project && existing.file === file)) {
+				files.push({ project, file });
+			}
+		}
+	}
+	return map;
+}
+
+function schemaTables(source: string): SchemaTable[] {
+	const { document, ok } = parseSchema(source);
+	if (!ok) {
+		return [];
+	}
+	const tables: SchemaTable[] = [];
+	for (const segment of document.segments) {
+		if (segment.kind !== 'table') {
+			continue;
+		}
+		const { table } = segment;
+		const tableDirective = findDirective(table.directives, 'table');
+		tables.push({
+			table,
+			tableName: stringArgValue(findArg(tableDirective, 'table')?.value) ?? table.typeName,
+			database: stringArgValue(findArg(tableDirective, 'database')?.value) ?? DEFAULT_DATABASE,
+		});
+	}
+	return tables;
 }

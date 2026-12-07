@@ -87,6 +87,10 @@ vi.mock('@/config/useInstanceClient', () => {
 	return { useInstanceClientIdParams: () => params };
 });
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
+}));
+
 vi.mock('@/hooks/useAuth', () => ({
 	useStaffPermission: () => false,
 }));

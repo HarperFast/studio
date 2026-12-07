@@ -9,6 +9,9 @@ import { DatabaseTableView } from './DatabaseTableView';
 // The grid and React Query stay real, so a computed value has to make it from the transport into a
 // rendered cell the way it does in production.
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	const search = {};

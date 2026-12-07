@@ -11,6 +11,9 @@ import { DatabaseTableView } from './DatabaseTableView';
 // The grid and React Query stay real here, unlike DatabaseTableView.test.tsx: a query that never
 // starts only hangs against a grid that waits for one, so stubbing either side hides it.
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	const search = {};

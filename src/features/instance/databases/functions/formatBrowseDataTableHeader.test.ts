@@ -161,6 +161,34 @@ describe('formatBrowseDataTableHeader with properties describe does not list', (
 		expect(constructorColumn.meta?.relationshipInfo).toBeUndefined();
 		expect(constructorColumn.meta).toMatchObject({ unindexed: true });
 		expect(dataTableColumns.some((column) => column.header === 'toString')).toBe(true);
+		expect(constructorColumn.meta?.columnInfo).toEqual({
+			name: 'constructor',
+			type: 'String',
+			notes: ['Not indexed: no sort, and a filter reads every record'],
+		});
+	});
+});
+
+describe('formatBrowseDataTableHeader hover info', () => {
+	it('describes every kind of column: described, relationship, schema-only relationship and extra', () => {
+		const described = { ...relReview, attributes: relReview.attributes.slice(0, 3) };
+		const infoMap = getRelationshipInfoMap(described, tables, [
+			{ attribute: 'product', relatedTableName: 'RelProduct', isToMany: false, from: 'productId' },
+		]);
+		const { dataTableColumns } = formatBrowseDataTableHeader(described, infoMap, [{
+			attribute: 'color',
+			type: 'String',
+		}]);
+		const info = Object.fromEntries(dataTableColumns.map((column) => [column.header, column.meta?.columnInfo]));
+		expect(Object.keys(info)).toEqual(['id', 'productId', 'comments', 'product', 'color']);
+		expect(info.id).toEqual({
+			name: 'id',
+			type: 'ID',
+			notes: ['Primary key', 'Indexed: sortable, and most filters use the index'],
+		});
+		expect(info.product).toMatchObject({ name: 'product', type: 'RelProduct' });
+		expect(info.product?.notes).toContain('Holds the RelProduct key in productId');
+		expect(info.color).toEqual({ name: 'color', notes: [expect.stringMatching(/^Not declared in the schema/)] });
 	});
 });
 
@@ -196,7 +224,7 @@ describe('formatBrowseDataTableHeader filters on columns no index covers', () =>
 
 	it('offers no filter on binary content', () => {
 		expect(byHeader().photo.enableColumnFilter).toBe(false);
-		expect(byHeader().photo.meta).toBeUndefined();
+		expect(byHeader().photo.meta).toEqual({ columnInfo: expect.objectContaining({ name: 'photo' }) });
 	});
 });
 
@@ -219,7 +247,7 @@ describe('formatBrowseDataTableHeader vector columns', () => {
 	it('offers neither a sort nor a filter on an HNSW column', () => {
 		expect(columns().embedding.enableSorting).toBe(false);
 		expect(columns().embedding.enableColumnFilter).toBe(false);
-		expect(columns().embedding.meta).toBeUndefined();
+		expect(columns().embedding.meta).toEqual({ columnInfo: expect.objectContaining({ name: 'embedding' }) });
 	});
 
 	it('still sorts and filters on an ordinary index, which 4.7 describes as {}', () => {

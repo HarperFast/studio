@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { createElement, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useExportTableCsv } from './useExportTableCsv';
+import { useExportTable } from './useExportTable';
 
 type GetAttribute = string | { name: string; select: string[] };
 interface Body {
@@ -111,20 +111,34 @@ afterEach(() => {
 	instance.computed = {};
 });
 
-async function exportWith(params: Partial<Parameters<ReturnType<typeof useExportTableCsv>['exportCsv']>[0]>) {
+async function exportWith(params: Partial<Parameters<ReturnType<typeof useExportTable>['exportTable']>[0]>) {
 	const queryClient = new QueryClient();
 	const wrapper = ({ children }: { children: ReactNode }) =>
 		createElement(QueryClientProvider, { client: queryClient }, children);
-	const { result } = renderHook(() => useExportTableCsv(), { wrapper });
-	await act(() => result.current.exportCsv({ databaseName: 'punch', tableName: 'Thing', primaryKey: 'id', ...params }));
+	const { result } = renderHook(() => useExportTable(), { wrapper });
+	await act(() =>
+		result.current.exportTable({
+			format: 'csv',
+			databaseName: 'punch',
+			tableName: 'Thing',
+			primaryKey: 'id',
+			...params,
+		})
+	);
 	const searchCall = post.mock.calls.find((call) => call[1].operation.startsWith('search_by_'));
 	const [, body, config] = searchCall as unknown as [string, Body, { responseType?: string; headers?: object }];
 	expect(createObjectURL).toHaveBeenCalledTimes(1);
-	const csv = await createObjectURL.mock.calls[0][0].text();
-	return { body, config, csv };
+	const blob = createObjectURL.mock.calls[0][0];
+	const csv = await blob.text();
+	return { body, config, csv, type: blob.type, download: downloadName() };
 }
 
-describe('useExportTableCsv', () => {
+function downloadName() {
+	const click = vi.mocked(HTMLAnchorElement.prototype.click);
+	return (click.mock.contexts.at(-1) as HTMLAnchorElement | undefined)?.getAttribute('download');
+}
+
+describe('useExportTable', () => {
 	it('writes every record property, declared or not, after the computed value, on the unfiltered export', async () => {
 		instance.records = thingRecords;
 		instance.computed = { totalPrice };
@@ -187,5 +201,50 @@ describe('useExportTableCsv', () => {
 		instance.body = '[{"id":"w2","big":98765432109876543210}]';
 		const { csv } = await exportWith({ tableName: 'Wide', instanceTable: plain });
 		expect(csv).toBe('"id","name","big"\n"w2",,"98765432109876543210"\n');
+	});
+});
+
+describe('useExportTable as JSON', () => {
+	it("writes Harper's answer to the same select, as it came", async () => {
+		instance.records = thingRecords;
+		instance.computed = { totalPrice };
+		const { body, config, csv: json, type, download } = await exportWith({ format: 'json', instanceTable: thing });
+		expect(body.operation).toBe('search_by_value');
+		expect(body.get_attributes).toEqual(['totalPrice', '*']);
+		expect(config.responseType).toBe('text');
+		expect(type).toBe('application/json');
+		expect(download).toMatch(/^punch\.Thing\..+\.json$/);
+		expect(JSON.parse(json)).toEqual(thingRecords.map((record) => ({ ...record, totalPrice: totalPrice(record) })));
+	});
+
+	it('exports the filtered result set when a filter is applied', async () => {
+		const conditions = [{ search_attribute: 'price', search_type: 'greater_than' as const, search_value: 0 }];
+		const { body } = await exportWith({ format: 'json', instanceTable: thing, conditions, allowFullScan: true });
+		expect(body.operation).toBe('search_by_conditions');
+		expect(body.allowFullScan).toBe(true);
+	});
+
+	it('keeps the digits of an integer too large for a double, as a number', async () => {
+		instance.body = '[{"id":"w2","big":98765432109876543210}]';
+		const { csv: json } = await exportWith({ format: 'json', tableName: 'Wide', instanceTable: plain });
+		expect(json).toBe('[{"id":"w2","big":98765432109876543210}]');
+	});
+
+	it('reads no component schema, which only the CSV columns need', async () => {
+		await exportWith({ format: 'json', instanceTable: thing });
+		expect(post.mock.calls.map((call) => call[1].operation)).toEqual(['search_by_value']);
+	});
+
+	it('downloads nothing for an answer that is not a list of records', async () => {
+		instance.body = '{"error":"nope"}';
+		const queryClient = new QueryClient();
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			createElement(QueryClientProvider, { client: queryClient }, children);
+		const { result } = renderHook(() => useExportTable(), { wrapper });
+		await act(() =>
+			result.current.exportTable({ format: 'json', databaseName: 'punch', tableName: 'Thing', primaryKey: 'id' })
+		);
+		expect(createObjectURL).not.toHaveBeenCalled();
+		expect(result.current.isExporting).toBe(false);
 	});
 });

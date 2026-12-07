@@ -23,7 +23,12 @@ import { Building2, ChevronDown, LogOut, Palette, Shield, UserRound } from 'luci
 import { useMemo } from 'react';
 
 export function AccountMenu(
-	{ user, onSignOut, signingOut }: { user: User | LocalUser; onSignOut: () => void; signingOut: boolean },
+	{ user, onSignOut, signingOut, includeAdmin = true }: {
+		user: User | LocalUser;
+		onSignOut: () => void;
+		signingOut: boolean;
+		includeAdmin?: boolean;
+	},
 ) {
 	const [theme, setTheme] = useTheme();
 	const { organizationId } = useParams({ strict: false });
@@ -73,7 +78,7 @@ export function AccountMenu(
 						<DropdownMenuItem asChild>
 							<Link to="/">All organizations</Link>
 						</DropdownMenuItem>
-						{canSeeAdminSection(user) && (
+						{includeAdmin && canSeeAdminSection(user) && (
 							<DropdownMenuItem asChild>
 								<Link to="/admin">
 									<Shield className="size-4" />Admin

@@ -50,6 +50,17 @@ describe('AccountMenu', () => {
 		expect(screen.queryByRole('menuitem', { name: 'Switch organization' })).toBeNull();
 		expect(screen.queryByRole('menuitem', { name: 'Admin' })).toBeNull();
 	});
+	it('lists Admin for staff unless the header already shows it', () => {
+		const staff = { ...cloudUser, fabricRole: 'fabric_admin', staffPermissions: ['host:read'] } as User;
+		render(<AccountMenu user={staff} onSignOut={vi.fn()} signingOut={false} />);
+		open();
+		expect(screen.getByRole('menuitem', { name: 'Admin' }).getAttribute('href')).toBe('/admin');
+		cleanup();
+		render(<AccountMenu user={staff} onSignOut={vi.fn()} signingOut={false} includeAdmin={false} />);
+		open();
+		expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeTruthy();
+		expect(screen.queryByRole('menuitem', { name: 'Admin' })).toBeNull();
+	});
 	it('prevents duplicate sign-out while the existing mutation is pending', () => {
 		const signOut = vi.fn();
 		render(<AccountMenu user={cloudUser} onSignOut={signOut} signingOut />);

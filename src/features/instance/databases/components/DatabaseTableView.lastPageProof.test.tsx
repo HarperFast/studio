@@ -12,6 +12,9 @@ import { DatabaseTableView } from './DatabaseTableView';
 // The grid and React Query stay real: what retires the proof is a refetch React Query decides to
 // make, so a stubbed query would decide it for the test.
 
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useStudioConfiguration: () => ({ configuration: { navigation: {} }, isPending: false }),
+}));
 vi.mock('@tanstack/react-router', () => {
 	const params = {};
 	const search = {};

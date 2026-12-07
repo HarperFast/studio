@@ -18,6 +18,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdownMenu';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { SchemaFileLink } from '@/features/instance/databases/components/SchemaFileLink';
 import {
 	declaredRelationships,
 	describedDatabase,
@@ -49,7 +50,8 @@ import {
 	vectorAttributes,
 	vectorFilterAttribute,
 } from '@/features/instance/databases/functions/vectorAttributes';
-import { useExportTableCsv } from '@/features/instance/databases/hooks/useExportTableCsv';
+import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
+import { useSchemaFileLinks } from '@/features/instance/databases/hooks/useSchemaFileLinks';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
@@ -175,6 +177,7 @@ export function DatabaseTableView({
 	tableName: string;
 }) {
 	const allParams: {
+		organizationId?: string;
 		clusterId?: string;
 		instanceId?: string;
 	} = useParams({ strict: false });
@@ -231,6 +234,7 @@ export function DatabaseTableView({
 		getSchemaRelationshipsQueryOptions({ ...instanceParams, enabled: schemaFilesAccess === true }),
 	);
 	const schemaRelationshipsLoading = schemaRelationshipsQueryLoading || schemaFilesAccess === undefined;
+	const schemaFileLinks = useSchemaFileLinks(databaseName, tableName);
 	// Removing an attribute needs the `put` operation, added in Harper 5.3.0, and searching by text needs
 	// 5.4.2. Both are offered only from the version, read here rather than discovered by a failure. A role
 	// Harper won't tell gets a settled answer at once, not retries: neither gate blocks on it.
@@ -814,9 +818,10 @@ export function DatabaseTableView({
 	// The toolbar exports what's on screen (active filters + sort); the tree/overview export the whole
 	// table. Both go through the shared hook, which never names a relationship attribute -- resolved
 	// relationship objects don't serialize usefully into CSV cells.
-	const { exportCsv, isExporting: isExportingCSV } = useExportTableCsv();
-	const onExportCSVClicked = useCallback(() => {
-		void exportCsv({
+	const { exportTable, isExporting } = useExportTable();
+	const onExportClicked = useCallback((format: TableExportFormat) => {
+		void exportTable({
+			format,
 			databaseName,
 			tableName,
 			primaryKey,
@@ -827,7 +832,7 @@ export function DatabaseTableView({
 			databaseTables,
 		});
 	}, [
-		exportCsv,
+		exportTable,
 		databaseName,
 		tableName,
 		primaryKey,
@@ -1367,12 +1372,24 @@ export function DatabaseTableView({
 								</DropdownMenuItem>
 							)}
 							<DropdownMenuItem
-								onSelect={onExportCSVClicked}
-								disabled={isExportingCSV || !hasKnownPrimaryKey || !canReadRecords}
+								onSelect={() => onExportClicked('csv')}
+								disabled={isExporting || !hasKnownPrimaryKey || !canReadRecords}
 							>
 								<CloudDownloadIcon />
 								Export CSV
 							</DropdownMenuItem>
+							<DropdownMenuItem
+								onSelect={() => onExportClicked('json')}
+								disabled={isExporting || !hasKnownPrimaryKey || !canReadRecords}
+							>
+								<CloudDownloadIcon />
+								Export JSON
+							</DropdownMenuItem>
+							{schemaFileLinks.files.map((schemaFile) => (
+								<DropdownMenuItem key={`${schemaFile.project}/${schemaFile.file}`} asChild>
+									<SchemaFileLink links={schemaFileLinks} schemaFile={schemaFile} />
+								</DropdownMenuItem>
+							))}
 							<DropdownMenuSeparator />
 							<DropdownMenuItem className="focus:bg-primary/70 focus:text-white" onClick={toggleOnlyCached}>
 								{onlyIfCached ? <CircleCheckBigIcon className="text-green" /> : <CircleIcon />}
