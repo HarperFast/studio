@@ -34,6 +34,31 @@ const NO_VERDICT_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
  */
 export class UnconfirmedWriteError extends Error {}
 
+/**
+ * An unknown outcome Studio tried to settle by reading the records back, where the stored records matched neither
+ * the write nor what was there before. Unlike a bare unknown outcome, Harper did answer that read, so a caller may
+ * refetch what it shows without the refetch failing.
+ */
+export class ReadBackInconclusiveError extends UnconfirmedWriteError {}
+
+/**
+ * An unknown outcome that reading the records back settled: none of the write is in the stored records. Not an
+ * unknown outcome any more, so it reads as an ordinary failure with its own title.
+ */
+export class WriteNotAppliedError extends Error {
+	readonly title: string;
+
+	constructor(title: string, message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.title = title;
+	}
+}
+
+/** A write that may or may not have landed: no answer at all, or one Studio couldn't read. */
+export function isUnknownWriteOutcome(rawErr: unknown): boolean {
+	return rawErr instanceof UnconfirmedWriteError || isUnansweredWrite(rawErr);
+}
+
 /** Its failure must not read as a plain failure: it may have been applied, so a retry can apply it twice. */
 export function isUnansweredWrite(rawErr: unknown): rawErr is AxiosError {
 	if (!isAxiosError(rawErr) || !rawErr.config) {

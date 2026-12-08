@@ -1,6 +1,7 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
+import { type ReadBackOption, settleByReadBack } from './readBackWrite';
 
 interface DeleteTableRecordsData extends InstanceClientConfig {
 	databaseName: string;
@@ -65,8 +66,22 @@ export async function deleteTableRecords(
 	return data;
 }
 
+/** A delete whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function useDeleteTableRecords() {
 	return useMutation({
-		mutationFn: deleteTableRecords,
+		mutationFn: ({ readBack, ...params }: DeleteTableRecordsData & ReadBackOption) =>
+			settleByReadBack(
+				() => deleteTableRecords(params),
+				readBack,
+				params.hashValues.length === 1
+					? {
+						title: "The record wasn't deleted",
+						message: "Harper didn't confirm the delete, and the record is still stored.",
+					}
+					: {
+						title: "The records weren't deleted",
+						message: "Harper didn't confirm the delete, and the records are all still stored.",
+					},
+			),
 	});
 }

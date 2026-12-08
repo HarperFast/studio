@@ -1,0 +1,171 @@
+import {
+	isUnknownWriteOutcome,
+	ReadBackInconclusiveError,
+	UnconfirmedWriteError,
+	WriteNotAppliedError,
+} from '@/integrations/api/unansweredWrite';
+import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
+import { Decoder, Encoder } from 'cbor-x';
+import { describe, expect, it, vi } from 'vitest';
+import { searchById } from './getSearchById';
+import {
+	CONFIRMED_BY_READ_BACK,
+	INCONCLUSIVE_READ_BACK_MESSAGE,
+	READ_BACK_TIMEOUT_MS,
+	readBackFailed,
+	settleByReadBack,
+} from './readBackWrite';
+import { updateTableRecords } from './updateTableRecords';
+
+const COPY = { title: "The record wasn't updated", message: 'Your edit is still in the editor.' };
+
+function unanswered(): AxiosError {
+	const config = { data: JSON.stringify({ operation: 'update' }), headers: new AxiosHeaders() };
+	return new AxiosError('Network Error', AxiosError.ERR_NETWORK, config as InternalAxiosRequestConfig);
+}
+
+describe('settleByReadBack', () => {
+	it("passes Harper's answer through and never reads back when the write is answered", async () => {
+		const readBack = vi.fn();
+
+		await expect(settleByReadBack(async () => ({ update_hashes: [1] }), readBack, COPY)).resolves.toEqual({
+			update_hashes: [1],
+		});
+		expect(readBack).not.toHaveBeenCalled();
+	});
+
+	it('leaves an ordinary failure alone: it says what happened, so there is nothing to settle', async () => {
+		const refused = new Error('Harper refused the record');
+		const readBack = vi.fn();
+
+		await expect(settleByReadBack(() => Promise.reject(refused), readBack, COPY)).rejects.toBe(refused);
+		expect(readBack).not.toHaveBeenCalled();
+	});
+
+	it('reports success when the stored records show a write whose answer never arrived', async () => {
+		await expect(
+			settleByReadBack(() => Promise.reject(unanswered()), async () => ({ kind: 'applied' }), COPY),
+		).resolves.toBe(CONFIRMED_BY_READ_BACK);
+	});
+
+	it('turns an unknown outcome into a plain, titled failure when nothing landed', async () => {
+		const lost = new UnconfirmedWriteError("Harper's answer couldn't be read");
+
+		const error = await settleByReadBack(() => Promise.reject(lost), async () => ({ kind: 'notApplied' }), COPY)
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(WriteNotAppliedError);
+		expect(error).toMatchObject({ title: COPY.title, message: COPY.message, cause: lost });
+		// No longer an unknown outcome, so the global toast doesn't call it one.
+		expect(isUnknownWriteOutcome(error)).toBe(false);
+	});
+
+	it('keeps an unknown outcome unknown when the stored records match neither side, in the verdict’s words', async () => {
+		const error = await settleByReadBack(
+			() => Promise.reject(unanswered()),
+			async () => ({ kind: 'inconclusive', message: '1 of 2 records are still stored.' }),
+			COPY,
+		).catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(ReadBackInconclusiveError);
+		expect(isUnknownWriteOutcome(error)).toBe(true);
+		expect((error as Error).message).toBe('1 of 2 records are still stored.');
+		expect(readBackFailed(error)).toBe(false);
+
+		const generic = await settleByReadBack(
+			() => Promise.reject(unanswered()),
+			async () => ({ kind: 'inconclusive' }),
+			COPY,
+		).catch((caught: unknown) => caught);
+		expect((generic as Error).message).toBe(INCONCLUSIVE_READ_BACK_MESSAGE);
+	});
+
+	it("rethrows the write's own error when the read fails, and marks it so callers don't refetch", async () => {
+		const original = unanswered();
+
+		const error = await settleByReadBack(
+			() => Promise.reject(original),
+			() => Promise.reject(new Error('read failed too')),
+			COPY,
+		).catch((caught: unknown) => caught);
+
+		expect(error).toBe(original);
+		expect(readBackFailed(error)).toBe(true);
+		expect(readBackFailed(unanswered())).toBe(false);
+	});
+
+	it('leaves an unknown outcome as it is when nothing could identify the records', async () => {
+		const original = unanswered();
+
+		await expect(settleByReadBack(() => Promise.reject(original), undefined, COPY)).rejects.toBe(original);
+		expect(readBackFailed(original)).toBe(false);
+	});
+});
+
+describe('settling a CBOR update whose answer could not be decoded', () => {
+	const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
+	const decoder = new Decoder({ useRecords: false });
+
+	// Harper applies the update, then its answer arrives cut short: a map that promises three entries and ends inside
+	// the first key. The read-back that follows gets the stored record.
+	function client(stored: Record<string, unknown>[], seen: InternalAxiosRequestConfig[]) {
+		return axios.create({
+			baseURL: 'https://ins-1.example.com:9925/',
+			adapter: async (config) => {
+				seen.push(config);
+				const { operation } = decoder.decode(config.data as Uint8Array) as { operation: string };
+				const body = operation === 'update'
+					? Uint8Array.from([0xa3, 0x67, 0x6d, 0x65, 0x73])
+					: Uint8Array.from(encoder.encode(stored));
+				return {
+					data: body.buffer,
+					status: 200,
+					statusText: 'OK',
+					headers: new AxiosHeaders({ 'content-type': 'application/cbor' }),
+					config,
+				};
+			},
+		});
+	}
+
+	function save(instanceClient: ReturnType<typeof axios.create>, sent: Record<string, unknown>) {
+		return settleByReadBack(
+			() =>
+				updateTableRecords({
+					instanceClient,
+					databaseName: 'dev',
+					tableName: 'dog',
+					records: [sent],
+					encoding: 'cbor',
+				}),
+			async () => {
+				const { data } = await searchById(
+					instanceClient,
+					{ databaseName: 'dev', tableName: 'dog', ids: [sent.id], encoding: 'cbor' },
+					{ timeout: READ_BACK_TIMEOUT_MS },
+				);
+				return data.some((record) => record.name === sent.name) ? { kind: 'applied' } : { kind: 'notApplied' };
+			},
+			COPY,
+		);
+	}
+
+	it('confirms the save from the stored record instead of reporting an unknown outcome', async () => {
+		const seen: InternalAxiosRequestConfig[] = [];
+
+		await expect(save(client([{ id: 1, name: 'Rex' }], seen), { id: 1, name: 'Rex' })).resolves.toBe(
+			CONFIRMED_BY_READ_BACK,
+		);
+		// One write and one short read, by key.
+		expect(seen.map((config) => (decoder.decode(config.data as Uint8Array) as { operation: string }).operation))
+			.toEqual(['update', 'search_by_id']);
+		expect(seen[0].timeout).toBe(0);
+		expect(seen[1].timeout).toBe(READ_BACK_TIMEOUT_MS);
+	});
+
+	it('says the save did not land when the stored record still holds the old value', async () => {
+		await expect(save(client([{ id: 1, name: 'Fido' }], []), { id: 1, name: 'Rex' })).rejects.toBeInstanceOf(
+			WriteNotAppliedError,
+		);
+	});
+});

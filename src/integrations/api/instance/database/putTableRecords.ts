@@ -2,6 +2,7 @@ import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
+import { type ReadBackOption, RECORD_EDIT_NOT_APPLIED, settleByReadBack } from './readBackWrite';
 import { postOperation, type RecordEncoding } from './recordEncoding';
 
 /**
@@ -128,8 +129,10 @@ export function describeIncompletePut(
 	};
 }
 
+/** A write whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function usePutTableRecords() {
 	return useMutation({
-		mutationFn: putTableRecords,
+		mutationFn: ({ readBack, ...params }: PutTableRecordsData & ReadBackOption) =>
+			settleByReadBack(() => putTableRecords(params), readBack, RECORD_EDIT_NOT_APPLIED),
 	});
 }

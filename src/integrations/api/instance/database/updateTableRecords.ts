@@ -1,6 +1,7 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
+import { type ReadBackOption, RECORD_EDIT_NOT_APPLIED, settleByReadBack } from './readBackWrite';
 import { postOperation, type RecordEncoding } from './recordEncoding';
 
 interface UpdateTableRecordsParams extends InstanceClientConfig {
@@ -66,8 +67,10 @@ export async function updateTableRecords(recordsData: UpdateTableRecordsParams) 
 	return data;
 }
 
+/** A write whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function useUpdateTableRecords() {
 	return useMutation({
-		mutationFn: updateTableRecords,
+		mutationFn: ({ readBack, ...params }: UpdateTableRecordsParams & ReadBackOption) =>
+			settleByReadBack(() => updateTableRecords(params), readBack, RECORD_EDIT_NOT_APPLIED),
 	});
 }

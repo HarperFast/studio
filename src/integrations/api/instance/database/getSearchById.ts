@@ -1,5 +1,6 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { queryOptions } from '@tanstack/react-query';
+import type { AxiosInstance } from 'axios';
 import { postOperation, type RecordEncoding } from './recordEncoding';
 
 interface SearchByIdParams extends InstanceClientIdConfig {
@@ -23,6 +24,41 @@ export function searchByIdInvalidationKey(entityId: string | undefined, database
 	return [entityId, 'search_by_id', databaseName, tableName] as const;
 }
 
+/**
+ * Look records up by primary key. Shared by the open-record query and the read-back that settles a write whose
+ * outcome is unknown, so both read the record the same way.
+ */
+export function searchById(
+	instanceClient: AxiosInstance,
+	{ databaseName, tableName, ids, encoding = 'json' }: {
+		databaseName: string;
+		tableName: string;
+		ids: unknown[] | null;
+		encoding?: RecordEncoding;
+	},
+	options?: { timeout?: number },
+) {
+	return postOperation<Record<string, unknown>[]>(
+		instanceClient,
+		{
+			get_attributes: ['*'],
+			ids,
+			noCacheStore: true,
+			// Fetch the actual record, not just a cached copy. Opening a row to view/edit it is a
+			// deliberate lookup of one record, so `onlyIfCached: true` is wrong here -- on a cache
+			// miss the server answers `{message: "Entry is not cached"}`, which the modal then renders
+			// as the "record". With this off, a key that resolves to nothing returns an empty result
+			// the caller can surface cleanly (see #1199).
+			onlyIfCached: false,
+			operation: 'search_by_id',
+			database: databaseName,
+			table: tableName,
+		},
+		encoding,
+		options,
+	);
+}
+
 export function getSearchByIdOptions(
 	{ enabled, entityId, instanceClient, databaseName, tableName, ids, encoding = 'json' }: SearchByIdParams,
 ) {
@@ -34,21 +70,7 @@ export function getSearchByIdOptions(
 	return queryOptions({
 		// The encoding is part of the key: the editor must never diff a CBOR edit against a JSON-decoded record.
 		queryKey: [entityId, 'search_by_id', databaseName, tableName, validIds, encoding] as const,
-		queryFn: () =>
-			postOperation<Record<string, unknown>[]>(instanceClient, {
-				get_attributes: ['*'],
-				ids: validIds,
-				noCacheStore: true,
-				// Fetch the actual record, not just a cached copy. Opening a row to view/edit it is a
-				// deliberate lookup of one record, so `onlyIfCached: true` is wrong here -- on a cache
-				// miss the server answers `{message: "Entry is not cached"}`, which the modal then renders
-				// as the "record". With this off, a key that resolves to nothing returns an empty result
-				// the caller can surface cleanly (see #1199).
-				onlyIfCached: false,
-				operation: 'search_by_id',
-				database: databaseName,
-				table: tableName,
-			}, encoding),
+		queryFn: () => searchById(instanceClient, { databaseName, tableName, ids: validIds, encoding }),
 		enabled: enabled && !!validIds?.length,
 		retry: false,
 	});

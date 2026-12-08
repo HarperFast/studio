@@ -2,18 +2,28 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { browsePrimaryKey } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
+import { judgeInsertReadBack } from '@/features/instance/databases/functions/readBackVerdict';
 import { isSyntheticAttribute } from '@/features/instance/databases/functions/relationshipAttributes';
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
+import { searchById } from '@/integrations/api/instance/database/getSearchById';
 import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
+import {
+	CONFIRMED_BY_READ_BACK,
+	describeConfirmedByReadBack,
+	READ_BACK_TIMEOUT_MS,
+	readBackFailed,
+} from '@/integrations/api/instance/database/readBackWrite';
 import {
 	preloadRecordCodec,
 	type RecordEncoding,
 	recordEncodingFor,
 } from '@/integrations/api/instance/database/recordEncoding';
+import { isUnknownWriteOutcome, WriteNotAppliedError } from '@/integrations/api/unansweredWrite';
 import { Editor } from '@/lib/monaco/MonacoEditor';
 import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { pluralize } from '@/lib/pluralize';
@@ -103,6 +113,8 @@ export function AddTableRowModal({
 			return;
 		}
 		const toastId = toast.loading(`Adding ${records.length} records...`);
+		const primaryKey = browsePrimaryKey(instanceTable);
+		const keys = records.map((record) => record[primaryKey]);
 		// A promise rather than per-call callbacks, which are dropped if the dialog closes before the insert settles.
 		addTableRecords({
 			...instanceParams,
@@ -110,13 +122,41 @@ export function AddTableRowModal({
 			tableName: instanceTable.name,
 			records,
 			encoding,
+			// Only records that carry their key can be looked up; an auto-keyed one could be anywhere in the table.
+			readBack: primaryKey && keys.every((key) => key != null && !isCompositeKey(key))
+				? async () => {
+					const { data } = await searchById(
+						instanceParams.instanceClient,
+						{ databaseName: instanceTable.schema, tableName: instanceTable.name, ids: keys, encoding },
+						{ timeout: READ_BACK_TIMEOUT_MS },
+					);
+					return judgeInsertReadBack({ answer: data, sent: records, primaryKey });
+				}
+				: undefined,
 		}).then(
 			(response) => {
 				void refreshTable();
+				if (response === CONFIRMED_BY_READ_BACK) {
+					if (mounted.current) {
+						setIsModalOpen(false);
+						setSkippedHashes([]);
+					}
+					toast.success('Success!', {
+						id: toastId,
+						description: (
+							<>
+								<p>Added {pluralize(records.length, 'record', 'records')}</p>
+								<p>{describeConfirmedByReadBack(records.length)}</p>
+							</>
+						),
+					});
+					return;
+				}
 				const inserted: unknown = response?.inserted_hashes;
 				const skippedAnswer: unknown = response?.skipped_hashes ?? [];
 				if (
-					!Array.isArray(inserted) || !Array.isArray(skippedAnswer) || !inserted.every(isWrittenKey)
+					!Array.isArray(inserted) || !Array.isArray(skippedAnswer)
+					|| !accountsForInsert(inserted, records, primaryKey)
 					|| inserted.length + skippedAnswer.length !== records.length
 				) {
 					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });
@@ -143,8 +183,17 @@ export function AddTableRowModal({
 					},
 				);
 			},
-			// The mutation cache's handler shows the failure.
-			() => toast.dismiss(toastId),
+			// The mutation cache's handler shows the failure. One that may have landed, or that a read-back ruled
+			// out, refreshes the table, so the rows behind the dialog are the ones to check before trying again --
+			// unless the read-back itself just failed, when the refetch would fail too and bury that toast.
+			(error: unknown) => {
+				toast.dismiss(toastId);
+				if (
+					error instanceof WriteNotAppliedError || (isUnknownWriteOutcome(error) && !readBackFailed(error))
+				) {
+					void refreshTable();
+				}
+			},
 		);
 	}, [
 		addTableRecordData,
@@ -152,8 +201,7 @@ export function AddTableRowModal({
 		blobAttributes,
 		encoding,
 		instanceParams,
-		instanceTable.name,
-		instanceTable.schema,
+		instanceTable,
 		refreshTable,
 		setIsModalOpen,
 		showRecordJsonError,
@@ -285,6 +333,22 @@ function defaultByAttributeType(type: InstanceAttribute['type'], encoding: Recor
 		default:
 			return null;
 	}
+}
+
+/**
+ * Every `inserted_hashes` entry names a record that was written. A record sent without its primary key comes back
+ * as `null` (`undefined` over CBOR): Harper 5 creates it with `Table.create` and then reports
+ * `record[Table.primaryKey]`, which the generated key was never written back to
+ * (`dataLayer/harperBridge/ResourceBridge.ts`). So an empty entry counts only against a record sent without one.
+ */
+function accountsForInsert(
+	inserted: unknown[],
+	records: readonly Record<string, unknown>[],
+	primaryKey: string,
+): boolean {
+	const unreported = inserted.filter((key) => key == null).length;
+	const keyless = primaryKey ? records.filter((record) => record[primaryKey] == null).length : 0;
+	return unreported <= keyless && inserted.every((key) => key == null || isWrittenKey(key));
 }
 
 function isWrittenKey(key: unknown): boolean {

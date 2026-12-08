@@ -65,11 +65,14 @@ export async function postOperation<T>(
 	instanceClient: AxiosInstance,
 	body: object,
 	encoding: RecordEncoding = 'json',
+	{ timeout }: { timeout?: number } = {},
 ): Promise<AxiosResponse<T>> {
 	// Read before any wait: the request must not go out on a connection made meanwhile.
 	const generation = connectionGenerationOf(instanceClient);
+	// Only when asked: an explicit `undefined` would read as a change to the client's default.
+	const timeoutConfig = timeout === undefined ? {} : { timeout };
 	if (encoding === 'json') {
-		return instanceClient.post<T>('/', body, { __connectionGeneration: generation });
+		return instanceClient.post<T>('/', body, { __connectionGeneration: generation, ...timeoutConfig });
 	}
 	const { encode, decode } = await loadCborCodec();
 	if (connectionGenerationOf(instanceClient) !== generation) {
@@ -82,6 +85,7 @@ export async function postOperation<T>(
 	return instanceClient.post<T>('/', new Uint8Array(encode(body)), {
 		headers: { 'Content-Type': 'application/cbor', Accept: 'application/cbor' },
 		__connectionGeneration: generation,
+		...timeoutConfig,
 		// The restart gate, gateway retry and unknown-outcome copy tell reads from writes by operation.
 		harperOperation: typeof operation === 'string' ? operation : undefined,
 		responseType: 'arraybuffer',
