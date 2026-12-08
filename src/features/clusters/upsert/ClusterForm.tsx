@@ -467,6 +467,7 @@ export function ClusterForm({
 				: undefined,
 		[planRegionLocations, planRoomFailed, roomPlanId],
 	);
+	const planRoomPending = !!roomPlanId && !planRegionLocations && !planRoomFailed;
 
 	useEffect(function revalidateRegionsWhenPlanRoomChanges() {
 		const previous = planRoomRef.current;
@@ -478,6 +479,10 @@ export function ClusterForm({
 
 	useEffect(function autoSelectRegionBasedOnAllowedRegionIds() {
 		const allowedRegionIds = selectedPlan?.allowedRegionIds;
+		// A choice made before the first answer would never be revisited: it is already allowed by then.
+		if (planRoomPending) {
+			return;
+		}
 		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
 			const firstRegionId = selectedRegionPlans[0].regionId;
 			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
@@ -494,7 +499,7 @@ export function ClusterForm({
 				}
 			}
 		}
-	}, [selectedPlan, selectedRegionPlans, form, regionLookup, regionLocations, planRoom]);
+	}, [selectedPlan, selectedRegionPlans, form, regionLookup, regionLocations, planRoom, planRoomPending]);
 
 	useEffect(function syncRegionSelectionsWithPossibleRegions() {
 		const isSelfManaged = selectedDeployment === 'Self-Hosted';
