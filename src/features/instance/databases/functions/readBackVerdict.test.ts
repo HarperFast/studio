@@ -77,7 +77,7 @@ describe('judgeMergeReadBack', () => {
 			judgeMergeReadBack({
 				answer: [stored],
 				sent: [{ id: 1, nickname: undefined }],
-				before,
+				before: [{ ...before[0], nickname: 'Spot' }],
 				primaryKey: 'id',
 				ignored,
 			}),
@@ -94,6 +94,30 @@ describe('judgeMergeReadBack', () => {
 				ignored,
 			}),
 		).toEqual({ kind: 'inconclusive' });
+	});
+
+	it('is inconclusive when the loaded record already held the change, since the read looks the same either way', () => {
+		expect(
+			judgeMergeReadBack({
+				answer: [{ id: 1, name: 'Fido', breed: 'pug', nickname: null, __updatedtime__: 100 }],
+				sent: [{ id: 1, nickname: null }],
+				before,
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual(expect.objectContaining({ kind: 'inconclusive', storedUnchanged: true }));
+	});
+
+	it('is inconclusive when the read leaves out an attribute the edit set, which it would whether or not it landed', () => {
+		expect(
+			judgeMergeReadBack({
+				answer: [{ id: 1, name: 'Fido', breed: 'pug', __updatedtime__: 100 }],
+				sent: [{ id: 1, pin: '1234' }],
+				before,
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual(expect.objectContaining({ kind: 'inconclusive', storedUnchanged: true }));
 	});
 
 	it('is inconclusive without a loaded record to compare against', () => {
@@ -160,6 +184,31 @@ describe('judgeReplaceReadBack', () => {
 				ignored,
 			}),
 		).toEqual({ kind: 'notApplied' });
+	});
+
+	it("is inconclusive when the put only drops a value the read can't compare, such as a Blob", () => {
+		const photo = { size: 3 };
+		expect(
+			judgeReplaceReadBack({
+				answer: [{ id: 1, name: 'Fido', breed: 'pug', photo }],
+				sent: [{ id: 1, name: 'Fido', breed: 'pug' }],
+				before: [{ id: 1, name: 'Fido', breed: 'pug', photo }],
+				primaryKey: 'id',
+				ignored: [...ignored, 'photo'],
+			}),
+		).toEqual(expect.objectContaining({ kind: 'inconclusive', storedUnchanged: true }));
+	});
+
+	it('is inconclusive when the read leaves out an attribute the put set', () => {
+		expect(
+			judgeReplaceReadBack({
+				answer: [{ id: 1, name: 'Fido', breed: 'pug' }],
+				sent: [{ id: 1, name: 'Fido', breed: 'pug', pin: '1234' }],
+				before,
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual(expect.objectContaining({ kind: 'inconclusive', storedUnchanged: true }));
 	});
 
 	it('is inconclusive when the stored record matches neither', () => {
@@ -235,6 +284,19 @@ describe('judgeInsertReadBack', () => {
 				ignored: [...ignored, 'notes'],
 			}),
 		).toEqual({ kind: 'inconclusive' });
+	});
+
+	it("is inconclusive when a stored record holds a value the read can't compare, as one an insert skipped could", () => {
+		const insert = (photo: unknown) =>
+			judgeInsertReadBack({
+				answer: [{ id: 'a', name: 'Rex', photo }],
+				sent: [{ id: 'a', name: 'Rex' }],
+				primaryKey: 'id',
+				ignored: [...ignored, 'photo'],
+			});
+
+		expect(insert({ size: 3 })).toEqual({ kind: 'inconclusive' });
+		expect(insert(null)).toEqual({ kind: 'applied' });
 	});
 
 	it('is inconclusive when a batch repeats a key, since Harper skipped all but one', () => {

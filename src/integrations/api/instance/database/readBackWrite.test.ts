@@ -95,6 +95,14 @@ describe('settleByReadBack', () => {
 		expect((generic as Error).message).toBe(
 			"Harper didn't confirm the change, and the stored records match neither the change nor what was there before.",
 		);
+		expect(generic).toMatchObject({ storedUnchanged: false });
+
+		const unchanged = await settleByReadBack(
+			() => Promise.reject(unanswered()),
+			async () => ({ kind: 'inconclusive', storedUnchanged: true }),
+			COPY,
+		).catch((caught: unknown) => caught);
+		expect(unchanged).toMatchObject({ storedUnchanged: true });
 	});
 
 	it('keeps it unknown when nothing landed but Harper never answered, since the write may still land', async () => {
@@ -145,14 +153,14 @@ describe('readBackByKeys', () => {
 		expect(readBackByKeys(target, ['a', 1, 2.5, Number.MAX_SAFE_INTEGER], judge)).toBeTypeOf('function');
 	});
 
-	it.each([undefined, 'ID', 'Id', 'String', 'string', 'Int', 'Long', 'Float', 'Any'])(
+	it.each([undefined, 'ID', 'Id', 'String', 'string', 'Int', 'Long', 'Float'])(
 		'reads back a %s key',
 		(primaryKeyType) => {
 			expect(readBackByKeys({ ...target, primaryKeyType }, ['a'], judge)).toBeTypeOf('function');
 		},
 	);
 
-	it.each(['Date', 'Bytes', 'BigInt', 'Boolean'])(
+	it.each(['Date', 'Bytes', 'BigInt', 'Boolean', 'Any'])(
 		'skips a declared %s key, which the grid holds as a string search_by_id finds nothing under',
 		(primaryKeyType) => {
 			expect(readBackByKeys({ ...target, primaryKeyType }, ['2026-12-08T10:00:00.000Z'], judge)).toBeUndefined();

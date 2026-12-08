@@ -521,6 +521,17 @@ describe('AddTableRowModal', () => {
 			expect(toast.error).toHaveBeenCalledWith("notes can't take binary here", expect.anything());
 		});
 
+		it("doesn't read back a record that sets a Blob, which the read can't compare", () => {
+			renderModal({ instanceTable: typedTable });
+			edit('[{"id": "a", "name": "Rex"}]');
+			save();
+			edit('[{"id": "b", "notes": "hello"}]');
+			save();
+
+			expect(mutate.mock.calls[0][0].readBack).toBeTypeOf('function');
+			expect(mutate.mock.calls[1][0].readBack).toBeUndefined();
+		});
+
 		it('inserts text into a Blob attribute', () => {
 			renderModal({ instanceTable: typedTable });
 			edit('{"notes": "hello", "photo": Uint8Array.fromHex("0aff")}');

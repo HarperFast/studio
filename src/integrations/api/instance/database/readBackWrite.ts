@@ -17,9 +17,8 @@ import type { RecordEncoding } from './recordEncoding';
 export type ReadBackVerdict =
 	| { kind: 'applied' }
 	| { kind: 'notApplied'; sameNode?: boolean }
-	| { kind: 'inconclusive'; message?: string };
+	| { kind: 'inconclusive'; message?: string; storedUnchanged?: boolean };
 
-/** A rejection means the read itself failed. */
 export type ReadBack = () => Promise<ReadBackVerdict>;
 
 export interface ReadBackOption {
@@ -62,8 +61,9 @@ const NOT_YET_APPLIED_MESSAGE =
 	"Harper didn't confirm the change, and the stored records don't show it yet. It may still land, or replicate from another node.";
 
 /**
- * Declared key types `search_by_id` finds by the string or number Studio holds. The grid reads rows as JSON, so a
- * Date or binary key arrives as a string that finds nothing, and a delete would read as applied.
+ * Key types `search_by_id` finds by the string or number Studio holds. The grid reads rows as JSON, so a Date or
+ * binary key (`Any` allows them) arrives as a string that finds nothing, and a delete would read as applied. A
+ * dynamic table refuses those keys.
  */
 const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
 	undefined,
@@ -72,7 +72,6 @@ const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
 	'int',
 	'long',
 	'float',
-	'any',
 ]);
 
 /**
@@ -149,7 +148,6 @@ export async function settleByReadBack<T>(
 		try {
 			verdict = await readBack();
 		} catch {
-			// Nothing more is known than before, and the write's own error says what that is.
 			if (typeof error === 'object' && error !== null) {
 				failedReadBacks.add(error);
 			}
@@ -164,6 +162,9 @@ export async function settleByReadBack<T>(
 			}
 			throw new ReadBackInconclusiveError(NOT_YET_APPLIED_MESSAGE, { cause: error, storedUnchanged: true });
 		}
-		throw new ReadBackInconclusiveError(verdict.message ?? INCONCLUSIVE_READ_BACK_MESSAGE, { cause: error });
+		throw new ReadBackInconclusiveError(verdict.message ?? INCONCLUSIVE_READ_BACK_MESSAGE, {
+			cause: error,
+			storedUnchanged: verdict.storedUnchanged,
+		});
 	}
 }

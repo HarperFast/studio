@@ -84,61 +84,83 @@ interface EditReadBack {
 	ignored: readonly string[];
 }
 
-/**
- * `update` merges, so it is applied when each record holds every attribute sent at the value sent. An attribute sent
- * as `undefined` is held by a record that reads it back as `null`.
- */
-export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
-	const stored = storedRecords(answer);
-	const find = keyIndex(stored, primaryKey);
-	const ignoredSet = new Set(ignored);
-	const merged = sent.every((record) => {
-		const found = find(record[primaryKey]);
-		return found !== undefined
-			&& Object.keys(record).every((attribute) =>
-				recordValuesEqual(storedValue(found[attribute]), storedValue(record[attribute]))
-			);
-	});
-	if (merged) {
-		return { kind: 'applied' };
-	}
-	return before && unchangedSince(stored, find, before, primaryKey, ignoredSet)
-		? { kind: 'notApplied' }
-		: { kind: 'inconclusive' };
+type Holds = (stored: StoredRecord | undefined, record: StoredRecord, ignored: ReadonlySet<string>) => boolean;
+
+const UNREADABLE_CHANGE_MESSAGE =
+	"Harper didn't confirm the change, and reading the stored records back can't show whether it landed.";
+
+/** Not even as `null`: a read leaves out an attribute it may not show (attribute permissions) or a table lacks. */
+function lacksSentValue(stored: StoredRecord | undefined, record: StoredRecord): boolean {
+	return stored !== undefined
+		&& Object.entries(record).some(([attribute, value]) => value != null && !(attribute in stored));
 }
 
-/** `put` replaces, so it is applied when each stored record is exactly the record sent. */
-export function judgeReplaceReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
+/**
+ * Unchanged records say a write didn't land only if they could have shown it: not when they held the change before
+ * it, and not when a read leaves out an attribute it set.
+ */
+function judgeEdit({ answer, sent, before, primaryKey, ignored }: EditReadBack, holds: Holds): ReadBackVerdict {
 	const stored = storedRecords(answer);
 	const find = keyIndex(stored, primaryKey);
 	const ignoredSet = new Set(ignored);
-	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignoredSet))) {
+	const holdsAll = (lookup: (key: unknown) => StoredRecord | undefined) =>
+		sent.every((record) => holds(lookup(record[primaryKey]), record, ignoredSet));
+	const unchanged = before !== undefined && unchangedSince(stored, find, before, primaryKey, ignoredSet);
+	if (
+		(before !== undefined && holdsAll(keyIndex(before, primaryKey)))
+		|| sent.some((record) => lacksSentValue(find(record[primaryKey]), record))
+	) {
+		return { kind: 'inconclusive', message: UNREADABLE_CHANGE_MESSAGE, storedUnchanged: unchanged };
+	}
+	if (holdsAll(find)) {
 		return { kind: 'applied' };
 	}
-	return before && unchangedSince(stored, find, before, primaryKey, ignoredSet)
-		? { kind: 'notApplied' }
-		: { kind: 'inconclusive' };
+	return unchanged ? { kind: 'notApplied' } : { kind: 'inconclusive' };
+}
+
+const holdsMerged: Holds = (stored, record) =>
+	stored !== undefined
+	&& Object.keys(record).every((attribute) =>
+		recordValuesEqual(storedValue(stored[attribute]), storedValue(record[attribute]))
+	);
+
+/** `update` merges: each record holds every attribute sent at the value sent. */
+export function judgeMergeReadBack(readBack: EditReadBack): ReadBackVerdict {
+	return judgeEdit(readBack, holdsMerged);
+}
+
+/** `put` replaces: each stored record is exactly the record sent. */
+export function judgeReplaceReadBack(readBack: EditReadBack): ReadBackVerdict {
+	return judgeEdit(readBack, sameRecord);
+}
+
+/** A record setting one can't be checked against what is stored. */
+export function setsIgnoredAttribute(sent: readonly StoredRecord[], ignored: readonly string[]): boolean {
+	const ignoredSet = new Set(ignored);
+	return sent.some((record) =>
+		Object.entries(record).some(([attribute, value]) => value != null && ignoredSet.has(attribute))
+	);
 }
 
 /**
  * Applied when each record is stored exactly as sent, and not applied when none is stored. An insert skips a key
- * that is already stored, so a stored record with anything more, a batch that repeats a key, or a record setting an
- * attribute the read can't compare, is inconclusive.
+ * that is already stored, so a stored record with anything more, including a value the read doesn't compare, is
+ * inconclusive, as is a batch that repeats a key.
  */
 export function judgeInsertReadBack(
 	{ answer, sent, primaryKey, ignored }: Pick<EditReadBack, 'answer' | 'sent' | 'primaryKey' | 'ignored'>,
 ): ReadBackVerdict {
 	const stored = storedRecords(answer);
-	const ignoredSet = new Set(ignored);
+	const uncompared = ignored.filter((attribute) => !SERVER_OWNED_ATTRIBUTES.includes(attribute));
 	if (
 		new Set(sent.map((record) => record[primaryKey])).size !== sent.length
-		|| sent.some((record) =>
-			Object.entries(record).some(([attribute, value]) => value != null && ignoredSet.has(attribute))
-		)
+		|| setsIgnoredAttribute(sent, ignored)
+		|| stored.some((record) => uncompared.some((attribute) => storedValue(record[attribute]) !== null))
 	) {
 		return { kind: 'inconclusive' };
 	}
 	const find = keyIndex(stored, primaryKey);
+	const ignoredSet = new Set(ignored);
 	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignoredSet))) {
 		return { kind: 'applied' };
 	}

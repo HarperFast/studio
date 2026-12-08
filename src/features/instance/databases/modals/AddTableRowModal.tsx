@@ -4,7 +4,11 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { browsePrimaryKey } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
-import { judgeInsertReadBack, SERVER_OWNED_ATTRIBUTES } from '@/features/instance/databases/functions/readBackVerdict';
+import {
+	judgeInsertReadBack,
+	SERVER_OWNED_ATTRIBUTES,
+	setsIgnoredAttribute,
+} from '@/features/instance/databases/functions/readBackVerdict';
 import { isSyntheticAttribute } from '@/features/instance/databases/functions/relationshipAttributes';
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
@@ -132,7 +136,7 @@ export function AddTableRowModal({
 			records,
 			encoding,
 			// Only records that carry their key can be looked up; an auto-keyed one could be anywhere in the table.
-			readBack: primaryKey
+			readBack: primaryKey && !setsIgnoredAttribute(records, readBackIgnored)
 				? readBackByKeys(
 					{
 						instanceClient: instanceParams.instanceClient,
