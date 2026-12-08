@@ -156,7 +156,6 @@ describe('EditTableRowModal', () => {
 		renderModal({ recordUnavailable: true });
 
 		expect(screen.getByText("This record couldn't be loaded")).toBeTruthy();
-		// Another writer may have deleted it since the grid loaded, which says nothing about the table.
 		expect(screen.getByText(/It may have been deleted since the table loaded/)).toBeTruthy();
 		expect(screen.getByText('email')).toBeTruthy();
 		expect(screen.getByRole('heading').textContent).toContain('View');

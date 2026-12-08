@@ -234,6 +234,15 @@ describe('DatabaseTableView similar records', { timeout: 30_000 }, () => {
 		expect(within(editor).queryByRole('button', { name: 'Find Similar' })).toBeNull();
 	});
 
+	it('opens a composite-keyed row as listed, without a lookup Harper would refuse', async () => {
+		server.rowId = ['tenant', 2];
+		const editor = await openTheRecord();
+		expect(server.requests.some(request => request.operation === 'search_by_id')).toBe(false);
+		expect(editor.getAttribute('data-read-error')).toBe('');
+		expect(editor.getAttribute('data-unavailable')).toBe('false');
+		expect(within(editor).getByRole('button', { name: 'Find Similar' })).toBeTruthy();
+	});
+
 	it('does not look up a key the grid may have rounded', async () => {
 		server.rowId = 2 ** 53 + 2;
 		server.stored = { id: 2 ** 53 + 2, title: 'kitten', embedding: EMBEDDING };

@@ -35,6 +35,7 @@ import {
 } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { FullScan, fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { randomizableAttributes } from '@/features/instance/databases/functions/generateRandomRecords';
+import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
 import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
 import {
@@ -683,6 +684,8 @@ export function DatabaseTableView({
 	// open a different record stored under the rounded value.
 	const hasRoundedKey = !!selectedIds?.some(isRoundedNumberKey);
 	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
+	// Harper's search_by_id takes only string and number keys, so a composite key is shown as listed.
+	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isCompositeKey);
 
 	// One by id
 	const {
@@ -693,7 +696,7 @@ export function DatabaseTableView({
 	} = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
-			enabled: isEditModalOpen && !hasRoundedKey,
+			enabled: isEditModalOpen && !hasRoundedKey && !hasCompositeKey,
 			databaseName: databaseName,
 			tableName: tableName,
 			ids: selectedIds,
@@ -725,7 +728,7 @@ export function DatabaseTableView({
 	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable || recordReadError !== undefined;
 	const editorRecords = isStepPending
 		? undefined
-		: unaddressable
+		: unaddressable || hasCompositeKey
 		? (clickedRow ? [clickedRow] : undefined)
 		: fetchedRecords;
 	// Only from the stored record, which an unaddressable row isn't.

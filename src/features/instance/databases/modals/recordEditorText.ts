@@ -1,3 +1,4 @@
+import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
 import { formatRecordLiteralForViewing, MAX_EDITABLE_BYTES } from './recordLiteral';
 
 interface RecordEditorText {
@@ -13,7 +14,7 @@ interface RecordEditorText {
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
- * Format the records the edit modal opens. A `Blob` attribute arrives over CBOR as bytes; it is shown as
+ * A `Blob` attribute arrives over CBOR as bytes; it is shown as
  * the text it holds when that is valid UTF-8, which is how the JSON read showed it. The modal refuses to
  * write a Blob, so this is presentation only. That text counts toward the binary budget: past it, every
  * Blob stays bytes and the record opens view-only.
@@ -44,15 +45,15 @@ export function recordEditorText(
 			},
 		};
 	}
-	// `primaryKeyMismatch` and the diff pair edited records with stored ones by key identity, which a re-parsed list never
-	// shares, so an edit couldn't be matched. Deleting sends the key as stored.
+	// Harper's search_by_id takes only string and number keys, so this is the grid's JSON row, which can't
+	// seed a typed write. Delete sends the key as listed.
 	if (keys.some(isCompositeKey)) {
 		return {
 			text,
 			records: shown,
 			readOnly: {
 				reason:
-					`Its primary key, ${primaryKey}, is composite, and the editor can't yet match an edit to a composite key.`,
+					`Its primary key, ${primaryKey}, is composite, which Harper can't look up by id, so it's shown as the table listed it.`,
 				addressable: true,
 			},
 		};
@@ -123,14 +124,6 @@ function decodeText(bytes: Uint8Array): string | undefined {
 	} catch {
 		return undefined;
 	}
-}
-
-function isCompositeKey(value: unknown): boolean {
-	return Array.isArray(value) && value.length > 0
-		&& value.every((part) =>
-			part === null || typeof part === 'string' || typeof part === 'boolean'
-			|| (typeof part === 'number' && Number.isFinite(part))
-		);
 }
 
 function describeKind(value: unknown): string {

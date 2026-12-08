@@ -4,8 +4,8 @@ interface RecordAttributeChange {
 }
 
 /**
- * For each edited record, its key and the top-level attributes that differ from the record the editor
- * opened with, paired by primary key. Removals need `put` (`removedRecordAttributes`), so they aren't
+ * Compared with the record the editor opened with, so a value shown in another form never reads as an
+ * edit. Removals need `put` (`removedRecordAttributes`), so they aren't
  * reported. An edited record with no stored counterpart is sent whole, so Harper's `skipped_hashes`
  * reports it rather than it vanishing.
  */

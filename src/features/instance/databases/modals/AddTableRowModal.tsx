@@ -2,6 +2,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
 import { isSyntheticAttribute } from '@/features/instance/databases/functions/relationshipAttributes';
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
@@ -115,7 +116,7 @@ export function AddTableRowModal({
 				const inserted: unknown = response?.inserted_hashes;
 				const skippedAnswer: unknown = response?.skipped_hashes ?? [];
 				if (
-					!Array.isArray(inserted) || !Array.isArray(skippedAnswer) || inserted.some((key) => key == null)
+					!Array.isArray(inserted) || !Array.isArray(skippedAnswer) || !inserted.every(isWrittenKey)
 					|| inserted.length + skippedAnswer.length !== records.length
 				) {
 					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });
@@ -284,6 +285,11 @@ function defaultByAttributeType(type: InstanceAttribute['type'], encoding: Recor
 		default:
 			return null;
 	}
+}
+
+function isWrittenKey(key: unknown): boolean {
+	return typeof key === 'string' || typeof key === 'bigint' || typeof key === 'boolean'
+		|| (typeof key === 'number' && Number.isFinite(key)) || isCompositeKey(key);
 }
 
 function keyText(key: unknown): string {
