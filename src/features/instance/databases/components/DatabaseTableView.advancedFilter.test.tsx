@@ -152,13 +152,16 @@ vi.mock('@/config/useInstanceClient', () => {
 					return { data: { message: schemaGraphql }, status: 200 };
 				case 'search_by_value':
 				case 'search_by_conditions':
+					// Recorded before the check, so a search sent too early is counted wherever it went.
+					if (body.operation === 'search_by_conditions') {
+						instance.searches.push(body);
+					}
 					if (body.database !== 'data' || body.table !== 'Thing') {
 						throw new Error(`only Thing's records are served, not ${body.database}.${body.table}`);
 					}
 					if (body.operation === 'search_by_value') {
 						return { data: records, status: 200 };
 					}
-					instance.searches.push(body);
 					return {
 						data: records.filter((record) => body.conditions!.every((filter) => matches(record, filter))),
 						status: 200,
@@ -349,6 +352,8 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 
 		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
 		expect(instance.searches[0]).toMatchObject({
+			database: 'data',
+			table: 'Thing',
 			conditions: [{
 				operator: 'or',
 				conditions: [
@@ -381,6 +386,7 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 
 		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
 		expect(scanQuestion()).toBeNull();
+		expect(instance.searches[0]).toMatchObject({ database: 'data', table: 'Thing' });
 		expect(instance.searches[0].allowFullScan).toBeUndefined();
 		expect(instance.searches[0].conditions).toEqual([
 			{ search_attribute: 'note', search_type: 'equals', search_value: 'beta' },
