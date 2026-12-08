@@ -481,7 +481,9 @@ export function ClusterForm({
 		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
 			const firstRegionId = selectedRegionPlans[0].regionId;
 			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
-				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id));
+				const allowedRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id));
+				const allowedWithRoom = planRoom && allowedRegions?.filter(r => planRoom.regionIds.has(r.id));
+				const possibleRegions = allowedWithRoom?.length ? allowedWithRoom : allowedRegions;
 				const chosenRegionName = regionLookup.get(firstRegionId)?.name;
 				const regionToSelect = possibleRegions?.find(r => r.region === chosenRegionName)
 					|| possibleRegions?.find(r => r.region === 'US') || possibleRegions?.[0];
@@ -491,7 +493,7 @@ export function ClusterForm({
 				}
 			}
 		}
-	}, [selectedPlan, selectedRegionPlans, form, regionLookup, regionLocations]);
+	}, [selectedPlan, selectedRegionPlans, form, regionLookup, regionLocations, planRoom]);
 
 	useEffect(function syncRegionSelectionsWithPossibleRegions() {
 		const isSelfManaged = selectedDeployment === 'Self-Hosted';

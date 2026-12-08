@@ -55,7 +55,6 @@ beforeAll(() => {
 });
 beforeEach(() => {
 	get.mockReset();
-	// Every catalog region has room unless a test says otherwise.
 	get.mockResolvedValue({ data: regions });
 });
 afterEach(cleanup);
@@ -536,6 +535,19 @@ describe('ClusterForm — regions with room for the plan', () => {
 
 		const catalogKey = getRegionLocationsOptions({ organizationId: 'org-a', availableHosts: true }).queryKey;
 		expect(queryClient.getQueryCache().find({ queryKey: catalogKey, exact: true })).toBeUndefined();
+	});
+
+	it('moves a region the tier excludes to an allowed one with room', async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const freeRoomKey = [
+			...getRegionLocationsOptions({ organizationId: 'org-a', availableHosts: true, planId: 'free' }).queryKey,
+			'planRoom',
+		];
+		queryClient.setQueryData(freeRoomKey, regions.filter(region => region.id === 'eu-small'));
+		withRoomOnlyIn('eu-small');
+		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'ap-small' }] }, { queryClient });
+
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Europe / 60ms, small distribution']));
 	});
 
 	it('greys out nothing when the check fails', async () => {

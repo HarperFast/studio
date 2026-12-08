@@ -172,7 +172,6 @@ export function RegionFormInputs({
 			&& (!planFittingRegionIds || planFittingRegionIds.has(id)),
 		[allowedRegionIds, planFittingRegionIds],
 	);
-	// Room counts only in a tier the plan allows: a region whose one allowed tier is full has nothing to pick.
 	const regionHasRoom = useCallback(
 		(regionName: string) =>
 			!planFittingRegionIds
@@ -248,19 +247,19 @@ export function RegionFormInputs({
 								<SelectContent>
 									<SelectGroup>
 										{showCustomGroup && <SelectLabel>Regions</SelectLabel>}
-										{availableRegionNames.map((regionName) => (
-											<SelectItem
-												key={regionName}
-												value={regionName}
-												disabled={!isRegionAllowedByPlan(regionName) || !regionHasRoom(regionName)}
-											>
-												<span className="flex items-center gap-2">
-													{regionName}
-													{premiumOnlyRegions.regionNames.has(regionName) && <Badge>Premium</Badge>}
-													{isRegionAllowedByPlan(regionName) && !regionHasRoom(regionName) && <NoRoomHint />}
-												</span>
-											</SelectItem>
-										))}
+										{availableRegionNames.map((regionName) => {
+											const allowed = isRegionAllowedByPlan(regionName);
+											const hasRoom = regionHasRoom(regionName);
+											return (
+												<SelectItem key={regionName} value={regionName} disabled={!allowed || !hasRoom}>
+													<span className="flex items-center gap-2">
+														{regionName}
+														{premiumOnlyRegions.regionNames.has(regionName) && <Badge>Premium</Badge>}
+														{allowed && !hasRoom && <NoRoomHint />}
+													</span>
+												</SelectItem>
+											);
+										})}
 									</SelectGroup>
 									{showCustomGroup && (
 										<SelectGroup>
