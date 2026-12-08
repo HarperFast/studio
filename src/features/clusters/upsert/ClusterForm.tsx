@@ -255,7 +255,11 @@ export function ClusterForm({
 				}
 				totalInstances += region.instanceCount;
 				const planRoom = planRoomRef.current;
-				if (planRoom && planRoom.planId === selectedPlan?.id && !planRoom.regionIds.has(region.id)) {
+				const allowedByPlan = !selectedPlan?.allowedRegionIds?.length
+					|| selectedPlan.allowedRegionIds.includes(region.id);
+				if (
+					allowedByPlan && planRoom && planRoom.planId === selectedPlan?.id && !planRoom.regionIds.has(region.id)
+				) {
 					ctx.addIssue({
 						code: 'custom',
 						path: [`regionPlans.${i}.regionId`],

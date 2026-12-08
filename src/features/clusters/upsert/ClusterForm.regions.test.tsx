@@ -441,6 +441,32 @@ describe('ClusterForm — regions with room for the plan', () => {
 		expect(screen.getByRole('option', { name: /^90ms/ }).getAttribute('aria-disabled')).toBeNull();
 	});
 
+	it('gives a region the tier excludes only that reason', async () => {
+		withRoomOnlyIn('us-small');
+		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'us-small' }] });
+		await awaitPlanRoom();
+
+		await act(async () => {
+			fireEvent.click(screen.getAllByRole('combobox').find(combobox => combobox.textContent === 'US')!);
+		});
+
+		expect(screen.getByRole('option', { name: /^Asia/ }).getAttribute('aria-disabled')).toBe('true');
+		expect(screen.getByRole('option', { name: /^Asia/ }).textContent).toBe('Asia');
+		expect(screen.getByRole('option', { name: /^Europe/ }).textContent).toContain('no room for this tier right now');
+	});
+
+	it('refuses a region the tier excludes for that reason only', async () => {
+		withRoomOnlyIn('us-small');
+		renderForm({
+			performanceDescription: 'Free tier',
+			regionPlans: [{ regionId: 'us-small' }, { regionId: 'ap-small' }],
+		});
+
+		expect(await screen.findByText('This region is not available with the selected performance tier!')).toBeTruthy();
+		await awaitPlanRoom();
+		expect(screen.queryByText(noRoomMessage)).toBeNull();
+	});
+
 	it('refuses a chosen region without room', async () => {
 		withRoomOnlyIn('us-small', 'us-medium');
 		renderForm({ regionPlans: [{ regionId: 'eu-medium' }] });

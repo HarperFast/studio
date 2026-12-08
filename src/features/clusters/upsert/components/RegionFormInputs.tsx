@@ -248,7 +248,7 @@ export function RegionFormInputs({
 												<span className="flex items-center gap-2">
 													{regionName}
 													{premiumOnlyRegions.regionNames.has(regionName) && <Badge>Premium</Badge>}
-													{!regionHasRoom(regionName) && <NoRoomHint />}
+													{isRegionAllowedByPlan(regionName) && !regionHasRoom(regionName) && <NoRoomHint />}
 												</span>
 											</SelectItem>
 										))}
@@ -354,7 +354,9 @@ export function RegionFormInputs({
 													const id = regionNameToLatencyToRegion[selectedRegionName]?.[latencyDescription]?.id;
 													return id && premiumOnlyRegions.regionIds.has(id) && <Badge>Premium</Badge>;
 												})()}
-												{!latencyHasRoom(latencyDescription) && <NoRoomHint />}
+												{isLatencyAllowedByPlan(latencyDescription) && !latencyHasRoom(latencyDescription) && (
+													<NoRoomHint />
+												)}
 											</span>
 										</SelectItem>
 									))}
