@@ -16,6 +16,7 @@ import {
 	OUTCOME_UNKNOWN_TITLE,
 	UNANSWERED_WRITE_MESSAGE,
 	UnconfirmedWriteError,
+	WriteNotAppliedError,
 } from '@/integrations/api/unansweredWrite';
 import { errorText } from '@/lib/errorText';
 import { isRestartNoise } from '@/lib/restart/restartGate';
@@ -68,6 +69,9 @@ export function describeError(rawErr: unknown): DescribedError {
 	const unknownOutcome = describeUnknownOutcome(rawErr);
 	if (unknownOutcome) {
 		return unknownOutcome;
+	}
+	if (rawErr instanceof WriteNotAppliedError) {
+		return { title: rawErr.title, description: rawErr.message, message: rawErr.message };
 	}
 	// The raw refusal names an internal workflow id; customers see it too, so it gets our own copy.
 	if (clusterHeldByWorkflow(rawErr)) {
