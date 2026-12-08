@@ -69,10 +69,13 @@ describe('judgeMergeReadBack', () => {
 		).toEqual({ kind: 'inconclusive' });
 	});
 
-	it('counts an attribute sent as undefined as held by a record that lacks it', () => {
+	it.each([
+		['reads it back as null, as search_by_id does for a table attribute', { id: 1, name: 'Fido', nickname: null }],
+		['lacks it', { id: 1, name: 'Fido' }],
+	])('counts an attribute sent as undefined as held by a record that %s', (_, stored) => {
 		expect(
 			judgeMergeReadBack({
-				answer: [{ id: 1, name: 'Fido', breed: 'pug' }],
+				answer: [stored],
 				sent: [{ id: 1, nickname: undefined }],
 				before,
 				primaryKey: 'id',
@@ -135,6 +138,18 @@ describe('judgeReplaceReadBack', () => {
 		).toEqual({ kind: 'applied' });
 	});
 
+	it('is applied when a dropped attribute reads back as null, as search_by_id fills every table attribute', () => {
+		expect(
+			judgeReplaceReadBack({
+				answer: [{ id: 1, name: 'Fido', breed: null }],
+				sent: [{ id: 1, name: 'Fido' }],
+				before,
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual({ kind: 'applied' });
+	});
+
 	it('is not applied when a dropped attribute is still stored and nothing else moved', () => {
 		expect(
 			judgeReplaceReadBack({
@@ -166,6 +181,17 @@ describe('judgeInsertReadBack', () => {
 			judgeInsertReadBack({
 				answer: [{ id: 'a', name: 'Rex', __createdtime__: 1 }, { id: 'b', name: 'Fido', __createdtime__: 1 }],
 				sent: [{ id: 'a', name: 'Rex' }, { id: 'b', name: 'Fido' }],
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual({ kind: 'applied' });
+	});
+
+	it('is applied when attributes the record lacks read back as null, as search_by_id fills every table attribute', () => {
+		expect(
+			judgeInsertReadBack({
+				answer: [{ id: 'a', name: 'Rex', balance: null, when: null, __createdtime__: 1 }],
+				sent: [{ id: 'a', name: 'Rex' }],
 				primaryKey: 'id',
 				ignored,
 			}),

@@ -39,10 +39,15 @@ function keyIndex(records: readonly StoredRecord[], primaryKey: string): (key: u
 			: others.find((record) => recordValuesEqual(record[primaryKey], key));
 }
 
-function without(record: StoredRecord, ignored: readonly string[]): StoredRecord {
+/** `search_by_id` fills every table attribute a record lacks with `null`, so a read can't tell null from absent. */
+function storedValue(value: unknown): unknown {
+	return value ?? null;
+}
+
+function comparable(record: StoredRecord, ignored: readonly string[]): StoredRecord {
 	const kept: StoredRecord = {};
 	for (const [attribute, value] of Object.entries(record)) {
-		if (!ignored.includes(attribute)) {
+		if (storedValue(value) !== null && !ignored.includes(attribute)) {
 			kept[attribute] = value;
 		}
 	}
@@ -50,7 +55,7 @@ function without(record: StoredRecord, ignored: readonly string[]): StoredRecord
 }
 
 function sameRecord(stored: StoredRecord | undefined, record: StoredRecord, ignored: readonly string[]): boolean {
-	return stored !== undefined && recordValuesEqual(without(stored, ignored), without(record, ignored));
+	return stored !== undefined && recordValuesEqual(comparable(stored, ignored), comparable(record, ignored));
 }
 
 /**
@@ -82,7 +87,7 @@ interface EditReadBack {
 
 /**
  * `update` merges, so it is applied when each record holds every attribute sent at the value sent. An attribute sent
- * as `undefined` is held by a record that lacks it, which is how storage reads it back.
+ * as `undefined` is held by a record that reads it back as `null`.
  */
 export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
 	const stored = storedRecords(answer);
@@ -90,7 +95,9 @@ export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }
 	const merged = sent.every((record) => {
 		const found = find(record[primaryKey]);
 		return found !== undefined
-			&& Object.keys(record).every((attribute) => recordValuesEqual(found[attribute], record[attribute]));
+			&& Object.keys(record).every((attribute) =>
+				recordValuesEqual(storedValue(found[attribute]), storedValue(record[attribute]))
+			);
 	});
 	if (merged) {
 		return { kind: 'applied' };
