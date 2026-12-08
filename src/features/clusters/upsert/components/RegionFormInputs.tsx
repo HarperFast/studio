@@ -40,6 +40,8 @@ type RegionFormInputsProps = {
 	index: number;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
+	/** Catalog regions with room for one more cluster on the selected plan; undefined when not known. */
+	planFittingRegionIds?: ReadonlySet<string>;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
 	selectedPlan: SchemaPlan | undefined;
@@ -90,6 +92,10 @@ function UnitsInput({ value, onChange, onBlur, name, inputRef, disabled }: {
 	);
 }
 
+function NoRoomHint() {
+	return <span className="text-xs text-muted-foreground">no room for this tier right now</span>;
+}
+
 function pickLatencyDescription(options: readonly string[], preferred: string | undefined): string | undefined {
 	const tier = preferred?.split(' ')[0].toLowerCase();
 	return options.find(description => !tier ? true : description.split(' ')[0].toLowerCase() === tier) || options[0];
@@ -102,6 +108,7 @@ export function RegionFormInputs({
 	index,
 	regionLookup,
 	regionNameToLatencyToRegion,
+	planFittingRegionIds,
 	premiumOnlyRegions,
 	usageScale,
 	selectedPlan,
@@ -158,6 +165,22 @@ export function RegionFormInputs({
 			return !id || allowedRegionIds.includes(id);
 		},
 		[allowedRegionIds, regionNameToLatencyToRegion, selectedRegionName],
+	);
+
+	const regionHasRoom = useCallback(
+		(regionName: string) =>
+			!planFittingRegionIds
+			|| Object.values(regionNameToLatencyToRegion[regionName] || {}).some(region =>
+				planFittingRegionIds.has(region.id)
+			),
+		[planFittingRegionIds, regionNameToLatencyToRegion],
+	);
+	const latencyHasRoom = useCallback(
+		(latencyDescription: string) => {
+			const id = regionNameToLatencyToRegion[selectedRegionName]?.[latencyDescription]?.id;
+			return !planFittingRegionIds || !id || planFittingRegionIds.has(id);
+		},
+		[planFittingRegionIds, regionNameToLatencyToRegion, selectedRegionName],
 	);
 
 	const setEntry = useCallback((regionId: string, quantity: number | undefined) => {
@@ -217,10 +240,15 @@ export function RegionFormInputs({
 									<SelectGroup>
 										{showCustomGroup && <SelectLabel>Regions</SelectLabel>}
 										{availableRegionNames.map((regionName) => (
-											<SelectItem key={regionName} value={regionName} disabled={!isRegionAllowedByPlan(regionName)}>
+											<SelectItem
+												key={regionName}
+												value={regionName}
+												disabled={!isRegionAllowedByPlan(regionName) || !regionHasRoom(regionName)}
+											>
 												<span className="flex items-center gap-2">
 													{regionName}
 													{premiumOnlyRegions.regionNames.has(regionName) && <Badge>Premium</Badge>}
+													{!regionHasRoom(regionName) && <NoRoomHint />}
 												</span>
 											</SelectItem>
 										))}
@@ -318,7 +346,7 @@ export function RegionFormInputs({
 										<SelectItem
 											key={latencyDescription}
 											value={latencyDescription}
-											disabled={!isLatencyAllowedByPlan(latencyDescription)}
+											disabled={!isLatencyAllowedByPlan(latencyDescription) || !latencyHasRoom(latencyDescription)}
 										>
 											<span className="flex items-center gap-2">
 												{latencyDescription}
@@ -326,6 +354,7 @@ export function RegionFormInputs({
 													const id = regionNameToLatencyToRegion[selectedRegionName]?.[latencyDescription]?.id;
 													return id && premiumOnlyRegions.regionIds.has(id) && <Badge>Premium</Badge>;
 												})()}
+												{!latencyHasRoom(latencyDescription) && <NoRoomHint />}
 											</span>
 										</SelectItem>
 									))}

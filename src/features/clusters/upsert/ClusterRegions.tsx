@@ -19,6 +19,8 @@ interface ClusterRegionsProps {
 	regionLocations: SchemaRegion[] | undefined;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
+	/** Catalog regions with room for one more cluster on the selected plan; undefined when not known. */
+	planFittingRegionIds?: ReadonlySet<string>;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
 	selectedPlan: SchemaPlan | undefined;
@@ -37,6 +39,7 @@ export function ClusterRegions({
 	regionLocations,
 	regionLookup,
 	regionNameToLatencyToRegion,
+	planFittingRegionIds,
 	premiumOnlyRegions,
 	usageScale,
 	selectedPlan,
@@ -66,7 +69,9 @@ export function ClusterRegions({
 				return region ? regionCohortKey(region) : null;
 			}),
 		);
-		const nextCatalogRegion = regionLocations?.find(r => !selectedCohorts.has(r.region));
+		const nextCatalogRegion = regionLocations?.find(r =>
+			!selectedCohorts.has(r.region) && (!planFittingRegionIds || planFittingRegionIds.has(r.id))
+		);
 		if (nextCatalogRegion) {
 			return { regionId: nextCatalogRegion.id };
 		}
@@ -81,7 +86,7 @@ export function ClusterRegions({
 			}
 		}
 		return null;
-	}, [canUseCustomRegions, regionLocations, regionLookup, selectedRegionPlans, totalPrice]);
+	}, [canUseCustomRegions, planFittingRegionIds, regionLocations, regionLookup, selectedRegionPlans, totalPrice]);
 
 	const onAddARegionClick = useCallback(() => {
 		if (nextAvailableRegionToAdd) {
@@ -133,6 +138,7 @@ export function ClusterRegions({
 					key={field.id}
 					regionLookup={regionLookup}
 					regionNameToLatencyToRegion={regionNameToLatencyToRegion}
+					planFittingRegionIds={planFittingRegionIds}
 					premiumOnlyRegions={premiumOnlyRegions}
 					usageScale={usageScale}
 					selectedPlan={selectedPlan}
