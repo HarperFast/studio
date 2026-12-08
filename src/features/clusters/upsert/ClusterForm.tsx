@@ -322,6 +322,13 @@ export function ClusterForm({
 				}
 				totalInstances += region.instanceCount;
 				catalogRows += 1;
+				if (voucherRegionIds && !voucherRegionIds.includes(region.id)) {
+					ctx.addIssue({
+						code: 'custom',
+						path: [`regionPlans.${i}.regionId`],
+						message: 'This region is not covered by the selected voucher.',
+					});
+				}
 				const planRoom = planRoomRef.current;
 				const allowedByPlan = !selectedPlan?.allowedRegionIds?.length
 					|| selectedPlan.allowedRegionIds.includes(region.id);

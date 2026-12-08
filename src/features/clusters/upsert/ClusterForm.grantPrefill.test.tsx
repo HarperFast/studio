@@ -94,13 +94,17 @@ const defaults: UpsertClusterSchemaType = {
 	grantId: COMPED.id,
 } as UpsertClusterSchemaType;
 
-async function mountCreate(grants: ClusterGrant[] = [COMPED, COMPED_SA], grantId: string = COMPED.id) {
+async function mountCreate(
+	grants: ClusterGrant[] = [COMPED, COMPED_SA],
+	grantId: string = COMPED.id,
+	values: Partial<UpsertClusterSchemaType> = {},
+) {
 	render(
 		<TestProvider>
 			<ClusterForm
 				currentRegions={[]}
 				alreadyUsingFree={false}
-				defaultValues={{ ...defaults, grantId }}
+				defaultValues={{ ...defaults, grantId, ...values }}
 				deploymentToPerformanceToPlan={CATALOGUE}
 				harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
 				mode={undefined}
@@ -386,6 +390,20 @@ describe('ClusterForm — a trial voucher’s allow-lists narrow the pickers', (
 		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
 		expect(selectFor(/^Region/).textContent).toContain('US');
 		expect(selectFor(/^Region/).textContent).not.toContain('South America');
+	});
+
+	it('refuses a region outside the list that was chosen before the voucher', async () => {
+		// Only a lone row is moved onto an allowed region; a second one keeps what was picked.
+		await mountCreate([scopedTrial], '', {
+			performanceDescription: HOBBYIST.performanceDescription!,
+			regionPlans: [{ regionId: 'us-1' }, { regionId: 'south-america-1' }],
+		});
+		expect(screen.queryByText('This region is not covered by the selected voucher.')).toBeNull();
+
+		await pick('Available grants', /cgr-trial/);
+
+		expect(regionRows()).toEqual(['US', 'South America']);
+		expect(screen.getAllByText('This region is not covered by the selected voucher.')).toHaveLength(1);
 	});
 
 	it('keeps the regions outside the list unpickable', async () => {
