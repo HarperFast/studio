@@ -40,7 +40,6 @@ type RegionFormInputsProps = {
 	index: number;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
-	/** Catalog regions with room for one more cluster on the selected plan; undefined when not known. */
 	planFittingRegionIds?: ReadonlySet<string>;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
@@ -167,13 +166,18 @@ export function RegionFormInputs({
 		[allowedRegionIds, regionNameToLatencyToRegion, selectedRegionName],
 	);
 
+	const isTierEligible = useCallback(
+		(id: string) =>
+			(!allowedRegionIds?.length || allowedRegionIds.includes(id))
+			&& (!planFittingRegionIds || planFittingRegionIds.has(id)),
+		[allowedRegionIds, planFittingRegionIds],
+	);
+	// Room counts only in a tier the plan allows: a region whose one allowed tier is full has nothing to pick.
 	const regionHasRoom = useCallback(
 		(regionName: string) =>
 			!planFittingRegionIds
-			|| Object.values(regionNameToLatencyToRegion[regionName] || {}).some(region =>
-				planFittingRegionIds.has(region.id)
-			),
-		[planFittingRegionIds, regionNameToLatencyToRegion],
+			|| Object.values(regionNameToLatencyToRegion[regionName] || {}).some(region => isTierEligible(region.id)),
+		[isTierEligible, planFittingRegionIds, regionNameToLatencyToRegion],
 	);
 	const latencyHasRoom = useCallback(
 		(latencyDescription: string) => {
@@ -194,10 +198,15 @@ export function RegionFormInputs({
 			setEntry(value, entryQuantity ?? 1);
 			return;
 		}
-		const latencyOptions = Object.keys(regionNameToLatencyToRegion[value] || {}).sort(sortByNumberPrefix).reverse();
-		const latency = pickLatencyDescription(latencyOptions, selectedLatencyDescription);
-		setEntry((latency && regionNameToLatencyToRegion[value]?.[latency]?.id) || '', undefined);
-	}, [entryQuantity, regionNameToLatencyToRegion, selectedLatencyDescription, setEntry]);
+		const tiers = regionNameToLatencyToRegion[value] || {};
+		const latencyOptions = Object.keys(tiers).sort(sortByNumberPrefix).reverse();
+		const eligibleOptions = latencyOptions.filter(latency => isTierEligible(tiers[latency].id));
+		const latency = pickLatencyDescription(
+			eligibleOptions.length ? eligibleOptions : latencyOptions,
+			selectedLatencyDescription,
+		);
+		setEntry((latency && tiers[latency]?.id) || '', undefined);
+	}, [entryQuantity, isTierEligible, regionNameToLatencyToRegion, selectedLatencyDescription, setEntry]);
 
 	const onLatencyValueChange = useCallback((value: string) => {
 		const region = regionNameToLatencyToRegion[selectedRegionName]?.[value];

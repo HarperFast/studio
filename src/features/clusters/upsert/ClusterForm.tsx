@@ -47,7 +47,7 @@ import { buildRegionLookup, isOrganizationRegionId, MIN_CLUSTER_INSTANCES, regio
 import { PriceDisplay } from './PriceDisplay';
 import { specifiedAbbreviatedName, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
-/** The catalog regions central-manager reports room in for one more cluster on a colocated plan. */
+/** The catalog regions central-manager reports room in for one more cluster on a colocated plan; absent while unknown. */
 interface PlanRoom {
 	planId: string;
 	regionIds: ReadonlySet<string>;
@@ -451,17 +451,21 @@ export function ClusterForm({
 
 	// Create only: an edit's own instances already hold their room.
 	const roomPlanId = !clusterId && selectedPlan?.deploymentType === 'colocated' ? selectedPlan.id : undefined;
-	const { data: planRegionLocations } = useQuery({
-		...getRegionLocationsOptions({ organizationId, availableHosts: true, planId: roomPlanId }),
+	const planRoomOptions = getRegionLocationsOptions({ organizationId, availableHosts: true, planId: roomPlanId });
+	const { data: planRegionLocations, isError: planRoomFailed } = useQuery({
+		...planRoomOptions,
+		// Its own key even while disabled, or its quietErrors would land on the required catalog's query.
+		queryKey: [...planRoomOptions.queryKey, 'planRoom'],
 		enabled: !!roomPlanId,
 		meta: { quietErrors: true },
 	});
+	// A failed refresh keeps the last list, which must not go on refusing regions.
 	const planRoom = useMemo<PlanRoom | undefined>(
 		() =>
-			roomPlanId && planRegionLocations
+			roomPlanId && planRegionLocations && !planRoomFailed
 				? { planId: roomPlanId, regionIds: new Set(planRegionLocations.map(region => region.id)) }
 				: undefined,
-		[planRegionLocations, roomPlanId],
+		[planRegionLocations, planRoomFailed, roomPlanId],
 	);
 
 	useEffect(function revalidateRegionsWhenPlanRoomChanges() {

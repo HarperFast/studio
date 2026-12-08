@@ -19,7 +19,6 @@ interface ClusterRegionsProps {
 	regionLocations: SchemaRegion[] | undefined;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
-	/** Catalog regions with room for one more cluster on the selected plan; undefined when not known. */
 	planFittingRegionIds?: ReadonlySet<string>;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;

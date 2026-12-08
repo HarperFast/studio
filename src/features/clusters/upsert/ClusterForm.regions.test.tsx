@@ -5,6 +5,7 @@ import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getRegionLocationsOptions } from '../queries/getRegionLocationsQuery';
 import { ClusterForm } from './ClusterForm';
 import type { RegionCohort } from './lib/describeRegionSwap';
 import { buildRegionLookup } from './lib/regionLookup';
@@ -67,15 +68,16 @@ function renderForm(
 		organizationRegions = [],
 		canUseCustomRegions = false,
 		lockedOrganizationRegionIds = [],
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 	}: {
 		clusterId?: string;
 		currentRegions?: RegionCohort[];
 		organizationRegions?: OrganizationRegion[];
 		canUseCustomRegions?: boolean;
 		lockedOrganizationRegionIds?: string[];
+		queryClient?: QueryClient;
 	} = {},
 ) {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<ClusterForm
@@ -485,6 +487,55 @@ describe('ClusterForm — regions with room for the plan', () => {
 		});
 
 		expect(selectedRegionPlans()).toEqual(['US / 90ms, small distribution', 'Asia / 170ms, small distribution']);
+	});
+
+	it('picks a latency with room when a region is chosen', async () => {
+		withRoomOnlyIn('us-small', 'eu-medium');
+		renderForm({ regionPlans: [{ regionId: 'us-small' }] });
+		await awaitPlanRoom();
+
+		await pickOption('US', 'Europe');
+
+		expect(selectedRegionPlans()).toEqual(['Europe / 45ms, medium distribution']);
+	});
+
+	it('greys out a region whose only tier the plan allows is full', async () => {
+		withRoomOnlyIn('us-small', 'eu-medium');
+		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'us-small' }] });
+		await awaitPlanRoom();
+
+		await act(async () => {
+			fireEvent.click(screen.getAllByRole('combobox').find(combobox => combobox.textContent === 'US')!);
+		});
+
+		expect(screen.getByRole('option', { name: /^Europe/ }).getAttribute('aria-disabled')).toBe('true');
+		expect(screen.getByRole('option', { name: /^Europe/ }).textContent).toContain('no room for this tier right now');
+	});
+
+	it('stops refusing a region once a refresh of the check fails', async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		withRoomOnlyIn('us-small');
+		renderForm({ regionPlans: [{ regionId: 'eu-medium' }] }, { queryClient });
+		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
+
+		get.mockRejectedValue(new Error('boom'));
+		await act(async () => {
+			await queryClient.refetchQueries();
+		});
+
+		await waitFor(() => expect(screen.queryByText(noRoomMessage)).toBeNull());
+	});
+
+	it("keeps an edit's disabled check off the catalog's query", () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, {
+			clusterId: 'clu-a',
+			currentRegions: [{ key: 'US', name: 'US' }],
+			queryClient,
+		});
+
+		const catalogKey = getRegionLocationsOptions({ organizationId: 'org-a', availableHosts: true }).queryKey;
+		expect(queryClient.getQueryCache().find({ queryKey: catalogKey, exact: true })).toBeUndefined();
 	});
 
 	it('greys out nothing when the check fails', async () => {
