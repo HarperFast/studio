@@ -27,7 +27,10 @@ type Filter =
 
 interface SearchBody {
 	operation: string;
+	database?: string;
 	table?: string;
+	project?: string;
+	file?: string;
 	conditions?: Filter[];
 	allowFullScan?: boolean;
 }
@@ -76,7 +79,9 @@ const records = [
 	{ id: 't3', name: 'Bohn', note: 'gamma alpha', brandId: 'b3' },
 ];
 
-const schemaGraphql = 'type Brand @table { id: ID @primaryKey name: String @indexed country: String }\n'
+// Brand indexes `country` and Thing indexes `name`, the other way round, so a join judged by the
+// wrong table's index gets the wrong scan answer.
+const schemaGraphql = 'type Brand @table { id: ID @primaryKey name: String country: String @indexed }\n'
 	+ 'type Thing @table { id: ID @primaryKey name: String @indexed note: String'
 	+ ' embedding: [Float] @indexed(type: "HNSW") brandId: ID @indexed brand: Brand @relationship(from: "brandId") }';
 
@@ -118,8 +123,8 @@ const databaseMap: InstanceDatabaseMap = {
 		], records.length),
 		Brand: tableDescription('Brand', [
 			{ attribute: 'id', type: 'ID', is_primary_key: true },
-			{ attribute: 'name', type: 'String', indexed: {} },
-			{ attribute: 'country', type: 'String' },
+			{ attribute: 'name', type: 'String' },
+			{ attribute: 'country', type: 'String', indexed: {} },
 		], brands.length),
 	},
 };
@@ -129,6 +134,9 @@ vi.mock('@/config/useInstanceClient', () => {
 		post: async (_url: string, body: SearchBody) => {
 			switch (body.operation) {
 				case 'describe_table':
+					if (body.database !== 'data' || !Object.hasOwn(databaseMap.data, body.table!)) {
+						throw new Error(`Table '${body.database}.${body.table}' does not exist`);
+					}
 					return { data: databaseMap.data[body.table!], status: 200 };
 				case 'registration_info':
 					return { data: { version: '4.7.40' }, status: 200 };
@@ -138,6 +146,9 @@ vi.mock('@/config/useInstanceClient', () => {
 						status: 200,
 					};
 				case 'get_component_file':
+					if (body.project !== 'app' || body.file !== 'schema.graphql') {
+						throw new Error(`Component file not found '${body.project}/${body.file}'`);
+					}
 					return { data: { message: schemaGraphql }, status: 200 };
 				case 'search_by_value':
 					return { data: records, status: 200 };
@@ -201,11 +212,17 @@ const scanQuestion = () => screen.queryByRole('alertdialog', { name: /^Scan ever
 const findScanQuestion = () => screen.findByRole('alertdialog', { name: /^Scan every record in/ });
 const answer = (name: 'Scan anyway' | 'Cancel') => fireEvent.click(screen.getByRole('button', { name }));
 
-function renderView() {
+// Without `describe_all`'s map, Thing comes from describe_table alone and its relationship can't be
+// resolved, since that needs the related table.
+function renderView({ withDatabaseMap = false } = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const ui = () => (
 		<QueryClientProvider client={client}>
-			<DatabaseTableView instanceDatabaseMap={databaseMap} databaseName="data" tableName="Thing" />
+			<DatabaseTableView
+				instanceDatabaseMap={withDatabaseMap ? databaseMap : undefined}
+				databaseName="data"
+				tableName="Thing"
+			/>
 		</QueryClientProvider>
 	);
 	const view = render(ui());
@@ -217,8 +234,11 @@ const findCell = (name: string) => screen.findByRole('cell', { name }, { timeout
 const filterInput = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
 const jsonBox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Conditions as JSON' });
 
+// The button stays disabled until the component schema has loaded.
 async function openAdvancedFilter() {
-	fireEvent.click(await screen.findByRole('button', { name: /advanced filter/i }));
+	const button = await screen.findByRole<HTMLButtonElement>('button', { name: /advanced filter/i });
+	await vi.waitFor(() => expect(button.disabled).toBe(false));
+	fireEvent.click(button);
 	return screen.findByRole('dialog', { name: 'Filter Thing' });
 }
 
@@ -305,12 +325,12 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 	});
 
 	it('sends joins picked in an "any of", asking to scan the related table', async () => {
-		renderView();
+		renderView({ withDatabaseMap: true });
 		await findCell('t1');
 		const dialog = await openAdvancedFilter();
 		await pick(within(dialog).getByRole('combobox', { name: 'Match all or any' }), /^any$/);
-		await pick(within(dialog).getByRole('combobox', { name: 'Field' }), /^brand\.country/);
-		fireEvent.change(within(dialog).getByRole('textbox', { name: 'Value' }), { target: { value: 'US' } });
+		await pick(within(dialog).getByRole('combobox', { name: 'Field' }), /^brand\.name/);
+		fireEvent.change(within(dialog).getByRole('textbox', { name: 'Value' }), { target: { value: 'Bolt' } });
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Condition' }));
 		const second = within(dialog).getByRole('group', { name: 'Condition' });
 		await pick(within(second).getByRole('combobox', { name: 'Field' }), /^brand\.id/);
@@ -319,7 +339,7 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 
 		const question = await findScanQuestion();
 		expect(question.textContent).toContain('Scan every record in "Brand"?');
-		expect(question.textContent).toContain('this filter on "brand.country"');
+		expect(question.textContent).toContain('this filter on "brand.name"');
 		expect(instance.searches).toEqual([]);
 		answer('Scan anyway');
 
@@ -328,8 +348,7 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 			conditions: [{
 				operator: 'or',
 				conditions: [
-					{ search_attribute: ['brand', 'country'], search_type: 'equals', search_value: 'US' },
-					// A join on the related key goes out as the stored foreign key the component schema names.
+					{ search_attribute: ['brand', 'name'], search_type: 'equals', search_value: 'Bolt' },
 					{ search_attribute: 'brandId', search_type: 'equals', search_value: 'b3' },
 				],
 			}],
@@ -341,23 +360,21 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 	});
 
 	it('sends a join from a nested group without asking when an index serves each branch', async () => {
-		renderView();
+		renderView({ withDatabaseMap: true });
 		await findCell('t1');
 		const dialog = await openAdvancedFilter();
 		await pick(within(dialog).getByRole('combobox', { name: 'Field' }), /^note/);
 		fireEvent.change(within(dialog).getByRole('textbox', { name: 'Value' }), { target: { value: 'beta' } });
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Group' }));
 		const group = within(dialog).getByRole('group', { name: 'Condition group' });
-		await pick(within(group).getByRole('combobox', { name: 'Field' }), /^brand\.name/);
-		fireEvent.change(within(group).getByRole('textbox', { name: 'Value' }), { target: { value: 'Acme' } });
+		await pick(within(group).getByRole('combobox', { name: 'Field' }), /^brand\.country/);
+		fireEvent.change(within(group).getByRole('textbox', { name: 'Value' }), { target: { value: 'NZ' } });
 		fireEvent.click(within(group).getByRole('button', { name: 'Condition' }));
 		const second = within(group).getByRole('group', { name: 'Condition' });
 		await pick(within(second).getByRole('combobox', { name: 'Field' }), /^name/);
 		fireEvent.change(within(second).getByRole('textbox', { name: 'Value' }), { target: { value: 'Johanna' } });
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Filter' }));
 
-		// "note" has no index, but an "all of" needs only one condition an index serves, and the "any of"
-		// has one for each branch: Brand's on "name" for the join, and Thing's own on "name".
 		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
 		expect(scanQuestion()).toBeNull();
 		expect(instance.searches[0].allowFullScan).toBeUndefined();
@@ -366,7 +383,7 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 			{
 				operator: 'or',
 				conditions: [
-					{ search_attribute: ['brand', 'name'], search_type: 'equals', search_value: 'Acme' },
+					{ search_attribute: ['brand', 'country'], search_type: 'equals', search_value: 'NZ' },
 					{ search_attribute: 'name', search_type: 'equals', search_value: 'Johanna' },
 				],
 			},
