@@ -1,5 +1,6 @@
+import { fakeHarperClient } from '@/test/fakeHarperClient';
 import { describe, expect, it } from 'vitest';
-import { describeIncompleteDelete } from './deleteTableRecords';
+import { deleteTableRecords, describeIncompleteDelete } from './deleteTableRecords';
 
 describe('describeIncompleteDelete', () => {
 	it('reads a clean delete as complete', () => {
@@ -40,5 +41,47 @@ describe('describeIncompleteDelete', () => {
 			// Undecidable, so the caller still refreshes: the delete may have landed and replicated.
 			expect(incomplete?.wroteNothing).toBe(false);
 		}
+	});
+});
+
+describe('deleteTableRecords', () => {
+	const target = { databaseName: 'data', tableName: 'pets' };
+	const deleted = (request: Record<string, unknown>) => ({
+		body: { message: 'deleted', deleted_hashes: request.hash_values, skipped_hashes: [] },
+	});
+
+	it('sends BigInt keys, alone or inside a composite key, over CBOR', async () => {
+		const keys = [-(2n ** 60n), 2n ** 70n, [2n ** 54n + 1n, 'a']];
+		const { client, requests } = fakeHarperClient(deleted);
+
+		const response = await deleteTableRecords({
+			...target,
+			instanceClient: client,
+			hashValues: keys,
+			encoding: 'cbor',
+		});
+
+		expect(response?.deleted_hashes).toEqual(keys);
+		expect(requests).toEqual([{
+			cbor: true,
+			body: expect.objectContaining({ operation: 'delete', hash_values: keys }),
+		}]);
+	});
+
+	it('sends JSON by default', async () => {
+		const { client, requests } = fakeHarperClient(deleted);
+
+		await deleteTableRecords({ ...target, instanceClient: client, hashValues: ['a'] });
+
+		expect(requests[0]).toEqual({ cbor: false, body: expect.objectContaining({ hash_values: ['a'] }) });
+	});
+
+	it.each([[[5n]], [[['a', 5n]]]])('sends nothing when a BigInt key would have to go as JSON: %o', async (keys) => {
+		const { client, requests } = fakeHarperClient(deleted);
+
+		await expect(deleteTableRecords({ ...target, instanceClient: client, hashValues: keys })).rejects.toThrow(
+			'nothing was deleted',
+		);
+		expect(requests).toEqual([]);
 	});
 });

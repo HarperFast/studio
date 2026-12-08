@@ -2,7 +2,13 @@ import { connectionGenerationOf } from '@/integrations/api/connectionGeneration'
 import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
-import type { AxiosInstance, AxiosResponse, AxiosResponseHeaders, RawAxiosResponseHeaders } from 'axios';
+import type {
+	AxiosInstance,
+	AxiosRequestConfig,
+	AxiosResponse,
+	AxiosResponseHeaders,
+	RawAxiosResponseHeaders,
+} from 'axios';
 
 /**
  * How an operation's records travel. CBOR keeps what JSON can't — Date, Map, binary, BigInt — and
@@ -65,15 +71,25 @@ export async function postOperation<T>(
 	instanceClient: AxiosInstance,
 	body: object,
 	encoding: RecordEncoding = 'json',
-	options?: { timeout?: number; skipGatewayRetry?: boolean },
+	options?: {
+		timeout?: number;
+		skipGatewayRetry?: boolean;
+		validateStatus?: AxiosRequestConfig['validateStatus'];
+	},
 ): Promise<AxiosResponse<T>> {
 	// Read before any wait: the request must not go out on a connection made meanwhile.
 	const generation = connectionGenerationOf(instanceClient);
 	// Only when asked: an explicit `undefined` would read as a change to the client's default.
 	const timeoutConfig = options?.timeout === undefined ? undefined : { timeout: options.timeout };
 	const retryConfig = options?.skipGatewayRetry ? { skipGatewayRetry: true } : undefined;
+	const statusConfig = options?.validateStatus ? { validateStatus: options.validateStatus } : undefined;
 	if (encoding === 'json') {
-		return instanceClient.post<T>('/', body, { __connectionGeneration: generation, ...timeoutConfig, ...retryConfig });
+		return instanceClient.post<T>('/', body, {
+			__connectionGeneration: generation,
+			...timeoutConfig,
+			...retryConfig,
+			...statusConfig,
+		});
 	}
 	const { encode, decode } = await loadCborCodec();
 	if (connectionGenerationOf(instanceClient) !== generation) {
@@ -88,6 +104,7 @@ export async function postOperation<T>(
 		__connectionGeneration: generation,
 		...timeoutConfig,
 		...retryConfig,
+		...statusConfig,
 		// The restart gate, gateway retry and unknown-outcome copy tell reads from writes by operation.
 		harperOperation: typeof operation === 'string' ? operation : undefined,
 		responseType: 'arraybuffer',

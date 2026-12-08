@@ -1154,12 +1154,13 @@ describe('EditTableRowModal', () => {
 				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
 			});
 
-			it('opens one keyed by a BigInt as view-only rather than crashing', () => {
-				renderAddressableModal({ data: [{ id: 5n, name: 'Ada' }], encoding: 'cbor' });
+			it('opens one keyed by a BigInt for editing and deleting', () => {
+				renderAddressableModal({ data: [{ id: 2n ** 54n + 1n, name: 'Ada' }], encoding: 'cbor' });
 
-				expect(screen.getByText(/holds a BigInt rather than a string or a number/)).toBeTruthy();
-				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
-				expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+				expect(screen.queryByText('This record can only be viewed here')).toBeNull();
+				expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
+				expect(editorText()).toContain('18014398509481985n');
+				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
 			});
 
 			it('opens one keyed by a value that is not a string or a number with no write actions', () => {

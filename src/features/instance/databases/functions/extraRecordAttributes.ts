@@ -69,7 +69,9 @@ function typeOfValue(value: unknown): InstanceAttribute['type'] {
 			return 'Boolean';
 		case 'string':
 			return 'String';
+		case 'bigint':
+			return 'BigInt';
 		default:
-			return 'Any';
+			return value instanceof Date ? 'Date' : value instanceof Uint8Array ? 'Bytes' : 'Any';
 	}
 }
