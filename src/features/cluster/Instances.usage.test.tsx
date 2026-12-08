@@ -361,6 +361,7 @@ describe('Instances usage meters', () => {
 		['an instance still running its old version mid-upgrade', { reportedVersion: '5.0.9' }, tooOld],
 		['an instance whose running version is unknown during an upgrade', { reportedVersion: null }, updating],
 		['an instance whose running version central manager hasn’t reported', { reportedVersion: undefined }, unreported],
+		['an instance with no version on record', { version: undefined }, unreported],
 		['a stopped instance on an old Harper', {
 			status: 'STOPPED',
 			version: '5.1.19',
