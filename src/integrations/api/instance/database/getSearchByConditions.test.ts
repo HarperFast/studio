@@ -539,6 +539,21 @@ describe('getSearchByConditionsPage over CBOR', () => {
 		expect(requests[0].cbor).toBe(false);
 	});
 
+	it('reads a page again as JSON, and labels it so, when Harper fails to write it as CBOR', async () => {
+		const { client, requests } = fakeHarperClient(() =>
+			requests.length === 1
+				? { status: 500, body: { error: 'Iterable/blob should be serialized as iterator' } }
+				: { body: [{ id: 'a' }] }
+		);
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' })).resolves.toEqual({
+			data: [{ id: 'a' }],
+			hasNextPage: false,
+			encoding: 'json',
+		});
+		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
+	});
+
 	it('puts the encoding in the query key', () => {
 		const { client } = fakeHarperClient(() => ({ body: [] }));
 		const options = { ...params, enabled: true, instanceClient: client };

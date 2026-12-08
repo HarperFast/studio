@@ -8,7 +8,7 @@ import { translateKnownBooleanTypedValue } from '@/lib/boolean/translateKnownBoo
 import { autoCast } from '@/lib/casting/autoCast';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
-import { postOperation, type RecordEncoding } from './recordEncoding';
+import { postOperation, readListFallingBackToJson, type RecordEncoding } from './recordEncoding';
 
 interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	enabled: boolean;
@@ -130,12 +130,11 @@ export interface SearchByConditionsPage<T> {
 export async function getSearchByConditionsPage<T = Record<string, unknown>>(
 	params: Omit<GetSearchByConditionsParams, 'enabled'>,
 ): Promise<SearchByConditionsPage<T>> {
-	const { data } = await getSearchByConditions<T>({ ...params, limit: params.pageSize + 1 });
-	return {
-		data: data.slice(0, params.pageSize),
-		hasNextPage: data.length > params.pageSize,
-		encoding: params.encoding ?? 'json',
-	};
+	const { result: { data }, encoding } = await readListFallingBackToJson(
+		params.encoding ?? 'json',
+		(attempt) => getSearchByConditions<T>({ ...params, limit: params.pageSize + 1, encoding: attempt }),
+	);
+	return { data: data.slice(0, params.pageSize), hasNextPage: data.length > params.pageSize, encoding };
 }
 
 export function getSearchByConditions<T = Record<string, unknown>>({

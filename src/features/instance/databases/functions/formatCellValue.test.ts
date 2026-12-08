@@ -25,7 +25,7 @@ const harperCbor: Record<string, unknown> = {
 };
 
 describe('formatCellValue', () => {
-	it.each(Object.keys(harperJson).filter((attribute) => !['big', 'unsafe'].includes(attribute)))(
+	it.each(Object.keys(harperJson).filter((attribute) => !['unsafe', 'm'].includes(attribute)))(
 		'shows %s from a CBOR row as it showed from the JSON row',
 		(attribute) => {
 			expect(formatCellValue(harperCbor[attribute])).toBe(formatCellValue(harperJson[attribute]));
@@ -33,11 +33,22 @@ describe('formatCellValue', () => {
 	);
 
 	it('shows the digits JSON rounded away', () => {
-		expect(formatCellValue(harperJson.big)).toBe('1152921504606847000');
-		expect(formatCellValue(harperCbor.big)).toBe('1152921504606846976');
 		expect(formatCellValue(harperJson.unsafe)).toBe('9007199254740992');
 		expect(formatCellValue(harperCbor.unsafe)).toBe('9007199254740993');
 		expect(formatCellValue({ id: -(2n ** 70n), tags: ['a'] })).toBe('{"id":-1180591620717411303424,"tags":["a"]}');
+	});
+
+	it('shows a whole-number double past 2^53 as the value it holds, not its shortest text', () => {
+		expect(formatCellValue(2 ** 55)).toBe('36028797018963968');
+		expect(formatCellValue([-(2 ** 55)])).toBe('[-36028797018963968]');
+		expect(formatCellValue(2 ** 70)).toBe(String(2 ** 70));
+		expect(formatCellValue(0.1)).toBe('0.1');
+	});
+
+	it('shows the entries of a Map, which JSON wrote as {}', () => {
+		expect(formatCellValue(harperJson.m)).toBe('{}');
+		expect(formatCellValue(harperCbor.m)).toBe('{"k":1}');
+		expect(formatCellValue({ m: new Map<unknown, unknown>([[1, 2n]]) })).toBe('{"m":{"1":2}}');
 	});
 
 	it('writes values the way JSON.stringify does', () => {

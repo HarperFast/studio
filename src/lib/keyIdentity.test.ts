@@ -13,6 +13,14 @@ describe('keyIdentity', () => {
 		expect(keyIdentity(new Date(5))).toBe(keyIdentity(new Date(5)));
 	});
 
+	it('tells apart keys Harper would never hold, rather than throwing or merging them', () => {
+		const odd = Object.assign(Object.create(null) as object, { a: 1 });
+		const identities = [{ a: 1 }, { a: 2 }, odd, Uint8Array.from([1]), Uint8Array.from([2]), null].map(keyIdentity);
+
+		expect(new Set(identities).size).toBe(identities.length - 1);
+		expect(keyIdentity({ a: 1 })).toBe(keyIdentity(odd));
+	});
+
 	it('is safe to hash as JSON', () => {
 		expect(() => JSON.stringify([keyIdentity(5n)])).not.toThrow();
 	});

@@ -2,7 +2,7 @@ import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { GetAttribute } from '@/features/instance/databases/functions/relationshipAttributes';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
-import { postOperation, type RecordEncoding } from './recordEncoding';
+import { postOperation, readListFallingBackToJson, type RecordEncoding } from './recordEncoding';
 
 interface GetSearchByValueParams extends InstanceClientIdConfig {
 	enabled: boolean;
@@ -16,7 +16,6 @@ interface GetSearchByValueParams extends InstanceClientIdConfig {
 	/** Defaults to `['*']` (raw records). Pass nested selects to resolve relationship attributes. */
 	getAttributes?: GetAttribute[];
 	responseType?: ResponseType;
-	/** `cbor` keeps integers past 2^53 exact, so rows can hold BigInts and native Dates, bytes and Maps. */
 	encoding?: RecordEncoding;
 }
 
@@ -67,7 +66,13 @@ export function getSearchByValueOptions(params: GetSearchByValueParams) {
 		retry: false,
 		staleTime: 60_000,
 		gcTime: 5_000,
-		queryFn: async () => ({ data: (await getSearchByValue(params)).data, encoding }),
+		queryFn: async () => {
+			const { result, encoding: read } = await readListFallingBackToJson(
+				encoding,
+				(attempt) => getSearchByValue({ ...params, encoding: attempt }),
+			);
+			return { data: result.data, encoding: read };
+		},
 	});
 }
 

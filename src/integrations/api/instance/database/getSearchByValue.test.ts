@@ -66,4 +66,31 @@ describe('getSearchByValueOptions', () => {
 		expect(json.queryKey.at(-1)).toBe('json');
 		await expect(new QueryClient().fetchQuery(cbor)).resolves.toEqual({ data: [{ id: 5n }], encoding: 'cbor' });
 	});
+
+	// What Harper 5.4.3 answers a CBOR read of a record holding a Blob (harper#127).
+	it('reads a page again as JSON, and labels it so, when Harper fails to write it as CBOR', async () => {
+		const { client, requests } = fakeHarperClient(({ operation }) =>
+			requests.length === 1 && operation === 'search_by_value'
+				? { status: 500, body: { error: 'Iterable/blob should be serialized as iterator' } }
+				: { body: [{ id: 'a' }] }
+		);
+
+		await expect(
+			new QueryClient().fetchQuery(
+				getSearchByValueOptions({ ...params, enabled: true, instanceClient: client, encoding: 'cbor' }),
+			),
+		).resolves.toEqual({ data: [{ id: 'a' }], encoding: 'json' });
+		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
+	});
+
+	it.each([400, 502])('passes a CBOR read answered %i through without reading it again', async (status) => {
+		const { client, requests } = fakeHarperClient(() => ({ status, body: { error: 'refused' } }));
+
+		await expect(
+			new QueryClient().fetchQuery(
+				getSearchByValueOptions({ ...params, enabled: true, instanceClient: client, encoding: 'cbor' }),
+			),
+		).rejects.toMatchObject({ response: { status } });
+		expect(requests).toHaveLength(1);
+	});
 });

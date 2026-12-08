@@ -3,14 +3,16 @@
  * BigInt can sit in a query key, which TanStack Query hashes with `JSON.stringify`.
  */
 export function keyIdentity(key: unknown): string {
-	return JSON.stringify(tagged(key));
+	return JSON.stringify(tagged(key, 0));
 }
+
+const MAX_DEPTH = 32;
 
 export function containsBigInt(value: unknown): boolean {
 	return typeof value === 'bigint' || (Array.isArray(value) && value.some(containsBigInt));
 }
 
-function tagged(value: unknown): unknown {
+function tagged(value: unknown, depth: number): unknown {
 	switch (typeof value) {
 		case 'bigint':
 			return ['b', value.toString()];
@@ -21,11 +23,20 @@ function tagged(value: unknown): unknown {
 		case 'boolean':
 			return ['t', value];
 	}
+	if (typeof value !== 'object' || value === null) {
+		return ['x', String(value)];
+	}
+	if (depth >= MAX_DEPTH) {
+		return ['x', '…'];
+	}
 	if (Array.isArray(value)) {
-		return ['a', value.map(tagged)];
+		return ['a', value.map((part) => tagged(part, depth + 1))];
 	}
 	if (value instanceof Date) {
 		return ['d', value.getTime()];
 	}
-	return ['x', String(value)];
+	if (value instanceof Uint8Array) {
+		return ['u', Array.from(value)];
+	}
+	return ['o', Object.entries(value).map(([name, member]) => [name, tagged(member, depth + 1)])];
 }

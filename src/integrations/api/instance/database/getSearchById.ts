@@ -71,6 +71,7 @@ export async function searchByBigIntKey(
 		primaryKey: string;
 		key: bigint;
 	},
+	options?: { timeout?: number; skipGatewayRetry?: boolean },
 ) {
 	const response = await postOperation<unknown>(
 		instanceClient,
@@ -85,6 +86,7 @@ export async function searchByBigIntKey(
 			noCacheStore: true,
 		},
 		'cbor',
+		options,
 	);
 	const records = response.data;
 	if (!Array.isArray(records)) {

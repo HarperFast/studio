@@ -41,7 +41,7 @@ export function recordEditorText(
 			readOnly: {
 				reason: `Its primary key, ${primaryKey}, holds ${
 					describeKind(key)
-				} rather than a string or a number, so an edit can't be matched to the stored record.`,
+				} rather than a string, a number or a BigInt, so an edit can't be matched to the stored record.`,
 				addressable: false,
 			},
 		};
@@ -128,9 +128,6 @@ function decodeText(bytes: Uint8Array): string | undefined {
 }
 
 function describeKind(value: unknown): string {
-	if (typeof value === 'bigint') {
-		return 'a BigInt';
-	}
 	if (value instanceof Uint8Array) {
 		return 'binary data';
 	}

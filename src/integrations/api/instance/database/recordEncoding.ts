@@ -2,6 +2,7 @@ import { connectionGenerationOf } from '@/integrations/api/connectionGeneration'
 import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
+import { isAxiosError } from 'axios';
 import type {
 	AxiosInstance,
 	AxiosRequestConfig,
@@ -44,7 +45,7 @@ function loadCborCodec(): Promise<CborCodec> {
 }
 
 /**
- * So the first CBOR write doesn't wait on the codec chunk after the user has already pressed Save.
+ * So the first CBOR read or write doesn't wait on the codec chunk: the grid's first page, or a Save already pressed.
  */
 export function preloadRecordCodec(): void {
 	loadCborCodec().catch(() => undefined);
@@ -116,6 +117,27 @@ export async function postOperation<T>(
 				decodeResponseBody(data, headers, decode, status, operation),
 		],
 	});
+}
+
+/**
+ * A table can hold a Blob it doesn't declare, and Harper answers a CBOR read of one with a 500 (harper#127), so a
+ * list read that fails that way is read again as JSON. Only for reads: a write's outcome would be unknown.
+ */
+export async function readListFallingBackToJson<T>(
+	encoding: RecordEncoding,
+	read: (encoding: RecordEncoding) => Promise<T>,
+): Promise<{ result: T; encoding: RecordEncoding }> {
+	if (encoding === 'json') {
+		return { result: await read('json'), encoding };
+	}
+	try {
+		return { result: await read('cbor'), encoding };
+	} catch (error) {
+		if (!isAxiosError(error) || error.response?.status !== 500) {
+			throw error;
+		}
+		return { result: await read('json'), encoding: 'json' };
+	}
 }
 
 /**

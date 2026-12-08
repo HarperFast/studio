@@ -109,7 +109,11 @@ import {
 	refreshesOpenRecordAfter,
 	refreshesTableAfter,
 } from '@/integrations/api/instance/database/readBackWrite';
-import { preloadRecordCodec, recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
+import {
+	preloadRecordCodec,
+	type RecordEncoding,
+	recordEncodingFor,
+} from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
 	describeIncompleteUpdate,
@@ -299,6 +303,9 @@ export function DatabaseTableView({
 		[instanceTable, databaseTables, schemaRelationships],
 	);
 	const [selectedIds, setSelectedIds] = useEffectedState<null | unknown[]>(null, allParams);
+	// The encoding of the page `selectedIds` came from: a key read as JSON stays suspect after a CBOR page
+	// replaces that page.
+	const [selectedIdsEncoding, setSelectedIdsEncoding] = useEffectedState<RecordEncoding>('json', allParams);
 	const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 	// The row the user clicked, straight from the list query. We keep it so the edit modal can fall
 	// back to showing it read-only when the record can't be fetched by its declared primary key --
@@ -822,7 +829,7 @@ export function DatabaseTableView({
 
 	// A list read as JSON may have rounded a key past 2^53, and looking that up could open a different
 	// record stored under the rounded value. One read as CBOR is exact.
-	const hasRoundedKey = pageEncoding === 'json' && !!selectedIds?.some(isRoundedNumberKey);
+	const hasRoundedKey = selectedIdsEncoding === 'json' && !!selectedIds?.some(isRoundedNumberKey);
 	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
 	// Harper's search_by_id takes only string and number keys, so a composite key is shown as listed.
 	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isExactCompositeKey);
@@ -1011,6 +1018,7 @@ export function DatabaseTableView({
 						tableName,
 						encoding: recordEncoding,
 						primaryKeyType: instanceTable?.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+						primaryKey,
 					},
 					keys,
 					judge,
@@ -1247,8 +1255,9 @@ export function DatabaseTableView({
 		// With no usable primary key there's nothing to look up, so skip the (doomed) fetch; otherwise
 		// fetch the fresh record. Either way the modal can fall back to `clickedRow`.
 		setSelectedIds(primaryKeyValue == null ? null : [primaryKeyValue]);
+		setSelectedIdsEncoding(pageEncoding);
 		setOpenRowIndex(index);
-	}, [primaryKey, setClickedRow, setSelectedIds, setOpenRowIndex]);
+	}, [primaryKey, pageEncoding, setClickedRow, setSelectedIds, setSelectedIdsEncoding, setOpenRowIndex]);
 
 	const stepToRecord = useCallback((offset: -1 | 1) => {
 		if (openRowIndex === null || !pageRows) {

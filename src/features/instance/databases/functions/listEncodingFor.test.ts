@@ -14,6 +14,9 @@ describe('listEncodingFor', () => {
 
 	it('stays on JSON for a table with a Blob attribute, which Harper cannot put in a CBOR answer', () => {
 		expect(listEncodingFor('cbor', table('ID', 'Blob'))).toBe('json');
+		expect(listEncodingFor('cbor', { attributes: [{ attribute: 'files', type: 'array', elements: 'Blob' }] })).toBe(
+			'json',
+		);
 	});
 
 	it('stays on JSON until the attributes are known', () => {

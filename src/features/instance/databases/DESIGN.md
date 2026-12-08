@@ -227,6 +227,21 @@ example, and only a re-read shows the answer. When the instance is really down, 
 too and add their own error toasts. That noise is cheaper than a stale grid inviting a retry that
 duplicates every record without an id.
 
+## A key from a page read as JSON may be rounded; one read as CBOR is exact
+
+JSON rounds an integer past 2^53, so a key taken from a JSON page can name another record. On a direct
+connection the grid reads its pages over CBOR ([`listEncodingFor`](functions/listEncodingFor.ts)). It reads
+JSON behind the central manager's proxy, which forwards JSON, and for a table that declares a Blob, which
+Harper can't write as CBOR (HarperFast/harper#127). A CBOR read Harper answers with a 500 is read again as
+JSON (`readListFallingBackToJson`), and every page carries the encoding that read it.
+
+Opening, deleting or reading back by a key past 2^53 is refused only when the key came from a JSON page.
+The editor checks the encoding of the page its key was taken from (`selectedIdsEncoding` in
+[`DatabaseTableView`](components/DatabaseTableView.tsx)), not the page on screen now, because the list
+can switch encodings while the editor is open. Harper's `search_by_id` refuses a BigInt, so one is opened
+and read back with a `search_by_conditions` equality that fails on anything but exactly that record
+(`searchByBigIntKey` in [`getSearchById.ts`](../../../integrations/api/instance/database/getSearchById.ts)).
+
 ## A record write with no verdict refetches the open record only when it changed
 
 When a record write's outcome stays unknown or fails after a read-back (root DESIGN.md, "A write with no

@@ -13,6 +13,7 @@ const KEY = 2n ** 54n + 1n;
 const harper = vi.hoisted(() => ({
 	client: undefined as AxiosInstance | undefined,
 	requests: [] as FakeHarperRequest[],
+	attributeType: 'BigInt',
 }));
 
 vi.mock('@tanstack/react-router', () => {
@@ -72,6 +73,7 @@ afterEach(() => {
 });
 
 function connect(baseURL: string, attributeType = 'BigInt', keys: unknown[] = [KEY]) {
+	harper.attributeType = attributeType;
 	const stored = new Map<unknown, Record<string, unknown>>(keys.map((key) => [key, { id: key, name: 'Rex' }]));
 	const { client, requests } = fakeHarperClient((request) => {
 		switch (request.operation) {
@@ -83,7 +85,7 @@ function connect(baseURL: string, attributeType = 'BigInt', keys: unknown[] = [K
 						hash_attribute: 'id',
 						attributes: [
 							{ attribute: 'id', type: 'ID', is_primary_key: true },
-							{ attribute: 'name', type: attributeType },
+							{ attribute: 'name', type: harper.attributeType },
 						],
 						record_count: stored.size,
 					},
@@ -112,11 +114,13 @@ function connect(baseURL: string, attributeType = 'BigInt', keys: unknown[] = [K
 }
 
 function renderGrid() {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={queryClient}>
 			<DatabaseTableView databaseName="data" tableName="pets" />
 		</QueryClientProvider>,
 	);
+	return queryClient;
 }
 
 const sent = (operation: string) => harper.requests.filter((request) => request.body.operation === operation);
@@ -151,12 +155,11 @@ describe('DatabaseTableView with keys past 2^53', { timeout: 30_000 }, () => {
 		expect(sent('delete')[0]).toEqual({ cbor: true, body: expect.objectContaining({ hash_values: [KEY] }) });
 	});
 
-	// A double past 2^53 arrives exact over CBOR, so only a JSON page's copy is suspect.
 	it('opens a record keyed by a double past 2^53 from a page read over CBOR', async () => {
 		connect('https://ins-1.example.com:9925/', 'String', [2 ** 55]);
 		renderGrid();
 
-		const cell = await screen.findByRole('cell', { name: String(2 ** 55) }, { timeout: 10_000 });
+		const cell = await screen.findByRole('cell', { name: '36028797018963968' }, { timeout: 10_000 });
 		await act(async () => {
 			fireEvent.click(cell);
 		});
@@ -202,6 +205,28 @@ describe('DatabaseTableView with keys past 2^53', { timeout: 30_000 }, () => {
 		expect(sent('search_by_id')).toEqual([]);
 		expect(sent('search_by_conditions')).toEqual([]);
 		expect(within(dialog).queryByRole('button', { name: /Delete Record/ })).toBeNull();
+	});
+
+	it('keeps refusing a key read as JSON after the list switches to CBOR', async () => {
+		connect('https://ins-1.example.com:9925/', 'Blob');
+		const queryClient = renderGrid();
+
+		const cell = await screen.findByRole('cell', { name: '18014398509481984' }, { timeout: 10_000 });
+		await act(async () => {
+			fireEvent.click(cell);
+		});
+		const dialog = await screen.findByRole('dialog');
+		expect(within(dialog).getByText("This record's key is too large to look up")).toBeTruthy();
+
+		harper.attributeType = 'String';
+		await act(async () => {
+			await queryClient.invalidateQueries();
+		});
+		await waitFor(() => expect(sent('search_by_value').some((request) => request.cbor)).toBe(true));
+
+		expect(within(dialog).getByText("This record's key is too large to look up")).toBeTruthy();
+		expect(sent('search_by_id')).toEqual([]);
+		expect(sent('search_by_conditions')).toEqual([]);
 	});
 
 	it('lists a table with a Blob attribute as JSON even on a direct connection', async () => {

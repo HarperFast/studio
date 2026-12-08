@@ -16,16 +16,18 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { mutate, insertState, isSyntheticAttribute, client, preloadRecordCodec, searchById } = vi.hoisted(() => ({
-	insertState: { isPending: false },
-	mutate: vi.fn((
-		_params: { records: Record<string, unknown>[]; encoding: string; readBack?: () => Promise<unknown> },
-	) => new Promise<unknown>(() => {})),
-	searchById: vi.fn(),
-	preloadRecordCodec: vi.fn(),
-	client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
-	isSyntheticAttribute: vi.fn((..._args: unknown[]) => false),
-}));
+const { mutate, insertState, isSyntheticAttribute, client, preloadRecordCodec, searchById, searchByBigIntKey } = vi
+	.hoisted(() => ({
+		insertState: { isPending: false },
+		mutate: vi.fn((
+			_params: { records: Record<string, unknown>[]; encoding: string; readBack?: () => Promise<unknown> },
+		) => new Promise<unknown>(() => {})),
+		searchById: vi.fn(),
+		searchByBigIntKey: vi.fn(),
+		preloadRecordCodec: vi.fn(),
+		client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
+		isSyntheticAttribute: vi.fn((..._args: unknown[]) => false),
+	}));
 
 // Monaco can't load in jsdom; stub the editor with a <textarea> that exposes the language it was
 // given and forwards edits (including a pasted bulk array) through `onChange`.
@@ -61,6 +63,7 @@ vi.mock('@/integrations/api/instance/database/recordEncoding', async (importOrig
 vi.mock('@/integrations/api/instance/database/getSearchById', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/getSearchById')>(),
 	searchById,
+	searchByBigIntKey,
 }));
 vi.mock('@/integrations/api/instance/database/insertTableRecords', () => ({
 	useInsertTableRecords: () => ({ mutateAsync: mutate, isPending: insertState.isPending }),
@@ -343,8 +346,17 @@ describe('AddTableRowModal', () => {
 			await expect(readBack?.()).resolves.toEqual({ kind: 'inconclusive' });
 		});
 
-		it("doesn't read back a key search_by_id can't take", () => {
-			expect(submit('{"id": 9007199254740993n}').readBack).toBeUndefined();
+		it('reads a BigInt key back with an exact search, since search_by_id refuses one', async () => {
+			searchByBigIntKey.mockResolvedValueOnce({ data: [{ id: 9007199254740993n, __createdtime__: 1 }] });
+			const { readBack } = submit('{"id": 9007199254740993n}');
+
+			await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+			expect(searchByBigIntKey).toHaveBeenCalledWith(
+				client,
+				{ databaseName: 'dev', tableName: 'dog', primaryKey: 'id', key: 9007199254740993n },
+				{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
+			);
+			expect(searchById).not.toHaveBeenCalled();
 		});
 
 		it("doesn't read back when a record has no key to look it up by", () => {

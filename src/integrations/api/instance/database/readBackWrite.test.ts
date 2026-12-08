@@ -4,6 +4,7 @@ import {
 	UnconfirmedWriteError,
 	WriteNotAppliedError,
 } from '@/integrations/api/unansweredWrite';
+import { fakeHarperClient } from '@/test/fakeHarperClient';
 import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { Decoder, Encoder } from 'cbor-x';
 import { describe, expect, it, vi } from 'vitest';
@@ -178,6 +179,41 @@ describe('readBackByKeys', () => {
 		['a non-finite number', [Number.NaN]],
 	])('skips %s', (_case, keys) => {
 		expect(readBackByKeys(target, keys, judge)).toBeUndefined();
+	});
+
+	describe('a BigInt key', () => {
+		const key = 2n ** 54n + 1n;
+
+		it.each([undefined, 'BigInt', 'Any'])(
+			'reads one back with an exact search, since search_by_id refuses it (%s key)',
+			async (primaryKeyType) => {
+				const { client, requests } = fakeHarperClient(() => ({ body: [{ id: key, name: 'Rex' }] }));
+				const seen = vi.fn(() => ({ kind: 'applied' }) as const);
+				const readBack = readBackByKeys(
+					{ ...target, instanceClient: client, encoding: 'cbor', primaryKey: 'id', primaryKeyType },
+					[key],
+					seen,
+				);
+
+				await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+				expect(seen).toHaveBeenCalledWith([{ id: key, name: 'Rex' }]);
+				expect(requests).toEqual([{
+					cbor: true,
+					body: expect.objectContaining({
+						operation: 'search_by_conditions',
+						conditions: [{ search_attribute: 'id', search_type: 'equals', search_value: key }],
+					}),
+				}]);
+			},
+		);
+
+		it.each([
+			['over JSON', { encoding: 'json' as const, primaryKey: 'id' }, [key]],
+			['without the primary key to search', { encoding: 'cbor' as const }, [key]],
+			['among several keys', { encoding: 'cbor' as const, primaryKey: 'id' }, [key, key + 1n]],
+		])('skips one %s', (_case, change, keys) => {
+			expect(readBackByKeys({ ...target, ...change }, keys, judge)).toBeUndefined();
+		});
 	});
 });
 

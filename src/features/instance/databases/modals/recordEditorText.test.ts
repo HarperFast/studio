@@ -88,7 +88,7 @@ describe('recordEditorText', () => {
 	it('makes a record keyed by something other than a string, a number or a BigInt unaddressable', () => {
 		expect(recordEditorText([{ id: new Uint8Array([1]), name: 'Ada' }], 'id', []).readOnly).toEqual({
 			reason:
-				"Its primary key, id, holds binary data rather than a string or a number, so an edit can't be matched to the stored record.",
+				"Its primary key, id, holds binary data rather than a string, a number or a BigInt, so an edit can't be matched to the stored record.",
 			addressable: false,
 		});
 	});

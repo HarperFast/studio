@@ -5,7 +5,7 @@ import { Decoder, Encoder } from 'cbor-x';
 const harperEncoder = new Encoder({ useRecords: false, useToJSON: true });
 const decoder = new Decoder({ useRecords: false });
 
-export interface FakeHarperReply {
+interface FakeHarperReply {
 	status?: number;
 	body: unknown;
 	/** Answer in JSON even to a CBOR request, as an intermediary or an error page would. */
