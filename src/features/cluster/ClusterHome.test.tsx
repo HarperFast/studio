@@ -71,6 +71,8 @@ beforeEach(() => {
 	viewer.superUser = false;
 	viewer.update = true;
 	viewer.readOnlyConnect = false;
+	viewer.containerOps = false;
+	viewer.instanceUpdate = true;
 	useOwedPresetSetup.mockReset();
 });
 afterEach(() => {
@@ -236,6 +238,63 @@ describe(ClusterHome, () => {
 		expect(toastError.mock.calls[0][0]).toMatch(/^Read-only access unavailable/);
 		expect(JSON.stringify(toastError.mock.calls[0])).toContain('could not reach it');
 	});
+
+	it.each([
+		[true, 'start or restart that instance in safe mode from the Instances page'],
+		[false, 'ask an organization admin to start or restart it in safe mode'],
+	])('points an updater at safe mode when connecting fails (may run container ops: %s)', async (ops, hint) => {
+		viewer.containerOps = ops;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][0]).toBe('Could not connect to this cluster through Fabric Connect.');
+		expect(toastError.mock.calls[0][1].description).toContain(hint);
+	});
+
+	it('leaves the safe-mode hint out for a member who cannot reach the instances', async () => {
+		viewer.containerOps = true;
+		viewer.instanceUpdate = false;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][1].description).toBeUndefined();
+	});
+
+	it('keeps the safe-mode hint for staff who can connect to the instances read-only', async () => {
+		viewer.update = false;
+		viewer.instanceUpdate = false;
+		viewer.readOnlyConnect = true;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(
+			new DirectConnectionRequiredError('unreachable'),
+		);
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][0]).toMatch(/^Read-only access unavailable/);
+		const { description } = toastError.mock.calls[0][1];
+		expect(description).toContain('could not reach it');
+		expect(description).toContain('ask an organization admin to start or restart it in safe mode');
+	});
+
+	it.each(['Cluster is not active', 'Cluster is not active\n'])(
+		'ends a bare server reason (%j) with a period before appending the safe-mode hint',
+		async (reason) => {
+			viewer.update = false;
+			viewer.instanceUpdate = false;
+			viewer.readOnlyConnect = true;
+			vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error(reason));
+			await renderHome({ ...base, status: 'STOPPED' });
+			fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+			await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+			expect(toastError.mock.calls[0][1].description).toMatch(/active\. If an instance is stopped/);
+		},
+	);
 
 	it('stays quiet when a sign-out interrupts connecting', async () => {
 		const connect = vi.spyOn(authStore, 'establishFabricConnectAuth')
