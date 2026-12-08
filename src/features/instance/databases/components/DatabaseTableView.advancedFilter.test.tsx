@@ -151,14 +151,18 @@ vi.mock('@/config/useInstanceClient', () => {
 					}
 					return { data: { message: schemaGraphql }, status: 200 };
 				case 'search_by_value':
-					return { data: records, status: 200 };
-				case 'search_by_conditions': {
+				case 'search_by_conditions':
+					if (body.database !== 'data' || body.table !== 'Thing') {
+						throw new Error(`only Thing's records are served, not ${body.database}.${body.table}`);
+					}
+					if (body.operation === 'search_by_value') {
+						return { data: records, status: 200 };
+					}
 					instance.searches.push(body);
 					return {
 						data: records.filter((record) => body.conditions!.every((filter) => matches(record, filter))),
 						status: 200,
 					};
-				}
 				default:
 					return { data: [], status: 200 };
 			}
