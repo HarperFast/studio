@@ -305,8 +305,9 @@ function InstanceResource(
 	},
 ) {
 	return (
-		<div className={cn('min-w-0 dark:border-white/10 @3xl:flex @3xl:items-start @3xl:gap-x-2', className)}>
-			<dt className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground @3xl:h-5">
+		<div className={cn('min-w-0 dark:border-white/10 @3xl:flow-root', className)}>
+			{/* Floated so the reading sits beside the label and the detail line under it starts flush left. */}
+			<dt className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground @3xl:float-left @3xl:mr-2 @3xl:h-5">
 				<Icon className="size-3.5" aria-hidden="true" />
 				{label}
 			</dt>

@@ -76,7 +76,7 @@ function Unavailable({ reason }: { reason: string }) {
 
 function Loading() {
 	return (
-		<span className="block h-1 w-14 animate-pulse rounded-full bg-muted">
+		<span className="inline-block h-1 w-14 animate-pulse align-middle rounded-full bg-muted">
 			<span className="sr-only">Loading usage</span>
 		</span>
 	);
@@ -92,10 +92,10 @@ function pluralize(count: number, noun: string) {
 
 function ResourceCell({ children, detail }: { children: ReactNode; detail: ReactNode }) {
 	return (
-		<div className="flex flex-col">
+		<>
 			<div className="leading-5">{children}</div>
 			<div className="text-xs leading-4 whitespace-nowrap text-muted-foreground tabular-nums">{detail}</div>
-		</div>
+		</>
 	);
 }
 
