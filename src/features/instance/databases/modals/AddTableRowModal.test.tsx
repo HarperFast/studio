@@ -332,7 +332,7 @@ describe('AddTableRowModal', () => {
 			expect(searchById).toHaveBeenCalledWith(
 				client,
 				{ databaseName: 'dev', tableName: 'dog', ids: ['a'], encoding: 'cbor' },
-				{ timeout: READ_BACK_TIMEOUT_MS },
+				{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
 			);
 		});
 

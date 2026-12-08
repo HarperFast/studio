@@ -612,7 +612,7 @@ describe('DatabaseTableView a delete whose outcome is unknown', () => {
 		expect(searchById).toHaveBeenCalledWith(
 			{},
 			expect.objectContaining({ databaseName: 'data', tableName: 'dog', ids: ['a', 'b'] }),
-			{ timeout: READ_BACK_TIMEOUT_MS },
+			{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
 		);
 	});
 
@@ -689,7 +689,7 @@ describe('DatabaseTableView an edit whose outcome is unknown', () => {
 		expect(searchById).toHaveBeenCalledWith(
 			{},
 			expect.objectContaining({ databaseName: 'data', tableName: 'dog', ids: ['abc'] }),
-			{ timeout: READ_BACK_TIMEOUT_MS },
+			{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
 		);
 	});
 

@@ -9,14 +9,12 @@ import { isSyntheticAttribute } from '@/features/instance/databases/functions/re
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
-import { searchById } from '@/integrations/api/instance/database/getSearchById';
 import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
 import {
 	CONFIRMED_BY_READ_BACK,
 	describeConfirmedByReadBack,
-	READ_BACK_TIMEOUT_MS,
-	readBackableKeys,
+	readBackByKeys,
 	refreshesTableAfter,
 } from '@/integrations/api/instance/database/readBackWrite';
 import {
@@ -65,7 +63,6 @@ export function AddTableRowModal({
 		[instanceTable.attributes],
 	);
 
-	// Attributes an insert never sets as sent, so the read-back's comparison leaves them out.
 	const readBackIgnored = useMemo(
 		() => [
 			...SERVER_OWNED_ATTRIBUTES,
@@ -135,15 +132,19 @@ export function AddTableRowModal({
 			records,
 			encoding,
 			// Only records that carry their key can be looked up; an auto-keyed one could be anywhere in the table.
-			readBack: primaryKey && readBackableKeys(keys)
-				? async () => {
-					const { data } = await searchById(
-						instanceParams.instanceClient,
-						{ databaseName: instanceTable.schema, tableName: instanceTable.name, ids: keys, encoding },
-						{ timeout: READ_BACK_TIMEOUT_MS },
-					);
-					return judgeInsertReadBack({ answer: data, sent: records, primaryKey, ignored: readBackIgnored });
-				}
+			readBack: primaryKey
+				? readBackByKeys(
+					{
+						instanceClient: instanceParams.instanceClient,
+						entityType: instanceParams.entityType,
+						databaseName: instanceTable.schema,
+						tableName: instanceTable.name,
+						encoding,
+						primaryKeyType: instanceTable.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+					},
+					keys,
+					(answer) => judgeInsertReadBack({ answer, sent: records, primaryKey, ignored: readBackIgnored }),
+				)
 				: undefined,
 		}).then(
 			(response) => {

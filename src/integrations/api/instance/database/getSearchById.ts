@@ -32,7 +32,7 @@ export function searchById(
 		ids: unknown[] | null;
 		encoding?: RecordEncoding;
 	},
-	options?: { timeout?: number },
+	options?: { timeout?: number; skipGatewayRetry?: boolean },
 ) {
 	return postOperation<Record<string, unknown>[]>(
 		instanceClient,

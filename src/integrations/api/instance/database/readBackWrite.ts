@@ -1,25 +1,39 @@
+import type { InstanceTypeConfig } from '@/config/instanceClientConfig';
 import {
 	isUnknownWriteOutcome,
 	ReadBackInconclusiveError,
 	UnconfirmedWriteError,
 	WriteNotAppliedError,
 } from '@/integrations/api/unansweredWrite';
+import type { AxiosInstance } from 'axios';
+import { searchById } from './getSearchById';
+import type { RecordEncoding } from './recordEncoding';
 
-/** What the stored records, read back after a write whose outcome is unknown, say about that write. */
+/**
+ * What the stored records, read back after a write whose outcome is unknown, say about that write. `sameNode`: the
+ * read reached the node that answered the write. A cluster's own address can send it to a node replication hasn't
+ * caught up on yet.
+ */
 export type ReadBackVerdict =
 	| { kind: 'applied' }
-	| { kind: 'notApplied' }
+	| { kind: 'notApplied'; sameNode?: boolean }
 	| { kind: 'inconclusive'; message?: string };
 
-/** Reads the written records back and judges them. A rejection means the read itself failed. */
+/** A rejection means the read itself failed. */
 export type ReadBack = () => Promise<ReadBackVerdict>;
 
 export interface ReadBackOption {
-	/**
-	 * Called only when the write's outcome is unknown. Omitted when nothing could identify the records (a record
-	 * with no primary key), and then the unknown outcome stands.
-	 */
+	/** Omitted when the written keys can't be looked up, and then the unknown outcome stands. */
 	readBack?: ReadBack;
+}
+
+export interface ReadBackTarget extends InstanceTypeConfig {
+	instanceClient: AxiosInstance;
+	databaseName: string;
+	tableName: string;
+	encoding: RecordEncoding;
+	/** Undefined for a dynamic table, which declares no types. */
+	primaryKeyType: string | undefined;
 }
 
 interface NotAppliedCopy {
@@ -27,7 +41,6 @@ interface NotAppliedCopy {
 	message: string;
 }
 
-/** For the record editor, whose save goes through `update` or `put` and leaves the draft open when it fails. */
 export const RECORD_EDIT_NOT_APPLIED: NotAppliedCopy = {
 	title: "The record wasn't updated",
 	message:
@@ -39,24 +52,58 @@ export const CONFIRMED_BY_READ_BACK = Symbol('confirmedByReadBack');
 
 type ReadBackSettled<T> = T | typeof CONFIRMED_BY_READ_BACK;
 
-/** A short read, so a write that already waited out its own timeout doesn't double the wait. */
+/** A short read with no gateway retry, so a write that already waited out its own timeout doesn't double the wait. */
 export const READ_BACK_TIMEOUT_MS = 15_000;
 
 const INCONCLUSIVE_READ_BACK_MESSAGE =
 	"Harper didn't confirm the change, and the stored records match neither the change nor what was there before.";
 
 const NOT_YET_APPLIED_MESSAGE =
-	"Harper didn't answer, and the stored records don't show the change yet. It may still land, or replicate from another node.";
+	"Harper didn't confirm the change, and the stored records don't show it yet. It may still land, or replicate from another node.";
+
+/**
+ * Declared key types `search_by_id` finds by the string or number Studio holds. The grid reads rows as JSON, so a
+ * Date or binary key arrives as a string that finds nothing, and a delete would read as applied.
+ */
+const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
+	undefined,
+	'id',
+	'string',
+	'int',
+	'long',
+	'float',
+	'any',
+]);
 
 /**
  * `search_by_id` takes only string and number keys. A number the grid may have rounded could name another record,
  * and the read-back would judge that one.
  */
-export function readBackableKeys(keys: readonly unknown[]): boolean {
+function lookupKeys(keys: readonly unknown[]): boolean {
 	return keys.length > 0
 		&& keys.every((key) =>
 			typeof key === 'string' || (typeof key === 'number' && Math.abs(key) <= Number.MAX_SAFE_INTEGER)
 		);
+}
+
+export function readBackByKeys(
+	target: ReadBackTarget,
+	keys: unknown[],
+	judge: (answer: unknown) => ReadBackVerdict,
+): ReadBack | undefined {
+	if (!LOOKUP_KEY_TYPES.has(target.primaryKeyType?.toLowerCase()) || !lookupKeys(keys)) {
+		return undefined;
+	}
+	const { instanceClient, databaseName, tableName, encoding, entityType } = target;
+	return async () => {
+		const { data } = await searchById(
+			instanceClient,
+			{ databaseName, tableName, ids: keys, encoding },
+			{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
+		);
+		const verdict = judge(data);
+		return verdict.kind === 'notApplied' ? { kind: 'notApplied', sameNode: entityType === 'instance' } : verdict;
+	};
 }
 
 export function describeConfirmedByReadBack(count: number): string {
@@ -65,44 +112,27 @@ export function describeConfirmedByReadBack(count: number): string {
 
 const failedReadBacks = new WeakSet<object>();
 
-/**
- * Whether this write error is one whose read-back was tried and failed. Harper didn't answer a read moments ago, so
- * a caller shouldn't refetch to let the user check: the refetch would fail too, and its error toasts would bury the
- * one saying the outcome is unknown.
- */
+/** Don't refetch after one: Harper just failed a read, and the refetch's error toasts would bury the write's. */
 export function readBackFailed(error: unknown): boolean {
 	return typeof error === 'object' && error !== null && failedReadBacks.has(error);
 }
 
-/** After a failed write: refetch the table so the user has current rows to check before trying again. */
 export function refreshesTableAfter(error: unknown): boolean {
 	return error instanceof WriteNotAppliedError || (isUnknownWriteOutcome(error) && !readBackFailed(error));
 }
 
 /**
- * After a failed write: refetch the open record too. Only when the read-back found it changed. An editor resets its
- * draft when a refetched record isn't the same object, and a record holding a Date, Map or binary value never is.
+ * Only when the read-back found the record changed: an editor resets its draft on a refetched record that isn't the
+ * same object, and one holding a Date, Map or binary value never is.
  */
 export function refreshesOpenRecordAfter(error: unknown): boolean {
 	return error instanceof ReadBackInconclusiveError && !error.storedUnchanged;
 }
 
 /**
- * Runs a write, and when its outcome is unknown (no answer, or one that couldn't be read), reads the records back
- * to settle it.
- *
- * - The records show the write: resolves {@link CONFIRMED_BY_READ_BACK}, so the caller reports success.
- * - They show nothing changed, after an answer Studio couldn't read: rejects with a {@link WriteNotAppliedError}, whose
- *   copy can say to try again. Harper answers a write only once it has applied it or not.
- * - They show nothing changed, after no answer: a timed-out or gateway-failed write may still be running, or have
- *   landed on a node the read didn't reach, so this rejects with a {@link ReadBackInconclusiveError} marked
- *   `storedUnchanged`.
- * - Anything else: rejects with a {@link ReadBackInconclusiveError}, still an unknown outcome.
- * - The read itself fails, or there is no `readBack`: rejects with the write's own error, which
- *   {@link readBackFailed} then tells apart.
- *
- * Done inside the mutation rather than by its caller, so the save stays pending until it is settled and the answer
- * still reaches the global error toast if the caller unmounted meanwhile.
+ * Unchanged records mean the write didn't apply only after an answer Studio couldn't read, and only when the read
+ * reached the node that answered: Harper answers a write once it has finished it. Otherwise the write may still land
+ * or replicate. Runs inside the mutation so the verdict reaches the global error toast after the caller unmounts.
  */
 export async function settleByReadBack<T>(
 	write: () => Promise<T>,
@@ -129,7 +159,7 @@ export async function settleByReadBack<T>(
 			return CONFIRMED_BY_READ_BACK;
 		}
 		if (verdict.kind === 'notApplied') {
-			if (error instanceof UnconfirmedWriteError) {
+			if (error instanceof UnconfirmedWriteError && verdict.sameNode) {
 				throw new WriteNotAppliedError(notApplied.title, notApplied.message, { cause: error });
 			}
 			throw new ReadBackInconclusiveError(NOT_YET_APPLIED_MESSAGE, { cause: error, storedUnchanged: true });

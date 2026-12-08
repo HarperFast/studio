@@ -91,11 +91,7 @@ import {
 	searchFilterLeaves,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
-import {
-	getSearchByIdOptions,
-	searchById,
-	searchByIdInvalidationKey,
-} from '@/integrations/api/instance/database/getSearchById';
+import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
 import { getSearchByValueOptions } from '@/integrations/api/instance/database/getSearchByValue';
 import { getTableRecordCountQueryOptions } from '@/integrations/api/instance/database/getTableRecordCount';
 import { IncompleteWrite } from '@/integrations/api/instance/database/incompleteWrite';
@@ -107,9 +103,7 @@ import {
 import {
 	CONFIRMED_BY_READ_BACK,
 	describeConfirmedByReadBack,
-	READ_BACK_TIMEOUT_MS,
-	type ReadBack,
-	readBackableKeys,
+	readBackByKeys,
 	type ReadBackVerdict,
 	refreshesOpenRecordAfter,
 	refreshesTableAfter,
@@ -984,10 +978,7 @@ export function DatabaseTableView({
 		toastWriteSuccess('Record updated successfully', confirmedByReadBack ? 1 : undefined);
 	}, [refreshTable, refreshOpenRecord]);
 
-	// A write whose outcome stayed unknown, or that reading the records back showed didn't land; the global toast
-	// says which. The editor stays open either way: its draft is what a retry needs. Never refetch the open record
-	// unless the read-back found it changed: a refetch that fails swaps the editor for the grid's copy of the row and
-	// takes the draft with it.
+	// The global toast reports the failure. The editor stays open: its draft is what a retry needs.
 	const onWriteUnresolved = useCallback((error: unknown) => {
 		if (refreshesTableAfter(error)) {
 			void refreshTable();
@@ -997,25 +988,32 @@ export function DatabaseTableView({
 		}
 	}, [refreshTable, refreshOpenRecord]);
 
-	// Settles a write whose outcome is unknown (`settleByReadBack`) by looking the written keys up the way the editor
-	// does. None for keys `search_by_id` can't take, and then the unknown outcome stands.
 	const readBackKeys = useCallback(
-		(keys: unknown[], judge: (answer: unknown) => ReadBackVerdict): ReadBack | undefined => {
-			if (!primaryKey || !readBackableKeys(keys)) {
-				return undefined;
-			}
-			return async () => {
-				const { data } = await searchById(
-					instanceParams.instanceClient,
-					{ databaseName, tableName, ids: keys, encoding: recordEncoding },
-					{ timeout: READ_BACK_TIMEOUT_MS },
-				);
-				return judge(data);
-			};
-		},
-		[primaryKey, instanceParams.instanceClient, databaseName, tableName, recordEncoding],
+		(keys: unknown[], judge: (answer: unknown) => ReadBackVerdict) =>
+			primaryKey
+				? readBackByKeys(
+					{
+						instanceClient: instanceParams.instanceClient,
+						entityType: instanceParams.entityType,
+						databaseName,
+						tableName,
+						encoding: recordEncoding,
+						primaryKeyType: instanceTable?.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+					},
+					keys,
+					judge,
+				)
+				: undefined,
+		[
+			primaryKey,
+			instanceParams.instanceClient,
+			instanceParams.entityType,
+			databaseName,
+			tableName,
+			recordEncoding,
+			instanceTable,
+		],
 	);
-	// What the editor never writes, so a difference there says nothing about its save.
 	const readBackIgnored = useMemo(
 		() => [...SERVER_OWNED_ATTRIBUTES, ...(syntheticAttributes ?? []), ...blobAttributes],
 		[syntheticAttributes, blobAttributes],

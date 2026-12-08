@@ -7,12 +7,12 @@ import {
 import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { Decoder, Encoder } from 'cbor-x';
 import { describe, expect, it, vi } from 'vitest';
-import { searchById } from './getSearchById';
 import {
 	CONFIRMED_BY_READ_BACK,
 	READ_BACK_TIMEOUT_MS,
-	readBackableKeys,
+	readBackByKeys,
 	readBackFailed,
+	type ReadBackTarget,
 	refreshesOpenRecordAfter,
 	refreshesTableAfter,
 	settleByReadBack,
@@ -53,13 +53,26 @@ describe('settleByReadBack', () => {
 	it('turns an unknown outcome into a plain, titled failure when nothing landed', async () => {
 		const lost = new UnconfirmedWriteError("Harper's answer couldn't be read");
 
-		const error = await settleByReadBack(() => Promise.reject(lost), async () => ({ kind: 'notApplied' }), COPY)
-			.catch((caught: unknown) => caught);
+		const error = await settleByReadBack(
+			() => Promise.reject(lost),
+			async () => ({ kind: 'notApplied', sameNode: true }),
+			COPY,
+		).catch((caught: unknown) => caught);
 
 		expect(error).toBeInstanceOf(WriteNotAppliedError);
 		expect(error).toMatchObject({ title: COPY.title, message: COPY.message, cause: lost });
 		// No longer an unknown outcome, so the global toast doesn't call it one.
 		expect(isUnknownWriteOutcome(error)).toBe(false);
+	});
+
+	it('keeps an unreadable answer unknown when the read may not have reached the node that answered', async () => {
+		const lost = new UnconfirmedWriteError("Harper's answer couldn't be read");
+
+		const error = await settleByReadBack(() => Promise.reject(lost), async () => ({ kind: 'notApplied' }), COPY)
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(ReadBackInconclusiveError);
+		expect(error).toMatchObject({ storedUnchanged: true, cause: lost });
 	});
 
 	it('keeps an unknown outcome unknown when the stored records match neither side, in the verdict’s words', async () => {
@@ -117,10 +130,34 @@ describe('settleByReadBack', () => {
 	});
 });
 
-describe('readBackableKeys', () => {
-	it('takes the keys search_by_id can look up', () => {
-		expect(readBackableKeys(['a', 1, 2.5, Number.MAX_SAFE_INTEGER])).toBe(true);
+describe('readBackByKeys', () => {
+	const target: ReadBackTarget = {
+		instanceClient: axios.create(),
+		entityType: 'instance',
+		databaseName: 'dev',
+		tableName: 'dog',
+		encoding: 'json',
+		primaryKeyType: undefined,
+	};
+	const judge = () => ({ kind: 'applied' }) as const;
+
+	it('reads back the keys search_by_id can look up', () => {
+		expect(readBackByKeys(target, ['a', 1, 2.5, Number.MAX_SAFE_INTEGER], judge)).toBeTypeOf('function');
 	});
+
+	it.each([undefined, 'ID', 'Id', 'String', 'string', 'Int', 'Long', 'Float', 'Any'])(
+		'reads back a %s key',
+		(primaryKeyType) => {
+			expect(readBackByKeys({ ...target, primaryKeyType }, ['a'], judge)).toBeTypeOf('function');
+		},
+	);
+
+	it.each(['Date', 'Bytes', 'BigInt', 'Boolean'])(
+		'skips a declared %s key, which the grid holds as a string search_by_id finds nothing under',
+		(primaryKeyType) => {
+			expect(readBackByKeys({ ...target, primaryKeyType }, ['2026-12-08T10:00:00.000Z'], judge)).toBeUndefined();
+		},
+	);
 
 	it.each([
 		['no keys', []],
@@ -131,8 +168,8 @@ describe('readBackableKeys', () => {
 		['binary', [Uint8Array.from([1])]],
 		['a number the grid may have rounded', [2 ** 53]],
 		['a non-finite number', [Number.NaN]],
-	])('refuses %s', (_case, keys) => {
-		expect(readBackableKeys(keys)).toBe(false);
+	])('skips %s', (_case, keys) => {
+		expect(readBackByKeys(target, keys, judge)).toBeUndefined();
 	});
 });
 
@@ -188,7 +225,11 @@ describe('settling a CBOR update whose answer could not be decoded', () => {
 		});
 	}
 
-	function save(instanceClient: ReturnType<typeof axios.create>, sent: Record<string, unknown>) {
+	function save(
+		instanceClient: ReturnType<typeof axios.create>,
+		sent: Record<string, unknown>,
+		entityType: ReadBackTarget['entityType'] = 'instance',
+	) {
 		return settleByReadBack(
 			() =>
 				updateTableRecords({
@@ -198,14 +239,14 @@ describe('settling a CBOR update whose answer could not be decoded', () => {
 					records: [sent],
 					encoding: 'cbor',
 				}),
-			async () => {
-				const { data } = await searchById(
-					instanceClient,
-					{ databaseName: 'dev', tableName: 'dog', ids: [sent.id], encoding: 'cbor' },
-					{ timeout: READ_BACK_TIMEOUT_MS },
-				);
-				return data.some((record) => record.name === sent.name) ? { kind: 'applied' } : { kind: 'notApplied' };
-			},
+			readBackByKeys(
+				{ instanceClient, entityType, databaseName: 'dev', tableName: 'dog', encoding: 'cbor', primaryKeyType: 'ID' },
+				[sent.id],
+				(answer) =>
+					(answer as Record<string, unknown>[]).some((record) => record.name === sent.name)
+						? { kind: 'applied' }
+						: { kind: 'notApplied' },
+			),
 			COPY,
 		);
 	}
@@ -220,12 +261,21 @@ describe('settling a CBOR update whose answer could not be decoded', () => {
 		expect(seen.map((config) => (decoder.decode(config.data as Uint8Array) as { operation: string }).operation))
 			.toEqual(['update', 'search_by_id']);
 		expect(seen[0].timeout).toBe(0);
-		expect(seen[1].timeout).toBe(READ_BACK_TIMEOUT_MS);
+		expect(seen[1]).toMatchObject({ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true });
 	});
 
-	it('says the save did not land when the stored record still holds the old value', async () => {
+	it('says the save did not land when the instance that answered still holds the old value', async () => {
 		await expect(save(client([{ id: 1, name: 'Fido' }], []), { id: 1, name: 'Rex' })).rejects.toBeInstanceOf(
 			WriteNotAppliedError,
 		);
+	});
+
+	it("keeps the outcome unknown through a cluster's address, whose read may reach a node without the write yet", async () => {
+		const error = await save(client([{ id: 1, name: 'Fido' }], []), { id: 1, name: 'Rex' }, 'cluster').catch((
+			caught: unknown,
+		) => caught);
+
+		expect(error).toBeInstanceOf(ReadBackInconclusiveError);
+		expect(error).toMatchObject({ storedUnchanged: true });
 	});
 });

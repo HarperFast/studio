@@ -226,6 +226,17 @@ describe('judgeInsertReadBack', () => {
 		).toEqual({ kind: 'inconclusive' });
 	});
 
+	it("is inconclusive when a record sets an attribute the read can't compare, such as text into a Blob", () => {
+		expect(
+			judgeInsertReadBack({
+				answer: [{ id: 'a', name: 'Rex', notes: { size: 3 } }],
+				sent: [{ id: 'a', name: 'Rex', notes: 'new' }],
+				primaryKey: 'id',
+				ignored: [...ignored, 'notes'],
+			}),
+		).toEqual({ kind: 'inconclusive' });
+	});
+
 	it('is inconclusive when a batch repeats a key, since Harper skipped all but one', () => {
 		expect(
 			judgeInsertReadBack({

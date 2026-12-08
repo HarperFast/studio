@@ -44,17 +44,17 @@ function storedValue(value: unknown): unknown {
 	return value ?? null;
 }
 
-function comparable(record: StoredRecord, ignored: readonly string[]): StoredRecord {
+function comparable(record: StoredRecord, ignored: ReadonlySet<string>): StoredRecord {
 	const kept: StoredRecord = {};
 	for (const [attribute, value] of Object.entries(record)) {
-		if (storedValue(value) !== null && !ignored.includes(attribute)) {
+		if (storedValue(value) !== null && !ignored.has(attribute)) {
 			kept[attribute] = value;
 		}
 	}
 	return kept;
 }
 
-function sameRecord(stored: StoredRecord | undefined, record: StoredRecord, ignored: readonly string[]): boolean {
+function sameRecord(stored: StoredRecord | undefined, record: StoredRecord, ignored: ReadonlySet<string>): boolean {
 	return stored !== undefined && recordValuesEqual(comparable(stored, ignored), comparable(record, ignored));
 }
 
@@ -65,23 +65,22 @@ function sameRecord(stored: StoredRecord | undefined, record: StoredRecord, igno
  */
 function unchangedSince(
 	stored: readonly StoredRecord[],
+	find: (key: unknown) => StoredRecord | undefined,
 	before: readonly StoredRecord[],
 	primaryKey: string,
-	ignored: readonly string[],
+	ignored: ReadonlySet<string>,
 ): boolean {
-	const find = keyIndex(stored, primaryKey);
 	return stored.length === before.length
 		&& before.every((record) => sameRecord(find(record[primaryKey]), record, ignored));
 }
 
 interface EditReadBack {
-	/** `search_by_id`'s answer for the written records' keys. */
 	answer: unknown;
 	sent: readonly StoredRecord[];
 	/** The records as the editor loaded them, if it loaded them from storage. */
 	before: readonly StoredRecord[] | undefined;
 	primaryKey: string;
-	/** Attributes a write never sets: server-owned timestamps, synthetic attributes, Blobs the editor won't write. */
+	/** Attributes a read can't compare with what was sent: server timestamps, synthetic attributes, Blobs. */
 	ignored: readonly string[];
 }
 
@@ -92,6 +91,7 @@ interface EditReadBack {
 export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
 	const stored = storedRecords(answer);
 	const find = keyIndex(stored, primaryKey);
+	const ignoredSet = new Set(ignored);
 	const merged = sent.every((record) => {
 		const found = find(record[primaryKey]);
 		return found !== undefined
@@ -102,7 +102,7 @@ export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }
 	if (merged) {
 		return { kind: 'applied' };
 	}
-	return before && unchangedSince(stored, before, primaryKey, ignored)
+	return before && unchangedSince(stored, find, before, primaryKey, ignoredSet)
 		? { kind: 'notApplied' }
 		: { kind: 'inconclusive' };
 }
@@ -111,27 +111,35 @@ export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }
 export function judgeReplaceReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
 	const stored = storedRecords(answer);
 	const find = keyIndex(stored, primaryKey);
-	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignored))) {
+	const ignoredSet = new Set(ignored);
+	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignoredSet))) {
 		return { kind: 'applied' };
 	}
-	return before && unchangedSince(stored, before, primaryKey, ignored)
+	return before && unchangedSince(stored, find, before, primaryKey, ignoredSet)
 		? { kind: 'notApplied' }
 		: { kind: 'inconclusive' };
 }
 
 /**
  * Applied when each record is stored exactly as sent, and not applied when none is stored. An insert skips a key
- * that is already stored, so a stored record with anything more, or a batch that repeats a key, is inconclusive.
+ * that is already stored, so a stored record with anything more, a batch that repeats a key, or a record setting an
+ * attribute the read can't compare, is inconclusive.
  */
 export function judgeInsertReadBack(
 	{ answer, sent, primaryKey, ignored }: Pick<EditReadBack, 'answer' | 'sent' | 'primaryKey' | 'ignored'>,
 ): ReadBackVerdict {
 	const stored = storedRecords(answer);
-	if (new Set(sent.map((record) => record[primaryKey])).size !== sent.length) {
+	const ignoredSet = new Set(ignored);
+	if (
+		new Set(sent.map((record) => record[primaryKey])).size !== sent.length
+		|| sent.some((record) =>
+			Object.entries(record).some(([attribute, value]) => value != null && ignoredSet.has(attribute))
+		)
+	) {
 		return { kind: 'inconclusive' };
 	}
 	const find = keyIndex(stored, primaryKey);
-	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignored))) {
+	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignoredSet))) {
 		return { kind: 'applied' };
 	}
 	return stored.length === 0 ? { kind: 'notApplied' } : { kind: 'inconclusive' };
