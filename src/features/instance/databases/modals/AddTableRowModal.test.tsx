@@ -4,15 +4,24 @@
 import { AddTableRowModal } from '@/features/instance/databases/modals/AddTableRowModal';
 import type { InstanceTable } from '@/integrations/api/api.patch';
 import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
+import {
+	CONFIRMED_BY_READ_BACK,
+	READ_BACK_TIMEOUT_MS,
+	settleByReadBack,
+} from '@/integrations/api/instance/database/readBackWrite';
+import { UnconfirmedWriteError, WriteNotAppliedError } from '@/integrations/api/unansweredWrite';
 import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { MAX_WORKER_MODEL_CHARS } from '@/lib/monaco/workerLimits';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const { mutate, insertState, isSyntheticAttribute, client, preloadRecordCodec } = vi.hoisted(() => ({
+const { mutate, insertState, isSyntheticAttribute, client, preloadRecordCodec, searchById } = vi.hoisted(() => ({
 	insertState: { isPending: false },
-	mutate: vi.fn((_params: { records: Record<string, unknown>[]; encoding: string }) => new Promise<unknown>(() => {})),
+	mutate: vi.fn((
+		_params: { records: Record<string, unknown>[]; encoding: string; readBack?: () => Promise<unknown> },
+	) => new Promise<unknown>(() => {})),
+	searchById: vi.fn(),
 	preloadRecordCodec: vi.fn(),
 	client: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
 	isSyntheticAttribute: vi.fn((..._args: unknown[]) => false),
@@ -48,6 +57,10 @@ vi.mock('@/config/useInstanceClient', () => ({
 vi.mock('@/integrations/api/instance/database/recordEncoding', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/integrations/api/instance/database/recordEncoding')>(),
 	preloadRecordCodec,
+}));
+vi.mock('@/integrations/api/instance/database/getSearchById', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/integrations/api/instance/database/getSearchById')>(),
+	searchById,
 }));
 vi.mock('@/integrations/api/instance/database/insertTableRecords', () => ({
 	useInsertTableRecords: () => ({ mutateAsync: mutate, isPending: insertState.isPending }),
@@ -242,7 +255,6 @@ describe('AddTableRowModal', () => {
 		{ message: 'inserted' },
 		{ inserted_hashes: ['1'], skipped_hashes: 'none' },
 		{ inserted_hashes: [], skipped_hashes: [] },
-		{ inserted_hashes: [null], skipped_hashes: [] },
 		{ inserted_hashes: [{}], skipped_hashes: [] },
 	])(
 		'warns that the insert may not have landed when its answer lists no records (%o)',
@@ -265,6 +277,125 @@ describe('AddTableRowModal', () => {
 			expect(setIsModalOpen).not.toHaveBeenCalled();
 		},
 	);
+
+	describe('a record sent without its key', () => {
+		const insert = (value: string, answer: unknown) => {
+			const setIsModalOpen = vi.fn();
+			mutate.mockReturnValueOnce(Promise.resolve(answer));
+			vi.mocked(toast.loading).mockReturnValueOnce('adding');
+			renderModal({ setIsModalOpen });
+			fireEvent.change(screen.getByTestId('editor'), { target: { value } });
+			fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+			return setIsModalOpen;
+		};
+
+		// Harper 5 reports the generated key of a keyless insert as null (JSON) or undefined (CBOR).
+		it.each([null, undefined])('counts as added when Harper reports its generated key as %s', async (key) => {
+			const setIsModalOpen = insert('{"name":"Rex"}', { inserted_hashes: [key], skipped_hashes: [] });
+
+			await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith('Success!', expect.anything()));
+			expect(toast.warning).not.toHaveBeenCalled();
+			expect(setIsModalOpen).toHaveBeenCalledWith(false);
+		});
+
+		it('still warns when a record sent with its key comes back without one', async () => {
+			insert('{"id":"a","name":"Rex"}', { inserted_hashes: [null], skipped_hashes: [] });
+
+			await vi.waitFor(() =>
+				expect(toast.warning).toHaveBeenCalledWith('Warning!', { id: 'adding', description: UNREADABLE_WRITE_MESSAGE })
+			);
+		});
+
+		it('warns when more keys are missing than records were sent without one', async () => {
+			insert('[{"name":"Rex"},{"id":"b","name":"Fido"}]', { inserted_hashes: [null, null], skipped_hashes: [] });
+
+			await vi.waitFor(() =>
+				expect(toast.warning).toHaveBeenCalledWith('Warning!', { id: 'adding', description: UNREADABLE_WRITE_MESSAGE })
+			);
+			expect(toast.success).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('an insert whose outcome is unknown', () => {
+		const submit = (value: string, overrides: Record<string, unknown> = {}) => {
+			renderModal(overrides);
+			fireEvent.change(screen.getByTestId('editor'), { target: { value } });
+			fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+			return mutate.mock.calls[0][0];
+		};
+
+		it('reads keyed records back by key, briefly, and judges them against what was sent', async () => {
+			searchById.mockResolvedValueOnce({ data: [{ id: 'a', name: 'Rex', __createdtime__: 1 }] });
+			const { readBack } = submit('{"id":"a","name":"Rex"}');
+
+			await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+			expect(searchById).toHaveBeenCalledWith(
+				client,
+				{ databaseName: 'dev', tableName: 'dog', ids: ['a'], encoding: 'cbor' },
+				{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
+			);
+		});
+
+		it('counts a stored record holding more than was sent as unsettled, since the insert may have skipped it', async () => {
+			searchById.mockResolvedValueOnce({ data: [{ id: 'a', name: 'Rex', balance: 500, __createdtime__: 1 }] });
+			const { readBack } = submit('{"id":"a","name":"Rex"}');
+
+			await expect(readBack?.()).resolves.toEqual({ kind: 'inconclusive' });
+		});
+
+		it("doesn't read back a key search_by_id can't take", () => {
+			expect(submit('{"id": 9007199254740993n}').readBack).toBeUndefined();
+		});
+
+		it("doesn't read back when a record has no key to look it up by", () => {
+			expect(submit('[{"id":"a"},{"name":"Rex"}]').readBack).toBeUndefined();
+		});
+
+		it('closes and reports success when the read-back finds the records', async () => {
+			const setIsModalOpen = vi.fn();
+			mutate.mockReturnValueOnce(Promise.resolve(CONFIRMED_BY_READ_BACK));
+			vi.mocked(toast.loading).mockReturnValueOnce('adding');
+			submit('[{"id":"a"},{"id":"b"}]', { setIsModalOpen });
+
+			await vi.waitFor(() => expect(setIsModalOpen).toHaveBeenCalledWith(false));
+			expect(toast.success).toHaveBeenCalledWith('Success!', expect.objectContaining({ id: 'adding' }));
+			expect(toast.warning).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			['may have landed', () => new UnconfirmedWriteError("Harper's answer couldn't be read")],
+			['did not land', () => new WriteNotAppliedError("The record wasn't added", 'It is not stored.')],
+		])('refreshes the table behind the dialog when the insert %s', async (_case, error) => {
+			const refreshTable = vi.fn();
+			mutate.mockReturnValueOnce(Promise.reject(error()));
+			submit('{"id":"a"}', { refreshTable });
+
+			await vi.waitFor(() => expect(refreshTable).toHaveBeenCalledTimes(1));
+		});
+
+		it("doesn't refetch after a refused insert, or after a read-back that failed too", async () => {
+			const refreshTable = vi.fn();
+			const unreadable = await settleByReadBack(
+				() => Promise.reject(new UnconfirmedWriteError("Harper's answer couldn't be read")),
+				() => Promise.reject(new Error('Network Error')),
+				{ title: '', message: '' },
+			).catch((caught: unknown) => caught);
+			vi.mocked(toast.loading).mockReturnValueOnce('first').mockReturnValueOnce('second');
+
+			mutate.mockReturnValueOnce(Promise.reject(unreadable));
+			submit('{"id":"a"}', { refreshTable });
+			await vi.waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith('first'));
+			cleanup();
+
+			mutate.mockReturnValueOnce(Promise.reject(new Error('Harper refused the record')));
+			renderModal({ refreshTable });
+			fireEvent.change(screen.getByTestId('editor'), { target: { value: '{"id":"a"}' } });
+			fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+			await vi.waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith('second'));
+
+			expect(refreshTable).not.toHaveBeenCalled();
+		});
+	});
 
 	// Regression for the reported crash vector: a large bulk-insert array pasted into "Add row".
 	// It stays on the worker-free language (no OOM), and a malformed one is caught at submit time
@@ -388,6 +519,17 @@ describe('AddTableRowModal', () => {
 
 			expect(mutate).not.toHaveBeenCalled();
 			expect(toast.error).toHaveBeenCalledWith("notes can't take binary here", expect.anything());
+		});
+
+		it("doesn't read back a record that sets a Blob, which the read can't compare", () => {
+			renderModal({ instanceTable: typedTable });
+			edit('[{"id": "a", "name": "Rex"}]');
+			save();
+			edit('[{"id": "b", "notes": "hello"}]');
+			save();
+
+			expect(mutate.mock.calls[0][0].readBack).toBeTypeOf('function');
+			expect(mutate.mock.calls[1][0].readBack).toBeUndefined();
 		});
 
 		it('inserts text into a Blob attribute', () => {

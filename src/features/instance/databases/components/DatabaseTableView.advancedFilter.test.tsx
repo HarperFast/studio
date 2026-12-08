@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { InstanceTable } from '@/integrations/api/api.patch';
+import { InstanceDatabaseMap, InstanceTable } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -22,22 +22,39 @@ vi.mock('@tanstack/react-router', () => {
 });
 
 type Filter =
-	| { search_attribute: string; search_type: string; search_value: unknown }
+	| { search_attribute: string | string[]; search_type: string; search_value: unknown }
 	| { operator: 'and' | 'or'; conditions: Filter[] };
 
 interface SearchBody {
 	operation: string;
+	database?: string;
+	table?: string;
+	project?: string;
+	file?: string;
 	conditions?: Filter[];
 	allowFullScan?: boolean;
 }
 
-function matches(record: Record<string, unknown>, filter: Filter): boolean {
+type Row = Record<string, unknown>;
+
+function valueAt(record: Row, path: string | string[]): unknown {
+	if (!Array.isArray(path)) {
+		return record[path];
+	}
+	const [relationship, property] = path;
+	if (relationship !== 'brand' || path.length !== 2) {
+		throw new Error(`unexpected join ${path.join('.')}`);
+	}
+	return brands.find((brand) => brand.id === record.brandId)?.[property as keyof typeof brands[number]];
+}
+
+function matches(record: Row, filter: Filter): boolean {
 	if ('conditions' in filter) {
 		return filter.operator === 'or'
 			? filter.conditions.some((child) => matches(record, child))
 			: filter.conditions.every((child) => matches(record, child));
 	}
-	const value = record[filter.search_attribute];
+	const value = valueAt(record, filter.search_attribute);
 	switch (filter.search_type) {
 		case 'equals':
 			return value === filter.search_value;
@@ -50,51 +67,105 @@ function matches(record: Record<string, unknown>, filter: Filter): boolean {
 
 const instance = vi.hoisted(() => ({ searches: [] as SearchBody[] }));
 
-const records = [
-	{ id: 't1', name: 'John', note: 'alpha note' },
-	{ id: 't2', name: 'Johanna', note: 'beta' },
-	{ id: 't3', name: 'Bohn', note: 'gamma alpha' },
+const brands = [
+	{ id: 'b1', name: 'Acme', country: 'NZ' },
+	{ id: 'b2', name: 'Bolt', country: 'US' },
+	{ id: 'b3', name: 'Crane', country: 'NZ' },
 ];
 
-// As harperdb 4.7.40 answers for
-// `type Thing @table { id: ID @primaryKey name: String @indexed note: String embedding: [Float] @indexed(type: "HNSW") }`.
+const records = [
+	{ id: 't1', name: 'John', note: 'alpha note', brandId: 'b1' },
+	{ id: 't2', name: 'Johanna', note: 'beta', brandId: 'b2' },
+	{ id: 't3', name: 'Bohn', note: 'gamma alpha', brandId: 'b3' },
+];
+
+// Brand indexes `country` and Thing indexes `name`, the other way round, so a join judged by the
+// wrong table's index gets the wrong scan answer.
+const schemaGraphql = 'type Brand @table { id: ID @primaryKey name: String country: String @indexed }\n'
+	+ 'type Thing @table { id: ID @primaryKey name: String @indexed note: String'
+	+ ' embedding: [Float] @indexed(type: "HNSW") brandId: ID @indexed brand: Brand @relationship(from: "brandId") }';
+
+function tableDescription(name: string, attributes: InstanceTable['attributes'], recordCount: number): InstanceTable {
+	return {
+		schema: 'data',
+		name,
+		hash_attribute: 'id',
+		audit: true,
+		schema_defined: true,
+		attributes,
+		db_size: 65536,
+		sources: [],
+		record_count: recordCount,
+		table_size: 4096,
+		db_audit_size: 4096,
+	};
+}
+
+// As harperdb 4.7.40 answers for `schemaGraphql`. Its describe lists the relationship as an attribute
+// typed by the related table (`pushAtt` in `dataLayer/schemaDescribe.js`), but only the component
+// schema names the foreign key a join on the related key is sent as.
+const databaseMap: InstanceDatabaseMap = {
+	data: {
+		Thing: tableDescription('Thing', [
+			{ attribute: 'id', type: 'ID', is_primary_key: true },
+			{ attribute: 'name', type: 'String', indexed: {} },
+			{ attribute: 'note', type: 'String' },
+			{ attribute: 'embedding', type: 'array', elements: 'Float', indexed: { type: 'HNSW' } },
+			{ attribute: 'brandId', type: 'ID', indexed: {} },
+			{
+				attribute: 'brand',
+				type: 'Brand',
+				properties: [{ type: 'ID', name: 'id' }, { type: 'String', name: 'name' }, {
+					type: 'String',
+					name: 'country',
+				}],
+			},
+		], records.length),
+		Brand: tableDescription('Brand', [
+			{ attribute: 'id', type: 'ID', is_primary_key: true },
+			{ attribute: 'name', type: 'String' },
+			{ attribute: 'country', type: 'String', indexed: {} },
+		], brands.length),
+	},
+};
+
 vi.mock('@/config/useInstanceClient', () => {
 	const instanceClient = {
 		post: async (_url: string, body: SearchBody) => {
 			switch (body.operation) {
 				case 'describe_table':
-					return {
-						data: {
-							schema: 'data',
-							name: 'Thing',
-							hash_attribute: 'id',
-							audit: true,
-							schema_defined: true,
-							attributes: [
-								{ attribute: 'id', type: 'ID', is_primary_key: true },
-								{ attribute: 'name', type: 'String', indexed: {} },
-								{ attribute: 'note', type: 'String' },
-								{ attribute: 'embedding', type: 'array', elements: 'Float', indexed: { type: 'HNSW' } },
-							],
-							db_size: 65536,
-							sources: [],
-							record_count: records.length,
-							table_size: 4096,
-							db_audit_size: 4096,
-						} satisfies InstanceTable,
-						status: 200,
-					};
+					if (body.database !== 'data' || !Object.hasOwn(databaseMap.data, body.table!)) {
+						throw new Error(`Table '${body.database}.${body.table}' does not exist`);
+					}
+					return { data: databaseMap.data[body.table!], status: 200 };
 				case 'registration_info':
 					return { data: { version: '4.7.40' }, status: 200 };
+				case 'get_components':
+					return {
+						data: { name: 'components', entries: [{ name: 'app', entries: [{ name: 'schema.graphql' }] }] },
+						status: 200,
+					};
+				case 'get_component_file':
+					if (body.project !== 'app' || body.file !== 'schema.graphql') {
+						throw new Error(`Component file not found '${body.project}/${body.file}'`);
+					}
+					return { data: { message: schemaGraphql }, status: 200 };
 				case 'search_by_value':
-					return { data: records, status: 200 };
-				case 'search_by_conditions': {
-					instance.searches.push(body);
+				case 'search_by_conditions':
+					// Recorded before the check, so a search sent too early is counted wherever it went.
+					if (body.operation === 'search_by_conditions') {
+						instance.searches.push(body);
+					}
+					if (body.database !== 'data' || body.table !== 'Thing') {
+						throw new Error(`only Thing's records are served, not ${body.database}.${body.table}`);
+					}
+					if (body.operation === 'search_by_value') {
+						return { data: records, status: 200 };
+					}
 					return {
 						data: records.filter((record) => body.conditions!.every((filter) => matches(record, filter))),
 						status: 200,
 					};
-				}
 				default:
 					return { data: [], status: 200 };
 			}
@@ -149,11 +220,17 @@ const scanQuestion = () => screen.queryByRole('alertdialog', { name: /^Scan ever
 const findScanQuestion = () => screen.findByRole('alertdialog', { name: /^Scan every record in/ });
 const answer = (name: 'Scan anyway' | 'Cancel') => fireEvent.click(screen.getByRole('button', { name }));
 
-function renderView() {
+// Without `describe_all`'s map, Thing comes from describe_table alone and its relationship can't be
+// resolved, since that needs the related table.
+function renderView({ withDatabaseMap = false } = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const ui = () => (
 		<QueryClientProvider client={client}>
-			<DatabaseTableView databaseName="data" tableName="Thing" />
+			<DatabaseTableView
+				instanceDatabaseMap={withDatabaseMap ? databaseMap : undefined}
+				databaseName="data"
+				tableName="Thing"
+			/>
 		</QueryClientProvider>
 	);
 	const view = render(ui());
@@ -165,8 +242,11 @@ const findCell = (name: string) => screen.findByRole('cell', { name }, { timeout
 const filterInput = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
 const jsonBox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Conditions as JSON' });
 
+// The button stays disabled until the component schema has loaded.
 async function openAdvancedFilter() {
-	fireEvent.click(await screen.findByRole('button', { name: /advanced filter/i }));
+	const button = await screen.findByRole<HTMLButtonElement>('button', { name: /advanced filter/i });
+	await vi.waitFor(() => expect(button.disabled).toBe(false));
+	fireEvent.click(button);
 	return screen.findByRole('dialog', { name: 'Filter Thing' });
 }
 
@@ -250,6 +330,78 @@ describe('DatabaseTableView advanced filter', { timeout: 30_000 }, () => {
 		await findCell('t3');
 		await findCell('t2');
 		expect(screen.queryByRole('cell', { name: 't1' })).toBeNull();
+	});
+
+	it('sends joins picked in an "any of", asking to scan the related table', async () => {
+		renderView({ withDatabaseMap: true });
+		await findCell('t1');
+		const dialog = await openAdvancedFilter();
+		await pick(within(dialog).getByRole('combobox', { name: 'Match all or any' }), /^any$/);
+		await pick(within(dialog).getByRole('combobox', { name: 'Field' }), /^brand\.name/);
+		fireEvent.change(within(dialog).getByRole('textbox', { name: 'Value' }), { target: { value: 'Bolt' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Condition' }));
+		const second = within(dialog).getByRole('group', { name: 'Condition' });
+		await pick(within(second).getByRole('combobox', { name: 'Field' }), /^brand\.id/);
+		fireEvent.change(within(second).getByRole('textbox', { name: 'Value' }), { target: { value: 'b3' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Filter' }));
+
+		const question = await findScanQuestion();
+		expect(question.textContent).toContain('Scan every record in "Brand"?');
+		expect(question.textContent).toContain('this filter on "brand.name"');
+		expect(instance.searches).toEqual([]);
+		answer('Scan anyway');
+
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+		expect(instance.searches[0]).toMatchObject({
+			database: 'data',
+			table: 'Thing',
+			conditions: [{
+				operator: 'or',
+				conditions: [
+					{ search_attribute: ['brand', 'name'], search_type: 'equals', search_value: 'Bolt' },
+					{ search_attribute: 'brandId', search_type: 'equals', search_value: 'b3' },
+				],
+			}],
+			allowFullScan: true,
+		});
+		await findCell('t2');
+		await findCell('t3');
+		expect(screen.queryByRole('cell', { name: 't1' })).toBeNull();
+	});
+
+	it('sends a join from a nested group without asking when an index serves each branch', async () => {
+		renderView({ withDatabaseMap: true });
+		await findCell('t1');
+		const dialog = await openAdvancedFilter();
+		await pick(within(dialog).getByRole('combobox', { name: 'Field' }), /^note/);
+		fireEvent.change(within(dialog).getByRole('textbox', { name: 'Value' }), { target: { value: 'beta' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Group' }));
+		const group = within(dialog).getByRole('group', { name: 'Condition group' });
+		await pick(within(group).getByRole('combobox', { name: 'Field' }), /^brand\.country/);
+		fireEvent.change(within(group).getByRole('textbox', { name: 'Value' }), { target: { value: 'NZ' } });
+		fireEvent.click(within(group).getByRole('button', { name: 'Condition' }));
+		const second = within(group).getByRole('group', { name: 'Condition' });
+		await pick(within(second).getByRole('combobox', { name: 'Field' }), /^name/);
+		fireEvent.change(within(second).getByRole('textbox', { name: 'Value' }), { target: { value: 'Johanna' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Filter' }));
+
+		await vi.waitFor(() => expect(instance.searches).toHaveLength(1));
+		expect(scanQuestion()).toBeNull();
+		expect(instance.searches[0]).toMatchObject({ database: 'data', table: 'Thing' });
+		expect(instance.searches[0].allowFullScan).toBeUndefined();
+		expect(instance.searches[0].conditions).toEqual([
+			{ search_attribute: 'note', search_type: 'equals', search_value: 'beta' },
+			{
+				operator: 'or',
+				conditions: [
+					{ search_attribute: ['brand', 'country'], search_type: 'equals', search_value: 'NZ' },
+					{ search_attribute: 'name', search_type: 'equals', search_value: 'Johanna' },
+				],
+			},
+		]);
+		await findCell('t2');
+		expect(screen.queryByRole('cell', { name: 't1' })).toBeNull();
+		expect(screen.queryByRole('cell', { name: 't3' })).toBeNull();
 	});
 
 	it('asks before an "any of" with a branch no index can answer', async () => {

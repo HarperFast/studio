@@ -2,6 +2,7 @@ import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
 import { namesTable } from './namesTable';
+import { type ReadBackOption, settleByReadBack } from './readBackWrite';
 
 interface DeleteTableRecordsData extends InstanceClientIdConfig {
 	databaseName: string;
@@ -71,7 +72,20 @@ const DELETE_TABLE_RECORDS_MUTATION_KEY = ['deleteTableRecords'] as const;
 export function useDeleteTableRecords() {
 	return useMutation({
 		mutationKey: DELETE_TABLE_RECORDS_MUTATION_KEY,
-		mutationFn: deleteTableRecords,
+		mutationFn: ({ readBack, ...params }: DeleteTableRecordsData & ReadBackOption) =>
+			settleByReadBack(
+				() => deleteTableRecords(params),
+				readBack,
+				params.hashValues.length === 1
+					? {
+						title: "The record wasn't deleted",
+						message: "Harper didn't confirm the delete, and the record is still stored.",
+					}
+					: {
+						title: "The records weren't deleted",
+						message: "Harper didn't confirm the delete, and the records are all still stored.",
+					},
+			),
 	});
 }
 

@@ -41,6 +41,12 @@ import { isCompositeKey } from '@/features/instance/databases/functions/isCompos
 import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
 import {
+	judgeDeleteReadBack,
+	judgeMergeReadBack,
+	judgeReplaceReadBack,
+	SERVER_OWNED_ATTRIBUTES,
+} from '@/features/instance/databases/functions/readBackVerdict';
+import {
 	buildSyntheticGetAttributes,
 	collapsedForeignKeyNames,
 	getRelationshipInfoMap,
@@ -107,6 +113,14 @@ import {
 	replaceRecordsBlockedReason,
 	usePutTableRecords,
 } from '@/integrations/api/instance/database/putTableRecords';
+import {
+	CONFIRMED_BY_READ_BACK,
+	describeConfirmedByReadBack,
+	readBackByKeys,
+	type ReadBackVerdict,
+	refreshesOpenRecordAfter,
+	refreshesTableAfter,
+} from '@/integrations/api/instance/database/readBackWrite';
 import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
@@ -1072,7 +1086,7 @@ export function DatabaseTableView({
 	// refetched record resets the editor's draft by design (#1600). Skip it only when the answer says
 	// plainly that nothing was written — there is nothing new to read then. An undecidable answer
 	// refreshes, because the write may have landed and replicated.
-	const onWriteSettled = useCallback((incomplete: IncompleteWrite | undefined) => {
+	const onWriteSettled = useCallback((incomplete: IncompleteWrite | undefined, confirmedByReadBack = false) => {
 		if (incomplete?.wroteNothing) {
 			// Nothing landed, so nothing is stale and the draft is still what the user needs in order to
 			// act on the message. Refresh neither, and leave the editor open.
@@ -1089,10 +1103,52 @@ export function DatabaseTableView({
 			toast.error("The record wasn't fully updated", { description: incomplete.message });
 			return;
 		}
-		toast.success('Record updated successfully');
+		toastWriteSuccess('Record updated successfully', confirmedByReadBack ? 1 : undefined);
 	}, [refreshTable, refreshOpenRecord]);
 
+	// The global toast reports the failure. The editor stays open: its draft is what a retry needs.
+	const onWriteUnresolved = useCallback((error: unknown) => {
+		if (refreshesTableAfter(error)) {
+			void refreshTable();
+		}
+		if (refreshesOpenRecordAfter(error)) {
+			void refreshOpenRecord();
+		}
+	}, [refreshTable, refreshOpenRecord]);
+
+	const readBackKeys = useCallback(
+		(keys: unknown[], judge: (answer: unknown) => ReadBackVerdict) =>
+			primaryKey
+				? readBackByKeys(
+					{
+						instanceClient: instanceParams.instanceClient,
+						entityType: instanceParams.entityType,
+						databaseName,
+						tableName,
+						encoding: recordEncoding,
+						primaryKeyType: instanceTable?.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+					},
+					keys,
+					judge,
+				)
+				: undefined,
+		[
+			primaryKey,
+			instanceParams.instanceClient,
+			instanceParams.entityType,
+			databaseName,
+			tableName,
+			recordEncoding,
+			instanceTable,
+		],
+	);
+	const readBackIgnored = useMemo(
+		() => [...SERVER_OWNED_ATTRIBUTES, ...(syntheticAttributes ?? []), ...blobAttributes],
+		[syntheticAttributes, blobAttributes],
+	);
+
 	const onRecordUpdate = useCallback((data: Record<string, unknown>[]) => {
+		const before = fetchedRecords;
 		updateTableRecords(
 			{
 				...instanceParams,
@@ -1100,17 +1156,38 @@ export function DatabaseTableView({
 				tableName,
 				records: data,
 				encoding: recordEncoding,
+				readBack: readBackKeys(
+					data.map((record) => record[primaryKey]),
+					(answer) => judgeMergeReadBack({ answer, sent: data, before, primaryKey, ignored: readBackIgnored }),
+				),
 			},
 			{
-				onSuccess: (response) => onWriteSettled(describeIncompleteUpdate(response, data.length)),
+				onSuccess: (response) =>
+					response === CONFIRMED_BY_READ_BACK
+						? onWriteSettled(undefined, true)
+						: onWriteSettled(describeIncompleteUpdate(response, data.length)),
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [updateTableRecords, instanceParams, databaseName, tableName, recordEncoding, onWriteSettled]);
+	}, [
+		fetchedRecords,
+		updateTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+		readBackKeys,
+		primaryKey,
+		readBackIgnored,
+		onWriteSettled,
+		onWriteUnresolved,
+	]);
 
 	// The modal routes here only for an edit that removes an attribute; see
 	// `removedRecordAttributes`. Shares `isUpdateTableRecordsPending` with the update path, so the
 	// editor's Save and Delete stay disabled for either write.
 	const onRecordReplace = useCallback((records: Record<string, unknown>[]) => {
+		const before = fetchedRecords;
 		putTableRecords(
 			{
 				...instanceParams,
@@ -1118,12 +1195,32 @@ export function DatabaseTableView({
 				tableName,
 				records,
 				encoding: recordEncoding,
+				readBack: readBackKeys(
+					records.map((record) => record[primaryKey]),
+					(answer) => judgeReplaceReadBack({ answer, sent: records, before, primaryKey, ignored: readBackIgnored }),
+				),
 			},
 			{
-				onSuccess: (response) => onWriteSettled(describeIncompletePut(response, records.length)),
+				onSuccess: (response) =>
+					response === CONFIRMED_BY_READ_BACK
+						? onWriteSettled(undefined, true)
+						: onWriteSettled(describeIncompletePut(response, records.length)),
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [putTableRecords, instanceParams, databaseName, tableName, recordEncoding, onWriteSettled]);
+	}, [
+		fetchedRecords,
+		putTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+		readBackKeys,
+		primaryKey,
+		readBackIgnored,
+		onWriteSettled,
+		onWriteUnresolved,
+	]);
 
 	const onDeleteRecord = useCallback((hashes: unknown[]) => {
 		deleteTableRecords(
@@ -1132,10 +1229,12 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				hashValues: hashes,
+				readBack: readBackKeys(hashes, (answer) => judgeDeleteReadBack({ answer, keys: hashes, primaryKey })),
 			},
 			{
 				onSuccess: (response) => {
-					const incomplete = describeIncompleteDelete(response, hashes.length);
+					const confirmed = response === CONFIRMED_BY_READ_BACK;
+					const incomplete = confirmed ? undefined : describeIncompleteDelete(response, hashes.length);
 					if (incomplete?.wroteNothing) {
 						// The record is still there, so nothing is stale and the user needs it in front
 						// of them to act on the message -- the same call `onWriteSettled` makes for a
@@ -1154,11 +1253,22 @@ export function DatabaseTableView({
 						toast.error("The record wasn't fully deleted", { description: incomplete.message });
 						return;
 					}
-					toast.success('Record deleted successfully');
+					toastWriteSuccess('Record deleted successfully', confirmed ? 1 : undefined);
 				},
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
+	}, [
+		deleteTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		readBackKeys,
+		primaryKey,
+		refreshTable,
+		refreshOpenRecord,
+		onWriteUnresolved,
+	]);
 
 	// Bulk delete from the toolbar. Unlike the editor's single-record delete there is no record in
 	// front of the user to check against, so it confirms first; both read the answer the same way.
@@ -1209,6 +1319,7 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				hashValues,
+				readBack: readBackKeys(hashValues, (answer) => judgeDeleteReadBack({ answer, keys: hashValues, primaryKey })),
 			},
 			{
 				onSuccess: (response) => {
@@ -1217,16 +1328,31 @@ export function DatabaseTableView({
 					// it cannot, in case one of them is a record the editor still has cached.
 					void refreshTable();
 					void refreshOpenRecord();
-					const incomplete = describeIncompleteDelete(response, hashValues.length);
+					const confirmed = response === CONFIRMED_BY_READ_BACK;
+					const incomplete = confirmed ? undefined : describeIncompleteDelete(response, hashValues.length);
 					if (incomplete) {
 						toast.error("The records weren't all deleted", { description: incomplete.message });
 						return;
 					}
-					toast.success(`${pluralize(hashValues.length, 'record', 'records')} deleted successfully`);
+					toastWriteSuccess(
+						`${pluralize(hashValues.length, 'record', 'records')} deleted successfully`,
+						confirmed ? hashValues.length : undefined,
+					);
 				},
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
+	}, [
+		deleteTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		readBackKeys,
+		primaryKey,
+		refreshTable,
+		refreshOpenRecord,
+		onWriteUnresolved,
+	]);
 	const invalidateNow = useCallback((
 		selection: { ids: unknown[] } | { conditions: InvalidateFilter[] },
 		refresh: boolean,
@@ -1970,4 +2096,12 @@ function describeInvalidateFilter(filter: InvalidateFilter, nested: boolean): st
 		? filter.value.map(describeValue).join(' and ')
 		: describeValue(filter.value);
 	return `${filter.attribute} ${COMPARATOR_LABELS[filter.comparator] ?? filter.comparator} ${operand}`;
+}
+
+function toastWriteSuccess(title: string, confirmedByReadBack: number | undefined) {
+	if (confirmedByReadBack === undefined) {
+		toast.success(title);
+		return;
+	}
+	toast.success(title, { description: describeConfirmedByReadBack(confirmedByReadBack) });
 }
