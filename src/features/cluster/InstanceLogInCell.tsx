@@ -13,13 +13,15 @@ import { cn } from '@/lib/cn';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInstance';
 import { Link, useParams } from '@tanstack/react-router';
-import { Cable, LoaderCircleIcon, Route } from 'lucide-react';
+import { Cable, KeyIcon, LoaderCircleIcon, LogOut, Route } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 
 const connectButton = cn(
 	buttonVariants({ variant: 'outline', size: 'sm' }),
 	'border border-emerald-700/25 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200 dark:hover:bg-emerald-400/20',
 );
+const secondaryBorder = 'border border-border dark:border-white/15';
+const secondaryButton = cn(buttonVariants({ variant: 'outline', size: 'sm' }), secondaryBorder);
 
 export function InstanceLogInCell(
 	{ isSelfManaged, instance }: { readonly isSelfManaged: boolean; readonly instance: Instance },
@@ -72,13 +74,11 @@ export function InstanceLogInCell(
 				)}
 				<Link
 					to={signInHref}
-					className={canFabricConnect && !isSelfManaged
-						? buttonVariants({ variant: 'ghost', size: 'sm' })
-						: connectButton}
+					className={canFabricConnect && !isSelfManaged ? secondaryButton : connectButton}
 					aria-label={`Sign in to ${instance.name} instance`}
 					title={`Sign in to ${instance.name} instance`}
 				>
-					Direct Sign In
+					<KeyIcon aria-hidden="true" /> Direct Sign In
 				</Link>
 			</span>
 		);
@@ -95,14 +95,14 @@ export function InstanceLogInCell(
 				<Cable aria-hidden="true" /> Direct Connect
 			</Link>
 			<Button
-				variant="destructiveGhost"
+				variant="outline"
 				size="sm"
-				className="text-sm"
+				className={cn(secondaryBorder, 'hover:text-red')}
 				aria-label={`Sign out from ${instance.name} instance`}
 				title={`Sign out from ${instance.name} instance`}
 				onClick={onSignOutClick}
 			>
-				Direct Sign Out
+				<LogOut aria-hidden="true" /> Direct Sign Out
 			</Button>
 		</span>
 	);
