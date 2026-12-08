@@ -1,5 +1,4 @@
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
-import { UnconfirmedWriteError } from '@/features/instance/extensions/dataSource';
 import {
 	CLUSTER_BUSY_MESSAGE,
 	CLUSTER_BUSY_TITLE,
@@ -12,7 +11,12 @@ import {
 	RESTART_UNCONFIRMED_TITLE,
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
-import { isUnansweredWrite, OUTCOME_UNKNOWN_TITLE, UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
+import {
+	isUnansweredWrite,
+	OUTCOME_UNKNOWN_TITLE,
+	UNANSWERED_WRITE_MESSAGE,
+	UnconfirmedWriteError,
+} from '@/integrations/api/unansweredWrite';
 import { errorText } from '@/lib/errorText';
 import { isRestartNoise } from '@/lib/restart/restartGate';
 import { onRestartSettled } from '@/lib/restart/restartTracker';

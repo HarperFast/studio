@@ -62,6 +62,7 @@
 		"@typescript/ata": "^0.9.8",
 		"ai": "^7.0.0",
 		"axios": "^1.7.9",
+		"cbor-x": "^1.6.9",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
 		"create-harper": "^1.9.0",

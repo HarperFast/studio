@@ -28,6 +28,12 @@ export const NO_RESPONSE_CODES: ReadonlySet<string> = new Set([
 // operation to exits or overruns. The same reasoning stops the gateway retry from replaying a write.
 const NO_VERDICT_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
+/**
+ * A write Harper answered without saying whether it landed. It may have, so it must not read as a plain
+ * failure that invites a retry.
+ */
+export class UnconfirmedWriteError extends Error {}
+
 /** Its failure must not read as a plain failure: it may have been applied, so a retry can apply it twice. */
 export function isUnansweredWrite(rawErr: unknown): rawErr is AxiosError {
 	if (!isAxiosError(rawErr) || !rawErr.config) {

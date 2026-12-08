@@ -35,7 +35,7 @@ export const WORKER_FREE_JSON_LANGUAGE_ID = 'json-worker-free';
  * `jsonMode`) so editing feels identical to the worker-backed `json` language.
  * Records are strict JSON, but the comment settings are kept for parity — a
  * saved comment is rejected by the submit-time `JSON.parse`, not silently. */
-const jsonLanguageConfiguration: Monaco.languages.LanguageConfiguration = {
+export const jsonLanguageConfiguration: Monaco.languages.LanguageConfiguration = {
 	wordPattern: /(-?\d*\.\d\w*)|([^[{\]}:"\s,]+)/g,
 	comments: {
 		lineComment: '//',

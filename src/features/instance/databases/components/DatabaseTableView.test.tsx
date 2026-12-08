@@ -176,12 +176,12 @@ vi.mock('@/integrations/api/instance/database/invalidateTableRecords', async (im
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
 interface EditorProps {
 	syntheticAttributes?: string[];
-	imprecisePrimaryKey?: boolean;
+	keyTooLarge?: boolean;
 	reloadPending?: boolean;
 	reloadUnconfirmed?: boolean;
 	onReload?: () => void;
 	recordUnavailable?: boolean;
-	lookupFailed?: boolean;
+	recordReadError?: string;
 	data?: unknown;
 	isDeleteTableRecordsPending?: boolean;
 }
@@ -238,7 +238,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 			}
 			const isRecordLookup = options.queryKey[1] === searchByIdInvalidationKey('', '', '')[1];
 			if (isRecordLookup) {
-				recordQueries.searchByIdIds.push(options.queryKey.at(-1));
+				recordQueries.searchByIdIds.push(options.queryKey[searchByIdInvalidationKey('', '', '').length]);
 				recordQueries.searchByIdKey = options.queryKey;
 			}
 			return options.queryKey.includes('describe_table')
@@ -520,6 +520,18 @@ describe('DatabaseTableView bulk delete', () => {
 		act(() => handlers.onSuccess({}));
 
 		expect(deleteSelectedButton()).toBeNull();
+	});
+
+	it('never deletes a key the grid may have rounded', () => {
+		renderView({ rows: [{ id: 'abc' }, { id: 2 ** 53 + 2 }] });
+		// `rowSelectionKey` keeps the rounded row out of the selection, so only 'abc' is selected.
+		selectRecords(['abc', 2 ** 53 + 2]);
+
+		fireEvent.click(deleteSelectedButton()!);
+		expect(question('Delete 1 record from "dog"?')).not.toBeNull();
+		answer('Delete');
+
+		expect(deleteRecords.mutate.mock.calls[0][0]).toMatchObject({ hashValues: ['abc'] });
 	});
 
 	it('does not delete anything when the confirmation is declined', () => {
@@ -890,7 +902,7 @@ describe('DatabaseTableView cache invalidation', () => {
 
 			act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc' } }));
 
-			expect(editorProps.lookupFailed).toBe(true);
+			expect(editorProps.recordReadError).toBe("Harper's answer wasn't a list of records.");
 			expect(editorProps.recordUnavailable).toBe(false);
 			expect(editorProps.data).toEqual([{ id: 'abc' }]);
 		},
@@ -1118,12 +1130,12 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 		renderView({ rows: [{ id: 'abc', name: 'old' }] });
 		recordQueries.searchById = { data: { data: [{ id: 'abc', name: 'old' }] }, isFetching: false, isError: true };
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
-		expect(editorProps.lookupFailed).toBe(true);
+		expect(editorProps.recordReadError).toBeDefined();
 
 		recordQueries.searchById = { ...recordQueries.searchById, isFetching: true };
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: 'abc', name: 'old' } }));
 
-		expect(editorProps.lookupFailed).toBe(true);
+		expect(editorProps.recordReadError).toBeDefined();
 		expect(editorProps.recordUnavailable).toBe(false);
 	});
 
@@ -1134,7 +1146,7 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
 
-		expect(editorProps.imprecisePrimaryKey).toBe(true);
+		expect(editorProps.keyTooLarge).toBe(true);
 		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
 	});
 
@@ -1144,7 +1156,7 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
 
-		expect(editorProps.imprecisePrimaryKey).toBe(true);
+		expect(editorProps.keyTooLarge).toBe(true);
 		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
 	});
 

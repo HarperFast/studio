@@ -316,7 +316,7 @@ the observer drops once a request on another table starts. The refetch cancels t
 lookup with no data yet is joined rather than repeated, and one begun before the request would unlock the editor with
 the old copy. A lookup no editor shows is dropped rather than marked stale, since it isn't refetched and a row reopened
 offline would offer its old copy for editing. A failed lookup, or an answer that isn't a list of records, stays
-read-only while it is retried (`lookupFailed`), since its retry shows the copy from before it; it says nothing of how the
+read-only while it is retried (`recordReadError`), since its retry shows the copy from before it; it says nothing of how the
 record is stored, so it is not told as one missing under its key. A request Harper didn't answer may still be running,
 so each record it named, or every record for a request by conditions, opens read-only until the user rereads it
 (`UnconfirmedRecords`): the reread made at once may predate the write. The mutation keeps the hold in the query cache

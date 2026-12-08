@@ -499,6 +499,17 @@ describe('ApplicationPreviews', () => {
 			expect(toast.success).not.toHaveBeenCalled();
 		});
 
+		it('skips a null peer entry beside a failed one', async () => {
+			cluster.operations.drop_component = () => ({
+				message: 'Successfully dropped: shop-pr-3',
+				replicated: [null, { node: 'node-2', reason: 'timed out', status: 'failed' }],
+			});
+			renderPanel({ policy: ENABLED });
+			await deleteIt();
+			expect(await screen.findByText('shop-pr-3 was not fully dropped')).toBeTruthy();
+			expect(screen.getByText('node-2: failed: timed out')).toBeTruthy();
+		});
+
 		it('does not call an unanswered drop a failure, since it may have landed', async () => {
 			cluster.operations.drop_component = () => {
 				throw Object.assign(new Error('timeout'), { isAxiosError: true, code: 'ECONNABORTED', config: {} });

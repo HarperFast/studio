@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { EditTableRowModal } from '@/features/instance/databases/modals/EditTableRowModal';
-import { WORKER_FREE_JSON_LANGUAGE_ID } from '@/lib/monaco/workerFreeJsonLanguage';
+import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { MAX_WORKER_MODEL_CHARS } from '@/lib/monaco/workerLimits';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
@@ -113,6 +113,7 @@ function modal(overrides: Record<string, unknown> = {}) {
 		onDeleteRecord: noop,
 		isUpdateTableRecordsPending: false,
 		isDeleteTableRecordsPending: false,
+		encoding: 'cbor' as const,
 		...overrides,
 	};
 	return <EditTableRowModal {...props} />;
@@ -141,6 +142,7 @@ describe('EditTableRowModal', () => {
 		renderModal({ missingPrimaryKey: true });
 
 		expect(screen.getByText('This record has no primary key value')).toBeTruthy();
+		expect(screen.queryByText(/It may have been deleted/)).toBeNull();
 		// The banner names the missing primary-key attribute.
 		expect(screen.getByText('email')).toBeTruthy();
 		expect(screen.getByRole('heading').textContent).toContain('View');
@@ -154,6 +156,7 @@ describe('EditTableRowModal', () => {
 		renderModal({ recordUnavailable: true });
 
 		expect(screen.getByText("This record couldn't be loaded")).toBeTruthy();
+		expect(screen.getByText(/It may have been deleted since the table loaded/)).toBeTruthy();
 		expect(screen.getByText('email')).toBeTruthy();
 		expect(screen.getByRole('heading').textContent).toContain('View');
 		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
@@ -161,11 +164,12 @@ describe('EditTableRowModal', () => {
 		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 	});
 
-	it('warns, goes read-only, and hides write actions when the primary key was rounded', () => {
-		renderModal({ imprecisePrimaryKey: true });
+	it('says why the record failed to load, rather than that nothing is stored under its key', () => {
+		renderModal({ recordReadError: "Harper didn't answer in CBOR, so the record's types couldn't be read" });
 
-		expect(screen.getByText("This record's primary key is too large to read exactly")).toBeTruthy();
-		expect(screen.getByText('email')).toBeTruthy();
+		expect(screen.getByText("This record couldn't be loaded")).toBeTruthy();
+		expect(screen.getByText(/didn't answer in CBOR/)).toBeTruthy();
+		expect(screen.queryByText(/Nothing is stored under/)).toBeNull();
 		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
 		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
 		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
@@ -196,6 +200,16 @@ describe('EditTableRowModal', () => {
 		expect((screen.getByRole('button', { name: /Delete Record/i }) as HTMLButtonElement).disabled).toBe(true);
 		fireEvent.click(screen.getByRole('button', { name: /Reload Record/i }));
 		expect(onReload).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows a row whose key the grid may have rounded read-only, with its own explanation', () => {
+		renderModal({ keyTooLarge: true });
+
+		expect(screen.getByText("This record's key is too large to look up")).toBeTruthy();
+		expect(screen.queryByText("This record couldn't be loaded")).toBeNull();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 	});
 
 	it('does not throw when Delete Record is clicked before the record has loaded', () => {
@@ -244,9 +258,9 @@ describe('EditTableRowModal', () => {
 		expect((screen.getByTestId('editor') as HTMLTextAreaElement).value).toContain('"embedding": [0.25, -1.5e-7, 3]');
 	});
 
-	it('edits with the worker-free JSON language, so no language worker can OOM', () => {
+	it('edits with the worker-free record literal language, so no language worker can OOM', () => {
 		renderModal();
-		expect(screen.getByTestId('editor').getAttribute('data-language')).toBe(WORKER_FREE_JSON_LANGUAGE_ID);
+		expect(screen.getByTestId('editor').getAttribute('data-language')).toBe(RECORD_LITERAL_LANGUAGE_ID);
 	});
 
 	it('saves the parsed record when the edited JSON is valid', () => {
@@ -303,7 +317,7 @@ describe('EditTableRowModal', () => {
 
 		expect(onSaveChanges).not.toHaveBeenCalled();
 		expect(toast.error).toHaveBeenCalledWith(
-			"This record isn't valid JSON",
+			"This record isn't valid",
 			{ description: expect.stringContaining('Line 3') },
 		);
 	});
@@ -347,9 +361,10 @@ describe('EditTableRowModal', () => {
 
 	it('explains a failed lookup as one, with a reload, not as a record missing under its key', () => {
 		const onReload = vi.fn();
-		renderAddressableModal({ lookupFailed: true, onReload });
+		renderAddressableModal({ recordReadError: 'Request failed with status 502', onReload });
 
-		expect(screen.queryByText("This record couldn't be read")).not.toBeNull();
+		expect(screen.queryByText("This record couldn't be loaded")).not.toBeNull();
+		expect(screen.queryByText('Request failed with status 502')).not.toBeNull();
 		expect(screen.queryByText(/recreate the table/)).toBeNull();
 		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
 		fireEvent.click(screen.getByRole('button', { name: /Reload Record/i }));
@@ -467,6 +482,17 @@ describe('EditTableRowModal', () => {
 		// No confirmation any more: a `put` is one atomic write that keeps `__createdtime__`, so there
 		// is nothing left to warn about. The earlier delete-then-insert needed the prompt because it
 		// could leave the record deleted.
+		it('refuses over JSON, whose copy of the record may already have lost types it would write back', () => {
+			const onReplaceRecord = vi.fn();
+			renderAddressableModal({ onReplaceRecord, encoding: 'json' });
+
+			edit('[{"name":"Ada Lovelace","id":"abc-123"}]');
+			fireEvent.click(saveButton());
+
+			expect(onReplaceRecord).not.toHaveBeenCalled();
+			expect(toast.error).toHaveBeenCalledWith("Attributes can't be removed over this connection", expect.anything());
+		});
+
 		it('saves without asking for confirmation', () => {
 			const onReplaceRecord = vi.fn();
 			renderAddressableModal({ onReplaceRecord });
@@ -659,7 +685,7 @@ describe('EditTableRowModal', () => {
 
 		expect(onSaveChanges).not.toHaveBeenCalled();
 		expect(onReplaceRecord).not.toHaveBeenCalled();
-		expect(vi.mocked(toast.error).mock.calls[0][0]).toMatch(/valid JSON/i);
+		expect(vi.mocked(toast.error).mock.calls[0][0]).toMatch(/isn't valid/i);
 	});
 
 	// Delete and Save are cross-disabled in both directions. A delete that landed while a `put` was
@@ -669,6 +695,15 @@ describe('EditTableRowModal', () => {
 		renderModal({ isUpdateTableRecordsPending: true });
 
 		expect(screen.getByRole('button', { name: /Delete Record/i }).hasAttribute('disabled')).toBe(true);
+	});
+
+	it.each([
+		['a save', { isUpdateTableRecordsPending: true }],
+		['a delete', { isDeleteTableRecordsPending: true }],
+	])('locks the editor while %s is in flight, since settling closes the dialog', (_, pending) => {
+		renderAddressableModal({ data: [{ id: 'abc-123', name: 'Ada' }], ...pending });
+
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
 	});
 
 	it('disables Save Changes while a delete is in flight', () => {
@@ -977,19 +1012,21 @@ describe('EditTableRowModal', () => {
 		});
 
 		// The echo is recognised by "we just pushed this", not by "the text matches the record": a
-		// user who undoes an edit back to the stored record types that text deliberately, and the
-		// buffer on screen — not the edit they undid — is what Save must write.
+		// user who undoes an edit back to the stored record types that text deliberately. Save then
+		// has nothing to write, but the abandoned "Grace" edit must not go out either.
 		it('does not swallow an edit that restores the stored record exactly', () => {
 			const onSaveChanges = vi.fn();
-			renderAddressableModal({ onSaveChanges });
+			const setIsModalOpen = vi.fn();
+			renderAddressableModal({ onSaveChanges, setIsModalOpen });
 			const stored = (screen.getByTestId('editor') as HTMLTextAreaElement).value;
 
 			edit('[{"id":"abc-123","name":"Grace"}]');
 			edit(stored); // undone
 			fireEvent.click(saveButton());
 
-			// The reverted buffer is what goes out; the abandoned "Grace" edit must not.
-			expect(onSaveChanges).toHaveBeenCalledWith(JSON.parse(stored));
+			expect(onSaveChanges).not.toHaveBeenCalled();
+			expect(toast.error).not.toHaveBeenCalled();
+			expect(setIsModalOpen).toHaveBeenCalledWith(false);
 		});
 
 		it('is not an unsaved edit in a read-only editor', () => {
@@ -1036,5 +1073,209 @@ describe('EditTableRowModal', () => {
 
 		expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', name: 'Ada Lovelace' }]);
 		expect(onReplaceRecord).not.toHaveBeenCalled();
+	});
+
+	describe('values JSON cannot carry', () => {
+		const typed = {
+			id: 'abc-123',
+			name: 'Ada',
+			when: new Date('2024-01-02T03:04:05.678Z'),
+			lookup: new Map<unknown, unknown>([[1, 'one']]),
+			hash: new Uint8Array([0xde, 0xad]),
+			big: 2n ** 70n,
+		};
+		const editorText = () => (screen.getByTestId('editor') as HTMLTextAreaElement).value;
+		const editText = (from: string, to: string) => {
+			expect(editorText()).toContain(from);
+			edit(editorText().replace(from, to));
+		};
+
+		it('shows each one in a form that reads back as the same value', () => {
+			renderAddressableModal({ data: [typed], encoding: 'cbor' });
+
+			expect(editorText()).toContain('"when": new Date("2024-01-02T03:04:05.678Z")');
+			expect(editorText()).toContain('"lookup": new Map([\n');
+			expect(editorText()).toContain('[1, "one"]');
+			expect(editorText()).toContain('"hash": Uint8Array.fromHex("dead")');
+			expect(editorText()).toContain('"big": 1180591620717411303424n');
+		});
+
+		it('sends only the attribute that changed, leaving the others as stored', () => {
+			const onSaveChanges = vi.fn();
+			renderAddressableModal({ data: [typed], encoding: 'cbor', onSaveChanges });
+
+			editText('"name": "Ada"', '"name": "Ada Lovelace"');
+			fireEvent.click(saveButton());
+
+			expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', name: 'Ada Lovelace' }]);
+		});
+
+		it('saves an edited Map as a Map', () => {
+			const onSaveChanges = vi.fn();
+			renderAddressableModal({ data: [typed], encoding: 'cbor', onSaveChanges });
+
+			editText('[1, "one"]', '[1, "uno"]');
+			fireEvent.click(saveButton());
+
+			expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', lookup: new Map([[1, 'uno']]) }]);
+		});
+
+		it('writes nothing for an edit that changes no value', () => {
+			const onSaveChanges = vi.fn();
+			const setIsModalOpen = vi.fn();
+			renderAddressableModal({ data: [typed], encoding: 'cbor', onSaveChanges, setIsModalOpen });
+
+			editText('Uint8Array.fromHex("dead")', 'new Uint8Array([222, 173])');
+			fireEvent.click(saveButton());
+
+			expect(onSaveChanges).not.toHaveBeenCalled();
+			expect(setIsModalOpen).toHaveBeenCalledWith(false);
+		});
+
+		it('refuses a changed value that JSON would store as something else, when the write is JSON', () => {
+			const onSaveChanges = vi.fn();
+			renderAddressableModal({ data: [{ id: 'abc-123', name: 'Ada' }], encoding: 'json', onSaveChanges });
+
+			editText('"name": "Ada"', '"name": "Ada",\n        "seen": new Date(0)');
+			fireEvent.click(saveButton());
+
+			expect(onSaveChanges).not.toHaveBeenCalled();
+			expect(toast.error).toHaveBeenCalledWith("seen can't be saved over this connection", expect.anything());
+		});
+
+		it('still saves a JSON value when the write is JSON', () => {
+			const onSaveChanges = vi.fn();
+			renderAddressableModal({ data: [{ id: 'abc-123', name: 'Ada' }], encoding: 'json', onSaveChanges });
+
+			editText('"name": "Ada"', '"name": "Grace"');
+			fireEvent.click(saveButton());
+
+			expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', name: 'Grace' }]);
+		});
+
+		describe('a stored object or array over JSON', () => {
+			const nested = { id: 'abc-123', name: 'Ada', settings: { label: 'home', theme: {} } };
+
+			it('refuses an edit inside it, which would store the copy JSON already converted', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [nested], encoding: 'json', onSaveChanges });
+
+				editText('"label": "home"', '"label": "work"');
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith("settings can't be edited over this connection", expect.anything());
+			});
+
+			it('still saves an edit to another attribute, or setting it to null', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [nested], encoding: 'json', onSaveChanges });
+
+				editText('"name": "Ada"', '"name": "Grace"');
+				fireEvent.click(saveButton());
+				expect(onSaveChanges).toHaveBeenLastCalledWith([{ id: 'abc-123', name: 'Grace' }]);
+
+				edit('{"id": "abc-123", "name": "Grace", "settings": null}');
+				fireEvent.click(saveButton());
+				expect(onSaveChanges).toHaveBeenLastCalledWith([{ id: 'abc-123', name: 'Grace', settings: null }]);
+			});
+
+			it('saves an edit inside it over CBOR, which read it unchanged', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [nested], encoding: 'cbor', onSaveChanges });
+
+				editText('"label": "home"', '"label": "work"');
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', settings: { label: 'work', theme: {} } }]);
+			});
+		});
+
+		describe('a Blob attribute', () => {
+			const withBlob = {
+				id: 'abc-123',
+				name: 'Ada',
+				notes: Uint8Array.from(new TextEncoder().encode('hello')),
+				city: 'London',
+			};
+
+			it('shows text it holds as a string', () => {
+				renderAddressableModal({ data: [withBlob], encoding: 'cbor', blobAttributes: ['notes'] });
+
+				expect(editorText()).toContain('"notes": "hello"');
+			});
+
+			it('leaves it out of an edit to another attribute', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [withBlob], encoding: 'cbor', blobAttributes: ['notes'], onSaveChanges });
+
+				editText('"name": "Ada"', '"name": "Grace"');
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'abc-123', name: 'Grace' }]);
+			});
+
+			it('refuses an edit to it, which would change its content type', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [withBlob], encoding: 'cbor', blobAttributes: ['notes'], onSaveChanges });
+
+				editText('"notes": "hello"', '"notes": "goodbye"');
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith("notes can't be edited here", expect.anything());
+			});
+
+			it('refuses clearing it while removing another attribute, as an edit to it is refused', () => {
+				const onReplaceRecord = vi.fn();
+				renderAddressableModal({ data: [withBlob], encoding: 'cbor', blobAttributes: ['notes'], onReplaceRecord });
+
+				editText('"notes": "hello"', '"notes": null');
+				editText(',\n        "city": "London"', '');
+				fireEvent.click(saveButton());
+
+				expect(onReplaceRecord).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith("notes can't be edited here", expect.anything());
+			});
+
+			it('refuses removing another attribute, which would rewrite it', () => {
+				const onReplaceRecord = vi.fn();
+				renderAddressableModal({ data: [withBlob], encoding: 'cbor', blobAttributes: ['notes'], onReplaceRecord });
+
+				editText(',\n        "city": "London"', '');
+				fireEvent.click(saveButton());
+
+				expect(onReplaceRecord).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith('Removing an attribute would reset notes', expect.anything());
+			});
+		});
+
+		describe('a record the text form cannot hold', () => {
+			it('opens one holding a value with no literal read-only, and still offers Delete', () => {
+				renderAddressableModal({ data: [{ id: 'abc-123', tags: new Set(['a']) }], encoding: 'cbor' });
+
+				expect(screen.getByText('This record can only be viewed here')).toBeTruthy();
+				expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+				expect(editorText()).toContain('"tags": /* a Set value */');
+				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
+			});
+
+			it('opens one keyed by a BigInt as view-only rather than crashing', () => {
+				renderAddressableModal({ data: [{ id: 5n, name: 'Ada' }], encoding: 'cbor' });
+
+				expect(screen.getByText(/holds a BigInt rather than a string or a number/)).toBeTruthy();
+				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+				expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+			});
+
+			it('opens one keyed by a value that is not a string or a number with no write actions', () => {
+				renderAddressableModal({ data: [{ id: new Uint8Array([1]), name: 'Ada' }], encoding: 'cbor' });
+
+				expect(screen.getByText(/holds binary data rather than a string or a number/)).toBeTruthy();
+				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+				expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+			});
+		});
 	});
 });
