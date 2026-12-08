@@ -481,12 +481,13 @@ export function ClusterForm({
 		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
 			const firstRegionId = selectedRegionPlans[0].regionId;
 			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
-				const allowedRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id));
-				const allowedWithRoom = planRoom && allowedRegions?.filter(r => planRoom.regionIds.has(r.id));
-				const possibleRegions = allowedWithRoom?.length ? allowedWithRoom : allowedRegions;
+				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? [];
+				const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
 				const chosenRegionName = regionLookup.get(firstRegionId)?.name;
-				const regionToSelect = possibleRegions?.find(r => r.region === chosenRegionName)
-					|| possibleRegions?.find(r => r.region === 'US') || possibleRegions?.[0];
+				const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
+				const regionToSelect = sameRegion.find(hasRoom) || sameRegion[0]
+					|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
+					|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
 				if (regionToSelect) {
 					form.setValue('regionPlans.0.regionId', regionToSelect.id);
 					void form.trigger();

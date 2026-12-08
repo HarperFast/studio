@@ -550,6 +550,21 @@ describe('ClusterForm — regions with room for the plan', () => {
 		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Europe / 60ms, small distribution']));
 	});
 
+	it('keeps the chosen region when the tier allows it, even with no room there', async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const freeRoomKey = [
+			...getRegionLocationsOptions({ organizationId: 'org-a', availableHosts: true, planId: 'free' }).queryKey,
+			'planRoom',
+		];
+		queryClient.setQueryData(freeRoomKey, regions.filter(region => region.id === 'eu-small'));
+		withRoomOnlyIn('eu-small');
+		renderForm({ performanceDescription: 'Free tier', regionPlans: [{ regionId: 'us-medium' }] }, { queryClient });
+
+		await waitFor(() => expect(selectedRegionPlans()).toHaveLength(1));
+		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
+		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
+	});
+
 	it('greys out nothing when the check fails', async () => {
 		get.mockRejectedValue(new Error('boom'));
 		renderForm({ regionPlans: [{ regionId: 'eu-medium' }] });
