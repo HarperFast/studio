@@ -72,6 +72,7 @@ interface ClusterDetailsProps {
 	coveredByGrant?: boolean;
 	resubmitsCurrentPlan?: boolean;
 	currentPlanRetired?: boolean;
+	planFittingRegionIds?: ReadonlySet<string>;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -114,6 +115,7 @@ export function ClusterDetails({
 	resubmitsCurrentPlan = false,
 	currentDeployment = null,
 	currentPlanRetired = false,
+	planFittingRegionIds,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,

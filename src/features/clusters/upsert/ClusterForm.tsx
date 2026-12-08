@@ -16,6 +16,7 @@ import { terminateCluster } from '@/features/clusters/mutations/terminateCluster
 import { harperSupportsPresets } from '@/features/clusters/presets/clusterPresets';
 import { rememberPendingPresetSetup } from '@/features/clusters/presets/pendingPresetSetup';
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
+import { getRegionLocationsOptions } from '@/features/clusters/queries/getRegionLocationsQuery';
 import { plansFromShape, prefillFromGrant, selfHostedRowCount } from '@/features/clusters/upsert/lib/grantPrefill';
 import { allowedRegionIdsFor, shapeCoversRequest, trialScope } from '@/features/clusters/upsert/lib/grantScope';
 import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingStep';
@@ -321,6 +322,18 @@ export function ClusterForm({
 				}
 				totalInstances += region.instanceCount;
 				catalogRows += 1;
+				const planRoom = planRoomRef.current;
+				const allowedByPlan = !selectedPlan?.allowedRegionIds?.length
+					|| selectedPlan.allowedRegionIds.includes(region.id);
+				if (
+					allowedByPlan && planRoom && planRoom.planId === selectedPlan?.id && !planRoom.regionIds.has(region.id)
+				) {
+					ctx.addIssue({
+						code: 'custom',
+						path: [`regionPlans.${i}.regionId`],
+						message: 'No host here has room for this performance tier right now. Choose another region or latency.',
+					});
+				}
 				if (selectedPlan?.allowedRegionIds?.length) {
 					if (!selectedPlan.allowedRegionIds.includes(region.id)) {
 						const prefixMatches = stringsShareAPrefix(selectedPlan.allowedRegionIds, region.id);
@@ -580,11 +593,43 @@ export function ClusterForm({
 		void form.trigger();
 	}, [form, grantPrefill]);
 
+	// Create only: an edit's own instances already hold their room.
+	const roomPlanId = !clusterId && selectedPlan?.deploymentType === 'colocated' ? selectedPlan.id : undefined;
+	const planRoomOptions = getRegionLocationsOptions({ organizationId, availableHosts: true, planId: roomPlanId });
+	const { data: planRegionLocations, isError: planRoomFailed } = useQuery({
+		...planRoomOptions,
+		// Its own key even while disabled, or its quietErrors would land on the required catalog's query.
+		queryKey: [...planRoomOptions.queryKey, 'planRoom'],
+		enabled: !!roomPlanId,
+		meta: { quietErrors: true },
+	});
+	// A failed refresh keeps the last list, which must not go on refusing regions.
+	const planRoom = useMemo<PlanRoom | undefined>(
+		() =>
+			roomPlanId && planRegionLocations && !planRoomFailed
+				? { planId: roomPlanId, regionIds: new Set(planRegionLocations.map(region => region.id)) }
+				: undefined,
+		[planRegionLocations, planRoomFailed, roomPlanId],
+	);
+	const planRoomPending = !!roomPlanId && !planRegionLocations && !planRoomFailed;
+
+	useEffect(function revalidateRegionsWhenPlanRoomChanges() {
+		const previous = planRoomRef.current;
+		planRoomRef.current = planRoom;
+		if (planRoom || previous) {
+			void form.trigger('regionPlans');
+		}
+	}, [form, planRoom]);
+
 	useEffect(function autoSelectRegionBasedOnAllowedRegionIds() {
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
 		// underneath, and the mutated set was what got submitted, which the server then refused.
 		if (regionSetFrozen || lockedByGrant) { return; }
+		// A choice made before the first answer would never be revisited: it is already allowed by then.
+		if (planRoomPending) {
+			return;
+		}
 		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
 			const firstRegionId = selectedRegionPlans[0].regionId;
 			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
@@ -606,9 +651,12 @@ export function ClusterForm({
 		selectedPlan,
 		selectedRegionPlans,
 		form,
+		regionLookup,
 		regionLocations,
 		regionSetFrozen,
 		lockedByGrant,
+		planRoom,
+		planRoomPending,
 	]);
 
 	const remapFromDeploymentType = useRef(selectedDeploymentType);
@@ -1095,6 +1143,7 @@ export function ClusterForm({
 									resubmitsCurrentPlan={!!keepPlanFrom || (planEnded && totalPrice > 0)}
 									currentDeployment={currentDeployment}
 									currentPlanRetired={!!clusterId && !!currentPlanId && !planTypes.some((p) => p.id === currentPlanId)}
+									planFittingRegionIds={planRoom?.regionIds}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}

@@ -25,6 +25,14 @@ vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOri
 		queryFn: async () => ({ id: organizationId, type: 'SELF_SERVICE', billing: { paymentMethod: { status: 'pass' } } }),
 	}),
 }));
+// The create form asks which regions have room for a colocated plan; here every region does.
+vi.mock('@/features/clusters/queries/getRegionLocationsQuery', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	getRegionLocationsOptions: (params: { organizationId?: string; availableHosts?: boolean; planId?: string } = {}) => ({
+		queryKey: [params.organizationId, 'regionLocations', params.availableHosts, params.planId],
+		queryFn: async () => REGIONS,
+	}),
+}));
 vi.mock('@/features/clusters/hooks/useUpdateCluster', () => ({
 	useEditClusterMutation: () => ({ mutate: editCluster, isPending: false }),
 }));

@@ -84,6 +84,7 @@ export function ClusterRegions({
 		const nextCatalogRegion = regionLocations?.find(catalogRegion =>
 			!selectedCohorts.has(catalogRegion.region)
 			&& (!allowedRegionIds?.length || allowedRegionIds.includes(catalogRegion.id))
+			&& (!planFittingRegionIds || planFittingRegionIds.has(catalogRegion.id))
 		);
 		if (nextCatalogRegion) {
 			return { regionId: nextCatalogRegion.id };
@@ -104,6 +105,7 @@ export function ClusterRegions({
 		canUseCustomRegions,
 		disabled,
 		grantRegionIds,
+		planFittingRegionIds,
 		regionLocations,
 		regionLookup,
 		selectedRegionPlans,
@@ -179,6 +181,7 @@ export function ClusterRegions({
 					regionLookup={regionLookup}
 					regionNameToLatencyToRegion={regionNameToLatencyToRegion}
 					allowedRegionIds={allowedRegionIds}
+					planFittingRegionIds={planFittingRegionIds}
 					premiumOnlyRegions={premiumOnlyRegions}
 					usageScale={usageScale}
 					selectedPlan={selectedPlan}
