@@ -15,6 +15,7 @@ import { terminateCluster } from '@/features/clusters/mutations/terminateCluster
 import { harperSupportsPresets } from '@/features/clusters/presets/clusterPresets';
 import { rememberPendingPresetSetup } from '@/features/clusters/presets/pendingPresetSetup';
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
+import { getRegionLocationsOptions } from '@/features/clusters/queries/getRegionLocationsQuery';
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterUpsertRegionPlan, Organization, OrganizationRegion } from '@/integrations/api/api.patch';
@@ -29,7 +30,7 @@ import { isPositive } from '@/lib/types/isPositive';
 import { invalidateEntityQueries } from '@/react-query/invalidateEntityQueries';
 import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { CreditCard, Server } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -45,6 +46,12 @@ import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaul
 import { buildRegionLookup, isOrganizationRegionId, MIN_CLUSTER_INSTANCES, regionCohortKey } from './lib/regionLookup';
 import { PriceDisplay } from './PriceDisplay';
 import { specifiedAbbreviatedName, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
+
+/** The catalog regions central-manager reports room in for one more cluster on a colocated plan; absent while unknown. */
+interface PlanRoom {
+	planId: string;
+	regionIds: ReadonlySet<string>;
+}
 
 interface ClusterFormProps {
 	alreadyUsingFree: boolean;
@@ -135,6 +142,9 @@ export function ClusterForm({
 	const preexistingOrganizationRegionIds = useMemo(() => new Set(lockedOrganizationRegionIds), [
 		lockedOrganizationRegionIds,
 	]);
+
+	// The resolver is built before the form whose plan it checks, so it reads the room from a ref.
+	const planRoomRef = useRef<PlanRoom | undefined>(undefined);
 
 	const refineZod = useCallback((data: UpsertClusterSchemaType, ctx: z.RefinementCtx) => {
 		const names = new Set();
@@ -244,6 +254,18 @@ export function ClusterForm({
 					continue;
 				}
 				totalInstances += region.instanceCount;
+				const planRoom = planRoomRef.current;
+				const allowedByPlan = !selectedPlan?.allowedRegionIds?.length
+					|| selectedPlan.allowedRegionIds.includes(region.id);
+				if (
+					allowedByPlan && planRoom && planRoom.planId === selectedPlan?.id && !planRoom.regionIds.has(region.id)
+				) {
+					ctx.addIssue({
+						code: 'custom',
+						path: [`regionPlans.${i}.regionId`],
+						message: 'No host here has room for this performance tier right now. Choose another region or latency.',
+					});
+				}
 				if (selectedPlan?.allowedRegionIds?.length) {
 					if (!selectedPlan.allowedRegionIds.includes(region.id)) {
 						const prefixMatches = stringsShareAPrefix(selectedPlan.allowedRegionIds, region.id);
@@ -427,22 +449,57 @@ export function ClusterForm({
 		selectedPerformance,
 	]);
 
+	// Create only: an edit's own instances already hold their room.
+	const roomPlanId = !clusterId && selectedPlan?.deploymentType === 'colocated' ? selectedPlan.id : undefined;
+	const planRoomOptions = getRegionLocationsOptions({ organizationId, availableHosts: true, planId: roomPlanId });
+	const { data: planRegionLocations, isError: planRoomFailed } = useQuery({
+		...planRoomOptions,
+		// Its own key even while disabled, or its quietErrors would land on the required catalog's query.
+		queryKey: [...planRoomOptions.queryKey, 'planRoom'],
+		enabled: !!roomPlanId,
+		meta: { quietErrors: true },
+	});
+	// A failed refresh keeps the last list, which must not go on refusing regions.
+	const planRoom = useMemo<PlanRoom | undefined>(
+		() =>
+			roomPlanId && planRegionLocations && !planRoomFailed
+				? { planId: roomPlanId, regionIds: new Set(planRegionLocations.map(region => region.id)) }
+				: undefined,
+		[planRegionLocations, planRoomFailed, roomPlanId],
+	);
+	const planRoomPending = !!roomPlanId && !planRegionLocations && !planRoomFailed;
+
+	useEffect(function revalidateRegionsWhenPlanRoomChanges() {
+		const previous = planRoomRef.current;
+		planRoomRef.current = planRoom;
+		if (planRoom || previous) {
+			void form.trigger('regionPlans');
+		}
+	}, [form, planRoom]);
+
 	useEffect(function autoSelectRegionBasedOnAllowedRegionIds() {
 		const allowedRegionIds = selectedPlan?.allowedRegionIds;
+		// A choice made before the first answer would never be revisited: it is already allowed by then.
+		if (planRoomPending) {
+			return;
+		}
 		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
 			const firstRegionId = selectedRegionPlans[0].regionId;
 			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
-				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id));
+				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? [];
+				const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
 				const chosenRegionName = regionLookup.get(firstRegionId)?.name;
-				const regionToSelect = possibleRegions?.find(r => r.region === chosenRegionName)
-					|| possibleRegions?.find(r => r.region === 'US') || possibleRegions?.[0];
+				const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
+				const regionToSelect = sameRegion.find(hasRoom) || sameRegion[0]
+					|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
+					|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
 				if (regionToSelect) {
 					form.setValue('regionPlans.0.regionId', regionToSelect.id);
 					void form.trigger();
 				}
 			}
 		}
-	}, [selectedPlan, selectedRegionPlans, form, regionLookup, regionLocations]);
+	}, [selectedPlan, selectedRegionPlans, form, regionLookup, regionLocations, planRoom, planRoomPending]);
 
 	useEffect(function syncRegionSelectionsWithPossibleRegions() {
 		const isSelfManaged = selectedDeployment === 'Self-Hosted';
@@ -785,6 +842,7 @@ export function ClusterForm({
 									regionLocations={regionLocations}
 									regionLookup={regionLookup}
 									regionNameToLatencyToRegion={regionNameToLatencyToRegion}
+									planFittingRegionIds={planRoom?.regionIds}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}
