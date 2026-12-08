@@ -2,20 +2,29 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
 import { isSyntheticAttribute } from '@/features/instance/databases/functions/relationshipAttributes';
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
 import { InstanceAttribute, InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
+import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/incompleteWrite';
 import { useInsertTableRecords } from '@/integrations/api/instance/database/insertTableRecords';
+import {
+	preloadRecordCodec,
+	type RecordEncoding,
+	recordEncodingFor,
+} from '@/integrations/api/instance/database/recordEncoding';
 import { Editor } from '@/lib/monaco/MonacoEditor';
-import { WORKER_FREE_JSON_LANGUAGE_ID } from '@/lib/monaco/workerFreeJsonLanguage';
+import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { pluralize } from '@/lib/pluralize';
 import type { EditorProps, OnMount } from '@monaco-editor/react';
 import { Save, TerminalIcon } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { describeRecordJsonError, tryParseRecordJson } from './recordEditorJson';
+import { describeRecordJsonError } from './recordEditorJson';
 import { useRecordJsonErrorMarker } from './recordJsonErrorMarker';
+import { formatRecordLiteral, tryParseRecordLiteral } from './recordLiteral';
+import { refuseBinaryBlobs, refuseValuesJsonCantCarry } from './recordWriteRefusals';
 
 export function AddTableRowModal({
 	isModalOpen,
@@ -33,12 +42,30 @@ export function AddTableRowModal({
 	refreshTable: () => void;
 }) {
 	const monacoTheme = useMonacoTheme();
-	const { mutate: addTableRecords, isPending: isAddTableRecordsPending } = useInsertTableRecords();
+	const { mutateAsync: addTableRecords, isPending: isAddTableRecordsPending } = useInsertTableRecords();
 	const instanceParams = useInstanceClientIdParams();
+	const encoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [instanceParams.instanceClient]);
+	useEffect(() => {
+		if (encoding === 'cbor') {
+			preloadRecordCodec();
+		}
+	}, [encoding]);
+	const blobAttributes = useMemo(
+		() => instanceTable.attributes.filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
+		[instanceTable.attributes],
+	);
 
 	const [addTableRecordData, setAddTableRecordData] = useState<string>();
 	const [madeChanges, setMadeChanges] = useState(false);
 	const [skippedHashes, setSkippedHashes] = useState<string[]>([]);
+	// A reopened dialog is a new instance; an insert started in the old one must not close it.
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const { onEditorMount, showRecordJsonError, clearRecordJsonError } = useRecordJsonErrorMarker();
 
 	const sampleJSON = useMemo(() => {
@@ -53,10 +80,10 @@ export function AddTableRowModal({
 			) {
 				continue;
 			}
-			sample[attribute.attribute] = defaultByAttributeType(attribute.type);
+			sample[attribute.attribute] = defaultByAttributeType(attribute.type, encoding);
 		}
-		return JSON.stringify(sample, null, 4);
-	}, [instanceTable, databaseTables, schemaRelationships]);
+		return formatRecordLiteral(sample);
+	}, [instanceTable, databaseTables, schemaRelationships, encoding]);
 
 	const onSubmitClick = useCallback(() => {
 		if (addTableRecordData === undefined) {
@@ -65,48 +92,65 @@ export function AddTableRowModal({
 		// The only validation the record editors get. Save is deliberately not gated on it: a
 		// disabled button explained nothing (#1600), so a bad record is reported here instead — the
 		// reason and its location in a toast, plus a marker on the offending line.
-		const parsed = tryParseRecordJson(addTableRecordData);
+		const parsed = tryParseRecordLiteral(addTableRecordData);
 		if (!parsed.ok) {
-			toast.error("This record isn't valid JSON", { description: describeRecordJsonError(parsed.error) });
+			toast.error("This record isn't valid", { description: describeRecordJsonError(parsed.error) });
 			showRecordJsonError(parsed.error);
 			return;
 		}
 		const records = Array.isArray(parsed.value) ? parsed.value : [parsed.value];
+		if (refuseBinaryBlobs(records, blobAttributes) || refuseValuesJsonCantCarry(encoding, records)) {
+			return;
+		}
 		const toastId = toast.loading(`Adding ${records.length} records...`);
-		addTableRecords(
-			{
-				...instanceParams,
-				databaseName: instanceTable.schema,
-				tableName: instanceTable.name,
-				records,
-			},
-			{
-				onSuccess: (response) => {
-					void refreshTable();
-					if (!response.skipped_hashes?.length) {
+		// A promise rather than per-call callbacks, which are dropped if the dialog closes before the insert settles.
+		addTableRecords({
+			...instanceParams,
+			databaseName: instanceTable.schema,
+			tableName: instanceTable.name,
+			records,
+			encoding,
+		}).then(
+			(response) => {
+				void refreshTable();
+				const inserted: unknown = response?.inserted_hashes;
+				const skippedAnswer: unknown = response?.skipped_hashes ?? [];
+				if (
+					!Array.isArray(inserted) || !Array.isArray(skippedAnswer) || !inserted.every(isWrittenKey)
+					|| inserted.length + skippedAnswer.length !== records.length
+				) {
+					toast.warning('Warning!', { id: toastId, description: UNREADABLE_WRITE_MESSAGE });
+					return;
+				}
+				const skipped = skippedAnswer.map(keyText);
+				if (mounted.current) {
+					if (!skipped.length) {
 						setIsModalOpen(false);
 					}
-					setSkippedHashes(response.skipped_hashes);
-					(response.skipped_hashes?.length > 0 ? toast.warning : toast.success)(
-						response.skipped_hashes?.length > 0 ? 'Warning!' : 'Success!',
-						{
-							id: toastId,
-							description: (
-								<>
-									{response.inserted_hashes.length > 0
-										&& <p>Added {pluralize(response.inserted_hashes.length, 'record', 'records')}</p>}
-									{response.skipped_hashes.length > 0
-										&& <p>Skipped {pluralize(response.skipped_hashes.length, 'record', 'records')}</p>}
-								</>
-							),
-						},
-					);
-				},
+					setSkippedHashes(skipped);
+				}
+				(skipped.length > 0 ? toast.warning : toast.success)(
+					skipped.length > 0 ? 'Warning!' : 'Success!',
+					{
+						id: toastId,
+						description: (
+							<>
+								{inserted.length > 0 && <p>Added {pluralize(inserted.length, 'record', 'records')}</p>}
+								{skipped.length > 0
+									&& <p>Skipped {pluralize(skipped.length, 'record', 'records')}</p>}
+							</>
+						),
+					},
+				);
 			},
+			// The mutation cache's handler shows the failure.
+			() => toast.dismiss(toastId),
 		);
 	}, [
 		addTableRecordData,
 		addTableRecords,
+		blobAttributes,
+		encoding,
 		instanceParams,
 		instanceTable.name,
 		instanceTable.schema,
@@ -151,9 +195,9 @@ export function AddTableRowModal({
 				<div className="flex-1 min-h-0 w-full">
 					<Editor
 						className="w-full h-full"
-						// Worker-free JSON: highlighting without a language worker that a large bulk-insert
-						// array pasted here could overflow and crash (studio#1370/#1499).
-						language={WORKER_FREE_JSON_LANGUAGE_ID}
+						// Worker-free: highlighting without a language worker that a large bulk-insert array pasted
+						// here could overflow and crash (studio#1370/#1499).
+						language={RECORD_LITERAL_LANGUAGE_ID}
 						theme={monacoTheme}
 						value={sampleJSON}
 						onChange={(updatedValue) => {
@@ -162,12 +206,20 @@ export function AddTableRowModal({
 							// The marker from the last failed save described a buffer that no longer exists.
 							clearRecordJsonError();
 						}}
-						options={{ minimap: { enabled: false }, automaticLayout: true }}
+						// Read-only while saving: a success closes the dialog, which would drop later edits.
+						options={{ minimap: { enabled: false }, automaticLayout: true, readOnly: isAddTableRecordsPending }}
 						onMount={handleEditorDidMount}
 					/>
 				</div>
 				<div className="text-sm text-gray-500">
 					<strong>Provide an [array]</strong> if you want to add more than one record at a time.
+					{encoding === 'cbor' && (
+						<>
+							{' '}Write a Date, Map, binary value or BigInt as <Literal>new Date("…")</Literal>,{' '}
+							<Literal>new Map([[key, value]])</Literal>, <Literal>Uint8Array.fromHex("…")</Literal> or{' '}
+							<Literal>123n</Literal>.
+						</>
+					)}
 				</div>
 
 				{skippedHashes.length > 0 && (
@@ -207,10 +259,15 @@ export function AddTableRowModal({
 	);
 }
 
-function defaultByAttributeType(type: InstanceAttribute['type']) {
+function Literal({ children }: { children: string }) {
+	return <code className="whitespace-nowrap">{children}</code>;
+}
+
+/** Over JSON, the forms Harper coerces (an ISO string to a Date, a number to a BigInt); over CBOR, the types themselves. */
+function defaultByAttributeType(type: InstanceAttribute['type'], encoding: RecordEncoding) {
 	switch (type) {
 		case 'Date':
-			return new Date().toISOString();
+			return encoding === 'cbor' ? new Date() : new Date().toISOString();
 		case 'Id':
 		case 'ID':
 		case 'String':
@@ -220,9 +277,25 @@ function defaultByAttributeType(type: InstanceAttribute['type']) {
 		case 'Int':
 		case 'Long':
 		case 'Float':
-		case 'BigInt':
 			return 0;
+		case 'BigInt':
+			return encoding === 'cbor' ? 0n : 0;
+		case 'Bytes':
+			return encoding === 'cbor' ? new Uint8Array() : null;
 		default:
 			return null;
+	}
+}
+
+function isWrittenKey(key: unknown): boolean {
+	return typeof key === 'string' || typeof key === 'bigint' || typeof key === 'boolean'
+		|| (typeof key === 'number' && Number.isFinite(key)) || isCompositeKey(key);
+}
+
+function keyText(key: unknown): string {
+	try {
+		return String(key);
+	} catch {
+		return '(unreadable key)';
 	}
 }

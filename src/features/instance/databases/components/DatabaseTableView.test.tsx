@@ -414,6 +414,18 @@ describe('DatabaseTableView bulk delete', () => {
 		expect(deleteSelectedButton()).toBeNull();
 	});
 
+	it('refuses a selection holding a key the grid may have rounded', () => {
+		const warned = vi.spyOn(toast, 'error').mockImplementation(() => '');
+		renderView({ rows: [{ id: 'abc' }, { id: 2 ** 53 + 2 }] });
+		selectRecords(['abc', 2 ** 53 + 2]);
+
+		fireEvent.click(deleteSelectedButton()!);
+
+		expect(warned).toHaveBeenCalledWith("Some selected records can't be deleted from here", expect.anything());
+		expect(question(/^Delete/)).toBeNull();
+		expect(deleteRecords.mutate).not.toHaveBeenCalled();
+	});
+
 	it('does not delete anything when the confirmation is declined', () => {
 		renderView();
 		selectRecords(['abc']);

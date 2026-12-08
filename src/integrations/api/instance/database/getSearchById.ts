@@ -1,11 +1,13 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { queryOptions } from '@tanstack/react-query';
+import { postOperation, type RecordEncoding } from './recordEncoding';
 
 interface SearchByIdParams extends InstanceClientIdConfig {
 	enabled: boolean;
 	databaseName: string;
 	tableName: string;
 	ids: unknown[] | null;
+	encoding?: RecordEncoding;
 }
 
 /**
@@ -22,7 +24,7 @@ export function searchByIdInvalidationKey(entityId: string | undefined, database
 }
 
 export function getSearchByIdOptions(
-	{ enabled, entityId, instanceClient, databaseName, tableName, ids }: SearchByIdParams,
+	{ enabled, entityId, instanceClient, databaseName, tableName, ids, encoding = 'json' }: SearchByIdParams,
 ) {
 	// A record whose declared primary key has no value surfaces here as `null`/`undefined`. Sending
 	// it would JSON-serialize to `[null]`, which Harper rejects with a 500 ('hash_values' must be
@@ -30,9 +32,10 @@ export function getSearchByIdOptions(
 	// caller (DatabaseTableView) detects the missing key up front and shows the row read-only instead.
 	const validIds = ids?.filter((id) => id != null) ?? null;
 	return queryOptions({
-		queryKey: [entityId, 'search_by_id', databaseName, tableName, validIds] as const,
+		// The encoding is part of the key: the editor must never diff a CBOR edit against a JSON-decoded record.
+		queryKey: [entityId, 'search_by_id', databaseName, tableName, validIds, encoding] as const,
 		queryFn: () =>
-			instanceClient.post('/', {
+			postOperation<Record<string, unknown>[]>(instanceClient, {
 				get_attributes: ['*'],
 				ids: validIds,
 				noCacheStore: true,
@@ -45,7 +48,7 @@ export function getSearchByIdOptions(
 				operation: 'search_by_id',
 				database: databaseName,
 				table: tableName,
-			}),
+			}, encoding),
 		enabled: enabled && !!validIds?.length,
 		retry: false,
 	});

@@ -566,7 +566,7 @@ changing one and not the other, so they share the handler rather than mirroring 
 
 **Two invalidations, not one.** `refreshTable` keys on `[entityId, databaseName, tableName]`, which
 does **not** reach the open record: `getSearchById` keys on
-`[entityId, 'search_by_id', databaseName, tableName, ids]`, so `'search_by_id'` sits where that
+`[entityId, 'search_by_id', databaseName, tableName, ids, encoding]`, so `'search_by_id'` sits where that
 prefix expects the database name and partial matching fails. Use `searchByIdInvalidationKey`, never a
 hand-built key; the relationship is pinned by a test asserting it against the live query key, because
 the original bug was exactly this mismatch — a landed removal left the row editor's cached record
@@ -586,6 +586,58 @@ partial write.
 `__unset__` — field-scoped removal that keeps merge semantics for everything else — is
 HarperFast/harper#2350, not yet built. When it lands it is the better tool for "drop one field,
 leave the rest alone", because it does not clobber concurrent writes the way a replace does.
+
+## Browse — the record editors speak CBOR, and `update` sends only what changed
+
+studio#1255. Edit and Add Record share the text form and the encoding below. JSON can't carry a Date,
+Map, binary or BigInt, and the editor used to send the whole record on every save, so changing one
+field stored a Map as `{}`, a Date as a string, a BigInt above 2^53 rounded and binary as
+`{type:"Buffer",data}`.
+
+- **CBOR only on a direct connection.** `recordEncodingFor`
+  (`integrations/api/instance/database/recordEncoding.ts`) reads the client's own `baseURL`. Through
+  Fabric's proxy, host manager forwards the operation as `JSON.stringify` with a fixed
+  `Content-Type: application/json` (host-manager `proxyOperationToInstance`, `helpers/common.js`), so
+  that path stays JSON and Save refuses a value JSON can't carry. A removal there is refused: `put`
+  would rewrite the whole record from its JSON read, which can't tell a Map, binary, Date or rounded
+  BigInt from plain JSON. For the same reason an edit that replaces a stored object or array with another
+  is refused there (one nested inside may already be converted), and a direct read answered in anything
+  but CBOR fails. A missing or relative `baseURL`
+  (production Local Studio) counts as direct, which is why this isn't `isDirectOperationsUrl`: that
+  one fails closed on it. Both test the path with `isProxiedOperationsPath`, and `getInstanceClient`
+  builds it with `proxiedOperationsPath` (`lib/urls/isDirectOperationsUrl.ts`), so they can't drift.
+  The codec chunk loads lazily, and `getInstanceClient` stamps a request's connection generation only
+  once the request reaches it, so `postOperation` reads the generation (`connectionGeneration.ts`)
+  before that wait and sends nothing if it changed. Add Record also preloads the codec on open.
+- **A CBOR body is bytes, so `postOperation` names its operation in `config.harperOperation`.** The
+  restart gate, gateway retry and unknown-outcome copy tell a read from a write by operation
+  (`isReadRequest`); without it every CBOR request reads as a write. A successful write answered with
+  anything but a plain object (undecodable, `null`, empty, text, a list) throws `UnconfirmedWriteError`: Harper may
+  have applied it, and the replication interceptor would otherwise throw on it as a plain error.
+- **Bytes go as untagged CBOR byte strings** (`tagUint8Array: false`). Harper's `Blob` coercion
+  accepts only a string or a Node `Buffer` (`resources/Table.ts`); a tagged Uint8Array decodes
+  server-side as a plain Uint8Array and the write is refused.
+- **`update` gets only the changed top-level attributes** (`functions/changedRecordAttributes.ts`),
+  diffed against the records the editor showed (`recordEditorText`'s `records`), not against `data`. A
+  value shown in a different form (a text Blob) then never reads as an edit, and an edit undone back
+  to the original writes nothing. This relies on the formatter refusing anything it can't write so
+  that it parses back equal.
+- **Never `eval` the editor text.** `modals/recordLiteral.ts` is a hand-written parser: record contents
+  come from any writer, and Studio's origin holds instance credentials. It accepts only what survives
+  a round trip through Harper (verified on 5.4.3): a Set is stored as an array, other typed arrays as
+  bytes, `NaN`/`Infinity` (and a number too large to be finite) as `null`, and a nested `undefined`
+  is dropped, so none of them is accepted. A date string needs every field in range, and a date-time
+  needs `Z` or an offset: otherwise `new Date` reads it in the browser's zone or rolls it over. An
+  unpaired surrogate is refused both ways: CBOR carries it as U+FFFD. A record the formatter can't
+  represent, or holding more than `MAX_EDITABLE_BYTES` of binary in all, Blob text included (1 MiB,
+  which as hex would stall the editor), opens view-only (`modals/recordEditorText.ts`).
+- **A number key past 2^53, alone or in a composite key, opens view-only** (`functions/isRoundedNumberKey.ts`). The grid's JSON
+  read rounds a BigInt key to the nearest double, which may name a different record, so the editor
+  sends no `search_by_id` for it and shows the listed row instead.
+- **Blobs are only ever written as text.** Harper stores a string or Buffer as a `text/plain` Blob,
+  so editing a Blob attribute, or a `put` on a record that holds one, would change its content type;
+  both are refused. Add Record takes a string for one but refuses binary (`refuseBinaryBlobs` in
+  `modals/recordWriteRefusals.ts`).
 
 ## Browse — relationship/computed attributes vary by Harper version
 

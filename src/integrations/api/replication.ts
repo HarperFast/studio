@@ -31,8 +31,12 @@ export interface ReplicatedResponseFailure {
 	statusCode?: number;
 }
 
-export function replicationFailed(response: ReplicatedResponse): response is ReplicatedResponseNarrowed {
-	return response.replicated?.some(r => isReplicatedResponseFailure(r)) ?? false;
+/** Every write answer passes through here, so one that isn't a write acknowledgment must not throw. */
+export function replicationFailed(
+	response: ReplicatedResponse | null | undefined,
+): response is ReplicatedResponseNarrowed {
+	const replicated: unknown = response?.replicated;
+	return Array.isArray(replicated) && replicated.some(r => r != null && isReplicatedResponseFailure(r));
 }
 
 export function isReplicatedResponseSuccess(
@@ -95,7 +99,7 @@ export function rejectReplicationFailures(
 	if (!response.config?.keepReplicationFailures && replicationFailed(response.data)) {
 		// `replicated` lists the called node's peers, not the called node itself.
 		const peerCount = response.data.replicated.length;
-		const failures = response.data.replicated.filter(isReplicatedResponseFailure);
+		const failures = response.data.replicated.filter(r => r != null && isReplicatedResponseFailure(r));
 		const failedPeers = failures.length === peerCount
 			? peerCount === 1 ? 'the peer node' : `all ${peerCount} peer nodes`
 			: `${failures.length} of ${pluralize(peerCount, 'peer node', 'peer nodes')}`;

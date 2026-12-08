@@ -37,6 +37,8 @@ import {
 } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { FullScan, fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { randomizableAttributes } from '@/features/instance/databases/functions/generateRandomRecords';
+import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
+import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
 import {
 	buildSyntheticGetAttributes,
@@ -54,6 +56,7 @@ import {
 import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
 import { useSchemaFileLinks } from '@/features/instance/databases/hooks/useSchemaFileLinks';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
+import { recordShapeError } from '@/features/instance/databases/modals/recordEditorJson';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
 import { useInstanceOperationAccess } from '@/hooks/useInstanceOperationPermission';
@@ -91,6 +94,7 @@ import {
 	replaceRecordsBlockedReason,
 	usePutTableRecords,
 } from '@/integrations/api/instance/database/putTableRecords';
+import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
 	describeIncompleteUpdate,
@@ -102,7 +106,7 @@ import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
 import { pluralize } from '@/lib/pluralize';
 import { Row } from '@/lib/table';
-import { shouldToastOwnFailure } from '@/react-query/queryClient';
+import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
@@ -783,14 +787,35 @@ export function DatabaseTableView({
 		[pageRows, primaryKey, selectedKeys],
 	);
 
+	const recordEncoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [
+		instanceParams.instanceClient,
+	]);
+	const blobAttributes = useMemo(
+		() => (instanceTable?.attributes ?? []).filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
+		[instanceTable],
+	);
+
+	// The grid reads rows as JSON, so a key past 2^53 may arrive rounded, and looking it up could
+	// open a different record stored under the rounded value.
+	const hasRoundedKey = !!selectedIds?.some(isRoundedNumberKey);
+	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
+	// Harper's search_by_id takes only string and number keys, so a composite key is shown as listed.
+	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isCompositeKey);
+
 	// One by id
-	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
+	const {
+		data: searchByIdData,
+		isFetching: isSearchByIdFetching,
+		isError: isSearchByIdError,
+		error: searchByIdError,
+	} = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
-			enabled: isEditModalOpen,
+			enabled: isEditModalOpen && !hasRoundedKey && !hasCompositeKey,
 			databaseName: databaseName,
 			tableName: tableName,
 			ids: selectedIds,
+			encoding: recordEncoding,
 		}),
 	);
 
@@ -803,20 +828,28 @@ export function DatabaseTableView({
 	const missingPrimaryKey = isEditModalOpen && !isStepPending && !!clickedRow
 		&& (primaryKey ? clickedRow[primaryKey] == null : true);
 	const fetchedRecord = searchByIdData?.data;
-	const recordUnavailable = !missingPrimaryKey
-		&& !isStepPending
-		&& !!selectedIds?.length
-		&& !isSearchByIdFetching
-		&& (isSearchByIdError || (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+	// Checked even mid-refetch, when a cached malformed answer would otherwise reach the editor and crash it.
+	const fetchedRecords = Array.isArray(fetchedRecord) && !recordShapeError(fetchedRecord) ? fetchedRecord : undefined;
+	const lookupSettled = !missingPrimaryKey && !keyTooLarge && !isStepPending && !!selectedIds?.length
+		&& !isSearchByIdFetching;
+	const lookupAnswered = lookupSettled && !isSearchByIdError && searchByIdData !== undefined;
+	// A failed or malformed lookup says nothing about the key, so it gets its own reason rather than the #1199 one.
+	const recordReadError = lookupSettled && isSearchByIdError
+		? describeError(searchByIdError).message
+		: lookupAnswered && !fetchedRecords
+		? "Harper's answer wasn't a list of records."
+		: undefined;
+	const recordUnavailable = lookupAnswered && fetchedRecords?.length === 0;
+	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable || recordReadError !== undefined;
 	const editorRecords = isStepPending
 		? undefined
-		: missingPrimaryKey || recordUnavailable
+		: unaddressable || hasCompositeKey
 		? (clickedRow ? [clickedRow] : undefined)
-		: fetchedRecord;
+		: fetchedRecords;
 	// Only from the stored record, which an unaddressable row isn't.
 	const editorSeed = useMemo(
-		() => missingPrimaryKey || recordUnavailable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
-		[missingPrimaryKey, recordUnavailable, editorRecords, primaryKey, vectors],
+		() => unaddressable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
+		[unaddressable, editorRecords, primaryKey, vectors],
 	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
@@ -938,12 +971,13 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				records: data,
+				encoding: recordEncoding,
 			},
 			{
 				onSuccess: (response) => onWriteSettled(describeIncompleteUpdate(response, data.length)),
 			},
 		);
-	}, [updateTableRecords, instanceParams, databaseName, tableName, onWriteSettled]);
+	}, [updateTableRecords, instanceParams, databaseName, tableName, recordEncoding, onWriteSettled]);
 
 	// The modal routes here only for an edit that removes an attribute; see
 	// `removedRecordAttributes`. Shares `isUpdateTableRecordsPending` with the update path, so the
@@ -955,12 +989,13 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				records,
+				encoding: recordEncoding,
 			},
 			{
 				onSuccess: (response) => onWriteSettled(describeIncompletePut(response, records.length)),
 			},
 		);
-	}, [putTableRecords, instanceParams, databaseName, tableName, onWriteSettled]);
+	}, [putTableRecords, instanceParams, databaseName, tableName, recordEncoding, onWriteSettled]);
 
 	const onDeleteRecord = useCallback((hashes: unknown[]) => {
 		deleteTableRecords(
@@ -1000,6 +1035,13 @@ export function DatabaseTableView({
 	// Bulk delete from the toolbar. Unlike the editor's single-record delete there is no record in
 	// front of the user to check against, so it confirms first; both read the answer the same way.
 	const onDeleteSelected = useCallback(() => {
+		if (visibleSelectedKeys.some(isRoundedNumberKey)) {
+			toast.error("Some selected records can't be deleted from here", {
+				description:
+					'Their primary key is a whole number past 2^53, which the table list may have rounded, so deleting by that value could remove a different record. Unselect them to delete the rest.',
+			});
+			return;
+		}
 		if (visibleSelectedKeys.length) {
 			setPendingConfirmation({ kind: 'deleteSelected', context: confirmationContext, hashValues: visibleSelectedKeys });
 		}
@@ -1492,7 +1534,11 @@ export function DatabaseTableView({
 				primaryKey={primaryKey}
 				missingPrimaryKey={missingPrimaryKey}
 				recordUnavailable={recordUnavailable}
+				recordReadError={recordReadError}
+				keyTooLarge={keyTooLarge}
 				syntheticAttributes={syntheticAttributes}
+				blobAttributes={blobAttributes}
+				encoding={recordEncoding}
 				recordNavigation={recordNavigation}
 				data={editorRecords}
 				onFindSimilar={editorSeed && (() => setVectorSearch({ kind: 'record', seed: editorSeed }))}

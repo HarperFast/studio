@@ -52,6 +52,16 @@ describe('replicationFailed', () => {
 		expect(replicationFailed(resp)).toBe(false);
 	});
 
+	it.each([
+		['null', null],
+		['undefined', undefined],
+		['a string', 'ok'],
+		['a non-array replicated', { message: 'ok', replicated: 'x' }],
+		['a null entry', { message: 'ok', replicated: [null] }],
+	])('returns false for %s rather than throwing', (_label, response) => {
+		expect(replicationFailed(response as never)).toBe(false);
+	});
+
 	it('returns true when at least one node failed', () => {
 		const resp: ReplicatedResponse = {
 			message: 'partial',
@@ -89,6 +99,17 @@ describe('rejectReplicationFailures', () => {
 		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
 			'Failed to replicate to 1 of 2 peer nodes:\n'
 				+ 'b: network error',
+		);
+	});
+
+	it('skips a null entry beside a failure instead of throwing on it', async () => {
+		const resp = makeAxiosResponse({
+			message: 'partial',
+			replicated: [null, failure('b', 'timeout')] as never,
+		});
+		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+			'Failed to replicate to 1 of 2 peer nodes:\n'
+				+ 'b: timeout',
 		);
 	});
 
