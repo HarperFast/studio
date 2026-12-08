@@ -24,10 +24,6 @@ export function searchByIdInvalidationKey(entityId: string | undefined, database
 	return [entityId, 'search_by_id', databaseName, tableName] as const;
 }
 
-/**
- * Look records up by primary key. Shared by the open-record query and the read-back that settles a write whose
- * outcome is unknown, so both read the record the same way.
- */
 export function searchById(
 	instanceClient: AxiosInstance,
 	{ databaseName, tableName, ids, encoding = 'json' }: {

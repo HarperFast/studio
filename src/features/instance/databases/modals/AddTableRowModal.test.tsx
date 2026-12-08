@@ -336,6 +336,17 @@ describe('AddTableRowModal', () => {
 			);
 		});
 
+		it('counts a stored record holding more than was sent as unsettled, since the insert may have skipped it', async () => {
+			searchById.mockResolvedValueOnce({ data: [{ id: 'a', name: 'Rex', balance: 500, __createdtime__: 1 }] });
+			const { readBack } = submit('{"id":"a","name":"Rex"}');
+
+			await expect(readBack?.()).resolves.toEqual({ kind: 'inconclusive' });
+		});
+
+		it("doesn't read back a key search_by_id can't take", () => {
+			expect(submit('{"id": 9007199254740993n}').readBack).toBeUndefined();
+		});
+
 		it("doesn't read back when a record has no key to look it up by", () => {
 			expect(submit('[{"id":"a"},{"name":"Rex"}]').readBack).toBeUndefined();
 		});

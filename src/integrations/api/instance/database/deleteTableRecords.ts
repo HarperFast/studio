@@ -66,7 +66,6 @@ export async function deleteTableRecords(
 	return data;
 }
 
-/** A delete whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function useDeleteTableRecords() {
 	return useMutation({
 		mutationFn: ({ readBack, ...params }: DeleteTableRecordsData & ReadBackOption) =>

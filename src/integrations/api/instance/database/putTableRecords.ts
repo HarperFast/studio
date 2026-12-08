@@ -129,7 +129,6 @@ export function describeIncompletePut(
 	};
 }
 
-/** A write whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function usePutTableRecords() {
 	return useMutation({
 		mutationFn: ({ readBack, ...params }: PutTableRecordsData & ReadBackOption) =>

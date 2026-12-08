@@ -145,12 +145,27 @@ vi.mock('@/integrations/api/instance/database/getSearchById', async (importOrigi
 	searchById,
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
-const editorProps = vi.hoisted(() => ({ syntheticAttributes: undefined as string[] | undefined }));
+const editorProps = vi.hoisted(() => ({
+	syntheticAttributes: undefined as string[] | undefined,
+	onSaveChanges: undefined as ((records: Record<string, unknown>[]) => void) | undefined,
+}));
 vi.mock('../modals/EditTableRowModal', () => ({
-	EditTableRowModal: ({ syntheticAttributes }: { syntheticAttributes?: string[] }) => {
+	EditTableRowModal: (
+		{ syntheticAttributes, onSaveChanges }: {
+			syntheticAttributes?: string[];
+			onSaveChanges?: (records: Record<string, unknown>[]) => void;
+		},
+	) => {
 		editorProps.syntheticAttributes = syntheticAttributes;
+		editorProps.onSaveChanges = onSaveChanges;
 		return null;
 	},
+}));
+// `describeIncompleteUpdate` stays real for the same reason as the delete's.
+const updateRecords = vi.hoisted(() => ({ mutate: vi.fn() }));
+vi.mock('@/integrations/api/instance/database/updateTableRecords', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/integrations/api/instance/database/updateTableRecords')>(),
+	useUpdateTableRecords: () => ({ mutate: updateRecords.mutate, isPending: false }),
 }));
 
 // describe_table is the table's own schema fetch; every other query this component reads is
@@ -217,6 +232,8 @@ afterEach(() => {
 	editorProps.syntheticAttributes = undefined;
 	watchedValues.calls = [];
 	deleteRecords.mutate.mockReset();
+	updateRecords.mutate.mockReset();
+	searchById.mockReset();
 	cleanupOrphanBlobs.mutate.mockReset();
 	cleanupOrphanBlobs.isPending = false;
 	routerState.params = {};
@@ -621,17 +638,22 @@ describe('DatabaseTableView a delete whose outcome is unknown', () => {
 		return invalidated.mock.calls.map(([filters]) => filters?.queryKey);
 	}
 
-	it.each([
-		['showed nothing landed', () => new WriteNotAppliedError("The record wasn't deleted", 'It is still stored.')],
-		['settled nothing', () => new ReadBackInconclusiveError('1 of 2 records are still stored.')],
-	])('refreshes the grid and the open record once a read-back %s', async (_case, error) => {
-		expect(await refreshedAfter(error)).toEqual([tableKey, openRecordKey]);
+	it('refreshes the grid and the open record once a read-back finds the records changed', async () => {
+		expect(await refreshedAfter(() => new ReadBackInconclusiveError('1 of 2 records are still stored.'))).toEqual([
+			tableKey,
+			openRecordKey,
+		]);
 	});
 
-	it('refreshes only the grid when there was nothing to read back by', async () => {
-		expect(await refreshedAfter(() => new UnconfirmedWriteError("Harper's answer couldn't be read"))).toEqual([
-			tableKey,
-		]);
+	it.each([
+		['showed nothing landed', () => new WriteNotAppliedError("The record wasn't deleted", 'It is still stored.')],
+		[
+			'found the records unchanged',
+			() => new ReadBackInconclusiveError('It may still land.', { storedUnchanged: true }),
+		],
+		['had nothing to read back by', () => new UnconfirmedWriteError("Harper's answer couldn't be read")],
+	])('refreshes only the grid when a read-back %s', async (_case, error) => {
+		expect(await refreshedAfter(error)).toEqual([tableKey]);
 	});
 
 	it('refreshes nothing when the read-back failed too, or the delete was refused', async () => {
@@ -647,6 +669,54 @@ describe('DatabaseTableView a delete whose outcome is unknown', () => {
 		deleteRecords.mutate.mockReset();
 		vi.restoreAllMocks();
 		expect(await refreshedAfter(() => new Error('Harper refused the delete'))).toEqual([]);
+	});
+});
+
+describe('DatabaseTableView an edit whose outcome is unknown', () => {
+	type Handlers = { onSuccess: (response: unknown) => void; onError: (error: unknown) => void };
+
+	function save(records: Record<string, unknown>[]): [{ readBack?: () => Promise<unknown> }, Handlers] {
+		renderView();
+		act(() => editorProps.onSaveChanges!(records));
+		return updateRecords.mutate.mock.calls[0] as [{ readBack?: () => Promise<unknown> }, Handlers];
+	}
+
+	it('reads the edited record back and judges it as a merge', async () => {
+		searchById.mockResolvedValueOnce({ data: [{ id: 'abc', name: 'Rex', breed: 'pug', __updatedtime__: 2 }] });
+		const [{ readBack }] = save([{ id: 'abc', name: 'Rex' }]);
+
+		await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+		expect(searchById).toHaveBeenCalledWith(
+			{},
+			expect.objectContaining({ databaseName: 'data', tableName: 'dog', ids: ['abc'] }),
+			{ timeout: READ_BACK_TIMEOUT_MS },
+		);
+	});
+
+	it("doesn't read back a key search_by_id can't take", () => {
+		expect(save([{ id: 9007199254740993n, name: 'Rex' }])[0].readBack).toBeUndefined();
+	});
+
+	it('says so when the save is known only from reading the record back', () => {
+		const succeeded = vi.spyOn(toast, 'success').mockImplementation(() => '');
+		const [, handlers] = save([{ id: 'abc', name: 'Rex' }]);
+
+		act(() => handlers.onSuccess(CONFIRMED_BY_READ_BACK));
+
+		expect(succeeded).toHaveBeenCalledWith('Record updated successfully', {
+			description: describeConfirmedByReadBack(1),
+		});
+	});
+
+	it('leaves the open record alone when the save did not land, so the draft survives', () => {
+		const [, handlers] = save([{ id: 'abc', name: 'Rex' }]);
+		const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+
+		act(() =>
+			handlers.onError(new WriteNotAppliedError("The record wasn't updated", 'Your edit is still in the editor.'))
+		);
+
+		expect(invalidated.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([['instance-1', 'data', 'dog']]);
 	});
 });
 

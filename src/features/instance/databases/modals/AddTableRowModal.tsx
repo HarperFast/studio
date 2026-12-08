@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { browsePrimaryKey } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
-import { judgeInsertReadBack } from '@/features/instance/databases/functions/readBackVerdict';
+import { judgeInsertReadBack, SERVER_OWNED_ATTRIBUTES } from '@/features/instance/databases/functions/readBackVerdict';
 import { isSyntheticAttribute } from '@/features/instance/databases/functions/relationshipAttributes';
 import { SchemaRelationship } from '@/features/instance/databases/functions/schemaRelationships';
 import { useMonacoTheme } from '@/hooks/useMonacoTheme';
@@ -16,14 +16,14 @@ import {
 	CONFIRMED_BY_READ_BACK,
 	describeConfirmedByReadBack,
 	READ_BACK_TIMEOUT_MS,
-	readBackFailed,
+	readBackableKeys,
+	refreshesTableAfter,
 } from '@/integrations/api/instance/database/readBackWrite';
 import {
 	preloadRecordCodec,
 	type RecordEncoding,
 	recordEncodingFor,
 } from '@/integrations/api/instance/database/recordEncoding';
-import { isUnknownWriteOutcome, WriteNotAppliedError } from '@/integrations/api/unansweredWrite';
 import { Editor } from '@/lib/monaco/MonacoEditor';
 import { RECORD_LITERAL_LANGUAGE_ID } from '@/lib/monaco/recordLiteralLanguage';
 import { pluralize } from '@/lib/pluralize';
@@ -63,6 +63,18 @@ export function AddTableRowModal({
 	const blobAttributes = useMemo(
 		() => instanceTable.attributes.filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
 		[instanceTable.attributes],
+	);
+
+	// Attributes an insert never sets as sent, so the read-back's comparison leaves them out.
+	const readBackIgnored = useMemo(
+		() => [
+			...SERVER_OWNED_ATTRIBUTES,
+			...blobAttributes,
+			...instanceTable.attributes
+				.filter((attribute) => isSyntheticAttribute(attribute, databaseTables, schemaRelationships))
+				.map(({ attribute }) => attribute),
+		],
+		[blobAttributes, instanceTable.attributes, databaseTables, schemaRelationships],
 	);
 
 	const [addTableRecordData, setAddTableRecordData] = useState<string>();
@@ -123,14 +135,14 @@ export function AddTableRowModal({
 			records,
 			encoding,
 			// Only records that carry their key can be looked up; an auto-keyed one could be anywhere in the table.
-			readBack: primaryKey && keys.every((key) => key != null && !isCompositeKey(key))
+			readBack: primaryKey && readBackableKeys(keys)
 				? async () => {
 					const { data } = await searchById(
 						instanceParams.instanceClient,
 						{ databaseName: instanceTable.schema, tableName: instanceTable.name, ids: keys, encoding },
 						{ timeout: READ_BACK_TIMEOUT_MS },
 					);
-					return judgeInsertReadBack({ answer: data, sent: records, primaryKey });
+					return judgeInsertReadBack({ answer: data, sent: records, primaryKey, ignored: readBackIgnored });
 				}
 				: undefined,
 		}).then(
@@ -188,9 +200,7 @@ export function AddTableRowModal({
 			// unless the read-back itself just failed, when the refetch would fail too and bury that toast.
 			(error: unknown) => {
 				toast.dismiss(toastId);
-				if (
-					error instanceof WriteNotAppliedError || (isUnknownWriteOutcome(error) && !readBackFailed(error))
-				) {
+				if (refreshesTableAfter(error)) {
 					void refreshTable();
 				}
 			},
@@ -202,6 +212,7 @@ export function AddTableRowModal({
 		encoding,
 		instanceParams,
 		instanceTable,
+		readBackIgnored,
 		refreshTable,
 		setIsModalOpen,
 		showRecordJsonError,

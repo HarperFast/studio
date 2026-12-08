@@ -70,7 +70,6 @@ export function describeError(rawErr: unknown): DescribedError {
 	if (unknownOutcome) {
 		return unknownOutcome;
 	}
-	// Settled by reading the records back, so it names what didn't happen rather than an unknown outcome.
 	if (rawErr instanceof WriteNotAppliedError) {
 		return { title: rawErr.title, description: rawErr.message, message: rawErr.message };
 	}

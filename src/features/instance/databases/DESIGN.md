@@ -227,6 +227,16 @@ example, and only a re-read shows the answer. When the instance is really down, 
 too and add their own error toasts. That noise is cheaper than a stale grid inviting a retry that
 duplicates every record without an id.
 
+## A record write with no verdict refetches the open record only when it changed
+
+When a record write's outcome stays unknown or fails after a read-back (root DESIGN.md, "A write with no
+verdict never reads as failed"), the grid refreshes, but the open record refetches only for a
+`ReadBackInconclusiveError` that found it changed (`refreshesOpenRecordAfter` in
+[`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)). The editor resets its
+draft whenever the refetched record is a new object, and structural sharing never reuses one holding a Date,
+Map or binary value. A refetch that fails swaps the editor for the grid's copy of the row. Either way the
+draft the failure toast just promised is gone.
+
 ## An import job Studio stopped following is not a failed import
 
 Once Harper accepts a CSV load, which answers with a `job_id`, only an `ERROR` Studio reads from the job is a

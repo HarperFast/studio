@@ -28,7 +28,6 @@ export async function insertTableRecords(
 	return data;
 }
 
-/** An insert whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function useInsertTableRecords() {
 	return useMutation({
 		mutationFn: ({ readBack, ...params }: InsertTableRecordsData & ReadBackOption) =>

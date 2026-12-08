@@ -167,19 +167,47 @@ describe('judgeInsertReadBack', () => {
 				answer: [{ id: 'a', name: 'Rex', __createdtime__: 1 }, { id: 'b', name: 'Fido', __createdtime__: 1 }],
 				sent: [{ id: 'a', name: 'Rex' }, { id: 'b', name: 'Fido' }],
 				primaryKey: 'id',
+				ignored,
 			}),
 		).toEqual({ kind: 'applied' });
 	});
 
 	it('is not applied when none of the keys is stored', () => {
-		expect(judgeInsertReadBack({ answer: [], sent: [{ id: 'a', name: 'Rex' }], primaryKey: 'id' })).toEqual({
+		expect(judgeInsertReadBack({ answer: [], sent: [{ id: 'a', name: 'Rex' }], primaryKey: 'id', ignored })).toEqual({
 			kind: 'notApplied',
 		});
 	});
 
 	it('is inconclusive when a key holds other values, which an insert would have skipped', () => {
 		expect(
-			judgeInsertReadBack({ answer: [{ id: 'a', name: 'Fido' }], sent: [{ id: 'a', name: 'Rex' }], primaryKey: 'id' }),
+			judgeInsertReadBack({
+				answer: [{ id: 'a', name: 'Fido' }],
+				sent: [{ id: 'a', name: 'Rex' }],
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual({ kind: 'inconclusive' });
+	});
+
+	it('is inconclusive when the stored record holds more than was sent, as one an insert skipped would', () => {
+		expect(
+			judgeInsertReadBack({
+				answer: [{ id: 'a', name: 'Rex', balance: 500 }],
+				sent: [{ id: 'a', name: 'Rex' }],
+				primaryKey: 'id',
+				ignored,
+			}),
+		).toEqual({ kind: 'inconclusive' });
+	});
+
+	it('is inconclusive when a batch repeats a key, since Harper skipped all but one', () => {
+		expect(
+			judgeInsertReadBack({
+				answer: [{ id: 'a', name: 'Rex' }],
+				sent: [{ id: 'a', name: 'Rex' }, { id: 'a', name: 'Rex' }],
+				primaryKey: 'id',
+				ignored,
+			}),
 		).toEqual({ kind: 'inconclusive' });
 	});
 
@@ -189,6 +217,7 @@ describe('judgeInsertReadBack', () => {
 				answer: [{ id: 'a', name: 'Rex' }],
 				sent: [{ id: 'a', name: 'Rex' }, { id: 'b', name: 'Fido' }],
 				primaryKey: 'id',
+				ignored,
 			}),
 		).toEqual({ kind: 'inconclusive' });
 	});
@@ -209,6 +238,12 @@ describe('judgeDeleteReadBack', () => {
 		expect(judgeDeleteReadBack({ answer: [{ id: 2 }], keys: [1, 2, 3], primaryKey: 'id' })).toEqual({
 			kind: 'inconclusive',
 			message: "Harper didn't confirm the delete, and 1 of 3 records are still stored.",
+		});
+	});
+
+	it('never calls a delete applied while records are stored, even under keys that came back as another type', () => {
+		expect(judgeDeleteReadBack({ answer: [{ id: 42n }], keys: [42], primaryKey: 'id' })).toEqual({
+			kind: 'inconclusive',
 		});
 	});
 

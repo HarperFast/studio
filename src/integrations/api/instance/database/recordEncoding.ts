@@ -70,7 +70,7 @@ export async function postOperation<T>(
 	// Read before any wait: the request must not go out on a connection made meanwhile.
 	const generation = connectionGenerationOf(instanceClient);
 	// Only when asked: an explicit `undefined` would read as a change to the client's default.
-	const timeoutConfig = timeout === undefined ? {} : { timeout };
+	const timeoutConfig = timeout === undefined ? undefined : { timeout };
 	if (encoding === 'json') {
 		return instanceClient.post<T>('/', body, { __connectionGeneration: generation, ...timeoutConfig });
 	}

@@ -109,8 +109,10 @@ import {
 	describeConfirmedByReadBack,
 	READ_BACK_TIMEOUT_MS,
 	type ReadBack,
-	readBackFailed,
+	readBackableKeys,
 	type ReadBackVerdict,
+	refreshesOpenRecordAfter,
+	refreshesTableAfter,
 } from '@/integrations/api/instance/database/readBackWrite';
 import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
@@ -119,11 +121,6 @@ import {
 	useUpdateTableRecords,
 } from '@/integrations/api/instance/database/updateTableRecords';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
-import {
-	isUnknownWriteOutcome,
-	ReadBackInconclusiveError,
-	WriteNotAppliedError,
-} from '@/integrations/api/unansweredWrite';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
@@ -988,31 +985,23 @@ export function DatabaseTableView({
 	}, [refreshTable, refreshOpenRecord]);
 
 	// A write whose outcome stayed unknown, or that reading the records back showed didn't land; the global toast
-	// says which. The editor stays open either way: its draft is what a retry needs.
-	//
-	// Once Harper has answered the read-back, the grid and the open record both refresh. A refetched record that
-	// still matches the draft's baseline leaves the draft alone; one that moved resets it and says so.
-	//
-	// With no read-back to go on, only the grid refreshes, so the user has current rows to check against. Never the
-	// open record: a refetch that fails swaps the editor for the grid's copy of the row and takes the draft with it.
-	// And when the read-back was tried and failed, nothing refreshes: those reads would fail too.
+	// says which. The editor stays open either way: its draft is what a retry needs. Never refetch the open record
+	// unless the read-back found it changed: a refetch that fails swaps the editor for the grid's copy of the row and
+	// takes the draft with it.
 	const onWriteUnresolved = useCallback((error: unknown) => {
-		if (error instanceof WriteNotAppliedError || error instanceof ReadBackInconclusiveError) {
+		if (refreshesTableAfter(error)) {
 			void refreshTable();
-			void refreshOpenRecord();
-			return;
 		}
-		if (isUnknownWriteOutcome(error) && !readBackFailed(error)) {
-			void refreshTable();
+		if (refreshesOpenRecordAfter(error)) {
+			void refreshOpenRecord();
 		}
 	}, [refreshTable, refreshOpenRecord]);
 
-	// How a write whose outcome is unknown gets settled (`settleByReadBack`): look the written keys up the way the
-	// editor does, and let `judge` read the answer. None when a key can't be looked up -- `search_by_id` takes no
-	// composite key -- and then the unknown outcome stands.
+	// Settles a write whose outcome is unknown (`settleByReadBack`) by looking the written keys up the way the editor
+	// does. None for keys `search_by_id` can't take, and then the unknown outcome stands.
 	const readBackKeys = useCallback(
 		(keys: unknown[], judge: (answer: unknown) => ReadBackVerdict): ReadBack | undefined => {
-			if (!primaryKey || !keys.length || keys.some((key) => key == null || isCompositeKey(key))) {
+			if (!primaryKey || !readBackableKeys(keys)) {
 				return undefined;
 			}
 			return async () => {
@@ -1789,7 +1778,6 @@ function describeConfirmation(
 	}
 }
 
-/** A write's success toast, saying so when Studio only knows it by having read the records back. */
 function toastWriteSuccess(title: string, confirmedByReadBack: number | undefined) {
 	if (confirmedByReadBack === undefined) {
 		toast.success(title);

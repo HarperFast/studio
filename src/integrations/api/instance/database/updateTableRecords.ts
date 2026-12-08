@@ -67,7 +67,6 @@ export async function updateTableRecords(recordsData: UpdateTableRecordsParams) 
 	return data;
 }
 
-/** A write whose outcome is unknown is settled by `readBack` when given; see `settleByReadBack`. */
 export function useUpdateTableRecords() {
 	return useMutation({
 		mutationFn: ({ readBack, ...params }: UpdateTableRecordsParams & ReadBackOption) =>

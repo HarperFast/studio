@@ -10,9 +10,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { searchById } from './getSearchById';
 import {
 	CONFIRMED_BY_READ_BACK,
-	INCONCLUSIVE_READ_BACK_MESSAGE,
 	READ_BACK_TIMEOUT_MS,
+	readBackableKeys,
 	readBackFailed,
+	refreshesOpenRecordAfter,
+	refreshesTableAfter,
 	settleByReadBack,
 } from './readBackWrite';
 import { updateTableRecords } from './updateTableRecords';
@@ -77,7 +79,20 @@ describe('settleByReadBack', () => {
 			async () => ({ kind: 'inconclusive' }),
 			COPY,
 		).catch((caught: unknown) => caught);
-		expect((generic as Error).message).toBe(INCONCLUSIVE_READ_BACK_MESSAGE);
+		expect((generic as Error).message).toBe(
+			"Harper didn't confirm the change, and the stored records match neither the change nor what was there before.",
+		);
+	});
+
+	it('keeps it unknown when nothing landed but Harper never answered, since the write may still land', async () => {
+		const original = unanswered();
+
+		const error = await settleByReadBack(() => Promise.reject(original), async () => ({ kind: 'notApplied' }), COPY)
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(ReadBackInconclusiveError);
+		expect(error).toMatchObject({ storedUnchanged: true, cause: original });
+		expect((error as Error).message).toContain('It may still land');
 	});
 
 	it("rethrows the write's own error when the read fails, and marks it so callers don't refetch", async () => {
@@ -99,6 +114,51 @@ describe('settleByReadBack', () => {
 
 		await expect(settleByReadBack(() => Promise.reject(original), undefined, COPY)).rejects.toBe(original);
 		expect(readBackFailed(original)).toBe(false);
+	});
+});
+
+describe('readBackableKeys', () => {
+	it('takes the keys search_by_id can look up', () => {
+		expect(readBackableKeys(['a', 1, 2.5, Number.MAX_SAFE_INTEGER])).toBe(true);
+	});
+
+	it.each([
+		['no keys', []],
+		['a missing key', ['a', undefined]],
+		['a composite key', [['a', 1]]],
+		['a BigInt', [9007199254740993n]],
+		['a Date', [new Date(0)]],
+		['binary', [Uint8Array.from([1])]],
+		['a number the grid may have rounded', [2 ** 53]],
+		['a non-finite number', [Number.NaN]],
+	])('refuses %s', (_case, keys) => {
+		expect(readBackableKeys(keys)).toBe(false);
+	});
+});
+
+describe('what a failed write refreshes', () => {
+	const unreadableFailedRead = async () =>
+		settleByReadBack(
+			() => Promise.reject(unanswered()),
+			() => Promise.reject(new Error('read failed')),
+			COPY,
+		).catch((caught: unknown) => caught);
+
+	it.each([
+		['not applied', () => new WriteNotAppliedError('t', 'm'), true, false],
+		['inconclusive, records changed', () => new ReadBackInconclusiveError('m'), true, true],
+		[
+			'inconclusive, records unchanged',
+			() => new ReadBackInconclusiveError('m', { storedUnchanged: true }),
+			true,
+			false,
+		],
+		['unknown, no read-back', () => unanswered(), true, false],
+		['unknown, read-back failed', unreadableFailedRead, false, false],
+		['refused', () => new Error('refused'), false, false],
+	])('%s', async (_case, error, table, openRecord) => {
+		const failure = await error();
+		expect([refreshesTableAfter(failure), refreshesOpenRecordAfter(failure)]).toEqual([table, openRecord]);
 	});
 });
 

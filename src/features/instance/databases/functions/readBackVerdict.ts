@@ -21,8 +21,22 @@ function storedRecords(answer: unknown): StoredRecord[] {
 	return answer as StoredRecord[];
 }
 
-function findByKey(records: readonly StoredRecord[], primaryKey: string, key: unknown): StoredRecord | undefined {
-	return records.find((record) => recordValuesEqual(record[primaryKey], key));
+/** Finds stored records by key without a scan per lookup; a batch can hold thousands. */
+function keyIndex(records: readonly StoredRecord[], primaryKey: string): (key: unknown) => StoredRecord | undefined {
+	const byPrimitive = new Map<unknown, StoredRecord>();
+	const others: StoredRecord[] = [];
+	for (const record of records) {
+		const key = record[primaryKey];
+		if (typeof key === 'string' || typeof key === 'number') {
+			byPrimitive.set(key, record);
+		} else {
+			others.push(record);
+		}
+	}
+	return (key) =>
+		typeof key === 'string' || typeof key === 'number'
+			? byPrimitive.get(key)
+			: others.find((record) => recordValuesEqual(record[primaryKey], key));
 }
 
 function without(record: StoredRecord, ignored: readonly string[]): StoredRecord {
@@ -35,16 +49,8 @@ function without(record: StoredRecord, ignored: readonly string[]): StoredRecord
 	return kept;
 }
 
-/**
- * Every record holds each attribute it was sent with, at the value it was sent. An attribute sent as `undefined` is
- * held by a record that lacks it, which is how storage reads it back.
- */
-function holdsAttributes(stored: readonly StoredRecord[], sent: readonly StoredRecord[], primaryKey: string): boolean {
-	return sent.every((record) => {
-		const found = findByKey(stored, primaryKey, record[primaryKey]);
-		return found !== undefined
-			&& Object.keys(record).every((attribute) => recordValuesEqual(found[attribute], record[attribute]));
-	});
+function sameRecord(stored: StoredRecord | undefined, record: StoredRecord, ignored: readonly string[]): boolean {
+	return stored !== undefined && recordValuesEqual(without(stored, ignored), without(record, ignored));
 }
 
 /**
@@ -58,17 +64,14 @@ function unchangedSince(
 	primaryKey: string,
 	ignored: readonly string[],
 ): boolean {
+	const find = keyIndex(stored, primaryKey);
 	return stored.length === before.length
-		&& before.every((record) => {
-			const found = findByKey(stored, primaryKey, record[primaryKey]);
-			return found !== undefined && recordValuesEqual(without(found, ignored), without(record, ignored));
-		});
+		&& before.every((record) => sameRecord(find(record[primaryKey]), record, ignored));
 }
 
-export interface EditReadBack {
-	/** `search_by_id`'s answer for the edited records' keys. */
+interface EditReadBack {
+	/** `search_by_id`'s answer for the written records' keys. */
 	answer: unknown;
-	/** The records as sent. */
 	sent: readonly StoredRecord[];
 	/** The records as the editor loaded them, if it loaded them from storage. */
 	before: readonly StoredRecord[] | undefined;
@@ -77,10 +80,19 @@ export interface EditReadBack {
 	ignored: readonly string[];
 }
 
-/** After an `update`, which merges: applied when every attribute sent is stored at the value sent. */
+/**
+ * `update` merges, so it is applied when each record holds every attribute sent at the value sent. An attribute sent
+ * as `undefined` is held by a record that lacks it, which is how storage reads it back.
+ */
 export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
 	const stored = storedRecords(answer);
-	if (holdsAttributes(stored, sent, primaryKey)) {
+	const find = keyIndex(stored, primaryKey);
+	const merged = sent.every((record) => {
+		const found = find(record[primaryKey]);
+		return found !== undefined
+			&& Object.keys(record).every((attribute) => recordValuesEqual(found[attribute], record[attribute]));
+	});
+	if (merged) {
 		return { kind: 'applied' };
 	}
 	return before && unchangedSince(stored, before, primaryKey, ignored)
@@ -88,14 +100,11 @@ export function judgeMergeReadBack({ answer, sent, before, primaryKey, ignored }
 		: { kind: 'inconclusive' };
 }
 
-/** After a `put`, which replaces: applied when each stored record is exactly the record sent. */
+/** `put` replaces, so it is applied when each stored record is exactly the record sent. */
 export function judgeReplaceReadBack({ answer, sent, before, primaryKey, ignored }: EditReadBack): ReadBackVerdict {
 	const stored = storedRecords(answer);
-	const replaced = sent.every((record) => {
-		const found = findByKey(stored, primaryKey, record[primaryKey]);
-		return found !== undefined && recordValuesEqual(without(found, ignored), without(record, ignored));
-	});
-	if (replaced) {
+	const find = keyIndex(stored, primaryKey);
+	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignored))) {
 		return { kind: 'applied' };
 	}
 	return before && unchangedSince(stored, before, primaryKey, ignored)
@@ -104,31 +113,41 @@ export function judgeReplaceReadBack({ answer, sent, before, primaryKey, ignored
 }
 
 /**
- * After an `insert` of records that all carry their key: applied when each is stored with the values sent, not
- * applied when none is stored. A record that was already stored under that key, with other values, is one the
- * insert would have skipped, so that is inconclusive.
+ * Applied when each record is stored exactly as sent, and not applied when none is stored. An insert skips a key
+ * that is already stored, so a stored record with anything more, or a batch that repeats a key, is inconclusive.
  */
 export function judgeInsertReadBack(
-	{ answer, sent, primaryKey }: Pick<EditReadBack, 'answer' | 'sent' | 'primaryKey'>,
+	{ answer, sent, primaryKey, ignored }: Pick<EditReadBack, 'answer' | 'sent' | 'primaryKey' | 'ignored'>,
 ): ReadBackVerdict {
 	const stored = storedRecords(answer);
-	if (holdsAttributes(stored, sent, primaryKey)) {
+	if (new Set(sent.map((record) => record[primaryKey])).size !== sent.length) {
+		return { kind: 'inconclusive' };
+	}
+	const find = keyIndex(stored, primaryKey);
+	if (sent.every((record) => sameRecord(find(record[primaryKey]), record, ignored))) {
 		return { kind: 'applied' };
 	}
 	return stored.length === 0 ? { kind: 'notApplied' } : { kind: 'inconclusive' };
 }
 
-/** After a `delete`: applied when none of the keys is stored, not applied when all still are. */
+/**
+ * Applied when nothing is stored under the keys, not applied when every key still is. A stored record that matches
+ * none of the keys is inconclusive rather than "gone": its key may have come back as another type.
+ */
 export function judgeDeleteReadBack(
 	{ answer, keys, primaryKey }: { answer: unknown; keys: readonly unknown[]; primaryKey: string },
 ): ReadBackVerdict {
 	const stored = storedRecords(answer);
-	const remaining = keys.filter((key) => findByKey(stored, primaryKey, key) !== undefined).length;
-	if (remaining === 0) {
+	if (stored.length === 0) {
 		return { kind: 'applied' };
 	}
+	const find = keyIndex(stored, primaryKey);
+	const remaining = keys.filter((key) => find(key) !== undefined).length;
 	if (remaining === keys.length) {
 		return { kind: 'notApplied' };
+	}
+	if (remaining === 0) {
+		return { kind: 'inconclusive' };
 	}
 	return {
 		kind: 'inconclusive',

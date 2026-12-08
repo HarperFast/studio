@@ -35,11 +35,18 @@ const NO_VERDICT_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 export class UnconfirmedWriteError extends Error {}
 
 /**
- * An unknown outcome Studio tried to settle by reading the records back, where the stored records matched neither
- * the write nor what was there before. Unlike a bare unknown outcome, Harper did answer that read, so a caller may
- * refetch what it shows without the refetch failing.
+ * An unknown outcome that reading the records back didn't settle. Harper did answer that read, so a refetch is
+ * unlikely to fail. `storedUnchanged`: the stored records are still what was there before, though the write may yet
+ * land, so a refetch of them would show nothing new.
  */
-export class ReadBackInconclusiveError extends UnconfirmedWriteError {}
+export class ReadBackInconclusiveError extends UnconfirmedWriteError {
+	readonly storedUnchanged: boolean;
+
+	constructor(message: string, options?: ErrorOptions & { storedUnchanged?: boolean }) {
+		super(message, options);
+		this.storedUnchanged = options?.storedUnchanged ?? false;
+	}
+}
 
 /**
  * An unknown outcome that reading the records back settled: none of the write is in the stored records. Not an
@@ -54,7 +61,6 @@ export class WriteNotAppliedError extends Error {
 	}
 }
 
-/** A write that may or may not have landed: no answer at all, or one Studio couldn't read. */
 export function isUnknownWriteOutcome(rawErr: unknown): boolean {
 	return rawErr instanceof UnconfirmedWriteError || isUnansweredWrite(rawErr);
 }
