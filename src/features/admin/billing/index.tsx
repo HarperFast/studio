@@ -7,7 +7,7 @@ import { ClusterBillingDetail } from '@/features/admin/billing/components/Cluste
 import { UsageCell } from '@/features/admin/billing/components/UsageCell';
 import { getBillingClustersQueryOptions } from '@/features/admin/billing/queries/getBillingClusters';
 import { getFleetUsageQueryOptions } from '@/features/admin/billing/queries/getFleetUsage';
-import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
+import { AdminLoadError, adminLoadFailure } from '@/features/admin/components/AdminLoadError';
 import { PricingTable } from '@/features/admin/components/PricingTable';
 import { getGrantsQueryOptions } from '@/features/admin/grants/queries/getGrants';
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
@@ -293,7 +293,9 @@ export function BillingAdminIndex() {
 									</span>
 								</span>
 								{usageQuery.isError && (
-									<span className="text-xs text-destructive">Usage unavailable — this needs billing:read.</span>
+									<span className="text-xs text-destructive">
+										Usage unavailable. {adminLoadFailure(usageQuery.error, ['billing:read'])}
+									</span>
 								)}
 							</div>
 

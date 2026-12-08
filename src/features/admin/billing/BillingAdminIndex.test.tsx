@@ -14,6 +14,7 @@ let grantRows: AdminClusterGrant[] = [];
 let clustersTruncated = false;
 let grantsTruncated = false;
 let usageRows: Array<Record<string, unknown>> = [];
+let usageFailure: unknown;
 
 vi.mock('./queries/getBillingClusters', () => ({
 	billingClustersQueryKey: ['test-billing-clusters'],
@@ -33,15 +34,20 @@ vi.mock('@/features/admin/grants/queries/getGrants', () => ({
 vi.mock('./queries/getFleetUsage', () => ({
 	fleetUsageQueryKey: ['test-fleet-usage'],
 	getFleetUsageQueryOptions: () => ({
-		queryKey: ['test-fleet-usage', JSON.stringify(usageRows)],
-		queryFn: async () => ({
-			clusters: usageRows,
-			returned: usageRows.length,
-			matched: usageRows.length,
-			truncated: false,
-			limit: 1000,
-			order: 'most-constrained',
-		}),
+		queryKey: ['test-fleet-usage', JSON.stringify(usageRows), Boolean(usageFailure)],
+		queryFn: async () => {
+			if (usageFailure) {
+				throw usageFailure;
+			}
+			return {
+				clusters: usageRows,
+				returned: usageRows.length,
+				matched: usageRows.length,
+				truncated: false,
+				limit: 1000,
+				order: 'most-constrained',
+			};
+		},
 		retry: false,
 	}),
 }));
@@ -69,6 +75,7 @@ afterEach(() => {
 	cleanup();
 	clustersTruncated = false;
 	usageRows = [];
+	usageFailure = undefined;
 });
 
 const cluster = (overrides: Partial<BillingCluster> = {}): BillingCluster => ({
@@ -246,6 +253,15 @@ describe('BillingAdminIndex', () => {
 			regions: [],
 		}]);
 		expect(usageOf('clu-a')).toBe('self-hosted');
+	});
+
+	it.each([
+		[403, 'Usage unavailable. This needs billing:read.'],
+		[500, 'Usage unavailable. usage store down'],
+	])('names billing:read only when usage is refused (HTTP %i)', async (status, text) => {
+		usageFailure = Object.assign(new Error('usage store down'), { response: { status, data: 'usage store down' } });
+		await mount([cluster()]);
+		expect(screen.getByText(text)).toBeTruthy();
 	});
 
 	it('says so when the fleet is larger than the sweep', async () => {
