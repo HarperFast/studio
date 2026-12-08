@@ -14,6 +14,7 @@ const harper = vi.hoisted(() => ({
 	client: undefined as AxiosInstance | undefined,
 	requests: [] as FakeHarperRequest[],
 	attributeType: 'BigInt',
+	failCborList: false,
 }));
 
 vi.mock('@tanstack/react-router', () => {
@@ -74,8 +75,9 @@ afterEach(() => {
 
 function connect(baseURL: string, attributeType = 'BigInt', keys: unknown[] = [KEY]) {
 	harper.attributeType = attributeType;
+	harper.failCborList = false;
 	const stored = new Map<unknown, Record<string, unknown>>(keys.map((key) => [key, { id: key, name: 'Rex' }]));
-	const { client, requests } = fakeHarperClient((request) => {
+	const { client, requests } = fakeHarperClient((request, cbor) => {
 		switch (request.operation) {
 			case 'describe_table':
 				return {
@@ -91,7 +93,9 @@ function connect(baseURL: string, attributeType = 'BigInt', keys: unknown[] = [K
 					},
 				};
 			case 'search_by_value':
-				return { body: [...stored.values()] };
+				return cbor && harper.failCborList
+					? { status: 500, body: { error: 'Iterable/blob should be serialized as iterator' } }
+					: { body: [...stored.values()] };
 			case 'search_by_id':
 				return { body: (request.ids as unknown[]).flatMap((key) => stored.get(key) ?? []) };
 			case 'search_by_conditions': {
@@ -227,6 +231,25 @@ describe('DatabaseTableView with keys past 2^53', { timeout: 30_000 }, () => {
 		expect(within(dialog).getByText("This record's key is too large to look up")).toBeTruthy();
 		expect(sent('search_by_id')).toEqual([]);
 		expect(sent('search_by_conditions')).toEqual([]);
+	});
+
+	// A JSON read rounds the BigInt key to 2^54, which the second record holds exactly.
+	it('drops a selection made on a JSON page when the same rows come back over CBOR', async () => {
+		connect('https://ins-1.example.com:9925/', 'String', [KEY, 2 ** 54]);
+		harper.failCborList = true;
+		const queryClient = renderGrid();
+
+		const [first] = await screen.findAllByRole('checkbox', { name: 'Select record' }, { timeout: 10_000 });
+		fireEvent.click(first);
+		expect(screen.getByRole('button', { name: /Delete Selected \([1-9]/ })).toBeTruthy();
+
+		harper.failCborList = false;
+		await act(async () => {
+			await queryClient.invalidateQueries();
+		});
+		await screen.findByRole('cell', { name: '18014398509481985' });
+
+		expect(screen.queryByRole('button', { name: /Delete Selected \([1-9]/ })).toBeNull();
 	});
 
 	it('lists a table with a Blob attribute as JSON even on a direct connection', async () => {

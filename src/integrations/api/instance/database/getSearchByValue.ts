@@ -68,6 +68,7 @@ export function getSearchByValueOptions(params: GetSearchByValueParams) {
 		gcTime: 5_000,
 		queryFn: async () => {
 			const { result, encoding: read } = await readListFallingBackToJson(
+				params.instanceClient,
 				encoding,
 				(attempt) => getSearchByValue({ ...params, encoding: attempt }),
 			);

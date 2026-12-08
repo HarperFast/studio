@@ -38,5 +38,8 @@ function tagged(value: unknown, depth: number): unknown {
 	if (value instanceof Uint8Array) {
 		return ['u', Array.from(value)];
 	}
+	if (value instanceof Map || value instanceof Set) {
+		return [value instanceof Map ? 'm' : 'e', [...value].map((entry) => tagged(entry, depth + 1))];
+	}
 	return ['o', Object.entries(value).map(([name, member]) => [name, tagged(member, depth + 1)])];
 }

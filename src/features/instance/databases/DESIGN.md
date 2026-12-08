@@ -232,8 +232,9 @@ duplicates every record without an id.
 JSON rounds an integer past 2^53, so a key taken from a JSON page can name another record. On a direct
 connection the grid reads its pages over CBOR ([`listEncodingFor`](functions/listEncodingFor.ts)). It reads
 JSON behind the central manager's proxy, which forwards JSON, and for a table that declares a Blob, which
-Harper can't write as CBOR (HarperFast/harper#127). A CBOR read Harper answers with a 500 is read again as
-JSON (`readListFallingBackToJson`), and every page carries the encoding that read it.
+Harper can't write as CBOR (HarperFast/harper#127). A table can hold one it doesn't declare, so a CBOR read Harper
+fails on a Blob (a 500 naming it, or a dropped connection) is read again as JSON on the same connection
+(`readListFallingBackToJson`), and every page carries the encoding that read it.
 
 Opening, deleting or reading back by a key past 2^53 is refused only when the key came from a JSON page.
 The editor checks the encoding of the page its key was taken from (`selectedIdsEncoding` in

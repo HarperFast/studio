@@ -76,6 +76,9 @@ const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
 	'float',
 ]);
 
+/** Key types that store a BigInt as sent; a String key would hold its digits, which an equality on the BigInt misses. */
+const BIGINT_KEY_TYPES: ReadonlySet<string | undefined> = new Set([undefined, 'bigint', 'any']);
+
 /**
  * `search_by_id` takes only string and number keys. A number the grid may have rounded could name another record,
  * and the read-back would judge that one.
@@ -92,7 +95,7 @@ function readStored(target: ReadBackTarget, keys: unknown[]): (() => Promise<unk
 	const options = { timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true };
 	const [key] = keys;
 	if (keys.length === 1 && typeof key === 'bigint') {
-		return encoding === 'cbor' && primaryKey
+		return encoding === 'cbor' && primaryKey && BIGINT_KEY_TYPES.has(target.primaryKeyType?.toLowerCase())
 			? async () =>
 				(await searchByBigIntKey(instanceClient, { databaseName, tableName, primaryKey, key }, options)).data
 			: undefined;

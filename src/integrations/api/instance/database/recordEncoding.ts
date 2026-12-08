@@ -2,7 +2,7 @@ import { connectionGenerationOf } from '@/integrations/api/connectionGeneration'
 import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
-import { isAxiosError } from 'axios';
+import { AxiosError, isAxiosError } from 'axios';
 import type {
 	AxiosInstance,
 	AxiosRequestConfig,
@@ -120,24 +120,38 @@ export async function postOperation<T>(
 }
 
 /**
- * A table can hold a Blob it doesn't declare, and Harper answers a CBOR read of one with a 500 (harper#127), so a
- * list read that fails that way is read again as JSON. Only for reads: a write's outcome would be unknown.
+ * Harper can't put a Blob in a CBOR answer (harper#127): on 5.4.3 `search_by_value` answers 500 naming it, and
+ * `search_by_conditions` drops the connection mid-answer. A table can hold a Blob it doesn't declare, so a list
+ * read that fails either way is read again as JSON. Only for reads: a write's outcome would be unknown.
  */
 export async function readListFallingBackToJson<T>(
+	instanceClient: AxiosInstance,
 	encoding: RecordEncoding,
 	read: (encoding: RecordEncoding) => Promise<T>,
 ): Promise<{ result: T; encoding: RecordEncoding }> {
 	if (encoding === 'json') {
 		return { result: await read('json'), encoding };
 	}
+	const generation = connectionGenerationOf(instanceClient);
 	try {
 		return { result: await read('cbor'), encoding };
 	} catch (error) {
-		if (!isAxiosError(error) || error.response?.status !== 500) {
+		if (!failedOnBlob(error) || connectionGenerationOf(instanceClient) !== generation) {
 			throw error;
 		}
 		return { result: await read('json'), encoding: 'json' };
 	}
+}
+
+function failedOnBlob(error: unknown): boolean {
+	if (!isAxiosError(error)) {
+		return false;
+	}
+	if (!error.response) {
+		return error.code === AxiosError.ERR_NETWORK;
+	}
+	const message = (error.response.data as { error?: unknown } | undefined)?.error;
+	return error.response.status === 500 && typeof message === 'string' && /\bblob\b/i.test(message);
 }
 
 /**

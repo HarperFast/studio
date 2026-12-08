@@ -24,7 +24,6 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	/** Set only once the user has agreed to a filter no index can answer (see `fullScanAttributes`). */
 	allowFullScan?: boolean;
 	responseType?: ResponseType;
-	/** `cbor` keeps integers past 2^53 exact, so rows can hold BigInts and native Dates, bytes and Maps. */
 	encoding?: RecordEncoding;
 }
 
@@ -131,6 +130,7 @@ export async function getSearchByConditionsPage<T = Record<string, unknown>>(
 	params: Omit<GetSearchByConditionsParams, 'enabled'>,
 ): Promise<SearchByConditionsPage<T>> {
 	const { result: { data }, encoding } = await readListFallingBackToJson(
+		params.instanceClient,
 		params.encoding ?? 'json',
 		(attempt) => getSearchByConditions<T>({ ...params, limit: params.pageSize + 1, encoding: attempt }),
 	);

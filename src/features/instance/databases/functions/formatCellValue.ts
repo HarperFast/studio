@@ -38,11 +38,18 @@ function digits(value: number): string {
 		: String(value);
 }
 
+function mapKeyText(key: unknown, ancestors: object[]): string {
+	if (typeof key === 'string') {
+		return key;
+	}
+	const written = writeJson(key, ancestors);
+	return written === undefined ? PLACEHOLDER : unquoted(written);
+}
+
 function unquoted(written: string): string {
 	return written.startsWith('"') ? (JSON.parse(written) as string) : written;
 }
 
-/** `JSON.stringify`'s rules, except for BigInts, whole numbers past 2^53 and Maps, as `formatCellValue` says. */
 function writeJson(value: unknown, ancestors: object[]): string | undefined {
 	switch (typeof value) {
 		case 'string':
@@ -93,7 +100,7 @@ function writeContainer(value: object, ancestors: object[]): string | undefined 
 		return `[${value.map((item) => writeJson(item, ancestors) ?? 'null').join(',')}]`;
 	}
 	const entries = value instanceof Map
-		? [...value].map(([key, member]) => [String(key), member] as const)
+		? [...value].map(([key, member]) => [mapKeyText(key, ancestors), member] as const)
 		: Object.keys(value).map((key) => [key, (value as Record<string, unknown>)[key]] as const);
 	const members: string[] = [];
 	for (const [key, member] of entries) {

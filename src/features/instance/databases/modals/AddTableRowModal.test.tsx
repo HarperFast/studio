@@ -348,7 +348,11 @@ describe('AddTableRowModal', () => {
 
 		it('reads a BigInt key back with an exact search, since search_by_id refuses one', async () => {
 			searchByBigIntKey.mockResolvedValueOnce({ data: [{ id: 9007199254740993n, __createdtime__: 1 }] });
-			const { readBack } = submit('{"id": 9007199254740993n}');
+			const bigIntKeyed = {
+				...instanceTable,
+				attributes: [{ attribute: 'id', type: 'BigInt', is_primary_key: true }, { attribute: 'name', type: 'String' }],
+			};
+			const { readBack } = submit('{"id": 9007199254740993n}', { instanceTable: bigIntKeyed });
 
 			await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
 			expect(searchByBigIntKey).toHaveBeenCalledWith(
@@ -357,6 +361,11 @@ describe('AddTableRowModal', () => {
 				{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
 			);
 			expect(searchById).not.toHaveBeenCalled();
+		});
+
+		// Harper refuses a BigInt in an ID or String column, so that write was answered.
+		it("doesn't read back a BigInt key on a table whose ID key can't hold one", () => {
+			expect(submit('{"id": 9007199254740993n}').readBack).toBeUndefined();
 		});
 
 		it("doesn't read back when a record has no key to look it up by", () => {

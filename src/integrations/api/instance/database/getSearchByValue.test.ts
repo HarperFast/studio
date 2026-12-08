@@ -83,8 +83,12 @@ describe('getSearchByValueOptions', () => {
 		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
 	});
 
-	it.each([400, 502])('passes a CBOR read answered %i through without reading it again', async (status) => {
-		const { client, requests } = fakeHarperClient(() => ({ status, body: { error: 'refused' } }));
+	it.each([
+		[400, 'refused'],
+		[500, 'Out of memory'],
+		[502, 'Bad gateway'],
+	])('passes a CBOR read answered %i "%s" through without reading it again', async (status, error) => {
+		const { client, requests } = fakeHarperClient(() => ({ status, body: { error } }));
 
 		await expect(
 			new QueryClient().fetchQuery(

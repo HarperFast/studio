@@ -10,6 +10,8 @@ interface FakeHarperReply {
 	body: unknown;
 	/** Answer in JSON even to a CBOR request, as an intermediary or an error page would. */
 	json?: boolean;
+	/** Drop the connection without an answer, which axios reports as ERR_NETWORK. */
+	drop?: boolean;
 }
 
 export interface FakeHarperRequest {
@@ -22,7 +24,7 @@ export interface FakeHarperRequest {
  * CBOR or JSON and answers in the encoding it was asked for, so axios's own transforms run as in the app.
  */
 export function fakeHarperClient(
-	answer: (request: Record<string, unknown>) => FakeHarperReply,
+	answer: (request: Record<string, unknown>, cbor: boolean) => FakeHarperReply,
 	baseURL = 'https://ins-1.example.com:9925/',
 ): { client: AxiosInstance; requests: FakeHarperRequest[] } {
 	const requests: FakeHarperRequest[] = [];
@@ -36,7 +38,10 @@ export function fakeHarperClient(
 				unknown
 			>;
 			requests.push({ body, cbor });
-			const reply = answer(body);
+			const reply = answer(body, cbor);
+			if (reply.drop) {
+				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
+			}
 			const status = reply.status ?? 200;
 			const json = reply.json || !cbor;
 			const text = json ? writeJson(reply.body) : undefined;

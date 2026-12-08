@@ -49,6 +49,10 @@ describe('formatCellValue', () => {
 		expect(formatCellValue(harperJson.m)).toBe('{}');
 		expect(formatCellValue(harperCbor.m)).toBe('{"k":1}');
 		expect(formatCellValue({ m: new Map<unknown, unknown>([[1, 2n]]) })).toBe('{"m":{"1":2}}');
+		const unprintable = Object.assign(Object.create(null) as object, { a: 1 });
+		expect(formatCellValue(new Map<unknown, unknown>([[unprintable, 'x'], [Symbol('s'), 'y']]))).toBe(
+			'{"{\\"a\\":1}":"x","…":"y"}',
+		);
 	});
 
 	it('writes values the way JSON.stringify does', () => {

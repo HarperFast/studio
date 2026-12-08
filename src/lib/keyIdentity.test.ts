@@ -15,7 +15,17 @@ describe('keyIdentity', () => {
 
 	it('tells apart keys Harper would never hold, rather than throwing or merging them', () => {
 		const odd = Object.assign(Object.create(null) as object, { a: 1 });
-		const identities = [{ a: 1 }, { a: 2 }, odd, Uint8Array.from([1]), Uint8Array.from([2]), null].map(keyIdentity);
+		const identities = [
+			{ a: 1 },
+			{ a: 2 },
+			odd,
+			Uint8Array.from([1]),
+			Uint8Array.from([2]),
+			new Map([[1, 2]]),
+			new Map([[1, 3]]),
+			new Set([1]),
+			null,
+		].map(keyIdentity);
 
 		expect(new Set(identities).size).toBe(identities.length - 1);
 		expect(keyIdentity({ a: 1 })).toBe(keyIdentity(odd));

@@ -3,7 +3,6 @@ export function isCompositeKey(value: unknown): value is unknown[] {
 	return Array.isArray(value) && value.length > 0 && value.every(isJsonKeyPart);
 }
 
-/** Also BigInt parts, which only a CBOR read delivers. */
 export function isExactCompositeKey(value: unknown): value is unknown[] {
 	return Array.isArray(value) && value.length > 0
 		&& value.every((part) => typeof part === 'bigint' || isJsonKeyPart(part));

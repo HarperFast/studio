@@ -1,4 +1,5 @@
 import type { InstanceAttribute } from '@/integrations/api/api.patch';
+import { registerConnectionGeneration } from '@/integrations/api/connectionGeneration';
 import {
 	getSearchByConditionsOptions,
 	getSearchByConditionsPage,
@@ -552,6 +553,29 @@ describe('getSearchByConditionsPage over CBOR', () => {
 			encoding: 'json',
 		});
 		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
+	});
+
+	// What Harper 5.4.3 does with a filtered CBOR read of a record holding a Blob.
+	it('reads a page again as JSON when Harper drops the connection mid-answer', async () => {
+		const { client, requests } = fakeHarperClient((_request, cbor) => cbor ? { drop: true, body: null } : { body: [] });
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' })).resolves
+			.toMatchObject({ encoding: 'json' });
+		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
+	});
+
+	it('does not read a page again on a connection made after the CBOR read failed', async () => {
+		let generation = 1;
+		const { client, requests } = fakeHarperClient(() => {
+			generation += 1;
+			return { drop: true, body: null };
+		});
+		registerConnectionGeneration(client, () => generation);
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' })).rejects.toThrow(
+			'Network Error',
+		);
+		expect(requests).toHaveLength(1);
 	});
 
 	it('puts the encoding in the query key', () => {

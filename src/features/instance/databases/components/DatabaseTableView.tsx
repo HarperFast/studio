@@ -672,49 +672,6 @@ export function DatabaseTableView({
 		listEncoding,
 	]);
 
-	// Primary-key values of the checked rows. Selection describes the rows on screen, so it is dropped
-	// whenever they change -- otherwise paging away would leave a "Delete Selected" armed with records
-	// the user can no longer see.
-	const [selectedKeys, setSelectedKeys] = useEffectedState<ReadonlySet<unknown>>(EMPTY_SELECTION, [resultSetKey]);
-	const toggleRowSelected = useCallback((key: unknown) => {
-		setSelectedKeys((current) => {
-			const next = new Set(current);
-			if (!next.delete(key)) {
-				next.add(key);
-			}
-			return next;
-		});
-	}, [setSelectedKeys]);
-	const toggleAllSelected = useCallback((keys: unknown[], selectAll: boolean) => {
-		setSelectedKeys(selectAll ? new Set(keys) : EMPTY_SELECTION);
-	}, [setSelectedKeys]);
-	// One state applied across a shift-click range, rather than a toggle per row: a range that
-	// toggled would inverse whatever it crossed, so dragging it back over rows already picked would
-	// silently drop them. The grid decides which state from the anchoring click -- see `selectRow`.
-	const setRangeSelected = useCallback((keys: unknown[], selected: boolean) => {
-		setSelectedKeys((current) => {
-			const next = new Set(current);
-			for (const key of keys) {
-				if (selected) {
-					next.add(key);
-				} else {
-					next.delete(key);
-				}
-			}
-			return next;
-		});
-	}, [setSelectedKeys]);
-	// No delete permission, no reason to offer a selection: the grid renders no checkbox column at all.
-	const rowSelection = useMemo((): TableRowSelection | undefined =>
-		canDeleteRecords
-			? {
-				selectedKeys,
-				toggleRow: toggleRowSelected,
-				toggleAll: toggleAllSelected,
-				setRangeSelected,
-			}
-			: undefined, [canDeleteRecords, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
-
 	// Full list
 	const searchByValueParams = {
 		...instanceParams,
@@ -765,6 +722,53 @@ export function DatabaseTableView({
 	// arrived yet.
 	const pageRows = tableData?.data;
 	const pageEncoding = tableData?.encoding ?? 'json';
+
+	// Primary-key values of the checked rows. Selection describes the rows on screen, so it is dropped
+	// whenever they change -- otherwise paging away would leave a "Delete Selected" armed with records
+	// the user can no longer see. Also when the same rows arrive in another encoding: a key a JSON read
+	// rounded can equal another record's exact key.
+	const [selectedKeys, setSelectedKeys] = useEffectedState<ReadonlySet<unknown>>(EMPTY_SELECTION, [
+		resultSetKey,
+		pageEncoding,
+	]);
+	const toggleRowSelected = useCallback((key: unknown) => {
+		setSelectedKeys((current) => {
+			const next = new Set(current);
+			if (!next.delete(key)) {
+				next.add(key);
+			}
+			return next;
+		});
+	}, [setSelectedKeys]);
+	const toggleAllSelected = useCallback((keys: unknown[], selectAll: boolean) => {
+		setSelectedKeys(selectAll ? new Set(keys) : EMPTY_SELECTION);
+	}, [setSelectedKeys]);
+	// One state applied across a shift-click range, rather than a toggle per row: a range that
+	// toggled would inverse whatever it crossed, so dragging it back over rows already picked would
+	// silently drop them. The grid decides which state from the anchoring click -- see `selectRow`.
+	const setRangeSelected = useCallback((keys: unknown[], selected: boolean) => {
+		setSelectedKeys((current) => {
+			const next = new Set(current);
+			for (const key of keys) {
+				if (selected) {
+					next.add(key);
+				} else {
+					next.delete(key);
+				}
+			}
+			return next;
+		});
+	}, [setSelectedKeys]);
+	// No delete permission, no reason to offer a selection: the grid renders no checkbox column at all.
+	const rowSelection = useMemo((): TableRowSelection | undefined =>
+		canDeleteRecords
+			? {
+				selectedKeys,
+				toggleRow: toggleRowSelected,
+				toggleAll: toggleAllSelected,
+				setRangeSelected,
+			}
+			: undefined, [canDeleteRecords, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
 
 	const columnAttributes = useMemo(
 		() =>
