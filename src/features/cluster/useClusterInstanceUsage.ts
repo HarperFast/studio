@@ -49,6 +49,21 @@ function runningVersionSupported(instance: Instance): boolean {
 		&& supportsClusterInstanceUsage(instance.reportedVersion ?? undefined);
 }
 
+/** Why `runningVersionSupported` fails for some member, the cause a user can act on first. */
+function unsupportedVersionReason(answering: readonly Instance[]): string {
+	const tooOld = answering.some((instance) =>
+		!supportsClusterInstanceUsage(instance.version)
+		|| (instance.reportedVersion != null && !supportsClusterInstanceUsage(instance.reportedVersion))
+	);
+	if (tooOld) {
+		return 'Needs Harper 5.1.20 or later on every instance';
+	}
+	if (answering.some((instance) => instance.reportedVersion === null)) {
+		return 'Usage returns when the version update finishes';
+	}
+	return 'Usage shows once every instance reports its Harper version, after its next start or restart';
+}
+
 function useMetricReadings(params: InstanceClientIdConfig, metric: UsageMetric, enabled: boolean) {
 	const { data, dataUpdatedAt, isError, isPending, isFetching } = useQuery(
 		getClusterInstanceUsageQueryOptions(params, metric, enabled),
@@ -88,12 +103,13 @@ export function useClusterInstanceUsage(
 ) {
 	const { update: canManage } = useOrganizationClusterPermissions();
 	const enabled = !isSelfManaged && canManage;
-	const { everyNodeSupported, anyMeasurable, anyRoutable } = useMemo(() => {
+	const { answering, everyNodeSupported, anyMeasurable, anyRoutable } = useMemo(() => {
 		if (!enabled) {
-			return { everyNodeSupported: false, anyMeasurable: false, anyRoutable: false };
+			return { answering: [], everyNodeSupported: false, anyMeasurable: false, anyRoutable: false };
 		}
 		const answering = members.filter(mayAnswer);
 		return {
+			answering,
 			// Stopped members count too: one can start inside a poll interval and would then scan its history.
 			everyNodeSupported: answering.length > 0 && answering.every(runningVersionSupported),
 			anyMeasurable: answering.some((instance) => isRunning(instance.status) && !instance.useSharedProcess),
@@ -117,7 +133,7 @@ export function useClusterInstanceUsage(
 			return { cpu: usage, memory: usage };
 		};
 		if (!everyNodeSupported) {
-			return unavailable('Needs Harper 5.1.20 or later on every instance');
+			return unavailable(unsupportedVersionReason(answering));
 		}
 		if (instance.useSharedProcess) {
 			return unavailable('Runs in a shared process, so its usage can’t be told apart');
@@ -131,7 +147,7 @@ export function useClusterInstanceUsage(
 			cpu: metricUsage(cpu, node, instance.cpuCores),
 			memory: metricUsage(memory, node, instance.memoryMb && instance.memoryMb * BYTES_PER_MIB),
 		};
-	}, [cpu, memory, everyNodeSupported]);
+	}, [cpu, memory, everyNodeSupported, answering]);
 
 	return useMemo(() => ({ visible: enabled, usageFor }), [enabled, usageFor]);
 }

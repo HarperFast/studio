@@ -349,23 +349,34 @@ describe('Instances usage meters', () => {
 		queryClient.clear();
 	});
 
+	const tooOld = 'Needs Harper 5.1.20 or later on every instance';
+	const updating = 'Usage returns when the version update finishes';
+	const unreported = 'Usage shows once every instance reports its Harper version, after its next start or restart';
+
 	it.each([
-		['an instance on a Harper without the bounded analytics read', { version: '5.1.19', reportedVersion: '5.1.19' }],
-		['an instance still running its old version mid-upgrade', { reportedVersion: '5.0.9' }],
-		['an instance whose running version is unknown during an upgrade', { reportedVersion: null }],
-		['an instance whose running version central manager hasn’t reported', { reportedVersion: undefined }],
-		['a stopped instance on an old Harper', { status: 'STOPPED', version: '5.1.19', reportedVersion: '5.1.19' }],
+		['an instance on a Harper without the bounded analytics read', {
+			version: '5.1.19',
+			reportedVersion: '5.1.19',
+		}, tooOld],
+		['an instance still running its old version mid-upgrade', { reportedVersion: '5.0.9' }, tooOld],
+		['an instance whose running version is unknown during an upgrade', { reportedVersion: null }, updating],
+		['an instance whose running version central manager hasn’t reported', { reportedVersion: undefined }, unreported],
+		['a stopped instance on an old Harper', {
+			status: 'STOPPED',
+			version: '5.1.19',
+			reportedVersion: '5.1.19',
+		}, tooOld],
 		['a terminating instance on an old Harper', {
 			status: 'TERMINATING',
 			version: '5.1.19',
 			reportedVersion: '5.1.19',
-		}],
+		}, tooOld],
 		['a terminated instance on an old Harper, not yet torn down', {
 			status: 'TERMINATED',
 			version: '5.1.19',
 			reportedVersion: '5.1.19',
-		}],
-	])('asks nothing while %s is in the cluster, even filtered out of view', async (_, override) => {
+		}, tooOld],
+	])('asks nothing while %s is in the cluster, even filtered out of view', async (_, override, reason) => {
 		const old = instance({ id: 'ins-old1', name: 'legacy', ...override });
 		const queryClient = await renderInstances({ instances: [busy, idle, old] });
 
@@ -374,7 +385,19 @@ describe('Instances usage meters', () => {
 		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
 		expect(state.requests).toEqual([]);
-		expect(within(row('busy')).getAllByText('Needs Harper 5.1.20 or later on every instance')).toHaveLength(2);
+		expect(within(row('busy')).getAllByText(reason)).toHaveLength(2);
+		queryClient.clear();
+	});
+
+	it.each([
+		['an old Harper over an unreported version', { version: '5.1.19', reportedVersion: '5.1.19' }, tooOld],
+		['an update in progress over an unreported version', { reportedVersion: null }, updating],
+	])('names %s', async (_, override, reason) => {
+		const blocking = instance({ id: 'ins-blk1', name: 'blocking', ...override });
+		const quiet = instance({ id: 'ins-qui1', name: 'quiet', reportedVersion: undefined });
+		const queryClient = await renderInstances({ instances: [busy, quiet, blocking] });
+
+		expect(within(row('busy')).getAllByText(reason)).toHaveLength(2);
 		queryClient.clear();
 	});
 
