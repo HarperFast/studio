@@ -41,10 +41,11 @@ unchanged.
 ## Pages
 
 - **Placement**: `tab` (after the built-in tabs, before Config) or `config` (the Components group in
-  the Config navigation). Tabs are grouped by component, the components in name order, and each
+  the Config navigation). Tabs are grouped by app and then by component, each in name order, and each
   component's tabs keep the order its manifest declares them in, so a component decides how its own
-  tabs read; Config entries are sorted by name. A lesser role with a Config entry gets Config with just
-  those entries.
+  tabs read. The app comes first because a plugin's component is `<app>.<plugin>`, and by name alone
+  `shop-admin` sorts before `shop.cache`. Config entries are sorted by name. A lesser role with a Config
+  entry gets Config with just those entries.
 - **Identity**: a key may hold `@` and `/` (a plugin's scoped npm name) and is at most 128 characters,
   so a navigation entry can always name it. A link encodes it as one route segment
   (`extensionPagePath`). Pages that would share a name in one placement get their app's name after it,

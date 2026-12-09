@@ -124,6 +124,28 @@ describe('useVisibleExtensionPages', () => {
 		await waitFor(() => expect(result.current).not.toEqual([]));
 		expect(result.current.map((page) => page.name)).toEqual(['Invoices', 'Disputes', 'Tracking', 'Carriers']);
 	});
+
+	it("keeps an app's plugin tabs beside the app, ahead of a sibling app whose name sorts between them", async () => {
+		const appTab = (application: string, component: string, id: string) => ({
+			...tab(component, id, id),
+			application,
+		});
+		// By component name alone, `shop-admin` sorts before `shop.cache`.
+		harper.pages = [
+			appTab('shop-admin', 'shop-admin', 'orders'),
+			appTab('shop', 'shop.cache', 'purges'),
+			appTab('shop', 'shop', 'catalog'),
+			appTab('shop', 'shop.cache', 'hits'),
+		];
+		const { result } = renderWithQueries(() => useVisibleExtensionPages('tab'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current.map((page) => page.key)).toEqual([
+			'shop.catalog',
+			'shop.cache.purges',
+			'shop.cache.hits',
+			'shop-admin.orders',
+		]);
+	});
 });
 
 const PROTOTYPE_MODULES = {

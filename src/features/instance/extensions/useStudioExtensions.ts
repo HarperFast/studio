@@ -92,9 +92,11 @@ export function useExtensionPages(): PlacedExtensionPage[] {
 }
 
 /**
- * The pages a viewer may open in one placement, grouped by component in name order. The sort is stable,
- * so a component's pages keep the order it declares them in, and it decides how its own tabs read. The
- * Config menu sorts its entries by name instead, in a Components group of their own.
+ * The pages a viewer may open in one placement, grouped by app and then by component, each in name order.
+ * The app comes first because a plugin's component is `<app>.<plugin>`, and by name alone `shop-admin`
+ * sorts before `shop.cache`, which would part an app from its plugins. The sort is stable, so a component's
+ * pages keep the order it declares them in, and it decides how its own tabs read. The Config menu sorts its
+ * entries by name instead, in a Components group of their own.
  */
 export function useVisibleExtensionPages(placement: ResolvedExtensionPage['placement']): PlacedExtensionPage[] {
 	const pages = useExtensionPages();
@@ -102,7 +104,10 @@ export function useVisibleExtensionPages(placement: ResolvedExtensionPage['place
 		() =>
 			pages
 				.filter((page) => page.placement === placement && page.verdict.allowed)
-				.sort((a, b) => a.component.localeCompare(b.component)),
+				.sort((a, b) =>
+					(a.application ?? a.component).localeCompare(b.application ?? b.component)
+					|| a.component.localeCompare(b.component)
+				),
 		[pages, placement],
 	);
 }

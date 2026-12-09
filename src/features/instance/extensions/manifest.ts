@@ -36,8 +36,9 @@ export interface ExtensionPageManifest {
 	icon: IconName | (string & {});
 	/**
 	 * `tab` adds a top-level tab after Applications, Databases, …, and before Config. A component's tabs
-	 * sit together in the order it declares them, and components follow one another by name. `config`
-	 * adds an entry to the Config page's side menu, in its Components group, sorted alphabetically.
+	 * sit together in the order it declares them, and components follow one another by name, a plugin's
+	 * beside the app that loads it. `config` adds an entry to the Config page's side menu, in its
+	 * Components group, sorted alphabetically.
 	 */
 	placement: 'tab' | 'config';
 	description?: string;
