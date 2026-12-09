@@ -281,7 +281,15 @@ export function castFilterValue(
 		case 'Int':
 		case 'BigInt':
 		case 'Long': {
-			// Int and BigInt take the leading integer (`12.7` is 12); a Long with a decimal or an exponent is a double, if exact.
+			// Int and BigInt take the leading integer (`12.7` is 12), but all of an exponent's (`1e3` is 1000); a Long with a
+			// decimal or an exponent is a double, if exact.
+			const spelled = value.trim();
+			if (attribute.type !== 'Long' && /e/i.test(spelled) && DECIMAL.test(spelled)) {
+				if (!Number.isFinite(parseFloat(spelled))) {
+					throw new Error(`${spelled} is too large to read from an exponent. Enter its digits instead.`);
+				}
+				return castInteger(String(decimalInteger(spelled)!.integer), attribute.type, encoding);
+			}
 			const leading = /^\s*([+-]?\d+)([.eE]?)/.exec(value);
 			if (leading && !(attribute.type === 'Long' && leading[2])) {
 				return castInteger(leading[1], attribute.type, encoding);
@@ -332,27 +340,31 @@ const LARGEST_EXACT_INTEGER = 2n ** 53n;
 
 const DECIMAL = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
 
+/** The integer a decimal or exponent spelling writes, cut toward zero. Only for a finite number: `1e999999` would hang. */
+function decimalInteger(text: string): { integer: bigint; cut: boolean } | undefined {
+	const [, sign, whole, fraction = '', exponent = '0'] = DECIMAL.exec(text) ?? [];
+	if (whole === undefined) {
+		return undefined;
+	}
+	const digits = (whole + fraction).replace(/^0+/, '') || '0';
+	const shift = Number(exponent) - fraction.length;
+	if (shift >= 0) {
+		return { integer: BigInt(sign + digits) * 10n ** BigInt(shift), cut: false };
+	}
+	return { integer: BigInt(sign + (digits.slice(0, shift) || '0')), cut: !/^0*$/.test(digits.slice(shift)) };
+}
+
 /**
  * A decimal or exponent spelling of a finite number from 2^53 up, where every double is an integer: its double
  * `value` only when that is exactly the number written (`1e23` is not), otherwise the integer written, or `null` for
  * a fraction, which no double holds.
  */
 export function readLargeDecimal(text: string, value: number): number | bigint | null {
-	const [, sign, whole, fraction = '', exponent = '0'] = DECIMAL.exec(text) ?? [];
-	if (whole === undefined) {
+	const written = decimalInteger(text);
+	if (!written || written.cut) {
 		return null;
 	}
-	const digits = (whole + fraction).replace(/^0+/, '') || '0';
-	const shift = Number(exponent) - fraction.length;
-	let integer: bigint;
-	if (shift >= 0) {
-		integer = BigInt(sign + digits) * 10n ** BigInt(shift);
-	} else if (/^0*$/.test(digits.slice(shift))) {
-		integer = BigInt(sign + (digits.slice(0, shift) || '0'));
-	} else {
-		return null;
-	}
-	return BigInt(value) === integer ? value : integer;
+	return BigInt(value) === written.integer ? value : written.integer;
 }
 
 export function tooPrecise(text: string): string {

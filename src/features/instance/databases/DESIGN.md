@@ -251,7 +251,9 @@ Typed and deep-linked filters go through `castFilterValue` in
 [`getSearchByConditions.ts`](../../../integrations/api/instance/database/getSearchByConditions.ts), the JSON tab
 through `parseConditionsJson` in [`filterTree.ts`](functions/filterTree.ts), and each refuses a value the connection
 can't carry exactly. One refused
-value stops the whole filter (`translateFilterValues`), since the rest alone would match other records.
+value stops the whole filter (`translateFilterValues`), since the rest alone would match other records. A
+relationship link carries its key's exact digits, so it isn't offered for a key past 2^53 from a JSON page, which may
+already be its neighbour's (`RelationshipCell`).
 
 ## A record write with no verdict refetches the open record only when it changed
 

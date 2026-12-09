@@ -30,8 +30,11 @@ export function formatCellValue(value: unknown): string | null {
 	return written === undefined || written === 'null' ? null : unquoted(written);
 }
 
+// A filter's text, which the cast reads back exactly: every digit at any size, where a cell stops at 64 bits.
 export function exactText(value: unknown): string {
-	return typeof value === 'number' ? digits(value) : String(value);
+	return typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)
+		? BigInt(value).toString()
+		: String(value);
 }
 
 // `String(2 ** 55)` is the shortest text that reads back as that double, 36028797018963970, not its value. Past

@@ -809,7 +809,12 @@ export function DatabaseTableView({
 	}
 	const extraAttributes = pageExtraAttributes
 		?? (heldExtraAttributes.key === extraAttributesKey ? heldExtraAttributes.extras : NO_EXTRA_ATTRIBUTES);
-	const { dataTableColumns } = formatBrowseDataTableHeader(instanceTable, relationshipInfoMap, extraAttributes);
+	const { dataTableColumns } = formatBrowseDataTableHeader(
+		instanceTable,
+		relationshipInfoMap,
+		extraAttributes,
+		pageEncoding,
+	);
 	// The table's count doesn't describe a filtered result set, and a search reports no count of its own.
 	const uncountedPage: UncountedPage | undefined = useFilteredList
 		? { rowCount: filteredTableData?.data.length, hasNextPage: filteredTableData?.hasNextPage }

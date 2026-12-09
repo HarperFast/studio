@@ -621,6 +621,22 @@ describe('integers past 2^53', () => {
 		expect(() => castFilterValue('abc', typed('BigInt'), 'cbor')).toThrow('does not appear to be a valid number');
 	});
 
+	it('reads an Int or BigInt exponent as all of its integer, not its leading digit', () => {
+		expect(castFilterValue('1e23', typed('BigInt'), 'cbor')).toBe(10n ** 23n);
+		expect(castFilterValue('9.007199254740993e15', typed('BigInt'), 'cbor')).toBe(A);
+		expect(() => castFilterValue('1e23', typed('BigInt'), 'json')).toThrow(
+			"100000000000000000000000 can't be searched exactly over this connection",
+		);
+		expect(() => castFilterValue('9.007199254740993e15', typed('Int'), 'cbor')).toThrow(
+			"An Int column can't be searched for 9007199254740993 exactly",
+		);
+		expect(castFilterValue('1e3', typed('Int'), 'json')).toBe(1000);
+		expect(castFilterValue(' 1.5e0 ', typed('Int'), 'json')).toBe(1);
+		expect(() => castFilterValue('1e400', typed('BigInt'), 'cbor')).toThrow(
+			'1e400 is too large to read from an exponent. Enter its digits instead.',
+		);
+	});
+
 	it('refuses an Int or a Long that would round on either connection, since Harper takes only a number there', () => {
 		for (const encoding of ['cbor', 'json'] as const) {
 			expect(() => castFilterValue('9007199254740993', typed('Long'), encoding)).toThrow(

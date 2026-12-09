@@ -479,6 +479,8 @@ describe('integers past 2^53 in the advanced filter', () => {
 		);
 		const [first] = conditionsToFilterTree(filters).children as FilterRule[];
 		expect(first).toMatchObject({ value: '9007199254740993', typedValue: A });
+		const [past64] = conditionsToFilterTree([{ ...filters[0], search_value: 2 ** 70 }]).children as FilterRule[];
+		expect(past64).toMatchObject({ value: '1180591620717411303424' });
 	});
 
 	it('writes the JSON tab with exact digits and reads back the same values', () => {
