@@ -363,7 +363,6 @@ describe('AddTableRowModal', () => {
 			expect(searchById).not.toHaveBeenCalled();
 		});
 
-		// Harper refuses a BigInt in an ID or String column, so that write was answered.
 		it("doesn't read back a BigInt key on a table whose ID key can't hold one", () => {
 			expect(submit('{"id": 9007199254740993n}').readBack).toBeUndefined();
 		});

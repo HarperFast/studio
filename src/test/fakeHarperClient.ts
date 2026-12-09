@@ -10,7 +10,6 @@ interface FakeHarperReply {
 	body: unknown;
 	/** Answer in JSON even to a CBOR request, as an intermediary or an error page would. */
 	json?: boolean;
-	/** Drop the connection without an answer, which axios reports as ERR_NETWORK. */
 	drop?: boolean;
 }
 
