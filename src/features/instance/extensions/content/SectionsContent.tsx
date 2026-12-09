@@ -1083,7 +1083,8 @@ function RecordDialog({ open, section, fields, record, dataSource, canSave, canD
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-			<DialogContent className="sm:max-w-[560px]" aria-describedby={undefined}>
+			{/* `lg` too: the base dialog's `lg:max-w-2xl` would otherwise make it 672px from 1024px up. */}
+			<DialogContent className="sm:max-w-[560px] lg:max-w-[560px]" aria-describedby={undefined}>
 				<form onSubmit={onSubmit} className="grid gap-4">
 					<DialogTitle className="capitalize">{record ? `Edit ${itemName}` : `Add ${itemName}`}</DialogTitle>
 					<ExtensionFields

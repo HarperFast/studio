@@ -189,6 +189,14 @@ function save(source: string) {
 }
 
 describe('SectionsContent table', () => {
+	it("keeps its record dialog 560px on a wide screen, where the base dialog's own cap would win", async () => {
+		renderTable();
+		fireEvent.click(await screen.findByRole('button', { name: /Add rule/i }));
+		const { className } = screen.getByRole('dialog');
+		expect(className).toContain('lg:max-w-[560px]');
+		expect(className).not.toContain('lg:max-w-2xl');
+	});
+
 	it('adds with insert, so a taken key fails instead of overwriting that row', async () => {
 		const dataSource = renderTable();
 		fireEvent.click(await screen.findByRole('button', { name: /Add rule/i }));
