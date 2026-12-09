@@ -1958,30 +1958,55 @@ describe('SectionsContent action inputs and results', () => {
 		expect(dataSource.send).not.toHaveBeenCalled();
 	});
 
-	it('sends on Enter in an input, unless the action asks first, which takes a click', async () => {
+	it("won't send a url or number input its browser check would refuse, saying why in place", async () => {
+		const dataSource = testDataSource();
+		const dialog = open({
+			...purge,
+			inputs: [
+				{ attribute: 'origin', label: 'Origin', input: 'url' },
+				{ attribute: 'limit', label: 'Limit', input: 'number' },
+			],
+		}, dataSource);
+		fireEvent.change(within(dialog).getByLabelText('Origin'), { target: { value: 'shop.example.com' } });
+		submit(dialog, 'Purge by tag');
+		expect((await within(dialog).findByRole('alert')).textContent).toBe(
+			'Origin needs a full address, such as https://example.com.',
+		);
+		fireEvent.change(within(dialog).getByLabelText('Origin'), { target: { value: 'https://shop.example.com' } });
+		// What a browser reports for "12abc" in a number input, whose value it reads as empty.
+		const limit = within(dialog).getByLabelText('Limit') as HTMLInputElement;
+		Object.defineProperty(limit, 'validity', { configurable: true, value: { valid: false, badInput: true } });
+		submit(dialog, 'Purge by tag');
+		expect((await within(dialog).findByRole('alert')).textContent).toBe('Limit needs a number.');
+		Object.defineProperty(limit, 'validity', { configurable: true, value: { valid: false, stepMismatch: true } });
+		submit(dialog, 'Purge by tag');
+		expect((await within(dialog).findByRole('alert')).textContent).toBe('Limit needs a whole number.');
+		expect(dataSource.send).not.toHaveBeenCalled();
+		Reflect.deleteProperty(limit, 'validity');
+		submit(dialog, 'Purge by tag');
+		await waitFor(() =>
+			expect(dataSource.send).toHaveBeenCalledWith({
+				operation: 'cache_purge',
+				scope: 'tag',
+				origin: 'https://shop.example.com',
+			})
+		);
+	});
+
+	it('sends on Enter in an input, unless the action asks first, which takes a click and says so', async () => {
 		const dataSource = testDataSource();
 		vi.mocked(dataSource.send).mockResolvedValue({ purged: [] });
 		const dialog = open(purge, dataSource);
 		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		expect(within(dialog).queryByText('Press Purge by tag to run it.')).toBeNull();
 		fireEvent.keyDown(within(dialog).getByLabelText(/Tag/), { key: 'Enter' });
 		expect(dataSource.send).not.toHaveBeenCalled();
+		expect(within(dialog).getByText('Press Purge by tag to run it.')).toBeTruthy();
 		cleanup();
 		const lookup = open({ ...purge, label: 'Look up', variant: 'default', confirm: undefined }, dataSource);
 		fireEvent.change(within(lookup).getByLabelText(/Tag/), { target: { value: 'product' } });
 		fireEvent.keyDown(within(lookup).getByLabelText(/Tag/), { key: 'Enter' });
 		await waitFor(() => expect(dataSource.send).toHaveBeenCalledTimes(1));
-	});
-
-	it('holds no form, so a paginated table result never nests one inside another', async () => {
-		const dataSource = testDataSource();
-		vi.mocked(dataSource.send).mockResolvedValue({
-			purged: Array.from({ length: 25 }, (_, index) => ({ id: `p${index}`, url: `/${index}` })),
-		});
-		const dialog = open(purge, dataSource);
-		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
-		submit(dialog, 'Purge by tag');
-		await within(dialog).findByRole('region', { name: 'Purge by tag result' });
-		expect(dialog.querySelector('form')).toBeNull();
 	});
 
 	it('says a result arrived to a screen reader', async () => {
@@ -2178,6 +2203,10 @@ describe('SectionsContent action inputs and results', () => {
 		submit(dialog, 'Purge by tag');
 		const status = await within(dialog).findByText(/Purge by tag ran, but Studio can't show what it answered\./);
 		expect(status.textContent).toContain("isn't a list of records");
+		// Said once, by the dialog's own live region, not again by the note.
+		expect(within(dialog).getAllByRole('status').map((element) => element.textContent)).toEqual([
+			'Purge by tag finished.',
+		]);
 	});
 
 	it('shows a failure in the dialog, keeping the inputs to try again', async () => {

@@ -469,8 +469,10 @@ export interface ExtensionField {
 	required?: boolean;
 	options?: { value: string | number; label: string }[];
 	/**
-	 * Used when adding a record, or opening an action's inputs. It must fit the input: one of a select's
-	 * options, a number for `number`, true or false for `switch`, and text for the rest.
+	 * Used when adding a record, as written; `null` is no default. An action's input keeps it only if the
+	 * input holds it (one of a select's options, matched as text and sent as that option's value, a number
+	 * for `number`, true or false for `switch`, and text for the rest), and otherwise starts empty, as the
+	 * request shown before Send says.
 	 */
 	defaultValue?: unknown;
 }

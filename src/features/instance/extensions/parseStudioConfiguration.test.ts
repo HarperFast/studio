@@ -1128,19 +1128,45 @@ describe('action-io', () => {
 		}]);
 	});
 
-	it.each<[string, Record<string, unknown>, string]>([
-		['a number as text', { input: 'number', defaultValue: '30' }, "has a default its number input can't hold"],
-		['infinity', { input: 'number', defaultValue: Number.POSITIVE_INFINITY }, "its number input can't hold"],
-		['a switch as text', { input: 'switch', defaultValue: 'yes' }, "its switch input can't hold"],
-		['text as a number', { input: 'text', defaultValue: 5 }, "its text input can't hold"],
-		['an option it lacks', {
-			input: 'select',
-			options: [{ value: 7, label: 'Week' }],
-			defaultValue: '7',
-		}, "has a default that isn't one of its options"],
-	])("refuses a default its input can't show: %s", (_label, input, reason) => {
-		expect(actionOf({ ...purge, inputs: [{ attribute: 'tag', label: 'Tag', ...input }] }).unsupported)
-			.toMatchObject({ cause: 'unreadable', reason: expect.stringContaining(reason) });
+	it('sends the option a select default matches as text, as that option writes it', () => {
+		const options = [{ value: 3, label: 'Three' }, { value: '7', label: 'Seven' }];
+		expect(
+			actionOf({
+				...purge,
+				inputs: [
+					{ attribute: 'tag', label: 'Tag', input: 'select', options, defaultValue: '3' },
+					{ attribute: 'days', label: 'Days', input: 'select', options, defaultValue: 7 },
+				],
+			}).inputs,
+		).toMatchObject([{ defaultValue: 3 }, { defaultValue: '7' }]);
+	});
+
+	it.each<[string, Record<string, unknown>]>([
+		['a number as text', { input: 'number', defaultValue: '30' }],
+		['infinity', { input: 'number', defaultValue: Number.POSITIVE_INFINITY }],
+		['a switch as text', { input: 'switch', defaultValue: 'yes' }],
+		['a number in a text input', { input: 'text', defaultValue: 8080 }],
+		['an option it lacks', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: 'week' }],
+		['a map for a select', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: { value: 7 } }],
+		['null', { input: 'text', defaultValue: null }],
+	])("drops a default its input can't hold, keeping the action: %s", (_label, input) => {
+		const action = actionOf({ ...purge, inputs: [{ attribute: 'tag', label: 'Tag', ...input }] });
+		expect(action.unsupported).toBeUndefined();
+		expect(action.inputs).toMatchObject([{ attribute: 'tag', defaultValue: undefined }]);
+	});
+
+	it("keeps a table's or form's field default as written, as Studio always has, but null as none", () => {
+		const fields = [
+			{ attribute: 'port', label: 'Port', input: 'text', defaultValue: 8080 },
+			{ attribute: 'ttl', label: 'TTL', input: 'number', defaultValue: '30' },
+			{ attribute: 'days', label: 'Days', input: 'select', options: [{ value: 3, label: 'Three' }], defaultValue: '3' },
+			{ attribute: 'note', label: 'Note', input: 'text', defaultValue: null },
+		];
+		const defaults = [{ defaultValue: 8080 }, { defaultValue: '30' }, { defaultValue: '3' }, {
+			defaultValue: undefined,
+		}];
+		expect(parseSection(form({ fields }))).toMatchObject({ type: 'form', fields: defaults });
+		expect(parseSection(table({ fields }))).toMatchObject({ type: 'table', fields: defaults });
 	});
 
 	it.each<[string, Record<string, unknown>, string]>([

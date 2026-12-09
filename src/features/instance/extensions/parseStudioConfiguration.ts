@@ -768,13 +768,6 @@ function parseField(raw: unknown, index: number): ExtensionField | UnsupportedNo
 	if (options === null) {
 		return unreadable(`Its ${name} has options Studio can't read.`);
 	}
-	if (raw.defaultValue !== undefined && !fitsInput(raw.defaultValue, input as ExtensionField['input'], options)) {
-		return unreadable(
-			input === 'select'
-				? `Its ${name} has a default that isn't one of its options.`
-				: `Its ${name} has a default its ${input} input can't hold.`,
-		);
-	}
 	return {
 		attribute,
 		label,
@@ -783,25 +776,36 @@ function parseField(raw: unknown, index: number): ExtensionField | UnsupportedNo
 		placeholder: text(raw.placeholder, 120),
 		required: raw.required === true,
 		options,
-		defaultValue: raw.defaultValue,
+		// Kept as written, as Studio always has: a table's or form's is what Add writes. A null left in YAML is none.
+		defaultValue: raw.defaultValue === null ? undefined : raw.defaultValue,
 	};
 }
 
 /**
- * Whether a default is a value its input holds, so the field shows what would be sent: a select's is one of
- * its options, a number's a finite number, a switch's true or false, and any other's text.
+ * An action input, its default kept only if its input holds it, so the request shown before Send is what's
+ * sent: a select's is the option it matches as text (YAML writes `3` and `"3"` alike), sent as that option's
+ * value; a number's a finite number; a switch's true or false; any other's text. Anything else is dropped,
+ * leaving the input empty.
  */
-function fitsInput(value: unknown, input: ExtensionField['input'], options: ExtensionField['options']): boolean {
+function fitDefault(field: ExtensionField): ExtensionField {
+	const { defaultValue: value, input, options } = field;
+	let fitted: unknown;
 	switch (input) {
 		case 'select':
-			return options?.some((option) => option.value === value) ?? false;
+			fitted = typeof value === 'string' || typeof value === 'number'
+				? options?.find((option) => String(option.value) === String(value))?.value
+				: undefined;
+			break;
 		case 'number':
-			return typeof value === 'number' && Number.isFinite(value);
+			fitted = typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+			break;
 		case 'switch':
-			return typeof value === 'boolean';
+			fitted = typeof value === 'boolean' ? value : undefined;
+			break;
 		default:
-			return typeof value === 'string';
+			fitted = typeof value === 'string' ? value : undefined;
 	}
+	return fitted === value ? field : { ...field, defaultValue: fitted };
 }
 
 function parseOption(raw: unknown): { value: string | number; label: string } | undefined {
@@ -897,7 +901,7 @@ function parseActionIo(
 		if (new Set(fields.map(({ attribute }) => attribute)).size !== fields.length) {
 			return unreadable('Two of its inputs fill the same key.');
 		}
-		inputs = fields;
+		inputs = fields.map(fitDefault);
 	}
 	let result: ActionResult | undefined;
 	if (raw.result !== undefined) {

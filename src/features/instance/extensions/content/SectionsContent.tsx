@@ -1384,6 +1384,41 @@ function asksFirst(action: ExtensionAction): boolean {
 		|| isTableWrite(action.request.operation);
 }
 
+function isAbsoluteUrl(value: string): boolean {
+	try {
+		new URL(value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Why an input holds what its type can't, as a browser checks a form's on submit, or undefined: a `url`
+ * input that isn't a full address, or a `number` one that isn't a number, or is a fraction where whole
+ * numbers step. An action's dialog holds no form (a table result's pagination holds one), so Send checks.
+ */
+function invalidInput(fields: ExtensionField[], values: ExtensionRecord, idPrefix: string): string | undefined {
+	for (const field of fields) {
+		const element = document.getElementById(`${idPrefix}-${field.attribute}`);
+		const validity = element instanceof HTMLInputElement ? element.validity : undefined;
+		const value = attributeValue(values, field.attribute);
+		if (
+			field.input === 'url' && typeof value === 'string' && value.trim()
+			&& (validity?.typeMismatch || !isAbsoluteUrl(value))
+		) {
+			return `${field.label} needs a full address, such as https://example.com.`;
+		}
+		if (field.input === 'number' && validity?.badInput) {
+			return `${field.label} needs a number.`;
+		}
+		if (field.input === 'number' && validity?.stepMismatch) {
+			return `${field.label} needs a whole number.`;
+		}
+	}
+	return undefined;
+}
+
 function PlainAction({ action, dataSource, blocked }: SectionProps & {
 	action: ExtensionAction;
 	blocked: string | undefined;
@@ -1464,6 +1499,9 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 	const [values, setValues] = useState<ExtensionRecord>(() => defaultValues(inputs));
 	const [error, setError] = useState<string>();
 	const [open, setOpen] = useState(false);
+	// Set when Enter didn't send, since the action asks first, so the dialog says what does.
+	const [pressToRun, setPressToRun] = useState(false);
+	const idPrefix = useId();
 	// Read when a request settles, which may be after the dialog closed or the page went away.
 	const openNow = useRef(false);
 	const mounted = useShowing(true);
@@ -1504,6 +1542,7 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 		if (!send.isPending) {
 			setValues(defaultValues(inputs));
 			setError(undefined);
+			setPressToRun(false);
 			send.reset();
 		}
 		show(true);
@@ -1513,24 +1552,28 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 			return;
 		}
 		const missing = findMissingField(inputs, values);
-		if (missing) {
-			setError(`${missing.label} is required.`);
+		const invalid = missing ? `${missing.label} is required.` : invalidInput(inputs, values, idPrefix);
+		if (invalid) {
+			setError(invalid);
 			return;
 		}
 		setError(undefined);
+		setPressToRun(false);
 		send.mutate(request);
 	};
-	// Enter in an input sends, unless the action asks first: then only a click on its button does.
+	// Enter in an input sends, unless the action asks first: then only a click on its button does, which the
+	// dialog says.
 	const onKeyDown = (event: React.KeyboardEvent) => {
 		if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
 			event.preventDefault();
-			if (!asksFirst(action)) {
+			if (asksFirst(action)) {
+				setPressToRun(true);
+			} else {
 				trySend();
 			}
 		}
 	};
 	const destructive = action.variant === 'destructive';
-	const idPrefix = useId();
 	return (
 		<>
 			<ActionTrigger action={action} blocked={blocked} onClick={openDialog} />
@@ -1565,6 +1608,9 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 						</div>
 						{!verdict.allowed && <p className="text-sm text-destructive">{asSentence(verdict.reason)}</p>}
 						{error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
+						<p aria-live="polite" className="text-sm text-muted-foreground empty:hidden">
+							{pressToRun && !error ? `Press ${action.label} to run it.` : ''}
+						</p>
 						{/* Said to a screen reader, which wouldn't otherwise notice the result appear. */}
 						<p role="status" className="sr-only">
 							{action.result && send.isSuccess ? `${action.label} finished.` : ''}
@@ -1616,8 +1662,9 @@ function ActionResultView({ action, result, answer, operation }: {
 	const label = `${action.label} result`;
 	let body: ReactNode;
 	if ('problem' in shown) {
+		// Not a live region: the dialog's own says the action finished, and one announcement is enough.
 		body = (
-			<Alert variant="warning" role="status">
+			<Alert variant="warning" role="note">
 				<AlertDescription className="break-words">
 					{action.label} ran, but Studio can't show what it answered. {shown.problem}
 				</AlertDescription>
