@@ -1571,11 +1571,19 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 		}
 	};
 	const destructive = action.variant === 'destructive';
+	const shown = useMemo(
+		() => (action.result && send.data
+			? showActionResult(send.data.answer, action.result, send.data.sent.operation)
+			: undefined),
+		[action.result, send.data],
+	);
+	// A table, or code with lines the dialog can't hold, gets the room a table section has; inputs alone don't.
+	const wide = action.result?.kind === 'table' || (shown !== undefined && hasWideLines(shown));
 	return (
 		<>
 			<ActionTrigger action={action} blocked={blocked} onClick={openDialog} />
 			<Dialog open={open} onOpenChange={(next) => !next && show(false)}>
-				<DialogContent className="sm:max-w-[720px]" aria-describedby={undefined}>
+				<DialogContent className={wide ? WIDE_ACTION_DIALOG : ACTION_DIALOG} aria-describedby={undefined}>
 					<div className="grid gap-4 min-w-0">
 						<DialogTitle>{action.label}</DialogTitle>
 						{action.confirm && <p className="text-sm text-muted-foreground">{action.confirm}</p>}
@@ -1612,14 +1620,8 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 						<p role="status" className="sr-only">
 							{action.result && send.isSuccess ? `${action.label} finished.` : ''}
 						</p>
-						{action.result && send.data && (
-							<ActionResultView
-								key={send.submittedAt}
-								action={action}
-								result={action.result}
-								answer={send.data.answer}
-								operation={send.data.sent.operation}
-							/>
+						{action.result && shown && (
+							<ActionResultView key={send.submittedAt} action={action} result={action.result} shown={shown} />
 						)}
 						<DialogFooter className="gap-2">
 							<Button type="button" variant="ghost" onClick={() => show(false)}>
@@ -1642,20 +1644,42 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 	);
 }
 
+/**
+ * The base dialog caps itself at `lg:max-w-2xl`, so each width names `lg` too, and keeps its margin on a
+ * narrow screen. An action's dialog is 720px, as its inputs and request need; one showing a table, or code
+ * wider than that holds, is as wide as the page lets it be, as a table section is, to 72rem.
+ */
+const ACTION_DIALOG = 'sm:max-w-[min(720px,calc(100%-2rem))] lg:max-w-[720px]';
+const WIDE_ACTION_DIALOG = 'sm:max-w-[min(72rem,calc(100%-2rem))] lg:max-w-[min(72rem,calc(100%-2rem))]';
+/** A line of more than 80 characters, about the most of a code block's type a 720px dialog holds. */
+const WIDE_LINE = /[^\n]{81}/;
+
+type ShownActionResult = ShownResult | { problem: string };
+
+/** What an action answered, as its result asks, or why Studio can't show it. */
+function showActionResult(answer: unknown, result: ActionResult, operation: string): ShownActionResult {
+	try {
+		return readActionResult(answer, result, operation);
+	} catch (failure) {
+		return { problem: failure instanceof Error ? failure.message : String(failure) };
+	}
+}
+
+/** Whether a JSON or code result has a line longer than a 720px dialog holds, so it would scroll sideways. */
+function hasWideLines(shown: ShownActionResult): boolean {
+	if ('problem' in shown) {
+		return false;
+	}
+	const text = shown.kind === 'json' ? shown.text : shown.kind === 'code' ? shown.code : undefined;
+	return text !== undefined && WIDE_LINE.test(text);
+}
+
 /** `action-io`: what an action answered, as its result asks; if Studio can't, it says so: the action still ran. */
-function ActionResultView({ action, result, answer, operation }: {
+function ActionResultView({ action, result, shown }: {
 	action: ExtensionAction;
 	result: ActionResult;
-	answer: unknown;
-	operation: string;
+	shown: ShownActionResult;
 }) {
-	const shown = useMemo((): ShownResult | { problem: string } => {
-		try {
-			return readActionResult(answer, result, operation);
-		} catch (failure) {
-			return { problem: failure instanceof Error ? failure.message : String(failure) };
-		}
-	}, [answer, result, operation]);
 	const label = `${action.label} result`;
 	let body: ReactNode;
 	if ('problem' in shown) {
@@ -1674,7 +1698,7 @@ function ActionResultView({ action, result, answer, operation }: {
 				body = shown.truncated
 					? (
 						<>
-							<pre className="max-h-96 overflow-auto rounded-md border bg-muted/60 p-3 text-xs leading-relaxed font-mono">
+							<pre className="min-w-0 max-h-96 overflow-auto rounded-md border bg-muted/60 p-3 text-xs leading-relaxed font-mono">
 								{shown.text}
 							</pre>
 							<p className="text-xs text-muted-foreground">
@@ -1683,10 +1707,11 @@ function ActionResultView({ action, result, answer, operation }: {
 							</p>
 						</>
 					)
-					: <CodeBlock code={shown.text} label={label} />;
+					: <CodeBlock code={shown.text} label={label} className="min-w-0" />;
 				break;
 			case 'code':
-				body = <CodeBlock code={shown.code} label={label} />;
+				// Its own width, not its longest line's, so a long line scrolls the block, not the dialog.
+				body = <CodeBlock code={shown.code} label={label} className="min-w-0" />;
 				break;
 			case 'table':
 				body = <ResultTable columns={result.kind === 'table' ? result.columns : []} rows={shown.rows} />;

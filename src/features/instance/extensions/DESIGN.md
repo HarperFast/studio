@@ -265,7 +265,10 @@ component in another repo is written against these names, so they don't change.
   as a code section shows it; and `download` text, or anything else as JSON, whole and uncapped, its size
   shown in bytes (counted without encoding a copy) and saved under `filename` (no folders or characters a file system refuses) only when the viewer
   asks, as `application/octet-stream` so Studio's origin never renders it. An answer Studio can't show
-  says the action ran. An action with `inputs` or a `result` must list `action-io` in its `requires`, its
+  says the action ran. The dialog is 720px, as inputs and the request need; a `table` result gets the
+  room a table section has, as wide as the page lets it be to 72rem, from the moment its dialog opens, and
+  so does `json` or `code` once its answer has a line longer than 720px holds (80 characters). A long line
+  scrolls its own block, never the dialog and its buttons. An action with `inputs` or a `result` must list `action-io` in its `requires`, its
   section's or its content's: a Studio without it ignores both keys and would send the bare request, so one
   that doesn't is refused here, where its author sees it, and an older Studio shows it disabled instead of
   running it without its inputs. Its request goes to `access.operations`, never `access.reads`.
