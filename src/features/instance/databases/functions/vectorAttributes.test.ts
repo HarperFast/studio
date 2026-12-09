@@ -142,11 +142,14 @@ describe('similarRecordsSeed', () => {
 			.toBeUndefined();
 		expect(similarRecordsSeed([{ embedding: [1] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: null, embedding: [1] }], 'id', vectors)).toBeUndefined();
-		// Read over CBOR; a query key can't hash it.
-		expect(similarRecordsSeed([{ id: 5n, embedding: [1] }], 'id', vectors)).toBeUndefined();
-		expect(similarRecordsSeed([{ id: ['a', 5n], embedding: [1] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [] }], 'id', vectors)).toBeUndefined();
 		expect(similarRecordsSeed([{ id: 'a', embedding: [1] }], 'id', [])).toBeUndefined();
+	});
+
+	it('seeds from a BigInt key, as CBOR reads one past 2^53', () => {
+		const key = 2n ** 53n + 1n;
+		expect(similarRecordsSeed([{ id: key, embedding: [1] }], 'id', vectors)?.key).toBe(key);
+		expect(similarRecordsSeed([{ id: ['a', key], embedding: [1] }], 'id', vectors)?.key).toEqual(['a', key]);
 	});
 });
 

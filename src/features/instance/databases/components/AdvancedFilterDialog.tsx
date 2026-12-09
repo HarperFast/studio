@@ -15,6 +15,7 @@ import {
 	COMPARATOR_LABELS,
 	comparatorsFor,
 	conditionsToFilterTree,
+	conditionsToJson,
 	editFilterRule,
 	fieldKey,
 	FilterComparator,
@@ -70,9 +71,9 @@ export function AdvancedFilterDialog({
 	const changeTab = (next: string) => {
 		try {
 			if (next === 'json') {
-				setJsonText(JSON.stringify(filterTreeToConditions(tree, schema), null, 2));
+				setJsonText(conditionsToJson(filterTreeToConditions(tree, schema)));
 			} else {
-				setTree(conditionsToFilterTree(parseConditionsJson(jsonText), schema));
+				setTree(conditionsToFilterTree(parseConditionsJson(jsonText, schema.encoding), schema));
 			}
 			setError(null);
 			setTab(next as Tab);
@@ -83,7 +84,7 @@ export function AdvancedFilterDialog({
 
 	const apply = () => {
 		try {
-			onApply(tab === 'json' ? parseConditionsJson(jsonText) : filterTreeToConditions(tree, schema));
+			onApply(tab === 'json' ? parseConditionsJson(jsonText, schema.encoding) : filterTreeToConditions(tree, schema));
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		}
