@@ -635,11 +635,10 @@ describe('integers past 2^53', () => {
 		expect(castFilterValue('1.5', typed('Long'), 'cbor')).toBe(1.5);
 		expect(castFilterValue('1e3', typed('Long'), 'cbor')).toBe(1000);
 		expect(castFilterValue('9007199254740992.0', typed('Long'), 'cbor')).toBe(2 ** 53);
-		expect(castFilterValue('1.5e300', typed('Long'), 'cbor')).toBe(1.5e300);
 	});
 
 	it('refuses a Long written with a decimal or an exponent where the double rounds it', () => {
-		for (const written of ['9007199254740993.0', '9.007199254740993e15', '18014398509481990.0']) {
+		for (const written of ['9007199254740993.0', '9.007199254740993e15', '18014398509481990.0', '1e23']) {
 			expect(() => castFilterValue(written, typed('Long'), 'cbor')).toThrow(
 				'exactly: Harper takes only a number there',
 			);

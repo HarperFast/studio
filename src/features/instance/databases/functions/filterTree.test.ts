@@ -493,7 +493,7 @@ describe('integers past 2^53 in the advanced filter', () => {
 		const text = conditionsToJson(filters);
 		expect(text).toContain('"search_value": 9007199254740993');
 		expect(text).toContain('36028797018963968');
-		expect(text).toContain('1.1805916207174113e+21');
+		expect(text).toContain('1180591620717411303424');
 		expect(parseConditionsJson(text, 'cbor')).toEqual(filters);
 	});
 
@@ -517,24 +517,25 @@ describe('integers past 2^53 in the advanced filter', () => {
 		['1801439850948199e1', 2n ** 54n + 6n],
 		['90071992547409940.0', 90071992547409940n],
 		['100000000000000000000000.0', 10n ** 23n],
+		['100000000000000000000000e0', 10n ** 23n],
+		['1e23', 10n ** 23n],
+		['18446744073709552000e0', 18446744073709552000n],
+		['1.5e300', 15n * 10n ** 299n],
 	])('reads %s as the integer it writes, not the double next to it', (written, integer) => {
 		const text = `[{"search_attribute":"ownerId","search_type":"equals","search_value":${written}}]`;
 		expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: integer });
 		expect(() => parseConditionsJson(text, 'json')).toThrow(`${integer} can't be searched exactly`);
 	});
 
-	it('keeps a decimal or exponent form a double holds, and refuses a fraction it rounds', () => {
+	it('keeps a decimal or exponent form a double holds exactly, and refuses a fraction', () => {
 		const filter = (written: string) =>
 			`[{"search_attribute":"price","search_type":"equals","search_value":${written}}]`;
-		expect(parseConditionsJson(filter('1.5e300'), 'cbor')[0]).toMatchObject({ search_value: 1.5e300 });
 		expect(parseConditionsJson(filter('9007199254740992.0'), 'json')[0]).toMatchObject({ search_value: 2 ** 53 });
 		expect(parseConditionsJson(filter('1e21'), 'json')[0]).toMatchObject({ search_value: 1e21 });
-		// 1e23 is not 10^23 as a double, but it is that double's own spelling, which the JSON tab writes for it.
-		expect(parseConditionsJson(filter('1e23'), 'json')[0]).toMatchObject({ search_value: 1e23 });
-		expect(
-			parseConditionsJson(conditionsToJson([{ search_attribute: 'p', search_type: 'equals', search_value: 1e23 }])),
-		)
-			.toEqual([{ search_attribute: 'p', search_type: 'equals', search_value: 1e23 }]);
+		// The double 1e23 is written as its exact digits, so it reads back as that double, not as 10^23.
+		const double = [{ search_attribute: 'p', search_type: 'equals' as const, search_value: 1e23 }];
+		expect(conditionsToJson(double)).toContain('99999999999999991611392');
+		expect(parseConditionsJson(conditionsToJson(double))).toEqual(double);
 		expect(() => parseConditionsJson(filter('9007199254740992.5'), 'cbor')).toThrow(
 			"9007199254740992.5 can't be searched exactly: a number keeps about 16 digits.",
 		);

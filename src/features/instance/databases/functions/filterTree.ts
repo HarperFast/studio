@@ -482,7 +482,6 @@ const searchGroupSchema = z.strictObject({
 	conditions: z.array(z.unknown()).min(1),
 });
 
-/** Doubles from 2^64 up are written in shortest exponent form, which `parseConditionsJson` reads back as the double. */
 export function conditionsToJson(filters: readonly SearchFilter[]): string {
 	const marker = `@@exact-${Math.random().toString(36).slice(2)}@@`;
 	const text = JSON.stringify(filters, (_, value: unknown) => {
@@ -490,7 +489,7 @@ export function conditionsToJson(filters: readonly SearchFilter[]): string {
 			return marker + String(value);
 		}
 		if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) {
-			return marker + (Math.abs(value) < 2 ** 64 ? String(BigInt(value)) : value.toExponential());
+			return marker + String(BigInt(value));
 		}
 		return value;
 	}, 2);

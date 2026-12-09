@@ -332,16 +332,10 @@ const LARGEST_EXACT_INTEGER = 2n ** 53n;
 
 const DECIMAL = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
 
-function significantDigits(numberText: string): string {
-	const [mantissa] = numberText.toLowerCase().split('e');
-	return mantissa.replace(/[-+.]/g, '').replace(/^0+/, '').replace(/0+$/, '');
-}
-
 /**
- * A decimal or exponent spelling of a finite number from 2^53 up, where every double is an integer. Its double
- * `value` when that is exactly the number written, or, from 2^64 up, when the text is the double's shortest exponent
- * spelling, as `conditionsToJson` writes one. Otherwise the integer written, or `null` for a fraction, which no double
- * holds.
+ * A decimal or exponent spelling of a finite number from 2^53 up, where every double is an integer: its double
+ * `value` only when that is exactly the number written (`1e23` is not), otherwise the integer written, or `null` for
+ * a fraction, which no double holds.
  */
 export function readLargeDecimal(text: string, value: number): number | bigint | null {
 	const [, sign, whole, fraction = '', exponent = '0'] = DECIMAL.exec(text) ?? [];
@@ -358,12 +352,7 @@ export function readLargeDecimal(text: string, value: number): number | bigint |
 	} else {
 		return null;
 	}
-	if (BigInt(value) === integer) {
-		return value;
-	}
-	const doublesSpelling = /e/i.test(text) && Math.abs(value) >= 2 ** 64
-		&& significantDigits(String(value)) === significantDigits(text);
-	return doublesSpelling ? value : integer;
+	return BigInt(value) === integer ? value : integer;
 }
 
 export function tooPrecise(text: string): string {
