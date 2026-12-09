@@ -88,7 +88,9 @@ const COMPONENTS = {
 	h6: ({ children, className }) => <h6 className={cn('text-sm font-medium', className)}>{children}</h6>,
 	p: ({ children }) => <p>{children}</p>,
 	ul: ({ children, className }) => <ul className={cn('list-disc pl-5 grid gap-1', className)}>{children}</ul>,
-	ol: ({ children, className }) => <ol className={cn('list-decimal pl-5 grid gap-1', className)}>{children}</ol>,
+	ol: ({ children, className, start }) => (
+		<ol start={start} className={cn('list-decimal pl-5 grid gap-1', className)}>{children}</ol>
+	),
 	blockquote: ({ children }) => (
 		<blockquote className="border-l-2 pl-3 text-muted-foreground grid gap-2">{children}</blockquote>
 	),

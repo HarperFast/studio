@@ -193,23 +193,26 @@ component in another repo is written against these names, so they don't change.
   waiting its turn don't count; the section draws a note saying it took too long, and the next body gets a
   fresh worker. Bodies take turns in one worker; sections showing the same body share one read, and a
   read no section waits for any longer (each went, or changed its body) is dropped from the queue, or its
-  worker stopped. A worker that fails to load draws a note in its sections. The page is reloaded only if
-  the browser is online and a `HEAD` of the worker's script answers 404, as when a deploy has removed it
-  (`reloadIfWorkerGone`): offline, a reload would swap Studio for the browser's offline page, and for a
-  network error or a content security policy it fixes nothing. A browser that won't make the worker at
-  all (it throws, as for a script from another origin) gets the same note for every body. Where there are
-  no workers, as in a test DOM, a body is parsed in place, behind the same interface.
+  worker stopped, and when a page of sections closes, the bodies still waiting their turn are dropped
+  without each getting a worker only to have it stopped. A worker that fails to load draws a note in its
+  sections. The page is reloaded only if the browser is online and a `HEAD` of the worker's script
+  answers 404, as when a deploy has removed it (`reloadIfWorkerGone`): offline, a reload would swap
+  Studio for the browser's offline page, and for a network error or a content security policy it fixes
+  nothing. A browser that won't make the worker at all (it throws, as for a script from another origin)
+  gets the same note for every body. Where there are no workers, as in a test DOM, a body is parsed in
+  place, behind the same interface.
 
   The worker returns the elements to draw (hast). It and `MarkdownBody` both pass them through
   `sanitizeMarkdownTree`, so neither trusts the other: an allowlist of the elements GFM writes, each with
   only the properties it may have, as strings, numbers or true and false. Addresses pass `safeLinkUrl`, a
-  `style` may only align a table cell, a class must be one GFM writes (Studio's own could cover the page),
-  an id one its footnotes write, and a checkbox is disabled. So a tree that didn't come from Markdown still
-  can't put a script, a frame, a style sheet, a refresh or raw HTML on the page. `MarkdownBody` draws them
-  with `hast-util-to-jsx-runtime` and the overrides above, each read into an element of its own (keyed to
-  the read, laid out with `display: contents`) so it is added to the page whole: placed into the section
-  one block at a time, each block looked past every new block after it, and 9,990 empty headings took a
-  400 ms task.
+  `style` may only align a table cell, a class must be one GFM writes (Studio's own could cover the
+  page), an id one its footnotes write, an ordered list's `start` a whole number of up to nine digits as
+  CommonMark writes (`0.` included), and a checkbox is disabled. So a tree that didn't come from Markdown
+  still can't put a script, a frame, a style sheet, a refresh or raw HTML on the page. `MarkdownBody`
+  draws them with `hast-util-to-jsx-runtime` and the overrides above, each read into an element of its
+  own (keyed to the read, laid out with `display: contents`) so it is added to the page whole: placed
+  into the section one block at a time, each block looked past every new block after it, and 9,990 empty
+  headings took a 400 ms task.
 
   Nor does length bound what is drawn: GFM pads every row to its header's width, and a line without pipes
   is a row, so 20,000 characters made half a million cells, and thousands of nested quotes overflowed the

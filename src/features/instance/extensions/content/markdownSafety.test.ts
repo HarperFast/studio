@@ -122,6 +122,16 @@ describe('sanitizeMarkdownTree', () => {
 		expect(sanitize(node)).toEqual(kept);
 	});
 
+	it("keeps an ordered list's start only as a number CommonMark can write", () => {
+		const starts = [0, 3, 999_999_999, -1, 2.5, 1_000_000_000, Number.NaN, Infinity, '3', [3], true];
+		expect(sanitize(...starts.map((start) => element('ol', { start })))).toEqual([
+			element('ol', { start: 0 }),
+			element('ol', { start: 3 }),
+			element('ol', { start: 999_999_999 }),
+			...starts.slice(3).map(() => element('ol')),
+		]);
+	});
+
 	it('reads a deep tree without recursion', () => {
 		let deep: unknown = { type: 'text', value: 'x' };
 		for (let index = 0; index < 100_000; index++) {

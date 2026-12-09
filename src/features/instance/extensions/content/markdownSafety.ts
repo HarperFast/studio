@@ -58,6 +58,9 @@ const classNames: PropertyCheck = (value) =>
 		)
 		: undefined;
 const alignment: PropertyCheck = (value) => (typeof value === 'string' && ALIGNMENTS.has(value) ? value : undefined);
+/** Where an ordered list's numbers start: CommonMark writes one to nine digits, so `0.` too. */
+const listStart: PropertyCheck = (value) =>
+	typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 999_999_999 ? value : undefined;
 const textAlign: PropertyCheck = (value) =>
 	typeof value === 'string' && /^text-align:\s*(?:left|center|right);?$/.test(value.trim()) ? value : undefined;
 
@@ -91,7 +94,7 @@ const ELEMENTS: Record<string, Record<string, PropertyCheck>> = {
 	// A task's checkbox, which only shows whether it is done.
 	input: { checked: (value) => (typeof value === 'boolean' ? value : undefined) },
 	li: { id: footnoteId, className: classNames },
-	ol: { start: (value) => (typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined) },
+	ol: { start: listStart },
 	p: {},
 	pre: {},
 	section: { dataFootnotes: flag, className: classNames },

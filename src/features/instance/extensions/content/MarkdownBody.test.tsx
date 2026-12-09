@@ -2,10 +2,16 @@
 import { README } from '@/features/instance/extensions/content/__tests__/markdownSamples';
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
 import { TOO_DEEP } from '@/features/instance/extensions/content/markdownParse';
-import { markdownParser, TOO_SLOW, UNAVAILABLE } from '@/features/instance/extensions/content/markdownParser';
+import {
+	BoundedMarkdownParser,
+	markdownParser,
+	TOO_SLOW,
+	UNAVAILABLE,
+} from '@/features/instance/extensions/content/markdownParser';
 import { MAX_MARKDOWN_URL_LENGTH } from '@/features/instance/extensions/content/markdownSafety';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Root } from 'hast';
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const copyText = vi.hoisted(() => vi.fn());
@@ -122,6 +128,11 @@ describe('MarkdownBody', () => {
 		expect(container.textContent).toBe('Docs and Docs');
 	});
 
+	it('numbers an ordered list from where it starts', async () => {
+		const container = await draw('3. three\n4. four\n\ntext\n\n0. zero\n\ntext\n\n1. one');
+		expect([...container.querySelectorAll('ol')].map((list) => list.getAttribute('start'))).toEqual(['3', '0', null]);
+	});
+
 	it('draws a table within the limit on cells', async () => {
 		const rows = Array.from({ length: 999 }, () => '| a | b | c | d | e |').join('\n');
 		const container = await draw(`| 1 | 2 | 3 | 4 | 5 |\n| - | - | - | - | - |\n${rows}`);
@@ -214,6 +225,42 @@ describe('MarkdownBody', () => {
 			['# One', true],
 			['# Two', true],
 		]);
+	});
+
+	it('starts no worker for the bodies of sections that go before their turn', async () => {
+		/** A worker that never answers, so every body but the first waits its turn. */
+		class SilentWorker extends EventTarget {
+			readonly sent: string[] = [];
+			terminated = false;
+			postMessage({ markdown }: { markdown: string }) {
+				this.sent.push(markdown);
+			}
+			terminate() {
+				this.terminated = true;
+			}
+		}
+		const made: SilentWorker[] = [];
+		const withWorkers = new BoundedMarkdownParser({
+			create: () => {
+				made.push(new SilentWorker());
+				return made.at(-1) as unknown as Worker;
+			},
+			failed: () => {},
+		});
+		vi.spyOn(markdownParser, 'parse').mockImplementation((...asked) => withWorkers.parse(...asked));
+		const bodies = Array.from({ length: 50 }, (_, index) => `# Body ${index}`);
+		const { unmount } = render(
+			<StrictMode>{bodies.map((body) => <MarkdownBody key={body} markdown={body} />)}</StrictMode>,
+		);
+		await new Promise((resolve) => setTimeout(resolve));
+		// Strict Mode stopped and started every section at once, and each kept its place.
+		expect(made).toHaveLength(1);
+		expect(made[0].sent).toEqual(['# Body 0']);
+		expect(made[0].terminated).toBe(false);
+		unmount();
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(made).toHaveLength(1);
+		expect(made[0].terminated).toBe(true);
 	});
 
 	it('draws only what GFM writes, whatever tree it is handed', async () => {

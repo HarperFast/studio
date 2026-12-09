@@ -88,7 +88,16 @@ export class BoundedMarkdownParser {
 	}
 
 	private next(): void {
-		const job = this.current ? undefined : this.queue.shift();
+		if (this.current) {
+			return;
+		}
+		let job = this.queue.shift();
+		// A body whose sections have all gone, as when a page of them closes, is dropped unread. Left to
+		// abandon, a microtask later, it would be started first, and each body queued would get a worker
+		// only to stop it. A section drawn again at once (Strict Mode) asks before this can run, so keeps it.
+		while (job && !job.waiters.size) {
+			job = this.queue.shift();
+		}
 		if (!job) {
 			return;
 		}
