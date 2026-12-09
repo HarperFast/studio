@@ -1,4 +1,4 @@
-import { MAX_CHART_RECORDS, readChartPoints, readTime } from '@/features/instance/extensions/chartData';
+import { readChartPoints, readTime } from '@/features/instance/extensions/chartData';
 import { EXTENSION_ROW_LIMIT } from '@/features/instance/extensions/dataSource';
 import { NODE_PALETTE } from '@/features/instance/status/analytics/lib/nodeColors';
 import { describe, expect, it } from 'vitest';
@@ -8,13 +8,13 @@ describe('readTime', () => {
 		['epoch milliseconds', 1_765_000_000_000, 1_765_000_000_000],
 		['an ISO 8601 time in UTC', '2026-12-08T10:00:00Z', Date.UTC(2026, 11, 8, 10)],
 		['an ISO 8601 time with an offset', '2026-12-08T10:00:00+05:30', Date.UTC(2026, 11, 8, 4, 30)],
-		[
-			'an ISO 8601 time with a space and microseconds',
-			'2026-12-08 10:00:00.123456Z',
-			Date.UTC(2026, 11, 8, 10, 0, 0, 123),
-		],
+		['an ISO 8601 time with milliseconds', '2026-12-08T10:00:00.123Z', Date.UTC(2026, 11, 8, 10, 0, 0, 123)],
+		['an ISO 8601 time to the minute', '2026-12-08T10:00Z', Date.UTC(2026, 11, 8, 10)],
 		['an ISO 8601 date', '2026-12-08', Date.UTC(2026, 11, 8)],
+		['a leap day', '2028-02-29', Date.UTC(2028, 1, 29)],
 		['the last time a Date holds', 8.64e15, 8.64e15],
+		// Not recognised as seconds: a number is always milliseconds, as the docs say.
+		['epoch seconds, as milliseconds', 1_765_000_000, 1_765_000_000],
 	])('reads %s', (_label, value, time) => {
 		expect(readTime(value)).toBe(time);
 	});
@@ -28,6 +28,14 @@ describe('readTime', () => {
 		['epoch nanoseconds, past what a Date holds', 1_765_000_000_000_000_000],
 		['a sentinel past what a Date holds', Number.MAX_SAFE_INTEGER],
 		['an ISO date out of range', '2026-13-45'],
+		['a day its month lacks, which Date rolls into the next', '2026-02-30'],
+		['a leap day in a common year', '2026-02-29'],
+		['an hour past the day', '2026-12-08T24:00:00Z'],
+		['a space before the time, which engines read differently', '2026-12-08 10:00:00Z'],
+		['microseconds', '2026-12-08T10:00:00.123456Z'],
+		['an offset without a colon', '2026-12-08T10:00:00+0530'],
+		['an offset past a day', '2026-12-08T10:00:00+25:00'],
+		["toUTCString()'s form", 'Tue, 08 Dec 2026 10:00:00 GMT'],
 		['nothing', undefined],
 		['null', null],
 		['a boolean', true],
@@ -109,12 +117,30 @@ describe('readChartPoints', () => {
 		expect(truncated).toBe(true);
 	});
 
-	it("reads at most an answer's last records, so no answer is sorted whole", () => {
-		const records = Array.from({ length: MAX_CHART_RECORDS + 1 }, (_, index) => ({ time: index, live: index }));
-		// The first record holds the latest time, and is past the records Studio reads.
-		records[0] = { time: 10 * MAX_CHART_RECORDS, live: -1 };
-		const { data, truncated } = readChartPoints(records, chart);
-		expect(data.series[0].points.at(-1)).toEqual({ x: MAX_CHART_RECORDS, y: MAX_CHART_RECORDS });
+	it.each<[string, (count: number) => number[]]>([
+		['newest first', (count) => Array.from({ length: count }, (_, index) => count - 1 - index)],
+		['oldest first', (count) => Array.from({ length: count }, (_, index) => index)],
+		['shuffled', (count) => Array.from({ length: count }, (_, index) => (index * 7_919) % count)],
+	])('draws the latest by time of a long answer %s', (_label, order) => {
+		const count = 20_000;
+		const { data, truncated } = readChartPoints(order(count).map((time) => ({ time, live: time })), chart);
+		const points = data.series[0].points;
+		expect(points).toHaveLength(EXTENSION_ROW_LIMIT);
+		expect(points[0]).toEqual({ x: count - EXTENSION_ROW_LIMIT, y: count - EXTENSION_ROW_LIMIT });
+		expect(points.at(-1)).toEqual({ x: count - 1, y: count - 1 });
+		expect(points.every((point, index) => !index || point.x > points[index - 1].x)).toBe(true);
 		expect(truncated).toBe(true);
+	});
+
+	it('keeps the last of records sharing a time among the latest, however full the window', () => {
+		const records = Array.from({ length: EXTENSION_ROW_LIMIT }, (_, index) => ({ time: index, live: index }));
+		const { data, repeated, truncated } = readChartPoints(
+			[...records, { time: 0, live: -1 }, { time: 5_000, live: 5 }],
+			chart,
+		);
+		// The repeat replaced time 0, and then time 0, the earliest, gave way to 5,000.
+		expect(data.series[0].points[0]).toEqual({ x: 1, y: 1 });
+		expect(data.series[0].points.at(-1)).toEqual({ x: 5_000, y: 5 });
+		expect([repeated, truncated]).toEqual([1, true]);
 	});
 });

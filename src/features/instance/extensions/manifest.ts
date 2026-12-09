@@ -277,7 +277,7 @@ export const MAX_CHART_SERIES = 10;
  * time, and each of `series` a number to plot. A record without a time Studio can read is left out, and
  * the chart says how many were; so is one sharing its time with a later record, and a series value that
  * isn't a number is a gap. A chart draws at most `EXTENSION_ROW_LIMIT` points: from an operation the latest
- * (of the answer's last `MAX_CHART_RECORDS` records), from a table the first rows it reads in primary key
+ * by time, in whatever order it answers, from a table the first rows it reads in primary key
  * order, which with random keys such as UUIDs is a sample across time. History is better charted through
  * an operation that answers with the window to show.
  */
@@ -295,9 +295,13 @@ interface ChartBase extends RequiresCapabilities, Refreshes {
 	/** `line` (the default) draws each series on its own; `stacked-area` stacks them, as parts of a whole. */
 	style?: 'line' | 'stacked-area';
 	/**
-	 * The attribute holding each point's time: epoch milliseconds, or an ISO 8601 string such as
-	 * `2026-12-08T10:00:00Z` (a date alone, or a space before the time, also reads). Anything else, such as
-	 * epoch seconds or nanoseconds, or a label like "build 7", is no time.
+	 * The attribute holding each point's time: epoch milliseconds, or a string in ECMAScript's Date Time
+	 * String Format, which every browser reads alike: `2026-12-08`, `2026-12-08T10:00Z`,
+	 * `2026-12-08T10:00:00.000+01:00` (`Date.toISOString()` writes it). Anything else is no time and is left
+	 * out: a space before the time, other than three digits for a fraction of a second, `+0100`, a date that doesn't exist
+	 * (`2026-02-30`), `toUTCString()`'s form, or a label like "build 7". Epoch seconds aren't recognised: a
+	 * number is read as milliseconds, so they draw in January 1970. Nothing past what a `Date` holds, such
+	 * as epoch nanoseconds, is a time either.
 	 */
 	x: string;
 	/** What to plot, each a number attribute of the records; at most {@link MAX_CHART_SERIES}. */

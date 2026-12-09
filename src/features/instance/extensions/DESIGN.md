@@ -142,16 +142,21 @@ component in another repo is written against these names, so they don't change.
   `operation-data` reads one, from `access.reads`; the section should list `operation-data` too, though
   every Studio with `chart` has it) or the rows of a table the page declares reading (`database`,
   `table`, `primaryKey?`, asking only for the key, `x` and the series' attributes). Each record is one
-  point: `x` names its time, epoch milliseconds or an ISO 8601 string, and `series` (one to ten, each with
-  its own palette colour, kept as a stack reorders its bands by size) each a number attribute to plot
-  with its label. A record without such a time, one past the range a `Date` holds (epoch nanoseconds,
-  say) or a string that merely parses (`Date.parse` reads "build 7" as 2001), is left out and counted;
-  of records sharing a time only the last in the answer is drawn, also counted, so a line and a stack
-  agree. A series value that isn't a finite number is a gap, so nothing from a record reaches the page
-  except as a number. A chart draws at most `EXTENSION_ROW_LIMIT` points: an operation's latest, of its
-  answer's last `MAX_CHART_RECORDS` (10,000) records so no answer is sorted whole, or a table's first in
-  primary key order, which with random keys such as UUIDs is a sample across time. Either says so in
-  text under the chart, and a component keeping history answers through an operation with the window to
+  point: `x` names its time, epoch milliseconds or a string in ECMAScript's Date Time String Format
+  (`YYYY-MM-DD`, then optionally `THH:mm`, `:ss`, `.sss`, and `Z` or `±HH:mm`), the one form every
+  engine parses alike, and `series` (one to ten, each with its own palette colour, kept as a stack
+  reorders its bands by size) each a number attribute to plot with its label. A record without such a
+  time is left out and counted: one past the range a `Date` holds (epoch nanoseconds, say), a string that
+  merely parses (`Date.parse` reads "build 7" as 2001, and a space before the time, microseconds or
+  `+0100` differently in each engine), a date that doesn't exist (`2026-02-30`, which `Date` rolls into
+  March, is caught by reading its parts back), or `toUTCString()`'s form. Epoch seconds aren't
+  recognised: a number is milliseconds, so they draw in January 1970. Of records sharing a time only the
+  last in the answer is drawn, also counted, so a line and a stack agree. A series value that isn't a
+  finite number is a gap, so nothing from a record reaches the page except as a number. A chart draws at
+  most `EXTENSION_ROW_LIMIT` points: an operation's latest by time, whatever order it answers in, found in
+  one pass with a heap of that many so no answer is sorted whole, or a table's first in primary key order,
+  which with random keys such as UUIDs is a sample across time. Either says so in text under the chart,
+  and a component keeping history answers through an operation with the window to
   show. The axis labels the time of day under a day, the date and time up to a week, and the date
   past that. `format` (`number`, `count`, `percent`, `bytes`, `duration`) and `unit` write the axis and
   tooltip, an unknown format drawn plainly as a column's is; an unknown `style` waits for a newer Studio,

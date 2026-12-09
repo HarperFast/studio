@@ -1775,6 +1775,41 @@ describe('SectionsContent charts', () => {
 		expect(dataSource.list).not.toHaveBeenCalled();
 	});
 
+	it.each<[NonNullable<ChartSection['format']>, string | undefined]>([
+		['number', undefined],
+		['count', 'count-si'],
+		['percent', 'percent'],
+		['bytes', 'bytes-si'],
+		['duration', 'ms'],
+	])('writes the %s format on the axis with the Status tab formatter %s', async (format, formatter) => {
+		renderSections([{ ...connections, format, unit: ' x' }], access, undefined, answering({ points: history }));
+		await screen.findByRole('img');
+		expect(lastChart().props.yAxis).toEqual({ unit: ' x', formatter });
+	});
+
+	it('reads its points again on its refresh timer', async () => {
+		// Only the interval is faked, so the waits below still run.
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+		try {
+			const dataSource = renderSections(
+				[{ ...connections, refreshSeconds: 30 }],
+				access,
+				undefined,
+				answering({ points: history }),
+			);
+			await screen.findByRole('img');
+			expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(29_000);
+			expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(1_000);
+			await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(2));
+			vi.advanceTimersByTime(30_000);
+			await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(3));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('reads its points again on Refresh', async () => {
 		const dataSource = renderSections([connections], access, undefined, answering({ points: history }));
 		await screen.findByRole('img');
