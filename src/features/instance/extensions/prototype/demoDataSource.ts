@@ -127,6 +127,84 @@ function clientSetup() {
 	};
 }
 
+/** What `client_insights_lookup` answers: the clients last seen on a build, newest first. */
+function clientsOnBuild(build: string) {
+	const match = builds.find((candidate) => candidate.build === build);
+	if (!match) {
+		throw new Error(`No client has reported build ${build}`);
+	}
+	const now = Date.now();
+	return {
+		build,
+		clients: Array.from({ length: Math.min(match.clients, 25) }, (_, index) => ({
+			id: `${build}-${index}`,
+			client: `client-${(index * 7_919 + build.length * 104_729).toString(16).padStart(6, '0')}`,
+			platform: match.platform,
+			lastSeen: now - (match.minutesAgo + index * 3) * minute,
+			fieldsRead: 4 + (index % 3),
+		})),
+	};
+}
+
+/** What `client_insights_retire` answers: whether a field can go, and which builds still read it. */
+function retirePlan(field: string) {
+	const entry = fieldReads.find(([name]) => name === field);
+	if (!entry) {
+		throw new Error(`${field} isn't a field this component tracks`);
+	}
+	const [, reads, deprecated] = entry;
+	const readers = reads ? builds.filter((build) => build.needsUpdate).map((build) => build.build) : [];
+	return {
+		field,
+		deprecated,
+		readsLast7Days: reads,
+		buildsStillReading: readers,
+		safeToRemove: deprecated && reads === 0,
+		next: deprecated && reads === 0
+			? 'Remove the field from the schema.'
+			: deprecated
+			? `Wait for ${readers.join(' and ')} to update.`
+			: 'Mark the field @deprecated first, so clients stop reading it.',
+	};
+}
+
+/** What `client_insights_export` answers: field usage as CSV, for the last `days`. */
+function fieldUsageCsv(days: number) {
+	const scale = days / 7;
+	return {
+		csv: [
+			'field,reads,deprecated',
+			...fieldReads.map(([field, reads, deprecated]) => `${field},${Math.round(reads * scale)},${deprecated}`),
+			'',
+		].join('\n'),
+	};
+}
+
+/** What `client_insights_snippet` answers: how a client on `platform` reports, to this cluster. */
+function platformSnippet(platform: string) {
+	const endpoint = 'https://demo-cluster.example.com:9926/ClientReport/';
+	switch (platform) {
+		case 'shell':
+			return {
+				snippet: [
+					`curl -X POST '${endpoint}' \\`,
+					"  -H 'Content-Type: application/json' \\",
+					`  -d '{"build":"3.4.1","platform":"web","fieldsRead":["title"]}'`,
+				].join('\n'),
+			};
+		case 'python':
+			return {
+				snippet: [
+					'import requests',
+					'',
+					`requests.post('${endpoint}', json={'build': '3.4.1', 'platform': 'web', 'fieldsRead': ['title']})`,
+				].join('\n'),
+			};
+		default:
+			return clientSetup();
+	}
+}
+
 function fieldUsage() {
 	return fieldReads.map(([field, reads, deprecated]) => ({
 		id: field,
@@ -200,6 +278,14 @@ export const demoDataSource: ExtensionDataSource = {
 				return { purged: rows('prerender', 'Page').length };
 			case 'cache_flush':
 				return { flushed: 1_284 };
+			case 'client_insights_lookup':
+				return clientsOnBuild(String(request.build));
+			case 'client_insights_retire':
+				return retirePlan(String(request.field));
+			case 'client_insights_export':
+				return fieldUsageCsv(typeof request.days === 'number' && request.days > 0 ? request.days : 7);
+			case 'client_insights_snippet':
+				return platformSnippet(String(request.language ?? 'typescript'));
 		}
 		if (request.operation === 'search_by_value' && typeof request.database === 'string') {
 			return rows(request.database, String(request.table)).map((record) => ({ ...record }));

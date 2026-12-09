@@ -238,6 +238,47 @@ component in another repo is written against these names, so they don't change.
   the cluster can write, such as one holding its own address. An answer that isn't text at `path`, is
   empty, or is over 50,000 characters is an error in place, and written code over that is a placeholder:
   a snippet is copied, so it is never cut short. Either is drawn as text, never run.
+- **`action-io`** (#2035): an action may take `inputs` and show a `result`. Inputs are form fields
+  (`ExtensionFields`, as a table's dialog and a settings form draw them), each sending its value as the
+  request's key named by its `attribute`; one left empty isn't sent. An input's `defaultValue` is kept
+  only if its input holds it (one of a select's options, matched as text, `3` or `"3"`, and sent as the
+  option's value; a finite number; true or false; or text, a finite number written out as text, since
+  YAML reads `8080` as a number), and otherwise dropped, `null` included, so the input starts empty and
+  the request shown before Send says what is sent. A table's or form's field keeps its default as
+  written, `null` included, as Studio always has, since changing it would quietly change what Add
+  writes. An input can't name `operation`, a key the request already sets, or an envelope key, so what
+  the manifest fixes stays fixed and the request is still bounded by `checkPageRequest`, which runs on the
+  filled-in request when it is drawn (disabling Send, saying why) and again in `declaredDataSource` when
+  it is sent. Such an action always opens a dialog: the author's `confirm`, the inputs, and the literal
+  request redrawn as they change, so the viewer confirms exactly what is sent (`actionRequest` builds
+  both). Enter in an input sends it, unless it asks first as a plain action would (`confirm`, destructive,
+  or a table write): then only a click on Send does, and Enter says so ("Press Purge to run it."). A
+  `result` is shown in that dialog, which stays open with the inputs kept so the action can run again,
+  and a live region tells a screen reader it arrived, once: an answer Studio can't show is a note, not a
+  second live region. One without a result closes once it succeeds. The dialog holds no `<form>`, since
+  a table result's pagination holds one (a test draws the real table), so Send does what a browser does
+  for a form: a `url` input must hold a full address, and a `number` one a number (the input's
+  `badInput`), or Send says why in place. A fraction is sent as typed, as Studio's forms send one. The request, its inputs and its outcome live with the button, not the dialog, so
+  closing the dialog mid-request neither drops the outcome nor allows a second send: reopened, it shows
+  the request still running, and one that settles while it's closed is a toast, with "Show result" for a
+  result. A success shows first and then reads again what component pages show (`extension-table` and
+  `extension-operation` queries) without waiting, marking the cluster's other queries stale rather than
+  reading them all at once. Results are the component's, trusted no further than an `operation-data`
+  read, from the whole answer or its `path`: `json` as indented JSON with a copy button, written only as
+  far as the 50,000 characters it shows (`boundedJson`), and past that shown without a copy button, since
+  cut short it isn't JSON; `table` read-only in its `columns` (at most `EXTENSION_ROW_LIMIT` rows); `code`
+  as a code section shows it; and `download` text, or anything else as JSON, whole and uncapped, its size
+  shown in bytes (counted without encoding a copy) and saved under `filename` (no folders or characters a file system refuses) only when the viewer
+  asks, as `application/octet-stream` so Studio's origin never renders it. An answer Studio can't show
+  says the action ran. The dialog is 720px, as inputs and the request need; a `table` result gets the
+  room a table section has, as wide as the page lets it be to 72rem, from the moment its dialog opens, and
+  so does `json` or `code` once its answer has a line longer than 720px holds (80 characters). It stays
+  that wide until it opens afresh: sending again clears the last answer until the next arrives, and
+  narrowing meanwhile would move the button just pressed. A long line scrolls its own block, never the
+  dialog and its buttons. An action with `inputs` or a `result` must list `action-io` in its `requires`, its
+  section's or its content's: a Studio without it ignores both keys and would send the bare request, so one
+  that doesn't is refused here, where its author sees it, and an older Studio shows it disabled instead of
+  running it without its inputs. Its request goes to `access.operations`, never `access.reads`.
 
 ## Presets (cluster creation)
 

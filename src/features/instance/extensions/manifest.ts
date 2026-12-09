@@ -116,12 +116,14 @@ export interface ExtensionTableGrant {
  * - `chart`: a time-series section (`type: chart`), drawn as lines or stacked areas.
  * - `markdown`: a text section written in Markdown (`type: markdown`).
  * - `code`: a block of code with a copy button (`type: code`), written in the manifest or read from an operation.
+ * - `action-io`: an action's `inputs`, filled in before it is sent, and its `result`, shown after.
  */
 export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>([
 	'operation-data',
 	'chart',
 	'markdown',
 	'code',
+	'action-io',
 ]);
 
 /**
@@ -410,9 +412,36 @@ export interface ExtensionAction extends RequiresCapabilities {
 	confirm?: string;
 	request: ExtensionRequest;
 	successMessage?: string;
+	/**
+	 * `action-io`: filled in a dialog, beside the request they make, before it is sent. Each is a form
+	 * field whose value is sent as the request's key named by its `attribute`, which can't be `operation`,
+	 * one the request already sets, or one of Harper's envelope keys; one left empty isn't sent. At most
+	 * {@link MAX_ACTION_INPUTS}.
+	 */
+	inputs?: ExtensionField[];
+	/** `action-io`: what Studio shows of the answer, in the action's dialog. */
+	result?: ActionResult;
 	/** Parser-produced: why this Studio can't run the action, shown beside its disabled button. */
 	unsupported?: UnsupportedNotice;
 }
+
+/** The most inputs an action asks for. */
+export const MAX_ACTION_INPUTS = 20;
+
+/**
+ * `action-io`: how an action's answer is shown, all of it or the value at `path` (keys separated by dots,
+ * own keys only). It is the component's, trusted no further than an `operation-data` read:
+ * - `json`: the value as indented JSON, with a copy button; past {@link MAX_CODE_LENGTH} characters, its
+ *   first ones, without one, since cut short it isn't JSON.
+ * - `table`: a list of records, read-only in `columns`, at most `EXTENSION_ROW_LIMIT` rows.
+ * - `code`: text, as a code section shows it.
+ * - `download`: text, or anything else as JSON, saved as `filename` when the viewer asks.
+ */
+export type ActionResult =
+	| { kind: 'json'; path?: string }
+	| { kind: 'table'; path?: string; columns: ExtensionColumn[] }
+	| { kind: 'code'; path?: string; language?: string }
+	| { kind: 'download'; path?: string; filename: string };
 
 /**
  * A request a page makes, always to the operations API and only as its access declares
@@ -441,7 +470,12 @@ export interface ExtensionField {
 	placeholder?: string;
 	required?: boolean;
 	options?: { value: string | number; label: string }[];
-	/** Used when adding a record. */
+	/**
+	 * Used when adding a record, as written. An action's input keeps it only if the input holds it (one of a
+	 * select's options, matched as text and sent as that option's value, a number for `number`, true or false
+	 * for `switch`, and text for the rest, a number written out as text), and otherwise starts empty, as the
+	 * request shown before Send says.
+	 */
 	defaultValue?: unknown;
 }
 
