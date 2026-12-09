@@ -539,6 +539,16 @@ describe('actions', () => {
 		expect(action.unsupported).toBeUndefined();
 	});
 
+	it('refuses two actions with one label, since each button is known by its label', () => {
+		expect(parseSection({
+			type: 'actions',
+			actions: [
+				{ label: 'Refresh', request: { operation: 'prerender_refresh' } },
+				{ label: 'Refresh', request: { operation: 'prerender_purge' } },
+			],
+		})).toMatchObject({ type: 'unsupported', reason: 'Two of its actions are labelled "Refresh".' });
+	});
+
 	it('marks an action that requires a capability this Studio lacks, keeping it in place', () => {
 		const actions = actionsOf([
 			{ label: 'Export', request: { operation: 'export_rules' }, requires: ['downloads'] },
@@ -705,11 +715,12 @@ describe('operation-data', () => {
 	});
 
 	it('keeps a refresh within its bounds, on stats and on either kind of table', () => {
+		const requires = ['operation-data'];
 		const refreshOf = (refreshSeconds: unknown) =>
 			parseSections([
-				{ type: 'stats', refreshSeconds, items: [{ label: 'Live', value: summary }] },
-				builds({ refreshSeconds }),
-				table({ refreshSeconds }),
+				{ type: 'stats', requires, refreshSeconds, items: [{ label: 'Live', value: summary }] },
+				builds({ requires, refreshSeconds }),
+				table({ requires, refreshSeconds }),
 			]).map((section) =>
 				section.type === 'unsupported'
 					? section.reason
@@ -726,10 +737,11 @@ describe('operation-data', () => {
 	it.each<[string, unknown]>([['text', '30'], ['zero', 0], ['a negative number', -30], ['a map', { seconds: 30 }]])(
 		'makes a section whose refreshSeconds is %s a placeholder, rather than reading it once and looking live',
 		(_label, refreshSeconds) => {
+			const requires = ['operation-data'];
 			expect(parseSections([
-				{ type: 'stats', refreshSeconds, items: [{ label: 'Live', value: summary }] },
-				builds({ refreshSeconds }),
-				table({ refreshSeconds }),
+				{ type: 'stats', requires, refreshSeconds, items: [{ label: 'Live', value: summary }] },
+				builds({ requires, refreshSeconds }),
+				table({ requires, refreshSeconds }),
 			])).toEqual([0, 1, 2].map(() =>
 				expect.objectContaining({
 					type: 'unsupported',
@@ -737,6 +749,71 @@ describe('operation-data', () => {
 					reason: "Its refreshSeconds isn't a number of seconds.",
 				})
 			));
+		},
+	);
+
+	it('refuses refreshSeconds unless operation-data is required, since an older Studio would read once and look live', () => {
+		const sections = [
+			{ type: 'stats', refreshSeconds: 30, items: [{ label: 'Live', value: summary }] },
+			builds({ refreshSeconds: 30 }),
+			table({ refreshSeconds: 30, requires: [] }),
+		];
+		expect(parseSections(sections)).toEqual([0, 1, 2].map(() =>
+			expect.objectContaining({
+				type: 'unsupported',
+				cause: 'unreadable',
+				reason:
+					"It has refreshSeconds but doesn't require operation-data, so an older Studio would read it once and look live.",
+			})
+		));
+		// The content's requires covers its sections.
+		const content = parseContent({ kind: 'sections', requires: ['operation-data'], sections });
+		expect(content.kind === 'sections' && content.sections.map((section) => section.type)).toEqual([
+			'stats',
+			'table',
+			'table',
+		]);
+	});
+
+	it('refuses two stats with one label, since each card is known by its label', () => {
+		expect(parseSection({
+			type: 'stats',
+			items: [{ label: 'Live', value: summary }, { label: 'Live', value: { kind: 'static', value: '1' } }],
+		})).toMatchObject({ type: 'unsupported', reason: 'Two of its items are labelled "Live".' });
+	});
+});
+
+describe('access.reads', () => {
+	it('reads the operations sections may send unasked, apart from the actions', () => {
+		const { access } = parsePage({
+			access: {
+				operations: ['client_purge'],
+				reads: ['client_summary'],
+				optional: { reads: ['client_audit'], operations: ['client_reset'] },
+			},
+		});
+		expect(access).toEqual({
+			role: undefined,
+			tables: undefined,
+			operations: ['client_purge'],
+			reads: ['client_summary'],
+			optional: { tables: undefined, operations: ['client_reset'], reads: ['client_audit'] },
+		});
+	});
+
+	it.each([
+		['reads', { reads: ['describe_all'] }],
+		['optional reads', { optional: { reads: ['search_by_value'] } }],
+	])("refuses Harper's own operations in %s, denying the page", (_label, raw) => {
+		expect(parsePage({ access: raw }).access).toEqual({
+			refused: [Object.values(raw)[0] instanceof Array ? 'describe_all' : 'search_by_value'],
+		});
+	});
+
+	it.each([['reads', { reads: 'client_summary' }], ['optional reads', { optional: { reads: [1] } }]])(
+		'denies the page when its %s are unreadable',
+		(_label, raw) => {
+			expect(parsePage({ access: raw }).access).toMatchObject({ unreadable: [expect.stringContaining('reads')] });
 		},
 	);
 });

@@ -347,6 +347,8 @@ function useTableRows(
 		// As long as Browse's reads: up to 1,001 rows shouldn't be read again on every refocus. The page's own
 		// writes invalidate it, and Refresh refetches regardless.
 		staleTime: 60_000,
+		// Drawn in the section's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
 		...refreshOptions(refreshSeconds),
 	});
 }
@@ -508,20 +510,40 @@ function StatDash({ reason }: { reason: string }) {
 	);
 }
 
+/**
+ * A value read before, drawn muted with why Studio couldn't read it again, so a refreshing stat whose
+ * reads now fail never passes off its last value as current.
+ */
+function StaleValue({ value, error }: { value: ReactNode; error: unknown }) {
+	return (
+		<>
+			<span className="text-muted-foreground">{value}</span>
+			<span className="mt-1 flex items-start gap-1 text-xs font-normal text-destructive break-words">
+				<TriangleAlertIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden />
+				<span>Out of date: Studio couldn't read it again. {describeError(error).message}</span>
+			</span>
+		</>
+	);
+}
+
 function CountValue({ value, dataSource, refreshSeconds }: {
 	value: Extract<StatValue, { kind: 'count' }>;
 	dataSource: ExtensionDataSource;
 	refreshSeconds: number | undefined;
 }) {
-	const { data, isError } = useQuery({
+	const { data, isError, error } = useQuery({
 		queryKey: [...tableQueryKey(dataSource, value.database, value.table), 'count', value.where ?? null],
 		queryFn: () => dataSource.count(value.database, value.table, value.where),
+		// Drawn in the stat's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
 		...refreshOptions(refreshSeconds),
 	});
 	if (!data) {
-		return <span className="text-muted-foreground">{isError ? '—' : '…'}</span>;
+		return isError
+			? <StatDash reason={describeError(error).message} />
+			: <span className="text-muted-foreground">…</span>;
 	}
-	return formatCount(data);
+	return isError ? <StaleValue value={formatCount(data)} error={error} /> : formatCount(data);
 }
 
 /** `operation-data`: one value from a registered operation's answer, as text, or a dash saying why not. */
@@ -537,7 +559,10 @@ function OperationValue({ value, dataSource, refreshSeconds }: {
 			? <StatDash reason={describeError(error).message} />
 			: <span className="text-muted-foreground">…</span>;
 	}
-	return 'text' in data ? data.text : <StatDash reason={data.problem} />;
+	if (!('text' in data)) {
+		return <StatDash reason={data.problem} />;
+	}
+	return isError ? <StaleValue value={data.text} error={error} /> : data.text;
 }
 
 /** A section's table is loaded only when its page declares reading it. */

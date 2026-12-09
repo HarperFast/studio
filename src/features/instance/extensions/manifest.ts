@@ -64,12 +64,19 @@ export interface ExtensionAccess {
 	 */
 	tables?: ExtensionTableGrant[];
 	/**
-	 * Operations the component registers itself (`server.registerOperation`) for its actions to send;
-	 * naming one of Harper's own (`HARPER_OPERATIONS`), table DML included, denies the page (`refused`).
-	 * They are super_user operations unless a role's `operations` allowlist names them, so a non-super
-	 * role qualifies only through its allowlist.
+	 * Operations the component registers itself (`server.registerOperation`) for its actions to send, each
+	 * only when the viewer asks; naming one of Harper's own (`HARPER_OPERATIONS`), table DML included,
+	 * denies the page (`refused`). They are super_user operations unless a role's `operations` allowlist
+	 * names them, so a non-super role qualifies only through its allowlist.
 	 */
 	operations?: string[];
+	/**
+	 * `operation-data`: operations the component registers that its sections may send without asking, on
+	 * view and on every refresh (stats, tables, charts, code). Kept apart from `operations`, so a section
+	 * can never send an action's operation unasked: list here only operations that just read. Checked like
+	 * `operations`, and one of Harper's own is refused the same way.
+	 */
+	reads?: string[];
 	/**
 	 * Grants the page may use without every viewer holding them: declared, so its sections may send them,
 	 * but not needed to see the page. A control that needs one appears only for roles that hold it, so
@@ -77,10 +84,10 @@ export interface ExtensionAccess {
 	 * `optional: {tables: [{…, actions: [insert, update, delete]}]}`), or an admin-only action can sit on
 	 * a page every reader sees.
 	 */
-	optional?: { tables?: ExtensionTableGrant[]; operations?: string[] };
+	optional?: { tables?: ExtensionTableGrant[]; operations?: string[]; reads?: string[] };
 	/**
-	 * Parser-produced, never written by a component: the Harper operations `operations` (or
-	 * `optional.operations`) names, which no page may send. Any entry denies the page to every role.
+	 * Parser-produced, never written by a component: the Harper operations `operations` or `reads` (or
+	 * their `optional` lists) name, which no page may send. Any entry denies the page to every role.
 	 */
 	refused?: string[];
 	/**

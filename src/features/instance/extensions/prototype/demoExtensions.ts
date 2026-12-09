@@ -227,7 +227,8 @@ const clientInsights: StudioExtensionManifest = {
 		icon: 'radio-tower',
 		placement: 'tab',
 		description: 'Live connections, the client builds in use, and which fields they still read.',
-		access: { operations: ['client_insights_summary', 'client_insights_fields'] },
+		// Reads: sections send these unasked, on view and on every refresh, so they only read.
+		access: { reads: ['client_insights_summary', 'client_insights_fields'] },
 		content: {
 			kind: 'sections',
 			sections: [

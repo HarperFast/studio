@@ -65,7 +65,7 @@ export function checkExtensionAccess(
 			missing.push(`${absent.join('/')} on ${grant.database}.${grant.table}`);
 		}
 	}
-	for (const operation of access?.operations ?? []) {
+	for (const operation of new Set([...(access?.operations ?? []), ...(access?.reads ?? [])])) {
 		if (!checkExtraOperationAllowed(permission, operation)) {
 			missing.push(`the ${operation} operation`);
 		}
@@ -178,7 +178,7 @@ function requestDatabase(request: Record<string, unknown>): string | undefined {
 
 /**
  * Whether Studio may send an action's request. It can reach only what its page declared (the tables and
- * actions in `access.tables`, the component operations it lists), never one of Harper's own operations
+ * actions in `access.tables`, the component operations `access.operations` lists, not `access.reads`), never one of Harper's own operations
  * beyond that table DML or a key from the request's envelope, and only what the viewer's role allows, so
  * a careless manifest cannot use Studio as a confused deputy for the rest of the cluster.
  */
@@ -222,7 +222,12 @@ export function checkPageRequest(
 		return { allowed: false, reason: `${operation} is one of Harper's own operations, which a page can't send` };
 	}
 	if (![...(access?.operations ?? []), ...(access?.optional?.operations ?? [])].includes(operation)) {
-		return { allowed: false, reason: `the ${operation} operation is not declared by this page` };
+		return {
+			allowed: false,
+			reason: [...(access?.reads ?? []), ...(access?.optional?.reads ?? [])].includes(operation)
+				? `the ${operation} operation is declared as a read, not an action`
+				: `the ${operation} operation is not declared by this page`,
+		};
 	}
 	return permission && checkExtraOperationAllowed(permission, operation)
 		? { allowed: true }
@@ -230,23 +235,43 @@ export function checkPageRequest(
 }
 
 /**
- * `operation-data`: whether a section may read from `request`, which Studio sends without asking and again
- * on every refresh. Only an operation the page's component registers, and only as {@link checkPageRequest}
- * allows it; never one of Harper's own, table DML included, which a section reads through its `database`
- * and `table` instead.
+ * `operation-data`: whether a section may read from `request`, which Studio sends without asking, on view
+ * and again on every refresh. Only an operation the page's component registers and lists in `access.reads`
+ * (or `optional.reads`): never one listed only for actions, so a section can't send an action unasked, and
+ * never one of Harper's own, table DML included, which a section reads through its `database` and `table`
+ * instead. Envelope keys and the viewer's role are checked as {@link checkPageRequest} checks them.
  */
 export function checkOperationRead(
 	permission: LocalRolePermission | undefined,
 	access: ExtensionAccess | undefined,
 	request: ExtensionRequest,
 ): { allowed: true } | { allowed: false; reason: string } {
-	if (HARPER_OPERATIONS.has(request.operation)) {
+	const problem = describeUnusableAccess(access);
+	if (problem) {
+		return { allowed: false, reason: `Studio won't send requests for this page. ${problem}` };
+	}
+	const envelope = ENVELOPE_KEYS.find((key) => Object.hasOwn(request, key));
+	if (envelope) {
+		return { allowed: false, reason: `a page's request can't set ${envelope}` };
+	}
+	const { operation } = request;
+	if (HARPER_OPERATIONS.has(operation)) {
 		return {
 			allowed: false,
-			reason: `${request.operation} is one of Harper's own operations, which a section can't read from`,
+			reason: `${operation} is one of Harper's own operations, which a section can't read from`,
 		};
 	}
-	return checkPageRequest(permission, access, request);
+	if (![...(access?.reads ?? []), ...(access?.optional?.reads ?? [])].includes(operation)) {
+		return {
+			allowed: false,
+			reason: [...(access?.operations ?? []), ...(access?.optional?.operations ?? [])].includes(operation)
+				? `the ${operation} operation is declared for actions, which Studio sends only when asked, not as a read`
+				: `the ${operation} operation is not declared by this page as a read`,
+		};
+	}
+	return permission && checkExtraOperationAllowed(permission, operation)
+		? { allowed: true }
+		: { allowed: false, reason: `your role cannot run ${operation}` };
 }
 
 /** What Studio says it will send, above the request itself in an action's confirmation. */

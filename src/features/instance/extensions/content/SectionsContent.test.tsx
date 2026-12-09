@@ -19,8 +19,8 @@ import {
 } from '@/features/instance/extensions/manifest';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import type { ColumnDef } from '@/lib/table';
-import { mutationErrorHandler } from '@/react-query/queryClient';
-import { focusManager, MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
+import { focusManager, MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
@@ -115,9 +115,10 @@ function testDataSource(): ExtensionDataSource {
 	};
 }
 
-// No retries, so a failed read shows at once. Mutation failures reach the app's global toast, unless they opt out.
+// No retries, so a failed read shows at once. Failures reach the app's global toast, unless they opt out.
 const testQueryClient = () =>
 	new QueryClient({
+		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -1316,7 +1317,7 @@ describe('SectionsContent form refetches', () => {
 });
 
 describe('SectionsContent operation data', () => {
-	const access: ExtensionAccess = { ...grant('Rule', 'read'), operations: ['client_summary'] };
+	const access: ExtensionAccess = { ...grant('Rule', 'read'), reads: ['client_summary'] };
 	const stat = (label: string, path: string, operation = 'client_summary'): StatsSection['items'][number] => ({
 		label,
 		value: { kind: 'operation', operation, path },
@@ -1391,6 +1392,26 @@ describe('SectionsContent operation data', () => {
 		logged.mockRestore();
 	});
 
+	it('shows a failed table read in its place, not as a toast as well', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.list).mockRejectedValue(new Error('Table is locked'));
+		vi.mocked(dataSource.count).mockRejectedValue(new Error('Count failed'));
+		renderSections(
+			[
+				section,
+				{ type: 'stats', items: [{ label: 'Rules', value: { kind: 'count', database: 'redirects', table: 'Rule' } }] },
+			],
+			ruleAccess,
+			undefined,
+			dataSource,
+		);
+		expect((await screen.findByRole('alert')).textContent).toContain('Table is locked');
+		expect(await screen.findByTitle('Count failed')).toBeTruthy();
+		expect(toast.error).not.toHaveBeenCalled();
+		logged.mockRestore();
+	});
+
 	it("never sends an operation the page doesn't declare, or one of Harper's own, saying so in their place", async () => {
 		const dataSource = renderSections([
 			{
@@ -1404,19 +1425,19 @@ describe('SectionsContent operation data', () => {
 			{ ...builds, title: 'Audit', source: { operation: 'client_audit' } },
 		], access);
 		expect(await screen.findByText((2318).toLocaleString())).toBeTruthy();
-		expect(screen.getByTitle('The client_secrets operation is not declared by this page.')).toBeTruthy();
+		expect(screen.getByTitle('The client_secrets operation is not declared by this page as a read.')).toBeTruthy();
 		expect(screen.getByTitle("Search_by_value is one of Harper's own operations, which a section can't read from."))
 			.toBeTruthy();
 		const note = screen.getByRole('note');
 		expect(note.textContent).toContain('Audit');
-		expect(note.textContent).toContain('The client_audit operation is not declared by this page.');
+		expect(note.textContent).toContain('The client_audit operation is not declared by this page as a read.');
 		expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
 		expect(dataSource.readOperation).toHaveBeenCalledWith({ operation: 'client_summary' });
 	});
 
 	it("doesn't send a read the viewer's role can't run, saying so", async () => {
 		const reader: LocalRolePermission = { super_user: false };
-		const dataSource = renderSections([builds], { optional: { operations: ['client_summary'] } }, reader);
+		const dataSource = renderSections([builds], { optional: { reads: ['client_summary'] } }, reader);
 		expect(screen.getByRole('note').textContent).toContain('Your role cannot run client_summary.');
 		await Promise.resolve();
 		expect(dataSource.readOperation).not.toHaveBeenCalled();
@@ -1494,6 +1515,45 @@ describe('SectionsContent operation data', () => {
 				expect(vi.mocked(dataSource.list).mock.calls.length).toBeGreaterThanOrEqual(3);
 				expect(vi.mocked(dataSource.count).mock.calls.length).toBeGreaterThanOrEqual(3);
 			});
+		});
+
+		it('marks a stat whose later reads fail as out of date, rather than passing off its last value', async () => {
+			const dataSource = testDataSource();
+			// Refused, so not retried first: a 5xx is retried, then marked the same way.
+			const silenced = vi.spyOn(console, 'error').mockImplementation(() => {});
+			vi.mocked(dataSource.readOperation).mockResolvedValueOnce(summary).mockRejectedValue(
+				refused('client_summary', 'Bad gateway'),
+			);
+			vi.mocked(dataSource.count).mockResolvedValueOnce({ count: 42, bound: 'exact' }).mockRejectedValue(
+				refused('describe_table', 'Count timed out'),
+			);
+			renderSections(
+				[{
+					type: 'stats',
+					refreshSeconds: fast,
+					items: [
+						stat('Live', 'connections.live'),
+						{ label: 'Rules', value: { kind: 'count', database: 'redirects', table: 'Rule' } },
+					],
+				}],
+				{ ...access, ...ruleAccess },
+				undefined,
+				dataSource,
+			);
+			expect(await screen.findByText((2318).toLocaleString())).toBeTruthy();
+			expect(
+				await screen.findByText(
+					"Out of date: Studio couldn't read it again. Bad gateway",
+					{},
+					{ timeout: 2_000 },
+				),
+			).toBeTruthy();
+			expect(await screen.findByText("Out of date: Studio couldn't read it again. Count timed out")).toBeTruthy();
+			// Still shown, but muted, beside why.
+			expect(screen.getByText((2318).toLocaleString()).className).toContain('text-muted-foreground');
+			expect(screen.getByText('42').className).toContain('text-muted-foreground');
+			expect(toast.error).not.toHaveBeenCalled();
+			silenced.mockRestore();
 		});
 
 		it('reads a section without refreshSeconds once', async () => {
