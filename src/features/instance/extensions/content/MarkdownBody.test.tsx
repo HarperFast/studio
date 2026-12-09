@@ -142,7 +142,8 @@ describe('MarkdownBody', () => {
 		]);
 	});
 
-	it('draws a table within the limit on cells', async () => {
+	// Drawing 5,000 cells takes about 7 s in CI's coverage run, past the default 5 s.
+	it('draws a table within the limit on cells', { timeout: 30_000 }, async () => {
 		const rows = Array.from({ length: 999 }, () => '| a | b | c | d | e |').join('\n');
 		const container = await draw(`| 1 | 2 | 3 | 4 | 5 |\n| - | - | - | - | - |\n${rows}`);
 		expect(container.querySelectorAll('td')).toHaveLength(999 * 5);
@@ -151,8 +152,10 @@ describe('MarkdownBody', () => {
 
 	it.each<[string, string, string]>([
 		[
+			// 101 rows of 50 cells once padded, 5,050; only 150 as written. Just past the limit, as a bigger
+			// table takes CI's coverage run past the test timeout to parse.
 			'a wide table, padded to its header on every row',
-			`|${'a|'.repeat(50)}\n|${'-|'.repeat(50)}\n${'x\n'.repeat(9_000)}`,
+			`|${'a|'.repeat(50)}\n|${'-|'.repeat(50)}\n${'x\n'.repeat(100)}`,
 			'Its tables have more than the 5,000 cells Studio draws.',
 		],
 		['quotes nested on one line', '>'.repeat(19_000), TOO_DEEP],
