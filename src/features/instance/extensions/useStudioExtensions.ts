@@ -91,14 +91,18 @@ export function useExtensionPages(): PlacedExtensionPage[] {
 	);
 }
 
-/** The pages a viewer may open in one placement, alphabetical. */
+/**
+ * The pages a viewer may open in one placement, grouped by component in name order. The sort is stable,
+ * so a component's pages keep the order it declares them in, and it decides how its own tabs read. The
+ * Config menu sorts its entries by name instead, in a Components group of their own.
+ */
 export function useVisibleExtensionPages(placement: ResolvedExtensionPage['placement']): PlacedExtensionPage[] {
 	const pages = useExtensionPages();
 	return useMemo(
 		() =>
 			pages
 				.filter((page) => page.placement === placement && page.verdict.allowed)
-				.sort((a, b) => a.name.localeCompare(b.name)),
+				.sort((a, b) => a.component.localeCompare(b.component)),
 		[pages, placement],
 	);
 }

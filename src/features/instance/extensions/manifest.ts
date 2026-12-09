@@ -35,8 +35,9 @@ export interface ExtensionPageManifest {
 	/** Any Lucide icon name (https://lucide.dev/icons). An unknown name falls back to a puzzle piece. */
 	icon: IconName | (string & {});
 	/**
-	 * `tab` adds a top-level tab beside Applications, Databases, …; `config` adds an entry to the Config
-	 * page's side menu, sorted alphabetically among the built-in entries.
+	 * `tab` adds a top-level tab after Applications, Databases, …, and before Config. A component's tabs
+	 * sit together in the order it declares them, and components follow one another by name. `config`
+	 * adds an entry to the Config page's side menu, in its Components group, sorted alphabetically.
 	 */
 	placement: 'tab' | 'config';
 	description?: string;

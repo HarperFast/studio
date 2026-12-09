@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { useStudioConfiguration } from '@/features/instance/extensions/useStudioExtensions';
+import { useStudioConfiguration, useVisibleExtensionPages } from '@/features/instance/extensions/useStudioExtensions';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -10,11 +10,12 @@ const harper = vi.hoisted(() => {
 	const state = {
 		signedIn: true,
 		registration: (): Promise<unknown> => Promise.resolve({ version: '5.4.0' }),
+		pages: [] as unknown[],
 		// The instance client, answering each operation the hook sends.
 		post: vi.fn(async (_path: string, body: { operation: string }) =>
 			body.operation === 'registration_info'
 				? { data: await state.registration() }
-				: { data: { navigation: { logs: 'tucked' }, pages: [] } }
+				: { data: { navigation: { logs: 'tucked' }, pages: state.pages } }
 		),
 	};
 	return state;
@@ -22,7 +23,7 @@ const harper = vi.hoisted(() => {
 
 vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ clusterId: 'clu-1' }) }));
 vi.mock('@/hooks/useAuth', () => {
-	const user = { username: 'admin' };
+	const user = { username: 'admin', role: { permission: { super_user: true } } };
 	return { useInstanceAuth: () => ({ user: harper.signedIn ? user : undefined }) };
 });
 vi.mock('@/config/useInstanceClient', () => {
@@ -34,16 +35,19 @@ vi.mock('@/config/useInstanceClient', () => {
 afterEach(() => {
 	harper.signedIn = true;
 	harper.registration = () => Promise.resolve({ version: '5.4.0' });
+	harper.pages = [];
 	harper.post.mockClear();
 });
 
-function renderConfiguration() {
+function renderWithQueries<T>(hook: () => T) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const wrapper = ({ children }: PropsWithChildren) => (
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 	);
-	return renderHook(() => useStudioConfiguration(), { wrapper });
+	return renderHook(hook, { wrapper });
 }
+
+const renderConfiguration = () => renderWithQueries(() => useStudioConfiguration());
 
 const sent = () => harper.post.mock.calls.map(([, body]) => (body as { operation: string }).operation);
 
@@ -102,6 +106,23 @@ describe('useStudioConfiguration', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(result.current.isPending).toBe(false);
 		expect(sent()).toEqual([]);
+	});
+});
+
+describe('useVisibleExtensionPages', () => {
+	const tab = (component: string, id: string, name: string) => ({ component, id, name, placement: 'tab' });
+
+	it("groups tabs by component name, keeping each component's declared order", async () => {
+		// Each component declares its tabs out of alphabetical order, and Harper lists `shipping` first.
+		harper.pages = [
+			tab('shipping', 'tracking', 'Tracking'),
+			tab('shipping', 'carriers', 'Carriers'),
+			tab('billing', 'invoices', 'Invoices'),
+			tab('billing', 'disputes', 'Disputes'),
+		];
+		const { result } = renderWithQueries(() => useVisibleExtensionPages('tab'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current.map((page) => page.name)).toEqual(['Invoices', 'Disputes', 'Tracking', 'Carriers']);
 	});
 });
 
