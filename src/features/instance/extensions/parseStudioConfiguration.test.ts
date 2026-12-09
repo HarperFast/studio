@@ -1145,7 +1145,8 @@ describe('action-io', () => {
 		['a number as text', { input: 'number', defaultValue: '30' }],
 		['infinity', { input: 'number', defaultValue: Number.POSITIVE_INFINITY }],
 		['a switch as text', { input: 'switch', defaultValue: 'yes' }],
-		['a number in a text input', { input: 'text', defaultValue: 8080 }],
+		['infinity in a text input', { input: 'text', defaultValue: Number.POSITIVE_INFINITY }],
+		['a switch in a text input', { input: 'text', defaultValue: true }],
 		['an option it lacks', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: 'week' }],
 		['a map for a select', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: { value: 7 } }],
 		['null', { input: 'text', defaultValue: null }],
@@ -1155,16 +1156,26 @@ describe('action-io', () => {
 		expect(action.inputs).toMatchObject([{ attribute: 'tag', defaultValue: undefined }]);
 	});
 
-	it("keeps a table's or form's field default as written, as Studio always has, but null as none", () => {
+	it('writes out a number default in a text input, as YAML reads `8080` as a number', () => {
+		expect(
+			actionOf({
+				...purge,
+				inputs: [
+					{ attribute: 'port', label: 'Port', input: 'text', defaultValue: 8080 },
+					{ attribute: 'note', label: 'Note', input: 'textarea', defaultValue: 1.5 },
+				],
+			}).inputs,
+		).toMatchObject([{ defaultValue: '8080' }, { defaultValue: '1.5' }]);
+	});
+
+	it("keeps a table's or form's field default as written, null included, as Studio always has", () => {
 		const fields = [
 			{ attribute: 'port', label: 'Port', input: 'text', defaultValue: 8080 },
 			{ attribute: 'ttl', label: 'TTL', input: 'number', defaultValue: '30' },
 			{ attribute: 'days', label: 'Days', input: 'select', options: [{ value: 3, label: 'Three' }], defaultValue: '3' },
 			{ attribute: 'note', label: 'Note', input: 'text', defaultValue: null },
 		];
-		const defaults = [{ defaultValue: 8080 }, { defaultValue: '30' }, { defaultValue: '3' }, {
-			defaultValue: undefined,
-		}];
+		const defaults = [{ defaultValue: 8080 }, { defaultValue: '30' }, { defaultValue: '3' }, { defaultValue: null }];
 		expect(parseSection(form({ fields }))).toMatchObject({ type: 'form', fields: defaults });
 		expect(parseSection(table({ fields }))).toMatchObject({ type: 'table', fields: defaults });
 	});

@@ -776,16 +776,16 @@ function parseField(raw: unknown, index: number): ExtensionField | UnsupportedNo
 		placeholder: text(raw.placeholder, 120),
 		required: raw.required === true,
 		options,
-		// Kept as written, as Studio always has: a table's or form's is what Add writes. A null left in YAML is none.
-		defaultValue: raw.defaultValue === null ? undefined : raw.defaultValue,
+		defaultValue: raw.defaultValue,
 	};
 }
 
 /**
  * An action input, its default kept only if its input holds it, so the request shown before Send is what's
  * sent: a select's is the option it matches as text (YAML writes `3` and `"3"` alike), sent as that option's
- * value; a number's a finite number; a switch's true or false; any other's text. Anything else is dropped,
- * leaving the input empty.
+ * value; a number's a finite number; a switch's true or false; any other's text, a finite number written
+ * out as text (YAML reads `8080` as a number). Anything else, `null` included, is dropped, leaving the input
+ * empty.
  */
 function fitDefault(field: ExtensionField): ExtensionField {
 	const { defaultValue: value, input, options } = field;
@@ -803,7 +803,11 @@ function fitDefault(field: ExtensionField): ExtensionField {
 			fitted = typeof value === 'boolean' ? value : undefined;
 			break;
 		default:
-			fitted = typeof value === 'string' ? value : undefined;
+			fitted = typeof value === 'string'
+				? value
+				: typeof value === 'number' && Number.isFinite(value)
+				? String(value)
+				: undefined;
 	}
 	return fitted === value ? field : { ...field, defaultValue: fitted };
 }

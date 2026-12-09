@@ -1978,9 +1978,6 @@ describe('SectionsContent action inputs and results', () => {
 		Object.defineProperty(limit, 'validity', { configurable: true, value: { valid: false, badInput: true } });
 		submit(dialog, 'Purge by tag');
 		expect((await within(dialog).findByRole('alert')).textContent).toBe('Limit needs a number.');
-		Object.defineProperty(limit, 'validity', { configurable: true, value: { valid: false, stepMismatch: true } });
-		submit(dialog, 'Purge by tag');
-		expect((await within(dialog).findByRole('alert')).textContent).toBe('Limit needs a whole number.');
 		expect(dataSource.send).not.toHaveBeenCalled();
 		Reflect.deleteProperty(limit, 'validity');
 		submit(dialog, 'Purge by tag');
@@ -1991,6 +1988,17 @@ describe('SectionsContent action inputs and results', () => {
 				origin: 'https://shop.example.com',
 			})
 		);
+	});
+
+	it("sends a fraction typed into a number input, as Studio's forms do", async () => {
+		const dataSource = testDataSource();
+		const dialog = open({ ...purge, inputs: [{ attribute: 'limit', label: 'Limit', input: 'number' }] }, dataSource);
+		fireEvent.change(within(dialog).getByLabelText('Limit'), { target: { value: '1.5' } });
+		submit(dialog, 'Purge by tag');
+		await waitFor(() =>
+			expect(dataSource.send).toHaveBeenCalledWith({ operation: 'cache_purge', scope: 'tag', limit: 1.5 })
+		);
+		expect(within(dialog).queryByRole('alert')).toBeNull();
 	});
 
 	it('sends on Enter in an input, unless the action asks first, which takes a click and says so', async () => {

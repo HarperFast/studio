@@ -1395,8 +1395,8 @@ function isAbsoluteUrl(value: string): boolean {
 
 /**
  * Why an input holds what its type can't, as a browser checks a form's on submit, or undefined: a `url`
- * input that isn't a full address, or a `number` one that isn't a number, or is a fraction where whole
- * numbers step. An action's dialog holds no form (a table result's pagination holds one), so Send checks.
+ * input that isn't a full address, or a `number` one that isn't a number. An action's dialog holds no form
+ * (a table result's pagination holds one), so Send checks.
  */
 function invalidInput(fields: ExtensionField[], values: ExtensionRecord, idPrefix: string): string | undefined {
 	for (const field of fields) {
@@ -1411,9 +1411,6 @@ function invalidInput(fields: ExtensionField[], values: ExtensionRecord, idPrefi
 		}
 		if (field.input === 'number' && validity?.badInput) {
 			return `${field.label} needs a number.`;
-		}
-		if (field.input === 'number' && validity?.stepMismatch) {
-			return `${field.label} needs a whole number.`;
 		}
 	}
 	return undefined;

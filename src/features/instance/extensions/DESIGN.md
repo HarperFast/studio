@@ -237,10 +237,11 @@ component in another repo is written against these names, so they don't change.
   (`ExtensionFields`, as a table's dialog and a settings form draw them), each sending its value as the
   request's key named by its `attribute`; one left empty isn't sent. An input's `defaultValue` is kept
   only if its input holds it (one of a select's options, matched as text, `3` or `"3"`, and sent as the
-  option's value; a finite number; true or false; or text), and otherwise dropped, so the input starts
-  empty and the request shown before Send says what is sent. A table's or form's field keeps its default
-  as written, as Studio always has, since dropping it would quietly change what Add writes; anywhere, a
-  `null` default is none. An input can't name `operation`, a key the request already sets, or an envelope key, so what
+  option's value; a finite number; true or false; or text, a finite number written out as text, since
+  YAML reads `8080` as a number), and otherwise dropped, `null` included, so the input starts empty and
+  the request shown before Send says what is sent. A table's or form's field keeps its default as
+  written, `null` included, as Studio always has, since changing it would quietly change what Add
+  writes. An input can't name `operation`, a key the request already sets, or an envelope key, so what
   the manifest fixes stays fixed and the request is still bounded by `checkPageRequest`, which runs on the
   filled-in request when it is drawn (disabling Send, saying why) and again in `declaredDataSource` when
   it is sent. Such an action always opens a dialog: the author's `confirm`, the inputs, and the literal
@@ -251,8 +252,8 @@ component in another repo is written against these names, so they don't change.
   and a live region tells a screen reader it arrived, once: an answer Studio can't show is a note, not a
   second live region. One without a result closes once it succeeds. The dialog holds no `<form>`, since
   a table result's pagination holds one (a test draws the real table), so Send does what a browser does
-  for a form: a `url` input must hold a full address, and a `number` one a whole number (the input's
-  `badInput` and `stepMismatch`), or Send says why in place. The request, its inputs and its outcome live with the button, not the dialog, so
+  for a form: a `url` input must hold a full address, and a `number` one a number (the input's
+  `badInput`), or Send says why in place. A fraction is sent as typed, as Studio's forms send one. The request, its inputs and its outcome live with the button, not the dialog, so
   closing the dialog mid-request neither drops the outcome nor allows a second send: reopened, it shows
   the request still running, and one that settles while it's closed is a toast, with "Show result" for a
   result. A success shows first and then reads again what component pages show (`extension-table` and
