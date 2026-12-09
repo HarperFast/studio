@@ -13,7 +13,7 @@ export interface ChartPoints {
 	data: SeriesData;
 	/** Records left out because Studio couldn't read their time. */
 	skipped: number;
-	/** Records left out of the drawn window because a later record in the answer has the same time. */
+	/** Records left out because a later record in the answer has the same time, of the times drawn. */
 	repeated: number;
 	/** More records had a time than the chart draws; the latest {@link EXTENSION_ROW_LIMIT} are drawn. */
 	truncated: boolean;
@@ -25,22 +25,49 @@ const MAX_TIME = 8.64e15;
 /**
  * ECMAScript's Date Time String Format, from a full date: `YYYY-MM-DD`, then optionally `THH:mm`, `:ss`,
  * `.sss`, and `Z` or `±HH:mm`. Every browser parses exactly this alike; `Date.parse` reads much more, each
- * engine its own way (V8 takes "build 7" as a date in 2001), so a string must be this first.
+ * engine its own way (V8 takes "build 7" as a date in 2001), so a string must be this first. Two common
+ * departures are read too, rewritten into it: one to nine digits of a second, which Python's `isoformat()`,
+ * Postgres and Go write as six or nine, cut or padded to three; and an offset written `+HHMM`.
  */
-const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{3})?)?(?:Z|[+-](\d{2}):(\d{2}))?)?$/;
+const DATE_TIME =
+	/^(?<date>(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2}))(?:T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?)?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):?(?<offsetMinute>\d{2}))?)?$/;
 
-/** Whether a date string's parts name a real moment: no 30 February, which `Date` rolls into March. */
-function realDate(parts: RegExpExecArray): boolean {
-	const [year, month, day, hour = 0, minute = 0, second = 0] = parts.slice(1, 7).map((part) =>
-		part === undefined ? undefined : Number(part)
-	) as number[];
-	const [offsetHours = 0, offsetMinutes = 0] = parts.slice(7, 9).map(Number).filter(Number.isFinite);
+/**
+ * A date string in ECMAScript's format naming a real moment, rewritten into that format exactly, or
+ * undefined: no 30 February, which `Date` rolls into March, so its parts are read back.
+ */
+function standardDateTime(value: string): string | undefined {
+	const parts = DATE_TIME.exec(value)?.groups;
+	if (!parts) {
+		return undefined;
+	}
+	const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = [
+		parts.year,
+		parts.month,
+		parts.day,
+		parts.hour,
+		parts.minute,
+		parts.second,
+		parts.offsetHour,
+		parts.offsetMinute,
+	].map((part) => (part === undefined ? 0 : Number(part)));
 	const date = new Date(0);
 	date.setUTCFullYear(year, month - 1, day);
 	date.setUTCHours(hour, minute, second);
-	return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+	const real = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 		&& date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second
-		&& offsetHours <= 23 && offsetMinutes <= 59;
+		&& offsetHour <= 23 && offsetMinute <= 59;
+	if (!real) {
+		return undefined;
+	}
+	if (parts.hour === undefined) {
+		return parts.date;
+	}
+	const seconds = parts.second === undefined
+		? ''
+		: `:${parts.second}${parts.fraction === undefined ? '' : `.${parts.fraction.slice(0, 3).padEnd(3, '0')}`}`;
+	const zone = parts.sign === undefined ? parts.zone ?? '' : `${parts.sign}${parts.offsetHour}:${parts.offsetMinute}`;
+	return `${parts.date}T${parts.hour}:${parts.minute}${seconds}${zone}`;
 }
 
 /**
@@ -54,8 +81,8 @@ export function readTime(value: unknown): number | undefined {
 	if (typeof value === 'number') {
 		time = value;
 	} else if (typeof value === 'string') {
-		const parts = DATE_TIME.exec(value);
-		time = parts && realDate(parts) ? Date.parse(value) : Number.NaN;
+		const standard = standardDateTime(value);
+		time = standard === undefined ? Number.NaN : Date.parse(standard);
 	}
 	return Number.isFinite(time) && Math.abs(time) <= MAX_TIME ? time : undefined;
 }
@@ -123,37 +150,40 @@ export function readChartPoints(
 	records: readonly ExtensionRecord[],
 	{ x, series }: Pick<ChartSection, 'x' | 'series'>,
 ): ChartPoints {
-	const kept = new Map<number, ExtensionRecord>();
+	// Each time kept, with its last record and how many earlier ones it replaced.
+	const kept = new Map<number, { record: ExtensionRecord; replaced: number }>();
 	const times = new EarliestFirst();
 	let skipped = 0;
-	let repeated = 0;
 	let truncated = false;
 	for (const record of records) {
 		const time = readTime(attributeValue(record, x));
+		const keeping = time === undefined ? undefined : kept.get(time);
 		if (time === undefined) {
 			skipped++;
-		} else if (kept.has(time)) {
-			repeated++;
-			kept.set(time, record);
+		} else if (keeping) {
+			keeping.record = record;
+			keeping.replaced++;
 		} else if (times.size < EXTENSION_ROW_LIMIT) {
 			times.push(time);
-			kept.set(time, record);
+			kept.set(time, { record, replaced: 0 });
 		} else {
 			truncated = true;
 			if (time > times.earliest) {
+				// The earliest time leaves, with the records it replaced: they aren't drawn for being repeated.
 				kept.delete(times.replaceEarliest(time));
-				kept.set(time, record);
+				kept.set(time, { record, replaced: 0 });
 			}
 		}
 	}
 	const drawn = [...kept].sort(([a], [b]) => a - b);
+	const repeated = drawn.reduce((count, [, { replaced }]) => count + replaced, 0);
 	return {
 		data: {
 			series: series.map(({ attribute, label }, index) => ({
 				key: `s${index}`,
 				label,
 				color: NODE_PALETTE[index % NODE_PALETTE.length],
-				points: drawn.map(([time, record]) => {
+				points: drawn.map(([time, { record }]) => {
 					const value = attributeValue(record, attribute);
 					return { x: time, y: typeof value === 'number' && Number.isFinite(value) ? value : null };
 				}),

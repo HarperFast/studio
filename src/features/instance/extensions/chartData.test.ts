@@ -10,6 +10,18 @@ describe('readTime', () => {
 		['an ISO 8601 time with an offset', '2026-12-08T10:00:00+05:30', Date.UTC(2026, 11, 8, 4, 30)],
 		['an ISO 8601 time with milliseconds', '2026-12-08T10:00:00.123Z', Date.UTC(2026, 11, 8, 10, 0, 0, 123)],
 		['an ISO 8601 time to the minute', '2026-12-08T10:00Z', Date.UTC(2026, 11, 8, 10)],
+		[
+			"microseconds, as Python's isoformat() and Postgres write them",
+			'2026-12-08T10:00:00.123456+00:00',
+			Date.UTC(2026, 11, 8, 10, 0, 0, 123),
+		],
+		[
+			"nanoseconds, as Go's RFC3339Nano writes them",
+			'2026-12-08T10:00:00.999999999Z',
+			Date.UTC(2026, 11, 8, 10, 0, 0, 999),
+		],
+		['a tenth of a second', '2026-12-08T10:00:00.1Z', Date.UTC(2026, 11, 8, 10, 0, 0, 100)],
+		['an offset without a colon', '2026-12-08T10:00:00+0530', Date.UTC(2026, 11, 8, 4, 30)],
 		['an ISO 8601 date', '2026-12-08', Date.UTC(2026, 11, 8)],
 		['a leap day', '2028-02-29', Date.UTC(2028, 1, 29)],
 		['the last time a Date holds', 8.64e15, 8.64e15],
@@ -32,8 +44,9 @@ describe('readTime', () => {
 		['a leap day in a common year', '2026-02-29'],
 		['an hour past the day', '2026-12-08T24:00:00Z'],
 		['a space before the time, which engines read differently', '2026-12-08 10:00:00Z'],
-		['microseconds', '2026-12-08T10:00:00.123456Z'],
-		['an offset without a colon', '2026-12-08T10:00:00+0530'],
+		['ten digits of a second', '2026-12-08T10:00:00.1234567890Z'],
+		['a fraction without seconds', '2026-12-08T10:00.5Z'],
+		['an offset of hours alone', '2026-12-08T10:00:00+05'],
 		['an offset past a day', '2026-12-08T10:00:00+25:00'],
 		["toUTCString()'s form", 'Tue, 08 Dec 2026 10:00:00 GMT'],
 		['nothing', undefined],
@@ -135,11 +148,11 @@ describe('readChartPoints', () => {
 	it('keeps the last of records sharing a time among the latest, however full the window', () => {
 		const records = Array.from({ length: EXTENSION_ROW_LIMIT }, (_, index) => ({ time: index, live: index }));
 		const { data, repeated, truncated } = readChartPoints(
-			[...records, { time: 0, live: -1 }, { time: 5_000, live: 5 }],
+			[...records, { time: 0, live: -1 }, { time: 1, live: -2 }, { time: 5_000, live: 5 }],
 			chart,
 		);
-		// The repeat replaced time 0, and then time 0, the earliest, gave way to 5,000.
-		expect(data.series[0].points[0]).toEqual({ x: 1, y: 1 });
+		// Times 0 and 1 were each repeated; then 0, the earliest, gave way to 5,000, so only 1's repeat counts.
+		expect(data.series[0].points[0]).toEqual({ x: 1, y: -2 });
 		expect(data.series[0].points.at(-1)).toEqual({ x: 5_000, y: 5 });
 		expect([repeated, truncated]).toEqual([1, true]);
 	});

@@ -144,14 +144,17 @@ component in another repo is written against these names, so they don't change.
   `table`, `primaryKey?`, asking only for the key, `x` and the series' attributes). Each record is one
   point: `x` names its time, epoch milliseconds or a string in ECMAScript's Date Time String Format
   (`YYYY-MM-DD`, then optionally `THH:mm`, `:ss`, `.sss`, and `Z` or `±HH:mm`), the one form every
-  engine parses alike, and `series` (one to ten, each with its own palette colour, kept as a stack
+  engine parses alike, also read with one to nine digits of a second (Python's `isoformat()`, Postgres
+  and Go write six or nine), cut or padded to three, or an offset written `+HHMM`, both rewritten into
+  that form before `Date.parse`; and `series` (one to ten, each with its own palette colour, kept as a stack
   reorders its bands by size) each a number attribute to plot with its label. A record without such a
   time is left out and counted: one past the range a `Date` holds (epoch nanoseconds, say), a string that
-  merely parses (`Date.parse` reads "build 7" as 2001, and a space before the time, microseconds or
-  `+0100` differently in each engine), a date that doesn't exist (`2026-02-30`, which `Date` rolls into
+  merely parses (`Date.parse` reads "build 7" as 2001, and a space before the time differently in each
+  engine), a date that doesn't exist (`2026-02-30`, which `Date` rolls into
   March, is caught by reading its parts back), or `toUTCString()`'s form. Epoch seconds aren't
   recognised: a number is milliseconds, so they draw in January 1970. Of records sharing a time only the
-  last in the answer is drawn, also counted, so a line and a stack agree. A series value that isn't a
+  last in the answer is drawn, so a line and a stack agree, and those it replaced are counted, for the
+  times drawn only. A series value that isn't a
   finite number is a gap, so nothing from a record reaches the page except as a number. A chart draws at
   most `EXTENSION_ROW_LIMIT` points: an operation's latest by time, whatever order it answers in, found in
   one pass with a heap of that many so no answer is sorted whole, or a table's first in primary key order,
