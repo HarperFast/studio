@@ -1,6 +1,7 @@
 import { HARPER_OPERATIONS } from '@/features/instance/extensions/harperOperations';
 import {
 	type ActionsSection,
+	type ChartSection,
 	type ExtensionAccess,
 	type ExtensionAction,
 	type ExtensionColumn,
@@ -10,6 +11,7 @@ import {
 	type ExtensionSection,
 	type ExtensionTableGrant,
 	type FormSection,
+	MAX_CHART_SERIES,
 	type OperationSource,
 	type OperationTableSection,
 	REFRESH_MAX_SECONDS,
@@ -67,6 +69,8 @@ const PAGE_ID = /^[a-z0-9-]{1,64}$/;
 const TABLE_ACTIONS = new Set<string>(['read', 'insert', 'update', 'delete']);
 const FIELD_INPUTS = new Set<string>(['text', 'url', 'number', 'textarea', 'select', 'switch']);
 const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime']);
+const CHART_STYLES = new Set<string>(['line', 'stacked-area']);
+const CHART_FORMATS = new Set<string>(['number', 'count', 'percent', 'bytes', 'duration']);
 const ACCESS_KEYS = new Set<string>(['role', 'tables', 'operations', 'reads', 'optional']);
 const GRANT_KEYS = new Set<string>(['database', 'table', 'actions']);
 /** Keys `access.optional` can never use; any other it doesn't know is ignored. */
@@ -361,6 +365,8 @@ function readSection(
 			return parseStats(raw, requires);
 		case 'table':
 			return parseTable(raw, title, description, requires);
+		case 'chart':
+			return parseChart(raw, title, description);
 		case 'form':
 			return parseForm(raw, title, description);
 		case 'actions':
@@ -532,6 +538,80 @@ function parseOperationTable(
 		return refresh;
 	}
 	return { type: 'table', title, description, source, columns, ...refresh };
+}
+
+/** `chart`: values over time, from a registered operation or a declared table. */
+function parseChart(
+	raw: Record<string, unknown>,
+	title: string | undefined,
+	description: string | undefined,
+): ChartSection | UnsupportedNotice {
+	// A style this Studio doesn't know would mean something else drawn as lines, so it waits for a newer one.
+	if (raw.style !== undefined && (typeof raw.style !== 'string' || !CHART_STYLES.has(raw.style))) {
+		return unknownName(raw.style, 'chart style');
+	}
+	let points: { source: OperationSource } | Pick<TableSection, 'database' | 'table' | 'primaryKey'>;
+	if (raw.source !== undefined) {
+		if (raw.database !== undefined || raw.table !== undefined || raw.primaryKey !== undefined) {
+			return unreadable('It names both a source and a table, and reads from one or the other.');
+		}
+		if (!isRecord(raw.source)) {
+			return unreadable("Its source isn't a map.");
+		}
+		const source = parseOperationRead(raw.source, 'source');
+		if (isNotice(source)) {
+			return source;
+		}
+		points = { source };
+	} else {
+		if (raw.database === undefined && raw.table === undefined) {
+			return unreadable('It names neither a source nor a database and table to read its points from.');
+		}
+		const target = parseTarget(raw);
+		if (isNotice(target)) {
+			return target;
+		}
+		points = target;
+	}
+	if (typeof raw.x !== 'string' || !raw.x) {
+		return unreadable("It doesn't name the attribute holding each point's time.");
+	}
+	if (!Array.isArray(raw.series) || !raw.series.length) {
+		return unreadable('It has no series to draw.');
+	}
+	if (raw.series.length > MAX_CHART_SERIES) {
+		return unreadable(`It has ${raw.series.length} series, and Studio draws at most ${MAX_CHART_SERIES}.`);
+	}
+	const series = parseAll(raw.series, (entry) => {
+		const label = isRecord(entry) ? text(entry.label, 60) : undefined;
+		return isRecord(entry) && typeof entry.attribute === 'string' && entry.attribute && label
+			? { attribute: entry.attribute, label }
+			: undefined;
+	});
+	if (!series) {
+		return unreadable('Each of its series needs an attribute and a label.');
+	}
+	// A chart needn't require operation-data to refresh: every Studio that draws one refreshes it, and one
+	// without `chart` draws a placeholder rather than reading it once.
+	const refresh = parseRefresh(raw.refreshSeconds, ['operation-data']);
+	if (isNotice(refresh)) {
+		return refresh;
+	}
+	return {
+		type: 'chart',
+		title,
+		description,
+		...(raw.style === undefined ? {} : { style: raw.style as ChartSection['style'] }),
+		...points,
+		x: raw.x,
+		series,
+		// Like a column's: one this Studio doesn't know is drawn plainly, and a chart only displays.
+		...(typeof raw.format === 'string' && CHART_FORMATS.has(raw.format)
+			? { format: raw.format as ChartSection['format'] }
+			: {}),
+		...(text(raw.unit, 16) === undefined ? {} : { unit: text(raw.unit, 16) }),
+		...refresh,
+	};
 }
 
 function parseColumns(raw: unknown): ExtensionColumn[] | UnsupportedNotice {

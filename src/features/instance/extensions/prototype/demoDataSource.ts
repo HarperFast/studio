@@ -31,6 +31,13 @@ const tables: Record<string, ExtensionRecord[]> = {
 		page('p4', '/docs/getting-started', 'fresh', 0.9, 97),
 		page('p5', '/customers', 'rendering', 5.5, 0),
 	],
+	// Hourly load for the last two days: an ISO 8601 hour, as a component might store it, and requests per second.
+	'insights.Load': Array.from({ length: 48 }, (_, index) => {
+		const at = Math.floor(now / hour) * hour - (47 - index) * hour;
+		const daily = Math.sin(((at / hour) % 24 - 9) / 24 * 2 * Math.PI);
+		const meanRps = Math.round(180 + 140 * daily + (index % 5) * 9);
+		return { id: `l${index}`, hour: new Date(at).toISOString(), meanRps, peakRps: Math.round(meanRps * 1.6 + 25) };
+	}),
 	'cache.Stat': Array.from({ length: 24 }, (_, index) => ({
 		id: `h${index}`,
 		hour: index,
@@ -88,6 +95,20 @@ function clientInsightsSummary() {
 		},
 		fields: { removable: fields.filter((field) => field.removable).length },
 	};
+}
+
+/** What `client_insights_history` answers: connections every 15 minutes, by platform, over `hours`. */
+function connectionHistory(hours: number) {
+	const step = 15 * minute;
+	const end = Math.floor(Date.now() / step) * step;
+	const count = Math.max(1, Math.min(Math.round(hours * 4), 7 * 24 * 4));
+	return Array.from({ length: count }, (_, index) => {
+		const time = end - (count - 1 - index) * step;
+		const connections = liveConnections(time);
+		const ios = Math.round(connections * 0.38);
+		const android = Math.round(connections * 0.45);
+		return { time, connections, ios, android, web: connections - ios - android };
+	});
 }
 
 function fieldUsage() {
@@ -176,6 +197,8 @@ export const demoDataSource: ExtensionDataSource = {
 				return clientInsightsSummary();
 			case 'client_insights_fields':
 				return fieldUsage();
+			case 'client_insights_history':
+				return connectionHistory(typeof request.hours === 'number' ? request.hours : 24);
 		}
 		throw new Error(`The demo cluster does not implement ${request.operation}`);
 	},

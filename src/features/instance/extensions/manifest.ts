@@ -113,8 +113,9 @@ export interface ExtensionTableGrant {
  * guessing. A name joins in the change that draws it:
  *
  * - `operation-data`: a stat item of kind `operation`, a table section's `source`, and `refreshSeconds`.
+ * - `chart`: a time-series section (`type: chart`), drawn as lines or stacked areas.
  */
-export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>(['operation-data']);
+export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>(['operation-data', 'chart']);
 
 /**
  * Parser-produced, never written by a component: what Studio shows in place of a description it can't
@@ -151,6 +152,7 @@ export type ExtensionSection =
 	| StatsSection
 	| TableSection
 	| OperationTableSection
+	| ChartSection
 	| FormSection
 	| ActionsSection
 	| UnsupportedSection;
@@ -264,6 +266,59 @@ export interface OperationTableSection extends RequiresCapabilities, Refreshes {
 	description?: string;
 	source: OperationSource;
 	columns: ExtensionColumn[];
+}
+
+/** The most series a chart draws, one per colour of Studio's chart palette. */
+export const MAX_CHART_SERIES = 10;
+
+/**
+ * `chart`: values over time, drawn with the Status tab's charts. Its points are the records a registered
+ * operation answers with (`source`, read as `operation-data` reads one, so the page lists the operation in
+ * `access.reads`, and the section should list that capability too), or the rows of a table the page
+ * declares reading (`database` and `table`). Each record is a point: `x` names the attribute holding its
+ * time, and each of `series` a number to plot. A record without a time Studio can read is left out, and
+ * the chart says how many were; so is one sharing its time with a later record, and a series value that
+ * isn't a number is a gap. A chart draws at most `EXTENSION_ROW_LIMIT` points: from an operation the latest
+ * by time, in whatever order it answers, from a table the first rows it reads in primary key
+ * order, which with random keys such as UUIDs is a sample across time. History is better charted through
+ * an operation that answers with the window to show.
+ */
+export type ChartSection =
+	& ChartBase
+	& (
+		| { source: OperationSource; database?: undefined; table?: undefined; primaryKey?: undefined }
+		| { database: string; table: string; primaryKey?: string; source?: undefined }
+	);
+
+interface ChartBase extends RequiresCapabilities, Refreshes {
+	type: 'chart';
+	title?: string;
+	description?: string;
+	/** `line` (the default) draws each series on its own; `stacked-area` stacks them, as parts of a whole. */
+	style?: 'line' | 'stacked-area';
+	/**
+	 * The attribute holding each point's time: epoch milliseconds, or a string in ECMAScript's Date Time
+	 * String Format, which every browser reads alike: `2026-12-08`, `2026-12-08T10:00Z`,
+	 * `2026-12-08T10:00:00.000+01:00` (`Date.toISOString()` writes it). One to nine digits of a second
+	 * (Python's `isoformat()` and Postgres write six, Go nine) are read to the millisecond, and an offset
+	 * may be written `+0100`. As ECMAScript reads them, a time without an offset is in the viewer's own time
+	 * zone, so write `Z` or an offset (Python's `isoformat()` of a naive `datetime` writes none), while a date
+	 * alone is midnight UTC. Anything else is no time and is left out: a space before the time, a date that
+	 * doesn't exist (`2026-02-30`), `toUTCString()`'s form, or a label like "build 7". Epoch seconds aren't recognised: a
+	 * number is read as milliseconds, so they draw in January 1970. Nothing past what a `Date` holds, such
+	 * as epoch nanoseconds, is a time either.
+	 */
+	x: string;
+	/** What to plot, each a number attribute of the records; at most {@link MAX_CHART_SERIES}. */
+	series: { attribute: string; label: string }[];
+	/**
+	 * How the axis and tooltip write a value: `number` (the default) as it is, `count` shortened (`1.2k`),
+	 * `percent` a fraction as a percentage (0.25 as `25%`), `bytes` in B, KB, MB…, `duration` milliseconds as
+	 * a duration. One this Studio doesn't know is drawn as `number`; a chart only displays, so that's safe.
+	 */
+	format?: 'number' | 'count' | 'percent' | 'bytes' | 'duration';
+	/** Written after each value, as in `/s`. */
+	unit?: string;
 }
 
 /**

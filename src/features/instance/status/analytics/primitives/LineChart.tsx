@@ -41,6 +41,8 @@ interface Props {
 	 *  flex column with a definite height (e.g. h-[90vh]) for this to
 	 *  resolve to a real pixel size. */
 	fillParent?: boolean;
+	/** Labels the x-axis's ticks; the time of day ({@link formatAxisTick}) when omitted. */
+	xTickFormatter?: (timestamp: number) => string;
 }
 
 type DualAxis = { left: AxisSpec; right?: AxisSpec };
@@ -67,7 +69,7 @@ function composeAriaLabel(data: SeriesData): string {
 }
 
 export function LineChart(
-	{ data, yAxis, height = 240, ariaLabel, hideLegend, xDomain, fillParent }: Props,
+	{ data, yAxis, height = 240, ariaLabel, hideLegend, xDomain, fillParent, xTickFormatter }: Props,
 ) {
 	// Sync crosshairs/tooltips across every cartesian chart on the current
 	// Status tab. `fillParent` is only ever set by the expand-to-fullscreen
@@ -134,7 +136,7 @@ export function LineChart(
 							domain={xDomain ?? ['dataMin', 'dataMax']}
 							allowDataOverflow={!!xDomain}
 							allowDuplicatedCategory={false}
-							tickFormatter={formatAxisTick}
+							tickFormatter={xTickFormatter ?? formatAxisTick}
 							stroke={chartColors.axisColor}
 							tick={{ fontSize: 11 }}
 						/>

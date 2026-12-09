@@ -9,6 +9,7 @@ import {
 	UnconfirmedWriteError,
 } from '@/features/instance/extensions/dataSource';
 import {
+	type ChartSection,
 	type ExtensionAccess,
 	type ExtensionSection,
 	type ExtensionTableGrant,
@@ -17,6 +18,8 @@ import {
 	type StatsSection,
 	type TableSection,
 } from '@/features/instance/extensions/manifest';
+import { NODE_PALETTE } from '@/features/instance/status/analytics/lib/nodeColors';
+import type { SeriesData } from '@/features/instance/status/analytics/types/analytics';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import type { ColumnDef } from '@/lib/table';
 import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
@@ -27,8 +30,29 @@ import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const table = vi.hoisted(() => ({ columns: [] as ColumnDef<ExtensionRecord>[] }));
+interface DrawnChart {
+	ariaLabel: string;
+	data: SeriesData;
+	yAxis?: unknown;
+	xTickFormatter?: (timestamp: number) => string;
+}
+const charts = vi.hoisted(() => ({ drawn: [] as { kind: string; props: DrawnChart }[] }));
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() } }));
+
+// Recharts draws nothing in jsdom, so each chart records what it was given.
+vi.mock('@/features/instance/status/analytics/primitives/LineChart', () => ({
+	LineChart: (props: DrawnChart) => {
+		charts.drawn.push({ kind: 'line', props });
+		return <div role="img" aria-label={props.ariaLabel} />;
+	},
+}));
+vi.mock('@/features/instance/status/analytics/primitives/StackedAreaChart', () => ({
+	StackedAreaChart: (props: DrawnChart) => {
+		charts.drawn.push({ kind: 'stacked-area', props });
+		return <div role="img" aria-label={props.ariaLabel} />;
+	},
+}));
 
 vi.mock('@/components/SimpleBrowseDataTable', () => ({
 	SimpleBrowseDataTable: ({ columns, data, onRowClick, children }: {
@@ -69,6 +93,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	charts.drawn = [];
 });
 
 const section: TableSection = {
@@ -448,13 +473,13 @@ describe('SectionsContent placeholders', () => {
 	it('draws a placeholder section as a note in its place, saying why', () => {
 		renderSections([
 			{ type: 'text', body: 'Before' },
-			{ type: 'unsupported', title: 'Traffic', cause: 'newer-studio', reason: 'Its type "chart" is newer.' },
+			{ type: 'unsupported', title: 'Traffic', cause: 'newer-studio', reason: 'Its type "heatmap" is newer.' },
 			{ type: 'unsupported', cause: 'unreadable', reason: 'It has no body.' },
 		]);
 		const [newer, unreadable] = screen.getAllByRole('note');
 		expect(newer.textContent).toContain('Traffic');
 		expect(newer.textContent).toContain('This section needs a newer version of Studio');
-		expect(newer.textContent).toContain('Its type "chart" is newer.');
+		expect(newer.textContent).toContain('Its type "heatmap" is newer.');
 		expect(unreadable.textContent).toContain("Studio couldn't read this section");
 		expect(unreadable.textContent).toContain('It has no body.');
 		expect(screen.getByText('Before')).toBeTruthy();
@@ -1588,5 +1613,207 @@ describe('SectionsContent operation data', () => {
 			await pause(150);
 			expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
 		});
+	});
+});
+
+describe('SectionsContent charts', () => {
+	const access: ExtensionAccess = {
+		tables: [{ database: 'insights', table: 'Load', actions: ['read'] }],
+		reads: ['client_history'],
+	};
+	const history = [
+		{ time: 3_000, live: 30, ios: 10 },
+		{ time: 1_000, live: 10, ios: 4 },
+		{ time: 2_000, live: '20', ios: 8 },
+	];
+	const connections: ChartSection = {
+		type: 'chart',
+		title: 'Connections',
+		source: { operation: 'client_history', path: 'points' },
+		x: 'time',
+		series: [{ attribute: 'live', label: 'Live' }, { attribute: 'ios', label: 'iOS' }],
+	};
+	const load: ChartSection = {
+		type: 'chart',
+		title: 'Load',
+		database: 'insights',
+		table: 'Load',
+		x: 'hour',
+		series: [{ attribute: 'peak', label: 'Peak' }],
+		format: 'percent',
+		unit: ' busy',
+	};
+	const lastChart = () => charts.drawn.at(-1)!;
+
+	function answering(answer: unknown) {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.readOperation).mockResolvedValue(answer);
+		return dataSource;
+	}
+
+	it("draws an operation's records as lines, oldest first, with a gap for a value that isn't a number", async () => {
+		const dataSource = renderSections([connections], access, undefined, answering({ points: history }));
+		expect(await screen.findByRole('img', { name: 'Connections: Live, iOS over time' })).toBeTruthy();
+		expect(lastChart().kind).toBe('line');
+		expect(lastChart().props.data).toEqual({
+			series: [
+				{
+					key: 's0',
+					label: 'Live',
+					color: NODE_PALETTE[0],
+					points: [{ x: 1_000, y: 10 }, { x: 2_000, y: null }, { x: 3_000, y: 30 }],
+				},
+				{
+					key: 's1',
+					label: 'iOS',
+					color: NODE_PALETTE[1],
+					points: [{ x: 1_000, y: 4 }, { x: 2_000, y: 8 }, { x: 3_000, y: 10 }],
+				},
+			],
+		});
+		expect(lastChart().props.yAxis).toEqual({ unit: '', formatter: undefined });
+		expect(dataSource.readOperation).toHaveBeenCalledWith({ operation: 'client_history' });
+		expect(screen.getByRole('heading', { level: 2, name: 'Connections' })).toBeTruthy();
+	});
+
+	it('labels the time axis with the date once the points span more than a day', async () => {
+		const day = 24 * 60 * 60 * 1000;
+		const at = Date.UTC(2026, 11, 8, 10);
+		renderSections(
+			[connections],
+			access,
+			undefined,
+			answering({ points: [{ time: at, live: 1 }, { time: at + day, live: 2 }] }),
+		);
+		await screen.findByRole('img');
+		const format = lastChart().props.xTickFormatter!;
+		expect(format(at)).not.toBe(format(at + day));
+	});
+
+	it('draws the last of the records sharing a time, saying how many it left out', async () => {
+		renderSections(
+			[connections],
+			access,
+			undefined,
+			answering({ points: [...history, { time: 1_000, live: 11, ios: 5 }] }),
+		);
+		expect(await screen.findByText('1 record shares its time with a later one, so only the later is drawn.'))
+			.toBeTruthy();
+		expect(lastChart().props.data.series[0].points[0]).toEqual({ x: 1_000, y: 11 });
+	});
+
+	it('stacks the series when asked to', async () => {
+		renderSections([{ ...connections, style: 'stacked-area' }], access, undefined, answering({ points: history }));
+		await screen.findByRole('img');
+		expect(lastChart().kind).toBe('stacked-area');
+	});
+
+	it("charts a declared table's rows, reading only the key, the time and the series, in the format asked for", async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.list).mockResolvedValue({
+			records: [{ id: 'a', hour: '2026-12-08T10:00:00Z', peak: 0.5 }],
+			truncated: true,
+		});
+		renderSections([load], access, undefined, dataSource);
+		await screen.findByRole('img', { name: 'Load: Peak over time' });
+		expect(dataSource.list).toHaveBeenCalledWith('insights', 'Load', 'id', ['id', 'hour', 'peak']);
+		expect(lastChart().props.data).toEqual({
+			series: [{
+				key: 's0',
+				label: 'Peak',
+				color: NODE_PALETTE[0],
+				points: [{ x: Date.UTC(2026, 11, 8, 10), y: 0.5 }],
+			}],
+		});
+		expect(lastChart().props.yAxis).toEqual({ unit: ' busy', formatter: 'percent' });
+		expect(screen.getByText('First 1,000 rows')).toBeTruthy();
+		// Written out, since a badge's tooltip reaches neither touch nor keys.
+		expect(screen.getByText(/so this chart may not reach the latest, or may be a sample across time\.$/)).toBeTruthy();
+	});
+
+	it('says how many records it left out for having no time it can read', async () => {
+		renderSections(
+			[connections],
+			access,
+			undefined,
+			answering({ points: [...history, { live: 1 }, { time: 'soon', live: 2 }] }),
+		);
+		expect(await screen.findByText("2 records have no time Studio can read, so they aren't drawn.")).toBeTruthy();
+	});
+
+	it('says when an answer held more points than it draws', async () => {
+		const points = Array.from({ length: 1_001 }, (_, index) => ({ time: index, live: index }));
+		renderSections([connections], access, undefined, answering({ points }));
+		expect(await screen.findByText('Latest 1,000 points')).toBeTruthy();
+		expect(screen.getByText(/so this chart shows the latest 1,000\.$/)).toBeTruthy();
+	});
+
+	it('says there is nothing to draw rather than drawing empty axes', async () => {
+		renderSections([connections], access, undefined, answering({ points: [] }));
+		expect((await screen.findByRole('status')).textContent).toBe('There are no points to draw yet.');
+		expect(charts.drawn).toEqual([]);
+	});
+
+	it('shows an answer holding no list of records as an error in its place', async () => {
+		renderSections([connections], access, undefined, answering({ points: 'Bad gateway' }));
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain("Studio couldn't load the client_history operation's answer");
+		expect(alert.textContent).toContain("isn't a list of records");
+		expect(charts.drawn).toEqual([]);
+	});
+
+	it("never reads points its page doesn't declare, saying so in its place", async () => {
+		const dataSource = renderSections([
+			{ ...connections, source: { operation: 'client_secrets' } },
+			{ ...load, table: 'Secret' },
+		], access);
+		const [operation, table] = screen.getAllByRole('note');
+		expect(operation.textContent).toContain('The client_secrets operation is not declared by this page as a read.');
+		expect(table.textContent).toContain("It reads insights.Secret, which this page doesn't declare.");
+		await Promise.resolve();
+		expect(dataSource.readOperation).not.toHaveBeenCalled();
+		expect(dataSource.list).not.toHaveBeenCalled();
+	});
+
+	it.each<[NonNullable<ChartSection['format']>, string | undefined]>([
+		['number', undefined],
+		['count', 'count-si'],
+		['percent', 'percent'],
+		['bytes', 'bytes-si'],
+		['duration', 'ms'],
+	])('writes the %s format on the axis with the Status tab formatter %s', async (format, formatter) => {
+		renderSections([{ ...connections, format, unit: ' x' }], access, undefined, answering({ points: history }));
+		await screen.findByRole('img');
+		expect(lastChart().props.yAxis).toEqual({ unit: ' x', formatter });
+	});
+
+	it('reads its points again on its refresh timer', async () => {
+		// Only the interval is faked, so the waits below still run.
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+		try {
+			const dataSource = renderSections(
+				[{ ...connections, refreshSeconds: 30 }],
+				access,
+				undefined,
+				answering({ points: history }),
+			);
+			await screen.findByRole('img');
+			expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(29_000);
+			expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(1_000);
+			await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(2));
+			vi.advanceTimersByTime(30_000);
+			await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(3));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('reads its points again on Refresh', async () => {
+		const dataSource = renderSections([connections], access, undefined, answering({ points: history }));
+		await screen.findByRole('img');
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh Connections' }));
+		await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(2));
 	});
 });

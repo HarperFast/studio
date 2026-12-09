@@ -25,6 +25,7 @@ import {
 	isDeclared,
 	isTableWrite,
 } from '@/features/instance/extensions/access';
+import { type ChartPoints, readChartPoints } from '@/features/instance/extensions/chartData';
 import { attributeValue, displayText, primitiveValue } from '@/features/instance/extensions/content/displayText';
 import { defaultValues, ExtensionFields, findMissingField } from '@/features/instance/extensions/content/fields';
 import {
@@ -38,6 +39,7 @@ import {
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
 import type {
 	ActionsSection,
+	ChartSection,
 	ExtensionAccess,
 	ExtensionAction,
 	ExtensionColumn,
@@ -51,9 +53,16 @@ import type {
 	TableSection,
 	UnsupportedNotice,
 } from '@/features/instance/extensions/manifest';
-import { operationRequest, readOperationRows, readStatValue } from '@/features/instance/extensions/operationData';
+import {
+	operationRequest,
+	readOperationRows,
+	readRecordList,
+	readStatValue,
+} from '@/features/instance/extensions/operationData';
+import { axisTickFormatter } from '@/features/instance/status/analytics/lib/time';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import type { ValueFormatter } from '@/lib/formatValue';
 import type { ColumnDef } from '@/lib/table';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
@@ -71,7 +80,18 @@ import {
 	ShieldOffIcon,
 	TriangleAlertIcon,
 } from 'lucide-react';
-import { Component, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+	Component,
+	lazy,
+	type ReactNode,
+	Suspense,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { toast } from 'sonner';
 
 interface SectionProps {
@@ -171,6 +191,8 @@ function SectionView({ section, ...props }: SectionProps & { section: ExtensionS
 			return section.source
 				? <OperationTableView section={section} {...props} />
 				: <TableView section={section} {...props} />;
+		case 'chart':
+			return <ChartView section={section} {...props} />;
 		case 'form':
 			return <FormView section={section} {...props} />;
 		case 'actions':
@@ -745,6 +767,175 @@ function ReadableOperationTable({ section, dataSource }: SectionProps & { sectio
 				</SimpleBrowseDataTable>
 			)}
 		</section>
+	);
+}
+
+// Recharts is loaded with the first chart a page draws, not with every component page.
+const LineChart = lazy(() =>
+	import('@/features/instance/status/analytics/primitives/LineChart').then((module) => ({
+		default: module.LineChart,
+	}))
+);
+const StackedAreaChart = lazy(() =>
+	import('@/features/instance/status/analytics/primitives/StackedAreaChart').then((module) => ({
+		default: module.StackedAreaChart,
+	}))
+);
+
+/** `chart`: each format a chart may ask for, as the Status tab's formatter writes it. */
+const CHART_FORMATTERS: Record<NonNullable<ChartSection['format']>, ValueFormatter | undefined> = {
+	number: undefined,
+	count: 'count-si',
+	percent: 'percent',
+	bytes: 'bytes-si',
+	duration: 'ms',
+};
+
+const CHART_HEIGHT = 240;
+
+/** `chart`: drawn only when its page declares where its points come from, and the role may read it. */
+function ChartView(props: SectionProps & { section: ChartSection }) {
+	const { section, permission, access } = props;
+	if (section.source) {
+		const verdict = checkOperationRead(permission, access, operationRequest(section.source));
+		return verdict.allowed
+			? <OperationChart {...props} source={section.source} />
+			: <UnreadCard title={section.title} reason={asSentence(verdict.reason)} />;
+	}
+	return isDeclared(access, section.database, section.table, 'read')
+		? <TableChart {...props} database={section.database} table={section.table} />
+		: <UndeclaredReadCard title={section.title} database={section.database} table={section.table} />;
+}
+
+function OperationChart({ section, source, dataSource }: SectionProps & {
+	section: ChartSection;
+	source: OperationSource;
+}) {
+	const select = useCallback((answer: unknown) => readChartPoints(readRecordList(answer, source), section), [
+		source,
+		section,
+	]);
+	const read = useOperationRead(dataSource, source, section.refreshSeconds, select);
+	return (
+		<ChartCard
+			section={section}
+			read={read}
+			subject={`the ${source.operation} operation's answer`}
+			limit={read.data?.truncated && (
+				<Badge variant="outline">Latest {EXTENSION_ROW_LIMIT.toLocaleString()} points</Badge>
+			)}
+			caveat={read.data?.truncated
+				&& `The answer held more points than Studio draws, so this chart shows the latest ${EXTENSION_ROW_LIMIT.toLocaleString()}.`}
+		/>
+	);
+}
+
+function TableChart({ section, database, table, dataSource }: SectionProps & {
+	section: ChartSection;
+	database: string;
+	table: string;
+}) {
+	const primaryKey = section.primaryKey ?? 'id';
+	const attributes = useMemo(
+		() => [...new Set([primaryKey, section.x, ...section.series.map((series) => series.attribute)])],
+		[primaryKey, section.x, section.series],
+	);
+	const rows = useTableRows(dataSource, database, table, primaryKey, attributes, section.refreshSeconds);
+	const points = useMemo(() => rows.data && readChartPoints(rows.data.records, section), [rows.data, section]);
+	return (
+		<ChartCard
+			section={section}
+			read={{ ...rows, data: points }}
+			subject={`${database}.${table}`}
+			limit={rows.data?.truncated && <Badge variant="outline">First {EXTENSION_ROW_LIMIT.toLocaleString()} rows</Badge>}
+			caveat={rows.data?.truncated
+				&& `Studio reads at most ${EXTENSION_ROW_LIMIT.toLocaleString()} rows of a table, in primary key order, so this chart may not reach the latest, or may be a sample across time.`}
+		/>
+	);
+}
+
+function ChartCard({ section, read, subject, limit, caveat }: {
+	section: ChartSection;
+	read: {
+		data: ChartPoints | undefined;
+		error: unknown;
+		isError: boolean;
+		isFetching: boolean;
+		refetch: () => Promise<unknown>;
+	};
+	subject: string;
+	limit: ReactNode;
+	/** Why the chart may not show everything, written out: a badge's tooltip reaches neither touch nor keys. */
+	caveat: string | false | undefined;
+}) {
+	const { data, error, isError, isFetching, refetch } = read;
+	const Chart = section.style === 'stacked-area' ? StackedAreaChart : LineChart;
+	const labels = section.series.map((series) => series.label).join(', ');
+	const formatter = section.format ? CHART_FORMATTERS[section.format] : undefined;
+	const empty = data !== undefined && data.data.series.every((series) => !series.points.length);
+	// Every series shares the same times, so the first spans the window.
+	const xTickFormatter = useMemo(() => {
+		const points = data?.data.series[0]?.points ?? [];
+		return axisTickFormatter(points.length ? points[points.length - 1].x - points[0].x : 0);
+	}, [data]);
+	return (
+		<Card className="gap-3">
+			<CardHeader className="flex-row items-start justify-between gap-4">
+				<div className="grid gap-1.5">
+					{section.title && <h2 data-slot="card-title" className="leading-none text-lg">{section.title}</h2>}
+					{section.description && <CardDescription>{section.description}</CardDescription>}
+				</div>
+				<div className="flex items-center gap-2">
+					{limit}
+					<Button
+						variant="ghost"
+						size="icon"
+						aria-label={`Refresh ${section.title ?? 'chart'}`}
+						onClick={() => refetch()}
+						disabled={isFetching}
+					>
+						<RefreshCwIcon />
+					</Button>
+				</div>
+			</CardHeader>
+			<CardContent className="grid gap-2">
+				{isError && <ReadError error={error} subject={subject} retrying={isFetching} onRetry={() => refetch()} />}
+				{data === undefined
+					? !isError && <div style={{ height: CHART_HEIGHT }} aria-busy="true" />
+					: empty
+					? (
+						<p role="status" className="text-sm text-muted-foreground py-8 text-center">
+							There are no points to draw yet.
+						</p>
+					)
+					: (
+						<Suspense fallback={<div style={{ height: CHART_HEIGHT }} aria-busy="true" />}>
+							<Chart
+								data={data.data}
+								yAxis={{ unit: section.unit ?? '', formatter }}
+								height={CHART_HEIGHT}
+								ariaLabel={`${section.title ?? 'Chart'}: ${labels} over time`}
+								xTickFormatter={xTickFormatter}
+							/>
+						</Suspense>
+					)}
+				{caveat && <p className="text-xs text-muted-foreground">{caveat}</p>}
+				{data !== undefined && data.skipped > 0 && (
+					<p className="text-xs text-muted-foreground">
+						{data.skipped === 1
+							? "1 record has no time Studio can read, so it isn't drawn."
+							: `${data.skipped.toLocaleString()} records have no time Studio can read, so they aren't drawn.`}
+					</p>
+				)}
+				{data !== undefined && data.repeated > 0 && (
+					<p className="text-xs text-muted-foreground">
+						{data.repeated === 1
+							? '1 record shares its time with a later one, so only the later is drawn.'
+							: `${data.repeated.toLocaleString()} records share their time with a later one, so only the later are drawn.`}
+					</p>
+				)}
+			</CardContent>
+		</Card>
 	);
 }
 

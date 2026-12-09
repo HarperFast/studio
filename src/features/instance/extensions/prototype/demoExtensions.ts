@@ -227,8 +227,11 @@ const clientInsights: StudioExtensionManifest = {
 		icon: 'radio-tower',
 		placement: 'tab',
 		description: 'Live connections, the client builds in use, and which fields they still read.',
-		// Reads: sections send these unasked, on view and on every refresh, so they only read.
-		access: { reads: ['client_insights_summary', 'client_insights_fields'] },
+		access: {
+			tables: [{ database: 'insights', table: 'Load', actions: ['read'] }],
+			// Reads: sections send these unasked, on view and on every refresh, so they only read.
+			reads: ['client_insights_summary', 'client_insights_fields', 'client_insights_history'],
+		},
 		content: {
 			kind: 'sections',
 			sections: [
@@ -259,6 +262,44 @@ const clientInsights: StudioExtensionManifest = {
 							value: { kind: 'operation', operation: 'client_insights_summary', path: 'fields.removable' },
 						},
 					],
+				},
+				{
+					type: 'chart',
+					requires: ['chart', 'operation-data'],
+					title: 'Connections',
+					description: 'Open connections over the last 24 hours, every 15 minutes.',
+					source: { operation: 'client_insights_history', args: { hours: 24 } },
+					refreshSeconds: 60,
+					x: 'time',
+					series: [{ attribute: 'connections', label: 'Connections' }],
+					format: 'count',
+				},
+				{
+					type: 'chart',
+					requires: ['chart', 'operation-data'],
+					title: 'Connections by platform',
+					style: 'stacked-area',
+					// The same request as the chart above, so one read draws both.
+					source: { operation: 'client_insights_history', args: { hours: 24 } },
+					x: 'time',
+					series: [
+						{ attribute: 'ios', label: 'iOS' },
+						{ attribute: 'android', label: 'Android' },
+						{ attribute: 'web', label: 'Web' },
+					],
+					format: 'count',
+				},
+				{
+					type: 'chart',
+					requires: ['chart'],
+					title: 'Peak load',
+					description: 'Requests per second, the busiest minute of each hour, from a table the component keeps.',
+					database: 'insights',
+					table: 'Load',
+					x: 'hour',
+					series: [{ attribute: 'peakRps', label: 'Peak' }, { attribute: 'meanRps', label: 'Mean' }],
+					format: 'count',
+					unit: '/s',
 				},
 				{
 					type: 'table',
