@@ -429,7 +429,8 @@ export const MAX_ACTION_INPUTS = 20;
 /**
  * `action-io`: how an action's answer is shown, all of it or the value at `path` (keys separated by dots,
  * own keys only). It is the component's, trusted no further than an `operation-data` read:
- * - `json`: the value as indented JSON, with a copy button, cut at {@link MAX_CODE_LENGTH} characters.
+ * - `json`: the value as indented JSON, with a copy button; past {@link MAX_CODE_LENGTH} characters, its
+ *   first ones, without one, since cut short it isn't JSON.
  * - `table`: a list of records, read-only in `columns`, at most `EXTENSION_ROW_LIMIT` rows.
  * - `code`: text, as a code section shows it.
  * - `download`: text, or anything else as JSON, saved as `filename` when the viewer asks.
@@ -467,7 +468,10 @@ export interface ExtensionField {
 	placeholder?: string;
 	required?: boolean;
 	options?: { value: string | number; label: string }[];
-	/** Used when adding a record. */
+	/**
+	 * Used when adding a record, or opening an action's inputs. It must fit the input: one of a select's
+	 * options, a number for `number`, true or false for `switch`, and text for the rest.
+	 */
 	defaultValue?: unknown;
 }
 

@@ -235,22 +235,33 @@ component in another repo is written against these names, so they don't change.
   a snippet is copied, so it is never cut short. Either is drawn as text, never run.
 - **`action-io`** (#2035): an action may take `inputs` and show a `result`. Inputs are form fields
   (`ExtensionFields`, as a table's dialog and a settings form draw them), each sending its value as the
-  request's key named by its `attribute`; one left empty isn't sent. An input can't name `operation`, a
-  key the request already sets, or an envelope key, so what the manifest fixes stays fixed and the
-  request is still bounded by `checkPageRequest`, which runs on the filled-in request when it is drawn and
-  again in `declaredDataSource` when it is sent. Such an action always opens a dialog: the author's
-  `confirm`, the inputs, and the literal request redrawn as they change, so the viewer confirms exactly
-  what is sent (`actionRequest` builds both). A `result` is shown in that dialog, which stays open with
-  the inputs kept so the action can run again; one without a result closes once it succeeds. Results are
-  the component's, trusted no further than an `operation-data` read, from the whole answer or its `path`:
-  `json` as indented JSON with a copy button (cut at 50,000 characters, saying so), `table` read-only in
-  its `columns` (at most `EXTENSION_ROW_LIMIT` rows), `code` as a code section shows it, and `download`
-  text, or anything else as JSON, saved under `filename` (no folders or characters a file system
-  refuses) only when the viewer asks, as `application/octet-stream` so Studio's origin never renders it.
-  An answer Studio can't show says the action ran. An action with `inputs` or a `result` must list
-  `action-io` in its `requires`: a Studio without it ignores both keys and would send the bare request,
-  so one that doesn't is refused here, where its author sees it, and an older Studio shows it disabled
-  instead of running it without its inputs.
+  request's key named by its `attribute`; one left empty isn't sent, and a `defaultValue` must fit its
+  input (one of a select's options, a number, true or false, or text) or the action is refused, as any
+  field's is. An input can't name `operation`, a key the request already sets, or an envelope key, so what
+  the manifest fixes stays fixed and the request is still bounded by `checkPageRequest`, which runs on the
+  filled-in request when it is drawn (disabling Send, saying why) and again in `declaredDataSource` when
+  it is sent. Such an action always opens a dialog: the author's `confirm`, the inputs, and the literal
+  request redrawn as they change, so the viewer confirms exactly what is sent (`actionRequest` builds
+  both). Enter in an input sends it, unless it asks first as a plain action would (`confirm`, destructive,
+  or a table write): then only a click on Send does. A `result` is shown in that dialog, which stays open
+  with the inputs kept so the action can run again, and a live region tells a screen reader it arrived;
+  one without a result closes once it succeeds. The dialog holds no `<form>`, since a table result's
+  pagination holds one. The request, its inputs and its outcome live with the button, not the dialog, so
+  closing the dialog mid-request neither drops the outcome nor allows a second send: reopened, it shows
+  the request still running, and one that settles while it's closed is a toast, with "Show result" for a
+  result. A success shows first and then reads again what component pages show (`extension-table` and
+  `extension-operation` queries) without waiting, marking the cluster's other queries stale rather than
+  reading them all at once. Results are the component's, trusted no further than an `operation-data`
+  read, from the whole answer or its `path`: `json` as indented JSON with a copy button, written only as
+  far as the 50,000 characters it shows (`boundedJson`), and past that shown without a copy button, since
+  cut short it isn't JSON; `table` read-only in its `columns` (at most `EXTENSION_ROW_LIMIT` rows); `code`
+  as a code section shows it; and `download` text, or anything else as JSON, counted in bytes without a
+  copy and saved under `filename` (no folders or characters a file system refuses) only when the viewer
+  asks, as `application/octet-stream` so Studio's origin never renders it. An answer Studio can't show
+  says the action ran. An action with `inputs` or a `result` must list `action-io` in its `requires`, its
+  section's or its content's: a Studio without it ignores both keys and would send the bare request, so one
+  that doesn't is refused here, where its author sees it, and an older Studio shows it disabled instead of
+  running it without its inputs. Its request goes to `access.operations`, never `access.reads`.
 
 ## Presets (cluster creation)
 

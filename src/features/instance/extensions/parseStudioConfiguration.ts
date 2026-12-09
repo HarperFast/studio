@@ -383,7 +383,7 @@ function readSection(
 		case 'form':
 			return parseForm(raw, title, description);
 		case 'actions':
-			return parseActions(raw, title, description, capabilities);
+			return parseActions(raw, title, description, capabilities, requires);
 	}
 	return unknownName(raw.type, 'type');
 }
@@ -768,6 +768,13 @@ function parseField(raw: unknown, index: number): ExtensionField | UnsupportedNo
 	if (options === null) {
 		return unreadable(`Its ${name} has options Studio can't read.`);
 	}
+	if (raw.defaultValue !== undefined && !fitsInput(raw.defaultValue, input as ExtensionField['input'], options)) {
+		return unreadable(
+			input === 'select'
+				? `Its ${name} has a default that isn't one of its options.`
+				: `Its ${name} has a default its ${input} input can't hold.`,
+		);
+	}
 	return {
 		attribute,
 		label,
@@ -778,6 +785,23 @@ function parseField(raw: unknown, index: number): ExtensionField | UnsupportedNo
 		options,
 		defaultValue: raw.defaultValue,
 	};
+}
+
+/**
+ * Whether a default is a value its input holds, so the field shows what would be sent: a select's is one of
+ * its options, a number's a finite number, a switch's true or false, and any other's text.
+ */
+function fitsInput(value: unknown, input: ExtensionField['input'], options: ExtensionField['options']): boolean {
+	switch (input) {
+		case 'select':
+			return options?.some((option) => option.value === value) ?? false;
+		case 'number':
+			return typeof value === 'number' && Number.isFinite(value);
+		case 'switch':
+			return typeof value === 'boolean';
+		default:
+			return typeof value === 'string';
+	}
 }
 
 function parseOption(raw: unknown): { value: string | number; label: string } | undefined {
@@ -794,8 +818,10 @@ function parseActions(
 	title: string | undefined,
 	description: string | undefined,
 	capabilities: ReadonlySet<string>,
+	requires: readonly string[],
 ): ActionsSection | UnsupportedNotice {
-	const actions = (Array.isArray(raw.actions) ? raw.actions : []).map((action) => parseAction(action, capabilities))
+	const actions = (Array.isArray(raw.actions) ? raw.actions : [])
+		.map((action) => parseAction(action, capabilities, requires))
 		.filter((action) => action !== undefined);
 	if (!actions.length) {
 		return unreadable('It has no actions with a label and an operation to run.');
@@ -803,7 +829,12 @@ function parseActions(
 	return { type: 'actions', title, description, actions };
 }
 
-function parseAction(raw: unknown, capabilities: ReadonlySet<string>): ExtensionAction | undefined {
+/** `requires` is what the content and the section list, which the action's own adds to. */
+function parseAction(
+	raw: unknown,
+	capabilities: ReadonlySet<string>,
+	requires: readonly string[],
+): ExtensionAction | undefined {
 	if (!isRecord(raw) || !text(raw.label, 60)) {
 		return undefined;
 	}
@@ -811,7 +842,7 @@ function parseAction(raw: unknown, capabilities: ReadonlySet<string>): Extension
 	if (!request) {
 		return undefined;
 	}
-	const io = parseActionIo(raw, request);
+	const io = parseActionIo(raw, request, [...requires, ...(stringArray(raw.requires) ?? [])]);
 	return {
 		label: text(raw.label, 60)!,
 		icon: text(raw.icon, 64),
@@ -834,11 +865,13 @@ function parseAction(raw: unknown, capabilities: ReadonlySet<string>): Extension
 function parseActionIo(
 	raw: Record<string, unknown>,
 	request: ExtensionRequest,
+	requires: readonly string[],
 ): Pick<ExtensionAction, 'inputs' | 'result'> | UnsupportedNotice {
 	if (raw.inputs === undefined && raw.result === undefined) {
 		return {};
 	}
-	if (!Array.isArray(raw.requires) || !raw.requires.includes('action-io')) {
+	// Listed on the action, its section or the content: a Studio without it shows any of them as a placeholder.
+	if (!requires.includes('action-io')) {
 		return unreadable(
 			"It has inputs or a result but doesn't require action-io, so an older Studio would run it without them.",
 		);

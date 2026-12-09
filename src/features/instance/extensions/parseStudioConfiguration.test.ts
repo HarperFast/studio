@@ -1104,6 +1104,45 @@ describe('action-io', () => {
 		});
 	});
 
+	it('reads action-io listed on the section or the content, which an older Studio also shows as a placeholder', () => {
+		const action = { label: 'Purge', ...purge, requires: undefined };
+		const fromSection = parseSection({ type: 'actions', requires: ['action-io'], actions: [action] });
+		expect(fromSection).toMatchObject({ type: 'actions', actions: [{ inputs: [{ attribute: 'tag' }] }] });
+		expect(fromSection).not.toHaveProperty('actions.0.unsupported.reason');
+		const content = parseContent({
+			kind: 'sections',
+			requires: ['action-io'],
+			sections: [{ type: 'actions', actions: [action] }],
+		});
+		expect(content).toMatchObject({ sections: [{ type: 'actions', actions: [{ inputs: [{ attribute: 'tag' }] }] }] });
+	});
+
+	it.each<[string, Record<string, unknown>]>([
+		['text', { input: 'text', defaultValue: 'all' }],
+		['a number', { input: 'number', defaultValue: 30 }],
+		['a switch', { input: 'switch', defaultValue: false }],
+		['an option', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: 7 }],
+	])('keeps a default that fits its input: %s', (_label, input) => {
+		expect(actionOf({ ...purge, inputs: [{ attribute: 'tag', label: 'Tag', ...input }] }).inputs).toMatchObject([{
+			defaultValue: input.defaultValue,
+		}]);
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['a number as text', { input: 'number', defaultValue: '30' }, "has a default its number input can't hold"],
+		['infinity', { input: 'number', defaultValue: Number.POSITIVE_INFINITY }, "its number input can't hold"],
+		['a switch as text', { input: 'switch', defaultValue: 'yes' }, "its switch input can't hold"],
+		['text as a number', { input: 'text', defaultValue: 5 }, "its text input can't hold"],
+		['an option it lacks', {
+			input: 'select',
+			options: [{ value: 7, label: 'Week' }],
+			defaultValue: '7',
+		}, "has a default that isn't one of its options"],
+	])("refuses a default its input can't show: %s", (_label, input, reason) => {
+		expect(actionOf({ ...purge, inputs: [{ attribute: 'tag', label: 'Tag', ...input }] }).unsupported)
+			.toMatchObject({ cause: 'unreadable', reason: expect.stringContaining(reason) });
+	});
+
 	it.each<[string, Record<string, unknown>, string]>([
 		['inputs that are not a list', { inputs: 'tag' }, "Its fields aren't a list."],
 		['no inputs', { inputs: [] }, 'It needs from 1 to'],

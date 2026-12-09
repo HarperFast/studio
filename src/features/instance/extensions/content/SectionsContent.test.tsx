@@ -25,8 +25,15 @@ import type { SeriesData } from '@/features/instance/status/analytics/types/anal
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import type { ColumnDef } from '@/lib/table';
 import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
-import { focusManager, MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+	focusManager,
+	MutationCache,
+	QueryCache,
+	QueryClient,
+	QueryClientProvider,
+	useQuery,
+} from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -1946,12 +1953,152 @@ describe('SectionsContent action inputs and results', () => {
 	it("won't send until a required input is filled", async () => {
 		const dataSource = testDataSource();
 		const dialog = open(purge, dataSource);
-		// The browser's own check stops a text input; Studio's catches the rest, such as a select.
 		submit(dialog, 'Purge by tag');
-		expect((within(dialog).getByLabelText(/Tag/) as HTMLInputElement).validity.valueMissing).toBe(true);
-		fireEvent.submit(dialog.querySelector('form')!);
 		expect((await within(dialog).findByRole('alert')).textContent).toBe('Tag is required.');
 		expect(dataSource.send).not.toHaveBeenCalled();
+	});
+
+	it('sends on Enter in an input, unless the action asks first, which takes a click', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ purged: [] });
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		fireEvent.keyDown(within(dialog).getByLabelText(/Tag/), { key: 'Enter' });
+		expect(dataSource.send).not.toHaveBeenCalled();
+		cleanup();
+		const lookup = open({ ...purge, label: 'Look up', variant: 'default', confirm: undefined }, dataSource);
+		fireEvent.change(within(lookup).getByLabelText(/Tag/), { target: { value: 'product' } });
+		fireEvent.keyDown(within(lookup).getByLabelText(/Tag/), { key: 'Enter' });
+		await waitFor(() => expect(dataSource.send).toHaveBeenCalledTimes(1));
+	});
+
+	it('holds no form, so a paginated table result never nests one inside another', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({
+			purged: Array.from({ length: 25 }, (_, index) => ({ id: `p${index}`, url: `/${index}` })),
+		});
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		await within(dialog).findByRole('region', { name: 'Purge by tag result' });
+		expect(dialog.querySelector('form')).toBeNull();
+	});
+
+	it('says a result arrived to a screen reader', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ purged: [] });
+		const dialog = open(purge, dataSource);
+		const status = within(dialog).getAllByRole('status').find((element) => element.classList.contains('sr-only'))!;
+		expect(status.textContent).toBe('');
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		await waitFor(() => expect(status.textContent).toBe('Purge by tag finished.'));
+	});
+
+	it("shows the result before what the page shows is read again, and doesn't reread the rest of the cluster", async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ purged: [{ id: 'p1', url: '/shoes' }] });
+		const queryClient = testQueryClient();
+		const elsewhere = vi.fn(async () => 'config');
+		function Elsewhere() {
+			useQuery({ queryKey: [dataSource.id, 'studio-configuration'], queryFn: elsewhere });
+			return null;
+		}
+		render(
+			<QueryClientProvider client={queryClient}>
+				<Elsewhere />
+				<SectionsContent
+					sections={[
+						{
+							type: 'stats',
+							items: [{
+								label: 'Live',
+								value: { kind: 'operation', operation: 'client_summary', path: 'connections.live' },
+							}],
+						},
+						{ type: 'actions', actions: [purge] },
+					]}
+					dataSource={dataSource}
+					permission={{ super_user: true }}
+					access={{ ...access, reads: ['client_summary'] }}
+				/>
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(elsewhere).toHaveBeenCalledTimes(1));
+		// The page's read again never answers, and the result shows anyway.
+		vi.mocked(dataSource.readOperation).mockReturnValue(new Promise(() => {}));
+		fireEvent.click(screen.getByRole('button', { name: 'Purge by tag' }));
+		const dialog = screen.getByRole('dialog');
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		expect(await within(dialog).findByRole('region', { name: 'Purge by tag result' })).toBeTruthy();
+		await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(2));
+		expect(elsewhere).toHaveBeenCalledTimes(1);
+		expect(queryClient.getQueryState([dataSource.id, 'studio-configuration'])?.isInvalidated).toBe(true);
+	});
+
+	it('keeps a request running when the dialog closes, shows it running when reopened, and never sends it twice', async () => {
+		const dataSource = testDataSource();
+		let answer!: (value: unknown) => void;
+		vi.mocked(dataSource.send).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		fireEvent.click(screen.getByRole('button', { name: 'Purge by tag' }));
+		const reopened = screen.getByRole('dialog');
+		expect((within(reopened).getByLabelText(/Tag/) as HTMLInputElement).value).toBe('product');
+		expect((within(reopened).getByRole('button', { name: 'Purge by tag' }) as HTMLButtonElement).disabled).toBe(true);
+		submit(reopened, 'Purge by tag');
+		answer({ purged: [{ id: 'p1', url: '/shoes' }] });
+		const result = await within(reopened).findByRole('region', { name: 'Purge by tag result' });
+		expect(within(result).getByTestId('p1.url').textContent).toBe('/shoes');
+		expect(dataSource.send).toHaveBeenCalledTimes(1);
+		expect(toast.success).not.toHaveBeenCalled();
+	});
+
+	it('reports a request that settles after the dialog closed, with its result a click away', async () => {
+		const dataSource = testDataSource();
+		let answer!: (value: unknown) => void;
+		vi.mocked(dataSource.send).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		answer({ purged: [{ id: 'p1', url: '/shoes' }] });
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith('Purge by tag finished', {
+				action: { label: 'Show result', onClick: expect.any(Function) },
+			})
+		);
+		const [, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [
+			string,
+			{ action: { onClick: () => void } },
+		];
+		act(() => options.action.onClick());
+		const result = await screen.findByRole('region', { name: 'Purge by tag result' });
+		expect(within(result).getByTestId('p1.url').textContent).toBe('/shoes');
+	});
+
+	it('reports a failure that comes after the dialog closed as a toast', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const dataSource = testDataSource();
+		let fail!: (error: unknown) => void;
+		vi.mocked(dataSource.send).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		fail(refused('cache_purge', 'Tag not found'));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith('Purge by tag failed', {
+				description: expect.stringContaining('Tag not found'),
+			})
+		);
+		logged.mockRestore();
 	});
 
 	it('sends exactly what it previewed, then shows the answer as a read-only table, staying open', async () => {
@@ -2029,8 +2176,7 @@ describe('SectionsContent action inputs and results', () => {
 		const dialog = open(purge, dataSource);
 		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
 		submit(dialog, 'Purge by tag');
-		const status = await within(dialog).findByRole('status');
-		expect(status.textContent).toContain("Purge by tag ran, but Studio can't show what it answered.");
+		const status = await within(dialog).findByText(/Purge by tag ran, but Studio can't show what it answered\./);
 		expect(status.textContent).toContain("isn't a list of records");
 	});
 
@@ -2069,8 +2215,37 @@ describe('SectionsContent action inputs and results', () => {
 		expect(request()).toEqual({ limit: 100, operation: 'cache_purge', scope: 'tag' });
 	});
 
-	it("isn't offered to a role that can't send its request", () => {
+	it("isn't offered to a page that doesn't declare its request", () => {
 		renderSections([{ type: 'actions', actions: [purge] }], { operations: ['cdn_rules'] });
 		expect((screen.getByRole('button', { name: 'Purge by tag' }) as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it("isn't offered to a role without the grant its page lists as optional, saying why", () => {
+		renderSections(
+			[{ type: 'actions', actions: [purge] }],
+			{ optional: { operations: ['cache_purge'] } },
+			{ super_user: false },
+		);
+		const button = screen.getByRole('button', { name: 'Purge by tag' }) as HTMLButtonElement;
+		expect(button.disabled).toBe(true);
+		expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe(
+			'Your role cannot run cache_purge.',
+		);
+	});
+
+	it('disables its button, saying why, once the filled-in request is one the page may not send', () => {
+		// The parser refuses an input named for an envelope key; built here, the dialog still holds the line.
+		const dataSource = testDataSource();
+		const dialog = open({
+			...purge,
+			inputs: [{ attribute: 'impersonate', label: 'As user', input: 'text' }],
+		}, dataSource);
+		const send = () => within(dialog).getByRole('button', { name: 'Purge by tag' }) as HTMLButtonElement;
+		expect(send().disabled).toBe(false);
+		fireEvent.change(within(dialog).getByLabelText(/As user/), { target: { value: 'admin' } });
+		expect(send().disabled).toBe(true);
+		expect(dialog.textContent).toMatch(/impersonate/);
+		submit(dialog, 'Purge by tag');
+		expect(dataSource.send).not.toHaveBeenCalled();
 	});
 });

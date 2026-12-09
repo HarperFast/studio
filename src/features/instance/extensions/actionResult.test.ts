@@ -1,4 +1,10 @@
-import { actionRequest, readActionResult, safeFilename } from '@/features/instance/extensions/actionResult';
+import {
+	actionRequest,
+	boundedJson,
+	readActionResult,
+	safeFilename,
+	utf8Length,
+} from '@/features/instance/extensions/actionResult';
 import { EXTENSION_ROW_LIMIT } from '@/features/instance/extensions/dataSource';
 import { type ExtensionField, MAX_CODE_LENGTH } from '@/features/instance/extensions/manifest';
 import { describe, expect, it } from 'vitest';
@@ -103,6 +109,74 @@ describe('readActionResult', () => {
 			'has nothing at csv',
 		);
 	});
+});
+
+describe('boundedJson', () => {
+	const samples: [string, unknown][] = [
+		['a number', 42],
+		['text needing escapes', 'a "quote", a \\ and a\nline \u2028 and 🙂'],
+		['null', null],
+		['true', true],
+		['an empty list and map', { list: [], map: {} }],
+		['nesting', { a: [1, { b: [null, 'x', { c: {} }] }], d: -0, e: 1e21, f: 1.5e-7 }],
+		['what JSON leaves out or writes as null', {
+			gone: undefined,
+			fn: () => 1,
+			list: [undefined, () => 1, Number.NaN, Number.POSITIVE_INFINITY],
+		}],
+		['a map whose every value JSON leaves out', { gone: undefined }],
+		['a value with toJSON', { at: new Date(Date.UTC(2026, 11, 8)) }],
+		['keys in their own order', { b: 1, a: 2, 10: 3, 2: 4 }],
+	];
+
+	it.each(samples)('writes %s as JSON.stringify does', (_label, value) => {
+		expect(boundedJson(value, 10_000)).toEqual({ text: JSON.stringify(value, null, 2), truncated: false });
+	});
+
+	it.each([1, 7, 30, 100])('stops at %i characters, writing what JSON.stringify writes first', (limit) => {
+		const value = { records: Array.from({ length: 50 }, (_, index) => ({ id: index, name: `record ${index}` })) };
+		expect(boundedJson(value, limit)).toEqual({
+			text: JSON.stringify(value, null, 2).slice(0, limit),
+			truncated: true,
+		});
+	});
+
+	it('cuts a long string without writing it whole', () => {
+		const long = 'x'.repeat(1_000_000);
+		expect(boundedJson({ long }, 20)).toEqual({
+			text: JSON.stringify({ long }, null, 2).slice(0, 20),
+			truncated: true,
+		});
+	});
+
+	it('stops reading a large answer once it has written what it shows', () => {
+		let read = 0;
+		const records = Array.from({ length: 100_000 }, (_, index) => ({
+			get id() {
+				read++;
+				return index;
+			},
+		}));
+		boundedJson(records, 1_000);
+		expect(read).toBeLessThan(200);
+	});
+
+	it('says it cannot show an answer nested deeper than it writes', () => {
+		let deep: unknown = 1;
+		for (let level = 0; level < 2_000; level++) {
+			deep = [deep];
+		}
+		expect(() => boundedJson(deep, 10_000_000)).toThrow('nests deeper than');
+	});
+});
+
+describe('utf8Length', () => {
+	it.each(['', 'plain', 'café', '中文', '🙂 and 👍🏽', '\ud800 lone', 'end \udbff', '\udc00 low first'])(
+		'counts %j as TextEncoder writes it',
+		(text) => {
+			expect(utf8Length(text)).toBe(new TextEncoder().encode(text).length);
+		},
+	);
 });
 
 describe('safeFilename', () => {

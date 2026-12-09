@@ -75,7 +75,7 @@ import type { ValueFormatter } from '@/lib/formatValue';
 import type { ColumnDef } from '@/lib/table';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type Query, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	CheckIcon,
 	CircleAlertIcon,
@@ -1309,69 +1309,111 @@ function asSentence(reason: string): string {
 	return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
-function ActionButton({ action, dataSource, permission, access }: SectionProps & { action: ExtensionAction }) {
+/** Query kinds a component page's sections read, under the data source's id. */
+const PAGE_QUERY_KINDS = new Set<unknown>(['extension-table', 'extension-operation']);
+
+/**
+ * What an action's success reads again: what component pages are showing, now, and the rest of the
+ * cluster's data only when next shown, since an action may have written anything but rereading all of it
+ * (the page's own configuration included) at once would hold up nothing useful.
+ */
+function useRefreshAfterAction(dataSource: ExtensionDataSource) {
 	const queryClient = useQueryClient();
-	const [confirming, setConfirming] = useState(false);
+	return useCallback(() => {
+		const shownByPages = (query: Query) => PAGE_QUERY_KINDS.has(query.queryKey[1]);
+		return Promise.all([
+			queryClient.invalidateQueries({ queryKey: [dataSource.id], predicate: shownByPages }),
+			queryClient.invalidateQueries({
+				queryKey: [dataSource.id],
+				predicate: (query) => !shownByPages(query),
+				refetchType: 'none',
+			}),
+		]);
+	}, [queryClient, dataSource.id]);
+}
+
+/** Toast titles for an action's failure, as {@link reportWriteFailure} writes them. */
+function actionFailure(action: ExtensionAction) {
+	return {
+		failed: `${action.label} failed`,
+		partly: `${action.label} only partly took effect`,
+		unconfirmed: `Studio couldn't confirm whether ${action.label} ran. Check whether it took effect before `
+			+ 'you run it again, or it may run twice.',
+	};
+}
+
+function ActionButton(props: SectionProps & { action: ExtensionAction }) {
+	const { action, permission, access } = props;
+	// An action the viewer's role can't run, such as one needing a grant the page lists as optional, is not
+	// offered: the data source would refuse it only after the viewer had confirmed it.
+	const verdict = checkPageRequest(permission, access, action.request);
+	const blocked = action.unsupported?.reason ?? (verdict.allowed ? undefined : asSentence(verdict.reason));
 	// `action-io`: one with inputs or a result opens its own dialog, which shows the request it sends.
-	const withDialog = action.inputs !== undefined || action.result !== undefined;
-	const [dialogOpen, setDialogOpen] = useState(false);
-	// An action usually changes what the page's tables show.
-	const refresh = () => queryClient.invalidateQueries({ queryKey: [dataSource.id] });
+	return action.inputs !== undefined || action.result !== undefined
+		? <InputsAction {...props} blocked={blocked} />
+		: <PlainAction {...props} blocked={blocked} />;
+}
+
+function ActionTrigger({ action, blocked, disabled, onClick }: {
+	action: ExtensionAction;
+	blocked: string | undefined;
+	disabled?: boolean;
+	onClick: () => void;
+}) {
+	const noteId = useId();
+	return (
+		<div className="grid gap-1">
+			<Button
+				variant={action.variant === 'destructive' ? 'destructiveOutline' : 'defaultOutline'}
+				disabled={disabled || blocked !== undefined}
+				aria-describedby={blocked && noteId}
+				onClick={onClick}
+			>
+				{action.icon && <ExtensionIcon name={action.icon} />}
+				{action.label}
+			</Button>
+			{/* A disabled button shows no tooltip, so the reason is written out. */}
+			{blocked && <p id={noteId} className="text-xs text-muted-foreground max-w-60">{blocked}</p>}
+		</div>
+	);
+}
+
+/** Whether an action asks before it runs: its author said to, it's destructive, or it writes a table. */
+function asksFirst(action: ExtensionAction): boolean {
+	return action.confirm !== undefined || action.variant === 'destructive'
+		|| isTableWrite(action.request.operation);
+}
+
+function PlainAction({ action, dataSource, blocked }: SectionProps & {
+	action: ExtensionAction;
+	blocked: string | undefined;
+}) {
+	const [confirming, setConfirming] = useState(false);
+	const refresh = useRefreshAfterAction(dataSource);
 	const run = useMutation({
 		// One toast that names the action, not the global one beside it.
 		meta: { skipGlobalErrorToast: true },
 		// The declared data source refuses anything checkPageRequest does.
 		mutationFn: () => dataSource.send(action.request),
-		onSuccess: async () => {
-			await refresh();
+		onSuccess: () => {
+			// Said at once; what the page shows is read again behind it.
 			toast.success(action.successMessage ?? `${action.label}: done`);
+			void refresh();
 		},
-		onError: (failure) =>
-			reportWriteFailure(failure, {
-				inline: undefined,
-				failed: `${action.label} failed`,
-				partly: `${action.label} only partly took effect`,
-				unconfirmed: `Studio couldn't confirm whether ${action.label} ran. Check whether it took effect before `
-					+ 'you run it again, or it may run twice.',
-				refresh,
-			}),
+		onError: (failure) => reportWriteFailure(failure, { inline: undefined, ...actionFailure(action), refresh }),
 	});
-	// An action the viewer's role can't run, such as one needing a grant the page lists as optional, is not
-	// offered: the data source would refuse it only after the viewer had confirmed it.
-	const verdict = checkPageRequest(permission, access, action.request);
-	const blocked = action.unsupported?.reason ?? (verdict.allowed ? undefined : asSentence(verdict.reason));
 	const destructive = action.variant === 'destructive';
 	// A write's author may not have thought to ask, and the request is all the viewer can judge it by.
-	const needsConfirm = action.confirm !== undefined || destructive || isTableWrite(action.request.operation);
-	const noteId = useId();
-
+	const needsConfirm = asksFirst(action);
 	return (
 		<>
-			<div className="grid gap-1">
-				<Button
-					variant={destructive ? 'destructiveOutline' : 'defaultOutline'}
-					disabled={run.isPending || blocked !== undefined}
-					aria-describedby={blocked && noteId}
-					onClick={() => withDialog ? setDialogOpen(true) : needsConfirm ? setConfirming(true) : run.mutate()}
-				>
-					{action.icon && <ExtensionIcon name={action.icon} />}
-					{action.label}
-				</Button>
-				{/* A disabled button shows no tooltip, so the reason is written out. */}
-				{blocked && <p id={noteId} className="text-xs text-muted-foreground max-w-60">{blocked}</p>}
-			</div>
-			{/* Mounted only while open, so each opening starts from the inputs' defaults. */}
-			{withDialog && dialogOpen && (
-				<ActionDialog
-					action={action}
-					dataSource={dataSource}
-					permission={permission}
-					access={access}
-					refresh={refresh}
-					onClose={() => setDialogOpen(false)}
-				/>
-			)}
-			{needsConfirm && !withDialog && (
+			<ActionTrigger
+				action={action}
+				blocked={blocked}
+				disabled={run.isPending}
+				onClick={() => needsConfirm ? setConfirming(true) : run.mutate()}
+			/>
+			{needsConfirm && (
 				<AlertDialog open={confirming} onOpenChange={setConfirming}>
 					<AlertDialogContent>
 						<AlertDialogHeader className="min-w-0">
@@ -1408,104 +1450,152 @@ function ActionButton({ action, dataSource, permission, access }: SectionProps &
 
 /**
  * `action-io`: an action's inputs, the literal request they make (redrawn as they change, so the viewer
- * confirms exactly what is sent), and after it runs, its result. It stays open with the inputs kept, so the
- * viewer can change them and run it again; one without a result closes once it succeeds.
+ * confirms exactly what is sent), and after it runs, its result. The dialog stays open with the inputs kept,
+ * so the viewer can change them and run it again; one without a result closes once it succeeds. What it
+ * sends and what came back live here, not in the dialog, so closing the dialog mid-request neither loses
+ * the outcome nor lets the action be sent again before it settles: reopened, it shows that request still
+ * running, and one that settles while it's closed is reported in a toast, with the result a click away.
  */
-function ActionDialog({ action, dataSource, permission, access, refresh, onClose }: SectionProps & {
+function InputsAction({ action, dataSource, permission, access, blocked }: SectionProps & {
 	action: ExtensionAction;
-	refresh: () => Promise<unknown>;
-	onClose: () => void;
+	blocked: string | undefined;
 }) {
 	const inputs = useMemo(() => action.inputs ?? [], [action.inputs]);
 	const [values, setValues] = useState<ExtensionRecord>(() => defaultValues(inputs));
 	const [error, setError] = useState<string>();
+	const [open, setOpen] = useState(false);
+	// Read when a request settles, which may be after the dialog closed or the page went away.
+	const openNow = useRef(false);
+	const mounted = useShowing(true);
+	const show = useCallback((next: boolean) => {
+		openNow.current = next;
+		setOpen(next);
+	}, []);
+	const refresh = useRefreshAfterAction(dataSource);
 	const request = useMemo(() => actionRequest(action.request, inputs, values), [action.request, inputs, values]);
 	const verdict = checkPageRequest(permission, access, request);
-	const destructive = action.variant === 'destructive';
-	const showing = useShowing(true);
-	const idPrefix = useId();
 	const send = useMutation({
 		meta: { skipGlobalErrorToast: true },
 		// The declared data source refuses anything checkPageRequest does, inputs and all.
 		mutationFn: async (sent: ExtensionRequest) => ({ sent, answer: await dataSource.send(sent) }),
-		onSuccess: async () => {
-			await refresh();
+		onSuccess: () => {
+			// Shown first; what the page shows is read again behind it.
+			void refresh();
+			const showing = openNow.current && mounted.current;
 			if (!action.result) {
 				toast.success(action.successMessage ?? `${action.label}: done`);
+				show(false);
+			} else if (!showing) {
+				toast.success(
+					`${action.label} finished`,
+					mounted.current ? { action: { label: 'Show result', onClick: () => show(true) } } : undefined,
+				);
 			}
 		},
 		onError: (failure) =>
 			reportWriteFailure(failure, {
-				inline: showing.current ? setError : undefined,
-				failed: `${action.label} failed`,
-				partly: `${action.label} only partly took effect`,
-				unconfirmed: `Studio couldn't confirm whether ${action.label} ran. Check whether it took effect before `
-					+ 'you run it again, or it may run twice.',
+				inline: openNow.current && mounted.current ? setError : undefined,
+				...actionFailure(action),
 				refresh,
 			}),
 	});
-	const onSubmit = (event: React.FormEvent) => {
-		event.preventDefault();
+	const openDialog = () => {
+		// Each opening starts from the inputs' defaults, unless a request is still running: then it shows that.
+		if (!send.isPending) {
+			setValues(defaultValues(inputs));
+			setError(undefined);
+			send.reset();
+		}
+		show(true);
+	};
+	const trySend = () => {
+		if (send.isPending || !verdict.allowed) {
+			return;
+		}
 		const missing = findMissingField(inputs, values);
 		if (missing) {
 			setError(`${missing.label} is required.`);
 			return;
 		}
 		setError(undefined);
-		send.mutate(request, { onSuccess: () => !action.result && onClose() });
+		send.mutate(request);
 	};
+	// Enter in an input sends, unless the action asks first: then only a click on its button does.
+	const onKeyDown = (event: React.KeyboardEvent) => {
+		if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+			event.preventDefault();
+			if (!asksFirst(action)) {
+				trySend();
+			}
+		}
+	};
+	const destructive = action.variant === 'destructive';
+	const idPrefix = useId();
 	return (
-		<Dialog open onOpenChange={(next) => !next && onClose()}>
-			<DialogContent className="sm:max-w-[720px]" aria-describedby={undefined}>
-				<form onSubmit={onSubmit} className="grid gap-4 min-w-0">
-					<DialogTitle>{action.label}</DialogTitle>
-					{action.confirm && <p className="text-sm text-muted-foreground">{action.confirm}</p>}
-					{inputs.length > 0 && (
-						<ExtensionFields
-							fields={inputs}
-							values={values}
-							disabled={send.isPending}
-							idPrefix={idPrefix}
-							onChange={(attribute, value) => {
-								setError(undefined);
-								setValues((current) => ({ ...current, [attribute]: value }));
-							}}
-						/>
-					)}
-					<div className="grid gap-1.5 min-w-0">
-						<p className="text-sm font-medium break-words">{describePageRequest(request)}</p>
-						<pre
-							aria-label="Request"
-							className="max-h-48 overflow-auto rounded-md border bg-muted p-3 text-left text-xs font-mono"
-						>
-							{JSON.stringify(request, null, 2)}
-						</pre>
+		<>
+			<ActionTrigger action={action} blocked={blocked} onClick={openDialog} />
+			<Dialog open={open} onOpenChange={(next) => !next && show(false)}>
+				<DialogContent className="sm:max-w-[720px]" aria-describedby={undefined}>
+					<div className="grid gap-4 min-w-0">
+						<DialogTitle>{action.label}</DialogTitle>
+						{action.confirm && <p className="text-sm text-muted-foreground">{action.confirm}</p>}
+						{/* Not a form: a table result's pagination holds one, and a form can't hold another. */}
+						<div className="grid gap-4 min-w-0" onKeyDown={onKeyDown}>
+							{inputs.length > 0 && (
+								<ExtensionFields
+									fields={inputs}
+									values={values}
+									disabled={send.isPending}
+									idPrefix={idPrefix}
+									onChange={(attribute, value) => {
+										setError(undefined);
+										setValues((current) => ({ ...current, [attribute]: value }));
+									}}
+								/>
+							)}
+							<div className="grid gap-1.5 min-w-0">
+								<p className="text-sm font-medium break-words">{describePageRequest(request)}</p>
+								<pre
+									aria-label="Request"
+									className="max-h-48 overflow-auto rounded-md border bg-muted p-3 text-left text-xs font-mono"
+								>
+									{JSON.stringify(request, null, 2)}
+								</pre>
+							</div>
+						</div>
+						{!verdict.allowed && <p className="text-sm text-destructive">{asSentence(verdict.reason)}</p>}
+						{error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
+						{/* Said to a screen reader, which wouldn't otherwise notice the result appear. */}
+						<p role="status" className="sr-only">
+							{action.result && send.isSuccess ? `${action.label} finished.` : ''}
+						</p>
+						{action.result && send.data && (
+							<ActionResultView
+								key={send.submittedAt}
+								action={action}
+								result={action.result}
+								answer={send.data.answer}
+								operation={send.data.sent.operation}
+							/>
+						)}
+						<DialogFooter className="gap-2">
+							<Button type="button" variant="ghost" onClick={() => show(false)}>
+								{send.data ? 'Close' : 'Cancel'}
+							</Button>
+							<Button
+								type="button"
+								variant={destructive ? 'destructive' : 'submit'}
+								disabled={send.isPending || !verdict.allowed}
+								onClick={trySend}
+							>
+								{action.icon && <ExtensionIcon name={action.icon} />}
+								{action.label}
+							</Button>
+						</DialogFooter>
 					</div>
-					{!verdict.allowed && <p className="text-sm text-destructive">{asSentence(verdict.reason)}</p>}
-					{error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
-					{action.result && send.data && (
-						<ActionResultView
-							key={send.submittedAt}
-							action={action}
-							result={action.result}
-							answer={send.data.answer}
-							operation={send.data.sent.operation}
-						/>
-					)}
-					<DialogFooter className="gap-2">
-						<Button type="button" variant="ghost" onClick={onClose}>{send.data ? 'Close' : 'Cancel'}</Button>
-						<Button
-							type="submit"
-							variant={destructive ? 'destructive' : 'submit'}
-							disabled={send.isPending || !verdict.allowed}
-						>
-							{action.icon && <ExtensionIcon name={action.icon} />}
-							{action.label}
-						</Button>
-					</DialogFooter>
-				</form>
-			</DialogContent>
-		</Dialog>
+				</DialogContent>
+			</Dialog>
+		</>
 	);
 }
 
@@ -1536,16 +1626,20 @@ function ActionResultView({ action, result, answer, operation }: {
 	} else {
 		switch (shown.kind) {
 			case 'json':
-				body = (
-					<>
-						<CodeBlock code={shown.text} label={label} />
-						{shown.truncated && (
+				// Cut short, it isn't JSON any more, so it isn't offered to copy as if it were.
+				body = shown.truncated
+					? (
+						<>
+							<pre className="max-h-96 overflow-auto rounded-md border bg-muted/60 p-3 text-xs leading-relaxed font-mono">
+								{shown.text}
+							</pre>
 							<p className="text-xs text-muted-foreground">
-								Studio shows the first {shown.text.length.toLocaleString()} characters.
+								Studio shows the first {shown.text.length.toLocaleString()}{' '}
+								characters, which aren't whole JSON, so there's no copy button.
 							</p>
-						)}
-					</>
-				);
+						</>
+					)
+					: <CodeBlock code={shown.text} label={label} />;
 				break;
 			case 'code':
 				body = <CodeBlock code={shown.code} label={label} />;
