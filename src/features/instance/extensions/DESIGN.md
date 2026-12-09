@@ -50,17 +50,23 @@ unchanged.
   so a navigation entry can always name it. A link encodes it as one route segment
   (`extensionPagePath`). Pages that would share a name in one placement get their app's name after it,
   or their component's when one app holds both.
-- **Access**: `role`, `tables`, `operations`, checked like the built-in pages check. The viewer's role
-  must meet all of it to see the page, and it bounds everything the page's sections send. Grants under
-  `optional` (`tables`, `operations`) are declared but not required, so readers can see a table that
+- **Access**: `role`, `tables`, `operations`, `reads`, checked like the built-in pages check. The
+  viewer's role must meet all of it to see the page, and it bounds everything the page's sections send.
+  `operations` are what actions send, only when the viewer asks; `reads` (`operation-data`, below) are
+  what sections send unasked. Grants under `optional` (`tables`, `operations`, `reads`) are declared but
+  not required, and a key there Studio doesn't know is ignored (it never decides who sees the page, and a
+  Studio that doesn't know it can't send what it grants), except `role` and `optional`, which can never
+  mean anything there and close the page as they always have; one directly under `access` closes the
+  page, since it might have been required. So readers can see a table that
   only writers edit, or an admin-only action can sit on a page every reader sees; a table control that
   needs one appears only for roles that hold it, and an action is drawn disabled, saying what the role
   lacks (`checkPageRequest`). A page naming one of Harper's own operations (`HARPER_OPERATIONS`,
   `get_studio_configuration` too), or with access Studio can't fully read, is shown to no role,
   with the reason in place of "not available to your role".
-- **Body**: always `sections` drawn by Studio (text, stats, CRUD table, settings form, actions), so every
-  page looks like Studio and gains whatever Studio's own components gain. No component code runs in
-  Studio, and a component that wants its own UI serves it on the application port instead.
+- **Body**: always `sections` drawn by Studio (text, stats, CRUD table, settings form, actions, and the
+  capabilities below), so every page looks like Studio and gains whatever Studio's own components gain.
+  No component code runs in Studio, and a component that wants its own UI serves it on the application
+  port instead.
 - **Requests**: every one goes to the operations API, the same channel and credential as the rest of
   Studio, so isolating the operations port from the application port loses nothing. Every one also goes
   through the page's declaration (`declaredDataSource`): an undeclared read sends nothing and says so,
@@ -68,7 +74,9 @@ unchanged.
   a declared table with every grant Harper asks for (`upsert` needs insert and update), and an operations
   allowlist entry for that operation itself, as Harper's gate reads one, or an operation
   its component registered (`server.registerOperation`) and listed in `access.operations`
-  (`checkPageRequest`). Every other Harper operation, `sql`, `search` and `put` included, is refused even
+  (`checkPageRequest`); a section reads one listed in `access.reads` instead (`operation-data`, below),
+  and neither list serves the other. Every other Harper
+  operation, `sql`, `search` and `put` included, is refused even
   to a super user, and so are envelope keys such as `impersonate` and `replicated`. An action that
   writes, is destructive or has `confirm` asks first, in a dialog showing the literal request. This
   guards against a careless manifest, not a hostile component: whoever can deploy a component already
@@ -100,6 +108,39 @@ unchanged.
   them (their own save read back): a note says the record changed or was removed, with a button to
   discard them and load it. They never follow the form elsewhere: another page, cluster or record starts
   it over, since Save would write them to whatever record it had opened instead.
+
+## Capabilities beyond the 5.4 baseline
+
+Studio ships inside Harper and is often never updated, so content, a section or an action that uses
+something newer names it in `requires`, and a Studio without it draws a placeholder saying a newer Studio
+is needed. A `requires` on the content covers its sections, and one on a section covers its actions.
+`STUDIO_CAPABILITIES` lists what this one has; a name joins in the change that draws it, and a
+component in another repo is written against these names, so they don't change.
+
+- **`operation-data`**: a section reads from an operation its component registers and the page lists in
+  `access.reads` or `optional.reads`: a stat item `{ kind: operation, operation, args?, path }`, or a
+  table section's `source: { operation, args?, path? }` in place of `database` and `table`. Studio sends
+  `{ ...args, operation }` without asking, on view and again on every refresh, so it sends only what
+  `checkOperationRead` allows: an operation in `reads`, never one listed only in `operations` (an action's,
+  which may write and is sent only when asked) and never one of Harper's own, not even table DML the page
+  declares (a table section reads a table). Envelope keys and the viewer's role are checked as for an
+  action, and a required read counts toward seeing the page as a required operation does. Studio can't
+  tell whether an operation only reads, so a component lists only reads in `reads`. A Studio without this
+  change can't read `access.reads`, or `optional.reads` (one before unknown optional keys were ignored),
+  so it shows such a page to no role, saying it may need a newer Studio. Sections reading the same request share one read, and an action's success reads it again. The answer is the component's and trusted no further than a table's: `path`
+  follows only its own keys, a stat shows only a number, text or true/false there, and a table only a list
+  of records, at most `EXTENSION_ROW_LIMIT` (saying so), each value as text in its column's format.
+  Anything else is an error in the section's place, never rows. A source table never edits, so `fields`
+  beside a `source` makes the section a placeholder rather than an editor that looks like it saves.
+  `refreshSeconds` (stats and table sections) reads everything the section reads again, at least 10 and at
+  most 86,400 seconds apart: a tick is skipped while the page is hidden, and a read older than the
+  interval is sent as soon as it is shown again (React Query's `refetchIntervalInBackground: false`). A 403
+  stops the timer and a 400 or 5xx slows it (`pollUnlessForbidden`). Every section read shows its
+  failures itself instead of toasting, every tick for a refreshing one: a table or chart above its last
+  rows, and a stat whose later reads fail keeps its last value only muted, marked out of date with why.
+  A malformed `refreshSeconds` makes the section a placeholder, so it never reads once while looking live,
+  and so does one on a section that doesn't require `operation-data` (itself or through its content),
+  since a Studio without it would ignore `refreshSeconds` and read once.
 
 ## Presets (cluster creation)
 

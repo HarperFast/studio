@@ -49,6 +49,57 @@ function page(id: string, path: string, status: string, hoursAgo: number, sizeKb
 
 const latency = () => new Promise((resolve) => setTimeout(resolve, 250));
 
+const minute = 60_000;
+
+/** Client builds the demo's clients run, with how many of each and when one was last seen. */
+const builds = [
+	{ build: '3.4.1', platform: 'iOS', clients: 812, minutesAgo: 1, needsUpdate: false },
+	{ build: '3.4.0', platform: 'Android', clients: 1_204, minutesAgo: 0, needsUpdate: false },
+	{ build: '3.2.7', platform: 'iOS', clients: 96, minutesAgo: 14, needsUpdate: true },
+	{ build: '3.1.0', platform: 'Android', clients: 41, minutesAgo: 180, needsUpdate: true },
+	{ build: '2026.11.30', platform: 'Web', clients: 377, minutesAgo: 2, needsUpdate: false },
+];
+
+/** Reads per field over the last week; a deprecated field no client read is safe to remove. */
+const fieldReads: [field: string, reads: number, deprecated: boolean][] = [
+	['Order.id', 48_210, false],
+	['Order.total', 41_877, false],
+	['Order.status', 39_002, false],
+	['Order.legacyStatus', 0, true],
+	['Customer.name', 22_391, false],
+	['Customer.fax', 0, true],
+	['Customer.nickname', 1_204, true],
+];
+
+/** Live connections drift with the clock, so a section that refreshes visibly changes. */
+function liveConnections(time: number): number {
+	return Math.round(2_300 + 420 * Math.sin(time / (7 * minute)) + 90 * Math.sin(time / (53 * 1_000)));
+}
+
+/** What `client_insights_summary` answers: everything the dashboard's stats and builds table read. */
+function clientInsightsSummary() {
+	const time = Date.now();
+	const fields = fieldUsage();
+	return {
+		connections: { live: liveConnections(time), peakToday: 2_847 },
+		builds: {
+			outdated: builds.filter((build) => build.needsUpdate).length,
+			list: builds.map(({ minutesAgo, ...build }) => ({ ...build, lastSeen: time - minutesAgo * minute })),
+		},
+		fields: { removable: fields.filter((field) => field.removable).length },
+	};
+}
+
+function fieldUsage() {
+	return fieldReads.map(([field, reads, deprecated]) => ({
+		id: field,
+		field,
+		reads,
+		deprecated,
+		removable: deprecated && reads === 0,
+	}));
+}
+
 function rows(database: string, table: string): ExtensionRecord[] {
 	return (tables[`${database}.${table}`] ??= []);
 }
@@ -115,6 +166,16 @@ export const demoDataSource: ExtensionDataSource = {
 		}
 		if (request.operation === 'search_by_value' && typeof request.database === 'string') {
 			return rows(request.database, String(request.table)).map((record) => ({ ...record }));
+		}
+		throw new Error(`The demo cluster does not implement ${request.operation}`);
+	},
+	async readOperation(request) {
+		await latency();
+		switch (request.operation) {
+			case 'client_insights_summary':
+				return clientInsightsSummary();
+			case 'client_insights_fields':
+				return fieldUsage();
 		}
 		throw new Error(`The demo cluster does not implement ${request.operation}`);
 	},

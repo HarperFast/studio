@@ -8,17 +8,19 @@ import {
 	PartialWriteError,
 	UnconfirmedWriteError,
 } from '@/features/instance/extensions/dataSource';
-import type {
-	ExtensionAccess,
-	ExtensionSection,
-	ExtensionTableGrant,
-	FormSection,
-	TableSection,
+import {
+	type ExtensionAccess,
+	type ExtensionSection,
+	type ExtensionTableGrant,
+	type FormSection,
+	type OperationTableSection,
+	type StatsSection,
+	type TableSection,
 } from '@/features/instance/extensions/manifest';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import type { ColumnDef } from '@/lib/table';
-import { mutationErrorHandler } from '@/react-query/queryClient';
-import { focusManager, MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
+import { focusManager, MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
@@ -93,6 +95,12 @@ const grant = (table: string, ...actions: ExtensionTableGrant['actions']): Exten
 
 const ruleAccess = grant('Rule', 'read', 'insert', 'update', 'delete');
 
+/** What a registered operation answers in these tests, unless one says otherwise. */
+const summary = {
+	connections: { live: 2_318, peak: 2_847, region: 'us-east', healthy: true, nodes: [{ name: 'a' }] },
+	builds: [{ id: 'b1', build: '3.4.1', clients: 812 }, { id: 'b2', build: '3.2.7', clients: 96 }],
+};
+
 function testDataSource(): ExtensionDataSource {
 	return {
 		id: 'test',
@@ -103,12 +111,14 @@ function testDataSource(): ExtensionDataSource {
 		update: vi.fn(async () => undefined),
 		remove: vi.fn(),
 		send: vi.fn(async () => undefined),
+		readOperation: vi.fn(async () => summary),
 	};
 }
 
-// No retries, so a failed read shows at once. Mutation failures reach the app's global toast, unless they opt out.
+// No retries, so a failed read shows at once. Failures reach the app's global toast, unless they opt out.
 const testQueryClient = () =>
 	new QueryClient({
+		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -448,6 +458,32 @@ describe('SectionsContent placeholders', () => {
 		expect(unreadable.textContent).toContain("Studio couldn't read this section");
 		expect(unreadable.textContent).toContain('It has no body.');
 		expect(screen.getByText('Before')).toBeTruthy();
+	});
+
+	it('draws every stat and action, even two sharing a label', () => {
+		const logged = vi.spyOn(console, 'error');
+		renderSections([
+			{
+				type: 'stats',
+				items: [
+					{ label: 'Hits', value: { kind: 'static', value: 'today 4' } },
+					{ label: 'Hits', value: { kind: 'static', value: 'week 30' } },
+				],
+			},
+			{
+				type: 'actions',
+				actions: [
+					{ label: 'Flush', request: { operation: 'cache_flush' } },
+					{ label: 'Flush', request: { operation: 'cache_flush', scope: 'all' } },
+				],
+			},
+		], { operations: ['cache_flush'] });
+		expect(screen.getByText('today 4')).toBeTruthy();
+		expect(screen.getByText('week 30')).toBeTruthy();
+		expect(screen.getAllByRole('button', { name: 'Flush' })).toHaveLength(2);
+		// No warning that two children share a key.
+		expect(logged).not.toHaveBeenCalled();
+		logged.mockRestore();
 	});
 
 	it('draws a stat it cannot show as a dash, keeping its label and saying why', () => {
@@ -1303,5 +1339,254 @@ describe('SectionsContent form refetches', () => {
 		await waitFor(() => expect(dataSource.get).toHaveBeenCalledTimes(2));
 		expect(screen.queryByRole('status')).toBeNull();
 		expect((screen.getByLabelText('Origin') as HTMLInputElement).value).toBe('https://b.example');
+	});
+});
+
+describe('SectionsContent operation data', () => {
+	const access: ExtensionAccess = { ...grant('Rule', 'read'), reads: ['client_summary'] };
+	const stat = (label: string, path: string, operation = 'client_summary'): StatsSection['items'][number] => ({
+		label,
+		value: { kind: 'operation', operation, path },
+	});
+	const builds: OperationTableSection = {
+		type: 'table',
+		title: 'Builds',
+		source: { operation: 'client_summary', path: 'builds' },
+		columns: [{ attribute: 'build', label: 'Build', format: 'code' }, { attribute: 'clients', label: 'Clients' }],
+	};
+
+	it('shows each stat from its path in the answer, with one read for every section reading the same request', async () => {
+		const dataSource = renderSections([
+			{
+				type: 'stats',
+				items: [
+					stat('Live', 'connections.live'),
+					stat('Region', 'connections.region'),
+					stat('Healthy', 'connections.healthy'),
+				],
+			},
+			builds,
+		], access);
+		expect(await screen.findByText((2318).toLocaleString())).toBeTruthy();
+		expect(screen.getByText('us-east')).toBeTruthy();
+		expect(screen.getByText('Yes')).toBeTruthy();
+		expect(await screen.findByTestId('b2.build')).toBeTruthy();
+		expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+		expect(dataSource.readOperation).toHaveBeenCalledWith({ operation: 'client_summary' });
+	});
+
+	it('sends its args beside the operation, and reads each different request once', async () => {
+		const dataSource = renderSections([{
+			type: 'stats',
+			items: [
+				{
+					label: 'Week',
+					value: { kind: 'operation', operation: 'client_summary', args: { days: 7 }, path: 'connections.peak' },
+				},
+				{
+					label: 'Day',
+					value: { kind: 'operation', operation: 'client_summary', args: { days: 1 }, path: 'connections.peak' },
+				},
+			],
+		}], access);
+		await waitFor(() => expect(screen.getAllByText((2847).toLocaleString())).toHaveLength(2));
+		expect(dataSource.readOperation).toHaveBeenCalledTimes(2);
+		expect(dataSource.readOperation).toHaveBeenCalledWith({ days: 7, operation: 'client_summary' });
+		expect(dataSource.readOperation).toHaveBeenCalledWith({ days: 1, operation: 'client_summary' });
+	});
+
+	it('shows a dash saying why for a value the answer lacks or holds as anything but a number or text', async () => {
+		renderSections([{
+			type: 'stats',
+			items: [stat('Peak', 'connections.max'), stat('Nodes', 'connections.nodes')],
+		}], access);
+		const missing = "The client_summary operation's answer has nothing at connections.max.";
+		expect((await screen.findByTitle(missing)).textContent).toBe(`—${missing}`);
+		expect(
+			screen.getByTitle("The client_summary operation's answer at connections.nodes is neither a number nor text."),
+		)
+			.toBeTruthy();
+	});
+
+	it('shows a dash with the failure for a read that failed, and reports it once, not as a toast', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.readOperation).mockRejectedValue(new Error('client_summary is not a registered operation'));
+		renderSections([{ type: 'stats', items: [stat('Live', 'connections.live')] }], access, undefined, dataSource);
+		expect(await screen.findByTitle('client_summary is not a registered operation')).toBeTruthy();
+		expect(toast.error).not.toHaveBeenCalled();
+		logged.mockRestore();
+	});
+
+	it('shows a failed table read in its place, not as a toast as well', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.list).mockRejectedValue(new Error('Table is locked'));
+		vi.mocked(dataSource.count).mockRejectedValue(new Error('Count failed'));
+		renderSections(
+			[
+				section,
+				{ type: 'stats', items: [{ label: 'Rules', value: { kind: 'count', database: 'redirects', table: 'Rule' } }] },
+			],
+			ruleAccess,
+			undefined,
+			dataSource,
+		);
+		expect((await screen.findByRole('alert')).textContent).toContain('Table is locked');
+		expect(await screen.findByTitle('Count failed')).toBeTruthy();
+		expect(toast.error).not.toHaveBeenCalled();
+		logged.mockRestore();
+	});
+
+	it("never sends an operation the page doesn't declare, or one of Harper's own, saying so in their place", async () => {
+		const dataSource = renderSections([
+			{
+				type: 'stats',
+				items: [
+					stat('Secrets', 'count', 'client_secrets'),
+					stat('Rules', 'length', 'search_by_value'),
+					stat('Live', 'connections.live'),
+				],
+			},
+			{ ...builds, title: 'Audit', source: { operation: 'client_audit' } },
+		], access);
+		expect(await screen.findByText((2318).toLocaleString())).toBeTruthy();
+		expect(screen.getByTitle('The client_secrets operation is not declared by this page as a read.')).toBeTruthy();
+		expect(screen.getByTitle("Search_by_value is one of Harper's own operations, which a section can't read from."))
+			.toBeTruthy();
+		const note = screen.getByRole('note');
+		expect(note.textContent).toContain('Audit');
+		expect(note.textContent).toContain('The client_audit operation is not declared by this page as a read.');
+		expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+		expect(dataSource.readOperation).toHaveBeenCalledWith({ operation: 'client_summary' });
+	});
+
+	it("doesn't send a read the viewer's role can't run, saying so", async () => {
+		const reader: LocalRolePermission = { super_user: false };
+		const dataSource = renderSections([builds], { optional: { reads: ['client_summary'] } }, reader);
+		expect(screen.getByRole('note').textContent).toContain('Your role cannot run client_summary.');
+		await Promise.resolve();
+		expect(dataSource.readOperation).not.toHaveBeenCalled();
+	});
+
+	it("draws a table of the answer's records, read-only, with Refresh reading it again", async () => {
+		const dataSource = renderSections([builds], access);
+		expect((await screen.findByTestId('b1.build')).textContent).toBe('3.4.1');
+		expect(screen.getByTestId('b2.clients').textContent).toBe('96');
+		expect(screen.queryByRole('button', { name: /Add/ })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'row b1' }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+		await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(2));
+	});
+
+	it('says, in place of the rows, that an answer holding no list of records cannot be shown', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.readOperation).mockResolvedValueOnce({ builds: '<html>Bad gateway</html>' });
+		renderSections([builds], access, undefined, dataSource);
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain("Studio couldn't load the client_summary operation's answer");
+		expect(alert.textContent).toContain(
+			"The client_summary operation's answer at builds isn't a list of records, so Studio can't show it.",
+		);
+		expect(screen.queryByRole('button', { name: /row/ })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(await screen.findByTestId('b1.build')).toBeTruthy();
+	});
+
+	it('draws at most the row limit and says when the answer held more', async () => {
+		const dataSource = testDataSource();
+		const records = Array.from({ length: 1_001 }, (_, index) => ({ id: `r${index}`, build: `${index}` }));
+		vi.mocked(dataSource.readOperation).mockResolvedValue({ builds: records });
+		renderSections([builds], access, undefined, dataSource);
+		expect(await screen.findByText('First 1,000 rows')).toBeTruthy();
+		expect(screen.getAllByRole('button', { name: /^row / })).toHaveLength(1_000);
+	});
+
+	describe('refreshing', () => {
+		// The parser keeps refreshSeconds at 10 or more; a drawn section takes what it is given.
+		const fast = 0.05;
+		const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+		it('reads a refreshing section again on its timer, and not while the page is hidden', async () => {
+			const dataSource = renderSections([{
+				type: 'stats',
+				refreshSeconds: fast,
+				items: [stat('Live', 'connections.live')],
+			}], access);
+			await waitFor(() => expect(vi.mocked(dataSource.readOperation).mock.calls.length).toBeGreaterThanOrEqual(3));
+			try {
+				focusManager.setFocused(false);
+				const hidden = vi.mocked(dataSource.readOperation).mock.calls.length;
+				await pause(250);
+				expect(dataSource.readOperation).toHaveBeenCalledTimes(hidden);
+				// Shown again, a read older than the interval is read at once.
+				focusManager.setFocused(true);
+				await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(hidden + 1));
+			} finally {
+				focusManager.setFocused(undefined);
+			}
+		});
+
+		it("re-reads a refreshing section's table rows and counts too", async () => {
+			const dataSource = renderSections([
+				{ ...section, refreshSeconds: fast },
+				{
+					type: 'stats',
+					refreshSeconds: fast,
+					items: [{ label: 'Rules', value: { kind: 'count', database: 'redirects', table: 'Rule' } }],
+				},
+			], ruleAccess);
+			await waitFor(() => {
+				expect(vi.mocked(dataSource.list).mock.calls.length).toBeGreaterThanOrEqual(3);
+				expect(vi.mocked(dataSource.count).mock.calls.length).toBeGreaterThanOrEqual(3);
+			});
+		});
+
+		it('marks a stat whose later reads fail as out of date, rather than passing off its last value', async () => {
+			const dataSource = testDataSource();
+			// Refused, so not retried first: a 5xx is retried, then marked the same way.
+			const silenced = vi.spyOn(console, 'error').mockImplementation(() => {});
+			vi.mocked(dataSource.readOperation).mockResolvedValueOnce(summary).mockRejectedValue(
+				refused('client_summary', 'Bad gateway'),
+			);
+			vi.mocked(dataSource.count).mockResolvedValueOnce({ count: 42, bound: 'exact' }).mockRejectedValue(
+				refused('describe_table', 'Count timed out'),
+			);
+			renderSections(
+				[{
+					type: 'stats',
+					refreshSeconds: fast,
+					items: [
+						stat('Live', 'connections.live'),
+						{ label: 'Rules', value: { kind: 'count', database: 'redirects', table: 'Rule' } },
+					],
+				}],
+				{ ...access, ...ruleAccess },
+				undefined,
+				dataSource,
+			);
+			expect(await screen.findByText((2318).toLocaleString())).toBeTruthy();
+			expect(
+				await screen.findByText(
+					"Out of date: Studio couldn't read it again. Bad gateway",
+					{},
+					{ timeout: 2_000 },
+				),
+			).toBeTruthy();
+			expect(await screen.findByText("Out of date: Studio couldn't read it again. Count timed out")).toBeTruthy();
+			// Still shown, but muted, beside why.
+			expect(screen.getByText((2318).toLocaleString()).className).toContain('text-muted-foreground');
+			expect(screen.getByText('42').className).toContain('text-muted-foreground');
+			expect(toast.error).not.toHaveBeenCalled();
+			silenced.mockRestore();
+		});
+
+		it('reads a section without refreshSeconds once', async () => {
+			const dataSource = renderSections([builds], access);
+			await screen.findByTestId('b1.build');
+			await pause(150);
+			expect(dataSource.readOperation).toHaveBeenCalledTimes(1);
+		});
 	});
 });

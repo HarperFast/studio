@@ -1,9 +1,12 @@
-import type {
-	ExtensionContent,
-	ExtensionSection,
-	ResolvedExtensionPage,
-	StatsSection,
-	TableSection,
+import {
+	type ExtensionContent,
+	type ExtensionSection,
+	REFRESH_MAX_SECONDS,
+	REFRESH_MIN_SECONDS,
+	type ResolvedExtensionPage,
+	type StatsSection,
+	STUDIO_CAPABILITIES,
+	type TableSection,
 } from '@/features/instance/extensions/manifest';
 import { parseStudioConfiguration } from '@/features/instance/extensions/parseStudioConfiguration';
 import { DEMO_EXTENSIONS } from '@/features/instance/extensions/prototype/demoExtensions';
@@ -432,7 +435,7 @@ describe('stats', () => {
 describe('fields', () => {
 	const tableWith = (fields: unknown): TableSection => {
 		const section = parseSection(table({ fields }));
-		if (section.type !== 'table') {
+		if (section.type !== 'table' || section.source) {
 			throw new Error(`expected a table, got ${section.type}`);
 		}
 		return section;
@@ -536,6 +539,16 @@ describe('actions', () => {
 		expect(action.unsupported).toBeUndefined();
 	});
 
+	it('keeps two actions with one label, as Studio always has', () => {
+		expect(parseSection({
+			type: 'actions',
+			actions: [
+				{ label: 'Refresh', request: { operation: 'prerender_refresh' } },
+				{ label: 'Refresh', request: { operation: 'prerender_purge' } },
+			],
+		})).toMatchObject({ type: 'actions', actions: [{ label: 'Refresh' }, { label: 'Refresh' }] });
+	});
+
 	it('marks an action that requires a capability this Studio lacks, keeping it in place', () => {
 		const actions = actionsOf([
 			{ label: 'Export', request: { operation: 'export_rules' }, requires: ['downloads'] },
@@ -612,4 +625,211 @@ describe('access', () => {
 		expect(accessOf({ role: 'admin', secrets: 1, tables: [{ database: 'd', table: 't', actions: ['read'] }, 3] }))
 			.toEqual({ unreadable: ['access.secrets', 'access.role', 'access.tables[1]'] });
 	});
+});
+
+describe('operation-data', () => {
+	const summary = { kind: 'operation', operation: 'client_summary', path: 'connections.live' };
+	const builds = (overrides: Record<string, unknown> = {}) => ({
+		type: 'table',
+		title: 'Builds',
+		source: { operation: 'client_summary', args: { days: 7 }, path: 'builds' },
+		columns: [{ attribute: 'build', label: 'Build' }],
+		...overrides,
+	});
+	const statValue = (value: unknown) => {
+		const [section] = parseSections([{ type: 'stats', items: [{ label: 'Live', value }] }]);
+		if (section.type !== 'stats') {
+			throw new Error(`expected stats, got ${section.type}`);
+		}
+		return section.items[0].value;
+	};
+
+	it('is a capability this Studio has, so content and sections requiring it draw', () => {
+		expect(STUDIO_CAPABILITIES.has('operation-data')).toBe(true);
+		expect(parseContent({
+			kind: 'sections',
+			requires: ['operation-data'],
+			sections: [{ type: 'stats', requires: ['operation-data'], items: [{ label: 'Live', value: summary }] }],
+		})).toMatchObject({ kind: 'sections', sections: [{ type: 'stats' }] });
+	});
+
+	it('shows a section requiring it as a placeholder on a Studio without it', () => {
+		expect(parseSections([builds({ requires: ['operation-data'] })], new Set())).toEqual([{
+			type: 'unsupported',
+			title: 'Builds',
+			cause: 'newer-studio',
+			reason: 'It requires "operation-data", which this version of Studio doesn\'t have.',
+		}]);
+	});
+
+	it('reads a stat from an operation, with its args and the path to its value', () => {
+		expect(statValue({ ...summary, args: { region: 'us-east' }, label: 'ignored' })).toEqual({
+			kind: 'operation',
+			operation: 'client_summary',
+			args: { region: 'us-east' },
+			path: 'connections.live',
+		});
+	});
+
+	it.each<[string, unknown]>([
+		['no operation', { kind: 'operation', path: 'live' }],
+		['an operation that is not text', { kind: 'operation', operation: 7, path: 'live' }],
+		['no path, which a stat needs to show one value', { kind: 'operation', operation: 'client_summary' }],
+		['args that are not a map', { ...summary, args: ['us-east'] }],
+		['args that set the operation', { ...summary, args: { operation: 'drop_table' } }],
+		['an empty key in its path', { ...summary, path: 'connections..live' }],
+		['a path starting with a dot', { ...summary, path: '.live' }],
+		['a path that is not text', { ...summary, path: ['connections', 'live'] }],
+	])('shows a placeholder for an operation stat with %s', (_label, value) => {
+		expect(statValue(value)).toMatchObject({ kind: 'unsupported', cause: 'unreadable' });
+	});
+
+	it('reads a table from an operation in place of a database and table', () => {
+		expect(parseSection(builds({ description: 'Seen this week' }))).toEqual({
+			type: 'table',
+			title: 'Builds',
+			description: 'Seen this week',
+			source: { operation: 'client_summary', args: { days: 7 }, path: 'builds' },
+			columns: [{ attribute: 'build', label: 'Build', format: undefined }],
+		});
+		expect(parseSection(builds({ source: { operation: 'client_builds' } })))
+			.toMatchObject({ source: { operation: 'client_builds' } });
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['a source that is not a map', { source: 'client_summary' }, "Its source isn't a map."],
+		['a table as well as a source', { database: 'clients', table: 'Build' }, 'It names both a source and a table'],
+		['a primary key as well as a source', { primaryKey: 'build' }, 'It names both a source and a table'],
+		['fields, which Studio would never save', {
+			fields: [{ attribute: 'build', label: 'Build', input: 'text' }],
+		}, 'takes no fields'],
+		['a source naming no operation', { source: { path: 'builds' } }, 'names no operation'],
+		['no columns it can read', { columns: [{ label: 'Build' }] }, 'no columns'],
+	])('makes a table with %s a placeholder', (_label, overrides, reason) => {
+		expect(parseSection(builds(overrides))).toMatchObject({
+			type: 'unsupported',
+			title: 'Builds',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
+
+	it('keeps a refresh within its bounds, on stats and on either kind of table', () => {
+		const requires = ['operation-data'];
+		const refreshOf = (refreshSeconds: unknown) =>
+			parseSections([
+				{ type: 'stats', requires, refreshSeconds, items: [{ label: 'Live', value: summary }] },
+				builds({ requires, refreshSeconds }),
+				table({ requires, refreshSeconds }),
+			]).map((section) =>
+				section.type === 'unsupported'
+					? section.reason
+					: 'refreshSeconds' in section
+					? section.refreshSeconds
+					: undefined
+			);
+		expect(refreshOf(30)).toEqual([30, 30, 30]);
+		expect(refreshOf(1)).toEqual([REFRESH_MIN_SECONDS, REFRESH_MIN_SECONDS, REFRESH_MIN_SECONDS]);
+		expect(refreshOf(1e9)).toEqual([REFRESH_MAX_SECONDS, REFRESH_MAX_SECONDS, REFRESH_MAX_SECONDS]);
+		expect(refreshOf(undefined)).toEqual([undefined, undefined, undefined]);
+	});
+
+	it.each<[string, unknown]>([['text', '30'], ['zero', 0], ['a negative number', -30], ['a map', { seconds: 30 }]])(
+		'makes a section whose refreshSeconds is %s a placeholder, rather than reading it once and looking live',
+		(_label, refreshSeconds) => {
+			const requires = ['operation-data'];
+			expect(parseSections([
+				{ type: 'stats', requires, refreshSeconds, items: [{ label: 'Live', value: summary }] },
+				builds({ requires, refreshSeconds }),
+				table({ requires, refreshSeconds }),
+			])).toEqual([0, 1, 2].map(() =>
+				expect.objectContaining({
+					type: 'unsupported',
+					cause: 'unreadable',
+					reason: "Its refreshSeconds isn't a number of seconds.",
+				})
+			));
+		},
+	);
+
+	it('refuses refreshSeconds unless operation-data is required, since an older Studio would read once and look live', () => {
+		const sections = [
+			{ type: 'stats', refreshSeconds: 30, items: [{ label: 'Live', value: summary }] },
+			builds({ refreshSeconds: 30 }),
+			table({ refreshSeconds: 30, requires: [] }),
+		];
+		expect(parseSections(sections)).toEqual([0, 1, 2].map(() =>
+			expect.objectContaining({
+				type: 'unsupported',
+				cause: 'unreadable',
+				reason:
+					"It has refreshSeconds but doesn't require operation-data, so an older Studio would read it once and look live.",
+			})
+		));
+		// The content's requires covers its sections.
+		const content = parseContent({ kind: 'sections', requires: ['operation-data'], sections });
+		expect(content.kind === 'sections' && content.sections.map((section) => section.type)).toEqual([
+			'stats',
+			'table',
+			'table',
+		]);
+	});
+
+	it('keeps two stats with one label, as Studio always has', () => {
+		expect(parseSection({
+			type: 'stats',
+			items: [{ label: 'Live', value: summary }, { label: 'Live', value: { kind: 'static', value: '1' } }],
+		})).toMatchObject({ type: 'stats', items: [{ label: 'Live' }, { label: 'Live' }] });
+	});
+});
+
+describe('access.reads', () => {
+	it('reads the operations sections may send unasked, apart from the actions', () => {
+		const { access } = parsePage({
+			access: {
+				operations: ['client_purge'],
+				reads: ['client_summary'],
+				optional: { reads: ['client_audit'], operations: ['client_reset'] },
+			},
+		});
+		expect(access).toEqual({
+			role: undefined,
+			tables: undefined,
+			operations: ['client_purge'],
+			reads: ['client_summary'],
+			optional: { tables: undefined, operations: ['client_reset'], reads: ['client_audit'] },
+		});
+	});
+
+	it.each([
+		['reads', { reads: ['describe_all'] }],
+		['optional reads', { optional: { reads: ['search_by_value'] } }],
+	])("refuses Harper's own operations in %s, denying the page", (_label, raw) => {
+		expect(parsePage({ access: raw }).access).toEqual({
+			refused: [Object.values(raw)[0] instanceof Array ? 'describe_all' : 'search_by_value'],
+		});
+	});
+
+	it('ignores a key under optional it does not know, so a page using a newer grant still opens', () => {
+		expect(
+			parsePage({
+				access: { reads: ['client_summary'], optional: { reads: ['client_audit'], streams: ['client_feed'] } },
+			}).access,
+		).toEqual({
+			role: undefined,
+			tables: undefined,
+			operations: undefined,
+			reads: ['client_summary'],
+			optional: { tables: undefined, operations: undefined, reads: ['client_audit'] },
+		});
+		// Directly under access, an unknown key still closes the page: there it might have been required.
+		expect(parsePage({ access: { streams: ['client_feed'] } }).access).toEqual({ unreadable: ['access.streams'] });
+	});
+
+	it.each([['reads', { reads: 'client_summary' }], ['optional reads', { optional: { reads: [1] } }]])(
+		'denies the page when its %s are unreadable',
+		(_label, raw) => {
+			expect(parsePage({ access: raw }).access).toMatchObject({ unreadable: [expect.stringContaining('reads')] });
+		},
+	);
 });

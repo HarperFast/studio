@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 		update: vi.fn(),
 		remove: vi.fn(),
 		send: vi.fn(),
+		readOperation: vi.fn(),
 	} satisfies ExtensionDataSource,
 }));
 

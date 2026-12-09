@@ -56,7 +56,7 @@ const INACTIVE_STATE: PrototypeState = Object.freeze({
 
 const DEFAULT_STATE: PrototypeState = {
 	enabled: true,
-	installed: { 'harper-redirects': true, 'harper-prerender': true, 'cache-insights': true },
+	installed: { 'harper-redirects': true, 'harper-prerender': true, 'cache-insights': true, 'client-insights': true },
 	role: 'actual',
 	focus: 'none',
 	panelOpen: true,
