@@ -30,6 +30,11 @@ export function formatCellValue(value: unknown): string | null {
 	return written === undefined || written === 'null' ? null : unquoted(written);
 }
 
+/** `String(value)`, except that a whole number past 2^53 shows its exact digits, as its cell does. */
+export function exactText(value: unknown): string {
+	return typeof value === 'number' ? digits(value) : String(value);
+}
+
 // `String(2 ** 55)` is the shortest text that reads back as that double, 36028797018963970, not its value. Past
 // 64 bits a double is more likely a float than a count, and its digits would run to hundreds.
 function digits(value: number): string {

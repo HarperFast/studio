@@ -1,13 +1,16 @@
 import { columnOffer } from '@/features/instance/databases/functions/columnInfo';
+import { exactText } from '@/features/instance/databases/functions/formatCellValue';
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
 import {
 	castFilterValue,
+	inexactOverJson,
 	isSearchGroup,
 	SearchComparator,
 	SearchCondition,
 	SearchFilter,
 } from '@/integrations/api/instance/database/getSearchByConditions';
+import type { RecordEncoding } from '@/integrations/api/instance/database/recordEncoding';
 import { z } from 'zod';
 
 export type FilterComparator =
@@ -194,6 +197,8 @@ export function updateFilterNode(
 export interface FilterSchema {
 	attributesMap: Readonly<Record<string, InstanceAttribute>>;
 	relationshipInfoMap: Readonly<Record<string, RelationshipAttributeInfo>>;
+	/** The connection's, for `castFilterValue`. */
+	encoding?: RecordEncoding;
 }
 
 function relationshipAt(path: readonly string[], schema: FilterSchema): RelationshipAttributeInfo | undefined {
@@ -268,7 +273,7 @@ function convertRule(rule: FilterRule, schema: FilterSchema): SearchCondition {
 			return value.trim();
 		}
 		try {
-			return castFilterValue(value.trim(), attribute);
+			return castFilterValue(value.trim(), attribute, schema.encoding);
 		} catch (error) {
 			throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -311,12 +316,13 @@ function searchAttributeFor(path: readonly string[], schema: FilterSchema): stri
 }
 
 /**
- * What Harper's validator would refuse in a condition's value (`validation/searchValidator.ts`): any
- * value but `undefined` with `equals`, two strings or numbers with `between`, otherwise one. Harper
- * checks only top-level conditions, so Studio checks the nested ones it sends.
+ * What Harper's validator lists as a condition's value (`validation/searchValidator.ts`): any value but
+ * `undefined` with `equals`, two strings or numbers with `between`, otherwise one; plus a BigInt, which a CBOR
+ * request carries and Harper matches by value. Under `allowUnknown` Harper's schema checks no condition's
+ * value at all, so Studio checks what it sends.
  */
 function searchValueProblem(comparator: SearchComparator, value: unknown): string | undefined {
-	const scalar = (item: unknown) => typeof item === 'string' || Number.isFinite(item);
+	const scalar = (item: unknown) => typeof item === 'string' || typeof item === 'bigint' || Number.isFinite(item);
 	if (value === undefined) {
 		return 'needs a value';
 	}
@@ -361,7 +367,10 @@ function valueText(value: unknown): string {
 	if (value === null || value === undefined) {
 		return '';
 	}
-	return typeof value === 'string' ? value : JSON.stringify(value);
+	if (typeof value !== 'object') {
+		return exactText(value);
+	}
+	return JSON.stringify(value, (_, member: unknown) => typeof member === 'bigint' ? String(member) : member);
 }
 
 export function conditionsToFilterTree(filters: readonly SearchFilter[], schema?: FilterSchema): FilterGroup {
@@ -471,12 +480,60 @@ const searchGroupSchema = z.strictObject({
 	conditions: z.array(z.unknown()).min(1),
 });
 
-export function parseConditionsJson(text: string): SearchFilter[] {
+/**
+ * Filters as the JSON tab shows them. An integer past 2^53 is written as its exact digits (a BigInt, or a double
+ * below 2^64) or in exponent form (a larger double), so that `parseConditionsJson` reads back the same number.
+ */
+export function conditionsToJson(filters: readonly SearchFilter[]): string {
+	const marker = `@@exact-${Math.random().toString(36).slice(2)}@@`;
+	const text = JSON.stringify(filters, (_, value: unknown) => {
+		if (typeof value === 'bigint') {
+			return marker + String(value);
+		}
+		if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) {
+			return marker + (Math.abs(value) < 2 ** 64 ? String(BigInt(value)) : value.toExponential());
+		}
+		return value;
+	}, 2);
+	return text.replace(new RegExp(`"${marker}([^"]+)"`, 'g'), '$1');
+}
+
+/**
+ * The JSON tab's text as filters. JSON reads a number as a double, so an integer literal a double can't hold is
+ * read from its source text: a BigInt on a CBOR connection, refused over JSON. Without the source (`JSON.parse`
+ * gives a reviver `context.source` from Chrome 114, Firefox 135, Safari 18.4) any integer from 2^53 up is refused.
+ */
+export function parseConditionsJson(text: string, encoding: RecordEncoding = 'json'): SearchFilter[] {
 	let parsed: unknown;
+	let refusal: string | undefined;
 	try {
-		parsed = JSON.parse(text);
+		parsed = JSON.parse(text, (_, value: unknown, context?: { source?: string }) => {
+			if (typeof value !== 'number' || !Number.isInteger(value) || Math.abs(value) < 2 ** 53) {
+				return value;
+			}
+			const source = context?.source;
+			if (source === undefined) {
+				refusal ??= "This browser can't read an integer from 2^53 up out of JSON exactly. Enter it in the builder.";
+				return value;
+			}
+			if (!/^-?\d+$/.test(source)) {
+				return value;
+			}
+			const integer = BigInt(source);
+			if (BigInt(value) === integer) {
+				return value;
+			}
+			if (encoding === 'cbor') {
+				return integer;
+			}
+			refusal ??= inexactOverJson(integer, value);
+			return value;
+		});
 	} catch (error) {
 		throw new Error(`Not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	if (refusal) {
+		throw new Error(refusal);
 	}
 	if (!Array.isArray(parsed)) {
 		throw new Error('Not a list of conditions: expected an array');

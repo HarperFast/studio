@@ -1,4 +1,5 @@
 import { Badge } from '@/components/ui/badge';
+import { exactText } from '@/features/instance/databases/functions/formatCellValue';
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
 import { buildAbsoluteLinkToDatabasePage } from '@/lib/urls/buildAbsoluteLinkToDatabasePage';
@@ -50,7 +51,7 @@ export function RelationshipCell({
 	const relatedTableLink = buildAbsoluteLinkToDatabasePage({ ...params, tableName: info.relatedTableName });
 	// Filter on the related table's own key pointing back at this row: all related records at once.
 	const reverseSearch = info.reverseForeignKey && rowKeyValue != null
-		? { filters: { [info.reverseForeignKey]: String(rowKeyValue) } }
+		? { filters: { [info.reverseForeignKey]: exactText(rowKeyValue) } }
 		: undefined;
 
 	if (!keyValues.length) {
@@ -65,7 +66,7 @@ export function RelationshipCell({
 					to={relatedTableLink}
 					search={reverseSearch}
 					onClick={onClickStopPropagation}
-					title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${String(rowKeyValue)}`}
+					title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${exactText(rowKeyValue)}`}
 				>
 					{info.relatedTableName} &rarr;
 				</Link>
@@ -79,11 +80,11 @@ export function RelationshipCell({
 				<Badge key={index} variant="outline" className={linkChipClassName} asChild>
 					<Link
 						to={relatedTableLink}
-						search={{ filters: { [info.relatedPrimaryKey]: String(keyValue) } }}
+						search={{ filters: { [info.relatedPrimaryKey]: exactText(keyValue) } }}
 						onClick={onClickStopPropagation}
-						title={`${info.relatedTableName} where ${info.relatedPrimaryKey} = ${String(keyValue)}`}
+						title={`${info.relatedTableName} where ${info.relatedPrimaryKey} = ${exactText(keyValue)}`}
 					>
-						{String(keyValue)}
+						{exactText(keyValue)}
 					</Link>
 				</Badge>
 			))}
@@ -94,7 +95,7 @@ export function RelationshipCell({
 						search={reverseSearch}
 						onClick={onClickStopPropagation}
 						className="text-blue dark:text-blue-300 hover:underline text-xs whitespace-nowrap"
-						title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${String(rowKeyValue)}`}
+						title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${exactText(rowKeyValue)}`}
 					>
 						+{overflow} more
 					</Link>

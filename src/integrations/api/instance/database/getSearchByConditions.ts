@@ -6,9 +6,10 @@ import {
 import { InstanceAttribute } from '@/integrations/api/api.patch';
 import { translateKnownBooleanTypedValue } from '@/lib/boolean/translateKnownBooleanTypedValue';
 import { autoCast } from '@/lib/casting/autoCast';
+import { containsBigInt } from '@/lib/keyIdentity';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
-import { postOperation, readListFallingBackToJson, type RecordEncoding } from './recordEncoding';
+import { postOperation, readListFallingBackToJson, type RecordEncoding, recordEncodingFor } from './recordEncoding';
 
 interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	enabled: boolean;
@@ -64,6 +65,25 @@ export function searchFilterLeaves(filters: readonly SearchFilter[]): SearchCond
 	return filters.flatMap((filter) => isSearchGroup(filter) ? searchFilterLeaves(filter.conditions) : [filter]);
 }
 
+const filterIdentities = new WeakMap<readonly SearchFilter[], string>();
+
+/**
+ * Filters as one JSON-safe string, for a query key or a result-set key: `5n`, `5` and `'5'` stay distinct, and a
+ * BigInt doesn't throw as it would in `JSON.stringify`. Kept per array, since it is asked for on every render.
+ */
+export function searchFiltersIdentity(filters: readonly SearchFilter[]): string {
+	let identity = filterIdentities.get(filters);
+	if (identity === undefined) {
+		identity = JSON.stringify(
+			filters,
+			(_, value: unknown) =>
+				typeof value === 'bigint' ? `b:${value}` : typeof value === 'string' ? `s:${value}` : value,
+		);
+		filterIdentities.set(filters, identity);
+	}
+	return identity;
+}
+
 interface SearchByConditionsRequest {
 	operation: 'search_by_conditions';
 	database: string;
@@ -100,7 +120,7 @@ export function getSearchByConditionsOptions(params: GetSearchByConditionsParams
 			databaseName,
 			tableName,
 			'search_by_conditions',
-			conditions,
+			conditions && searchFiltersIdentity(conditions),
 			sort.attribute || 'default',
 			sort.descending || false,
 			pageIndex || 0,
@@ -167,19 +187,35 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 		onlyIfCached: onlyIfCached,
 		noCacheStore: onlyIfCached,
 	} satisfies SearchByConditionsRequest;
-	return encoding === 'cbor'
-		? postOperation<T[]>(instanceClient, body, 'cbor', { timeout: 0 })
-		: instanceClient.post<T[]>('/', body, { timeout: 0, responseType });
+	if (encoding === 'cbor') {
+		return postOperation<T[]>(instanceClient, body, 'cbor', { timeout: 0 });
+	}
+	if (searchFilterLeaves(body.conditions).some(({ search_value }) => containsBigInt(search_value))) {
+		if (recordEncodingFor(instanceClient) === 'json') {
+			return Promise.reject(new Error(BIGINT_OVER_JSON));
+		}
+		// A JSON body would round the BigInt; the answer stays JSON, as a list holding a Blob needs (harper#127).
+		return postOperation<T[]>(instanceClient, body, 'cbor', {
+			timeout: 0,
+			answer: responseType === 'text' ? 'text' : 'json',
+		});
+	}
+	return instanceClient.post<T[]>('/', body, { timeout: 0, responseType });
 }
+
+const BIGINT_OVER_JSON = "This connection sends searches as JSON, which can't hold an integer this large exactly.";
 
 export function translateColumnFilterToSearchConditions(
 	key: string,
 	rawValues: string,
 	attribute: InstanceAttribute | undefined,
 	relationshipInfo?: RelationshipAttributeInfo,
+	encoding: RecordEncoding = 'json',
 ): SearchCondition[] {
 	const split = rawValues.split(/ & /);
-	return split.map(rawValue => translateColumnFilterToSearchCondition(key, rawValue, attribute, relationshipInfo));
+	return split.map(rawValue =>
+		translateColumnFilterToSearchCondition(key, rawValue, attribute, relationshipInfo, encoding)
+	);
 }
 
 export function translateColumnFilterToSearchCondition(
@@ -187,22 +223,31 @@ export function translateColumnFilterToSearchCondition(
 	rawValue: string,
 	attribute: InstanceAttribute | undefined,
 	relationshipInfo?: RelationshipAttributeInfo,
+	encoding: RecordEncoding = 'json',
 ): SearchCondition {
 	if (rawValue.startsWith(key)) {
 		rawValue = rawValue.substring(key.length);
 	}
 	if (relationshipInfo) {
-		return translateRelationshipColumnFilter(key, rawValue, relationshipInfo);
+		return translateRelationshipColumnFilter(key, rawValue, relationshipInfo, encoding);
 	}
 	const { comparator, value } = parseComparator(rawValue);
 	return {
 		search_attribute: key,
 		search_type: comparator,
-		search_value: castFilterValue(value, attribute),
+		search_value: castFilterValue(value, attribute, encoding),
 	};
 }
 
-export function castFilterValue(value: string, attribute: InstanceAttribute | undefined): unknown {
+/**
+ * A filter's text as the value Harper should match. `encoding` is the connection's (`recordEncodingFor`), not the
+ * list's: a BigInt goes out in a CBOR request whatever encoding the answer comes back in.
+ */
+export function castFilterValue(
+	value: string,
+	attribute: InstanceAttribute | undefined,
+	encoding: RecordEncoding = 'json',
+): unknown {
 	switch (attribute?.type) {
 		case 'ID':
 		case 'String':
@@ -211,14 +256,19 @@ export function castFilterValue(value: string, attribute: InstanceAttribute | un
 			return value;
 		case 'Int':
 		case 'BigInt':
-		case 'Long':
-		case 'Float': {
-			const parsed = attribute.type.includes('Int') ? parseInt(value, 10) : parseFloat(value);
-			if (!Number.isFinite(parsed)) {
+		case 'Long': {
+			// Int and BigInt take the leading integer (`12.7` is 12); a Long with a decimal or an exponent is a double.
+			const leading = /^\s*([+-]?\d+)([.eE]?)/.exec(value);
+			if (leading && !(attribute.type === 'Long' && leading[2])) {
+				return castInteger(leading[1], attribute.type, encoding);
+			}
+			if (attribute.type !== 'Long') {
 				throw new Error(`${value} does not appear to be a valid number.`);
 			}
-			return parsed;
+			return castFloat(value);
 		}
+		case 'Float':
+			return castFloat(value);
 		case 'Date': {
 			const date = new Date(value);
 			if (isNaN(date.getTime())) {
@@ -235,9 +285,64 @@ export function castFilterValue(value: string, attribute: InstanceAttribute | un
 			if (cast instanceof Date) {
 				return isNaN(cast.getTime()) ? value : cast.toISOString();
 			}
+			if (typeof cast === 'number' && /^\s*[+-]?\d+\s*$/.test(value)) {
+				return castInteger(value.trim(), 'Any', encoding);
+			}
 			return typeof cast === 'number' && !Number.isFinite(cast) ? value : cast;
 		}
 	}
+}
+
+function castFloat(value: string): number {
+	const parsed = parseFloat(value);
+	if (!Number.isFinite(parsed)) {
+		throw new Error(`${value} does not appear to be a valid number.`);
+	}
+	return parsed;
+}
+
+const LARGEST_EXACT_INTEGER = 2n ** 53n;
+
+/**
+ * An integer as Harper should match it, never a different one. Within ±2^53 every integer is a double. Past it, a
+ * BigInt or untyped column takes a BigInt over CBOR, and over JSON only an integer a double holds exactly (`2 ** 55`,
+ * which Harper's JSON parse reads back as itself); Harper refuses a BigInt for an Int or a Long (400, "expecting
+ * Long"), so those take only the exact double.
+ */
+function castInteger(
+	digits: string,
+	type: 'Int' | 'Long' | 'BigInt' | 'Any',
+	encoding: RecordEncoding,
+): number | bigint {
+	const integer = BigInt(digits);
+	const asNumber = Number(integer);
+	const exact = Number.isFinite(asNumber) && BigInt(asNumber) === integer;
+	const takesBigInt = type === 'BigInt' || type === 'Any';
+	if (takesBigInt && encoding === 'cbor' && (integer > LARGEST_EXACT_INTEGER || integer < -LARGEST_EXACT_INTEGER)) {
+		return integer;
+	}
+	if (exact) {
+		return asNumber;
+	}
+	throw new Error(
+		takesBigInt
+			? inexactOverJson(integer, asNumber)
+			: `A${
+				type === 'Int' ? 'n' : ''
+			} ${type} column can't be searched for ${integer} exactly: Harper takes only a number there, and ${
+				asNumberText(asNumber)
+			}.`,
+	);
+}
+
+export function inexactOverJson(integer: bigint, asNumber: number): string {
+	return `${integer} can't be searched exactly over this connection, which sends searches as JSON: ${
+		asNumberText(asNumber)
+	}.`;
+}
+
+function asNumberText(asNumber: number): string {
+	return Number.isFinite(asNumber) ? `as a number it becomes ${BigInt(asNumber)}` : "a number can't hold it";
 }
 
 /**
@@ -250,6 +355,7 @@ function translateRelationshipColumnFilter(
 	key: string,
 	rawValue: string,
 	relationshipInfo: RelationshipAttributeInfo,
+	encoding: RecordEncoding,
 ): SearchCondition {
 	const match = rawValue.match(/^\s*\.([^.\s]+)\s*(.*)$/);
 	if (!match) {
@@ -259,7 +365,7 @@ function translateRelationshipColumnFilter(
 	}
 	const [, subProperty, rest] = match;
 	const subAttribute = relationshipInfo.relatedAttributes.find((related) => related.attribute === subProperty);
-	const condition = translateColumnFilterToSearchCondition(subProperty, rest, subAttribute);
+	const condition = translateColumnFilterToSearchCondition(subProperty, rest, subAttribute, undefined, encoding);
 	if (subProperty === relationshipInfo.relatedPrimaryKey && relationshipInfo.foreignKeyAttribute) {
 		// The stored foreign key holds exactly the related primary key: query it directly (uses
 		// its index, and works on servers whose operations API can't execute relationship joins).

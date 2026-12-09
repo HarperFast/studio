@@ -90,6 +90,7 @@ import {
 	SearchCondition,
 	SearchFilter,
 	searchFilterLeaves,
+	searchFiltersIdentity,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
@@ -380,15 +381,16 @@ export function DatabaseTableView({
 							value,
 							attributesMap[key],
 							Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
+							recordEncoding,
 						),
 					);
 				} catch (err) {
-					toast.error(String(err));
+					toast.error(err instanceof Error ? err.message : String(err));
 				}
 			}
 		}
 		return conditions;
-	}, [attributesMap, relationshipInfoMap]);
+	}, [attributesMap, relationshipInfoMap, recordEncoding]);
 
 	const { filters: urlFilters }: { filters?: Record<string, string> } = useSearch({ strict: false });
 	const urlFiltersKey = JSON.stringify([databaseName, tableName, urlFilters ?? null]);
@@ -481,8 +483,8 @@ export function DatabaseTableView({
 		[instanceTable, relationshipInfoMap],
 	);
 	const advancedFilterSchema = useMemo(
-		() => ({ attributesMap, relationshipInfoMap }),
-		[attributesMap, relationshipInfoMap],
+		() => ({ attributesMap, relationshipInfoMap, encoding: recordEncoding }),
+		[attributesMap, relationshipInfoMap, recordEncoding],
 	);
 	const appliedFilterSummary = useMemo(
 		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions, advancedFilterSchema),
@@ -505,6 +507,7 @@ export function DatabaseTableView({
 						value,
 						attributesMap[key],
 						Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
+						recordEncoding,
 					),
 				);
 			} catch {
@@ -519,6 +522,7 @@ export function DatabaseTableView({
 		getFilterValues,
 		attributesMap,
 		relationshipInfoMap,
+		recordEncoding,
 		setAdvancedFilterSeed,
 	]);
 	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {
@@ -667,7 +671,7 @@ export function DatabaseTableView({
 		pageIndex,
 		pageSize,
 		sort,
-		useFilteredList ? appliedSearchConditions : null,
+		useFilteredList && appliedSearchConditions ? searchFiltersIdentity(appliedSearchConditions) : null,
 		onlyIfCached,
 		listEncoding,
 	]);

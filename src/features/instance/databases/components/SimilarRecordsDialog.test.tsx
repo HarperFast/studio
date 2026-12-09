@@ -145,6 +145,23 @@ describe('SimilarRecordsDialog', () => {
 		expect(screen.getByText(/using cosine distance: lower is closer/)).toBeTruthy();
 	});
 
+	// Keys past 2^53 arrive as BigInts from a CBOR read; 2^53, the rounded seed, is another record.
+	it('leaves out a BigInt seed and shows every key by its exact digits', async () => {
+		const key = 2n ** 53n + 1n;
+		server.answer = () => [
+			{ $distance: 0, id: key, title: 'seed' },
+			{ $distance: 0.1, id: 2 ** 53, title: 'rounded' },
+			{ $distance: 0.2, id: 2 ** 55, title: 'double' },
+		];
+		renderDialog({ seed: { ...SEED, key } as never });
+		await screen.findByRole('region', { name: 'Results' });
+		expect(screen.getByText('9007199254740993')).toBeTruthy();
+		expect(results().map(item => item.textContent)).toEqual([
+			expect.stringMatching(/^#19007199254740992distance 0\.1titlerounded$/),
+			expect.stringMatching(/^#236028797018963968distance 0\.2titledouble$/),
+		]);
+	});
+
 	it('shows no more than asked for when the record itself isn’t among the hits', async () => {
 		server.answer = body =>
 			Array.from({ length: Number(body.limit) }, (_, index) => ({ $distance: index, id: `r${index}`, title: 't' }));

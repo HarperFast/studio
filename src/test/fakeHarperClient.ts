@@ -16,11 +16,13 @@ interface FakeHarperReply {
 export interface FakeHarperRequest {
 	body: Record<string, unknown>;
 	cbor: boolean;
+	/** Set on a CBOR request whose `Accept` asked for a JSON answer. */
+	jsonAnswer?: true;
 }
 
 /**
  * A real axios client whose adapter stands in for a directly connected Harper: it decodes each request as
- * CBOR or JSON and answers in the encoding it was asked for, so axios's own transforms run as in the app.
+ * CBOR or JSON and answers as its `Accept` asks (JSON to a JSON request), so axios's own transforms run as in the app.
  */
 export function fakeHarperClient(
 	answer: (request: Record<string, unknown>, cbor: boolean) => FakeHarperReply,
@@ -36,13 +38,15 @@ export function fakeHarperClient(
 				string,
 				unknown
 			>;
-			requests.push({ body, cbor });
+			const jsonAnswer = cbor
+				&& !String(AxiosHeaders.from(config.headers as AxiosHeaders).get('Accept') ?? '').includes('application/cbor');
+			requests.push(jsonAnswer ? { body, cbor, jsonAnswer } : { body, cbor });
 			const reply = answer(body, cbor);
 			if (reply.drop) {
 				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
 			}
 			const status = reply.status ?? 200;
-			const json = reply.json || !cbor;
+			const json = reply.json || !cbor || jsonAnswer;
 			const text = json ? writeJson(reply.body) : undefined;
 			const response = {
 				// `Uint8Array.from`: cbor-x hands back a view into a larger shared buffer under Node.
