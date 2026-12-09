@@ -1,11 +1,14 @@
 import type { InstanceAttribute } from '@/integrations/api/api.patch';
+import { registerConnectionGeneration } from '@/integrations/api/connectionGeneration';
 import {
+	getSearchByConditionsOptions,
 	getSearchByConditionsPage,
 	parseComparator,
 	translateColumnFilterToSearchCondition,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import { translateKnownBooleanTypedValue } from '@/lib/boolean/translateKnownBooleanTypedValue';
+import { fakeHarperClient } from '@/test/fakeHarperClient';
 import type { AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -504,5 +507,82 @@ describe('getSearchByConditionsPage', () => {
 		const page = await getSearchByConditionsPage({ ...params, instanceClient });
 		expect(page.data).toHaveLength(20);
 		expect(page.hasNextPage).toBe(false);
+	});
+});
+
+describe('getSearchByConditionsPage over CBOR', () => {
+	const params = {
+		entityId: 'instance-1',
+		databaseName: 'data',
+		tableName: 'pets',
+		conditions: [{ search_attribute: 'kind', search_type: 'equals' as const, search_value: 'cat' }],
+		sort: { attribute: 'id', descending: false },
+		pageIndex: 0,
+		pageSize: 1,
+		onlyIfCached: false,
+	};
+
+	it('reads exact keys and labels the page with its encoding', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [{ id: 2n ** 54n }, { id: 2n ** 54n + 1n }] }));
+
+		const page = await getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' });
+
+		expect(page).toEqual({ data: [{ id: 2n ** 54n }], hasNextPage: true, encoding: 'cbor' });
+		expect(requests[0]).toEqual({ cbor: true, body: expect.objectContaining({ operation: 'search_by_conditions' }) });
+	});
+
+	it('labels a JSON page as JSON', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [] }));
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client })).resolves.toMatchObject({
+			encoding: 'json',
+		});
+		expect(requests[0].cbor).toBe(false);
+	});
+
+	it('reads a page again as JSON, and labels it so, when Harper fails to write it as CBOR', async () => {
+		const { client, requests } = fakeHarperClient(() =>
+			requests.length === 1
+				? { status: 500, body: { error: 'Iterable/blob should be serialized as iterator' } }
+				: { body: [{ id: 'a' }] }
+		);
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' })).resolves.toEqual({
+			data: [{ id: 'a' }],
+			hasNextPage: false,
+			encoding: 'json',
+		});
+		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
+	});
+
+	// What Harper 5.4.3 does with a filtered CBOR read of a record holding a Blob.
+	it('reads a page again as JSON when Harper drops the connection mid-answer', async () => {
+		const { client, requests } = fakeHarperClient((_request, cbor) => cbor ? { drop: true, body: null } : { body: [] });
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' })).resolves
+			.toMatchObject({ encoding: 'json' });
+		expect(requests.map(({ cbor }) => cbor)).toEqual([true, false]);
+	});
+
+	it('does not read a page again on a connection made after the CBOR read failed', async () => {
+		let generation = 1;
+		const { client, requests } = fakeHarperClient(() => {
+			generation += 1;
+			return { drop: true, body: null };
+		});
+		registerConnectionGeneration(client, () => generation);
+
+		await expect(getSearchByConditionsPage({ ...params, instanceClient: client, encoding: 'cbor' })).rejects.toThrow(
+			'Network Error',
+		);
+		expect(requests).toHaveLength(1);
+	});
+
+	it('puts the encoding in the query key', () => {
+		const { client } = fakeHarperClient(() => ({ body: [] }));
+		const options = { ...params, enabled: true, instanceClient: client };
+
+		expect(getSearchByConditionsOptions({ ...options, encoding: 'cbor' }).queryKey.at(-1)).toBe('cbor');
+		expect(getSearchByConditionsOptions(options).queryKey.at(-1)).toBe('json');
 	});
 });

@@ -1,4 +1,4 @@
-import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
+import { isExactCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
 import { formatRecordLiteralForViewing, MAX_EDITABLE_BYTES } from './recordLiteral';
 
 interface RecordEditorText {
@@ -31,7 +31,8 @@ export function recordEditorText(
 	const { text, unrepresentable } = formatRecordLiteralForViewing(shown, budget.bytes);
 	const keys = records.map((record) => record[primaryKey]);
 	const key = keys.find((value) =>
-		value != null && typeof value !== 'string' && typeof value !== 'number' && !isCompositeKey(value)
+		value != null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint'
+		&& !isExactCompositeKey(value)
 	);
 	if (key !== undefined) {
 		return {
@@ -40,14 +41,14 @@ export function recordEditorText(
 			readOnly: {
 				reason: `Its primary key, ${primaryKey}, holds ${
 					describeKind(key)
-				} rather than a string or a number, so an edit can't be matched to the stored record.`,
+				} rather than a string, a number or a BigInt, so an edit can't be matched to the stored record.`,
 				addressable: false,
 			},
 		};
 	}
-	// Harper's search_by_id takes only string and number keys, so this is the grid's JSON row, which can't
-	// seed a typed write. Delete sends the key as listed.
-	if (keys.some(isCompositeKey)) {
+	// Harper's search_by_id takes only string and number keys, so this is the grid's row, which may have been
+	// read as JSON and can't seed a typed write. Delete sends the key as listed.
+	if (keys.some(isExactCompositeKey)) {
 		return {
 			text,
 			records: shown,
@@ -127,9 +128,6 @@ function decodeText(bytes: Uint8Array): string | undefined {
 }
 
 function describeKind(value: unknown): string {
-	if (typeof value === 'bigint') {
-		return 'a BigInt';
-	}
 	if (value instanceof Uint8Array) {
 		return 'binary data';
 	}
