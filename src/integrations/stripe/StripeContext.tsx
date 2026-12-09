@@ -1,9 +1,12 @@
 import { Loading } from '@/components/Loading';
+import { Button } from '@/components/ui/button';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useSystemTheme } from '@/hooks/useSystemTheme';
 import { stripePromise } from '@/integrations/stripe/stripePromise';
 import { useGetStripeClientSecret } from '@/integrations/stripe/useGetStripeClientSecret';
 import { StripeContext } from '@/integrations/stripe/useStripeOptions';
+import { errorStatus } from '@/lib/errorStatus';
+import { describeError } from '@/react-query/queryClient';
 import { Elements } from '@stripe/react-stripe-js';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
@@ -11,8 +14,8 @@ import { ReactNode, useMemo } from 'react';
 
 export function StripeWrapper({ children }: { children: ReactNode }) {
 	const { organizationId } = useParams({ strict: false });
-	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
-	const clientSecret = useGetStripeClientSecret({
+	const { data: organization, refetch: refetchOrganization } = useQuery(getOrganizationQueryOptions(organizationId));
+	const { clientSecret, error, retry } = useGetStripeClientSecret({
 		organizationId,
 		enabled: !!organization,
 		existingStripeId: organization?.stripeId,
@@ -36,6 +39,19 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 		);
 	}
 
+	if (error) {
+		return (
+			<StripeSetupFailure
+				error={error}
+				onRetry={async () => {
+					const { data: latest } = await refetchOrganization();
+					// A new billing account re-runs the request on its own; retrying first would POST for the old one.
+					if (latest?.stripeId === organization?.stripeId) { retry(); }
+				}}
+			/>
+		);
+	}
+
 	if (!clientSecret || !organization) {
 		return <Loading centered />;
 	}
@@ -46,5 +62,17 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 				{children}
 			</Elements>
 		</StripeContext>
+	);
+}
+
+// A 409 (the organization's previous billing account is still being removed) and a 503 clear on their own.
+function StripeSetupFailure({ error, onRetry }: { error: Error; onRetry: () => Promise<void> }) {
+	const status = errorStatus(error);
+	return (
+		<div role="alert" className="space-y-2 text-sm text-destructive">
+			<p>{describeError(error).message}</p>
+			{(status === 409 || status === 503) && <p>Try again in a few minutes.</p>}
+			<Button type="button" variant="outline" size="sm" onClick={() => void onRetry()}>Try again</Button>
+		</div>
 	);
 }

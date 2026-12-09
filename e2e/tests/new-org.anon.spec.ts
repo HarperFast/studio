@@ -25,7 +25,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		await preview.focus();
 		await expect(preview).toBeFocused();
 		await expect(page.getByTestId('org-hostname-preview')).toHaveText(
-			'future-cluster-names.taylor-river-org.harperfabric.com',
+			'my-cluster.taylor-river-org.harperfabric.com',
 		);
 		await page.screenshot({ path: testInfo.outputPath(`new-org-${colorScheme}.png`), fullPage: true });
 		await page.setViewportSize({ width: 390, height: 844 });

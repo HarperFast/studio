@@ -48,7 +48,7 @@ export function ClusterVersion({
 									void form.trigger();
 								}}
 							>
-								<SelectTrigger className="w-full h-auto">
+								<SelectTrigger className="w-full">
 									<SelectValue placeholder="Choose Version" />
 								</SelectTrigger>
 								<SelectContent>
@@ -61,9 +61,9 @@ export function ClusterVersion({
 													value={harperVersion.version}
 													disabled={blockedByRecordLocks}
 												>
-													{harperVersion.version} <span className="font-light opacity-50">{harperVersion.name}</span>
+													{harperVersion.version} <span className="text-muted-foreground">{harperVersion.name}</span>
 													{blockedByRecordLocks && (
-														<span className="font-light opacity-50">· needs record locks off</span>
+														<span className="text-muted-foreground">· needs record locks off</span>
 													)}
 												</SelectItem>
 											);

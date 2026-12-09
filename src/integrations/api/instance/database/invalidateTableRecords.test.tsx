@@ -111,6 +111,20 @@ describe('invalidateTableRecords', () => {
 		expect(requests).toEqual([{ cbor: true, body: expect.objectContaining({ operation: 'invalidate', ids }) }]);
 	});
 
+	it('sends nothing when a BigInt condition would have to go as JSON', async () => {
+		const post = vi.fn();
+		const conditions = [{
+			operator: 'or' as const,
+			conditions: [
+				{ attribute: 'age', comparator: 'equals', value: 1 },
+				{ attribute: 'age', comparator: 'equals', value: 2n ** 60n },
+			],
+		}];
+		await expect(invalidateTableRecords({ ...request, instanceClient: { post } as never, conditions, refresh: false }))
+			.rejects.toThrow('no record was invalidated');
+		expect(post).not.toHaveBeenCalled();
+	});
+
 	it.each([[[5n]], [[['a', 5n]]]])('sends nothing when a BigInt key would have to go as JSON: %o', async (ids) => {
 		const post = vi.fn();
 		await expect(invalidateTableRecords({ ...request, instanceClient: { post } as never, ids, refresh: false }))
@@ -472,6 +486,19 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(age(Number.MAX_SAFE_INTEGER), stored)).toHaveLength(1);
 	});
 
+	it('offers an integer past 2^53 read exactly as a BigInt', () => {
+		const condition = translateColumnFilterToSearchCondition(
+			'age',
+			'9007199254740993',
+			{ type: 'BigInt' } as never,
+			undefined,
+			'cbor',
+		);
+		expect(invalidateConditionsFor([condition], stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: 9007199254740993n },
+		]);
+	});
+
 	it('offers nothing for a value the filter parsed into another, though the grid filters on it', () => {
 		const typed = (value: string, type: string) => [
 			translateColumnFilterToSearchCondition('age', value, { type } as never),
@@ -498,6 +525,14 @@ describe('invalidateConditionsFor', () => {
 		expect(invalidateConditionsFor(typed('16', 'BigInt'), stored)).toEqual([
 			{ attribute: 'age', comparator: 'equals', value: 16 },
 		]);
+		// An exponent that writes an integer exactly is read as that integer.
+		expect(invalidateConditionsFor(typed('1e3', 'Int'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: 1000 },
+		]);
+		expect(invalidateConditionsFor(typed('2.5e3', 'Long'), stored)).toEqual([
+			{ attribute: 'age', comparator: 'equals', value: 2500 },
+		]);
+		expect(invalidateConditionsFor(typed('1.5e0', 'Int'), stored)).toBeUndefined();
 		expect(invalidateConditionsFor(typed('>=2.50', 'Float'), stored)).toEqual([
 			{ attribute: 'age', comparator: 'greater_than_equal', value: 2.5 },
 		]);

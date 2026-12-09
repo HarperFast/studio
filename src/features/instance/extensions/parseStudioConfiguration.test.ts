@@ -1,6 +1,10 @@
 import {
 	type ExtensionContent,
 	type ExtensionSection,
+	MAX_ACTION_INPUTS,
+	MAX_CHART_SERIES,
+	MAX_CODE_LENGTH,
+	MAX_MARKDOWN_LENGTH,
 	REFRESH_MAX_SECONDS,
 	REFRESH_MIN_SECONDS,
 	type ResolvedExtensionPage,
@@ -346,7 +350,7 @@ describe('sections', () => {
 	it('keeps an unknown section type as a placeholder in its place, with its title', () => {
 		const sections = parseSections([
 			{ type: 'text', body: 'Before' },
-			{ type: 'chart', title: 'Traffic', series: [] },
+			{ type: 'heatmap', title: 'Traffic', cells: [] },
 			{ type: 'text', body: 'After' },
 		]);
 		expect(sections.map((section) => section.type)).toEqual(['text', 'unsupported', 'text']);
@@ -354,18 +358,18 @@ describe('sections', () => {
 			type: 'unsupported',
 			title: 'Traffic',
 			cause: 'newer-studio',
-			reason: 'Its type "chart" isn\'t one this version of Studio knows.',
+			reason: 'Its type "heatmap" isn\'t one this version of Studio knows.',
 		});
 	});
 
 	it('keeps a section that requires a capability this Studio lacks as a placeholder', () => {
-		expect(parseSection({ type: 'text', title: 'Notes', body: 'Hi', requires: ['markdown'] })).toEqual({
+		expect(parseSection({ type: 'text', title: 'Notes', body: 'Hi', requires: ['footnotes'] })).toEqual({
 			type: 'unsupported',
 			title: 'Notes',
 			cause: 'newer-studio',
-			reason: expect.stringContaining('"markdown"'),
+			reason: expect.stringContaining('"footnotes"'),
 		});
-		expect(parseSections([{ type: 'text', body: 'Hi', requires: ['markdown'] }], new Set(['markdown']))[0].type)
+		expect(parseSections([{ type: 'text', body: 'Hi', requires: ['footnotes'] }], new Set(['footnotes']))[0].type)
 			.toBe('text');
 	});
 
@@ -532,7 +536,7 @@ describe('actions', () => {
 		const [action] = actionsOf([{
 			label: 'Refresh',
 			request: { operation: 'prerender_refresh' },
-			result: { show: 'toast' },
+			progress: { show: 'toast' },
 			effect: 'refetch',
 		}]);
 		expect(action).toMatchObject({ label: 'Refresh', request: { operation: 'prerender_refresh' } });
@@ -832,4 +836,399 @@ describe('access.reads', () => {
 			expect(parsePage({ access: raw }).access).toMatchObject({ unreadable: [expect.stringContaining('reads')] });
 		},
 	);
+});
+
+describe('chart', () => {
+	const chart = (overrides: Record<string, unknown> = {}) => ({
+		type: 'chart',
+		title: 'Connections',
+		source: { operation: 'client_history', args: { hours: 24 } },
+		x: 'time',
+		series: [{ attribute: 'live', label: 'Live' }],
+		...overrides,
+	});
+
+	it('is a capability this Studio has, and a section requiring it is a placeholder on one without it', () => {
+		expect(STUDIO_CAPABILITIES.has('chart')).toBe(true);
+		expect(parseSections([chart({ requires: ['chart'] })])[0]).toMatchObject({ type: 'chart' });
+		expect(parseSections([chart({ requires: ['chart'] })], new Set(['operation-data']))[0]).toEqual({
+			type: 'unsupported',
+			title: 'Connections',
+			cause: 'newer-studio',
+			reason: 'It requires "chart", which this version of Studio doesn\'t have.',
+		});
+	});
+
+	it('reads a chart of an operation, keeping only what it draws', () => {
+		expect(parseSection(chart({
+			description: 'Last day',
+			style: 'stacked-area',
+			format: 'count',
+			unit: '/s',
+			refreshSeconds: 60,
+			series: [{ attribute: 'ios', label: 'iOS', colour: 'red' }, { attribute: 'web', label: 'Web' }],
+		}))).toEqual({
+			type: 'chart',
+			title: 'Connections',
+			description: 'Last day',
+			style: 'stacked-area',
+			source: { operation: 'client_history', args: { hours: 24 } },
+			x: 'time',
+			series: [{ attribute: 'ios', label: 'iOS' }, { attribute: 'web', label: 'Web' }],
+			format: 'count',
+			unit: '/s',
+			refreshSeconds: 60,
+		});
+	});
+
+	it('reads a chart of a table', () => {
+		expect(parseSection(chart({ source: undefined, database: 'insights', table: 'Load', primaryKey: 'hour' })))
+			.toEqual({
+				type: 'chart',
+				title: 'Connections',
+				description: undefined,
+				database: 'insights',
+				table: 'Load',
+				primaryKey: 'hour',
+				x: 'time',
+				series: [{ attribute: 'live', label: 'Live' }],
+			});
+	});
+
+	it.each(['number', 'count', 'percent', 'bytes', 'duration'])('keeps the %s format', (format) => {
+		expect(parseSection(chart({ format }))).toMatchObject({ type: 'chart', format });
+	});
+
+	it('refreshes without requiring operation-data, since every Studio that draws a chart refreshes it', () => {
+		expect(parseSection(chart({ refreshSeconds: 30, requires: ['chart'] }))).toMatchObject({
+			type: 'chart',
+			refreshSeconds: 30,
+		});
+		expect(parseSection(chart({ refreshSeconds: 1 }))).toMatchObject({
+			type: 'chart',
+			refreshSeconds: REFRESH_MIN_SECONDS,
+		});
+	});
+
+	it('draws a format it does not know plainly, as a column does, since a chart only displays', () => {
+		expect(parseSection(chart({ format: 'joules' }))).not.toHaveProperty('format');
+	});
+
+	it("waits for a newer Studio for a style it doesn't know, rather than drawing it as lines", () => {
+		expect(parseSection(chart({ style: 'bar' }))).toMatchObject({
+			type: 'unsupported',
+			cause: 'newer-studio',
+			reason: 'Its chart style "bar" isn\'t one this version of Studio knows.',
+		});
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['a source and a table', { database: 'insights', table: 'Load' }, 'It names both a source and a table'],
+		['neither a source nor a table', { source: undefined }, 'It names neither a source nor a database and table'],
+		['a table without a database', { source: undefined, table: 'Load' }, "doesn't name a database and table"],
+		['a source that is not a map', { source: 'client_history' }, "Its source isn't a map."],
+		['a source naming no operation', { source: { args: {} } }, 'names no operation'],
+		['no time attribute', { x: undefined }, "doesn't name the attribute holding each point's time"],
+		['no series', { series: [] }, 'It has no series to draw.'],
+		['a series without a label', { series: [{ attribute: 'live' }] }, 'needs an attribute and a label'],
+		['a series that is not a map', { series: ['live'] }, 'needs an attribute and a label'],
+		['more series than it draws', {
+			series: Array.from(
+				{ length: MAX_CHART_SERIES + 1 },
+				(_, index) => ({ attribute: `a${index}`, label: `A${index}` }),
+			),
+		}, `Studio draws at most ${MAX_CHART_SERIES}`],
+		['an unreadable refresh', { refreshSeconds: 'often' }, "Its refreshSeconds isn't a number of seconds."],
+	])('makes a chart with %s a placeholder', (_label, overrides, reason) => {
+		expect(parseSection(chart(overrides))).toMatchObject({
+			type: 'unsupported',
+			title: 'Connections',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
+});
+
+describe('markdown', () => {
+	it('is a capability this Studio has, and keeps the body as written', () => {
+		expect(STUDIO_CAPABILITIES.has('markdown')).toBe(true);
+		const body = '# Setup\n\n  - indented\n\n[Docs](https://example.com)';
+		expect(parseSection({ type: 'markdown', requires: ['markdown'], title: 'Guide', body })).toEqual({
+			type: 'markdown',
+			title: 'Guide',
+			body,
+		});
+	});
+
+	it.each<[string, unknown, string]>([
+		['no body', undefined, 'It has no body.'],
+		['a blank body', '  \n ', 'It has no body.'],
+		['a body that is not text', ['# Hi'], 'It has no body.'],
+		['a body too long to draw', 'x'.repeat(MAX_MARKDOWN_LENGTH + 1), 'Its body is longer than the 20,000 characters'],
+	])('makes one with %s a placeholder rather than cutting it short', (_label, body, reason) => {
+		expect(parseSection({ type: 'markdown', title: 'Guide', body })).toMatchObject({
+			type: 'unsupported',
+			title: 'Guide',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
+
+	it('is a placeholder on a Studio without it', () => {
+		expect(parseSections([{ type: 'markdown', requires: ['markdown'], body: 'Hi' }], new Set())[0]).toMatchObject({
+			type: 'unsupported',
+			cause: 'newer-studio',
+		});
+	});
+});
+
+describe('code', () => {
+	it('is a capability this Studio has', () => {
+		expect(STUDIO_CAPABILITIES.has('code')).toBe(true);
+	});
+
+	it('keeps written code, dropping the blank lines around it but not its indentation', () => {
+		expect(parseSection({
+			type: 'code',
+			title: 'Config',
+			description: 'Add this.',
+			language: 'YAML',
+			code: '\n\n  a:\n    b: 1\n\n',
+		})).toEqual({ type: 'code', title: 'Config', description: 'Add this.', language: 'YAML', code: '  a:\n    b: 1' });
+	});
+
+	it('reads code from an operation', () => {
+		expect(parseSection({ type: 'code', source: { operation: 'client_setup', args: { tls: true }, path: 'snippet' } }))
+			.toEqual({
+				type: 'code',
+				title: undefined,
+				description: undefined,
+				source: { operation: 'client_setup', args: { tls: true }, path: 'snippet' },
+			});
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['neither code nor a source', {}, 'It has no code, and no source to read it from.'],
+		['blank code', { code: ' \n' }, 'It has no code'],
+		['code that is not text', { code: 42 }, 'It has no code'],
+		['code too long to show', { code: 'x'.repeat(MAX_CODE_LENGTH + 1) }, 'longer than the 50,000 characters'],
+		['both code and a source', { code: 'x', source: { operation: 'client_setup' } }, 'It has both code and a source'],
+		['a source that is not a map', { source: 'client_setup' }, "Its source isn't a map."],
+		['a source naming no operation', { source: { path: 'snippet' } }, 'names no operation'],
+		['a source with a bad path', { source: { operation: 'client_setup', path: 'a..b' } }, "path isn't a list of keys"],
+	])('makes one with %s a placeholder', (_label, overrides, reason) => {
+		expect(parseSection({ type: 'code', title: 'Snippet', ...overrides })).toMatchObject({
+			type: 'unsupported',
+			title: 'Snippet',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
+});
+
+describe('action-io', () => {
+	const actionOf = (action: Record<string, unknown>) => {
+		const section = parseSection({ type: 'actions', actions: [{ label: 'Purge', ...action }] });
+		if (section.type !== 'actions') {
+			throw new Error(`expected actions, got ${section.type}`);
+		}
+		return section.actions[0];
+	};
+	const purge = {
+		requires: ['action-io'],
+		request: { operation: 'cache_purge', scope: 'tag' },
+		inputs: [{ attribute: 'tag', label: 'Tag', input: 'text', required: true }],
+		result: { kind: 'table', path: 'purged', columns: [{ attribute: 'url', label: 'URL' }] },
+	};
+
+	it('is a capability this Studio has, and reads inputs and a result', () => {
+		expect(STUDIO_CAPABILITIES.has('action-io')).toBe(true);
+		expect(actionOf(purge)).toEqual({
+			label: 'Purge',
+			icon: undefined,
+			variant: 'default',
+			confirm: undefined,
+			request: { operation: 'cache_purge', scope: 'tag' },
+			successMessage: undefined,
+			inputs: [{
+				attribute: 'tag',
+				label: 'Tag',
+				input: 'text',
+				description: undefined,
+				placeholder: undefined,
+				required: true,
+				options: undefined,
+				defaultValue: undefined,
+			}],
+			result: { kind: 'table', path: 'purged', columns: [{ attribute: 'url', label: 'URL' }] },
+			unsupported: undefined,
+		});
+	});
+
+	it.each<[string, Record<string, unknown>, unknown]>([
+		['JSON', { kind: 'json' }, { kind: 'json' }],
+		['code', { kind: 'code', path: 'snippet', language: 'shell' }, {
+			kind: 'code',
+			path: 'snippet',
+			language: 'shell',
+		}],
+		['a download', { kind: 'download', filename: 'rules.json' }, { kind: 'download', filename: 'rules.json' }],
+		['a download without a name', { kind: 'download' }, { kind: 'download', filename: 'result.txt' }],
+		['a download named with folders', { kind: 'download', filename: '../../x.sh' }, {
+			kind: 'download',
+			filename: 'x.sh',
+		}],
+	])('reads a result shown as %s', (_label, result, parsed) => {
+		expect(actionOf({ ...purge, inputs: undefined, result }).result).toEqual(parsed);
+	});
+
+	it("waits for a newer Studio for a result kind it doesn't know", () => {
+		expect(actionOf({ ...purge, result: { kind: 'chart' } }).unsupported).toEqual({
+			cause: 'newer-studio',
+			reason: 'Its result kind "chart" isn\'t one this version of Studio knows.',
+		});
+	});
+
+	it('refuses inputs or a result without requiring action-io, since an older Studio would send it bare', () => {
+		for (const action of [{ ...purge, requires: undefined }, { ...purge, requires: ['operation-data'] }]) {
+			const parsed = actionOf(action);
+			expect(parsed.unsupported).toEqual({
+				cause: 'unreadable',
+				reason:
+					"It has inputs or a result but doesn't require action-io, so an older Studio would run it without them.",
+			});
+			expect(parsed).not.toHaveProperty('inputs');
+		}
+		expect(actionOf({ ...purge, requires: undefined, inputs: undefined }).unsupported).toMatchObject({
+			cause: 'unreadable',
+		});
+	});
+
+	it('reads action-io listed on the section or the content, which an older Studio also shows as a placeholder', () => {
+		const action = { label: 'Purge', ...purge, requires: undefined };
+		const fromSection = parseSection({ type: 'actions', requires: ['action-io'], actions: [action] });
+		expect(fromSection).toMatchObject({ type: 'actions', actions: [{ inputs: [{ attribute: 'tag' }] }] });
+		expect(fromSection).not.toHaveProperty('actions.0.unsupported.reason');
+		const content = parseContent({
+			kind: 'sections',
+			requires: ['action-io'],
+			sections: [{ type: 'actions', actions: [action] }],
+		});
+		expect(content).toMatchObject({ sections: [{ type: 'actions', actions: [{ inputs: [{ attribute: 'tag' }] }] }] });
+	});
+
+	it.each<[string, Record<string, unknown>]>([
+		['text', { input: 'text', defaultValue: 'all' }],
+		['a number', { input: 'number', defaultValue: 30 }],
+		['a switch', { input: 'switch', defaultValue: false }],
+		['an option', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: 7 }],
+	])('keeps a default that fits its input: %s', (_label, input) => {
+		expect(actionOf({ ...purge, inputs: [{ attribute: 'tag', label: 'Tag', ...input }] }).inputs).toMatchObject([{
+			defaultValue: input.defaultValue,
+		}]);
+	});
+
+	it('sends the option a select default matches as text, as that option writes it', () => {
+		const options = [{ value: 3, label: 'Three' }, { value: '7', label: 'Seven' }];
+		expect(
+			actionOf({
+				...purge,
+				inputs: [
+					{ attribute: 'tag', label: 'Tag', input: 'select', options, defaultValue: '3' },
+					{ attribute: 'days', label: 'Days', input: 'select', options, defaultValue: 7 },
+				],
+			}).inputs,
+		).toMatchObject([{ defaultValue: 3 }, { defaultValue: '7' }]);
+	});
+
+	it.each<[string, Record<string, unknown>]>([
+		['a number as text', { input: 'number', defaultValue: '30' }],
+		['infinity', { input: 'number', defaultValue: Number.POSITIVE_INFINITY }],
+		['a switch as text', { input: 'switch', defaultValue: 'yes' }],
+		['infinity in a text input', { input: 'text', defaultValue: Number.POSITIVE_INFINITY }],
+		['a switch in a text input', { input: 'text', defaultValue: true }],
+		['an option it lacks', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: 'week' }],
+		['a map for a select', { input: 'select', options: [{ value: 7, label: 'Week' }], defaultValue: { value: 7 } }],
+		['null', { input: 'text', defaultValue: null }],
+	])("drops a default its input can't hold, keeping the action: %s", (_label, input) => {
+		const action = actionOf({ ...purge, inputs: [{ attribute: 'tag', label: 'Tag', ...input }] });
+		expect(action.unsupported).toBeUndefined();
+		expect(action.inputs).toMatchObject([{ attribute: 'tag', defaultValue: undefined }]);
+	});
+
+	it('writes out a number default in a text input, as YAML reads `8080` as a number', () => {
+		expect(
+			actionOf({
+				...purge,
+				inputs: [
+					{ attribute: 'port', label: 'Port', input: 'text', defaultValue: 8080 },
+					{ attribute: 'note', label: 'Note', input: 'textarea', defaultValue: 1.5 },
+				],
+			}).inputs,
+		).toMatchObject([{ defaultValue: '8080' }, { defaultValue: '1.5' }]);
+	});
+
+	it("keeps a table's or form's field default as written, null included, as Studio always has", () => {
+		const fields = [
+			{ attribute: 'port', label: 'Port', input: 'text', defaultValue: 8080 },
+			{ attribute: 'ttl', label: 'TTL', input: 'number', defaultValue: '30' },
+			{ attribute: 'days', label: 'Days', input: 'select', options: [{ value: 3, label: 'Three' }], defaultValue: '3' },
+			{ attribute: 'note', label: 'Note', input: 'text', defaultValue: null },
+		];
+		const defaults = [{ defaultValue: 8080 }, { defaultValue: '30' }, { defaultValue: '3' }, { defaultValue: null }];
+		expect(parseSection(form({ fields }))).toMatchObject({ type: 'form', fields: defaults });
+		expect(parseSection(table({ fields }))).toMatchObject({ type: 'table', fields: defaults });
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['inputs that are not a list', { inputs: 'tag' }, "Its fields aren't a list."],
+		['no inputs', { inputs: [] }, 'It needs from 1 to'],
+		['too many inputs', {
+			inputs: Array.from({ length: MAX_ACTION_INPUTS + 1 }, (_, index) => ({
+				attribute: `a${index}`,
+				label: `A${index}`,
+				input: 'text',
+			})),
+		}, `It needs from 1 to ${MAX_ACTION_INPUTS} inputs`],
+		['an input without a label', { inputs: [{ attribute: 'tag', input: 'text' }] }, 'needs an attribute and a label'],
+		[
+			'an input setting the operation',
+			{ inputs: [{ attribute: 'operation', label: 'Op', input: 'text' }] },
+			'Its input "operation" would set a key',
+		],
+		[
+			'an input replacing a key the request sets',
+			{ inputs: [{ attribute: 'scope', label: 'Scope', input: 'text' }] },
+			'Its input "scope"',
+		],
+		[
+			'an input setting an envelope key',
+			{ inputs: [{ attribute: 'impersonate', label: 'As', input: 'text' }] },
+			'Its input "impersonate"',
+		],
+		['two inputs filling one key', {
+			inputs: [{ attribute: 'tag', label: 'Tag', input: 'text' }, { attribute: 'tag', label: 'Again', input: 'text' }],
+		}, 'Two of its inputs fill the same key.'],
+		['a result that is not a map', { result: 'json' }, "Its result isn't a map."],
+		['a result without a kind', { result: {} }, 'It has no result kind.'],
+		['a result with a bad path', { result: { kind: 'json', path: '.x' } }, "Its result's path isn't a list of keys"],
+		[
+			'a table result without columns',
+			{ result: { kind: 'table', columns: [] } },
+			'It has no columns Studio can read.',
+		],
+	])('marks an action with %s as one it cannot run, keeping it in place', (_label, overrides, reason) => {
+		const action = actionOf({ ...purge, ...overrides });
+		expect(action.label).toBe('Purge');
+		expect(action.unsupported).toEqual({ cause: expect.any(String), reason: expect.stringContaining(reason) });
+	});
+
+	it('says what this Studio lacks before what it reads wrong', () => {
+		expect(
+			parseSections([{
+				type: 'actions',
+				actions: [{ label: 'Purge', ...purge, requires: ['action-io', 'streams'], result: 'json' }],
+			}])[0],
+		).toMatchObject({ actions: [{ unsupported: { cause: 'newer-studio' } }] });
+	});
 });

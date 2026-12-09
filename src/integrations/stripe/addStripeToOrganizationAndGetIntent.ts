@@ -13,6 +13,7 @@ export async function addStripeToOrganizationAndGetIntent(params: Params): Promi
 
 export function useAddStripeToOrganizationAndGetIntent() {
 	return useMutation<SchemaStripeAccount, Error, Params>({
+		meta: { skipGlobalErrorToast: true },
 		mutationFn: (params: Params) => addStripeToOrganizationAndGetIntent(params),
 	});
 }

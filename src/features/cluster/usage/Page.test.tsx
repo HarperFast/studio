@@ -10,10 +10,15 @@ import type {
 	UsageRateLimits,
 	UsageValue,
 } from '@/integrations/api/cluster/getClusterUsage';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ clusterId: 'clu-1' }) }));
+const mockClusterInfo = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock('@/features/cluster/queries/getClusterInfoQuery', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	useClusterInfo: () => mockClusterInfo,
+}));
 
 // The page's chrome (breadcrumbs + cluster sub-nav rail) pulls in the router/query stack; the tab body
 // is what's under test, so render it plainly.
@@ -27,9 +32,22 @@ vi.mock('@/integrations/api/cluster/getClusterUsage', async (importOriginal) => 
 	useClusterUsage: mockUseClusterUsage,
 }));
 
+const mockUseHistory = vi.hoisted(() => vi.fn());
+vi.mock('@/integrations/api/cluster/getClusterUsageHistory', () => ({ useClusterUsageHistory: mockUseHistory }));
+
+beforeEach(() => {
+	mockUseHistory.mockReturnValue({
+		data: { pages: [{ clusterId: 'clu-1', selfManaged: false, cycles: [], nextBefore: null, unplacedBlockCount: 0 }] },
+		isLoading: false,
+		hasNextPage: false,
+	});
+});
+
 afterEach(() => {
 	cleanup();
+	mockClusterInfo.data = undefined;
 	mockUseClusterUsage.mockReset();
+	mockUseHistory.mockReset();
 });
 
 const v = (used: number, limit: number | null, over: Partial<UsageValue> = {}): UsageValue => ({
@@ -98,6 +116,17 @@ const usage = (over: Partial<ClusterUsage> = {}): ClusterUsage => ({
 });
 
 describe('UsagePage', () => {
+	// A comp switched from paid keeps the paid block's later date, but the cluster stops at the comp's end.
+	it('says a comp’s last cycle ends, on the comp’s end date', () => {
+		mockClusterInfo.data = {
+			grant: { source: 'comped', isActive: true, endsAt: '2026-08-06T12:00:00.000Z', continueAsPaid: null },
+		};
+		mockUseClusterUsage.mockReturnValue({ data: usage(), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.getByText(/Standard plan · ends Aug [56]/)).toBeTruthy();
+		expect(screen.queryByText(/renews/)).toBeNull();
+	});
+
 	it('renders every metered metric for a region', () => {
 		mockUseClusterUsage.mockReturnValue({ data: usage(), isLoading: false });
 		render(<UsagePage />);
@@ -122,6 +151,21 @@ describe('UsagePage', () => {
 		render(<UsagePage />);
 		expect(screen.getByText('us-1')).toBeTruthy();
 		expect(screen.getByText('fabric-block-level-2')).toBeTruthy();
+	});
+
+	// An org region's name is free text, so two regions can share one; their ids tell them apart.
+	it('renders two regions that share a name as two rows', () => {
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({ regions: [region(), region({ regionIds: ['oreg-a'] })] }),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		const logged = consoleError.mock.calls.flat().join(' ');
+		consoleError.mockRestore();
+		expect(screen.getByText('us-1')).toBeTruthy();
+		expect(screen.getByText('oreg-a')).toBeTruthy();
+		expect(logged).not.toMatch(/same key/);
 	});
 
 	it('collapses and re-expands a region when its header is clicked', () => {
@@ -277,6 +321,23 @@ describe('UsagePage', () => {
 		expect(screen.getByText(/No usage has been recorded/)).toBeTruthy();
 	});
 
+	it('lists past cycles below the current one, even with no region running now, but not for a self-hosted cluster', () => {
+		mockUseClusterUsage.mockReturnValue({ data: usage(), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.getByRole('region', { name: 'Billing history' })).toBeTruthy();
+		cleanup();
+
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [] }), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.getByRole('region', { name: 'Billing history' })).toBeTruthy();
+		cleanup();
+
+		mockUseClusterUsage.mockReturnValue({ data: usage({ selfManaged: true, regions: [] }), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.queryByRole('region', { name: 'Billing history' })).toBeNull();
+		expect(mockUseHistory).toHaveBeenCalledTimes(2);
+	});
+
 	it('distinguishes a failed fetch from an empty cycle', () => {
 		mockUseClusterUsage.mockReturnValue({ data: undefined, isLoading: false, isError: true });
 		render(<UsagePage />);
@@ -309,9 +370,170 @@ describe('UsagePage', () => {
 		expect(screen.getAllByText('Compute').length).toBe(1);
 	});
 
-	it('shows a spinner while loading', () => {
+	it('announces that usage is loading', () => {
 		mockUseClusterUsage.mockReturnValue({ data: undefined, isLoading: true });
-		const { container } = render(<UsagePage />);
-		expect(container.querySelector('.animate-spin')).toBeTruthy();
+		render(<UsagePage />);
+		expect(screen.getByRole('status').textContent).toContain('Loading usage');
+	});
+});
+
+describe('UsagePage — what the cycle costs so far', () => {
+	const billed = (over: Partial<ClusterUsageRegion> = {}) =>
+		region({
+			planUsd: 500,
+			overageUsd: 85,
+			cycleUsd: 585,
+			topUpCount: 2,
+			overageSince: '2026-07-10T12:00:00.000Z',
+			...over,
+		});
+	const clusterTotal = () => screen.queryByRole('region', { name: 'This cycle so far' });
+	// The breakdown is a <dl>: the amount sits in the <dd> beside its label.
+	const amountBeside = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+
+	it('shows the total with the plan and the overage broken out, and when the overage is billed', () => {
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [billed()] }), isLoading: false });
+		render(<UsagePage />);
+		expect(amountBeside('This cycle so far')).toBe('$585.00');
+		expect(amountBeside('Plan')).toBe('$500.00');
+		expect(amountBeside('Overage')).toBe('$85.00');
+		// Dates render in the viewer's timezone, so the day is not pinned.
+		expect(screen.getByText(/^2 top-ups since Jul \d{1,2} · billed at renewal on Aug \d{1,2}$/)).toBeTruthy();
+	});
+
+	it('shows no overage line before the block runs out', () => {
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({ regions: [billed({ overageUsd: 0, cycleUsd: 500, topUpCount: 0, overageSince: null })] }),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		expect(amountBeside('This cycle so far')).toBe('$500.00');
+		expect(screen.queryByText('Overage')).toBeNull();
+	});
+
+	it.each([
+		['a region that is never billed (comped, contracted, trial)', {
+			planUsd: 0,
+			overageUsd: 0,
+			cycleUsd: 0,
+			topUpCount: 1,
+		}],
+		['a server that predates the amounts', {}],
+	])('shows no dollars for %s', (_why, over) => {
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [region(over)] }), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.queryByText('This cycle so far')).toBeNull();
+		expect(screen.queryByText(/\$/)).toBeNull();
+	});
+
+	it("adds the cluster's total under the heading only across several regions", () => {
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({ regions: [billed()], planUsd: 500, overageUsd: 85, cycleUsd: 585 }),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		expect(clusterTotal()).toBeNull();
+		cleanup();
+
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({
+				regions: [billed(), billed({ region: 'Europe', regionIds: ['eu-1'] })],
+				planUsd: 1000,
+				overageUsd: 170,
+				cycleUsd: 1170,
+			}),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		const total = within(clusterTotal()!);
+		expect(total.getByText('$1,170.00')).toBeTruthy();
+		expect(total.getByText('$1,000.00 plan + $170.00 overage, billed at renewal')).toBeTruthy();
+	});
+
+	it('states what removed regions still owe instead of saying nothing was used', () => {
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({ regions: [], planUsd: 0, overageUsd: 85, cycleUsd: 85 }),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		expect(screen.getByText('No region is running now; $85.00 this cycle so far, $85.00 of it overage.')).toBeTruthy();
+		expect(screen.queryByText(/No usage has been recorded/)).toBeNull();
+	});
+
+	it('adds the total when a removed region still owes overage the listed one does not show', () => {
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({
+				regions: [billed({ overageUsd: 0, cycleUsd: 500, topUpCount: 0, overageSince: null })],
+				planUsd: 500,
+				overageUsd: 85,
+				cycleUsd: 585,
+			}),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		const total = within(clusterTotal()!);
+		expect(total.getByText('$585.00')).toBeTruthy();
+		expect(total.getByText('$500.00 plan + $85.00 overage, billed at renewal')).toBeTruthy();
+	});
+});
+
+describe('UsagePage — what the overage is and what caused it', () => {
+	const explained = (over: Partial<ClusterUsageRegion> = {}) =>
+		region({
+			planUsd: 500,
+			overageUsd: 127.5,
+			cycleUsd: 627.5,
+			topUpCount: 3,
+			overageSince: '2026-07-10T12:00:00.000Z',
+			overageCause: { metric: 'reads', ranOutAt: '2026-07-10T12:00:00.000Z' },
+			topUps: [
+				{ createdAt: '2026-07-10T12:00:00.000Z', usedShare: 1, chargeUsd: 85 },
+				{ createdAt: '2026-07-20T12:00:00.000Z', usedShare: 0.5, chargeUsd: 42.5 },
+				{ createdAt: '2026-07-25T12:00:00.000Z', usedShare: 0, chargeUsd: 0 },
+			],
+			...over,
+		});
+	const lines = () =>
+		within(screen.getByRole('list', { name: 'Extra capacity' })).getAllByRole('listitem').map((item) =>
+			item.textContent
+		);
+
+	it('says which allowance ran out and when, and how the extra capacity is charged', () => {
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [explained()] }), isLoading: false });
+		render(<UsagePage />);
+		// Dates render in the viewer's timezone, so the day is not pinned.
+		expect(
+			screen.getByText(
+				/^Your plan.s Reads allowance ran out on Jul \d{1,2}\. Your cluster kept running on extra capacity, charged at your plan.s rate for the share of it you use, and billed at renewal on Aug \d{1,2}\.$/,
+			),
+		).toBeTruthy();
+	});
+
+	it('lists each block of extra capacity with how much of it was used and what it cost', () => {
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [explained()] }), isLoading: false });
+		render(<UsagePage />);
+		const listed = lines();
+		expect(listed).toHaveLength(3);
+		expect(listed[0]).toMatch(/^Jul \d{1,2} · extra capacity, fully used\$85\.00$/);
+		expect(listed[1]).toMatch(/^Jul \d{1,2} · extra capacity, 50% used\$42\.50$/);
+		expect(listed[2]).toMatch(/^Jul \d{1,2} · extra capacity, not used\$0\.00$/);
+	});
+
+	it('flags the meter that ran out', () => {
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [explained()] }), isLoading: false });
+		render(<UsagePage />);
+		const flag = screen.getByText(/^ran out Jul \d{1,2}$/);
+		expect(flag.parentElement?.textContent).toMatch(/^Reads/);
+		expect(screen.getAllByText(/^ran out /)).toHaveLength(1);
+	});
+
+	it('still explains the overage when the meter is not known', () => {
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({ regions: [explained({ overageCause: { metric: null, ranOutAt: '2026-07-10T12:00:00.000Z' } })] }),
+			isLoading: false,
+		});
+		render(<UsagePage />);
+		expect(screen.getByText(/^Your plan.s allowance ran out on Jul \d{1,2}\./)).toBeTruthy();
+		expect(screen.queryByText(/^ran out /)).toBeNull();
 	});
 });

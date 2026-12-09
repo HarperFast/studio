@@ -76,7 +76,7 @@ function Unavailable({ reason }: { reason: string }) {
 
 function Loading() {
 	return (
-		<span className="block h-1 w-14 animate-pulse rounded-full bg-muted">
+		<span className="inline-block h-1 w-14 animate-pulse align-middle rounded-full bg-muted">
 			<span className="sr-only">Loading usage</span>
 		</span>
 	);
@@ -92,10 +92,10 @@ function pluralize(count: number, noun: string) {
 
 function ResourceCell({ children, detail }: { children: ReactNode; detail: ReactNode }) {
 	return (
-		<div className="flex flex-col">
+		<>
 			<div className="leading-5">{children}</div>
 			<div className="text-xs leading-4 whitespace-nowrap text-muted-foreground tabular-nums">{detail}</div>
-		</div>
+		</>
 	);
 }
 
@@ -127,8 +127,8 @@ export function InstanceStorageCell({ instance }: { instance: Instance }) {
 
 function cpuAllotment(instance: Instance) {
 	return [
-		instance.cpuCores === undefined ? undefined : pluralize(instance.cpuCores, 'core'),
-		instance.threads === undefined ? undefined : pluralize(instance.threads, 'thread'),
+		instance.cpuCores == null ? undefined : pluralize(instance.cpuCores, 'core'),
+		instance.threads == null ? undefined : pluralize(instance.threads, 'thread'),
 	].filter(Boolean).join(' · ');
 }
 
@@ -155,7 +155,7 @@ function CpuReading({ instance, usage }: { instance: Instance; usage: MetricUsag
 export function InstanceCpuCell({ instance, usage }: { instance: Instance; usage: MetricUsage | undefined }) {
 	const allotment = cpuAllotment(instance);
 	if (!usage) {
-		return allotment;
+		return allotment || '—';
 	}
 	return (
 		<ResourceCell detail={allotment}>
@@ -185,9 +185,9 @@ function MemoryReading({ instance, usage }: { instance: Instance; usage: MetricU
 }
 
 export function InstanceMemoryCell({ instance, usage }: { instance: Instance; usage: MetricUsage | undefined }) {
-	const total = instance.memoryMb === undefined ? undefined : formatMemory(instance.memoryMb * 1024 * 1024);
+	const total = instance.memoryMb == null ? undefined : formatMemory(instance.memoryMb * 1024 * 1024);
 	if (!usage) {
-		return total;
+		return total ?? '—';
 	}
 	const detail = usage.kind === 'measured' && total ? `${formatMemory(usage.used)} of ${total}` : total;
 	return (

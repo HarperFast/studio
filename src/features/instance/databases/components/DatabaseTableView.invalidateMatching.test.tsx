@@ -301,13 +301,13 @@ describe('DatabaseTableView invalidating every record a filter matches', { timeo
 		expect(invalidateMatching()).toBeNull();
 	});
 
-	it("is not offered for a filter applied without a condition that didn't parse", async () => {
+	it("is not offered for the rest of a filter with a condition that didn't parse, which isn't applied", async () => {
 		const failed = vi.spyOn(toast, 'error').mockImplementation(() => '');
 		route.search = { filters: { name: 'John', age: 'abc' } };
 		renderView();
 		await findCell('t3');
 		expect(failed).toHaveBeenCalled();
-		expect(screen.queryByRole('cell', { name: 't2' })).toBeNull();
+		expect(screen.getByRole('cell', { name: 't2' })).toBeTruthy();
 		expect(invalidateMatching()).toBeNull();
 		expect(refreshMatching()).toBeNull();
 	});

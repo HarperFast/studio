@@ -83,7 +83,7 @@ const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
 /**
  * A filter as `invalidate` takes it, or undefined when Harper would refuse it or it can't be sent as typed:
  * `invalidate` tests only a table's own stored attributes, so not a relationship path or a computed attribute. A number
- * past `Number.MAX_SAFE_INTEGER` was rounded to a neighbour, one the filter parsed from text such as `0x10` is not the
+ * past `Number.MAX_SAFE_INTEGER` was rounded to a neighbour (a BigInt is exact), one the filter parsed from text such as `0x10` is not the
  * one typed, and JSON sends -0 as 0 and one that isn't finite as null.
  */
 export function invalidateConditionsFor(
@@ -208,13 +208,17 @@ export async function invalidateTableRecords(
 	if (encoding === 'cbor') {
 		return (await postOperation<InvalidateTableRecordsResponse>(instanceClient, body, 'cbor', options)).data;
 	}
-	if (ids?.some(containsBigInt)) {
+	if (ids?.some(containsBigInt) || (conditions && invalidateFilterLeaves(conditions).some(holdsBigIntValue))) {
 		throw new Error(
-			"A record's primary key is a BigInt, which this connection can only send as JSON, so no record was invalidated.",
+			'The request holds a BigInt, which this connection can only send as JSON, so no record was invalidated.',
 		);
 	}
 	const { data } = await instanceClient.post<InvalidateTableRecordsResponse>('/', body, options);
 	return data;
+}
+
+function holdsBigIntValue({ value }: InvalidateCondition): boolean {
+	return containsBigInt(value);
 }
 
 const REFRESH_TIMEOUT_MS = 300_000;

@@ -9,6 +9,7 @@ let currentSearch: Record<string, unknown> = {};
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1' }),
 	useSearch: () => currentSearch,
+	useRouteContext: () => ({ organization: { id: 'org-1' } }),
 	Link: ({ children, to }: { children?: React.ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
@@ -18,21 +19,51 @@ vi.mock('@/features/cluster/components/ClusterContentWithSubNavMenu', () => ({
 	ClusterContentWithSubNavMenu: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('@/features/clusters/components/ClusterProgress', () => ({
-	ClusterProgress: () => null,
+	ClusterProgress: ({ expectedInstances }: { expectedInstances?: number }) => (
+		<meter aria-label="progress" data-expected={String(expectedInstances)} />
+	),
+}));
+vi.mock('@/features/clusters/queries/getRegionLocationsQuery', () => ({
+	getRegionLocationsOptions: () => ({
+		queryKey: ['regions'],
+		queryFn: async () => [{ id: 'us-1', region: 'US', latencyDescription: 'Low', instanceCount: 2 }],
+	}),
+}));
+let organizationRegionsFail = false;
+vi.mock('@/features/admin/organizationRegions/queries/getOrganizationRegions', () => ({
+	getOrganizationRegionsQueryOptions: (organizationId: string | undefined) => ({
+		queryKey: ['organizationRegions', organizationId],
+		queryFn: async () => {
+			if (organizationRegionsFail) { throw new Error('503'); }
+			return [{ id: 'oreg-1', name: '2-tokyo', placement: { gcp: ['asia-northeast1-a', 'asia-northeast1-a'] } }];
+		},
+		enabled: !!organizationId,
+	}),
 }));
 vi.mock('@/features/clusters/components/ClusterCardAction', () => ({
 	ClusterCardAction: () => null,
 }));
 
 let clusterStatus = 'UPDATING';
+// The grant matters: a trial->paid conversion reaches RUNNING before the server applies the plan, so
+// completion is RUNNING *plus* a grant that is no longer `conversion-pending`. Mocking the cluster
+// without one made every assertion here collapse to `status === 'RUNNING'`.
+// The real projection always sends isActive; the belt predicate rightly demands it true, since a
+// LAPSED provisional grant must read as ended, not as still applying.
+let clusterGrant: { expiryPolicy: string | null; isActive?: boolean } | null = null;
+let conversionState: 'APPLYING' | 'FAILED' | null = null;
 let clusterInstances: Record<string, unknown>[] = [];
+let clusterPlans: Record<string, unknown>[] = [];
 vi.mock('./queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({
-		queryKey: [clusterId],
+		queryKey: [clusterId, clusterStatus, clusterGrant?.expiryPolicy, conversionState],
 		queryFn: async () => ({
 			id: clusterId,
 			organizationId: 'org-1',
 			status: clusterStatus,
+			grant: clusterGrant,
+			conversionState,
+			plans: clusterPlans,
 			instances: clusterInstances,
 		}),
 		retry: false,
@@ -56,7 +87,11 @@ function mount() {
 beforeEach(() => {
 	currentSearch = {};
 	clusterStatus = 'UPDATING';
+	clusterGrant = null;
+	conversionState = null;
 	clusterInstances = [];
+	clusterPlans = [];
+	organizationRegionsFail = false;
 });
 
 afterEach(() => {
@@ -97,6 +132,36 @@ describe('Scaling status copy', () => {
 	it('still shows the completion state once the cluster is active again', async () => {
 		clusterStatus = 'RUNNING';
 		currentSearch = { immediate: true };
+		mount();
+		await waitFor(() => screen.getByText('All done!'));
+		expect(screen.getByText(/finished updating/)).toBeTruthy();
+	});
+
+	// The server starts the cluster BEFORE applying the owed plan change, so RUNNING alone is
+	// reached while the conversion is still in flight. Announcing completion there told a customer
+	// their upgrade had landed when it had not.
+	it('does not announce completion while a conversion is still applying', async () => {
+		clusterStatus = 'RUNNING';
+		clusterGrant = { expiryPolicy: 'conversion-pending', isActive: true };
+		mount();
+		await waitFor(() => screen.getByText('Here we go!'));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	// The server's single failure catch marks this; the screen must not dress it as progress.
+	it('shows the failure, not progress or completion, when the conversion is marked FAILED', async () => {
+		clusterStatus = 'RUNNING';
+		conversionState = 'FAILED';
+		mount();
+		await waitFor(() => screen.getByText(/did not go through/));
+		expect(screen.getByText(/nothing was charged/)).toBeTruthy();
+		expect(screen.queryByText('All done!')).toBeNull();
+		expect(screen.queryByText('Here we go!')).toBeNull();
+	});
+
+	it('announces completion once the provisional grant has been replaced', async () => {
+		clusterStatus = 'RUNNING';
+		clusterGrant = { expiryPolicy: null };
 		mount();
 		await waitFor(() => screen.getByText('All done!'));
 		expect(screen.getByText(/finished updating/)).toBeTruthy();
@@ -148,5 +213,24 @@ describe('Scaling after a failed update', () => {
 		expect(screen.getByRole('link', { name: 'View Instances' }).getAttribute('href')).toBe('/org-1/clu-1/instances');
 		expect(screen.queryByRole('link', { name: /Edit/ })).toBeNull();
 		expect(screen.getByText(/can't take another update/)).toBeTruthy();
+	});
+});
+
+describe('Scaling progress', () => {
+	it("tells the progress bar how many instances the cluster's plans add up to", async () => {
+		clusterPlans = [{ planId: 'p', regionId: 'oreg-1', quantity: 3 }, { planId: 'p', regionId: 'us-1' }];
+		mount();
+		await waitFor(() =>
+			expect(screen.getByRole('meter', { name: 'progress' }).getAttribute('data-expected')).toBe(String(2 * 3 + 2))
+		);
+	});
+
+	it('counts a catalog-only cluster without waiting on custom regions, even when that read fails', async () => {
+		clusterPlans = [{ planId: 'p', regionId: 'us-1' }];
+		organizationRegionsFail = true;
+		mount();
+		await waitFor(() =>
+			expect(screen.getByRole('meter', { name: 'progress' }).getAttribute('data-expected')).toBe('2')
+		);
 	});
 });

@@ -8,10 +8,13 @@ import { InstanceFormInputs } from './InstanceFormInputs';
 
 interface ClusterInstancesProps {
 	form: UseFormReturn<UpsertClusterSchemaType>;
+	/** A grant's shape fixes how many instances it covers: rows stay editable but cannot be added or removed. */
+	countSetByGrant?: boolean;
 }
 
 export function ClusterInstances({
 	form,
+	countSetByGrant = false,
 }: ClusterInstancesProps) {
 	const instancesFieldArray = useFieldArray({
 		control: form.control,
@@ -34,19 +37,28 @@ export function ClusterInstances({
 					fieldArray={instancesFieldArray}
 					form={form}
 					index={index}
+					removable={!countSetByGrant}
 					key={field.id}
 				/>
 			))}
 
 			<div className="md:col-span-6 col-span-3">
-				<Button
-					type="button"
-					variant="positiveOutline"
-					onClick={onAddInstanceClick}
-				>
-					<PlusIcon />
-					Add Instance
-				</Button>
+				{countSetByGrant
+					? (
+						<p className="text-sm text-muted-foreground">
+							The grant chosen above sets the number of instances. Choose None there to add or remove one.
+						</p>
+					)
+					: (
+						<Button
+							type="button"
+							variant="positiveOutline"
+							onClick={onAddInstanceClick}
+						>
+							<PlusIcon />
+							Add Instance
+						</Button>
+					)}
 			</div>
 		</>
 	);

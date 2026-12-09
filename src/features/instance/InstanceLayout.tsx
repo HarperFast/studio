@@ -1,8 +1,10 @@
 import { isLocalStudio } from '@/config/constants';
 import { OverallAppSignIn } from '@/features/auth/store/authStore';
+import { ClusterExpiryStrip } from '@/features/cluster/components/ClusterExpiryStrip';
 import { InstanceNavBar } from '@/features/instance/InstanceNavBar';
 import { RestartingNotice } from '@/features/restart/RestartingNotice';
 import { useChatPermission } from '@/hooks/usePermissions';
+import { publishHeightAs } from '@/lib/publishHeightAs';
 import { Outlet, useParams } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
 
@@ -20,6 +22,10 @@ const PrototypePanel = import.meta.env.DEV
 	? lazy(() => import('./extensions/prototype/PrototypePanel').then((m) => ({ default: m.PrototypePanel })))
 	: undefined;
 
+// The Applications editor is fixed below the sub-nav, and would otherwise draw over these notices.
+export const NOTICES_HEIGHT_VAR = '--instance-notices-height';
+const publishNoticesHeight = publishHeightAs(NOTICES_HEIGHT_VAR);
+
 export function InstanceLayout() {
 	const { instanceId, clusterId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const canChat = useChatPermission();
@@ -29,12 +35,15 @@ export function InstanceLayout() {
 				<InstanceNavBar />
 			</div>
 			<div className="mt-32 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">
-				<RestartingNotice
-					entityId={isLocalStudio ? OverallAppSignIn : instanceId ?? clusterId}
-					clusterId={clusterId}
-					noun={isLocalStudio || instanceId ? 'instance' : 'cluster'}
-					className="px-4 pt-4 md:px-12"
-				/>
+				<div ref={publishNoticesHeight}>
+					<ClusterExpiryStrip />
+					<RestartingNotice
+						entityId={isLocalStudio ? OverallAppSignIn : instanceId ?? clusterId}
+						clusterId={clusterId}
+						noun={isLocalStudio || instanceId ? 'instance' : 'cluster'}
+						className="px-4 pt-4 md:px-12"
+					/>
+				</div>
 				<Outlet />
 			</div>
 			{!isLocalStudio && canChat && (

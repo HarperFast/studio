@@ -33,6 +33,11 @@ interface UR {
 	remove: boolean;
 }
 
+interface BillingPermissions {
+	view: boolean;
+	manage: boolean;
+}
+
 interface CRUV {
 	create: boolean;
 	remove: boolean;
@@ -66,6 +71,23 @@ function memberOrganizationPermissions(user: User | null, orgId: string): UR {
 		return { update: true, remove: true };
 	}
 	return { update: role.organization.update, remove: role.organization.delete };
+}
+
+/**
+ * Central manager reads billing for an org admin or `billing:read` (`Invoice.allowRead`) and changes the card for an
+ * org admin or `billing:write` (`Payment`, `StripeAccount`).
+ */
+export function useOrganizationBillingPermissions(orgId?: string): BillingPermissions {
+	const { user } = useCloudAuth();
+	const { organizationId: orgIdFromRoute }: { organizationId: string } = useParams({ strict: false });
+	return getOrganizationBillingPermissions(user, orgId ?? orgIdFromRoute);
+}
+
+export function getOrganizationBillingPermissions(user: User | null, orgId: string): BillingPermissions {
+	const manage = memberOrganizationPermissions(user, orgId).update
+		|| hasStaffPermission(user, 'org:update')
+		|| hasStaffPermission(user, 'billing:write');
+	return { view: manage || hasStaffPermission(user, 'billing:read'), manage };
 }
 
 /**
@@ -172,6 +194,12 @@ export function useContainerOpsPermission(orgId?: string): boolean {
 	const { user } = useCloudAuth();
 	const { organizationId: orgIdFromRoute }: { organizationId: string } = useParams({ strict: false });
 	return getContainerOpsPermission(user, orgId ?? orgIdFromRoute);
+}
+
+/** Central manager's `POST /PromoRedemption` requires `isSuperUser || isOrgAdmin()`; no staff permission opens it. */
+export function useIsOrganizationAdmin(orgId: string): boolean {
+	const { user } = useCloudAuth();
+	return memberIsOrganizationAdmin(user, orgId);
 }
 
 export function getContainerOpsPermission(user: User | null, orgId: string): boolean {

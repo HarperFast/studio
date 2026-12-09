@@ -1,15 +1,19 @@
 import { SubNavItem, SubNavRail } from '@/components/SubNavRail';
 import { hasStaffPermission, useCloudAuth } from '@/hooks/useAuth';
 import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
-import { Navigate, Outlet, useLocation } from '@tanstack/react-router';
+import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
 	BotIcon,
+	CreditCardIcon,
 	GlobeIcon,
 	KeyRoundIcon,
+	LayersIcon,
+	ReceiptTextIcon,
 	ServerIcon,
 	SirenIcon,
 	SlidersHorizontalIcon,
+	TicketIcon,
 	UsersIcon,
 	WorkflowIcon,
 } from 'lucide-react';
@@ -43,11 +47,17 @@ const items: Array<
 		ssoAccountOnly: true,
 		needsPermissionsField: true,
 	},
+	// Reads the fleet through the org collection, so org:read is the gate that actually matters.
+	{ to: '/admin/billing', label: 'Billing', icon: CreditCardIcon, permission: 'org:read' },
 	// Gated on write, not read: every staff role can read Configuration, but the page is for editing it.
 	{ to: '/admin/configuration', label: 'Configuration', icon: SlidersHorizontalIcon, permission: 'config:write' },
+	{ to: '/admin/grants', label: 'Grants', icon: ReceiptTextIcon, permission: 'grant:read' },
 	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
 	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
 	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
+	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
+	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
+	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
 	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
 	{
@@ -83,18 +93,19 @@ export function canSeeAdminSection(user: User | LocalUser | null): boolean {
 	return visibleAdminItems(user).length > 0;
 }
 
+export function adminRedirectFor(user: User | LocalUser | null, pathname: string): string | null {
+	const visible = visibleAdminItems(user);
+	if (!visible.length) { return '/'; }
+	const current = items.find((item) => pathname.startsWith(item.to));
+	return current && !visible.includes(current) ? visible[0].to : null;
+}
+
 export function AdminShell() {
 	const { isLoading, user } = useCloudAuth();
 	const { pathname } = useLocation();
 
-	if (isLoading) { return null; }
+	if (isLoading || adminRedirectFor(user, pathname)) { return null; }
 	const visible = visibleAdminItems(user);
-	if (!visible.length) { return <Navigate to="/" replace />; }
-
-	// Deep links (and the /admin index redirect) may point at a page this account
-	// doesn't hold — send it to its first visible page instead of a broken one.
-	const current = items.find((item) => pathname.startsWith(item.to));
-	if (current && !visible.includes(current)) { return <Navigate to={visible[0].to} replace />; }
 
 	return (
 		<div className="mt-32 px-4 pt-4 md:px-12 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">

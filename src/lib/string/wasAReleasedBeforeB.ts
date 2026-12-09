@@ -40,7 +40,7 @@ interface SemVerParts {
 	pre: (number | string)[]; // numeric identifiers stay numbers, others as strings
 }
 
-function parseSemVer(input: string): SemVerParts | null {
+export function parseSemVer(input: string): SemVerParts | null {
 	if (typeof input !== 'string') {
 		return null;
 	}

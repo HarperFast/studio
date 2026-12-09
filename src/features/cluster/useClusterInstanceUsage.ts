@@ -49,6 +49,22 @@ function runningVersionSupported(instance: Instance): boolean {
 		&& supportsClusterInstanceUsage(instance.reportedVersion ?? undefined);
 }
 
+const tooOld = (version: string | null | undefined) => version != null && !supportsClusterInstanceUsage(version);
+
+/** Why the version gate is closed, the cause a user can act on first; undefined when every member passes it. */
+function versionGateReason(answering: readonly Instance[]): string | undefined {
+	if (answering.every(runningVersionSupported)) {
+		return undefined;
+	}
+	if (answering.some((instance) => tooOld(instance.version) || tooOld(instance.reportedVersion))) {
+		return 'Needs Harper 5.1.20 or later on every instance';
+	}
+	if (answering.some((instance) => instance.reportedVersion === null)) {
+		return 'Usage returns when the version update finishes';
+	}
+	return 'Usage shows once every instance reports its Harper version, after its next start or restart';
+}
+
 function useMetricReadings(params: InstanceClientIdConfig, metric: UsageMetric, enabled: boolean) {
 	const { data, dataUpdatedAt, isError, isPending, isFetching } = useQuery(
 		getClusterInstanceUsageQueryOptions(params, metric, enabled),
@@ -88,20 +104,17 @@ export function useClusterInstanceUsage(
 ) {
 	const { update: canManage } = useOrganizationClusterPermissions();
 	const enabled = !isSelfManaged && canManage;
-	const { everyNodeSupported, anyMeasurable, anyRoutable } = useMemo(() => {
-		if (!enabled) {
-			return { everyNodeSupported: false, anyMeasurable: false, anyRoutable: false };
-		}
+	const { versionBlock, anyMeasurable, anyRoutable } = useMemo(() => {
 		const answering = members.filter(mayAnswer);
 		return {
 			// Stopped members count too: one can start inside a poll interval and would then scan its history.
-			everyNodeSupported: answering.length > 0 && answering.every(runningVersionSupported),
+			versionBlock: versionGateReason(answering),
 			anyMeasurable: answering.some((instance) => isRunning(instance.status) && !instance.useSharedProcess),
 			anyRoutable: members.some((instance) => PROXY_ROUTES_THROUGH.has(instance.status)),
 		};
-	}, [members, enabled]);
+	}, [members]);
 	const instanceParams = useInstanceClientIdParams({ clusterId, forceFabricConnect: true });
-	const read = enabled && everyNodeSupported && anyMeasurable && anyRoutable;
+	const read = enabled && versionBlock === undefined && anyMeasurable && anyRoutable;
 	const queryClient = useQueryClient();
 	// Runs when the gate closes as well as on unmount: disabling a query doesn’t cancel a read already in flight, which
 	// could still reach a member the gate now excludes.
@@ -116,8 +129,8 @@ export function useClusterInstanceUsage(
 			const usage = { kind: 'unavailable', reason } as const;
 			return { cpu: usage, memory: usage };
 		};
-		if (!everyNodeSupported) {
-			return unavailable('Needs Harper 5.1.20 or later on every instance');
+		if (versionBlock !== undefined) {
+			return unavailable(versionBlock);
 		}
 		if (instance.useSharedProcess) {
 			return unavailable('Runs in a shared process, so its usage can’t be told apart');
@@ -131,7 +144,7 @@ export function useClusterInstanceUsage(
 			cpu: metricUsage(cpu, node, instance.cpuCores),
 			memory: metricUsage(memory, node, instance.memoryMb && instance.memoryMb * BYTES_PER_MIB),
 		};
-	}, [cpu, memory, everyNodeSupported]);
+	}, [cpu, memory, versionBlock]);
 
 	return useMemo(() => ({ visible: enabled, usageFor }), [enabled, usageFor]);
 }

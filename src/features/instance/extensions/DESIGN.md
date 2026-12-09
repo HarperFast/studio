@@ -141,6 +141,144 @@ component in another repo is written against these names, so they don't change.
   A malformed `refreshSeconds` makes the section a placeholder, so it never reads once while looking live,
   and so does one on a section that doesn't require `operation-data` (itself or through its content),
   since a Studio without it would ignore `refreshSeconds` and read once.
+- **`chart`**: a `type: chart` section draws values over time with the Status tab's `LineChart`, or with
+  `style: stacked-area` its `StackedAreaChart` for parts of a whole, loaded with the first chart a page
+  draws. Its points are the records of a registered operation (`source`, read and bounded as
+  `operation-data` reads one, from `access.reads`; the section should list `operation-data` too, though
+  every Studio with `chart` has it) or the rows of a table the page declares reading (`database`,
+  `table`, `primaryKey?`, asking only for the key, `x` and the series' attributes). Each record is one
+  point: `x` names its time, epoch milliseconds or a string in ECMAScript's Date Time String Format
+  (`YYYY-MM-DD`, then optionally `THH:mm`, `:ss`, `.sss`, and `Z` or `±HH:mm`), the one form every
+  engine parses alike, also read with one to nine digits of a second (Python's `isoformat()`, Postgres
+  and Go write six or nine), cut or padded to three, or an offset written `+HHMM`, both rewritten into
+  that form before `Date.parse`. As ECMAScript reads that form, a time without `Z` or an offset is in the
+  viewer's own time zone (as Python's `isoformat()` writes a naive `datetime`, so the same answer draws
+  at different times for viewers in different zones), and a date alone is midnight UTC; the manifest
+  docs say to write an offset. And `series` (one to ten, each with its own palette colour, kept as a stack
+  reorders its bands by size) each a number attribute to plot with its label. A record without such a
+  time is left out and counted: one past the range a `Date` holds (epoch nanoseconds, say), a string that
+  merely parses (`Date.parse` reads "build 7" as 2001, and a space before the time differently in each
+  engine), a date that doesn't exist (`2026-02-30`, which `Date` rolls into
+  March, is caught by reading its parts back), or `toUTCString()`'s form. Epoch seconds aren't
+  recognised: a number is milliseconds, so they draw in January 1970. Of records sharing a time only the
+  last in the answer is drawn, so a line and a stack agree, and those it replaced are counted, for the
+  times drawn only. A series value that isn't a
+  finite number is a gap, so nothing from a record reaches the page except as a number. A chart draws at
+  most `EXTENSION_ROW_LIMIT` points: an operation's latest by time, whatever order it answers in, found in
+  one pass with a heap of that many so no answer is sorted whole, or a table's first in primary key order,
+  which with random keys such as UUIDs is a sample across time. Either says so in text under the chart,
+  and a component keeping history answers through an operation with the window to
+  show. The axis labels the time of day under a day, the date and time up to a week, and the date
+  past that. `format` (`number`, `count`, `percent`, `bytes`, `duration`) and `unit` write the axis and
+  tooltip, an unknown format drawn plainly as a column's is; an unknown `style` waits for a newer Studio,
+  since lines would misdraw a stack. `refreshSeconds` works as on a table, without requiring
+  `operation-data`: every Studio that draws a chart refreshes it, and one without `chart` draws a
+  placeholder rather than reading it once.
+- **`markdown`**: a `type: markdown` section draws its `body` as GitHub-flavoured Markdown (remark-parse
+  and remark-gfm, as react-markdown reads a README on the Applications tab) in Studio's own type, its
+  headings starting below the section's title. Raw HTML is dropped, and every address passes
+  `safeLinkUrl`: a link opens only an absolute `http` or `https` address, in a new tab with
+  `noopener noreferrer` and visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app;
+  anything else, a relative address included since it would open a Studio route, is drawn as its text, as
+  is one longer than 2,048 characters (`MAX_MARKDOWN_URL_LENGTH`). That bounds each address, not their
+  total: 20,000 characters can use one 2,048-character reference about 4,500 times, which writes some
+  9 MB of addresses into the page (Chrome drew it in about 60 ms), where an address of 15,000 characters
+  could have been written as often. An image is never loaded, so viewing a page
+  fetches nothing from elsewhere: it is a link to the image named by its alt text, or, inside a link (a
+  badge), the alt text alone, so a link never holds a link. A fenced block is a `CodeBlock` whose copy
+  button names its section and place ("Copy Setup, code block 2 (sh)"). A body over 20,000 characters
+  makes the section a placeholder rather than being cut inside a table or a fence.
+
+  Length doesn't bound how long a body takes to parse, and its text can't say either: runs of `*`, `_` or
+  `~`, and images nested in images, each take time that grows with the square of their length, a few
+  seconds at 20,000 characters, and limits read from the text before parsing refused ordinary READMEs and
+  C or Python code while missing inputs nobody had listed. So a body is parsed off the page's thread, in a
+  module worker (`markdownWorker.ts`), which `markdownParser` stops when a body has taken 300 ms
+  (`MARKDOWN_PARSE_BUDGET_MS`), counted from when the worker starts on it, so loading the worker and
+  waiting its turn don't count; the section draws a note saying it took too long, and the next body gets a
+  fresh worker. Bodies take turns in one worker; sections showing the same body share one read, and a
+  read no section waits for any longer (each went, or changed its body) is dropped from the queue, or its
+  worker stopped, and when a page of sections closes, the bodies still waiting their turn are dropped
+  without each getting a worker only to have it stopped. A worker that fails to load draws a note in its
+  sections. The page is reloaded only if the browser is online and a `HEAD` of the worker's script
+  answers 404, as when a deploy has removed it (`reloadIfWorkerGone`): offline, a reload would swap
+  Studio for the browser's offline page, and for a network error or a content security policy it fixes
+  nothing. A browser that won't make the worker at all (it throws, as for a script from another origin)
+  gets the same note for every body. Where there are no workers, as in a test DOM, a body is parsed in
+  place, behind the same interface.
+
+  The worker returns the elements to draw (hast). It and `MarkdownBody` both pass them through
+  `sanitizeMarkdownTree`, so neither trusts the other: an allowlist of the elements GFM writes, each with
+  only the properties it may have, as strings, numbers or true and false. Addresses pass `safeLinkUrl`, a
+  `style` may only align a table cell, a class must be one GFM writes (Studio's own could cover the
+  page), an id one its footnotes write, an ordered list's `start` a whole number of up to nine digits as
+  CommonMark writes (`0.` included), and a checkbox is disabled. So a tree that didn't come from Markdown
+  still can't put a script, a frame, a style sheet, a refresh or raw HTML on the page. `MarkdownBody`
+  draws them with `hast-util-to-jsx-runtime` and the overrides above, each read into an element of its
+  own (keyed to the read, laid out with `display: contents`) so it is added to the page whole: placed
+  into the section one block at a time, each block looked past every new block after it, and 9,990 empty
+  headings took a 400 ms task. An ordered list's numbers sit in its left padding, which fits one digit,
+  so `MarkdownBody` widens it for a list that reaches a longer number (`numberRoom`): one starting at
+  1000 drew its numbers outside the section.
+
+  Nor does length bound what is drawn: GFM pads every row to its header's width, and a line without pipes
+  is a row, so 20,000 characters made half a million cells, and thousands of nested quotes overflowed the
+  stack. So, from the parsed tree, without recursion, a body is refused with a note saying why if it
+  nests quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`) or any part more than 96 deep, if its
+  tables hold more than 5,000 cells counted at the header's width, or if it has more than 20,000 parts, a
+  backstop. One check reads the text first, as a cheap fast path only: a line opening more than 24 quote
+  or list markers (`deepestLineNesting`, splitting at any line break, a bare `\r` too, and skipping fenced
+  and indented code and rules such as `- - -`) is refused without being parsed. The body is in the
+  manifest, which every role that sees the page can read, so it holds no secrets.
+- **`code`**: a `type: code` section is a `CodeBlock` (the API explorer's, with a copy button named by its
+  title, else its language) under its `title`, `language` (a label: nothing is highlighted) and
+  `description`. Its text is the manifest's `code`, without the blank lines around it, or what a
+  registered operation answers with (`source`, read as `operation-data` reads one, from `access.reads`;
+  the section should list `operation-data`, though every Studio with `code` has it), for a snippet only
+  the cluster can write, such as one holding its own address. An answer that isn't text at `path`, is
+  empty, or is over 50,000 characters is an error in place, and written code over that is a placeholder:
+  a snippet is copied, so it is never cut short. Either is drawn as text, never run.
+- **`action-io`** (#2035): an action may take `inputs` and show a `result`. Inputs are form fields
+  (`ExtensionFields`, as a table's dialog and a settings form draw them), each sending its value as the
+  request's key named by its `attribute`; one left empty isn't sent. An input's `defaultValue` is kept
+  only if its input holds it (one of a select's options, matched as text, `3` or `"3"`, and sent as the
+  option's value; a finite number; true or false; or text, a finite number written out as text, since
+  YAML reads `8080` as a number), and otherwise dropped, `null` included, so the input starts empty and
+  the request shown before Send says what is sent. A table's or form's field keeps its default as
+  written, `null` included, as Studio always has, since changing it would quietly change what Add
+  writes. An input can't name `operation`, a key the request already sets, or an envelope key, so what
+  the manifest fixes stays fixed and the request is still bounded by `checkPageRequest`, which runs on the
+  filled-in request when it is drawn (disabling Send, saying why) and again in `declaredDataSource` when
+  it is sent. Such an action always opens a dialog: the author's `confirm`, the inputs, and the literal
+  request redrawn as they change, so the viewer confirms exactly what is sent (`actionRequest` builds
+  both). Enter in an input sends it, unless it asks first as a plain action would (`confirm`, destructive,
+  or a table write): then only a click on Send does, and Enter says so ("Press Purge to run it."). A
+  `result` is shown in that dialog, which stays open with the inputs kept so the action can run again,
+  and a live region tells a screen reader it arrived, once: an answer Studio can't show is a note, not a
+  second live region. One without a result closes once it succeeds. The dialog holds no `<form>`, since
+  a table result's pagination holds one (a test draws the real table), so Send does what a browser does
+  for a form: a `url` input must hold a full address, and a `number` one a number (the input's
+  `badInput`), or Send says why in place. A fraction is sent as typed, as Studio's forms send one. The request, its inputs and its outcome live with the button, not the dialog, so
+  closing the dialog mid-request neither drops the outcome nor allows a second send: reopened, it shows
+  the request still running, and one that settles while it's closed is a toast, with "Show result" for a
+  result. A success shows first and then reads again what component pages show (`extension-table` and
+  `extension-operation` queries) without waiting, marking the cluster's other queries stale rather than
+  reading them all at once. Results are the component's, trusted no further than an `operation-data`
+  read, from the whole answer or its `path`: `json` as indented JSON with a copy button, written only as
+  far as the 50,000 characters it shows (`boundedJson`), and past that shown without a copy button, since
+  cut short it isn't JSON; `table` read-only in its `columns` (at most `EXTENSION_ROW_LIMIT` rows); `code`
+  as a code section shows it; and `download` text, or anything else as JSON, whole and uncapped, its size
+  shown in bytes (counted without encoding a copy) and saved under `filename` (no folders or characters a file system refuses) only when the viewer
+  asks, as `application/octet-stream` so Studio's origin never renders it. An answer Studio can't show
+  says the action ran. The dialog is 720px, as inputs and the request need; a `table` result gets the
+  room a table section has, as wide as the page lets it be to 72rem, from the moment its dialog opens, and
+  so does `json` or `code` once its answer has a line longer than 720px holds (80 characters). It stays
+  that wide until it opens afresh: sending again clears the last answer until the next arrives, and
+  narrowing meanwhile would move the button just pressed. A long line scrolls its own block, never the
+  dialog and its buttons. An action with `inputs` or a `result` must list `action-io` in its `requires`, its
+  section's or its content's: a Studio without it ignores both keys and would send the bare request, so one
+  that doesn't is refused here, where its author sees it, and an older Studio shows it disabled instead of
+  running it without its inputs. Its request goes to `access.operations`, never `access.reads`.
 
 ## Presets (cluster creation)
 

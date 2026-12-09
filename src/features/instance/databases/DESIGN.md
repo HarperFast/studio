@@ -257,6 +257,15 @@ with no verdict uses it only for a single BigInt key on a key type that can hold
 [`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)), and skips any other key past
 2^53: a number typed into Add Record may already be rounded.
 
+A filter value past 2^53 is searched exactly or not at all, because the rounded value is another record's key.
+Typed and deep-linked filters go through `castFilterValue` in
+[`getSearchByConditions.ts`](../../../integrations/api/instance/database/getSearchByConditions.ts), the JSON tab
+through `parseConditionsJson` in [`filterTree.ts`](functions/filterTree.ts), and each refuses a value the connection
+can't carry exactly. One refused
+value stops the whole filter (`translateFilterValues`), since the rest alone would match other records. A
+relationship link carries its key's exact digits, so it isn't offered for a key past 2^53 from a JSON page, which may
+already be its neighbour's (`RelationshipCell`).
+
 ## A record write with no verdict refetches the open record only when it changed
 
 When a record write's outcome stays unknown or fails after a read-back (root DESIGN.md, "A write with no
@@ -321,10 +330,10 @@ a page holds only some of the matches and Harper selects them itself, with no li
 Harper's nested groups, except an `or` of one condition, which the JSON tab accepts and Harper refuses. Harper's conditions test only the
 table's own stored attributes, so a filter on a relationship path, a computed attribute or an attribute `describe_table`
 doesn't list offers neither action rather than draw a 400. Nor does a number Harper would not get as typed: one past
-`Number.MAX_SAFE_INTEGER`, one not finite, -0, or one parsing changed: other text such as `0x10` (0), anything but
+`Number.MAX_SAFE_INTEGER` (a BigInt, read exactly over CBOR, is offered), one not finite, -0, or one parsing changed: other text such as `0x10` (0), anything but
 digits on an integer column, or a Float that underflowed to 0. The grid filters on that number, but the confirmation
-would print it in place of what was typed (`isReparsedOperand`). The Advanced Filter's builder marks its values by the same rule, a value read back into it keeps its mark until its text is edited, and the JSON tab marks its conditions when a nonzero number underflowed to 0. A Float rounded to the nearest double is not marked: Harper parses those digits to the same number. Nor does a filter applied without a condition that
-failed to parse (`partialFilters`), since the rest match more records than the filter typed. A role that scopes
+would print it in place of what was typed (`isReparsedOperand`). The Advanced Filter's builder marks its values by the same rule, a value read back into it keeps its mark until its text is edited, and the JSON tab marks its conditions when a nonzero number underflowed to 0. A Float rounded to the nearest double is not marked: Harper parses those digits to the same number. A filter with a value
+that fails to parse is not applied at all, so no action reaches what the rest alone would match. A role that scopes
 attributes must also be able to read, and see, each condition attribute and the primary key, which Harper checks for a
 selection by conditions (`checkInvalidateSelectionPermission`).
 

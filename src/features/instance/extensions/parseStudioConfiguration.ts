@@ -1,6 +1,11 @@
+import { isEnvelopeKey } from '@/features/instance/extensions/access';
+import { safeFilename } from '@/features/instance/extensions/actionResult';
 import { HARPER_OPERATIONS } from '@/features/instance/extensions/harperOperations';
 import {
+	type ActionResult,
 	type ActionsSection,
+	type ChartSection,
+	type CodeSection,
 	type ExtensionAccess,
 	type ExtensionAction,
 	type ExtensionColumn,
@@ -10,6 +15,11 @@ import {
 	type ExtensionSection,
 	type ExtensionTableGrant,
 	type FormSection,
+	type MarkdownSection,
+	MAX_ACTION_INPUTS,
+	MAX_CHART_SERIES,
+	MAX_CODE_LENGTH,
+	MAX_MARKDOWN_LENGTH,
 	type OperationSource,
 	type OperationTableSection,
 	REFRESH_MAX_SECONDS,
@@ -67,6 +77,9 @@ const PAGE_ID = /^[a-z0-9-]{1,64}$/;
 const TABLE_ACTIONS = new Set<string>(['read', 'insert', 'update', 'delete']);
 const FIELD_INPUTS = new Set<string>(['text', 'url', 'number', 'textarea', 'select', 'switch']);
 const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime']);
+const CHART_STYLES = new Set<string>(['line', 'stacked-area']);
+const RESULT_KINDS = new Set<string>(['json', 'table', 'code', 'download']);
+const CHART_FORMATS = new Set<string>(['number', 'count', 'percent', 'bytes', 'duration']);
 const ACCESS_KEYS = new Set<string>(['role', 'tables', 'operations', 'reads', 'optional']);
 const GRANT_KEYS = new Set<string>(['database', 'table', 'actions']);
 /** Keys `access.optional` can never use; any other it doesn't know is ignored. */
@@ -357,14 +370,20 @@ function readSection(
 			const body = text(raw.body, 5000);
 			return body ? { type: 'text', title, body } : unreadable('It has no body.');
 		}
+		case 'markdown':
+			return parseMarkdown(raw, title);
+		case 'code':
+			return parseCode(raw, title, description);
 		case 'stats':
 			return parseStats(raw, requires);
 		case 'table':
 			return parseTable(raw, title, description, requires);
+		case 'chart':
+			return parseChart(raw, title, description);
 		case 'form':
 			return parseForm(raw, title, description);
 		case 'actions':
-			return parseActions(raw, title, description, capabilities);
+			return parseActions(raw, title, description, capabilities, requires);
 	}
 	return unknownName(raw.type, 'type');
 }
@@ -534,6 +553,124 @@ function parseOperationTable(
 	return { type: 'table', title, description, source, columns, ...refresh };
 }
 
+/** `markdown`: refused whole rather than cut short, which could end it inside a table or a fence. */
+function parseMarkdown(raw: Record<string, unknown>, title: string | undefined): MarkdownSection | UnsupportedNotice {
+	if (typeof raw.body !== 'string' || !raw.body.trim()) {
+		return unreadable('It has no body.');
+	}
+	if (raw.body.length > MAX_MARKDOWN_LENGTH) {
+		return unreadable(
+			`Its body is longer than the ${MAX_MARKDOWN_LENGTH.toLocaleString('en-US')} characters Studio draws.`,
+		);
+	}
+	return { type: 'markdown', title, body: raw.body };
+}
+
+/** `code`: written in the manifest or read from a registered operation, and never cut short, since it's copied. */
+function parseCode(
+	raw: Record<string, unknown>,
+	title: string | undefined,
+	description: string | undefined,
+): CodeSection | UnsupportedNotice {
+	const language = text(raw.language, 32);
+	const base = { type: 'code' as const, title, description, ...(language ? { language } : {}) };
+	if (raw.source !== undefined) {
+		if (raw.code !== undefined) {
+			return unreadable('It has both code and a source, and shows one or the other.');
+		}
+		if (!isRecord(raw.source)) {
+			return unreadable("Its source isn't a map.");
+		}
+		const source = parseOperationRead(raw.source, 'source');
+		return isNotice(source) ? source : { ...base, source };
+	}
+	if (typeof raw.code !== 'string' || !raw.code.trim()) {
+		return unreadable('It has no code, and no source to read it from.');
+	}
+	// A YAML block scalar ends in a newline, and may start with blank lines; indentation stays.
+	const code = raw.code.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+	if (code.length > MAX_CODE_LENGTH) {
+		return unreadable(
+			`Its code is longer than the ${MAX_CODE_LENGTH.toLocaleString('en-US')} characters Studio shows.`,
+		);
+	}
+	return { ...base, code };
+}
+
+/** `chart`: values over time, from a registered operation or a declared table. */
+function parseChart(
+	raw: Record<string, unknown>,
+	title: string | undefined,
+	description: string | undefined,
+): ChartSection | UnsupportedNotice {
+	// A style this Studio doesn't know would mean something else drawn as lines, so it waits for a newer one.
+	if (raw.style !== undefined && (typeof raw.style !== 'string' || !CHART_STYLES.has(raw.style))) {
+		return unknownName(raw.style, 'chart style');
+	}
+	let points: { source: OperationSource } | Pick<TableSection, 'database' | 'table' | 'primaryKey'>;
+	if (raw.source !== undefined) {
+		if (raw.database !== undefined || raw.table !== undefined || raw.primaryKey !== undefined) {
+			return unreadable('It names both a source and a table, and reads from one or the other.');
+		}
+		if (!isRecord(raw.source)) {
+			return unreadable("Its source isn't a map.");
+		}
+		const source = parseOperationRead(raw.source, 'source');
+		if (isNotice(source)) {
+			return source;
+		}
+		points = { source };
+	} else {
+		if (raw.database === undefined && raw.table === undefined) {
+			return unreadable('It names neither a source nor a database and table to read its points from.');
+		}
+		const target = parseTarget(raw);
+		if (isNotice(target)) {
+			return target;
+		}
+		points = target;
+	}
+	if (typeof raw.x !== 'string' || !raw.x) {
+		return unreadable("It doesn't name the attribute holding each point's time.");
+	}
+	if (!Array.isArray(raw.series) || !raw.series.length) {
+		return unreadable('It has no series to draw.');
+	}
+	if (raw.series.length > MAX_CHART_SERIES) {
+		return unreadable(`It has ${raw.series.length} series, and Studio draws at most ${MAX_CHART_SERIES}.`);
+	}
+	const series = parseAll(raw.series, (entry) => {
+		const label = isRecord(entry) ? text(entry.label, 60) : undefined;
+		return isRecord(entry) && typeof entry.attribute === 'string' && entry.attribute && label
+			? { attribute: entry.attribute, label }
+			: undefined;
+	});
+	if (!series) {
+		return unreadable('Each of its series needs an attribute and a label.');
+	}
+	// A chart needn't require operation-data to refresh: every Studio that draws one refreshes it, and one
+	// without `chart` draws a placeholder rather than reading it once.
+	const refresh = parseRefresh(raw.refreshSeconds, ['operation-data']);
+	if (isNotice(refresh)) {
+		return refresh;
+	}
+	return {
+		type: 'chart',
+		title,
+		description,
+		...(raw.style === undefined ? {} : { style: raw.style as ChartSection['style'] }),
+		...points,
+		x: raw.x,
+		series,
+		// Like a column's: one this Studio doesn't know is drawn plainly, and a chart only displays.
+		...(typeof raw.format === 'string' && CHART_FORMATS.has(raw.format)
+			? { format: raw.format as ChartSection['format'] }
+			: {}),
+		...(text(raw.unit, 16) === undefined ? {} : { unit: text(raw.unit, 16) }),
+		...refresh,
+	};
+}
+
 function parseColumns(raw: unknown): ExtensionColumn[] | UnsupportedNotice {
 	const columns = (Array.isArray(raw) ? raw : []).map(parseColumn).filter((column) => column !== undefined);
 	return columns.length ? columns : unreadable('It has no columns Studio can read.');
@@ -643,6 +780,38 @@ function parseField(raw: unknown, index: number): ExtensionField | UnsupportedNo
 	};
 }
 
+/**
+ * An action input, its default kept only if its input holds it, so the request shown before Send is what's
+ * sent: a select's is the option it matches as text (YAML writes `3` and `"3"` alike), sent as that option's
+ * value; a number's a finite number; a switch's true or false; any other's text, a finite number written
+ * out as text (YAML reads `8080` as a number). Anything else, `null` included, is dropped, leaving the input
+ * empty.
+ */
+function fitDefault(field: ExtensionField): ExtensionField {
+	const { defaultValue: value, input, options } = field;
+	let fitted: unknown;
+	switch (input) {
+		case 'select':
+			fitted = typeof value === 'string' || typeof value === 'number'
+				? options?.find((option) => String(option.value) === String(value))?.value
+				: undefined;
+			break;
+		case 'number':
+			fitted = typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+			break;
+		case 'switch':
+			fitted = typeof value === 'boolean' ? value : undefined;
+			break;
+		default:
+			fitted = typeof value === 'string'
+				? value
+				: typeof value === 'number' && Number.isFinite(value)
+				? String(value)
+				: undefined;
+	}
+	return fitted === value ? field : { ...field, defaultValue: fitted };
+}
+
 function parseOption(raw: unknown): { value: string | number; label: string } | undefined {
 	const label = isRecord(raw) ? text(raw.label, 80) : undefined;
 	// An empty string can't be a select item's value (Radix reserves it for "no selection" and throws).
@@ -657,8 +826,10 @@ function parseActions(
 	title: string | undefined,
 	description: string | undefined,
 	capabilities: ReadonlySet<string>,
+	requires: readonly string[],
 ): ActionsSection | UnsupportedNotice {
-	const actions = (Array.isArray(raw.actions) ? raw.actions : []).map((action) => parseAction(action, capabilities))
+	const actions = (Array.isArray(raw.actions) ? raw.actions : [])
+		.map((action) => parseAction(action, capabilities, requires))
 		.filter((action) => action !== undefined);
 	if (!actions.length) {
 		return unreadable('It has no actions with a label and an operation to run.');
@@ -666,7 +837,12 @@ function parseActions(
 	return { type: 'actions', title, description, actions };
 }
 
-function parseAction(raw: unknown, capabilities: ReadonlySet<string>): ExtensionAction | undefined {
+/** `requires` is what the content and the section list, which the action's own adds to. */
+function parseAction(
+	raw: unknown,
+	capabilities: ReadonlySet<string>,
+	requires: readonly string[],
+): ExtensionAction | undefined {
 	if (!isRecord(raw) || !text(raw.label, 60)) {
 		return undefined;
 	}
@@ -674,6 +850,7 @@ function parseAction(raw: unknown, capabilities: ReadonlySet<string>): Extension
 	if (!request) {
 		return undefined;
 	}
+	const io = parseActionIo(raw, request, [...requires, ...(stringArray(raw.requires) ?? [])]);
 	return {
 		label: text(raw.label, 60)!,
 		icon: text(raw.icon, 64),
@@ -682,8 +859,93 @@ function parseAction(raw: unknown, capabilities: ReadonlySet<string>): Extension
 		confirm: raw.confirm === undefined ? undefined : text(raw.confirm, 300) ?? UNREADABLE_CONFIRM,
 		request,
 		successMessage: text(raw.successMessage, 120),
-		unsupported: checkRequires(raw.requires, capabilities),
+		...(isNotice(io) ? {} : io),
+		// What Studio lacks comes first: a newer Studio may read inputs or a result this one can't.
+		unsupported: checkRequires(raw.requires, capabilities) ?? (isNotice(io) ? io : undefined),
 	};
+}
+
+/**
+ * `action-io`: an action's inputs and result, or why it can't run. An action with either must require
+ * `action-io`, since a Studio without it ignores both and would send the request with no inputs: one that
+ * doesn't is refused here, where its author will see it, rather than misfiring on an older Studio.
+ */
+function parseActionIo(
+	raw: Record<string, unknown>,
+	request: ExtensionRequest,
+	requires: readonly string[],
+): Pick<ExtensionAction, 'inputs' | 'result'> | UnsupportedNotice {
+	if (raw.inputs === undefined && raw.result === undefined) {
+		return {};
+	}
+	// Listed on the action, its section or the content: a Studio without it shows any of them as a placeholder.
+	if (!requires.includes('action-io')) {
+		return unreadable(
+			"It has inputs or a result but doesn't require action-io, so an older Studio would run it without them.",
+		);
+	}
+	let inputs: ExtensionField[] | undefined;
+	if (raw.inputs !== undefined) {
+		const fields = parseFields(raw.inputs);
+		if (isNotice(fields)) {
+			return fields;
+		}
+		if (!fields.length || fields.length > MAX_ACTION_INPUTS) {
+			return unreadable(`It needs from 1 to ${MAX_ACTION_INPUTS} inputs, if it has any.`);
+		}
+		// Each fills the request's key of that name, which must be its own: the request's are fixed.
+		const clash = fields.find(({ attribute }) =>
+			attribute === 'operation' || Object.hasOwn(request, attribute) || isEnvelopeKey(attribute)
+		);
+		if (clash) {
+			return unreadable(
+				`Its input "${clash.attribute}" would set a key its request sets, or one a page can't send.`,
+			);
+		}
+		if (new Set(fields.map(({ attribute }) => attribute)).size !== fields.length) {
+			return unreadable('Two of its inputs fill the same key.');
+		}
+		inputs = fields.map(fitDefault);
+	}
+	let result: ActionResult | undefined;
+	if (raw.result !== undefined) {
+		const parsed = parseActionResult(raw.result);
+		if (isNotice(parsed)) {
+			return parsed;
+		}
+		result = parsed;
+	}
+	return { ...(inputs ? { inputs } : {}), ...(result ? { result } : {}) };
+}
+
+function parseActionResult(raw: unknown): ActionResult | UnsupportedNotice {
+	if (!isRecord(raw)) {
+		return unreadable("Its result isn't a map.");
+	}
+	if (typeof raw.kind !== 'string' || !RESULT_KINDS.has(raw.kind)) {
+		return unknownName(raw.kind, 'result kind');
+	}
+	const { path } = raw;
+	if (path !== undefined && (typeof path !== 'string' || path.length > MAX_PATH || !ANSWER_PATH.test(path))) {
+		return unreadable("Its result's path isn't a list of keys separated by dots.");
+	}
+	const at = path === undefined ? {} : { path };
+	switch (raw.kind) {
+		case 'table': {
+			const columns = parseColumns(raw.columns);
+			return isNotice(columns) ? columns : { kind: 'table', ...at, columns };
+		}
+		case 'code': {
+			const language = text(raw.language, 32);
+			return { kind: 'code', ...at, ...(language ? { language } : {}) };
+		}
+		case 'download': {
+			const filename = text(raw.filename, 120);
+			return { kind: 'download', ...at, filename: safeFilename(filename ?? 'result.txt') };
+		}
+		default:
+			return { kind: 'json', ...at };
+	}
 }
 
 function parseRequest(raw: unknown): ExtensionRequest | undefined {

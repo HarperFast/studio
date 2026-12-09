@@ -172,7 +172,13 @@ describe('checkExtensionAccess', () => {
 				manifest.pages.map((page) => ({ ...page, component: manifest.component }))
 			),
 		}).pages;
-		expect(pages.map((page) => checkExtensionAccess(superUser, page.access).allowed)).toEqual([true, true, true, true]);
+		expect(pages.map((page) => checkExtensionAccess(superUser, page.access).allowed)).toEqual([
+			true,
+			true,
+			true,
+			true,
+			true,
+		]);
 		expect(checkExtensionAccess(reader, pages[0].access).allowed).toBe(true);
 	});
 });

@@ -41,9 +41,10 @@ export function ClusterAbbreviatedName({
 					</FormItem>
 				)}
 			/>
-			<div className="col-span-3 min-w-0 space-y-2">
-				<p id={labelId} className="text-sm font-medium">Full Host Name</p>
+			<div className="col-span-3 grid min-w-0 gap-2">
+				<p id={labelId} className="pb-1 text-sm leading-none font-medium">Full Host Name</p>
 				<HostnamePreview
+					className="h-9 gap-2 rounded-md border-input bg-muted/50 px-3 py-0 shadow-none"
 					hostname={calculatedNames.fullHostName}
 					testId="cluster-hostname-preview"
 					labelledBy={labelId}

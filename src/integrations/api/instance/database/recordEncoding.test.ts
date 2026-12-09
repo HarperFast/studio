@@ -18,10 +18,11 @@ function clientReplying(reply: Reply, sent: AxiosRequestConfig[] = []) {
 		headers: { 'Content-Type': 'application/json' },
 		adapter: async (config) => {
 			sent.push(config);
+			const bytes = typeof reply.body === 'string' ? new TextEncoder().encode(reply.body) : reply.body;
 			const response = {
-				// `Uint8Array.from`: cbor-x hands back a view into a larger shared buffer under Node.
-				data:
-					Uint8Array.from(typeof reply.body === 'string' ? new TextEncoder().encode(reply.body) : reply.body).buffer,
+				// As axios's XHR adapter hands over: text unless bytes were asked for. `Uint8Array.from`: cbor-x hands
+				// back a view into a larger shared buffer under Node.
+				data: config.responseType === 'arraybuffer' ? Uint8Array.from(bytes).buffer : new TextDecoder().decode(bytes),
 				status: reply.status,
 				statusText: String(reply.status),
 				headers: new AxiosHeaders(reply.contentType ? { 'content-type': reply.contentType } : {}),
@@ -88,6 +89,41 @@ describe('postOperation', () => {
 		expect(sent[0].headers?.['Content-Type']).toBe('application/cbor');
 		expect(sent[0].headers?.Accept).toBe('application/cbor');
 		expect(decoder.decode(sent[0].data as Uint8Array)).toEqual(body);
+	});
+
+	it("takes a read's answer as JSON or text when asked, with the body still CBOR", async () => {
+		const sent: AxiosRequestConfig[] = [];
+		const client = clientReplying(
+			{ status: 200, contentType: 'application/json', body: '[{"id":9007199254740993}]' },
+			sent,
+		);
+		const search = { operation: 'search_by_conditions', conditions: [{ search_value: 2n ** 53n + 1n }] };
+
+		const json = await postOperation(client, search, 'cbor', { answer: 'json' });
+		const text = await postOperation(client, search, 'cbor', { answer: 'text' });
+
+		expect(json.data).toEqual([{ id: 2 ** 53 }]);
+		expect(text.data).toBe('[{"id":9007199254740993}]');
+		expect(sent[0].headers?.Accept).toBe('application/json');
+		expect(decoder.decode(sent[0].data as Uint8Array)).toEqual(search);
+		expect(isReadRequest(sent[0])).toBe(true);
+	});
+
+	it('keeps a JSON error body readable in that mode', async () => {
+		const client = clientReplying({ status: 400, contentType: 'application/json', body: '{"error":"bad"}' });
+
+		await expect(postOperation(client, { operation: 'search_by_conditions' }, 'cbor', { answer: 'json' })).rejects
+			.toMatchObject({ response: { status: 400, data: { error: 'bad' } } });
+	});
+
+	it('refuses a JSON answer for a write, without sending it', async () => {
+		const sent: AxiosRequestConfig[] = [];
+		const client = clientReplying({ status: 200, contentType: 'application/json', body: '{}' }, sent);
+
+		await expect(postOperation(client, body, 'cbor', { answer: 'json' })).rejects.toThrow(
+			'Only a read can take a JSON answer to a CBOR request, not update.',
+		);
+		expect(sent).toEqual([]);
 	});
 
 	// A CBOR body is bytes, so the restart gate, gateway retry and unknown-outcome copy can't read its operation.
