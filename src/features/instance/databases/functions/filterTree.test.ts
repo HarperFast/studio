@@ -507,14 +507,21 @@ describe('integers past 2^53 in the advanced filter', () => {
 		);
 	});
 
-	it.each(['9007199254740993.0', '9007199254740993e0', '9.007199254740993e15', '90071992547409930e-1'])(
-		'reads %s as the integer it writes, not the double next to it',
-		(written) => {
-			const text = `[{"search_attribute":"ownerId","search_type":"equals","search_value":${written}}]`;
-			expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: A });
-			expect(() => parseConditionsJson(text, 'json')).toThrow('as a number it becomes 9007199254740992');
-		},
-	);
+	// A trailing zero in the integer is no excuse: 2^54 + 6 rounds to 2^54 + 8, whose first 16 digits are the same.
+	it.each([
+		['9007199254740993.0', A],
+		['9007199254740993e0', A],
+		['9.007199254740993e15', A],
+		['90071992547409930e-1', A],
+		['18014398509481990.0', 2n ** 54n + 6n],
+		['1801439850948199e1', 2n ** 54n + 6n],
+		['90071992547409940.0', 90071992547409940n],
+		['100000000000000000000000.0', 10n ** 23n],
+	])('reads %s as the integer it writes, not the double next to it', (written, integer) => {
+		const text = `[{"search_attribute":"ownerId","search_type":"equals","search_value":${written}}]`;
+		expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: integer });
+		expect(() => parseConditionsJson(text, 'json')).toThrow(`${integer} can't be searched exactly`);
+	});
 
 	it('keeps a decimal or exponent form a double holds, and refuses a fraction it rounds', () => {
 		const filter = (written: string) =>
@@ -522,8 +529,14 @@ describe('integers past 2^53 in the advanced filter', () => {
 		expect(parseConditionsJson(filter('1.5e300'), 'cbor')[0]).toMatchObject({ search_value: 1.5e300 });
 		expect(parseConditionsJson(filter('9007199254740992.0'), 'json')[0]).toMatchObject({ search_value: 2 ** 53 });
 		expect(parseConditionsJson(filter('1e21'), 'json')[0]).toMatchObject({ search_value: 1e21 });
+		// 1e23 is not 10^23 as a double, but it is that double's own spelling, which the JSON tab writes for it.
+		expect(parseConditionsJson(filter('1e23'), 'json')[0]).toMatchObject({ search_value: 1e23 });
+		expect(
+			parseConditionsJson(conditionsToJson([{ search_attribute: 'p', search_type: 'equals', search_value: 1e23 }])),
+		)
+			.toEqual([{ search_attribute: 'p', search_type: 'equals', search_value: 1e23 }]);
 		expect(() => parseConditionsJson(filter('9007199254740992.5'), 'cbor')).toThrow(
-			"9007199254740992.5 can't be read exactly",
+			"9007199254740992.5 can't be searched exactly: a number keeps about 16 digits.",
 		);
 	});
 

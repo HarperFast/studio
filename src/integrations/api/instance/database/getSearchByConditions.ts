@@ -204,19 +204,25 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 
 const BIGINT_OVER_JSON = "This connection sends searches as JSON, which can't hold an integer this large exactly.";
 
-// A JSON-tab value can be any JSON, so a BigInt may sit inside an object as well as an array.
-function holdsBigInt(value: unknown, depth = 0): boolean {
+// A JSON-tab value can be any JSON, so a BigInt may sit inside an object as well as an array. Conditions come from
+// JSON or the builder, so they hold no cycles.
+function holdsBigInt(value: unknown): boolean {
 	if (typeof value === 'bigint') {
 		return true;
 	}
-	if (typeof value !== 'object' || value === null || depth > 64) {
+	if (typeof value !== 'object' || value === null) {
 		return false;
 	}
 	if (Array.isArray(value)) {
-		return value.some((member) => holdsBigInt(member, depth + 1));
+		for (let index = 0; index < value.length; index++) {
+			if (holdsBigInt(value[index])) {
+				return true;
+			}
+		}
+		return false;
 	}
 	for (const key in value) {
-		if (Object.hasOwn(value, key) && holdsBigInt((value as Record<string, unknown>)[key], depth + 1)) {
+		if (Object.hasOwn(value, key) && holdsBigInt((value as Record<string, unknown>)[key])) {
 			return true;
 		}
 	}
@@ -275,7 +281,7 @@ export function castFilterValue(
 		case 'Int':
 		case 'BigInt':
 		case 'Long': {
-			// Int and BigInt take the leading integer (`12.7` is 12); a Long with a decimal or an exponent is a double.
+			// Int and BigInt take the leading integer (`12.7` is 12); a Long with a decimal or an exponent is a double, if exact.
 			const leading = /^\s*([+-]?\d+)([.eE]?)/.exec(value);
 			if (leading && !(attribute.type === 'Long' && leading[2])) {
 				return castInteger(leading[1], attribute.type, encoding);
@@ -283,7 +289,7 @@ export function castFilterValue(
 			if (attribute.type !== 'Long') {
 				throw new Error(`${value} does not appear to be a valid number.`);
 			}
-			return castFloat(value);
+			return castLargeDecimal(value, castFloat(value), 'Long', encoding);
 		}
 		case 'Float':
 			return castFloat(value);
@@ -306,6 +312,9 @@ export function castFilterValue(
 			if (typeof cast === 'number' && /^\s*[+-]?\d+\s*$/.test(value)) {
 				return castInteger(value.trim(), 'Any', encoding);
 			}
+			if (typeof cast === 'number' && Number.isFinite(cast)) {
+				return castLargeDecimal(value, cast, 'Any', encoding);
+			}
 			return typeof cast === 'number' && !Number.isFinite(cast) ? value : cast;
 		}
 	}
@@ -320,6 +329,62 @@ function castFloat(value: string): number {
 }
 
 const LARGEST_EXACT_INTEGER = 2n ** 53n;
+
+const DECIMAL = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+
+function significantDigits(numberText: string): string {
+	const [mantissa] = numberText.toLowerCase().split('e');
+	return mantissa.replace(/[-+.]/g, '').replace(/^0+/, '').replace(/0+$/, '');
+}
+
+/**
+ * A decimal or exponent spelling of a finite number from 2^53 up, where every double is an integer. Its double
+ * `value` when that is exactly the number written, or, from 2^64 up, when the text is the double's shortest exponent
+ * spelling, as `conditionsToJson` writes one. Otherwise the integer written, or `null` for a fraction, which no double
+ * holds.
+ */
+export function readLargeDecimal(text: string, value: number): number | bigint | null {
+	const [, sign, whole, fraction = '', exponent = '0'] = DECIMAL.exec(text) ?? [];
+	if (whole === undefined) {
+		return null;
+	}
+	const digits = (whole + fraction).replace(/^0+/, '') || '0';
+	const shift = Number(exponent) - fraction.length;
+	let integer: bigint;
+	if (shift >= 0) {
+		integer = BigInt(sign + digits) * 10n ** BigInt(shift);
+	} else if (/^0*$/.test(digits.slice(shift))) {
+		integer = BigInt(sign + (digits.slice(0, shift) || '0'));
+	} else {
+		return null;
+	}
+	if (BigInt(value) === integer) {
+		return value;
+	}
+	const doublesSpelling = /e/i.test(text) && Math.abs(value) >= 2 ** 64
+		&& significantDigits(String(value)) === significantDigits(text);
+	return doublesSpelling ? value : integer;
+}
+
+export function tooPrecise(text: string): string {
+	return `${text} can't be searched exactly: a number keeps about 16 digits.`;
+}
+
+function castLargeDecimal(
+	text: string,
+	value: number,
+	type: 'Long' | 'Any',
+	encoding: RecordEncoding,
+): number | bigint {
+	if (Math.abs(value) < 2 ** 53) {
+		return value;
+	}
+	const read = readLargeDecimal(text.trim(), value);
+	if (read === null) {
+		throw new Error(tooPrecise(text.trim()));
+	}
+	return typeof read === 'bigint' ? castInteger(String(read), type, encoding) : read;
+}
 
 /**
  * An integer as Harper should match it, never a different one. Within ±2^53 every integer is a double. Past it, a

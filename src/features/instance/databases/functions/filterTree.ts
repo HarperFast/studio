@@ -6,9 +6,11 @@ import {
 	castFilterValue,
 	inexactOverJson,
 	isSearchGroup,
+	readLargeDecimal,
 	SearchComparator,
 	SearchCondition,
 	SearchFilter,
+	tooPrecise,
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import type { RecordEncoding } from '@/integrations/api/instance/database/recordEncoding';
 import { z } from 'zod';
@@ -480,32 +482,6 @@ const searchGroupSchema = z.strictObject({
 	conditions: z.array(z.unknown()).min(1),
 });
 
-const JSON_NUMBER = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
-
-function significantDigits(numberText: string): string {
-	const [mantissa] = numberText.toLowerCase().split('e');
-	return mantissa.replace(/[-+.]/g, '').replace(/^0+/, '').replace(/0+$/, '');
-}
-
-function keepsDigits(value: number, source: string): boolean {
-	const written = significantDigits(source);
-	return written.length <= 100 && significantDigits(value.toPrecision(Math.max(written.length, 1))) === written;
-}
-
-/** `null` for a fraction. */
-function integerWritten(source: string): bigint | null {
-	const [, sign, whole, fraction = '', exponent = '0'] = JSON_NUMBER.exec(source) ?? [];
-	if (whole === undefined) {
-		return null;
-	}
-	const digits = (whole + fraction).replace(/^0+/, '') || '0';
-	const shift = Number(exponent) - fraction.length;
-	if (shift >= 0) {
-		return BigInt(sign + digits) * 10n ** BigInt(shift);
-	}
-	return /^0*$/.test(digits.slice(shift)) ? BigInt(sign + (digits.slice(0, shift) || '0')) : null;
-}
-
 /** Doubles from 2^64 up are written in shortest exponent form, which `parseConditionsJson` reads back as the double. */
 export function conditionsToJson(filters: readonly SearchFilter[]): string {
 	const marker = `@@exact-${Math.random().toString(36).slice(2)}@@`;
@@ -523,10 +499,8 @@ export function conditionsToJson(filters: readonly SearchFilter[]): string {
 
 /**
  * The JSON tab's text as filters. A number from 2^53 up is checked against its source text (`context.source`, from
- * Chrome 114, Firefox 135, Safari 18.4; without it such a number is refused). An integer the double rounds is a
- * BigInt on a CBOR connection and refused over JSON. A decimal or exponent form is a float when the double keeps
- * every digit written (`1.5e300`); one that loses digits is an integer in another form (`9007199254740993.0`) or
- * refused.
+ * Chrome 114, Firefox 135, Safari 18.4; without it such a number is refused). An integer the double rounds, in any
+ * spelling (`readLargeDecimal`), is a BigInt on a CBOR connection and refused over JSON.
  */
 export function parseConditionsJson(text: string, encoding: RecordEncoding = 'json'): SearchFilter[] {
 	let parsed: unknown;
@@ -553,15 +527,15 @@ export function parseConditionsJson(text: string, encoding: RecordEncoding = 'js
 				return Number.isFinite(value) && BigInt(value) === integer ? value : exact(integer, value);
 			}
 			// An exponent past the largest double stays Infinity, which the value check refuses.
-			if (!Number.isFinite(value) || keepsDigits(value, source)) {
+			if (!Number.isFinite(value)) {
 				return value;
 			}
-			const integer = integerWritten(source);
-			if (integer !== null) {
-				return exact(integer, value);
+			const read = readLargeDecimal(source, value);
+			if (read === null) {
+				refusal ??= tooPrecise(source);
+				return value;
 			}
-			refusal ??= `${source} can't be read exactly: a number keeps about 16 digits.`;
-			return value;
+			return typeof read === 'bigint' ? exact(read, value) : read;
 		});
 	} catch (error) {
 		throw new Error(`Not valid JSON: ${error instanceof Error ? error.message : String(error)}`);

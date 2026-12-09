@@ -634,6 +634,27 @@ describe('integers past 2^53', () => {
 		// A Long was read with parseFloat: a decimal or an exponent is still a double.
 		expect(castFilterValue('1.5', typed('Long'), 'cbor')).toBe(1.5);
 		expect(castFilterValue('1e3', typed('Long'), 'cbor')).toBe(1000);
+		expect(castFilterValue('9007199254740992.0', typed('Long'), 'cbor')).toBe(2 ** 53);
+		expect(castFilterValue('1.5e300', typed('Long'), 'cbor')).toBe(1.5e300);
+	});
+
+	it('refuses a Long written with a decimal or an exponent where the double rounds it', () => {
+		for (const written of ['9007199254740993.0', '9.007199254740993e15', '18014398509481990.0']) {
+			expect(() => castFilterValue(written, typed('Long'), 'cbor')).toThrow(
+				'exactly: Harper takes only a number there',
+			);
+		}
+		expect(() => castFilterValue('9007199254740992.5', typed('Long'), 'cbor')).toThrow(
+			"9007199254740992.5 can't be searched exactly: a number keeps about 16 digits.",
+		);
+	});
+
+	it('reads an untyped decimal integer exactly, and leaves an exponent form a string, as autoCast does', () => {
+		expect(castFilterValue('9007199254740993.0', undefined, 'cbor')).toBe(A);
+		expect(() => castFilterValue('9007199254740993.0', undefined, 'json')).toThrow('sends searches as JSON');
+		expect(castFilterValue('9007199254740992.0', undefined, 'json')).toBe(2 ** 53);
+		expect(castFilterValue('9007199254740993e0', undefined, 'cbor')).toBe('9007199254740993e0');
+		expect(() => castFilterValue('9007199254740992.5', undefined, 'cbor')).toThrow('a number keeps about 16 digits');
 	});
 
 	it('treats an untyped integer literal like a BigInt column', () => {
@@ -765,6 +786,18 @@ describe('getSearchByConditions with a BigInt condition', () => {
 		await getSearchByConditions({ ...params, conditions, instanceClient: client });
 
 		expect(requests[0].cbor).toBe(true);
+	});
+
+	it('finds a BigInt however deep the groups go', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [] }));
+		let conditions: SearchFilter[] = [{ ...params.conditions[0], search_value: A }];
+		for (let depth = 0; depth < 40; depth++) {
+			conditions = [{ operator: 'and', conditions }];
+		}
+
+		await getSearchByConditions({ ...params, conditions, instanceClient: client });
+
+		expect(requests).toEqual([{ cbor: true, jsonAnswer: true, body: expect.anything() }]);
 	});
 
 	it('finds a BigInt inside an object value', async () => {
