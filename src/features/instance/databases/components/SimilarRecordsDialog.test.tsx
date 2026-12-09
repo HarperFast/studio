@@ -152,6 +152,8 @@ describe('SimilarRecordsDialog', () => {
 			{ $distance: 0, id: key, title: 'seed' },
 			{ $distance: 0.1, id: 2 ** 53, title: 'rounded' },
 			{ $distance: 0.2, id: 2 ** 55, title: 'double' },
+			{ $distance: 0.3, id: key + 1n, title: 'next' },
+			{ $distance: 0.4, id: ['a', key + 1n], title: 'composite' },
 		];
 		renderDialog({ seed: { ...SEED, key } as never });
 		await screen.findByRole('region', { name: 'Results' });
@@ -159,6 +161,8 @@ describe('SimilarRecordsDialog', () => {
 		expect(results().map(item => item.textContent)).toEqual([
 			expect.stringMatching(/^#19007199254740992distance 0\.1titlerounded$/),
 			expect.stringMatching(/^#236028797018963968distance 0\.2titledouble$/),
+			expect.stringMatching(/^#39007199254740994distance 0\.3titlenext$/),
+			expect.stringMatching(/^#4.*9007199254740994.*distance 0\.4titlecomposite$/),
 		]);
 	});
 

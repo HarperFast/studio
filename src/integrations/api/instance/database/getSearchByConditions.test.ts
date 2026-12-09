@@ -601,7 +601,6 @@ describe('integers past 2^53', () => {
 		expect(() => castFilterValue('9007199254740993', typed('BigInt'), 'json')).toThrow(
 			"9007199254740993 can't be searched exactly over this connection, which sends searches as JSON: as a number it becomes 9007199254740992.",
 		);
-		// What a caller that names no encoding gets.
 		expect(() => castFilterValue('9007199254740993', typed('BigInt'))).toThrow('sends searches as JSON');
 	});
 
@@ -766,5 +765,14 @@ describe('getSearchByConditions with a BigInt condition', () => {
 		await getSearchByConditions({ ...params, conditions, instanceClient: client });
 
 		expect(requests[0].cbor).toBe(true);
+	});
+
+	it('finds a BigInt inside an object value', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [] }));
+		const conditions = [{ search_attribute: 'owner', search_type: 'equals' as const, search_value: { id: A } }];
+
+		await getSearchByConditions({ ...params, conditions, instanceClient: client });
+
+		expect(requests).toEqual([{ cbor: true, jsonAnswer: true, body: expect.anything() }]);
 	});
 });

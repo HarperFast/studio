@@ -35,9 +35,14 @@ describe('RelationshipCell with keys past 2^53', () => {
 		expect(double.getAttribute('data-search')).toBe('{"filters":{"id":"36028797018963968"}}');
 	});
 
-	it('links back to the related records by this row’s exact key', () => {
-		render(<RelationshipCell value={null} record={{ id: 2n ** 53n + 1n }} primaryKey="id" info={info} />);
+	it.each([[2n ** 53n + 1n, '9007199254740993'], [2 ** 55, '36028797018963968']])(
+		'links back to the related records by this row’s exact key, %s',
+		(id, text) => {
+			render(<RelationshipCell value={null} record={{ id }} primaryKey="id" info={info} />);
 
-		expect(screen.getByRole('link').getAttribute('data-search')).toBe('{"filters":{"petId":"9007199254740993"}}');
-	});
+			const link = screen.getByRole('link');
+			expect(link.getAttribute('data-search')).toBe(`{"filters":{"petId":"${text}"}}`);
+			expect(link.getAttribute('title')).toBe(`Owner where petId = ${text}`);
+		},
+	);
 });

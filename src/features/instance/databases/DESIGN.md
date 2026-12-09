@@ -246,6 +246,13 @@ with no verdict uses it only for a single BigInt key on a key type that can hold
 [`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)), and skips any other key past
 2^53: a number typed into Add Record may already be rounded.
 
+A filter value past 2^53 is searched exactly or not at all, because the rounded value is another record's key.
+Typed and deep-linked filters go through `castFilterValue` in
+[`getSearchByConditions.ts`](../../../integrations/api/instance/database/getSearchByConditions.ts), the JSON tab
+through `parseConditionsJson` in [`filterTree.ts`](functions/filterTree.ts), and each refuses a value the connection
+can't carry exactly. One refused
+value stops the whole filter (`translateFilterValues`), since the rest alone would match other records.
+
 ## A record write with no verdict refetches the open record only when it changed
 
 When a record write's outcome stays unknown or fails after a read-back (root DESIGN.md, "A write with no

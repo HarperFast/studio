@@ -480,10 +480,33 @@ const searchGroupSchema = z.strictObject({
 	conditions: z.array(z.unknown()).min(1),
 });
 
-/**
- * Filters as the JSON tab shows them. An integer past 2^53 is written as its exact digits (a BigInt, or a double
- * below 2^64) or in exponent form (a larger double), so that `parseConditionsJson` reads back the same number.
- */
+const JSON_NUMBER = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+
+function significantDigits(numberText: string): string {
+	const [mantissa] = numberText.toLowerCase().split('e');
+	return mantissa.replace(/[-+.]/g, '').replace(/^0+/, '').replace(/0+$/, '');
+}
+
+function keepsDigits(value: number, source: string): boolean {
+	const written = significantDigits(source);
+	return written.length <= 100 && significantDigits(value.toPrecision(Math.max(written.length, 1))) === written;
+}
+
+/** `null` for a fraction. */
+function integerWritten(source: string): bigint | null {
+	const [, sign, whole, fraction = '', exponent = '0'] = JSON_NUMBER.exec(source) ?? [];
+	if (whole === undefined) {
+		return null;
+	}
+	const digits = (whole + fraction).replace(/^0+/, '') || '0';
+	const shift = Number(exponent) - fraction.length;
+	if (shift >= 0) {
+		return BigInt(sign + digits) * 10n ** BigInt(shift);
+	}
+	return /^0*$/.test(digits.slice(shift)) ? BigInt(sign + (digits.slice(0, shift) || '0')) : null;
+}
+
+/** Doubles from 2^64 up are written in shortest exponent form, which `parseConditionsJson` reads back as the double. */
 export function conditionsToJson(filters: readonly SearchFilter[]): string {
 	const marker = `@@exact-${Math.random().toString(36).slice(2)}@@`;
 	const text = JSON.stringify(filters, (_, value: unknown) => {
@@ -499,34 +522,45 @@ export function conditionsToJson(filters: readonly SearchFilter[]): string {
 }
 
 /**
- * The JSON tab's text as filters. JSON reads a number as a double, so an integer literal a double can't hold is
- * read from its source text: a BigInt on a CBOR connection, refused over JSON. Without the source (`JSON.parse`
- * gives a reviver `context.source` from Chrome 114, Firefox 135, Safari 18.4) any integer from 2^53 up is refused.
+ * The JSON tab's text as filters. A number from 2^53 up is checked against its source text (`context.source`, from
+ * Chrome 114, Firefox 135, Safari 18.4; without it such a number is refused). An integer the double rounds is a
+ * BigInt on a CBOR connection and refused over JSON. A decimal or exponent form is a float when the double keeps
+ * every digit written (`1.5e300`); one that loses digits is an integer in another form (`9007199254740993.0`) or
+ * refused.
  */
 export function parseConditionsJson(text: string, encoding: RecordEncoding = 'json'): SearchFilter[] {
 	let parsed: unknown;
 	let refusal: string | undefined;
+	const exact = (integer: bigint, value: number) => {
+		if (encoding === 'cbor') {
+			return integer;
+		}
+		refusal ??= inexactOverJson(integer, value);
+		return value;
+	};
 	try {
 		parsed = JSON.parse(text, (_, value: unknown, context?: { source?: string }) => {
-			if (typeof value !== 'number' || !Number.isInteger(value) || Math.abs(value) < 2 ** 53) {
+			if (typeof value !== 'number' || Math.abs(value) < 2 ** 53) {
 				return value;
 			}
 			const source = context?.source;
 			if (source === undefined) {
-				refusal ??= "This browser can't read an integer from 2^53 up out of JSON exactly. Enter it in the builder.";
+				refusal ??= "This browser can't read a number from 2^53 up out of JSON exactly. Enter it in the builder.";
 				return value;
 			}
-			if (!/^-?\d+$/.test(source)) {
+			if (/^-?\d+$/.test(source)) {
+				const integer = BigInt(source);
+				return Number.isFinite(value) && BigInt(value) === integer ? value : exact(integer, value);
+			}
+			// An exponent past the largest double stays Infinity, which the value check refuses.
+			if (!Number.isFinite(value) || keepsDigits(value, source)) {
 				return value;
 			}
-			const integer = BigInt(source);
-			if (BigInt(value) === integer) {
-				return value;
+			const integer = integerWritten(source);
+			if (integer !== null) {
+				return exact(integer, value);
 			}
-			if (encoding === 'cbor') {
-				return integer;
-			}
-			refusal ??= inexactOverJson(integer, value);
+			refusal ??= `${source} can't be read exactly: a number keeps about 16 digits.`;
 			return value;
 		});
 	} catch (error) {

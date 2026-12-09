@@ -30,7 +30,6 @@ export function formatCellValue(value: unknown): string | null {
 	return written === undefined || written === 'null' ? null : unquoted(written);
 }
 
-/** `String(value)`, except that a whole number past 2^53 shows its exact digits, as its cell does. */
 export function exactText(value: unknown): string {
 	return typeof value === 'number' ? digits(value) : String(value);
 }

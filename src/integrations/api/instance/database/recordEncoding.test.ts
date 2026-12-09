@@ -116,7 +116,6 @@ describe('postOperation', () => {
 			.toMatchObject({ response: { status: 400, data: { error: 'bad' } } });
 	});
 
-	// A write answered in JSON would skip the checks that report an unconfirmed write.
 	it('refuses a JSON answer for a write, without sending it', async () => {
 		const sent: AxiosRequestConfig[] = [];
 		const client = clientReplying({ status: 200, contentType: 'application/json', body: '{}' }, sent);

@@ -505,13 +505,37 @@ describe('integers past 2^53 in the advanced filter', () => {
 		expect(() => parseConditionsJson(text)).toThrow(
 			"-9007199254740993 can't be searched exactly over this connection, which sends searches as JSON: as a number it becomes -9007199254740992.",
 		);
-		// A decimal is a double, as written.
-		expect(parseConditionsJson(text.replace('-9007199254740993', '9007199254740993.0'), 'json')[0]).toMatchObject({
-			search_value: 2 ** 53,
-		});
 	});
 
-	it('refuses an integer from 2^53 up where the browser gives the reviver no source text', () => {
+	it.each(['9007199254740993.0', '9007199254740993e0', '9.007199254740993e15', '90071992547409930e-1'])(
+		'reads %s as the integer it writes, not the double next to it',
+		(written) => {
+			const text = `[{"search_attribute":"ownerId","search_type":"equals","search_value":${written}}]`;
+			expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: A });
+			expect(() => parseConditionsJson(text, 'json')).toThrow('as a number it becomes 9007199254740992');
+		},
+	);
+
+	it('keeps a decimal or exponent form a double holds, and refuses a fraction it rounds', () => {
+		const filter = (written: string) =>
+			`[{"search_attribute":"price","search_type":"equals","search_value":${written}}]`;
+		expect(parseConditionsJson(filter('1.5e300'), 'cbor')[0]).toMatchObject({ search_value: 1.5e300 });
+		expect(parseConditionsJson(filter('9007199254740992.0'), 'json')[0]).toMatchObject({ search_value: 2 ** 53 });
+		expect(parseConditionsJson(filter('1e21'), 'json')[0]).toMatchObject({ search_value: 1e21 });
+		expect(() => parseConditionsJson(filter('9007199254740992.5'), 'cbor')).toThrow(
+			"9007199254740992.5 can't be read exactly",
+		);
+	});
+
+	it('reads an integer past the largest double from its digits', () => {
+		const huge = 10n ** 400n;
+		const text = conditionsToJson([{ search_attribute: 'ownerId', search_type: 'equals', search_value: huge }]);
+		expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: huge });
+		expect(() => parseConditionsJson(text, 'json')).toThrow("a number can't hold it");
+		expect(() => parseConditionsJson(text.replace(String(huge), '1e400'), 'cbor')).toThrow('needs a finite number');
+	});
+
+	it('refuses a number from 2^53 up where the browser gives the reviver no source text', () => {
 		const parse = JSON.parse;
 		const spy = vi.spyOn(JSON, 'parse').mockImplementation((
 			text: string,
@@ -520,7 +544,7 @@ describe('integers past 2^53 in the advanced filter', () => {
 		try {
 			expect(() =>
 				parseConditionsJson('[{"search_attribute":"n","search_type":"equals","search_value":9007199254740992}]', 'cbor')
-			).toThrow("This browser can't read an integer from 2^53 up out of JSON exactly. Enter it in the builder.");
+			).toThrow("This browser can't read a number from 2^53 up out of JSON exactly. Enter it in the builder.");
 			expect(parseConditionsJson('[{"search_attribute":"n","search_type":"equals","search_value":9007199254740991}]'))
 				.toHaveLength(1);
 		} finally {

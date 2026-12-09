@@ -16,7 +16,6 @@ interface FakeHarperReply {
 export interface FakeHarperRequest {
 	body: Record<string, unknown>;
 	cbor: boolean;
-	/** Set on a CBOR request whose `Accept` asked for a JSON answer. */
 	jsonAnswer?: true;
 }
 

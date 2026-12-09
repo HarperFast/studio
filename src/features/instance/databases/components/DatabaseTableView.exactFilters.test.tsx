@@ -187,6 +187,34 @@ describe('DatabaseTableView filtering by an integer past 2^53', { timeout: 30_00
 		expect(searches()).toEqual([]);
 	});
 
+	it('runs none of the filters when one of them is refused', async () => {
+		const error = vi.spyOn(toast, 'error');
+		harper.search = { filters: { id: 'p2', ownerId: '9007199254740993' } };
+		connect('https://cm.example.com/Cluster/c-1/operation');
+		renderGrid();
+
+		await waitFor(() => expect(error).toHaveBeenCalled(), { timeout: 10_000 });
+		expect(searches()).toEqual([]);
+	});
+
+	it('keeps the filter it had when the next one is refused', async () => {
+		harper.search = { filters: { id: 'p2' } };
+		connect('https://cm.example.com/Cluster/c-1/operation');
+		const { rerender } = renderGrid();
+		await screen.findByRole('cell', { name: 'pet-2^53' }, { timeout: 10_000 });
+		const error = vi.spyOn(toast, 'error');
+
+		harper.search = { filters: { ownerId: '9007199254740993' } };
+		await act(async () => {
+			rerender(grid());
+		});
+
+		await waitFor(() => expect(error).toHaveBeenCalled());
+		expect(screen.getByRole('cell', { name: 'pet-2^53' })).toBeTruthy();
+		expect(screen.queryByRole('cell', { name: 'pet-A' })).toBeNull();
+		expect(searches()).toHaveLength(1);
+	});
+
 	it('clears a selection when the filter moves from 2^53 to the BigInt past it', async () => {
 		harper.search = { filters: { ownerId: '9007199254740992' } };
 		connect('https://ins-1.example.com:9925/');

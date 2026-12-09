@@ -369,8 +369,10 @@ export function DatabaseTableView({
 		tableName,
 	]);
 
+	// `undefined` when any value is refused: the others alone would search for something else.
 	const translateFilterValues = useCallback((values: Record<string, string | undefined>) => {
 		const conditions: SearchCondition[] = [];
+		let refused = false;
 		for (const key in values) {
 			const value = values[key];
 			if (value?.length) {
@@ -386,10 +388,11 @@ export function DatabaseTableView({
 					);
 				} catch (err) {
 					toast.error(err instanceof Error ? err.message : String(err));
+					refused = true;
 				}
 			}
 		}
-		return conditions;
+		return refused ? undefined : conditions;
 	}, [attributesMap, relationshipInfoMap, recordEncoding]);
 
 	const { filters: urlFilters }: { filters?: Record<string, string> } = useSearch({ strict: false });
@@ -466,7 +469,10 @@ export function DatabaseTableView({
 	);
 
 	const applyFilters = useCallback(() => {
-		applySearchConditions(translateFilterValues(columnFiltersValues), columnFiltersValues);
+		const conditions = translateFilterValues(columnFiltersValues);
+		if (conditions) {
+			applySearchConditions(conditions, columnFiltersValues);
+		}
 	}, [applySearchConditions, translateFilterValues, columnFiltersValues]);
 	const clearFilters = useCallback(() => {
 		// Note sure why we need to resetFiltersForm twice here...
@@ -558,9 +564,10 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			const outcome = applySearchConditions(translateFilterValues(urlFilters), urlFilters);
+			const conditions = translateFilterValues(urlFilters);
+			const outcome = conditions ? applySearchConditions(conditions, urlFilters) : 'refused';
 			// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
-			// advanced filter's summary, as it would replace a typed filter. A refused vector leaves that summary.
+			// advanced filter's summary, as it would replace a typed filter. A refused filter leaves that summary.
 			if (outcome === 'asked' || (outcome === 'refused' && !advancedFilterApplied)) {
 				setAdvancedFilterApplied(false);
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });

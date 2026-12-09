@@ -50,8 +50,9 @@ export function RelationshipCell({
 	}
 	const relatedTableLink = buildAbsoluteLinkToDatabasePage({ ...params, tableName: info.relatedTableName });
 	// Filter on the related table's own key pointing back at this row: all related records at once.
-	const reverseSearch = info.reverseForeignKey && rowKeyValue != null
-		? { filters: { [info.reverseForeignKey]: exactText(rowKeyValue) } }
+	const rowKeyText = rowKeyValue != null ? exactText(rowKeyValue) : undefined;
+	const reverseSearch = info.reverseForeignKey && rowKeyText !== undefined
+		? { filters: { [info.reverseForeignKey]: rowKeyText } }
 		: undefined;
 
 	if (!keyValues.length) {
@@ -66,7 +67,7 @@ export function RelationshipCell({
 					to={relatedTableLink}
 					search={reverseSearch}
 					onClick={onClickStopPropagation}
-					title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${exactText(rowKeyValue)}`}
+					title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${rowKeyText}`}
 				>
 					{info.relatedTableName} &rarr;
 				</Link>
@@ -76,18 +77,21 @@ export function RelationshipCell({
 	const overflow = keyValues.length - MAX_CHIPS;
 	return (
 		<span className="inline-flex gap-1 items-center">
-			{keyValues.slice(0, MAX_CHIPS).map((keyValue, index) => (
-				<Badge key={index} variant="outline" className={linkChipClassName} asChild>
-					<Link
-						to={relatedTableLink}
-						search={{ filters: { [info.relatedPrimaryKey]: exactText(keyValue) } }}
-						onClick={onClickStopPropagation}
-						title={`${info.relatedTableName} where ${info.relatedPrimaryKey} = ${exactText(keyValue)}`}
-					>
-						{exactText(keyValue)}
-					</Link>
-				</Badge>
-			))}
+			{keyValues.slice(0, MAX_CHIPS).map((keyValue, index) => {
+				const keyText = exactText(keyValue);
+				return (
+					<Badge key={index} variant="outline" className={linkChipClassName} asChild>
+						<Link
+							to={relatedTableLink}
+							search={{ filters: { [info.relatedPrimaryKey]: keyText } }}
+							onClick={onClickStopPropagation}
+							title={`${info.relatedTableName} where ${info.relatedPrimaryKey} = ${keyText}`}
+						>
+							{keyText}
+						</Link>
+					</Badge>
+				);
+			})}
 			{overflow > 0 && (reverseSearch
 				? (
 					<Link
@@ -95,7 +99,7 @@ export function RelationshipCell({
 						search={reverseSearch}
 						onClick={onClickStopPropagation}
 						className="text-blue dark:text-blue-300 hover:underline text-xs whitespace-nowrap"
-						title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${exactText(rowKeyValue)}`}
+						title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${rowKeyText}`}
 					>
 						+{overflow} more
 					</Link>

@@ -6,7 +6,6 @@ import {
 import { InstanceAttribute } from '@/integrations/api/api.patch';
 import { translateKnownBooleanTypedValue } from '@/lib/boolean/translateKnownBooleanTypedValue';
 import { autoCast } from '@/lib/casting/autoCast';
-import { containsBigInt } from '@/lib/keyIdentity';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
 import { postOperation, readListFallingBackToJson, type RecordEncoding, recordEncodingFor } from './recordEncoding';
@@ -190,7 +189,7 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 	if (encoding === 'cbor') {
 		return postOperation<T[]>(instanceClient, body, 'cbor', { timeout: 0 });
 	}
-	if (searchFilterLeaves(body.conditions).some(({ search_value }) => containsBigInt(search_value))) {
+	if (holdsBigInt(body.conditions)) {
 		if (recordEncodingFor(instanceClient) === 'json') {
 			return Promise.reject(new Error(BIGINT_OVER_JSON));
 		}
@@ -204,6 +203,25 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 }
 
 const BIGINT_OVER_JSON = "This connection sends searches as JSON, which can't hold an integer this large exactly.";
+
+// A JSON-tab value can be any JSON, so a BigInt may sit inside an object as well as an array.
+function holdsBigInt(value: unknown, depth = 0): boolean {
+	if (typeof value === 'bigint') {
+		return true;
+	}
+	if (typeof value !== 'object' || value === null || depth > 64) {
+		return false;
+	}
+	if (Array.isArray(value)) {
+		return value.some((member) => holdsBigInt(member, depth + 1));
+	}
+	for (const key in value) {
+		if (Object.hasOwn(value, key) && holdsBigInt((value as Record<string, unknown>)[key], depth + 1)) {
+			return true;
+		}
+	}
+	return false;
+}
 
 export function translateColumnFilterToSearchConditions(
 	key: string,
