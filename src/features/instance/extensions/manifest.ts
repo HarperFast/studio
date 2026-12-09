@@ -101,9 +101,11 @@ export interface ExtensionTableGrant {
  * The capabilities this Studio has beyond the Harper 5.4 baseline, which a `requires` list (on content, a
  * section or an action) is checked against. Studio ships inside Harper and is often never updated, so a
  * component that uses something newer names it there, and an older Studio shows a placeholder instead of
- * guessing. Empty: everything Studio draws today is baseline. A name joins in the change that draws it.
+ * guessing. A name joins in the change that draws it:
+ *
+ * - `operation-data`: a stat item of kind `operation`, a table section's `source`, and `refreshSeconds`.
  */
-export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>();
+export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>(['operation-data']);
 
 /**
  * Parser-produced, never written by a component: what Studio shows in place of a description it can't
@@ -139,6 +141,7 @@ export type ExtensionSection =
 	| TextSection
 	| StatsSection
 	| TableSection
+	| OperationTableSection
 	| FormSection
 	| ActionsSection
 	| UnsupportedSection;
@@ -160,18 +163,57 @@ export interface TextSection extends RequiresCapabilities {
 	body: string;
 }
 
-export interface StatsSection extends RequiresCapabilities {
+interface Refreshes {
+	/**
+	 * `operation-data`: reads the section's data again this often while the page is shown, pausing while it
+	 * is hidden. At least {@link REFRESH_MIN_SECONDS}; a smaller number reads as that, a larger one as at most
+	 * {@link REFRESH_MAX_SECONDS}. Omitted, the section reads once, and again on Refresh or after an action.
+	 */
+	refreshSeconds?: number;
+}
+
+/** The fewest seconds between a section's timed reads. */
+export const REFRESH_MIN_SECONDS = 10;
+/** The most: a day. A timer far longer is no refresh, and past about 24 days a browser fires it at once. */
+export const REFRESH_MAX_SECONDS = 86_400;
+
+/**
+ * `operation-data`: what a section reads from an operation its component registers
+ * (`server.registerOperation`) and the page lists in `access.operations` (or `access.optional.operations`).
+ * Studio sends `{ ...args, operation }` without asking, and again on every refresh, so the operation must
+ * only read. One of Harper's own operations, table DML included, is never sent: a section reads a table
+ * through `database` and `table` instead. Sections reading the same operation with the same `args` share
+ * one request.
+ */
+export interface OperationSource {
+	operation: string;
+	/** The request's other keys. It can't set `operation`, or a key from the request's envelope (access.ts). */
+	args?: Record<string, unknown>;
+	/**
+	 * Where in the answer to read, as keys separated by dots (`clients.byBuild`), a number indexing a list.
+	 * Only the answer's own keys are followed. Omitted, the answer itself.
+	 */
+	path?: string;
+}
+
+export interface StatsSection extends RequiresCapabilities, Refreshes {
 	type: 'stats';
 	items: { label: string; value: StatValue; icon?: IconName | (string & {}) }[];
 }
 
 /**
  * `unsupported` is parser-produced: the item keeps its label and shows a dash, as does a `count` of a
- * table the page doesn't declare reading.
+ * table the page doesn't declare reading, or an `operation` it doesn't declare or the viewer's role can't
+ * run.
  */
 export type StatValue =
 	| { kind: 'count'; database: string; table: string; where?: Record<string, unknown> }
 	| { kind: 'static'; value: string }
+	/**
+	 * `operation-data`: the number, text or true/false at `path` in the operation's answer, written out as
+	 * text (a number in the viewer's locale). Anything else there shows a dash saying why.
+	 */
+	| ({ kind: 'operation'; path: string } & Omit<OperationSource, 'path'>)
 	| ({ kind: 'unsupported' } & UnsupportedNotice);
 
 /**
@@ -179,12 +221,14 @@ export type StatValue =
  * fields name. Add/edit/delete appear only when the page declares them and the viewer's role grants them.
  * They are raw `insert`/`update`/`delete` on the table, so the component's own Resource logic doesn't run.
  */
-export interface TableSection extends RequiresCapabilities {
+export interface TableSection extends RequiresCapabilities, Refreshes {
 	type: 'table';
 	title?: string;
 	description?: string;
 	database: string;
 	table: string;
+	/** Never set here: a table with a `source` is an {@link OperationTableSection}. */
+	source?: undefined;
 	/** Defaults to `id`. */
 	primaryKey?: string;
 	columns: ExtensionColumn[];
@@ -197,6 +241,20 @@ export interface TableSection extends RequiresCapabilities {
 	editingUnsupported?: UnsupportedNotice;
 	/** Noun for buttons and dialogs ("Add redirect"). */
 	itemName?: string;
+}
+
+/**
+ * `operation-data`: a table whose rows are the list of records at the source's `path` in a registered
+ * operation's answer, in place of `database` and `table`. It is always read-only, with no editor, so it takes
+ * no `fields`. It shows at most `EXTENSION_ROW_LIMIT` rows, saying so when there are more, and every value
+ * as text in its column's format. An answer that isn't a list of records is shown as an error.
+ */
+export interface OperationTableSection extends RequiresCapabilities, Refreshes {
+	type: 'table';
+	title?: string;
+	description?: string;
+	source: OperationSource;
+	columns: ExtensionColumn[];
 }
 
 /**

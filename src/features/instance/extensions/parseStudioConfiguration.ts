@@ -10,6 +10,10 @@ import {
 	type ExtensionSection,
 	type ExtensionTableGrant,
 	type FormSection,
+	type OperationSource,
+	type OperationTableSection,
+	REFRESH_MAX_SECONDS,
+	REFRESH_MIN_SECONDS,
 	type ResolvedExtensionPage,
 	type StatsSection,
 	type StatValue,
@@ -68,6 +72,10 @@ const OPTIONAL_ACCESS_KEYS = new Set<string>(['tables', 'operations']);
 const GRANT_KEYS = new Set<string>(['database', 'table', 'actions']);
 // What a placeholder may repeat back. A declaration can hold anything, so anything else is described instead.
 const IDENTIFIER = /^[\w.:-]{1,64}$/;
+// Keys separated by dots, none empty.
+const ANSWER_PATH = /^[^.]+(\.[^.]+)*$/;
+const MAX_PATH = 256;
+const MAX_OPERATION = 128;
 const UNREADABLE_CONFIRM = "Studio couldn't read what this action asks you to confirm.";
 
 /**
@@ -343,12 +351,16 @@ function readSection(
 }
 
 function parseStats(raw: Record<string, unknown>): StatsSection | UnsupportedNotice {
+	const refresh = parseRefresh(raw.refreshSeconds);
+	if (isNotice(refresh)) {
+		return refresh;
+	}
 	const items = (Array.isArray(raw.items) ? raw.items : []).flatMap((item: unknown): StatsSection['items'] => {
 		const label = isRecord(item) ? text(item.label, 60) : undefined;
 		// The label is what keeps an item's place; without one there is nothing to show.
 		return isRecord(item) && label ? [{ label, icon: text(item.icon, 64), value: parseStatValue(item.value) }] : [];
 	});
-	return items.length ? { type: 'stats', items } : unreadable('It has no items with a label.');
+	return items.length ? { type: 'stats', items, ...refresh } : unreadable('It has no items with a label.');
 }
 
 function parseStatValue(raw: unknown): StatValue {
@@ -362,26 +374,82 @@ function parseStatValue(raw: unknown): StatValue {
 			return { kind: 'count', database, table, where };
 		}
 	}
+	if (isRecord(raw) && raw.kind === 'operation') {
+		const read = parseOperationRead(raw, 'value');
+		if (isNotice(read)) {
+			return { kind: 'unsupported', ...read };
+		}
+		// A stat shows one value, so it always says which.
+		return read.path === undefined
+			? { kind: 'unsupported', ...unreadable("Its value doesn't say where in the answer to read.") }
+			: { kind: 'operation', ...read, path: read.path };
+	}
 	if (isRecord(raw) && raw.kind !== 'static' && raw.kind !== 'count') {
 		return { kind: 'unsupported', ...unknownName(raw.kind, 'value kind') };
 	}
 	return { kind: 'unsupported', ...unreadable("Its value can't be read.") };
 }
 
+/**
+ * `operation-data`: the operation, args and path a section reads, from `raw` (a stat's value or a section's
+ * `source`), or why not. Keys Studio doesn't know are ignored, as on an action. That the page declares the
+ * operation, and that it isn't Harper's own, is checked when the section draws, saying so in its place.
+ */
+function parseOperationRead(
+	raw: Record<string, unknown>,
+	what: 'value' | 'source',
+): OperationSource | UnsupportedNotice {
+	const { operation, args, path } = raw;
+	if (typeof operation !== 'string' || !operation || operation.length > MAX_OPERATION) {
+		return unreadable(`Its ${what} names no operation Studio can read.`);
+	}
+	if (args !== undefined && !isRecord(args)) {
+		return unreadable(`Its ${what}'s args aren't a map.`);
+	}
+	// They'd be replaced: the request is `{ ...args, operation }`.
+	if (args !== undefined && Object.hasOwn(args, 'operation')) {
+		return unreadable(`Its ${what}'s args can't set the operation.`);
+	}
+	if (path !== undefined && (typeof path !== 'string' || path.length > MAX_PATH || !ANSWER_PATH.test(path))) {
+		return unreadable(`Its ${what}'s path isn't a list of keys separated by dots.`);
+	}
+	return {
+		operation,
+		...(args === undefined ? {} : { args }),
+		...(path === undefined ? {} : { path }),
+	};
+}
+
+/** `operation-data`: how often a section reads again, within Studio's bounds, or why it can't be read. */
+function parseRefresh(raw: unknown): Pick<StatsSection, 'refreshSeconds'> | UnsupportedNotice {
+	if (raw === undefined) {
+		return {};
+	}
+	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+		return unreadable("Its refreshSeconds isn't a number of seconds.");
+	}
+	return { refreshSeconds: Math.min(Math.max(raw, REFRESH_MIN_SECONDS), REFRESH_MAX_SECONDS) };
+}
+
 function parseTable(
 	raw: Record<string, unknown>,
 	title: string | undefined,
 	description: string | undefined,
-): TableSection | UnsupportedNotice {
+): TableSection | OperationTableSection | UnsupportedNotice {
+	if (raw.source !== undefined) {
+		return parseOperationTable(raw, title, description);
+	}
 	const target = parseTarget(raw);
 	if (isNotice(target)) {
 		return target;
 	}
-	const columns = (Array.isArray(raw.columns) ? raw.columns : []).map(parseColumn).filter((column) =>
-		column !== undefined
-	);
-	if (!columns.length) {
-		return unreadable('It has no columns Studio can read.');
+	const columns = parseColumns(raw.columns);
+	if (isNotice(columns)) {
+		return columns;
+	}
+	const refresh = parseRefresh(raw.refreshSeconds);
+	if (isNotice(refresh)) {
+		return refresh;
 	}
 	const fields = raw.fields === undefined ? undefined : parseFields(raw.fields);
 	return {
@@ -393,7 +461,45 @@ function parseTable(
 		// An editor missing a field would write records without it, so the table stays read-only instead.
 		...(fields === undefined ? {} : isNotice(fields) ? { editingUnsupported: fields } : { fields }),
 		itemName: text(raw.itemName, 40),
+		...refresh,
 	};
+}
+
+/** `operation-data`: a read-only table of the records a registered operation answers with. */
+function parseOperationTable(
+	raw: Record<string, unknown>,
+	title: string | undefined,
+	description: string | undefined,
+): OperationTableSection | UnsupportedNotice {
+	if (!isRecord(raw.source)) {
+		return unreadable("Its source isn't a map.");
+	}
+	if (raw.database !== undefined || raw.table !== undefined || raw.primaryKey !== undefined) {
+		return unreadable('It names both a source and a table, and reads from one or the other.');
+	}
+	// Studio never writes to an operation's answer, and a table that silently ignored its fields would look
+	// editable to whoever wrote them.
+	if (raw.fields !== undefined) {
+		return unreadable("Its rows come from an operation, which Studio doesn't edit, so it takes no fields.");
+	}
+	const source = parseOperationRead(raw.source, 'source');
+	if (isNotice(source)) {
+		return source;
+	}
+	const columns = parseColumns(raw.columns);
+	if (isNotice(columns)) {
+		return columns;
+	}
+	const refresh = parseRefresh(raw.refreshSeconds);
+	if (isNotice(refresh)) {
+		return refresh;
+	}
+	return { type: 'table', title, description, source, columns, ...refresh };
+}
+
+function parseColumns(raw: unknown): ExtensionColumn[] | UnsupportedNotice {
+	const columns = (Array.isArray(raw) ? raw : []).map(parseColumn).filter((column) => column !== undefined);
+	return columns.length ? columns : unreadable('It has no columns Studio can read.');
 }
 
 function parseForm(

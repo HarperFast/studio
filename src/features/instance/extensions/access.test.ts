@@ -1,6 +1,7 @@
 import { OPERATION_CATALOG, OPERATION_GROUPS } from '@/features/instance/config/roles/operations/operationsCatalog';
 import {
 	checkExtensionAccess,
+	checkOperationRead,
 	checkPageRequest,
 	declaredDataSource,
 	describePageRequest,
@@ -158,7 +159,7 @@ describe('checkExtensionAccess', () => {
 				manifest.pages.map((page) => ({ ...page, component: manifest.component }))
 			),
 		}).pages;
-		expect(pages.map((page) => checkExtensionAccess(superUser, page.access).allowed)).toEqual([true, true, true]);
+		expect(pages.map((page) => checkExtensionAccess(superUser, page.access).allowed)).toEqual([true, true, true, true]);
 		expect(checkExtensionAccess(reader, pages[0].access).allowed).toBe(true);
 	});
 });
@@ -336,6 +337,57 @@ describe('checkPageRequest', () => {
 	});
 });
 
+describe('checkOperationRead', () => {
+	const access: ExtensionAccess = {
+		tables: [{ database: 'redirects', table: 'Rule', actions: ['read'] }],
+		operations: ['client_summary'],
+		optional: { operations: ['client_audit'] },
+	};
+	const allowlisted: LocalRolePermission = { ...reader, operations: ['client_summary'] };
+
+	it('lets a section read a registered operation its page declares, as far as the role may run it', () => {
+		const read = { operation: 'client_summary', days: 7 };
+		expect(checkOperationRead(superUser, access, read)).toEqual({ allowed: true });
+		expect(checkOperationRead(allowlisted, access, read)).toEqual({ allowed: true });
+		expect(checkOperationRead(reader, access, read)).toEqual({
+			allowed: false,
+			reason: 'your role cannot run client_summary',
+		});
+		expect(checkOperationRead(undefined, access, read).allowed).toBe(false);
+	});
+
+	it('reads an optional operation only for a role that holds it', () => {
+		expect(checkOperationRead(superUser, access, { operation: 'client_audit' }).allowed).toBe(true);
+		expect(checkOperationRead(allowlisted, access, { operation: 'client_audit' }).allowed).toBe(false);
+	});
+
+	it('refuses an operation the page does not declare, even to a super user', () => {
+		expect(checkOperationRead(superUser, access, { operation: 'client_secrets' })).toEqual({
+			allowed: false,
+			reason: 'the client_secrets operation is not declared by this page',
+		});
+	});
+
+	it("refuses Harper's own operations, even table reads the page declares, which go through a table section", () => {
+		for (const operation of ['search_by_value', 'search_by_conditions', 'describe_all', 'get_configuration']) {
+			expect(checkOperationRead(superUser, access, { operation, database: 'redirects', table: 'Rule' })).toEqual({
+				allowed: false,
+				reason: `${operation} is one of Harper's own operations, which a section can't read from`,
+			});
+		}
+	});
+
+	it("refuses args that set a key from the request's envelope", () => {
+		expect(checkOperationRead(superUser, access, { operation: 'client_summary', impersonate: { username: 'x' } }))
+			.toEqual({ allowed: false, reason: "a page's request can't set impersonate" });
+	});
+
+	it('refuses every read from a page whose access it could not read', () => {
+		expect(checkOperationRead(superUser, { unreadable: ['access.secrets'] }, { operation: 'client_summary' }).allowed)
+			.toBe(false);
+	});
+});
+
 describe('HARPER_OPERATIONS', () => {
 	it("covers every operation the roles editor's catalog and groups name", () => {
 		const named = [...OPERATION_CATALOG.map((entry) => entry.name), ...OPERATION_GROUPS.flatMap((g) => g.members)];
@@ -373,6 +425,7 @@ describe('declaredDataSource', () => {
 		update: vi.fn(async () => undefined),
 		remove: vi.fn(async () => undefined),
 		send: vi.fn(async () => 'sent'),
+		readOperation: vi.fn(async () => 'answer'),
 	});
 
 	it('keeps the inner id, so cached rows stay shared', () => {
@@ -427,6 +480,19 @@ describe('declaredDataSource', () => {
 			`It ${verb} redirects.Rule, which this page doesn't declare.`,
 		);
 		expect(source[method]).not.toHaveBeenCalled();
+	});
+
+	it('reads an operation only when checkOperationRead allows it', async () => {
+		const source = inner();
+		const declared = declaredDataSource(source, superUser, { ...access, operations: ['client_summary'] });
+		await expect(declared.readOperation({ operation: 'search_by_value', database: 'redirects', table: 'Rule' }))
+			.rejects.toThrow("search_by_value is one of Harper's own operations, which a section can't read from");
+		await expect(declared.readOperation({ operation: 'client_secrets' })).rejects.toThrow(
+			'the client_secrets operation is not declared by this page',
+		);
+		expect(source.readOperation).not.toHaveBeenCalled();
+		await expect(declared.readOperation({ operation: 'client_summary', days: 7 })).resolves.toBe('answer');
+		expect(source.readOperation).toHaveBeenCalledWith({ operation: 'client_summary', days: 7 });
 	});
 
 	it('sends an action only when checkPageRequest allows it', async () => {

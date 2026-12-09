@@ -1,8 +1,9 @@
 import type { StudioExtensionManifest } from '@/features/instance/extensions/manifest';
 
 /**
- * PROTOTYPE ONLY: three components as they would declare themselves in their `config.yaml`, covering
- * each placement, each access style and both content kinds.
+ * PROTOTYPE ONLY: components as they would declare themselves in their `config.yaml`, covering each
+ * placement, each access style and both content kinds, then an operator dashboard drawing on each
+ * capability beyond the 5.4 baseline (`STUDIO_CAPABILITIES`).
  */
 
 const redirects: StudioExtensionManifest = {
@@ -213,10 +214,89 @@ const cacheInsights: StudioExtensionManifest = {
 	}],
 };
 
-export const DEMO_EXTENSIONS: StudioExtensionManifest[] = [redirects, prerender, cacheInsights];
+/**
+ * An operator dashboard for a component that serves API clients: what it reads comes from operations it
+ * registers, so the page needs `operation-data` and declares those operations (super users, or a role whose
+ * allowlist names them). `demoDataSource` answers them.
+ */
+const clientInsights: StudioExtensionManifest = {
+	component: 'client-insights',
+	pages: [{
+		id: 'dashboard',
+		name: 'Client Insights',
+		icon: 'radio-tower',
+		placement: 'tab',
+		description: 'Live connections, the client builds in use, and which fields they still read.',
+		access: { operations: ['client_insights_summary', 'client_insights_fields'] },
+		content: {
+			kind: 'sections',
+			sections: [
+				{
+					type: 'stats',
+					requires: ['operation-data'],
+					// One request feeds all four: they read the same operation with the same args.
+					refreshSeconds: 15,
+					items: [
+						{
+							label: 'Live connections',
+							icon: 'plug',
+							value: { kind: 'operation', operation: 'client_insights_summary', path: 'connections.live' },
+						},
+						{
+							label: 'Peak today',
+							icon: 'trending-up',
+							value: { kind: 'operation', operation: 'client_insights_summary', path: 'connections.peakToday' },
+						},
+						{
+							label: 'Builds to update',
+							icon: 'circle-arrow-up',
+							value: { kind: 'operation', operation: 'client_insights_summary', path: 'builds.outdated' },
+						},
+						{
+							label: 'Fields safe to remove',
+							icon: 'scissors',
+							value: { kind: 'operation', operation: 'client_insights_summary', path: 'fields.removable' },
+						},
+					],
+				},
+				{
+					type: 'table',
+					requires: ['operation-data'],
+					title: 'Client builds',
+					description: 'Builds seen in the last 7 days. One older than the minimum supported build needs updating.',
+					source: { operation: 'client_insights_summary', path: 'builds.list' },
+					refreshSeconds: 60,
+					columns: [
+						{ attribute: 'build', label: 'Build', format: 'code' },
+						{ attribute: 'platform', label: 'Platform' },
+						{ attribute: 'clients', label: 'Clients', format: 'number' },
+						{ attribute: 'lastSeen', label: 'Last seen', format: 'datetime' },
+						{ attribute: 'needsUpdate', label: 'Needs update', format: 'boolean' },
+					],
+				},
+				{
+					type: 'table',
+					requires: ['operation-data'],
+					title: 'Field usage',
+					description: 'Reads of each field over the last 7 days. A deprecated field no client read is safe to remove.',
+					source: { operation: 'client_insights_fields', args: { days: 7 } },
+					columns: [
+						{ attribute: 'field', label: 'Field', format: 'code' },
+						{ attribute: 'reads', label: 'Reads (7d)', format: 'number' },
+						{ attribute: 'deprecated', label: 'Deprecated', format: 'boolean' },
+						{ attribute: 'removable', label: 'Safe to remove', format: 'boolean' },
+					],
+				},
+			],
+		},
+	}],
+};
+
+export const DEMO_EXTENSIONS: StudioExtensionManifest[] = [redirects, prerender, cacheInsights, clientInsights];
 
 export const DEMO_COMPONENT_LABELS: Record<string, string> = {
 	'harper-redirects': 'Redirects (tab · Studio-drawn · readers see it, writers edit)',
 	'harper-prerender': 'Pre-rendering (Config · Studio-drawn · super users only)',
 	'cache-insights': 'Cache Insights (tab · Studio-drawn · flush needs its operation)',
+	'client-insights': 'Client Insights (tab · newer capabilities · reads its own operations)',
 };

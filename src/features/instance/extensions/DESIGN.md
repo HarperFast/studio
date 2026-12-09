@@ -53,9 +53,10 @@ unchanged.
   lacks (`checkPageRequest`). A page naming one of Harper's own operations (`HARPER_OPERATIONS`,
   `get_studio_configuration` too), or with access Studio can't fully read, is shown to no role,
   with the reason in place of "not available to your role".
-- **Body**: always `sections` drawn by Studio (text, stats, CRUD table, settings form, actions), so every
-  page looks like Studio and gains whatever Studio's own components gain. No component code runs in
-  Studio, and a component that wants its own UI serves it on the application port instead.
+- **Body**: always `sections` drawn by Studio (text, stats, CRUD table, settings form, actions, and the
+  capabilities below), so every page looks like Studio and gains whatever Studio's own components gain.
+  No component code runs in Studio, and a component that wants its own UI serves it on the application
+  port instead.
 - **Requests**: every one goes to the operations API, the same channel and credential as the rest of
   Studio, so isolating the operations port from the application port loses nothing. Every one also goes
   through the page's declaration (`declaredDataSource`): an undeclared read sends nothing and says so,
@@ -63,7 +64,8 @@ unchanged.
   a declared table with every grant Harper asks for (`upsert` needs insert and update), and an operations
   allowlist entry for that operation itself, as Harper's gate reads one, or an operation
   its component registered (`server.registerOperation`) and listed in `access.operations`
-  (`checkPageRequest`). Every other Harper operation, `sql`, `search` and `put` included, is refused even
+  (`checkPageRequest`), which a section may also read (`operation-data`, below). Every other Harper
+  operation, `sql`, `search` and `put` included, is refused even
   to a super user, and so are envelope keys such as `impersonate` and `replicated`. An action that
   writes, is destructive or has `confirm` asks first, in a dialog showing the literal request. This
   guards against a careless manifest, not a hostile component: whoever can deploy a component already
@@ -95,6 +97,32 @@ unchanged.
   them (their own save read back): a note says the record changed or was removed, with a button to
   discard them and load it. They never follow the form elsewhere: another page, cluster or record starts
   it over, since Save would write them to whatever record it had opened instead.
+
+## Capabilities beyond the 5.4 baseline
+
+Studio ships inside Harper and is often never updated, so content, a section or an action that uses
+something newer names it in `requires`, and a Studio without it draws a placeholder saying a newer Studio
+is needed. `STUDIO_CAPABILITIES` lists what this one has; a name joins in the change that draws it, and a
+component in another repo is written against these names, so they don't change.
+
+- **`operation-data`**: a section reads from an operation its component registers and the page lists in
+  `access.operations` or `optional.operations`: a stat item `{ kind: operation, operation, args?, path }`,
+  or a table section's `source: { operation, args?, path? }` in place of `database` and `table`. Studio
+  sends `{ ...args, operation }` only as `checkOperationRead` allows: `checkPageRequest`, and never one of
+  Harper's own operations, not even table DML the page declares (a table section reads a table). It sends
+  it without asking and again on every refresh, and can't tell whether an operation only reads, so a
+  component lists only reads there. Sections reading the same request share one read, and an action's
+  success reads it again. The answer is the component's and trusted no further than a table's: `path`
+  follows only its own keys, a stat shows only a number, text or true/false there, and a table only a list
+  of records, at most `EXTENSION_ROW_LIMIT` (saying so), each value as text in its column's format.
+  Anything else is an error in the section's place, never rows. A source table never edits, so `fields`
+  beside a `source` makes the section a placeholder rather than an editor that looks like it saves.
+  `refreshSeconds` (stats and table sections) reads everything the section reads again, at least 10 and at
+  most 86,400 seconds apart: a tick is skipped while the page is hidden, and a read older than the
+  interval is sent as soon as it is shown again (React Query's `refetchIntervalInBackground: false`). A 403
+  stops the timer and a 400 or 5xx slows it (`pollUnlessForbidden`), and a refreshing section shows its
+  failures itself instead of toasting every tick. A malformed `refreshSeconds` makes the section a
+  placeholder, so it never reads once while looking live.
 
 ## Presets (cluster creation)
 

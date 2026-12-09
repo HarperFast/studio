@@ -229,6 +229,26 @@ export function checkPageRequest(
 		: { allowed: false, reason: `your role cannot run ${operation}` };
 }
 
+/**
+ * `operation-data`: whether a section may read from `request`, which Studio sends without asking and again
+ * on every refresh. Only an operation the page's component registers, and only as {@link checkPageRequest}
+ * allows it; never one of Harper's own, table DML included, which a section reads through its `database`
+ * and `table` instead.
+ */
+export function checkOperationRead(
+	permission: LocalRolePermission | undefined,
+	access: ExtensionAccess | undefined,
+	request: ExtensionRequest,
+): { allowed: true } | { allowed: false; reason: string } {
+	if (HARPER_OPERATIONS.has(request.operation)) {
+		return {
+			allowed: false,
+			reason: `${request.operation} is one of Harper's own operations, which a section can't read from`,
+		};
+	}
+	return checkPageRequest(permission, access, request);
+}
+
 /** What Studio says it will send, above the request itself in an action's confirmation. */
 export function describePageRequest(request: ExtensionRequest): string {
 	const database = DML_OPERATION_ACTIONS.has(request.operation) ? requestDatabase(request) : undefined;
@@ -239,8 +259,9 @@ export function describePageRequest(request: ExtensionRequest): string {
 
 /**
  * The data source a page's sections use: every read and write is checked against the page's declaration
- * before it is sent, and every action against {@link checkPageRequest}. The sections also draw nothing
- * that needs an undeclared request, so this is the backstop. Harper never reads a page's access.
+ * before it is sent, every action against {@link checkPageRequest}, and every operation read against
+ * {@link checkOperationRead}. The sections also draw nothing that needs an undeclared request, so this is
+ * the backstop. Harper never reads a page's access.
  */
 export function declaredDataSource(
 	dataSource: ExtensionDataSource,
@@ -284,6 +305,13 @@ export function declaredDataSource(
 				throw new Error(verdict.reason);
 			}
 			return dataSource.send(request);
+		},
+		readOperation: async (request) => {
+			const verdict = checkOperationRead(permission, access, request);
+			if (!verdict.allowed) {
+				throw new Error(verdict.reason);
+			}
+			return dataSource.readOperation(request);
 		},
 	};
 }
