@@ -1,4 +1,6 @@
+import { cycleCostSummary } from '@/features/cluster/components/CycleCost';
 import { METRIC_LABEL, toMeter, UsageMeter, UsageMetric } from '@/features/cluster/components/UsageMeter';
+import { ClusterGrant } from '@/integrations/api/api.patch';
 import { ClusterUsage, usageSubtitle, useClusterUsage } from '@/integrations/api/cluster/getClusterUsage';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight } from 'lucide-react';
@@ -8,12 +10,15 @@ import { ArrowRight } from 'lucide-react';
 //   • many regions → the single most-constrained region×metric (an average would hide a hot region),
 //     with the full per-region breakdown a click away on the Usage tab.
 
-export function ClusterUsageCard({ clusterId, base }: { clusterId: string; base: string }) {
+export function ClusterUsageCard(
+	{ clusterId, base, grant }: { clusterId: string; base: string; grant?: ClusterGrant | null },
+) {
 	const { data } = useClusterUsage(clusterId);
 
 	// Nothing to show until there's a managed plan with reportable regions (also covers loading, errors,
 	// and self-hosted clusters).
 	if (!data || data.selfManaged || data.regions.length === 0) { return null; }
+	const cost = cycleCostSummary(data);
 
 	return (
 		<section className="mt-6 rounded-2xl border border-border bg-card p-5">
@@ -26,7 +31,8 @@ export function ClusterUsageCard({ clusterId, base }: { clusterId: string; base:
 					View all usage <ArrowRight className="size-3" />
 				</Link>
 			</div>
-			<p className="mt-0.5 text-xs text-muted-foreground">{usageSubtitle(data)}</p>
+			<p className="mt-0.5 text-xs text-muted-foreground">{usageSubtitle(data, grant)}</p>
+			{cost && <p className="mt-1 text-sm text-foreground">{cost}</p>}
 
 			<div className="mt-4">
 				{data.regions.length === 1 ? <SingleRegion data={data} /> : <MultiRegion data={data} />}

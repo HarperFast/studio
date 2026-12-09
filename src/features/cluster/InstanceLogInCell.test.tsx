@@ -55,7 +55,7 @@ describe(InstanceLogInCell, () => {
 	it('offers Fabric Connect for a running instance', () => {
 		state.user = member(true);
 		renderCell('RUNNING');
-		expect(screen.getByRole('button', { name: 'Fabric Connect' })).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Fabric Connect' })).toBeTruthy();
 		expect(help()).toBeNull();
 	});
 
@@ -63,7 +63,7 @@ describe(InstanceLogInCell, () => {
 		state.user = member(true);
 		renderCell(status);
 		expect(help()).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Fabric Connect' })).toBeNull();
+		expect(screen.queryByRole('link', { name: 'Fabric Connect' })).toBeNull();
 	});
 
 	it('shows a dash for a down instance with no address, which Fabric Connect could not reach after recovery either', () => {

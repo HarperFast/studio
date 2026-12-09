@@ -116,6 +116,7 @@ export function InstanceStatusCell(
 									type="button"
 									variant="destructiveGhost"
 									size="icon"
+									aria-label="Bring out of rotation"
 									onClick={() => setStatus({ ...instanceParams, id: 'availability', status: 'Unavailable' })}
 									disabled={isSettingStatus}
 								>
@@ -134,6 +135,7 @@ export function InstanceStatusCell(
 									type="button"
 									variant="ghost"
 									size="icon"
+									aria-label="Bring back into rotation"
 									onClick={() => setStatus({ ...instanceParams, id: 'availability', status: 'Available' })}
 									disabled={isSettingStatus}
 								>

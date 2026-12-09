@@ -326,7 +326,7 @@ describe('approving', () => {
 
 		await click('Approve and pay');
 
-		await screen.findByText(/needs a payment method that works/);
+		await screen.findByText('Payment method required');
 		expect(button('Approve and pay').disabled).toBe(false);
 		expect(state.toastError).not.toHaveBeenCalled();
 		// An expected answer, not a fault, so it isn't reported.
@@ -377,8 +377,33 @@ describe('approving', () => {
 
 		await click('Approve');
 
-		await screen.findByText(/needs a payment method that works/);
+		await screen.findByText('Refused with 402');
 		expect(screen.getByTestId('payment-methods')).toBeTruthy();
+	});
+
+	// A working card doesn't settle this one, so "needs a payment method" would send the customer the wrong way.
+	it('shows central-manager’s reason for a 402 that is about an unpaid invoice, not the card', async () => {
+		open(updateRequestFixture());
+		await screen.findByText('eu-west');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, {
+			status: 402,
+			data: { title: 'The organization has an unpaid invoice. Pay it before changing plans.' },
+		});
+
+		await click('Approve and pay');
+
+		await screen.findByText('The organization has an unpaid invoice. Pay it before changing plans.');
+		expect(screen.queryByText(/needs a payment method that works/)).toBeNull();
+	});
+
+	it('falls back to its own words when the refusal carries no reason', async () => {
+		open(updateRequestFixture());
+		await screen.findByText('eu-west');
+		cm.failNext('POST', `${REQUEST_URL}/approve`, { status: 402, data: { code: 'ClientError', title: '' } });
+
+		await click('Approve and pay');
+
+		await screen.findByText('Harper Fabric needs a payment method that works before it can apply this change.');
 	});
 
 	it('shows central-manager’s reason for a 409, such as a cluster that changed since the request was prepared', async () => {

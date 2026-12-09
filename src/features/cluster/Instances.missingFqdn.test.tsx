@@ -101,7 +101,7 @@ async function renderInstances(cluster: Partial<Cluster>) {
 }
 
 function rowContaining(text: string) {
-	return screen.getByText(text).closest('tr')!;
+	return screen.getByText(text).closest('li')!;
 }
 
 describe.each([undefined, '   ', 'https://'])('Instances with an instance whose FQDN is %j', (instanceFqdn) => {
@@ -115,7 +115,7 @@ describe.each([undefined, '   ', 'https://'])('Instances with an instance whose 
 		expect(state.statusRequests).toContain('ins-1');
 
 		const addresslessRow = rowContaining('addressless');
-		expect(within((addresslessRow as HTMLTableRowElement).cells[0]).getByText('—')).toBeTruthy();
+		expect(within(addresslessRow).getAllByText('—').filter((dash) => !dash.closest('dl'))).toHaveLength(1);
 		expect(within(addresslessRow).queryByText('Direct Sign In')).toBeNull();
 		expect(within(addresslessRow).queryByText('Fabric Connect')).toBeNull();
 		expect(within(addresslessRow).getByLabelText('Status unavailable')).toBeTruthy();
@@ -139,7 +139,7 @@ describe.each([undefined, '   ', 'https://'])('Instances with an instance whose 
 			instances: [reachable, addressless] as Cluster['instances'],
 		});
 
-		const rows = screen.getAllByRole('row').slice(1);
+		const rows = within(screen.getByRole('list', { name: 'Cluster instances' })).getAllByRole('listitem');
 		expect(rows).toHaveLength(2);
 		expect(within(rows[0]).getByText('https://a.example.com:9925')).toBeTruthy();
 		expect(within(rows[1]).getAllByText('—')).toHaveLength(2);

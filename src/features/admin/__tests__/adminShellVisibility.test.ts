@@ -70,12 +70,17 @@ describe('admin section visibility', () => {
 			'apiToken:self',
 		]);
 		expect(labels(withField)).toEqual(['Hosts', 'Notifications', 'Regions']);
-		// Legacy API without staffPermissions: same carve-out via the fallback.
+		// Legacy API without staffPermissions: the fallback grants everything, so the pricing pages show too —
+		// but the SSO carve-out still hides API Tokens.
 		expect(labels(user('super_user'))).toEqual([
+			'Billing',
 			'Configuration',
+			'Grants',
 			'Hosts',
 			'Monitoring',
 			'Notifications',
+			'Plans',
+			'Promo Codes',
 			'Regions',
 			'Users',
 		]);
@@ -83,10 +88,14 @@ describe('admin section visibility', () => {
 
 	it('keeps the older pages, not API Tokens, for a legacy-API fabric_admin', () => {
 		expect(labels(user('fabric_admin'))).toEqual([
+			'Billing',
 			'Configuration',
+			'Grants',
 			'Hosts',
 			'Monitoring',
 			'Notifications',
+			'Plans',
+			'Promo Codes',
 			'Regions',
 			'Users',
 		]);

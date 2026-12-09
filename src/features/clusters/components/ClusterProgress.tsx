@@ -16,12 +16,14 @@ import { useEffect, useMemo, useState } from 'react';
 /**
  * Displays a triple segment progress bar to the user which will let them watch their instance(s) progress through:
  * 	1. Pending (Clone Pending or Clone Ready)
- * 	2. Updating (Provisioning or Cloning)
+ * 	2. Updating (Provisioning, Cloning, Draining Traffic, or Removing on a scale-down)
  * 	3. Running (Running or Updated)
  */
-export function ClusterProgress({ cluster, forceProgressBarVisible, refusalIsAnAnswer }: {
+export function ClusterProgress({ cluster, forceProgressBarVisible, expectedInstances, refusalIsAnAnswer }: {
 	cluster: Pick<Cluster, 'status' | 'id'>;
 	forceProgressBarVisible?: boolean;
+	/** What the cluster's plans add up to; instances not created yet show as pending. */
+	expectedInstances?: number;
 	/** For a viewer who may not be able to read the cluster: a 403 on its poll is neither toasted nor reported. */
 	refusalIsAnAnswer?: boolean;
 }) {
@@ -79,6 +81,27 @@ export function ClusterProgress({ cluster, forceProgressBarVisible, refusalIsAnA
 			}
 			// We'll ignore terminated or non-updated instances from the totals.
 		}
+		// A scale-up builds dedicated hosts before it creates the instances that will run on them.
+		const notCreated = Math.max(0, (expectedInstances ?? 0) - (pending + updating + running + failed));
+		if (notCreated > 0) {
+			pending += notCreated;
+			pendingCounts.Preparing = notCreated;
+		}
+		// A scale-down's leaving members stay RUNNING until each is terminated, one at a time. Running here
+		// already excludes a removed region's members, so what exceeds the plans' count is on its way out.
+		const removing = expectedInstances == null ? 0 : Math.max(0, running - expectedInstances);
+		if (removing > 0) {
+			running -= removing;
+			updating += removing;
+			updatingCounts.Removing = removing;
+			let left = removing;
+			for (const label of Object.keys(runningCounts).sort()) {
+				const taken = Math.min(left, runningCounts[label]);
+				runningCounts[label] -= taken;
+				if (runningCounts[label] === 0) { delete runningCounts[label]; }
+				left -= taken;
+			}
+		}
 		const describe = (counts: Record<string, number>) =>
 			Object.keys(counts).sort().map((label) => `${counts[label]} ${capitalizeWords(label)}`);
 		const total = pending + updating + running + failed;
@@ -94,7 +117,7 @@ export function ClusterProgress({ cluster, forceProgressBarVisible, refusalIsAnA
 				...describe(pendingCounts),
 			].join(' · '),
 		};
-	}, [clusterById]);
+	}, [clusterById, expectedInstances]);
 
 	if (!showProgress) {
 		return null;

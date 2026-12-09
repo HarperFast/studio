@@ -62,7 +62,13 @@ const plans = [
 		priceUsd: 100,
 		allowedRegionIds: ['us-small'],
 	},
-	{ id: 'self-hosted', deploymentDescription: 'Self-Hosted', performanceDescription: 'Bring your own', priceUsd: 0 },
+	{
+		id: 'self-hosted',
+		deploymentType: 'self-hosted',
+		deploymentDescription: 'Self-Hosted',
+		performanceDescription: 'Bring your own',
+		priceUsd: 0,
+	},
 ] as SchemaPlan[];
 
 beforeAll(() => {

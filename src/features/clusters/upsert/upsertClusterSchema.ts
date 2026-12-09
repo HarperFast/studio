@@ -11,10 +11,7 @@ export const specifiedAbbreviatedName = z
 		'Can only contain lowercase letters, numbers and dashes. Must not start or end with a dash.',
 	);
 
-/**
- * One region plan entry, keyed by the region id central-manager stores on the cluster: a catalog
- * tier or an organization's custom region (`oreg-…`). `quantity` only applies to the latter.
- */
+/** `quantity` applies only to an organization's custom region (`oreg-…`). */
 const RegionPlanEntrySchema = z.object({
 	regionId: z.string().nonempty('Please select a region.'),
 	quantity: z.number().int().min(1, 'At least 1.').max(MAX_REGION_PLAN_QUANTITY, `At most ${MAX_REGION_PLAN_QUANTITY}.`)
@@ -56,8 +53,13 @@ export const UpsertClusterSchema = z.object({
 		}),
 	).max(100, { error: 'A maximum of 100 instances can be added to each cluster.' }),
 
+	/** Unbound grant to claim on create; the server ignores it on edit. */
+	grantId: z.string().optional(),
+
 	recordLocks: z.boolean().optional(),
 	skipToBilling: z.boolean().optional(),
+	/** Saved with a draft for the billing redirect, so a "Keep this plan" survives it. */
+	keepPlan: z.boolean().optional(),
 	skipGtmWait: z.boolean().optional(),
 	sourceClusterId: z.string().optional(),
 	/** A `CLUSTER_PRESETS` id; Studio installs it once the new cluster's admin signs in. */

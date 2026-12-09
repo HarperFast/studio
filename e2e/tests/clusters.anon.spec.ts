@@ -170,7 +170,7 @@ const cloningCluster = (now = Date.now(), extraInstances: Record<string, unknown
 	})),
 });
 
-test('the instances table shows data-sync progress for a cloning member', async ({ page }) => {
+test('the instance cards show data-sync progress for a cloning member', async ({ page }) => {
 	const now = Date.now();
 	const smallCopies = [
 		{
@@ -191,20 +191,21 @@ test('the instances table shows data-sync progress for a cloning member', async 
 	];
 	await page.route('**/Cluster/clu-production', route => route.fulfill({ json: cloningCluster(now, smallCopies) }));
 	await page.goto('/#/org-fixture/clu-production/instances');
-	const cloningRow = page.getByRole('row').filter({ hasText: 'node-b' });
+	const instanceCards = page.getByRole('list', { name: 'Cluster instances' }).getByRole('listitem');
+	const cloningRow = instanceCards.filter({ hasText: 'node-b' });
 	await expect(cloningRow.getByText('Cloning', { exact: true })).toBeVisible();
 	await expect(cloningRow.locator('svg.lucide-refresh-cw')).toBeVisible();
 	await expect(cloningRow.getByText('Syncing data · ~12.4 of ~40 GB (31%) · last progress 3 minutes ago'))
 		.toBeVisible();
 	await expect(
-		page.getByRole('row').filter({ hasText: 'node-c' })
+		instanceCards.filter({ hasText: 'node-c' })
 			.getByText('Syncing data · ~31 MB copied · last progress 3 minutes ago', { exact: true }),
 	).toBeVisible();
 	await expect(
-		page.getByRole('row').filter({ hasText: 'node-d' })
+		instanceCards.filter({ hasText: 'node-d' })
 			.getByText('Syncing data · started 5 minutes ago', { exact: true }),
 	).toBeVisible();
-	const runningRow = page.getByRole('row').filter({ hasText: 'node-a' });
+	const runningRow = instanceCards.filter({ hasText: 'node-a' });
 	await expect(runningRow.getByText('Running', { exact: true })).toBeVisible();
 	await expect(runningRow.getByText(/Syncing data/)).toHaveCount(0);
 });
