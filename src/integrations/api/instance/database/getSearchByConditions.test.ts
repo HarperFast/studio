@@ -617,6 +617,7 @@ describe('integers past 2^53', () => {
 		expect(castFilterValue(huge, typed('BigInt'), 'cbor')).toBe(10n ** 400n);
 		expect(() => castFilterValue(huge, typed('BigInt'), 'json')).toThrow("a number can't hold it");
 		expect(castFilterValue(' 12abc', typed('BigInt'), 'cbor')).toBe(12);
+		expect(castFilterValue('+9007199254740993', typed('BigInt'), 'cbor')).toBe(PAST_2_53);
 		expect(castFilterValue('1.9', typed('Int'), 'cbor')).toBe(1);
 		expect(() => castFilterValue('abc', typed('BigInt'), 'cbor')).toThrow('does not appear to be a valid number');
 	});

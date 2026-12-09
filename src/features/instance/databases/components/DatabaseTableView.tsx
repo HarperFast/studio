@@ -501,34 +501,16 @@ export function DatabaseTableView({
 			setAdvancedFilterSeed(appliedSearchConditions);
 			return;
 		}
-		const seed: SearchCondition[] = [];
-		for (const [key, value] of Object.entries(getFilterValues())) {
-			if (!value?.length) {
-				continue;
-			}
-			try {
-				seed.push(
-					...translateColumnFilterToSearchConditions(
-						key,
-						value,
-						attributesMap[key],
-						Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
-						recordEncoding,
-					),
-				);
-			} catch {
-				// An input that doesn't parse stays in the row for the user to fix.
-			}
+		const seed = translateFilterValues(getFilterValues());
+		if (seed) {
+			setAdvancedFilterSeed(seed);
 		}
-		setAdvancedFilterSeed(seed);
 	}, [
 		appliedSearchConditions,
 		advancedFilterApplied,
 		columnFiltersForm.formState.isDirty,
 		getFilterValues,
-		attributesMap,
-		relationshipInfoMap,
-		recordEncoding,
+		translateFilterValues,
 		setAdvancedFilterSeed,
 	]);
 	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {

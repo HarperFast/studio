@@ -197,6 +197,22 @@ describe('DatabaseTableView filtering by an integer past 2^53', { timeout: 30_00
 		expect(searches()).toEqual([]);
 	});
 
+	it('opens no advanced filter without the refused value', async () => {
+		harper.search = { filters: { id: 'p2', ownerId: '9007199254740993' } };
+		connect('https://cm.example.com/Cluster/c-1/operation');
+		renderGrid();
+		const error = vi.spyOn(toast, 'error');
+		await waitFor(() => expect(error).toHaveBeenCalled(), { timeout: 10_000 });
+		error.mockClear();
+
+		const button = await screen.findByRole<HTMLButtonElement>('button', { name: /advanced filter/i });
+		await waitFor(() => expect(button.disabled).toBe(false), { timeout: 10_000 });
+		fireEvent.click(button);
+
+		expect(error).toHaveBeenCalledWith(expect.stringContaining("can't be searched exactly over this connection"));
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
 	it('keeps the filter it had when the next one is refused', async () => {
 		harper.search = { filters: { id: 'p2' } };
 		connect('https://cm.example.com/Cluster/c-1/operation');
