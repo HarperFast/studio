@@ -70,6 +70,11 @@ export interface ExtensionDataSource {
 	 * the request names; one that skipped some throws {@link PartialWriteError}, and one that wrote none throws.
 	 */
 	send(request: ExtensionRequest): Promise<unknown>;
+	/**
+	 * `operation-data`: sends a section's read of an operation its component registers, resolving with the
+	 * answer as it came. The section checks its shape (operationData.ts).
+	 */
+	readOperation(request: ExtensionRequest): Promise<unknown>;
 }
 
 export { UnconfirmedWriteError };
@@ -347,5 +352,6 @@ export function createHarperDataSource(entityId: string, instanceClient: AxiosIn
 			proveActionWritten(request, answer);
 			return answer;
 		},
+		readOperation: operation,
 	};
 }

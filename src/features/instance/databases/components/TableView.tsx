@@ -74,7 +74,8 @@ export function isImprecisePrimaryKey(value: unknown, keyType: string | undefine
 
 /**
  * The value a row is addressed by for selection and deletion, or `undefined` when it has none or
- * when its key was rounded (see `isImprecisePrimaryKey`).
+ * when its key may have been rounded (see `isImprecisePrimaryKey`). A page read as CBOR (`exactKeys`)
+ * holds every key exactly.
  *
  * `Object.hasOwn` rather than a plain property read: a table may legally declare a primary key
  * named `constructor`, `toString` or `valueOf`, and a row that doesn't carry that attribute (the
@@ -86,12 +87,13 @@ export function rowSelectionKey(
 	row: unknown,
 	primaryKey: string | undefined,
 	primaryKeyType: string | undefined,
+	exactKeys = false,
 ): unknown {
 	if (!primaryKey || typeof row !== 'object' || row === null || !Object.hasOwn(row, primaryKey)) {
 		return undefined;
 	}
 	const value = (row as Record<string, unknown>)[primaryKey];
-	return value == null || isImprecisePrimaryKey(value, primaryKeyType) ? undefined : value;
+	return value == null || (!exactKeys && isImprecisePrimaryKey(value, primaryKeyType)) ? undefined : value;
 }
 
 export interface TableRowSelection {
@@ -101,6 +103,8 @@ export interface TableRowSelection {
 	toggleAll: (keys: unknown[], selectAll: boolean) => void;
 	/** Applies one state to a whole shift-click range. */
 	setRangeSelected: (keys: unknown[], selected: boolean) => void;
+	/** The page was read as CBOR, so no key on it was rounded. */
+	exactKeys?: boolean;
 }
 
 interface BrowseDataTableProps<TData extends RowData> {
@@ -200,9 +204,9 @@ export function TableView<TData extends RowData>({
 			return [];
 		}
 		return (data ?? [])
-			.map((row) => rowSelectionKey(row, primaryKey, primaryKeyType))
+			.map((row) => rowSelectionKey(row, primaryKey, primaryKeyType, rowSelection.exactKeys))
 			.filter((key) => key !== undefined);
-	}, [isSelectable, data, primaryKey, primaryKeyType]);
+	}, [isSelectable, data, primaryKey, primaryKeyType, rowSelection?.exactKeys]);
 	const selectedOnPage = rowSelection
 		? selectableKeys.filter((key) => rowSelection.selectedKeys.has(key)).length
 		: 0;
@@ -648,7 +652,9 @@ function TableBodyRow<TData extends RowData>(
 		return visibleCells.map((cell) => <TableBodyRowCell key={cell.id} cell={cell} />);
 	}, [row, primaryKey, visibleCells]);
 
-	const selectionKey = rowSelection ? rowSelectionKey(row.original, primaryKey, primaryKeyType) : undefined;
+	const selectionKey = rowSelection
+		? rowSelectionKey(row.original, primaryKey, primaryKeyType, rowSelection.exactKeys)
+		: undefined;
 	const isSelected = selectionKey !== undefined && !!rowSelection?.selectedKeys.has(selectionKey);
 
 	return (

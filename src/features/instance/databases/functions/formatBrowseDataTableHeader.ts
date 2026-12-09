@@ -2,8 +2,8 @@ import { RelationshipCell } from '@/features/instance/databases/components/Relat
 import { ColumnInfo, columnOffer, describeColumn } from '@/features/instance/databases/functions/columnInfo';
 import { ExtraRecordAttribute } from '@/features/instance/databases/functions/extraRecordAttributes';
 import { filterSyntaxHint } from '@/features/instance/databases/functions/filterSyntaxHint';
+import { formatCellValue } from '@/features/instance/databases/functions/formatCellValue';
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
-import { summarizeNumberArray } from '@/features/instance/databases/functions/vectorAttributes';
 import { InstanceAttribute, InstanceTable } from '@/integrations/api/api.patch';
 import { CellContext, ColumnDef } from '@/lib/table';
 import { CellData, RowData, TableFeatures } from '@tanstack/react-table';
@@ -150,18 +150,10 @@ function isTimeAttribute(attribute: string) {
 
 /**
  * Default cell: objects and arrays render as JSON instead of the default renderer's
- * `[object Object]`/blank output, booleans render as text (React renders `false` as nothing), and a
- * long array of numbers, such as an embedding, as its length and first few numbers.
+ * `[object Object]`/blank output, and booleans render as text (React renders `false` as nothing).
  */
 function renderPlainCell(context: CellContext<Record<string, unknown>, unknown>) {
-	const value = context.getValue();
-	if (value == null) {
-		return null;
-	}
-	if (typeof value === 'object') {
-		return summarizeNumberArray(value) ?? JSON.stringify(value);
-	}
-	return String(value);
+	return formatCellValue(context.getValue());
 }
 
 // Default column widths (px). These are just starting points -- every column is resizable, and a

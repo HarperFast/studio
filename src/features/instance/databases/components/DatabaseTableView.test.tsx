@@ -230,6 +230,7 @@ const recordQueries = vi.hoisted(() => ({
 	enabled: [] as unknown[],
 	schemaDiscoveryEnabled: [] as unknown[],
 	searchByIdIds: [] as unknown[],
+	searchByIdEnabled: [] as unknown[],
 	searchById: undefined as
 		| { data?: unknown; isFetching: boolean; isError: boolean }
 		| undefined,
@@ -262,6 +263,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 			const isRecordLookup = options.queryKey[1] === searchByIdInvalidationKey('', '', '')[1];
 			if (isRecordLookup) {
 				recordQueries.searchByIdIds.push(options.queryKey[searchByIdInvalidationKey('', '', '').length]);
+				recordQueries.searchByIdEnabled.push(options.enabled);
 				recordQueries.searchByIdKey = options.queryKey;
 			}
 			return options.queryKey.includes('describe_table')
@@ -304,6 +306,7 @@ afterEach(() => {
 	recordQueries.enabled = [];
 	recordQueries.schemaDiscoveryEnabled = [];
 	recordQueries.searchByIdIds = [];
+	recordQueries.searchByIdEnabled = [];
 	recordQueries.searchById = undefined;
 	recordQueries.countEnabled = [];
 	recordQueries.exactCount = undefined;
@@ -1302,7 +1305,7 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
 
 		expect(editorProps.keyTooLarge).toBe(true);
-		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
+		expect(recordQueries.searchByIdEnabled.at(-1)).toBe(false);
 	});
 
 	it('treats a composite key with a rounded part the same way', () => {
@@ -1312,7 +1315,7 @@ describe('DatabaseTableView selection follows the rows on screen', () => {
 		act(() => tableViewRowClick.current!({ index: 0, original: { id: rounded } }));
 
 		expect(editorProps.keyTooLarge).toBe(true);
-		expect(recordQueries.searchByIdIds.at(-1)).toBeNull();
+		expect(recordQueries.searchByIdEnabled.at(-1)).toBe(false);
 	});
 
 	it('will not arm a delete for a row that only inherits its primary key', () => {

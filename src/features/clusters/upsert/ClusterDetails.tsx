@@ -44,6 +44,7 @@ interface ClusterDetailsProps {
 	regionLocations: SchemaRegion[] | undefined;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
+	planFittingRegionIds?: ReadonlySet<string>;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -72,6 +73,7 @@ export function ClusterDetails({
 	regionLocations,
 	regionLookup,
 	regionNameToLatencyToRegion,
+	planFittingRegionIds,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,
@@ -302,6 +304,7 @@ export function ClusterDetails({
 										regionLocations={regionLocations}
 										regionLookup={regionLookup}
 										regionNameToLatencyToRegion={regionNameToLatencyToRegion}
+										planFittingRegionIds={planFittingRegionIds}
 										organizationId={organizationId}
 										canUseCustomRegions={canUseCustomRegions}
 										canDefineCustomRegions={canDefineCustomRegions}

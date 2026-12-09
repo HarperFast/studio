@@ -1,5 +1,6 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { containsBigInt, keyIdentity } from '@/lib/keyIdentity';
 import { pluralize } from '@/lib/pluralize';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { errorHandler } from '@/react-query/queryClient';
@@ -20,6 +21,7 @@ import { isReparsedOperand, isSearchGroup, type SearchCondition, type SearchFilt
 import { searchByIdInvalidationKey } from './getSearchById';
 import { isMalformedHashes } from './incompleteWrite';
 import { namesTable } from './namesTable';
+import { postOperation, type RecordEncoding } from './recordEncoding';
 
 const INVALIDATE_OPERATION_MIN_VERSION = '5.5.0-alpha.1';
 
@@ -54,7 +56,13 @@ export function invalidateFilterLeaves(filters: readonly InvalidateFilter[]): In
 
 type InvalidateTableRecordsData =
 	& InstanceClientIdConfig
-	& { databaseName: string; tableName: string; refresh: boolean }
+	& {
+		databaseName: string;
+		tableName: string;
+		refresh: boolean;
+		/** `cbor` carries a BigInt key; JSON, the default, can't. */
+		encoding?: RecordEncoding;
+	}
 	& ({ ids: unknown[]; conditions?: never } | { conditions: InvalidateFilter[]; ids?: never });
 
 const INVALIDATE_COMPARATORS: Record<SearchCondition['search_type'], string> = {
@@ -185,21 +193,27 @@ export function describeInvalidateResult(
 }
 
 export async function invalidateTableRecords(
-	{ databaseName, tableName, ids, conditions, refresh, instanceClient }: InvalidateTableRecordsData,
+	{ databaseName, tableName, ids, conditions, refresh, instanceClient, encoding = 'json' }: InvalidateTableRecordsData,
 ) {
-	const { data } = await instanceClient.post<InvalidateTableRecordsResponse>(
-		'/',
-		{
-			operation: 'invalidate',
-			database: databaseName,
-			table: tableName,
-			...(conditions ? { conditions, operator: 'and' } : { ids }),
-			refresh,
-		},
-		// Harper bounds a refresh, and a selection by conditions, by its own operations API timeout, which can outlast
-		// Studio's default; this bound only ends a wait on a dead connection.
-		refresh || conditions ? { timeout: REFRESH_TIMEOUT_MS } : undefined,
-	);
+	const body = {
+		operation: 'invalidate',
+		database: databaseName,
+		table: tableName,
+		...(conditions ? { conditions, operator: 'and' } : { ids }),
+		refresh,
+	};
+	// Harper bounds a refresh, and a selection by conditions, by its own operations API timeout, which can outlast
+	// Studio's default; this bound only ends a wait on a dead connection.
+	const options = refresh || conditions ? { timeout: REFRESH_TIMEOUT_MS } : undefined;
+	if (encoding === 'cbor') {
+		return (await postOperation<InvalidateTableRecordsResponse>(instanceClient, body, 'cbor', options)).data;
+	}
+	if (ids?.some(containsBigInt)) {
+		throw new Error(
+			"A record's primary key is a BigInt, which this connection can only send as JSON, so no record was invalidated.",
+		);
+	}
+	const { data } = await instanceClient.post<InvalidateTableRecordsResponse>('/', body, options);
 	return data;
 }
 
@@ -236,7 +250,7 @@ export function useInvalidateTableRecords() {
 		// Harper takes, which for a filtered read has no limit.
 		onSettled: async (_data, error, { entityId, databaseName, tableName, ids }) => {
 			if (isUnansweredWrite(error)) { holdUnconfirmedRecords(queryClient, entityId, databaseName, tableName, ids); }
-			const requested = ids && new Set(ids.map((id) => JSON.stringify(id)));
+			const requested = ids && new Set(ids.map(keyIdentity));
 			const openRecord: QueryFilters = {
 				queryKey: searchByIdInvalidationKey(entityId, databaseName, tableName),
 				// A request by ids changes only the records it names.
@@ -273,7 +287,7 @@ export function useInvalidateTableRecords() {
 
 function looksUpAny(lookupKey: QueryKey, requested: Set<string>): boolean {
 	const lookupIds = lookupKey[lookupKey.length - 1];
-	return Array.isArray(lookupIds) && lookupIds.some((id) => requested.has(JSON.stringify(id)));
+	return Array.isArray(lookupIds) && lookupIds.some((id) => requested.has(id));
 }
 
 function tableLabel(databaseName: string, tableName: string): string {
@@ -384,7 +398,7 @@ export function holdUnconfirmedRecords(
 	// Built with its own gcTime rather than through a per-table default, which would outlive the hold.
 	queryClient.getQueryCache().build(queryClient, { queryKey, gcTime: Infinity });
 	queryClient.setQueryData<UnconfirmedRecords>(queryKey, (current = NO_UNCONFIRMED_RECORDS) => {
-		const keys = ids?.map((id) => JSON.stringify(id));
+		const keys = ids?.map(keyIdentity);
 		return {
 			generation: ++lastGeneration,
 			everyRecord: current.everyRecord || !keys,

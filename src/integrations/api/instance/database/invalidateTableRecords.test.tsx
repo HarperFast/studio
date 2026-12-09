@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { keyIdentity } from '@/lib/keyIdentity';
 import { describeError, mutationErrorHandler } from '@/react-query/queryClient';
+import { fakeHarperClient } from '@/test/fakeHarperClient';
 import { MutationCache, onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
@@ -93,6 +95,27 @@ describe('invalidateTableRecords', () => {
 		const post = vi.fn().mockResolvedValue({ data: { refreshed_hashes: ['a'] } });
 		await invalidateTableRecords({ ...request, instanceClient: { post } as never, ids: ['a'], refresh: true });
 		expect(post.mock.calls[0][2]).toEqual({ timeout: 300_000 });
+	});
+
+	it('sends BigInt keys, alone or inside a composite key, over CBOR', async () => {
+		const ids = [2n ** 70n, [2n ** 54n + 1n, 'a']];
+		const { client, requests } = fakeHarperClient((body) => ({ body: { invalidated_hashes: body.ids } }));
+		const data = await invalidateTableRecords({
+			...request,
+			instanceClient: client,
+			ids,
+			refresh: false,
+			encoding: 'cbor',
+		});
+		expect(data?.invalidated_hashes).toEqual(ids);
+		expect(requests).toEqual([{ cbor: true, body: expect.objectContaining({ operation: 'invalidate', ids }) }]);
+	});
+
+	it.each([[[5n]], [[['a', 5n]]]])('sends nothing when a BigInt key would have to go as JSON: %o', async (ids) => {
+		const post = vi.fn();
+		await expect(invalidateTableRecords({ ...request, instanceClient: { post } as never, ids, refresh: false }))
+			.rejects.toThrow('no record was invalidated');
+		expect(post).not.toHaveBeenCalled();
 	});
 });
 
@@ -241,7 +264,7 @@ describe('the records a request Harper did not answer may have reached', () => {
 
 		const { result } = renderHook(() => useUnconfirmedRecords(request.entityId, 'data', 'dog'), { wrapper });
 
-		expect([...result.current.keys]).toEqual(['"a"']);
+		expect([...result.current.keys]).toEqual([keyIdentity('a')]);
 		expect(result.current.everyRecord).toBe(false);
 	});
 
@@ -271,13 +294,15 @@ describe('the records a request Harper did not answer may have reached', () => {
 		});
 		const before = result.current.dog.generation;
 
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', '"a"', before));
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', '"a"', result.current.cat.generation));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', keyIdentity('a'), before));
+		act(() =>
+			releaseUnconfirmedRecord(client, request.entityId, 'data', 'cat', keyIdentity('a'), result.current.cat.generation)
+		);
 		expect(result.current.dog.readAgain.size).toBe(0);
-		expect([...result.current.cat.readAgain]).toEqual(['"a"']);
+		expect([...result.current.cat.readAgain]).toEqual([keyIdentity('a')]);
 
 		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', undefined));
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', before));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', keyIdentity('a'), before));
 		expect(result.current.dog.readAgain.size).toBe(0);
 		expect(result.current.dog.everyRecord).toBe(true);
 	});
@@ -289,13 +314,13 @@ describe('the records a request Harper did not answer may have reached', () => {
 		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a']));
 		const retired = result.current.generation;
 
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', retired));
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', keyIdentity('a'), retired));
 		expect(client.getQueryCache().find({ queryKey: holdKey })).toBeUndefined();
 		expect(result.current.keys.size).toBe(0);
 
 		act(() => holdUnconfirmedRecords(client, request.entityId, 'data', 'dog', ['a']));
-		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', '"a"', retired));
-		expect([...result.current.keys]).toEqual(['"a"']);
+		act(() => releaseUnconfirmedRecord(client, request.entityId, 'data', 'dog', keyIdentity('a'), retired));
+		expect([...result.current.keys]).toEqual([keyIdentity('a')]);
 		expect(result.current.readAgain.size).toBe(0);
 	});
 });
@@ -314,7 +339,7 @@ describe('useRecordsBeingInvalidated', () => {
 		);
 		const { result } = renderHook(() => ({
 			record: useQuery({
-				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']],
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]],
 				queryFn: async () => 'record',
 			}),
 			mutation: useInvalidateTableRecords(),
@@ -513,7 +538,10 @@ describe('the refetch after a request', () => {
 		const answers: ((record: string) => void)[] = [];
 		const lookup = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)));
 		const { result } = renderHook(() => ({
-			record: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']], queryFn: lookup }),
+			record: useQuery({
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]],
+				queryFn: lookup,
+			}),
 			mutation: useInvalidateTableRecords(),
 			pending: useRecordsBeingInvalidated('ins-1', 'data', 'dog'),
 		}), { wrapper });
@@ -537,7 +565,7 @@ describe('the refetch after a request', () => {
 	it('stays pending while the open record is read again offline, until that read lands', async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { client, wrapper } = clientWrapper();
-		const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
+		const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]];
 		let reads = 0;
 		const lookup = vi.fn(async () => (++reads === 1 ? 'before' : 'after'));
 		const { result } = renderHook(() => ({
@@ -571,7 +599,7 @@ describe('the refetch after a request', () => {
 		async (_mode, offline) => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');
 			const { client, wrapper } = clientWrapper();
-			const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
+			const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]];
 			let reads = 0;
 			const lookup = () => ++reads === 1 ? Promise.resolve('before') : new Promise<string>(() => {});
 			const { result, rerender } = renderHook(({ open }) => {
@@ -784,7 +812,7 @@ describe('the refetch after a request', () => {
 		it('settles once the open record is read again, while a grid on screen is still being read', async () => {
 			vi.spyOn(toast, 'success').mockImplementation(() => '');
 			const { client, wrapper } = clientWrapper();
-			const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
+			const recordKey = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]];
 			const lookupAnswers: ((record: string) => void)[] = [];
 			const lookup = vi.fn(() => new Promise<string>((resolve) => lookupAnswers.push(resolve)));
 			const { result } = renderHook(() => {
@@ -827,7 +855,7 @@ describe('the refetch after a request', () => {
 	it("drops a closed editor's lookup of the table, so a row reopened later is read again", async () => {
 		vi.spyOn(toast, 'success').mockImplementation(() => '');
 		const { client, wrapper } = clientWrapper();
-		const closedDog = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']];
+		const closedDog = [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]];
 		const closedCat = [...searchByIdInvalidationKey('ins-1', 'data', 'cat'), ['a']];
 		client.setQueryData(closedDog, 'before');
 		client.setQueryData(closedCat, 'cat');
@@ -851,8 +879,14 @@ describe('the refetch after a request', () => {
 		const lookupA = vi.fn(async () => 'a');
 		const lookupB = vi.fn(async () => 'b');
 		const { result } = renderHook(() => ({
-			a: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [['x', 1]]], queryFn: lookupA }),
-			b: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['b']], queryFn: lookupB }),
+			a: useQuery({
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity(['x', 1])]],
+				queryFn: lookupA,
+			}),
+			b: useQuery({
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('b')]],
+				queryFn: lookupB,
+			}),
 			mutation: useInvalidateTableRecords(),
 		}), { wrapper });
 		await vi.waitFor(() => expect(result.current.a.isSuccess && result.current.b.isSuccess).toBe(true));
@@ -947,8 +981,14 @@ describe('the refetch after a request', () => {
 		const lookupA = vi.fn(async () => 'a');
 		const lookupB = vi.fn(async () => 'b');
 		const { result } = renderHook(() => ({
-			a: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['a']], queryFn: lookupA }),
-			b: useQuery({ queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), ['b']], queryFn: lookupB }),
+			a: useQuery({
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('a')]],
+				queryFn: lookupA,
+			}),
+			b: useQuery({
+				queryKey: [...searchByIdInvalidationKey('ins-1', 'data', 'dog'), [keyIdentity('b')]],
+				queryFn: lookupB,
+			}),
 			mutation: useInvalidateTableRecords(),
 		}), { wrapper });
 		await vi.waitFor(() => expect(result.current.a.isSuccess && result.current.b.isSuccess).toBe(true));

@@ -146,9 +146,10 @@ Export JSON makes the same read and writes Harper's answer as it came
 outer brackets are checked: parsing it would hold every record beside the text, so a malformed body that is
 still bracketed downloads as it came. Its peak is the text plus the `Blob`'s copy of it.
 
-The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so an integer key, or an integer part of a
-composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded, or as `Infinity`, and may be another record's key.
-`isImprecisePrimaryKey` keeps such a row out of the selection, and the editor shows it read-only without looking it up.
+The grid's own rows don't go through `parseJsonKeepingLargeIntegers`, so on a page read as JSON an integer key, or an
+integer part of a composite key, past `Number.MAX_SAFE_INTEGER` arrives rounded, or as `Infinity`, and may be another
+record's key. `isImprecisePrimaryKey` keeps such a row out of that page's selection (`exactKeys` lifts it on a page read
+as CBOR), and the editor shows it read-only without looking it up.
 A `Float` key is exempt, since it is stored as the double it parses to, unless it overflowed to `Infinity`, which
 would be sent as `null`.
 
@@ -235,6 +236,26 @@ import took effect (`isUnansweredWrite`). A central-manager 504 on a long insert
 example, and only a re-read shows the answer. When the instance is really down, the re-reads fail
 too and add their own error toasts. That noise is cheaper than a stale grid inviting a retry that
 duplicates every record without an id.
+
+## A key from a page read as JSON may be rounded; one read as CBOR is exact
+
+JSON rounds an integer past 2^53, so a key taken from a JSON page can name another record. On a direct
+connection the grid reads its pages over CBOR ([`listEncodingFor`](functions/listEncodingFor.ts)). It reads
+JSON behind the central manager's proxy, which forwards JSON, and for a table that declares a Blob, which
+Harper can't write as CBOR (HarperFast/harper#127). A table can hold one it doesn't declare, so a CBOR read Harper
+fails on a Blob (a 500 naming it, or a dropped connection) is read again as JSON on the same connection
+(`readListFallingBackToJson`), and every page carries the encoding that read it.
+
+Opening or deleting by a key past 2^53 is refused only when the key came from a JSON page. Delete and invalidate send
+a BigInt key over CBOR, and Browse matches the records a request names by `keyIdentity`, which a BigInt can't break.
+The editor checks the encoding of the page its key was taken from (`selectedIdsEncoding` in
+[`DatabaseTableView`](components/DatabaseTableView.tsx)), not the page on screen now, because the list
+can switch encodings while the editor is open. Harper's `search_by_id` refuses a BigInt, so one is opened
+with a `search_by_conditions` equality that fails on anything but exactly that record (`searchByBigIntKey` in
+[`getSearchById.ts`](../../../integrations/api/instance/database/getSearchById.ts)). A read-back after a write
+with no verdict uses it only for a single BigInt key on a key type that can hold one (`readStored` in
+[`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)), and skips any other key past
+2^53: a number typed into Add Record may already be rounded.
 
 ## A record write with no verdict refetches the open record only when it changed
 

@@ -1,13 +1,17 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { containsBigInt } from '@/lib/keyIdentity';
 import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
 import { namesTable } from './namesTable';
 import { type ReadBackOption, settleByReadBack } from './readBackWrite';
+import { postOperation, type RecordEncoding } from './recordEncoding';
 
 interface DeleteTableRecordsData extends InstanceClientIdConfig {
 	databaseName: string;
 	tableName: string;
 	hashValues: unknown[];
+	/** `cbor` carries a BigInt key; JSON, the default, can't. */
+	encoding?: RecordEncoding;
 }
 
 export interface DeleteTableRecordsResponse {
@@ -56,14 +60,18 @@ export function describeIncompleteDelete(
 }
 
 export async function deleteTableRecords(
-	{ databaseName, tableName, hashValues, instanceClient }: DeleteTableRecordsData,
+	{ databaseName, tableName, hashValues, instanceClient, encoding = 'json' }: DeleteTableRecordsData,
 ) {
-	const { data } = await instanceClient.post<DeleteTableRecordsResponse>('/', {
-		operation: 'delete',
-		database: databaseName,
-		table: tableName,
-		hash_values: hashValues,
-	});
+	const body = { operation: 'delete', database: databaseName, table: tableName, hash_values: hashValues };
+	if (encoding === 'cbor') {
+		return (await postOperation<DeleteTableRecordsResponse>(instanceClient, body, 'cbor')).data;
+	}
+	if (hashValues.some(containsBigInt)) {
+		throw new Error(
+			"A record's primary key is a BigInt, which this connection can only send as JSON, so nothing was deleted.",
+		);
+	}
+	const { data } = await instanceClient.post<DeleteTableRecordsResponse>('/', body);
 	return data;
 }
 

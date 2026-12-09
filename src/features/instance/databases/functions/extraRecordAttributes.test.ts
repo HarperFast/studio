@@ -18,6 +18,17 @@ describe('extraRecordAttributes', () => {
 		]);
 	});
 
+	// A list read over CBOR carries these natively; over JSON they arrive as a number, a string or an object.
+	it('names a BigInt, a Date and bytes as Harper types them', () => {
+		const rows = [{ id: 1, big: 2n ** 60n, when: new Date(5), bin: new Uint8Array([1]), map: new Map() }];
+		expect(extraRecordAttributes(rows, known)).toEqual([
+			{ attribute: 'big', type: 'BigInt' },
+			{ attribute: 'when', type: 'Date' },
+			{ attribute: 'bin', type: 'Bytes' },
+			{ attribute: 'map', type: 'Any' },
+		]);
+	});
+
 	it('reads the type off the first value that is not null', () => {
 		const rows = [
 			{ id: 1, count: null, ratio: 0.5, flag: false, tags: ['x'] },

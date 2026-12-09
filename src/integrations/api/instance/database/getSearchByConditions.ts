@@ -11,6 +11,7 @@ import {
 import { autoCast } from '@/lib/casting/autoCast';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
+import { postOperation, readListFallingBackToJson, type RecordEncoding } from './recordEncoding';
 
 interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	enabled: boolean;
@@ -26,6 +27,7 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	/** Set only once the user has agreed to a filter no index can answer (see `fullScanAttributes`). */
 	allowFullScan?: boolean;
 	responseType?: ResponseType;
+	encoding?: RecordEncoding;
 }
 
 export type SearchComparator =
@@ -91,6 +93,7 @@ export function getSearchByConditionsOptions(params: GetSearchByConditionsParams
 		pageSize,
 		onlyIfCached,
 		getAttributes,
+		encoding = 'json',
 	} = params;
 	// starts_with, equals, etc
 	return queryOptions({
@@ -107,6 +110,7 @@ export function getSearchByConditionsOptions(params: GetSearchByConditionsParams
 			pageSize || 0,
 			onlyIfCached,
 			getAttributes ?? null,
+			encoding,
 		] as const,
 		staleTime: 60_000,
 		gcTime: 5_000,
@@ -118,6 +122,7 @@ export function getSearchByConditionsOptions(params: GetSearchByConditionsParams
 export interface SearchByConditionsPage<T> {
 	data: T[];
 	hasNextPage: boolean;
+	encoding: RecordEncoding;
 }
 
 /**
@@ -127,8 +132,12 @@ export interface SearchByConditionsPage<T> {
 export async function getSearchByConditionsPage<T = Record<string, unknown>>(
 	params: Omit<GetSearchByConditionsParams, 'enabled'>,
 ): Promise<SearchByConditionsPage<T>> {
-	const { data } = await getSearchByConditions<T>({ ...params, limit: params.pageSize + 1 });
-	return { data: data.slice(0, params.pageSize), hasNextPage: data.length > params.pageSize };
+	const { result: { data }, encoding } = await readListFallingBackToJson(
+		params.instanceClient,
+		params.encoding ?? 'json',
+		(attempt) => getSearchByConditions<T>({ ...params, limit: params.pageSize + 1, encoding: attempt }),
+	);
+	return { data: data.slice(0, params.pageSize), hasNextPage: data.length > params.pageSize, encoding };
 }
 
 export function getSearchByConditions<T = Record<string, unknown>>({
@@ -144,26 +153,26 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 	getAttributes,
 	allowFullScan,
 	responseType,
+	encoding = 'json',
 }: Omit<GetSearchByConditionsParams, 'enabled'> & { limit?: number }) {
-	return instanceClient.post<T[]>(
-		'/',
-		{
-			operation: 'search_by_conditions',
-			get_attributes: getAttributes ?? ['*'],
-			database: databaseName,
-			table: tableName,
-			conditions: conditions!,
-			sort: sort.attribute.length ? sort : undefined,
-			offset: pageIndex * pageSize,
-			limit,
-			// Harper's operations API scans without it (Harper 5's ResourceBridge passes
-			// `allowFullScan: true` itself); it carries the user's consent on the wire all the same.
-			allowFullScan: allowFullScan || undefined,
-			onlyIfCached: onlyIfCached,
-			noCacheStore: onlyIfCached,
-		} satisfies SearchByConditionsRequest,
-		{ timeout: 0, responseType },
-	);
+	const body = {
+		operation: 'search_by_conditions',
+		get_attributes: getAttributes ?? ['*'],
+		database: databaseName,
+		table: tableName,
+		conditions: conditions!,
+		sort: sort.attribute.length ? sort : undefined,
+		offset: pageIndex * pageSize,
+		limit,
+		// Harper's operations API scans without it (Harper 5's ResourceBridge passes
+		// `allowFullScan: true` itself); it carries the user's consent on the wire all the same.
+		allowFullScan: allowFullScan || undefined,
+		onlyIfCached: onlyIfCached,
+		noCacheStore: onlyIfCached,
+	} satisfies SearchByConditionsRequest;
+	return encoding === 'cbor'
+		? postOperation<T[]>(instanceClient, body, 'cbor', { timeout: 0 })
+		: instanceClient.post<T[]>('/', body, { timeout: 0, responseType });
 }
 
 const reparsedOperands = new WeakSet<SearchCondition>();

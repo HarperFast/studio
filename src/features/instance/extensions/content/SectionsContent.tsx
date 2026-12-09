@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import {
+	checkOperationRead,
 	checkPageRequest,
 	declaredDataSource,
 	describePageRequest,
@@ -43,13 +44,18 @@ import type {
 	ExtensionField,
 	ExtensionSection,
 	FormSection,
+	OperationSource,
+	OperationTableSection,
 	StatsSection,
+	StatValue,
 	TableSection,
 	UnsupportedNotice,
 } from '@/features/instance/extensions/manifest';
+import { operationRequest, readOperationRows, readStatValue } from '@/features/instance/extensions/operationData';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import type { ColumnDef } from '@/lib/table';
+import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -65,7 +71,7 @@ import {
 	ShieldOffIcon,
 	TriangleAlertIcon,
 } from 'lucide-react';
-import { Component, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Component, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 interface SectionProps {
@@ -162,7 +168,9 @@ function SectionView({ section, ...props }: SectionProps & { section: ExtensionS
 		case 'stats':
 			return <StatsView section={section} {...props} />;
 		case 'table':
-			return <TableView section={section} {...props} />;
+			return section.source
+				? <OperationTableView section={section} {...props} />
+				: <TableView section={section} {...props} />;
 		case 'form':
 			return <FormView section={section} {...props} />;
 		case 'actions':
@@ -196,25 +204,88 @@ export function UnsupportedNoticeCard({ notice, subject, title }: {
 	);
 }
 
-/** In place of a section that reads a table its page doesn't declare, which Studio won't send. */
-function UndeclaredReadCard({ title, database, table }: { title?: string; database: string; table: string }) {
+/** In place of a section whose read Studio won't send: an undeclared table or operation, or one the role can't run. */
+function UnreadCard({ title, reason, detail }: { title?: string; reason: string; detail?: string }) {
 	return (
 		<Card role="note" className="py-4 border border-dashed bg-muted/40 shadow-none ring-0">
 			<CardContent className="flex items-start gap-3 px-4 text-muted-foreground">
 				<ShieldOffIcon className="size-5 shrink-0 mt-0.5" aria-hidden />
 				<div className="grid gap-0.5 min-w-0">
 					{title && <h2 className="text-sm font-semibold text-foreground">{title}</h2>}
-					<p className="text-sm font-medium break-words">{describeUndeclared(database, table, 'read')}</p>
-					<p className="text-xs">Studio loads only the tables a page lists in its access.</p>
+					<p className="text-sm font-medium break-words">{reason}</p>
+					{detail && <p className="text-xs">{detail}</p>}
 				</div>
 			</CardContent>
 		</Card>
 	);
 }
 
+/** In place of a section that reads a table its page doesn't declare, which Studio won't send. */
+function UndeclaredReadCard({ title, database, table }: { title?: string; database: string; table: string }) {
+	return (
+		<UnreadCard
+			title={title}
+			reason={describeUndeclared(database, table, 'read')}
+			detail="Studio loads only the tables a page lists in its access."
+		/>
+	);
+}
+
 /** Everything read from one table, so a write refreshes its rows, its counts and its records together. */
 function tableQueryKey(dataSource: ExtensionDataSource, database: string, table: string) {
 	return [dataSource.id, 'extension-table', database, table] as const;
+}
+
+/**
+ * `operation-data`: one operation's answer to one request, so sections reading the same operation with the
+ * same args share a single read. Under the data source's id, so an action's success reads it again too.
+ */
+function operationQueryKey(dataSource: ExtensionDataSource, source: Omit<OperationSource, 'path'>) {
+	return [dataSource.id, 'extension-operation', operationRequest(source)] as const;
+}
+
+/**
+ * `operation-data`: how a section with `refreshSeconds` reads again. React Query skips a timed read while
+ * the page is hidden (`refetchIntervalInBackground` is off) and reads at once when it is shown again if the
+ * last read is older than the interval. A 403 stops the timer and a 400 or 5xx slows it
+ * (`pollUnlessForbidden`), and a read failing on every tick would toast on every tick, so the section shows
+ * its failures itself.
+ */
+function refreshOptions(refreshSeconds: number | undefined) {
+	if (refreshSeconds === undefined) {
+		return {};
+	}
+	const interval = refreshSeconds * 1000;
+	return {
+		refetchInterval: pollUnlessForbidden(interval),
+		refetchIntervalInBackground: false,
+		staleTime: interval,
+		retry: retryUnlessRejected(),
+		meta: { reportsOwnFailure: true },
+	};
+}
+
+/**
+ * `operation-data`: a section's read of a registered operation, through the declared data source (which
+ * refuses what {@link checkOperationRead} does). `select` checks the answer's shape for this section, and a
+ * throw there is this section's error, not the read's.
+ */
+function useOperationRead<T>(
+	dataSource: ExtensionDataSource,
+	source: Omit<OperationSource, 'path'>,
+	refreshSeconds: number | undefined,
+	select: (answer: unknown) => T,
+) {
+	return useQuery({
+		queryKey: operationQueryKey(dataSource, source),
+		queryFn: () => dataSource.readOperation(operationRequest(source)),
+		select,
+		// As long as a table's rows, unless the section refreshes.
+		staleTime: 60_000,
+		// Drawn in the section's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
+		...refreshOptions(refreshSeconds),
+	});
 }
 
 /**
@@ -268,6 +339,7 @@ function useTableRows(
 	table: string,
 	primaryKey: string,
 	attributes: readonly string[],
+	refreshSeconds: number | undefined,
 ) {
 	return useQuery({
 		queryKey: [...tableQueryKey(dataSource, database, table), 'rows', primaryKey, attributes],
@@ -275,7 +347,21 @@ function useTableRows(
 		// As long as Browse's reads: up to 1,001 rows shouldn't be read again on every refocus. The page's own
 		// writes invalidate it, and Refresh refetches regardless.
 		staleTime: 60_000,
+		// Drawn in the section's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
+		...refreshOptions(refreshSeconds),
 	});
+}
+
+/** A table section's columns, each drawn from its own attribute in its format. */
+function useRecordColumns(columns: ExtensionColumn[]): ColumnDef<ExtensionRecord>[] {
+	return useMemo(() =>
+		columns.map((column) => ({
+			id: column.attribute,
+			header: column.label,
+			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)),
+			cell: ({ row }) => <FormattedCell column={column} value={attributeValue(row.original, column.attribute)} />,
+		})), [columns]);
 }
 
 /** What a table section shows or edits, so a row carries nothing else (a page cache's rendered HTML, say). */
@@ -342,10 +428,10 @@ function pickFields(fields: ExtensionField[], primaryKey: string, values: Extens
 }
 
 /** In place of what a read would have drawn, so a failed read never looks like an empty table or record. */
-function ReadError({ error, database, table, retrying, onRetry }: {
+function ReadError({ error, subject, retrying, onRetry }: {
 	error: unknown;
-	database: string;
-	table: string;
+	/** What Studio couldn't load: `database.table`, or an operation's answer. */
+	subject: string;
 	retrying: boolean;
 	onRetry: () => void;
 }) {
@@ -357,7 +443,7 @@ function ReadError({ error, database, table, retrying, onRetry }: {
 			<div className="flex items-start gap-2 min-w-0">
 				<CircleAlertIcon className="size-4 shrink-0 mt-0.5 text-destructive" aria-hidden />
 				<div className="grid gap-0.5 min-w-0">
-					<p className="text-sm font-medium text-destructive">Studio couldn't load {database}.{table}</p>
+					<p className="text-sm font-medium text-destructive">Studio couldn't load {subject}</p>
 					<p className="text-xs text-muted-foreground break-words">{describeError(error).message}</p>
 				</div>
 			</div>
@@ -374,23 +460,18 @@ function formatCount({ count, bound }: ExtensionCount): string {
 	return bound === 'at-least' ? `${text}+` : bound === 'estimate' ? `~${text}` : text;
 }
 
-function StatsView({ section, dataSource, access }: SectionProps & { section: StatsSection }) {
+function StatsView({ section, ...props }: SectionProps & { section: StatsSection }) {
 	return (
 		<div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-			{section.items.map((item) => (
-				<Card key={item.label} className="py-4">
+			{/* Keyed by place as well, since two items may share a label. */}
+			{section.items.map((item, index) => (
+				<Card key={`${index}:${item.label}`} className="py-4">
 					<CardContent className="flex items-center gap-3 px-4">
 						{item.icon && <ExtensionIcon name={item.icon} className="size-5 text-muted-foreground" />}
-						<div>
+						<div className="min-w-0">
 							<div className="text-xs text-muted-foreground">{item.label}</div>
-							<div className="text-2xl font-semibold">
-								{item.value.kind === 'static'
-									? item.value.value
-									: item.value.kind === 'unsupported'
-									? <StatDash reason={item.value.reason} />
-									: isDeclared(access, item.value.database, item.value.table, 'read')
-									? <CountValue value={item.value} dataSource={dataSource} />
-									: <StatDash reason={describeUndeclared(item.value.database, item.value.table, 'read')} />}
+							<div className="text-2xl font-semibold break-words">
+								<StatValueView value={item.value} refreshSeconds={section.refreshSeconds} {...props} />
 							</div>
 						</div>
 					</CardContent>
@@ -398,6 +479,28 @@ function StatsView({ section, dataSource, access }: SectionProps & { section: St
 			))}
 		</div>
 	);
+}
+
+function StatValueView({ value, refreshSeconds, dataSource, permission, access }: SectionProps & {
+	value: StatValue;
+	refreshSeconds: number | undefined;
+}) {
+	switch (value.kind) {
+		case 'static':
+			return value.value;
+		case 'unsupported':
+			return <StatDash reason={value.reason} />;
+		case 'count':
+			return isDeclared(access, value.database, value.table, 'read')
+				? <CountValue value={value} dataSource={dataSource} refreshSeconds={refreshSeconds} />
+				: <StatDash reason={describeUndeclared(value.database, value.table, 'read')} />;
+		case 'operation': {
+			const verdict = checkOperationRead(permission, access, operationRequest(value));
+			return verdict.allowed
+				? <OperationValue value={value} dataSource={dataSource} refreshSeconds={refreshSeconds} />
+				: <StatDash reason={asSentence(verdict.reason)} />;
+		}
+	}
 }
 
 function StatDash({ reason }: { reason: string }) {
@@ -408,18 +511,59 @@ function StatDash({ reason }: { reason: string }) {
 	);
 }
 
-function CountValue({ value, dataSource }: {
-	value: Extract<StatsSection['items'][number]['value'], { kind: 'count' }>;
+/**
+ * A value read before, drawn muted with why Studio couldn't read it again, so a refreshing stat whose
+ * reads now fail never passes off its last value as current.
+ */
+function StaleValue({ value, error }: { value: ReactNode; error: unknown }) {
+	return (
+		<>
+			<span className="text-muted-foreground">{value}</span>
+			<span className="mt-1 flex items-start gap-1 text-xs font-normal text-destructive break-words">
+				<TriangleAlertIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden />
+				<span>Out of date: Studio couldn't read it again. {describeError(error).message}</span>
+			</span>
+		</>
+	);
+}
+
+function CountValue({ value, dataSource, refreshSeconds }: {
+	value: Extract<StatValue, { kind: 'count' }>;
 	dataSource: ExtensionDataSource;
+	refreshSeconds: number | undefined;
 }) {
-	const { data, isError } = useQuery({
+	const { data, isError, error } = useQuery({
 		queryKey: [...tableQueryKey(dataSource, value.database, value.table), 'count', value.where ?? null],
 		queryFn: () => dataSource.count(value.database, value.table, value.where),
+		// Drawn in the stat's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
+		...refreshOptions(refreshSeconds),
 	});
 	if (!data) {
-		return <span className="text-muted-foreground">{isError ? '—' : '…'}</span>;
+		return isError
+			? <StatDash reason={describeError(error).message} />
+			: <span className="text-muted-foreground">…</span>;
 	}
-	return formatCount(data);
+	return isError ? <StaleValue value={formatCount(data)} error={error} /> : formatCount(data);
+}
+
+/** `operation-data`: one value from a registered operation's answer, as text, or a dash saying why not. */
+function OperationValue({ value, dataSource, refreshSeconds }: {
+	value: Extract<StatValue, { kind: 'operation' }>;
+	dataSource: ExtensionDataSource;
+	refreshSeconds: number | undefined;
+}) {
+	const select = useCallback((answer: unknown) => readStatValue(answer, value), [value]);
+	const { data, isError, error } = useOperationRead(dataSource, value, refreshSeconds, select);
+	if (!data) {
+		return isError
+			? <StatDash reason={describeError(error).message} />
+			: <span className="text-muted-foreground">…</span>;
+	}
+	if (!('text' in data)) {
+		return <StatDash reason={data.problem} />;
+	}
+	return isError ? <StaleValue value={data.text} error={error} /> : data.text;
 }
 
 /** A section's table is loaded only when its page declares reading it. */
@@ -455,6 +599,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 		section.table,
 		primaryKey,
 		attributes,
+		section.refreshSeconds,
 	);
 	// Kept after close so the dialog keeps its content while it animates out; `opened` gives each opening
 	// fresh form state, even for the same record.
@@ -467,13 +612,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 		setDialogOpen(true);
 	};
 
-	const columns = useMemo<ColumnDef<ExtensionRecord>[]>(() =>
-		section.columns.map((column) => ({
-			id: column.attribute,
-			header: column.label,
-			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)),
-			cell: ({ row }) => <FormattedCell column={column} value={attributeValue(row.original, column.attribute)} />,
-		})), [section.columns]);
+	const columns = useRecordColumns(section.columns);
 
 	return (
 		<section>
@@ -509,8 +648,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 				<div className={data ? 'mb-2' : undefined}>
 					<ReadError
 						error={error}
-						database={section.database}
-						table={section.table}
+						subject={`${section.database}.${section.table}`}
 						retrying={isFetching}
 						onRetry={() => refetch()}
 					/>
@@ -550,6 +688,61 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 					canDelete={editing !== 'new' && canDelete}
 					onClose={() => setDialogOpen(false)}
 				/>
+			)}
+		</section>
+	);
+}
+
+/** `operation-data`: a table read from a registered operation, sent only when its page declares it. */
+function OperationTableView(props: SectionProps & { section: OperationTableSection }) {
+	const { section, permission, access } = props;
+	const verdict = checkOperationRead(permission, access, operationRequest(section.source));
+	return verdict.allowed
+		? <ReadableOperationTable {...props} />
+		: <UnreadCard title={section.title} reason={asSentence(verdict.reason)} />;
+}
+
+function ReadableOperationTable({ section, dataSource }: SectionProps & { section: OperationTableSection }) {
+	const select = useCallback((answer: unknown) => readOperationRows(answer, section.source), [section.source]);
+	const { data, isFetching, isError, error, refetch } = useOperationRead(
+		dataSource,
+		section.source,
+		section.refreshSeconds,
+		select,
+	);
+	const columns = useRecordColumns(section.columns);
+	return (
+		<section>
+			<SectionHeading title={section.title} description={section.description}>
+				{data?.truncated && (
+					<Badge variant="outline" title="Search and paging cover only the rows shown">
+						First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
+					</Badge>
+				)}
+			</SectionHeading>
+			{isError && (
+				<div className={data ? 'mb-2' : undefined}>
+					<ReadError
+						error={error}
+						subject={`the ${section.source.operation} operation's answer`}
+						retrying={isFetching}
+						onRetry={() => refetch()}
+					/>
+				</div>
+			)}
+			{(!isError || data) && (
+				<SimpleBrowseDataTable
+					columns={columns}
+					data={data?.records ?? []}
+					isFetching={isFetching}
+					filter={{ label: `Search ${section.title?.toLowerCase() ?? 'records'}` }}
+					paginated
+				>
+					<Button variant="defaultOutline" onClick={() => refetch()} disabled={isFetching}>
+						<RefreshCwIcon />
+						<span className="hidden lg:inline-block">Refresh</span>
+					</Button>
+				</SimpleBrowseDataTable>
 			)}
 		</section>
 	);
@@ -771,8 +964,7 @@ function DeclaredFormView({ section, dataSource, permission, access }: SectionPr
 				{isError && (
 					<ReadError
 						error={error}
-						database={section.database}
-						table={section.table}
+						subject={`${section.database}.${section.table}`}
 						retrying={isFetching}
 						onRetry={() => refetch()}
 					/>
@@ -844,7 +1036,10 @@ function ActionsView({ section, ...props }: SectionProps & { section: ActionsSec
 		<section>
 			<SectionHeading title={section.title} description={section.description} />
 			<div className="flex flex-wrap gap-2">
-				{section.actions.map((action) => <ActionButton key={action.label} action={action} {...props} />)}
+				{/* Keyed by place as well, since two actions may share a label. */}
+				{section.actions.map((action, index) => (
+					<ActionButton key={`${index}:${action.label}`} action={action} {...props} />
+				))}
 			</div>
 		</section>
 	);

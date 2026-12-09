@@ -35,7 +35,8 @@ A tier with `allowedRegionIds` takes one region, and the form corrects that regi
 which includes the moment a second region is removed. A custom region is never corrected, since the allow-list describes
 the catalog. The correction keeps the chosen region, matching the catalog entry's name for the stored region id, and
 moves only its latency when the tier offers that region at all. It falls back to the default region only when the tier
-offers nothing there (#1275).
+offers nothing there (#1275). Room for the plan ranks within each step, never across them: a full latency in the chosen
+region beats another region with room, and the form's capacity error then asks for the choice.
 
 Central manager refuses a cluster update that leaves every region the cluster runs in while adding another, so moving a
 cluster takes two saves. It matches a catalog region by name, whatever its latency tier, and a custom region by id
