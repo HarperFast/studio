@@ -1,22 +1,31 @@
 import { ContactUs } from '@/components/ContactUs';
 import { ErrorComponent } from '@/components/ErrorComponent';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
 import { OrganizationRegionFormModal } from '@/features/admin/organizationRegions/components/OrganizationRegionFormModal';
 import { SchemaCloudInstanceTypes, SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { OrganizationRegion } from '@/integrations/api/api.patch';
-import { MapPinnedIcon, PlusIcon } from 'lucide-react';
+import { MapPinnedIcon, PencilIcon, PlusIcon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useFieldArray, UseFormReturn } from 'react-hook-form';
 import { toast } from 'sonner';
 import { RegionFormInputs } from './components/RegionFormInputs';
 import { PremiumOnlyRegions } from './lib/calculatePremiumOnlyRegions';
 import { UsageScale } from './lib/calculateUsageScale';
-import { regionCohortKey, RegionLookup } from './lib/regionLookup';
+import { regionCohortKey, RegionLookup, ResolvedRegion } from './lib/regionLookup';
 import { RegionPlanEntry, UpsertClusterSchemaType } from './upsertClusterSchema';
 
 interface ClusterRegionsProps {
+	/** Lock the region set: the plan prescribes it, so changing it can only be refused. */
+	disabled?: boolean;
+	/** Why the rows are locked; the plan-change wording is the default. */
+	disabledReason?: string;
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	regionLocations: SchemaRegion[] | undefined;
+	/** Regions a row may pick; the rest are shown but cannot be chosen or added. */
+	allowedRegionIds?: string[];
+	/** A trial voucher's region allow-list. It bounds custom regions too, unlike the plan's catalog list. */
+	grantRegionIds?: string[] | null;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
 	planFittingRegionIds?: ReadonlySet<string>;
@@ -34,8 +43,12 @@ interface ClusterRegionsProps {
 }
 
 export function ClusterRegions({
+	disabled,
+	disabledReason,
 	form,
 	regionLocations,
+	allowedRegionIds,
+	grantRegionIds,
 	regionLookup,
 	regionNameToLatencyToRegion,
 	planFittingRegionIds,
@@ -58,8 +71,8 @@ export function ClusterRegions({
 	});
 
 	const nextAvailableRegionToAdd = useMemo<RegionPlanEntry | null>(() => {
-		if (!totalPrice) {
-			// Free plans can only add a single region.
+		if (!totalPrice || disabled) {
+			// Free plans — and any plan whose region set is fixed — get a single region.
 			return null;
 		}
 		const selectedCohorts = new Set(
@@ -68,8 +81,10 @@ export function ClusterRegions({
 				return region ? regionCohortKey(region) : null;
 			}),
 		);
-		const nextCatalogRegion = regionLocations?.find(r =>
-			!selectedCohorts.has(r.region) && (!planFittingRegionIds || planFittingRegionIds.has(r.id))
+		const nextCatalogRegion = regionLocations?.find(catalogRegion =>
+			!selectedCohorts.has(catalogRegion.region)
+			&& (!allowedRegionIds?.length || allowedRegionIds.includes(catalogRegion.id))
+			&& (!planFittingRegionIds || planFittingRegionIds.has(catalogRegion.id))
 		);
 		if (nextCatalogRegion) {
 			return { regionId: nextCatalogRegion.id };
@@ -78,14 +93,24 @@ export function ClusterRegions({
 			for (const region of regionLookup.values()) {
 				if (
 					region.kind === 'organization' && region.active && region.instanceCount > 0
-					&& !selectedCohorts.has(region.id)
+					&& !selectedCohorts.has(region.id) && (!grantRegionIds || grantRegionIds.includes(region.id))
 				) {
 					return { regionId: region.id, quantity: 1 };
 				}
 			}
 		}
 		return null;
-	}, [canUseCustomRegions, planFittingRegionIds, regionLocations, regionLookup, selectedRegionPlans, totalPrice]);
+	}, [
+		allowedRegionIds,
+		canUseCustomRegions,
+		disabled,
+		grantRegionIds,
+		planFittingRegionIds,
+		regionLocations,
+		regionLookup,
+		selectedRegionPlans,
+		totalPrice,
+	]);
 
 	const onAddARegionClick = useCallback(() => {
 		if (nextAvailableRegionToAdd) {
@@ -94,17 +119,34 @@ export function ClusterRegions({
 		}
 	}, [form, nextAvailableRegionToAdd, regionPlansFieldArray]);
 
-	const [definingCustomRegion, setDefiningCustomRegion] = useState(false);
-	// Defining a region only adds it to the picker's Custom regions group: staff define as many as
-	// the organization needs, then choose which ones this cluster deploys.
+	const [regionModalOpen, setRegionModalOpen] = useState(false);
+	const [editingRegion, setEditingRegion] = useState<OrganizationRegion | null>(null);
+	const openRegionModal = useCallback((region: OrganizationRegion | null) => {
+		setEditingRegion(region);
+		setRegionModalOpen(true);
+	}, []);
+	// Defining never edits the rows: staff choose which custom regions this cluster deploys.
 	const onCustomRegionSaved = useCallback((region: OrganizationRegion) => {
 		toast.success(`${region.name} is ready to pick under Custom regions`);
 	}, []);
+	const onCustomRegionEdited = useCallback((region: OrganizationRegion) => {
+		toast.success(`${region.name} saved`);
+	}, []);
+	// Every one the organization owns, inactive included so it can be turned back on; not only this
+	// cluster's, since a region nobody has deployed yet is the one whose shape can still change.
+	const organizationRegions = useMemo(
+		() =>
+			[...regionLookup.values()]
+				.filter((region): region is Extract<ResolvedRegion, { kind: 'organization' }> => region.kind === 'organization')
+				.sort((a, b) => a.name.localeCompare(b.name)),
+		[regionLookup],
+	);
 
 	const offersCustomRegion = lockedOrganizationRegionIds.length > 0 || canDefineCustomRegions
 		|| (canUseCustomRegions
 			&& [...regionLookup.values()].some(region =>
 				region.kind === 'organization' && region.active && region.instanceCount > 0
+				&& (!grantRegionIds || grantRegionIds.includes(region.id))
 			));
 	if (!regionLocations?.length && !offersCustomRegion) {
 		return (
@@ -131,27 +173,36 @@ export function ClusterRegions({
 			{regionPlansFieldArray.fields.map((field, index) => (
 				<RegionFormInputs
 					control={form.control}
+					disabled={disabled}
 					fieldArray={regionPlansFieldArray}
 					form={form}
 					index={index}
 					key={field.id}
 					regionLookup={regionLookup}
 					regionNameToLatencyToRegion={regionNameToLatencyToRegion}
+					allowedRegionIds={allowedRegionIds}
 					planFittingRegionIds={planFittingRegionIds}
 					premiumOnlyRegions={premiumOnlyRegions}
 					usageScale={usageScale}
 					selectedPlan={selectedPlan}
 					isEnterprise={isEnterprise}
 					cloudProvider={cloudProvider}
-					organizationId={organizationId}
+					grantRegionIds={grantRegionIds}
 					canUseCustomRegions={canUseCustomRegions}
 					lockedOrganizationRegionIds={lockedOrganizationRegionIds}
 					selectedRegionIds={selectedRegionPlans.map(entry => entry.regionId)}
 				/>
 			))}
 
-			{(nextAvailableRegionToAdd || canDefineCustomRegions) && (
-				<div className="md:col-span-6 col-span-3 flex flex-wrap gap-3">
+			{disabled && (
+				<p className="md:col-span-6 col-span-3 text-xs font-light text-muted-foreground">
+					{disabledReason
+						?? 'Your region stays as it is while you change plans. Once the new plan is active you can add or move regions.'}
+				</p>
+			)}
+
+			{(nextAvailableRegionToAdd || (canDefineCustomRegions && !disabled)) && (
+				<div className="md:col-span-6 col-span-3 grid gap-3 sm:flex sm:flex-wrap">
 					{nextAvailableRegionToAdd && (
 						<Button
 							type="button"
@@ -162,24 +213,45 @@ export function ClusterRegions({
 							Add Additional Region Usage
 						</Button>
 					)}
-					{canDefineCustomRegions && (
+					{canDefineCustomRegions && !disabled && (
 						<Button
 							type="button"
 							variant="outline"
-							onClick={() => setDefiningCustomRegion(true)}
+							onClick={() => openRegionModal(null)}
 						>
 							<MapPinnedIcon />
 							Define custom region
 						</Button>
 					)}
+					{canDefineCustomRegions && !disabled && organizationRegions.length > 0 && (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button type="button" variant="outline">
+									<PencilIcon />
+									Edit custom region
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="start">
+								{organizationRegions.map((region) => (
+									<DropdownMenuItem
+										key={region.id}
+										onSelect={() => openRegionModal(region.source)}
+									>
+										{region.active ? region.name : `${region.name} (inactive)`}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					)}
 				</div>
 			)}
 			{canDefineCustomRegions && (
 				<OrganizationRegionFormModal
-					open={definingCustomRegion}
-					onOpenChange={setDefiningCustomRegion}
+					open={regionModalOpen}
+					onOpenChange={setRegionModalOpen}
 					organizationId={organizationId}
-					onSaved={onCustomRegionSaved}
+					region={editingRegion}
+					onSaved={editingRegion ? onCustomRegionEdited : onCustomRegionSaved}
 				/>
 			)}
 		</>

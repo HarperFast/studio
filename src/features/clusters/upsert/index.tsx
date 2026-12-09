@@ -4,10 +4,12 @@ import { Loading } from '@/components/Loading';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { SubNavSimpleLayout } from '@/components/SubNavSimpleLayout';
 import { deletedClusterStatuses } from '@/config/clusterStatuses';
+import { hobbyistPlanId, regionFrozenPlanIds } from '@/config/constants';
 import { getOrganizationRegionsQueryOptions } from '@/features/admin/organizationRegions/queries/getOrganizationRegions';
 import { ClusterPageLayout } from '@/features/cluster/components/ClusterPageLayout';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { getPlanTypesOptions } from '@/features/cluster/queries/getPlanTypesQuery';
+import { describeGrantExpiry, HOBBYIST_UPGRADE, KEEP_PLAN_UPGRADE } from '@/features/clusters/lib/grantExpiry';
 import { getHarperVersionsOptions, HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { getRegionLocationsOptions } from '@/features/clusters/queries/getRegionLocationsQuery';
 import { useStaffPermission } from '@/hooks/useAuth';
@@ -20,7 +22,7 @@ import { byInstanceFqdnThenPort } from '@/lib/arrays/sort/byInstanceFqdnThenPort
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { useQuery } from '@tanstack/react-query';
-import { useParams, useRouteContext } from '@tanstack/react-router';
+import { useParams, useRouteContext, useSearch } from '@tanstack/react-router';
 import { ReactNode, useCallback, useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -31,6 +33,7 @@ import { buildUpgradeVersionOptions } from './lib/buildUpgradeVersionOptions';
 import {
 	calculateDefaultDeploymentPerformanceAndRegionPlans,
 } from './lib/calculateDefaultDeploymentPerformanceAndRegionPlans';
+import { clusterDeployment, deploymentTypeOf, selectablePlansOfType } from './lib/clusterDeployment';
 import { regionCohortsOfPlans } from './lib/describeRegionSwap';
 import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
@@ -61,11 +64,20 @@ function UpsertClusterLayout({ isEdit, className, children }: {
 export function UpsertCluster() {
 	const { organizationId, clusterId, mode }: { organizationId: string; clusterId?: string; mode?: 'version' } =
 		useParams({ strict: false });
+	// The expiry banner's CTA lands here asking for the conversion target rather than the plan the
+	// cluster runs today. Anything else in `upgrade` is ignored.
+	const { upgrade }: { upgrade?: string } = useSearch({ strict: false });
+	const upgradingToHobbyist = upgrade === HOBBYIST_UPGRADE;
 	const { create, update } = useOrganizationClusterPermissions(organizationId);
 	const { organization, cluster }: {
 		organization: Organization;
 		cluster?: Cluster;
 	} = useRouteContext({ strict: false });
+	// central-manager freezes the region set while a trial or level-0 plan is on the cluster, so a
+	// plan change and a region change cannot go in one request. Keyed on what the cluster runs NOW,
+	// not on what is being selected — the freeze lifts as soon as the paid plan lands.
+	const regionSetFrozen = !!cluster?.plans?.some(plan => regionFrozenPlanIds.includes(plan.planId));
+
 	// The route's cluster is a snapshot from navigation; the cached record follows the cluster notice's polling.
 	const { data: liveCluster } = useQuery({
 		...getClusterInfoQueryOptions(clusterId),
@@ -91,6 +103,12 @@ export function UpsertCluster() {
 	);
 
 	const { data: planTypes } = useQuery(getPlanTypesOptions(organizationId));
+	// central-manager refuses a lower planLevel in any region the cluster already runs (self-hosted
+	// updates skip that check), so the picker greys out what would be refused.
+	const currentPlans = cluster?.plans?.map(clusterPlan => planTypes?.find(p => p.id === clusterPlan.planId));
+	const planLevelFloor = !currentPlans?.length || currentPlans.some(p => !p || p.deploymentType === 'self-hosted')
+		? undefined
+		: Math.max(...currentPlans.map(p => p!.planLevel));
 	const { data: regionLocationsColocated } = useQuery(getRegionLocationsOptions({
 		availableHosts: true,
 		organizationId,
@@ -103,7 +121,7 @@ export function UpsertCluster() {
 	// catalog-only form on "Loading…"; an edit that needs one of the missing rows is refused below.
 	const organizationRegionsUnavailable = organizationRegionsFailed || organizationRegionsData === null;
 	const organizationRegions = organizationRegionsUnavailable ? organizationRegionsData ?? [] : organizationRegionsData;
-	// Central-manager lets staff with the matching cluster permission place custom regions.
+	// Mirrors central-manager's gate on placing custom regions.
 	const canUseCustomRegions = useStaffPermission(clusterId ? 'cluster:update' : 'cluster:create');
 	const canWriteRegions = useStaffPermission('region:write');
 	const canDefineCustomRegions = canUseCustomRegions && canWriteRegions && !organizationRegionsUnavailable;
@@ -178,9 +196,11 @@ export function UpsertCluster() {
 			return null;
 		}
 
-		const lookupFor = (plans: Cluster['plans'] | undefined) => {
-			const plan = planTypes.find(planType => planType.id === plans?.[0]?.planId);
-			const catalog = plan?.deploymentDescription !== 'Dedicated' ? regionLocationsColocated : regionLocationsDedicated;
+		const lookupFor = (source: Pick<Cluster, 'plans' | 'deploymentType'> | undefined) => {
+			const plan = planTypes.find(planType => planType.id === source?.plans?.[0]?.planId);
+			const catalog = clusterDeployment(source, deploymentToPerformanceToPlan)?.deploymentType !== 'dedicated'
+				? regionLocationsColocated
+				: regionLocationsDedicated;
 			return { plan, regionLookup: buildRegionLookup(catalog, organizationRegions, cloudProvider) };
 		};
 
@@ -189,7 +209,9 @@ export function UpsertCluster() {
 		if (savedClusterState) {
 			if (isUpsertClusterSchema(savedClusterState)) {
 				const draftLookup = buildRegionLookup(
-					savedClusterState.deploymentDescription !== 'Dedicated' ? regionLocationsColocated : regionLocationsDedicated,
+					deploymentTypeOf(savedClusterState.deploymentDescription, deploymentToPerformanceToPlan) !== 'dedicated'
+						? regionLocationsColocated
+						: regionLocationsDedicated,
 					organizationRegions,
 					cloudProvider,
 				);
@@ -209,7 +231,7 @@ export function UpsertCluster() {
 						},
 						// The draft may have lost a region the live cluster still deploys; the refusal below
 						// keys on the server's plans, not the draft.
-						unresolvedRegionIds: buildRegionPlanDefaults(cluster?.plans, lookupFor(cluster?.plans).regionLookup)
+						unresolvedRegionIds: buildRegionPlanDefaults(cluster?.plans, lookupFor(cluster).regionLookup)
 							.unresolvedRegionIds,
 						draftDiscarded,
 					};
@@ -220,8 +242,16 @@ export function UpsertCluster() {
 			}
 		}
 
-		const { plan: selectedPlan, regionLookup } = lookupFor(clusterToLoad?.plans);
-		const regionLocations = selectedPlan?.deploymentDescription !== 'Dedicated'
+		const { plan: loadedPlan, regionLookup } = lookupFor(clusterToLoad);
+		const hobbyistPlan = planTypes.find(planType => planType.id === hobbyistPlanId);
+		const runsDeployment = clusterDeployment(clusterId ? cluster : clusterToLoad, deploymentToPerformanceToPlan);
+		const offersHobbyist = upgradingToHobbyist
+			&& (!runsDeployment || runsDeployment.deploymentType === hobbyistPlan?.deploymentType);
+		const selectedPlan = (offersHobbyist && hobbyistPlan) || loadedPlan
+			|| (runsDeployment
+				? selectablePlansOfType(runsDeployment.deploymentType, deploymentToPerformanceToPlan)[0]
+				: undefined);
+		const regionLocations = selectedPlan?.deploymentType !== 'dedicated'
 			? regionLocationsColocated
 			: regionLocationsDedicated;
 
@@ -238,17 +268,8 @@ export function UpsertCluster() {
 				unresolvedRegionIds = resolved.unresolvedRegionIds;
 			}
 			if (!regionPlans.length && clusterToLoad.instances) {
-				const clusterInstances = clusterToLoad.instances
-					.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
-					.sort(byInstanceFqdnThenPort);
-				for (const instance of clusterInstances) {
-					isSelfManaged = true;
-					instances.push({
-						fqdn: instance.instanceFqdn ?? '',
-						port: instance.operationsApiPort,
-						secure: instance.operationsApiSecure ? 'true' : 'false',
-					});
-				}
+				instances.push(...instanceRows(clusterToLoad.instances));
+				isSelfManaged = instances.length > 0;
 			}
 		} else if (defaults) {
 			regionPlans.push(...defaults.regionPlans);
@@ -269,15 +290,19 @@ export function UpsertCluster() {
 		return {
 			values: {
 				sourceClusterId: clusterToLoad?.id,
-				autoRenew: clusterToLoad?.plans?.[0]?.autoRenew ?? true,
 				clusterName: clusterToLoad?.name ?? '',
 				abbreviatedName: clusterToLoad?.abbreviatedName ?? '',
 				version,
-				deploymentDescription: selectedPlan?.deploymentDescription ?? defaults?.deploymentDescription ?? '',
+				deploymentDescription: selectedPlan?.deploymentDescription
+					?? runsDeployment?.deploymentDescription
+					?? defaults?.deploymentDescription
+					?? '',
 				performanceDescription: selectedPlan?.performanceDescription ?? defaults?.performanceDescription ?? '',
 				fqdn: isSelfManaged ? clusterToLoad?.fqdn ?? '' : '',
 				instances,
 				regionPlans,
+				// Soonest-ending first is the server's order, so the default is the one about to lapse.
+				grantId: clusterId ? undefined : organization?.unboundGrants?.[0]?.id,
 				// Try Again on a failed cluster keeps its explicit record-lock choice; a fresh create leaves it
 				// unset so ClusterForm derives the default from the chosen version. An edit never sends it.
 				recordLocks: typeof clusterToLoad?.recordLocks === 'boolean' ? clusterToLoad.recordLocks : undefined,
@@ -290,6 +315,8 @@ export function UpsertCluster() {
 		cloudProvider,
 		cluster,
 		clusterId,
+		deploymentToPerformanceToPlan,
+		upgradingToHobbyist,
 		mode,
 		organizationRegions,
 		partialUpgrade,
@@ -298,6 +325,7 @@ export function UpsertCluster() {
 		regionLocationsColocated,
 		regionLocationsDedicated,
 		savedClusterState,
+		organization,
 	]);
 	const defaultValues = defaultsResult?.values ?? null;
 	const draftDiscarded = defaultsResult?.draftDiscarded ?? false;
@@ -313,6 +341,47 @@ export function UpsertCluster() {
 		return (
 			<UpsertClusterLayout isEdit={!!clusterId}>
 				<Loading centered={true} text="Loading..." />
+			</UpsertClusterLayout>
+		);
+	}
+
+	if (planTypes.length === 0) {
+		return (
+			<UpsertClusterLayout isEdit={!!clusterId}>
+				<ErrorComponent
+					title={`Cluster ${clusterId ? 'Modification' : 'Creation'} Not Currently Allowed`}
+					error={{
+						message: (
+							<>
+								There are no available deployment types right now! Please try again later, or <ContactUs />.
+							</>
+						),
+					}}
+				/>
+			</UpsertClusterLayout>
+		);
+	}
+
+	const currentDeployment = clusterId ? clusterDeployment(cluster, deploymentToPerformanceToPlan) : null;
+	// The form can't open on a guessed deployment, nor on a retired plan's free trial default when its deployment
+	// offers no tier an existing cluster may pick.
+	const currentPlanListed = planTypes.some(planType => planType.id === cluster?.plans?.[0]?.planId);
+	const planUnavailable = !currentDeployment
+		|| (!currentPlanListed
+			&& !selectablePlansOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan).length);
+	if (clusterId && mode !== 'version' && cluster?.plans?.length && planUnavailable) {
+		return (
+			<UpsertClusterLayout isEdit={!!clusterId}>
+				<ErrorComponent
+					title="Plan Unavailable"
+					error={{
+						message: (
+							<>
+								This cluster's plan is no longer offered, so it cannot be edited here. Please <ContactUs />.
+							</>
+						),
+					}}
+				/>
 			</UpsertClusterLayout>
 		);
 	}
@@ -363,22 +432,9 @@ export function UpsertCluster() {
 		);
 	}
 
-	if (planTypes.length === 0) {
-		return (
-			<UpsertClusterLayout isEdit={!!clusterId}>
-				<ErrorComponent
-					title={`Cluster ${clusterId ? 'Modification' : 'Creation'} Not Currently Allowed`}
-					error={{
-						message: (
-							<>
-								There are no available deployment types right now! Please try again later, or <ContactUs />.
-							</>
-						),
-					}}
-				/>
-			</UpsertClusterLayout>
-		);
-	}
+	const expiry = cluster ? describeGrantExpiry(cluster) : null;
+	// Grace, or a failed conversion, can leave a running cluster with no live grant: buying its plan keeps it.
+	const planEnded = !!expiry?.needsUpgrade || (!!expiry?.offerUpgrade && !cluster?.grant?.isActive);
 
 	return (
 		<UpsertClusterLayout isEdit={!!clusterId} className="w-full max-w-6xl mx-auto">
@@ -401,10 +457,30 @@ export function UpsertCluster() {
 				recordLocksOn={currentCluster?.recordLocks === true}
 				regionLocationsColocated={regionLocationsColocated}
 				regionLocationsDedicated={regionLocationsDedicated}
+				regionSetFrozen={regionSetFrozen}
+				currentPlanId={cluster?.plans?.[0]?.planId}
+				planLevelFloor={planLevelFloor}
+				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
+				planEnded={planEnded}
+				currentDeployment={currentDeployment}
 				setSavedClusterState={setSavedClusterState}
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}
+				currentInstances={instanceRows(cluster?.instances)}
+				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
+					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 			/>
 		</UpsertClusterLayout>
 	);
+}
+
+function instanceRows(instances: Cluster['instances']): UpsertClusterSchemaType['instances'] {
+	return (instances ?? [])
+		.filter(instance => instance.status && !deletedClusterStatuses.includes(instance.status))
+		.sort(byInstanceFqdnThenPort)
+		.map(instance => ({
+			fqdn: instance.instanceFqdn ?? '',
+			port: instance.operationsApiPort,
+			secure: instance.operationsApiSecure ? 'true' : 'false',
+		}));
 }

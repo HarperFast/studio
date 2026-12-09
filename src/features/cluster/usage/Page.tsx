@@ -1,7 +1,15 @@
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
+import { ClusterCycleCost, cycleCostSummary, RegionCycleCost } from '@/features/cluster/components/CycleCost';
 import { METERED_ORDER, toMeter, UsageMeter } from '@/features/cluster/components/UsageMeter';
+import { useClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
+import { CollapsibleCard, HeaderText } from '@/features/cluster/usage/CollapsibleCard';
+import { PastCycles } from '@/features/cluster/usage/PastCycles';
+import { isOrganizationRegionId } from '@/features/clusters/upsert/lib/regionLookup';
+import { ClusterGrant } from '@/integrations/api/api.patch';
 import {
 	ClusterUsageRegion,
+	cycleEnd,
+	formatCycleDate,
 	UsageRateLimit,
 	UsageRateLimits,
 	UsageResourcesPerInstance,
@@ -10,19 +18,20 @@ import {
 import { addCommasToNumbers } from '@/lib/addCommasToNumbers';
 import { humanFileSize } from '@/lib/humanFileSize';
 import { useParams } from '@tanstack/react-router';
-import { ChevronRight, Loader2 } from 'lucide-react';
-import { ReactNode, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { ReactNode } from 'react';
 
 export function UsagePage() {
 	const { clusterId } = useParams({ strict: false }) as { clusterId?: string };
 	const { data, isLoading } = useClusterUsage(clusterId);
+	const { data: cluster } = useClusterInfo(clusterId);
 
 	if (isLoading) {
 		return (
 			<ClusterContentWithSubNavMenu className="max-w-4xl pb-20">
-				<h1 className="text-2xl font-light text-foreground">Usage</h1>
-				<div className="flex justify-center py-16 text-muted-foreground">
-					<Loader2 className="size-6 animate-spin" />
+				<h1 className="text-2xl font-semibold tracking-tight text-foreground">Usage</h1>
+				<div role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+					<Loader2 className="size-5 motion-safe:animate-spin" aria-hidden="true" /> Loading usage…
 				</div>
 			</ClusterContentWithSubNavMenu>
 		);
@@ -31,22 +40,35 @@ export function UsagePage() {
 	// Rate limits + per-instance resources are usually identical across a cluster's regions (same plan),
 	// so when they're uniform we show them once in a shared card instead of repeating them per region.
 	const shared = data && !data.selfManaged ? uniformPlanInfo(data.regions) : null;
+	// One region already shows its own total; the cluster's adds something across several, or when a
+	// removed region still owes overage the regions listed do not show.
+	const clusterCost = data && !data.selfManaged ? cycleCostSummary(data) : null;
+	const showClusterCost = data != null && data.regions.length > 0
+		&& (data.regions.length > 1 || (data.cycleUsd ?? 0) !== (data.regions[0].cycleUsd ?? 0));
 
 	return (
 		<ClusterContentWithSubNavMenu className="max-w-4xl pb-20">
-			<h1 className="text-2xl font-light text-foreground">Usage</h1>
+			<h1 className="text-2xl font-semibold tracking-tight text-foreground">Usage</h1>
+			{showClusterCost && data && <ClusterCycleCost usage={data} />}
 			{!data
 				? <LoadError />
 				: data.selfManaged
 				? <Empty>Usage isn't tracked for self-hosted clusters — they run under their own license.</Empty>
 				: data.regions.length === 0
-				? <Empty>No usage has been recorded for the current cycle yet.</Empty>
+				? (
+					<Empty>
+						{clusterCost
+							? `No region is running now; ${clusterCost}.`
+							: 'No usage has been recorded for the current cycle yet.'}
+					</Empty>
+				)
 				: (
 					// Quota is enforced per region — each region is its own collapsible group of meters.
 					<div className="mt-5 space-y-3">
 						{data.regions.map((region) => (
 							<RegionSection
-								key={region.region ?? region.regionIds.join()}
+								grant={cluster?.grant}
+								key={region.regionIds.find(isOrganizationRegionId) ?? region.region ?? region.regionIds.join()}
 								region={region}
 								showPlanInfo={shared == null}
 							/>
@@ -61,20 +83,32 @@ export function UsagePage() {
 						)}
 					</div>
 				)}
+			{data && !data.selfManaged && clusterId && <PastCycles clusterId={clusterId} />}
 		</ClusterContentWithSubNavMenu>
 	);
 }
 
-function RegionSection({ region, showPlanInfo }: { region: ClusterUsageRegion; showPlanInfo: boolean }) {
-	const meters = METERED_ORDER.map((key) => toMeter(key, region.metrics[key]));
+function RegionSection(
+	{ region, showPlanInfo, grant }: {
+		region: ClusterUsageRegion;
+		showPlanInfo: boolean;
+		grant: ClusterGrant | null | undefined;
+	},
+) {
+	const cause = region.overageCause;
+	const meters = METERED_ORDER.map((key) => ({
+		...toMeter(key, region.metrics[key]),
+		note: cause?.metric === key && cause.ranOutAt ? `ran out ${formatCycleDate(cause.ranOutAt)}` : undefined,
+	}));
+	const cycle = region.expiresAt ? cycleEnd(region.expiresAt, grant) : null;
 	const meta = [
 		region.planName ? `${region.planName} plan` : null,
 		region.status === 'exhausted'
 			? 'consumed — awaiting renewal'
 			: region.status === 'lapsed'
 			? 'not renewed'
-			: region.expiresAt
-			? `renews ${fmtDate(region.expiresAt)}`
+			: cycle
+			? `${cycle.ends ? 'ends' : 'renews'} ${formatCycleDate(cycle.at)}`
 			: null,
 	].filter(Boolean).join(' · ');
 
@@ -101,50 +135,9 @@ function RegionSection({ region, showPlanInfo }: { region: ClusterUsageRegion; s
 			<div className="grid grid-cols-1 gap-x-10 gap-y-4 sm:grid-cols-2">
 				{meters.map((meter) => <UsageMeter key={meter.label} {...meter} />)}
 			</div>
+			<RegionCycleCost region={region} />
 			{showPlanInfo && <PlanInfo rateLimits={region.rateLimits} resourcesPerInstance={region.resourcesPerInstance} />}
 		</CollapsibleCard>
-	);
-}
-
-function CollapsibleCard(
-	{ header, aside, defaultOpen = true, children }: {
-		header: ReactNode;
-		aside?: ReactNode;
-		defaultOpen?: boolean;
-		children: ReactNode;
-	},
-) {
-	const [open, setOpen] = useState(defaultOpen);
-	return (
-		<section className="overflow-hidden rounded-xl border border-border">
-			<button
-				type="button"
-				onClick={() => setOpen((o) => !o)}
-				aria-expanded={open}
-				className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40"
-			>
-				<ChevronRight
-					className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}
-				/>
-				<div className="min-w-0 flex-1">{header}</div>
-				{aside && (
-					<span className="shrink-0 self-start pt-0.5 font-mono text-[11px] text-muted-foreground/70">{aside}</span>
-				)}
-			</button>
-			{open && <div className="border-t border-border px-4 py-4">{children}</div>}
-		</section>
-	);
-}
-
-function HeaderText({ title, meta, children }: { title: string; meta?: string; children?: ReactNode }) {
-	return (
-		<>
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-				<span className="text-sm font-medium text-foreground">{title}</span>
-				{children}
-			</div>
-			{meta && <div className="mt-0.5 text-xs text-muted-foreground">{meta}</div>}
-		</>
 	);
 }
 
@@ -194,10 +187,6 @@ function PlanInfo(
 			)}
 		</>
 	);
-}
-
-function fmtDate(iso: string): string {
-	return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(iso));
 }
 
 // True (with the shared rate/per-instance) only when every region declares the same, non-empty plan info.
@@ -253,7 +242,11 @@ function rateRowsFrom(
 }
 
 function Empty({ children }: { children: ReactNode }) {
-	return <p className="mt-3 text-sm text-muted-foreground">{children}</p>;
+	return (
+		<p className="mt-4 rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+			{children}
+		</p>
+	);
 }
 
 // Shown whenever loading finished and left us with no data at all. Keyed on `!data` rather than

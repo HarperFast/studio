@@ -8,6 +8,7 @@ import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { MultiSelect, MultiSelectOption } from '@/features/admin/components/MultiSelect';
 import {
 	useCreateOrganizationRegionMutation,
 	useUpdateOrganizationRegionMutation,
@@ -27,7 +28,6 @@ import {
 	organizationRegionsQueryKey,
 } from '@/features/admin/organizationRegions/queries/getOrganizationRegions';
 import { DatacenterCountSummary } from '@/features/admin/regions/components/DatacenterCountSummary';
-import { MultiSelect, MultiSelectOption } from '@/features/admin/regions/components/MultiSelect';
 import { getLocationsQueryOptions } from '@/features/admin/regions/queries/getLocations';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { OrganizationRegion } from '@/integrations/api/api.patch';
@@ -47,7 +47,7 @@ interface OrganizationRegionFormModalProps {
 	onOpenChange: (open: boolean) => void;
 	organizationId: string;
 	region?: OrganizationRegion | null;
-	/** Called with the created or updated row, after the caches are invalidated. */
+	/** Called with the created or updated row, after the caches are invalidated, in place of the success toast. */
 	onSaved?: (region: OrganizationRegion) => void;
 }
 
@@ -58,7 +58,7 @@ export function OrganizationRegionFormModal(
 	const queryClient = useQueryClient();
 
 	const { data: locations = [] } = useQuery({ ...getLocationsQueryOptions(), enabled: open });
-	// The organization's channel decides which provider list places instances; the other is inert.
+	// The other provider's list is stored but never places instances.
 	const { data: organization } = useQuery({ ...getOrganizationQueryOptions(organizationId), enabled: open });
 	const provider: 'linode' | 'gcp' = organization?.channel === 'Akamai' ? 'linode' : 'gcp';
 	const providerLabel = provider === 'linode' ? 'Linode' : 'GCP';
@@ -78,24 +78,27 @@ export function OrganizationRegionFormModal(
 	const linodeOptions = useMemo<MultiSelectOption[]>(
 		() =>
 			locations
-				.filter((l) => l.cloudProvider === 'linode')
-				.map((l) => ({ value: l.location, label: `${l.locationName} (${l.location})` })),
+				.filter((location) => location.cloudProvider === 'linode')
+				.map((location) => ({ value: location.location, label: `${location.locationName} (${location.location})` })),
 		[locations],
 	);
 	const gcpOptions = useMemo<MultiSelectOption[]>(
 		() =>
 			locations
-				.filter((l) => l.cloudProvider === 'gcp')
-				.map((l) => ({ value: l.location, label: `${l.locationName} (${l.location})` })),
+				.filter((location) => location.cloudProvider === 'gcp')
+				.map((location) => ({ value: location.location, label: `${location.locationName} (${location.location})` })),
 		[locations],
 	);
 	const fallbackOptions = useMemo<string[]>(() => {
 		const names = new Set<string>();
-		for (const l of locations) { for (const r of l.regions ?? []) { names.add(r); } }
+		for (const location of locations) { for (const region of location.regions ?? []) { names.add(region); } }
 		if (region?.fallbackGroup) { names.add(region.fallbackGroup); }
 		return [...names].sort();
 	}, [locations, region]);
-	const regionsByDatacenter = useMemo(() => new Map(locations.map((l) => [l.location, l.regions ?? []])), [locations]);
+	const regionsByDatacenter = useMemo(
+		() => new Map(locations.map((location) => [location.location, location.regions ?? []])),
+		[locations],
+	);
 
 	const form = useForm<OrganizationRegionFormValues>({
 		resolver: zodResolver(OrganizationRegionFormSchema),
@@ -123,8 +126,8 @@ export function OrganizationRegionFormModal(
 			return;
 		}
 		if (placementWritten && locations.length && values.fallbackGroup !== NO_FALLBACK) {
-			const outside = [...values.linodeDatacenters, ...values.gcpDatacenters].find((dc) =>
-				!regionsByDatacenter.get(dc)?.includes(values.fallbackGroup)
+			const outside = [...values.linodeDatacenters, ...values.gcpDatacenters].find((datacenter) =>
+				!regionsByDatacenter.get(datacenter)?.includes(values.fallbackGroup)
 			);
 			if (outside) {
 				form.setError('fallbackGroup', { message: `${outside} is not in region ${values.fallbackGroup}` });
@@ -133,7 +136,9 @@ export function OrganizationRegionFormModal(
 		}
 
 		const onSuccess = (saved: OrganizationRegion) => {
-			toast.success(isEdit ? 'Custom region updated' : 'Custom region created');
+			if (!onSaved) {
+				toast.success(isEdit ? 'Custom region updated' : 'Custom region created');
+			}
 			void queryClient.invalidateQueries({ queryKey: organizationRegionsQueryKey(organizationId) });
 			if (region) {
 				void queryClient.invalidateQueries({ queryKey: organizationRegionQueryKey(region.id) });
@@ -165,8 +170,8 @@ export function OrganizationRegionFormModal(
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-2xl">
-				<DialogTitle>{isEdit ? 'Edit custom region' : 'Create custom region'}</DialogTitle>
+			<DialogContent className="pricing-dialog max-w-2xl">
+				<DialogTitle className="pr-8">{isEdit ? 'Edit custom region' : 'Create custom region'}</DialogTitle>
 				<DialogDescription>
 					{isEdit
 						? 'Update this custom region.'

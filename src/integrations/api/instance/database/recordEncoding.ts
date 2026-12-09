@@ -2,7 +2,14 @@ import { connectionGenerationOf } from '@/integrations/api/connectionGeneration'
 import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
-import type { AxiosInstance, AxiosResponse, AxiosResponseHeaders, RawAxiosResponseHeaders } from 'axios';
+import { AxiosError, isAxiosError } from 'axios';
+import type {
+	AxiosInstance,
+	AxiosRequestConfig,
+	AxiosResponse,
+	AxiosResponseHeaders,
+	RawAxiosResponseHeaders,
+} from 'axios';
 
 /**
  * How an operation's records travel. CBOR keeps what JSON can't — Date, Map, binary, BigInt — and
@@ -38,7 +45,7 @@ function loadCborCodec(): Promise<CborCodec> {
 }
 
 /**
- * So the first CBOR write doesn't wait on the codec chunk after the user has already pressed Save.
+ * So the first CBOR read or write doesn't wait on the codec chunk: the grid's first page, or a Save already pressed.
  */
 export function preloadRecordCodec(): void {
 	loadCborCodec().catch(() => undefined);
@@ -65,15 +72,25 @@ export async function postOperation<T>(
 	instanceClient: AxiosInstance,
 	body: object,
 	encoding: RecordEncoding = 'json',
-	options?: { timeout?: number; skipGatewayRetry?: boolean },
+	options?: {
+		timeout?: number;
+		skipGatewayRetry?: boolean;
+		validateStatus?: AxiosRequestConfig['validateStatus'];
+	},
 ): Promise<AxiosResponse<T>> {
 	// Read before any wait: the request must not go out on a connection made meanwhile.
 	const generation = connectionGenerationOf(instanceClient);
 	// Only when asked: an explicit `undefined` would read as a change to the client's default.
 	const timeoutConfig = options?.timeout === undefined ? undefined : { timeout: options.timeout };
 	const retryConfig = options?.skipGatewayRetry ? { skipGatewayRetry: true } : undefined;
+	const statusConfig = options?.validateStatus ? { validateStatus: options.validateStatus } : undefined;
 	if (encoding === 'json') {
-		return instanceClient.post<T>('/', body, { __connectionGeneration: generation, ...timeoutConfig, ...retryConfig });
+		return instanceClient.post<T>('/', body, {
+			__connectionGeneration: generation,
+			...timeoutConfig,
+			...retryConfig,
+			...statusConfig,
+		});
 	}
 	const { encode, decode } = await loadCborCodec();
 	if (connectionGenerationOf(instanceClient) !== generation) {
@@ -88,6 +105,7 @@ export async function postOperation<T>(
 		__connectionGeneration: generation,
 		...timeoutConfig,
 		...retryConfig,
+		...statusConfig,
 		// The restart gate, gateway retry and unknown-outcome copy tell reads from writes by operation.
 		harperOperation: typeof operation === 'string' ? operation : undefined,
 		responseType: 'arraybuffer',
@@ -99,6 +117,41 @@ export async function postOperation<T>(
 				decodeResponseBody(data, headers, decode, status, operation),
 		],
 	});
+}
+
+/**
+ * Harper can't put a Blob in a CBOR answer (harper#127): on 5.4.3 `search_by_value` answers 500 naming it, and
+ * `search_by_conditions` drops the connection mid-answer. A table can hold a Blob it doesn't declare, so a list
+ * read that fails either way is read again as JSON. Only for reads: a write's outcome would be unknown.
+ */
+export async function readListFallingBackToJson<T>(
+	instanceClient: AxiosInstance,
+	encoding: RecordEncoding,
+	read: (encoding: RecordEncoding) => Promise<T>,
+): Promise<{ result: T; encoding: RecordEncoding }> {
+	if (encoding === 'json') {
+		return { result: await read('json'), encoding };
+	}
+	const generation = connectionGenerationOf(instanceClient);
+	try {
+		return { result: await read('cbor'), encoding };
+	} catch (error) {
+		if (!failedOnBlob(error) || connectionGenerationOf(instanceClient) !== generation) {
+			throw error;
+		}
+		return { result: await read('json'), encoding: 'json' };
+	}
+}
+
+function failedOnBlob(error: unknown): boolean {
+	if (!isAxiosError(error)) {
+		return false;
+	}
+	if (!error.response) {
+		return error.code === AxiosError.ERR_NETWORK;
+	}
+	const message = (error.response.data as { error?: unknown } | undefined)?.error;
+	return error.response.status === 500 && typeof message === 'string' && /\bblob\b/i.test(message);
 }
 
 /**

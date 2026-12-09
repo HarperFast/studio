@@ -145,6 +145,7 @@ export function AddTableRowModal({
 						tableName: instanceTable.name,
 						encoding,
 						primaryKeyType: instanceTable.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+						primaryKey,
 					},
 					keys,
 					(answer) => judgeInsertReadBack({ answer, sent: records, primaryKey, ignored: readBackIgnored }),

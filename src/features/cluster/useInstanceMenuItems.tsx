@@ -3,8 +3,10 @@ import { isOperationsProxyRefused } from '@/components/ui/utils/badgeStatus';
 import { useInstanceClient, useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { containerActionsForStatus } from '@/features/cluster/containerActionsForStatus';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { signOutOfInstance } from '@/features/cluster/signOutOfInstance';
 import { SafeModeConfirmDialog } from '@/features/clusters/components/SafeModeConfirmDialog';
+import { isStartBlocked } from '@/features/clusters/lib/grantExpiry';
 import { calculateInstanceFQDN } from '@/features/clusters/upsert/lib/calculateInstanceFQDN';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
@@ -29,6 +31,7 @@ import {
 	LogOutIcon,
 	PlayIcon,
 	RotateCwIcon,
+	Route,
 	ServerIcon,
 	ShieldCheckIcon,
 	ShieldXIcon,
@@ -53,7 +56,12 @@ export function useInstanceMenuItems(
 	enabled: boolean,
 ): { items: EntityMenuItem[]; dialog: ReactNode } {
 	const { user: instanceUser } = useInstanceAuth(instance.id);
+	// Both callers render under the cluster route, so this reuses that cached query rather than
+	// threading a flag through InstanceActionsMenu and InstanceRowContextMenu.
 	const { organizationId, clusterId }: { organizationId?: string; clusterId?: string } = useParams({ strict: false });
+	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId, false));
+	// Same rule as the cluster card and ClusterStateMenu, keyed on the server's own gate.
+	const startBlocked = isStartBlocked(cluster ?? {});
 	const instanceHref = buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId: instance.id });
 	const signInHref = buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId: instance.id }, 'sign-in');
 	const operationsUrl = useMemo(() => getOperationsUrlForInstance(instance), [instance]);
@@ -103,8 +111,10 @@ export function useInstanceMenuItems(
 	// Container lifecycle ops (stop/start/restart) — distinct from the proxied Harper "restart".
 	// Hidden mid-transition (the instances poll reveals the resting state and the actions reappear).
 	// Self-hosted clusters have no managed container lifecycle (Harper doesn't control their
-	// runtime), so the group is hidden for them.
-	const containerActions = containerActionsForStatus(instance.status);
+	// runtime), so the group is hidden for them. Only Start dies with the plan or a failed payment:
+	// central-manager refuses it with a 402, while Restart and Stop stay on the way down.
+	const available = containerActionsForStatus(instance.status);
+	const containerActions = startBlocked ? { ...available, start: false } : available;
 	const hasContainerOps = canRunContainerOps
 		&& !isSelfManaged
 		&& (containerActions.start || containerActions.restart || containerActions.stop);
@@ -126,7 +136,7 @@ export function useInstanceMenuItems(
 		hasAuth && !isDirectlyLoggedIn && (canManage || canReadOnlyConnect) && !isSelfManaged && {
 			key: 'fabric-connect',
 			to: instanceHref,
-			icon: <ServerIcon className="text-green" />,
+			icon: <Route aria-hidden="true" className="text-green" />,
 			label: 'Fabric Connect',
 		},
 		hasAuth && !isDirectlyLoggedIn && {

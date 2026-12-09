@@ -85,12 +85,16 @@ describe('recordEditorText', () => {
 		expect(record.notes).toBeInstanceOf(Uint8Array);
 	});
 
-	it('makes a record keyed by something other than a string or number unaddressable', () => {
-		expect(recordEditorText([{ id: 5n, name: 'Ada' }], 'id', []).readOnly).toEqual({
+	it('makes a record keyed by something other than a string, a number or a BigInt unaddressable', () => {
+		expect(recordEditorText([{ id: new Uint8Array([1]), name: 'Ada' }], 'id', []).readOnly).toEqual({
 			reason:
-				"Its primary key, id, holds a BigInt rather than a string or a number, so an edit can't be matched to the stored record.",
+				"Its primary key, id, holds binary data rather than a string, a number or a BigInt, so an edit can't be matched to the stored record.",
 			addressable: false,
 		});
+	});
+
+	it('opens a record keyed by a BigInt for editing', () => {
+		expect(recordEditorText([{ id: 2n ** 54n + 1n, name: 'Ada' }], 'id', []).readOnly).toBeUndefined();
 	});
 
 	it('opens a composite-keyed record view-only, but still deletable', () => {
@@ -100,7 +104,8 @@ describe('recordEditorText', () => {
 			addressable: true,
 		});
 		expect(recordEditorText([{ id: ['a', true, null], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(true);
-		expect(recordEditorText([{ id: ['a', 5n], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
+		expect(recordEditorText([{ id: ['a', 5n], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(true);
+		expect(recordEditorText([{ id: ['a', new Date(5)], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
 		expect(recordEditorText([{ id: [], name: 'Ada' }], 'id', []).readOnly?.addressable).toBe(false);
 	});
 

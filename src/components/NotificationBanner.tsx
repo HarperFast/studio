@@ -4,9 +4,11 @@ import { useUnackedActiveNotifications } from '@/features/notifications/hooks';
 import { getSeverity, getSeverityConfig } from '@/features/notifications/notificationHelpers';
 import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
+import { publishHeightAs } from '@/lib/publishHeightAs';
 import { XIcon } from 'lucide-react';
 
 export const BANNER_HEIGHT_VAR = '--notification-banner-height';
+const publishBannerHeight = publishHeightAs(BANNER_HEIGHT_VAR);
 
 /**
  * Full-width banner for active, un-acknowledged notifications — the "hey, look at me" surface for
@@ -41,28 +43,6 @@ export function NotificationBanner() {
 			</div>
 		</>
 	);
-}
-
-/**
- * Module-level so the ref identity is stable: React runs it on mount and its cleanup on unmount, and
- * the observer follows the wrapping and stacking in between.
- */
-function publishBannerHeight(region: HTMLDivElement | null) {
-	if (!region) { return; }
-	const root = document.documentElement;
-	let published = -1;
-	const update = () => {
-		if (region.offsetHeight === published) { return; }
-		published = region.offsetHeight;
-		root.style.setProperty(BANNER_HEIGHT_VAR, `${published}px`);
-	};
-	update();
-	const observer = new ResizeObserver(update);
-	observer.observe(region);
-	return () => {
-		observer.disconnect();
-		root.style.removeProperty(BANNER_HEIGHT_VAR);
-	};
 }
 
 function BannerStrip({ notification }: { notification: SystemStatusNotification }) {

@@ -39,7 +39,9 @@
 					"cluster": [
 						"allInstancesRunning",
 						"clusterLayoutRoute",
+						"components/ClusterExpiryStrip",
 						"components/ClusterTerminated",
+						"components/UsageMeter",
 						"domains/Management",
 						"queries/getClusterInfoQuery",
 						"queries/getInstanceInfoQuery",
@@ -63,6 +65,8 @@
 						"extensions/manifest",
 						"extensions/parseStudioConfiguration",
 						"instanceLayoutRoute",
+						"status/analytics/lib/theme",
+						"status/analytics/primitives/tooltipStyle",
 						"useInstanceNavLinks"
 					],
 					"layouts": [
@@ -76,6 +80,7 @@
 					],
 					"organization": [
 						"billing/paymentMethod/PaymentMethodsDisplay",
+						"billing/promoCodes/promoCodeApi",
 						"components/OrgPageLayout",
 						"mutations/addDomainToOrganization",
 						"mutations/deleteDomain",
@@ -85,7 +90,8 @@
 						"routes"
 					],
 					"organizations": [
-						"lib/organizationTargets"
+						"lib/organizationTargets",
+						"queries/getAllOrganizations"
 					],
 					"restart": [
 						"RestartingNotice"

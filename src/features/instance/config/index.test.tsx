@@ -120,6 +120,33 @@ describe('ConfigIndex', () => {
 		render(<ConfigIndex />);
 		expect(screen.queryByText('AI Models')).toBeNull();
 	});
+
+	it("lists component entries by name, though each component's come in the order it declares them", () => {
+		const entry = (component: string, id: string, name: string) => ({
+			key: `${component}.${id}`,
+			component,
+			name,
+			icon: 'puzzle',
+			placement: 'config',
+		});
+		// As useVisibleExtensionPages hands them over: grouped by component, whose names interleave.
+		entries.pages = [
+			entry('billing', 'invoices', 'Invoices'),
+			entry('billing', 'disputes', 'Disputes'),
+			entry('shipping', 'tracking', 'Tracking'),
+			entry('shipping', 'carriers', 'Carriers'),
+		];
+		viewer.canManage = true;
+		render(<ConfigIndex />);
+		const sidebar = screen.getByRole('navigation', { name: 'Configuration pages' });
+		const components = within(sidebar).getByRole('list', { name: 'Components' });
+		expect(within(components).getAllByRole('link').map((link) => link.textContent)).toEqual([
+			'Carriers',
+			'Disputes',
+			'Invoices',
+			'Tracking',
+		]);
+	});
 });
 
 describe('ConfigIndex on a small screen', () => {
