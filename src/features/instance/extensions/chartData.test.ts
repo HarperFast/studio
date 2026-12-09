@@ -22,7 +22,13 @@ describe('readTime', () => {
 		],
 		['a tenth of a second', '2026-12-08T10:00:00.1Z', Date.UTC(2026, 11, 8, 10, 0, 0, 100)],
 		['an offset without a colon', '2026-12-08T10:00:00+0530', Date.UTC(2026, 11, 8, 4, 30)],
-		['an ISO 8601 date', '2026-12-08', Date.UTC(2026, 11, 8)],
+		['an ISO 8601 date, as midnight UTC', '2026-12-08', Date.UTC(2026, 11, 8)],
+		// As ECMAScript reads it, and Python's isoformat() writes a naive datetime.
+		[
+			"a time without an offset, in the viewer's time zone",
+			'2026-12-08T10:00:00.123456',
+			new Date(2026, 11, 8, 10, 0, 0, 123).getTime(),
+		],
 		['a leap day', '2028-02-29', Date.UTC(2028, 1, 29)],
 		['the last time a Date holds', 8.64e15, 8.64e15],
 		// Not recognised as seconds: a number is always milliseconds, as the docs say.

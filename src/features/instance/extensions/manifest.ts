@@ -299,7 +299,9 @@ interface ChartBase extends RequiresCapabilities, Refreshes {
 	 * String Format, which every browser reads alike: `2026-12-08`, `2026-12-08T10:00Z`,
 	 * `2026-12-08T10:00:00.000+01:00` (`Date.toISOString()` writes it). One to nine digits of a second
 	 * (Python's `isoformat()` and Postgres write six, Go nine) are read to the millisecond, and an offset
-	 * may be written `+0100`. Anything else is no time and is left out: a space before the time, a date that
+	 * may be written `+0100`. As ECMAScript reads them, a time without an offset is in the viewer's own time
+	 * zone, so write `Z` or an offset (Python's `isoformat()` of a naive `datetime` writes none), while a date
+	 * alone is midnight UTC. Anything else is no time and is left out: a space before the time, a date that
 	 * doesn't exist (`2026-02-30`), `toUTCString()`'s form, or a label like "build 7". Epoch seconds aren't recognised: a
 	 * number is read as milliseconds, so they draw in January 1970. Nothing past what a `Date` holds, such
 	 * as epoch nanoseconds, is a time either.

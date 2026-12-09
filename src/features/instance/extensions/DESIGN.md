@@ -146,7 +146,10 @@ component in another repo is written against these names, so they don't change.
   (`YYYY-MM-DD`, then optionally `THH:mm`, `:ss`, `.sss`, and `Z` or `±HH:mm`), the one form every
   engine parses alike, also read with one to nine digits of a second (Python's `isoformat()`, Postgres
   and Go write six or nine), cut or padded to three, or an offset written `+HHMM`, both rewritten into
-  that form before `Date.parse`; and `series` (one to ten, each with its own palette colour, kept as a stack
+  that form before `Date.parse`. As ECMAScript reads that form, a time without `Z` or an offset is in the
+  viewer's own time zone (as Python's `isoformat()` writes a naive `datetime`, so the same answer draws
+  at different times for viewers in different zones), and a date alone is midnight UTC; the manifest
+  docs say to write an offset. And `series` (one to ten, each with its own palette colour, kept as a stack
   reorders its bands by size) each a number attribute to plot with its label. A record without such a
   time is left out and counted: one past the range a `Date` holds (epoch nanoseconds, say), a string that
   merely parses (`Date.parse` reads "build 7" as 2001, and a space before the time differently in each
