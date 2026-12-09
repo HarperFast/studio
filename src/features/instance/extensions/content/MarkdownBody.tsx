@@ -26,9 +26,20 @@ function LimitNote({ reason }: { reason: string }) {
 /** Text nodes of a hast element, as a fenced block's code. */
 interface HastNode {
 	type: string;
+	tagName?: string;
 	value?: string;
 	properties?: Record<string, unknown>;
 	children?: HastNode[];
+}
+
+/**
+ * An ordered list's numbers sit in its left padding, which `pl-5` sizes for one digit. A list that reaches a
+ * longer number gets room for its widest, so a list starting at 1000 doesn't number itself outside its section.
+ */
+function numberRoom(start: number | undefined, node: HastNode | undefined): { paddingLeft: string } | undefined {
+	const items = node?.children?.filter((child) => child.tagName === 'li').length ?? 0;
+	const digits = String((start ?? 1) + Math.max(items - 1, 0)).length;
+	return digits > 1 ? { paddingLeft: `calc(${digits}ch + 1em)` } : undefined;
 }
 
 function textOf(node: HastNode | undefined): string {
@@ -88,8 +99,14 @@ const COMPONENTS = {
 	h6: ({ children, className }) => <h6 className={cn('text-sm font-medium', className)}>{children}</h6>,
 	p: ({ children }) => <p>{children}</p>,
 	ul: ({ children, className }) => <ul className={cn('list-disc pl-5 grid gap-1', className)}>{children}</ul>,
-	ol: ({ children, className, start }) => (
-		<ol start={start} className={cn('list-decimal pl-5 grid gap-1', className)}>{children}</ol>
+	ol: ({ children, className, start, node }) => (
+		<ol
+			start={start}
+			className={cn('list-decimal pl-5 grid gap-1', className)}
+			style={numberRoom(start, node as HastNode | undefined)}
+		>
+			{children}
+		</ol>
 	),
 	blockquote: ({ children }) => (
 		<blockquote className="border-l-2 pl-3 text-muted-foreground grid gap-2">{children}</blockquote>

@@ -17,7 +17,7 @@ const MARKDOWN_WORKER_START_MS = 10_000;
 export const TOO_SLOW = 'It takes Studio too long to read.';
 export const UNAVAILABLE = "Studio couldn't start reading it. Reloading the page may help.";
 /** What a caller that stopped waiting is told, though it no longer listens. */
-const ABANDONED = 'Nothing is showing it.';
+export const ABANDONED = 'Nothing is showing it.';
 
 /** Where a parser gets its workers. */
 export interface MarkdownWorkers {

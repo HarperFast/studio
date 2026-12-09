@@ -1,5 +1,6 @@
 import { TOO_DEEP } from '@/features/instance/extensions/content/markdownParse';
 import {
+	ABANDONED,
 	BoundedMarkdownParser,
 	MARKDOWN_PARSE_BUDGET_MS,
 	type MarkdownWorkerMessage,
@@ -149,6 +150,28 @@ describe('BoundedMarkdownParser', () => {
 		reading.abort();
 		await Promise.resolve();
 		expect(first.terminated).toBe(true);
+		const fresh = FakeWorker.made[1];
+		expect(fresh.sent.map(({ markdown }) => markdown)).toEqual(['# Kept']);
+		fresh.answer({ id: fresh.sent[0].id, started: true });
+		fresh.answer({ id: fresh.sent[0].id, result: { hast } });
+		expect(await kept).toEqual({ hast });
+	});
+
+	it('starts no worker for queued bodies that went with the one being read, as when part of a page closes', async () => {
+		const parser = fakeParser();
+		const sections = Array.from({ length: 4 }, () => new AbortController());
+		const gone = sections.map((section, at) => parser.parse(`# Gone ${at}`, undefined, section.signal));
+		const kept = parser.parse('# Kept');
+		const [first] = FakeWorker.made;
+		first.answer({ id: first.sent[0].id, started: true });
+		// The body being read goes first, so its worker stops before the queued bodies are let go.
+		for (const section of sections) {
+			section.abort();
+		}
+		expect(await Promise.all(gone)).toEqual(Array(4).fill({ refused: ABANDONED }));
+		await Promise.resolve();
+		expect(first.terminated).toBe(true);
+		expect(FakeWorker.made).toHaveLength(2);
 		const fresh = FakeWorker.made[1];
 		expect(fresh.sent.map(({ markdown }) => markdown)).toEqual(['# Kept']);
 		fresh.answer({ id: fresh.sent[0].id, started: true });

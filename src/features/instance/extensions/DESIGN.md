@@ -212,7 +212,9 @@ component in another repo is written against these names, so they don't change.
   draws them with `hast-util-to-jsx-runtime` and the overrides above, each read into an element of its
   own (keyed to the read, laid out with `display: contents`) so it is added to the page whole: placed
   into the section one block at a time, each block looked past every new block after it, and 9,990 empty
-  headings took a 400 ms task.
+  headings took a 400 ms task. An ordered list's numbers sit in its left padding, which fits one digit,
+  so `MarkdownBody` widens it for a list that reaches a longer number (`numberRoom`): one starting at
+  1000 drew its numbers outside the section.
 
   Nor does length bound what is drawn: GFM pads every row to its header's width, and a line without pipes
   is a row, so 20,000 characters made half a million cells, and thousands of nested quotes overflowed the

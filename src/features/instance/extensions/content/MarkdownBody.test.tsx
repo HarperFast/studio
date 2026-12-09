@@ -133,6 +133,15 @@ describe('MarkdownBody', () => {
 		expect([...container.querySelectorAll('ol')].map((list) => list.getAttribute('start'))).toEqual(['3', '0', null]);
 	});
 
+	it('gives an ordered list room for its widest number, which would otherwise sit outside the section', async () => {
+		const container = await draw('9. nine\n10. ten\n\ntext\n\n999999999. last\n\ntext\n\n1. one\n2. two');
+		expect([...container.querySelectorAll('ol')].map((list) => list.style.paddingLeft)).toEqual([
+			'calc(2ch + 1em)',
+			'calc(9ch + 1em)',
+			'',
+		]);
+	});
+
 	it('draws a table within the limit on cells', async () => {
 		const rows = Array.from({ length: 999 }, () => '| a | b | c | d | e |').join('\n');
 		const container = await draw(`| 1 | 2 | 3 | 4 | 5 |\n| - | - | - | - | - |\n${rows}`);
