@@ -10,6 +10,7 @@ import {
 } from '@/features/instance/extensions/dataSource';
 import {
 	type ChartSection,
+	type CodeSection,
 	type ExtensionAccess,
 	type ExtensionSection,
 	type ExtensionTableGrant,
@@ -37,7 +38,9 @@ interface DrawnChart {
 	xTickFormatter?: (timestamp: number) => string;
 }
 const charts = vi.hoisted(() => ({ drawn: [] as { kind: string; props: DrawnChart }[] }));
+const copyText = vi.hoisted(() => vi.fn());
 
+vi.mock('@/hooks/useCopyToClipboard', () => ({ useCopyTextToClipboard: () => copyText }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() } }));
 
 // Recharts draws nothing in jsdom, so each chart records what it was given.
@@ -1815,5 +1818,85 @@ describe('SectionsContent charts', () => {
 		await screen.findByRole('img');
 		fireEvent.click(screen.getByRole('button', { name: 'Refresh Connections' }));
 		await waitFor(() => expect(dataSource.readOperation).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe('SectionsContent markdown and code', () => {
+	const access: ExtensionAccess = { reads: ['client_setup'] };
+	const fromOperation: CodeSection = {
+		type: 'code',
+		title: 'Report from a client',
+		language: 'TypeScript',
+		source: { operation: 'client_setup', args: { tls: true }, path: 'snippet' },
+	};
+
+	it('draws Markdown under its title, with links opened safely', async () => {
+		renderSections([{
+			type: 'markdown',
+			title: 'Connecting a client',
+			body: 'Read the [docs](https://example.com/docs), not [this](javascript:alert(1)).',
+		}]);
+		expect(screen.getByRole('heading', { level: 2, name: 'Connecting a client' })).toBeTruthy();
+		expect((await screen.findAllByRole('link')).map((link) => link.getAttribute('href'))).toEqual([
+			'https://example.com/docs',
+		]);
+	});
+
+	it('shows written code under its title, language and description, and copies it', () => {
+		renderSections([{
+			type: 'code',
+			title: 'Turn on reporting',
+			language: 'YAML',
+			description: 'Add this to config.yaml.',
+			code: 'client-insights:\n  retainDays: 30',
+		}]);
+		expect(screen.getByRole('heading', { level: 2, name: 'Turn on reporting' })).toBeTruthy();
+		expect(screen.getByText('YAML')).toBeTruthy();
+		expect(screen.getByText('Add this to config.yaml.')).toBeTruthy();
+		expect(document.querySelector('pre')?.textContent).toBe('client-insights:\n  retainDays: 30');
+		fireEvent.click(screen.getByRole('button', { name: 'Copy Turn on reporting' }));
+		expect(copyText).toHaveBeenCalledWith('client-insights:\n  retainDays: 30');
+	});
+
+	it('names each copy button apart: by title, else language, and a fenced block by its section and place', async () => {
+		renderSections([
+			{ type: 'code', language: 'shell', code: 'npm start' },
+			{ type: 'markdown', title: 'Setup', body: '```sh\nnpm install\n```' },
+		]);
+		fireEvent.click(screen.getByRole('button', { name: 'Copy shell' }));
+		expect(copyText).toHaveBeenLastCalledWith('npm start');
+		fireEvent.click(await screen.findByRole('button', { name: 'Copy Setup, code block 1 (sh)' }));
+		expect(copyText).toHaveBeenLastCalledWith('npm install');
+	});
+
+	it('shows and copies the text an operation answers with, as text', async () => {
+		const dataSource = testDataSource();
+		const snippet = "await fetch('https://cluster.example.com/Report/');\n<script>alert(1)</script>";
+		vi.mocked(dataSource.readOperation).mockResolvedValue({ snippet: `${snippet}\n\n` });
+		renderSections([fromOperation], access, undefined, dataSource);
+		await waitFor(() => expect(document.querySelector('pre')?.textContent).toBe(snippet));
+		expect(document.querySelector('script')).toBeNull();
+		expect(dataSource.readOperation).toHaveBeenCalledWith({ tls: true, operation: 'client_setup' });
+		fireEvent.click(screen.getByRole('button', { name: 'Copy Report from a client' }));
+		expect(copyText).toHaveBeenCalledWith(snippet);
+	});
+
+	it("shows an answer that isn't text as an error in its place", async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.readOperation).mockResolvedValue({ snippet: { code: 'x' } });
+		renderSections([fromOperation], access, undefined, dataSource);
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain("Studio couldn't load the client_setup operation's answer");
+		expect(alert.textContent).toContain("The client_setup operation's answer at snippet isn't text");
+		expect(document.querySelector('pre')).toBeNull();
+	});
+
+	it("never reads code from an operation its page doesn't declare", async () => {
+		const dataSource = renderSections([fromOperation], { reads: ['client_other'] });
+		expect(screen.getByRole('note').textContent).toContain(
+			'The client_setup operation is not declared by this page as a read.',
+		);
+		await Promise.resolve();
+		expect(dataSource.readOperation).not.toHaveBeenCalled();
 	});
 });

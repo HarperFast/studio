@@ -3,7 +3,7 @@ import {
 	type ExtensionRecord,
 	type ExtensionRows,
 } from '@/features/instance/extensions/dataSource';
-import type { ExtensionRequest, OperationSource } from '@/features/instance/extensions/manifest';
+import { type ExtensionRequest, MAX_CODE_LENGTH, type OperationSource } from '@/features/instance/extensions/manifest';
 
 /**
  * `operation-data`: reading what a section shows from a registered operation's answer. Harper passes the
@@ -87,4 +87,27 @@ export function readStatValue(answer: unknown, source: OperationSource & { path:
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * `code`: the text at the source's `path`, without its trailing blank lines. Anything else, or text longer
+ * than {@link MAX_CODE_LENGTH}, throws rather than showing a snippet cut short, since it would be copied.
+ */
+export function readOperationText(answer: unknown, source: OperationSource): string {
+	const value = valueAtPath(answer, source.path);
+	if (typeof value !== 'string') {
+		throw new Error(`${describeAnswer(source)} isn't text, so Studio can't show it.`);
+	}
+	const code = value.trimEnd();
+	if (!code.trim()) {
+		throw new Error(`${describeAnswer(source)} is empty.`);
+	}
+	if (code.length > MAX_CODE_LENGTH) {
+		throw new Error(
+			`${describeAnswer(source)} is longer than the ${
+				MAX_CODE_LENGTH.toLocaleString('en-US')
+			} characters Studio shows.`,
+		);
+	}
+	return code;
 }

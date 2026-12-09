@@ -331,6 +331,55 @@ const clientInsights: StudioExtensionManifest = {
 				},
 			],
 		},
+	}, {
+		id: 'setup',
+		name: 'Client setup',
+		icon: 'book-open',
+		placement: 'config',
+		description: 'How to point a client at this cluster and turn on reporting.',
+		access: { reads: ['client_insights_setup'] },
+		content: {
+			kind: 'sections',
+			sections: [
+				{
+					type: 'markdown',
+					requires: ['markdown'],
+					title: 'Connecting a client',
+					body: [
+						'Clients report their **build**, **platform** and the fields they read, so the',
+						'[dashboard](https://docs.harperdb.io/) can tell you which builds need updating and which',
+						'fields are safe to remove.',
+						'',
+						"1. Turn on reporting in the component's configuration.",
+						"2. Point each client at this cluster's report endpoint, below.",
+						'3. Ship the build, and watch it appear under **Client builds**.',
+						'',
+						'| Setting | Default | Meaning |',
+						'| --- | --- | --- |',
+						'| `retainDays` | `30` | How long reports are kept |',
+						'| `sampleRate` | `1` | The share of sessions that report |',
+						'',
+						'> Reports hold no user data: only a build, a platform and field names.',
+					].join('\n'),
+				},
+				{
+					type: 'code',
+					requires: ['code'],
+					title: 'Turn on reporting',
+					language: 'YAML',
+					description: "Add this to the component's entry in config.yaml.",
+					code: 'client-insights:\n  package: client-insights\n  retainDays: 30\n  sampleRate: 1\n',
+				},
+				{
+					type: 'code',
+					requires: ['code', 'operation-data'],
+					title: 'Report from a client',
+					language: 'TypeScript',
+					description: "The component writes this with the cluster's own address, so it can be pasted as is.",
+					source: { operation: 'client_insights_setup', path: 'snippet' },
+				},
+			],
+		},
 	}],
 };
 
@@ -340,5 +389,5 @@ export const DEMO_COMPONENT_LABELS: Record<string, string> = {
 	'harper-redirects': 'Redirects (tab · Studio-drawn · readers see it, writers edit)',
 	'harper-prerender': 'Pre-rendering (Config · Studio-drawn · super users only)',
 	'cache-insights': 'Cache Insights (tab · Studio-drawn · flush needs its operation)',
-	'client-insights': 'Client Insights (tab · newer capabilities · reads its own operations)',
+	'client-insights': 'Client Insights (tab and Config · newer capabilities · reads its own operations)',
 };

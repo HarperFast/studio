@@ -174,6 +174,70 @@ component in another repo is written against these names, so they don't change.
   since lines would misdraw a stack. `refreshSeconds` works as on a table, without requiring
   `operation-data`: every Studio that draws a chart refreshes it, and one without `chart` draws a
   placeholder rather than reading it once.
+- **`markdown`**: a `type: markdown` section draws its `body` as GitHub-flavoured Markdown (remark-parse
+  and remark-gfm, as react-markdown reads a README on the Applications tab) in Studio's own type, its
+  headings starting below the section's title. Raw HTML is dropped, and every address passes
+  `safeLinkUrl`: a link opens only an absolute `http` or `https` address, in a new tab with
+  `noopener noreferrer` and visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app;
+  anything else, a relative address included since it would open a Studio route, is drawn as its text, as
+  is one longer than 2,048 characters (`MAX_MARKDOWN_URL_LENGTH`). That bounds each address, not their
+  total: 20,000 characters can use one 2,048-character reference about 4,500 times, which writes some
+  9 MB of addresses into the page (Chrome drew it in about 60 ms), where an address of 15,000 characters
+  could have been written as often. An image is never loaded, so viewing a page
+  fetches nothing from elsewhere: it is a link to the image named by its alt text, or, inside a link (a
+  badge), the alt text alone, so a link never holds a link. A fenced block is a `CodeBlock` whose copy
+  button names its section and place ("Copy Setup, code block 2 (sh)"). A body over 20,000 characters
+  makes the section a placeholder rather than being cut inside a table or a fence.
+
+  Length doesn't bound how long a body takes to parse, and its text can't say either: runs of `*`, `_` or
+  `~`, and images nested in images, each take time that grows with the square of their length, a few
+  seconds at 20,000 characters, and limits read from the text before parsing refused ordinary READMEs and
+  C or Python code while missing inputs nobody had listed. So a body is parsed off the page's thread, in a
+  module worker (`markdownWorker.ts`), which `markdownParser` stops when a body has taken 300 ms
+  (`MARKDOWN_PARSE_BUDGET_MS`), counted from when the worker starts on it, so loading the worker and
+  waiting its turn don't count; the section draws a note saying it took too long, and the next body gets a
+  fresh worker. Bodies take turns in one worker; sections showing the same body share one read, and a
+  read no section waits for any longer (each went, or changed its body) is dropped from the queue, or its
+  worker stopped, and when a page of sections closes, the bodies still waiting their turn are dropped
+  without each getting a worker only to have it stopped. A worker that fails to load draws a note in its
+  sections. The page is reloaded only if the browser is online and a `HEAD` of the worker's script
+  answers 404, as when a deploy has removed it (`reloadIfWorkerGone`): offline, a reload would swap
+  Studio for the browser's offline page, and for a network error or a content security policy it fixes
+  nothing. A browser that won't make the worker at all (it throws, as for a script from another origin)
+  gets the same note for every body. Where there are no workers, as in a test DOM, a body is parsed in
+  place, behind the same interface.
+
+  The worker returns the elements to draw (hast). It and `MarkdownBody` both pass them through
+  `sanitizeMarkdownTree`, so neither trusts the other: an allowlist of the elements GFM writes, each with
+  only the properties it may have, as strings, numbers or true and false. Addresses pass `safeLinkUrl`, a
+  `style` may only align a table cell, a class must be one GFM writes (Studio's own could cover the
+  page), an id one its footnotes write, an ordered list's `start` a whole number of up to nine digits as
+  CommonMark writes (`0.` included), and a checkbox is disabled. So a tree that didn't come from Markdown
+  still can't put a script, a frame, a style sheet, a refresh or raw HTML on the page. `MarkdownBody`
+  draws them with `hast-util-to-jsx-runtime` and the overrides above, each read into an element of its
+  own (keyed to the read, laid out with `display: contents`) so it is added to the page whole: placed
+  into the section one block at a time, each block looked past every new block after it, and 9,990 empty
+  headings took a 400 ms task. An ordered list's numbers sit in its left padding, which fits one digit,
+  so `MarkdownBody` widens it for a list that reaches a longer number (`numberRoom`): one starting at
+  1000 drew its numbers outside the section.
+
+  Nor does length bound what is drawn: GFM pads every row to its header's width, and a line without pipes
+  is a row, so 20,000 characters made half a million cells, and thousands of nested quotes overflowed the
+  stack. So, from the parsed tree, without recursion, a body is refused with a note saying why if it
+  nests quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`) or any part more than 96 deep, if its
+  tables hold more than 5,000 cells counted at the header's width, or if it has more than 20,000 parts, a
+  backstop. One check reads the text first, as a cheap fast path only: a line opening more than 24 quote
+  or list markers (`deepestLineNesting`, splitting at any line break, a bare `\r` too, and skipping fenced
+  and indented code and rules such as `- - -`) is refused without being parsed. The body is in the
+  manifest, which every role that sees the page can read, so it holds no secrets.
+- **`code`**: a `type: code` section is a `CodeBlock` (the API explorer's, with a copy button named by its
+  title, else its language) under its `title`, `language` (a label: nothing is highlighted) and
+  `description`. Its text is the manifest's `code`, without the blank lines around it, or what a
+  registered operation answers with (`source`, read as `operation-data` reads one, from `access.reads`;
+  the section should list `operation-data`, though every Studio with `code` has it), for a snippet only
+  the cluster can write, such as one holding its own address. An answer that isn't text at `path`, is
+  empty, or is over 50,000 characters is an error in place, and written code over that is a placeholder:
+  a snippet is copied, so it is never cut short. Either is drawn as text, never run.
 
 ## Presets (cluster creation)
 

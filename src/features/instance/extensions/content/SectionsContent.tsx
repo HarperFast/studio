@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { CodeBlock } from '@/features/instance/apis/explorer/CodeBlock';
 import {
 	checkOperationRead,
 	checkPageRequest,
@@ -28,6 +29,7 @@ import {
 import { type ChartPoints, readChartPoints } from '@/features/instance/extensions/chartData';
 import { attributeValue, displayText, primitiveValue } from '@/features/instance/extensions/content/displayText';
 import { defaultValues, ExtensionFields, findMissingField } from '@/features/instance/extensions/content/fields';
+import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
 import {
 	EXTENSION_ROW_LIMIT,
 	type ExtensionCount,
@@ -40,6 +42,7 @@ import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
 import type {
 	ActionsSection,
 	ChartSection,
+	CodeSection,
 	ExtensionAccess,
 	ExtensionAction,
 	ExtensionColumn,
@@ -56,6 +59,7 @@ import type {
 import {
 	operationRequest,
 	readOperationRows,
+	readOperationText,
 	readRecordList,
 	readStatValue,
 } from '@/features/instance/extensions/operationData';
@@ -185,6 +189,15 @@ function SectionView({ section, ...props }: SectionProps & { section: ExtensionS
 					))}
 				</div>
 			);
+		case 'markdown':
+			return (
+				<div className="max-w-3xl">
+					{section.title && <h2 className="text-lg font-semibold mb-1">{section.title}</h2>}
+					<MarkdownBody markdown={section.body} name={section.title} />
+				</div>
+			);
+		case 'code':
+			return <CodeView section={section} {...props} />;
 		case 'stats':
 			return <StatsView section={section} {...props} />;
 		case 'table':
@@ -768,6 +781,54 @@ function ReadableOperationTable({ section, dataSource }: SectionProps & { sectio
 			)}
 		</section>
 	);
+}
+
+/** `code`: the manifest's code, or an operation's answer when its page declares it and the role may read it. */
+function CodeView(props: SectionProps & { section: CodeSection }) {
+	const { section, permission, access } = props;
+	// Names its copy button, apart from other sections' where it can.
+	const label = section.title ?? section.language ?? 'code';
+	let body: ReactNode;
+	if (section.source) {
+		const verdict = checkOperationRead(permission, access, operationRequest(section.source));
+		body = verdict.allowed
+			? <OperationCode {...props} source={section.source} label={label} />
+			: <UnreadCard reason={asSentence(verdict.reason)} />;
+	} else {
+		body = <CodeBlock code={section.code} label={label} />;
+	}
+	return (
+		<div className="max-w-3xl grid gap-2">
+			{(section.title || section.language || section.description) && (
+				<div className="grid gap-1">
+					<div className="flex items-center gap-2">
+						{section.title && <h2 className="text-lg font-semibold">{section.title}</h2>}
+						{section.language && <Badge variant="outline">{section.language}</Badge>}
+					</div>
+					{section.description && <p className="text-sm text-muted-foreground">{section.description}</p>}
+				</div>
+			)}
+			{body}
+		</div>
+	);
+}
+
+function OperationCode({ source, label, dataSource }: SectionProps & { source: OperationSource; label: string }) {
+	const select = useCallback((answer: unknown) => readOperationText(answer, source), [source]);
+	const { data, error, isError, isFetching, refetch } = useOperationRead(dataSource, source, undefined, select);
+	if (isError) {
+		return (
+			<ReadError
+				error={error}
+				subject={`the ${source.operation} operation's answer`}
+				retrying={isFetching}
+				onRetry={() => refetch()}
+			/>
+		);
+	}
+	return data === undefined
+		? <div className="h-16 rounded-md border bg-muted/60" aria-busy="true" />
+		: <CodeBlock code={data} label={label} />;
 }
 
 // Recharts is loaded with the first chart a page draws, not with every component page.

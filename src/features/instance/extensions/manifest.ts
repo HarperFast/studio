@@ -114,8 +114,15 @@ export interface ExtensionTableGrant {
  *
  * - `operation-data`: a stat item of kind `operation`, a table section's `source`, and `refreshSeconds`.
  * - `chart`: a time-series section (`type: chart`), drawn as lines or stacked areas.
+ * - `markdown`: a text section written in Markdown (`type: markdown`).
+ * - `code`: a block of code with a copy button (`type: code`), written in the manifest or read from an operation.
  */
-export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>(['operation-data', 'chart']);
+export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>([
+	'operation-data',
+	'chart',
+	'markdown',
+	'code',
+]);
 
 /**
  * Parser-produced, never written by a component: what Studio shows in place of a description it can't
@@ -149,6 +156,8 @@ export interface UnsupportedContent extends UnsupportedNotice {
 /** Every section may also carry `requires`, checked like the content's. `unsupported` is parser-produced. */
 export type ExtensionSection =
 	| TextSection
+	| MarkdownSection
+	| CodeSection
 	| StatsSection
 	| TableSection
 	| OperationTableSection
@@ -172,6 +181,52 @@ export interface TextSection extends RequiresCapabilities {
 	type: 'text';
 	title?: string;
 	body: string;
+}
+
+/** The longest Markdown body Studio draws, in characters. */
+export const MAX_MARKDOWN_LENGTH = 20_000;
+
+/**
+ * `markdown`: text in GitHub-flavoured Markdown (headings, lists, tables, task lists, fenced code with a copy
+ * button). Raw HTML is dropped. A link opens only an absolute `http` or `https` address, in a new tab, or a
+ * `mailto` one, in the viewer's mail app, and anything else, or an address longer than
+ * `MAX_MARKDOWN_URL_LENGTH` (2,048) characters, is drawn as its text; an image is never loaded, but drawn
+ * as a link to it named by its alt text, or inside a link as the alt text alone. A body nesting quotes and
+ * lists more than `MAX_MARKDOWN_NESTING` deep, whose tables hold more than `MAX_MARKDOWN_TABLE_CELLS` cells
+ * (a row counts as wide as its header), or that takes Studio longer than `MARKDOWN_PARSE_BUDGET_MS` (300 ms)
+ * to read, as long runs of `*`, `_` or `~` can, is drawn as a note saying so. The
+ * body is part of the manifest, so every role that can see the page can read it: it holds no secrets.
+ */
+export interface MarkdownSection extends RequiresCapabilities {
+	type: 'markdown';
+	title?: string;
+	/** At most {@link MAX_MARKDOWN_LENGTH} characters; a longer one makes the section a placeholder. */
+	body: string;
+}
+
+/** The longest code a code section shows, in characters, whether written in the manifest or read. */
+export const MAX_CODE_LENGTH = 50_000;
+
+/**
+ * `code`: a block of code with a copy button, such as a setup snippet. It is the manifest's `code`, which
+ * every role that can see the page can read, or the text an operation the component registers answers with
+ * (`source`, read as `operation-data` reads one, so the page lists the operation in `access.reads`, and the
+ * section should list that capability too), for code only the cluster knows, such as its own address.
+ * Either is shown as text, never run.
+ */
+export type CodeSection =
+	& CodeBase
+	& (
+		| { code: string; source?: undefined }
+		| { source: OperationSource; code?: undefined }
+	);
+
+interface CodeBase extends RequiresCapabilities {
+	type: 'code';
+	title?: string;
+	description?: string;
+	/** Written beside the title, such as `shell` or `TypeScript`; Studio doesn't highlight it. */
+	language?: string;
 }
 
 interface Refreshes {

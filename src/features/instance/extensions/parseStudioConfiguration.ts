@@ -2,6 +2,7 @@ import { HARPER_OPERATIONS } from '@/features/instance/extensions/harperOperatio
 import {
 	type ActionsSection,
 	type ChartSection,
+	type CodeSection,
 	type ExtensionAccess,
 	type ExtensionAction,
 	type ExtensionColumn,
@@ -11,7 +12,10 @@ import {
 	type ExtensionSection,
 	type ExtensionTableGrant,
 	type FormSection,
+	type MarkdownSection,
 	MAX_CHART_SERIES,
+	MAX_CODE_LENGTH,
+	MAX_MARKDOWN_LENGTH,
 	type OperationSource,
 	type OperationTableSection,
 	REFRESH_MAX_SECONDS,
@@ -361,6 +365,10 @@ function readSection(
 			const body = text(raw.body, 5000);
 			return body ? { type: 'text', title, body } : unreadable('It has no body.');
 		}
+		case 'markdown':
+			return parseMarkdown(raw, title);
+		case 'code':
+			return parseCode(raw, title, description);
 		case 'stats':
 			return parseStats(raw, requires);
 		case 'table':
@@ -538,6 +546,50 @@ function parseOperationTable(
 		return refresh;
 	}
 	return { type: 'table', title, description, source, columns, ...refresh };
+}
+
+/** `markdown`: refused whole rather than cut short, which could end it inside a table or a fence. */
+function parseMarkdown(raw: Record<string, unknown>, title: string | undefined): MarkdownSection | UnsupportedNotice {
+	if (typeof raw.body !== 'string' || !raw.body.trim()) {
+		return unreadable('It has no body.');
+	}
+	if (raw.body.length > MAX_MARKDOWN_LENGTH) {
+		return unreadable(
+			`Its body is longer than the ${MAX_MARKDOWN_LENGTH.toLocaleString('en-US')} characters Studio draws.`,
+		);
+	}
+	return { type: 'markdown', title, body: raw.body };
+}
+
+/** `code`: written in the manifest or read from a registered operation, and never cut short, since it's copied. */
+function parseCode(
+	raw: Record<string, unknown>,
+	title: string | undefined,
+	description: string | undefined,
+): CodeSection | UnsupportedNotice {
+	const language = text(raw.language, 32);
+	const base = { type: 'code' as const, title, description, ...(language ? { language } : {}) };
+	if (raw.source !== undefined) {
+		if (raw.code !== undefined) {
+			return unreadable('It has both code and a source, and shows one or the other.');
+		}
+		if (!isRecord(raw.source)) {
+			return unreadable("Its source isn't a map.");
+		}
+		const source = parseOperationRead(raw.source, 'source');
+		return isNotice(source) ? source : { ...base, source };
+	}
+	if (typeof raw.code !== 'string' || !raw.code.trim()) {
+		return unreadable('It has no code, and no source to read it from.');
+	}
+	// A YAML block scalar ends in a newline, and may start with blank lines; indentation stays.
+	const code = raw.code.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+	if (code.length > MAX_CODE_LENGTH) {
+		return unreadable(
+			`Its code is longer than the ${MAX_CODE_LENGTH.toLocaleString('en-US')} characters Studio shows.`,
+		);
+	}
+	return { ...base, code };
 }
 
 /** `chart`: values over time, from a registered operation or a declared table. */
