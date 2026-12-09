@@ -144,6 +144,11 @@ export function isTableWrite(operation: string): boolean {
 	return DML_OPERATION_ACTIONS.get(operation)?.some((action) => action !== 'read') ?? false;
 }
 
+/** Whether Harper reads `key` as a request's envelope, which no page may set ({@link ENVELOPE_KEYS}). */
+export function isEnvelopeKey(key: string): boolean {
+	return ENVELOPE_KEYS.includes(key);
+}
+
 /**
  * Top-level request keys Harper reads as the request's envelope rather than its content, so a page could
  * use them to change who a request runs as, where it replicates, or how long a record lives. Harper's own

@@ -233,6 +233,24 @@ component in another repo is written against these names, so they don't change.
   the cluster can write, such as one holding its own address. An answer that isn't text at `path`, is
   empty, or is over 50,000 characters is an error in place, and written code over that is a placeholder:
   a snippet is copied, so it is never cut short. Either is drawn as text, never run.
+- **`action-io`** (#2035): an action may take `inputs` and show a `result`. Inputs are form fields
+  (`ExtensionFields`, as a table's dialog and a settings form draw them), each sending its value as the
+  request's key named by its `attribute`; one left empty isn't sent. An input can't name `operation`, a
+  key the request already sets, or an envelope key, so what the manifest fixes stays fixed and the
+  request is still bounded by `checkPageRequest`, which runs on the filled-in request when it is drawn and
+  again in `declaredDataSource` when it is sent. Such an action always opens a dialog: the author's
+  `confirm`, the inputs, and the literal request redrawn as they change, so the viewer confirms exactly
+  what is sent (`actionRequest` builds both). A `result` is shown in that dialog, which stays open with
+  the inputs kept so the action can run again; one without a result closes once it succeeds. Results are
+  the component's, trusted no further than an `operation-data` read, from the whole answer or its `path`:
+  `json` as indented JSON with a copy button (cut at 50,000 characters, saying so), `table` read-only in
+  its `columns` (at most `EXTENSION_ROW_LIMIT` rows), `code` as a code section shows it, and `download`
+  text, or anything else as JSON, saved under `filename` (no folders or characters a file system
+  refuses) only when the viewer asks, as `application/octet-stream` so Studio's origin never renders it.
+  An answer Studio can't show says the action ran. An action with `inputs` or a `result` must list
+  `action-io` in its `requires`: a Studio without it ignores both keys and would send the bare request,
+  so one that doesn't is refused here, where its author sees it, and an older Studio shows it disabled
+  instead of running it without its inputs.
 
 ## Presets (cluster creation)
 

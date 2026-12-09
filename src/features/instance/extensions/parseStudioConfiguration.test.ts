@@ -1,6 +1,7 @@
 import {
 	type ExtensionContent,
 	type ExtensionSection,
+	MAX_ACTION_INPUTS,
 	MAX_CHART_SERIES,
 	MAX_CODE_LENGTH,
 	MAX_MARKDOWN_LENGTH,
@@ -535,7 +536,7 @@ describe('actions', () => {
 		const [action] = actionsOf([{
 			label: 'Refresh',
 			request: { operation: 'prerender_refresh' },
-			result: { show: 'toast' },
+			progress: { show: 'toast' },
 			effect: 'refetch',
 		}]);
 		expect(action).toMatchObject({ label: 'Refresh', request: { operation: 'prerender_refresh' } });
@@ -1022,5 +1023,136 @@ describe('code', () => {
 			cause: 'unreadable',
 			reason: expect.stringContaining(reason),
 		});
+	});
+});
+
+describe('action-io', () => {
+	const actionOf = (action: Record<string, unknown>) => {
+		const section = parseSection({ type: 'actions', actions: [{ label: 'Purge', ...action }] });
+		if (section.type !== 'actions') {
+			throw new Error(`expected actions, got ${section.type}`);
+		}
+		return section.actions[0];
+	};
+	const purge = {
+		requires: ['action-io'],
+		request: { operation: 'cache_purge', scope: 'tag' },
+		inputs: [{ attribute: 'tag', label: 'Tag', input: 'text', required: true }],
+		result: { kind: 'table', path: 'purged', columns: [{ attribute: 'url', label: 'URL' }] },
+	};
+
+	it('is a capability this Studio has, and reads inputs and a result', () => {
+		expect(STUDIO_CAPABILITIES.has('action-io')).toBe(true);
+		expect(actionOf(purge)).toEqual({
+			label: 'Purge',
+			icon: undefined,
+			variant: 'default',
+			confirm: undefined,
+			request: { operation: 'cache_purge', scope: 'tag' },
+			successMessage: undefined,
+			inputs: [{
+				attribute: 'tag',
+				label: 'Tag',
+				input: 'text',
+				description: undefined,
+				placeholder: undefined,
+				required: true,
+				options: undefined,
+				defaultValue: undefined,
+			}],
+			result: { kind: 'table', path: 'purged', columns: [{ attribute: 'url', label: 'URL' }] },
+			unsupported: undefined,
+		});
+	});
+
+	it.each<[string, Record<string, unknown>, unknown]>([
+		['JSON', { kind: 'json' }, { kind: 'json' }],
+		['code', { kind: 'code', path: 'snippet', language: 'shell' }, {
+			kind: 'code',
+			path: 'snippet',
+			language: 'shell',
+		}],
+		['a download', { kind: 'download', filename: 'rules.json' }, { kind: 'download', filename: 'rules.json' }],
+		['a download without a name', { kind: 'download' }, { kind: 'download', filename: 'result.txt' }],
+		['a download named with folders', { kind: 'download', filename: '../../x.sh' }, {
+			kind: 'download',
+			filename: 'x.sh',
+		}],
+	])('reads a result shown as %s', (_label, result, parsed) => {
+		expect(actionOf({ ...purge, inputs: undefined, result }).result).toEqual(parsed);
+	});
+
+	it("waits for a newer Studio for a result kind it doesn't know", () => {
+		expect(actionOf({ ...purge, result: { kind: 'chart' } }).unsupported).toEqual({
+			cause: 'newer-studio',
+			reason: 'Its result kind "chart" isn\'t one this version of Studio knows.',
+		});
+	});
+
+	it('refuses inputs or a result without requiring action-io, since an older Studio would send it bare', () => {
+		for (const action of [{ ...purge, requires: undefined }, { ...purge, requires: ['operation-data'] }]) {
+			const parsed = actionOf(action);
+			expect(parsed.unsupported).toEqual({
+				cause: 'unreadable',
+				reason:
+					"It has inputs or a result but doesn't require action-io, so an older Studio would run it without them.",
+			});
+			expect(parsed).not.toHaveProperty('inputs');
+		}
+		expect(actionOf({ ...purge, requires: undefined, inputs: undefined }).unsupported).toMatchObject({
+			cause: 'unreadable',
+		});
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['inputs that are not a list', { inputs: 'tag' }, "Its fields aren't a list."],
+		['no inputs', { inputs: [] }, 'It needs from 1 to'],
+		['too many inputs', {
+			inputs: Array.from({ length: MAX_ACTION_INPUTS + 1 }, (_, index) => ({
+				attribute: `a${index}`,
+				label: `A${index}`,
+				input: 'text',
+			})),
+		}, `It needs from 1 to ${MAX_ACTION_INPUTS} inputs`],
+		['an input without a label', { inputs: [{ attribute: 'tag', input: 'text' }] }, 'needs an attribute and a label'],
+		[
+			'an input setting the operation',
+			{ inputs: [{ attribute: 'operation', label: 'Op', input: 'text' }] },
+			'Its input "operation" would set a key',
+		],
+		[
+			'an input replacing a key the request sets',
+			{ inputs: [{ attribute: 'scope', label: 'Scope', input: 'text' }] },
+			'Its input "scope"',
+		],
+		[
+			'an input setting an envelope key',
+			{ inputs: [{ attribute: 'impersonate', label: 'As', input: 'text' }] },
+			'Its input "impersonate"',
+		],
+		['two inputs filling one key', {
+			inputs: [{ attribute: 'tag', label: 'Tag', input: 'text' }, { attribute: 'tag', label: 'Again', input: 'text' }],
+		}, 'Two of its inputs fill the same key.'],
+		['a result that is not a map', { result: 'json' }, "Its result isn't a map."],
+		['a result without a kind', { result: {} }, 'It has no result kind.'],
+		['a result with a bad path', { result: { kind: 'json', path: '.x' } }, "Its result's path isn't a list of keys"],
+		[
+			'a table result without columns',
+			{ result: { kind: 'table', columns: [] } },
+			'It has no columns Studio can read.',
+		],
+	])('marks an action with %s as one it cannot run, keeping it in place', (_label, overrides, reason) => {
+		const action = actionOf({ ...purge, ...overrides });
+		expect(action.label).toBe('Purge');
+		expect(action.unsupported).toEqual({ cause: expect.any(String), reason: expect.stringContaining(reason) });
+	});
+
+	it('says what this Studio lacks before what it reads wrong', () => {
+		expect(
+			parseSections([{
+				type: 'actions',
+				actions: [{ label: 'Purge', ...purge, requires: ['action-io', 'streams'], result: 'json' }],
+			}])[0],
+		).toMatchObject({ actions: [{ unsupported: { cause: 'newer-studio' } }] });
 	});
 });

@@ -1,5 +1,8 @@
+import { isEnvelopeKey } from '@/features/instance/extensions/access';
+import { safeFilename } from '@/features/instance/extensions/actionResult';
 import { HARPER_OPERATIONS } from '@/features/instance/extensions/harperOperations';
 import {
+	type ActionResult,
 	type ActionsSection,
 	type ChartSection,
 	type CodeSection,
@@ -13,6 +16,7 @@ import {
 	type ExtensionTableGrant,
 	type FormSection,
 	type MarkdownSection,
+	MAX_ACTION_INPUTS,
 	MAX_CHART_SERIES,
 	MAX_CODE_LENGTH,
 	MAX_MARKDOWN_LENGTH,
@@ -74,6 +78,7 @@ const TABLE_ACTIONS = new Set<string>(['read', 'insert', 'update', 'delete']);
 const FIELD_INPUTS = new Set<string>(['text', 'url', 'number', 'textarea', 'select', 'switch']);
 const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime']);
 const CHART_STYLES = new Set<string>(['line', 'stacked-area']);
+const RESULT_KINDS = new Set<string>(['json', 'table', 'code', 'download']);
 const CHART_FORMATS = new Set<string>(['number', 'count', 'percent', 'bytes', 'duration']);
 const ACCESS_KEYS = new Set<string>(['role', 'tables', 'operations', 'reads', 'optional']);
 const GRANT_KEYS = new Set<string>(['database', 'table', 'actions']);
@@ -806,6 +811,7 @@ function parseAction(raw: unknown, capabilities: ReadonlySet<string>): Extension
 	if (!request) {
 		return undefined;
 	}
+	const io = parseActionIo(raw, request);
 	return {
 		label: text(raw.label, 60)!,
 		icon: text(raw.icon, 64),
@@ -814,8 +820,91 @@ function parseAction(raw: unknown, capabilities: ReadonlySet<string>): Extension
 		confirm: raw.confirm === undefined ? undefined : text(raw.confirm, 300) ?? UNREADABLE_CONFIRM,
 		request,
 		successMessage: text(raw.successMessage, 120),
-		unsupported: checkRequires(raw.requires, capabilities),
+		...(isNotice(io) ? {} : io),
+		// What Studio lacks comes first: a newer Studio may read inputs or a result this one can't.
+		unsupported: checkRequires(raw.requires, capabilities) ?? (isNotice(io) ? io : undefined),
 	};
+}
+
+/**
+ * `action-io`: an action's inputs and result, or why it can't run. An action with either must require
+ * `action-io`, since a Studio without it ignores both and would send the request with no inputs: one that
+ * doesn't is refused here, where its author will see it, rather than misfiring on an older Studio.
+ */
+function parseActionIo(
+	raw: Record<string, unknown>,
+	request: ExtensionRequest,
+): Pick<ExtensionAction, 'inputs' | 'result'> | UnsupportedNotice {
+	if (raw.inputs === undefined && raw.result === undefined) {
+		return {};
+	}
+	if (!Array.isArray(raw.requires) || !raw.requires.includes('action-io')) {
+		return unreadable(
+			"It has inputs or a result but doesn't require action-io, so an older Studio would run it without them.",
+		);
+	}
+	let inputs: ExtensionField[] | undefined;
+	if (raw.inputs !== undefined) {
+		const fields = parseFields(raw.inputs);
+		if (isNotice(fields)) {
+			return fields;
+		}
+		if (!fields.length || fields.length > MAX_ACTION_INPUTS) {
+			return unreadable(`It needs from 1 to ${MAX_ACTION_INPUTS} inputs, if it has any.`);
+		}
+		// Each fills the request's key of that name, which must be its own: the request's are fixed.
+		const clash = fields.find(({ attribute }) =>
+			attribute === 'operation' || Object.hasOwn(request, attribute) || isEnvelopeKey(attribute)
+		);
+		if (clash) {
+			return unreadable(
+				`Its input "${clash.attribute}" would set a key its request sets, or one a page can't send.`,
+			);
+		}
+		if (new Set(fields.map(({ attribute }) => attribute)).size !== fields.length) {
+			return unreadable('Two of its inputs fill the same key.');
+		}
+		inputs = fields;
+	}
+	let result: ActionResult | undefined;
+	if (raw.result !== undefined) {
+		const parsed = parseActionResult(raw.result);
+		if (isNotice(parsed)) {
+			return parsed;
+		}
+		result = parsed;
+	}
+	return { ...(inputs ? { inputs } : {}), ...(result ? { result } : {}) };
+}
+
+function parseActionResult(raw: unknown): ActionResult | UnsupportedNotice {
+	if (!isRecord(raw)) {
+		return unreadable("Its result isn't a map.");
+	}
+	if (typeof raw.kind !== 'string' || !RESULT_KINDS.has(raw.kind)) {
+		return unknownName(raw.kind, 'result kind');
+	}
+	const { path } = raw;
+	if (path !== undefined && (typeof path !== 'string' || path.length > MAX_PATH || !ANSWER_PATH.test(path))) {
+		return unreadable("Its result's path isn't a list of keys separated by dots.");
+	}
+	const at = path === undefined ? {} : { path };
+	switch (raw.kind) {
+		case 'table': {
+			const columns = parseColumns(raw.columns);
+			return isNotice(columns) ? columns : { kind: 'table', ...at, columns };
+		}
+		case 'code': {
+			const language = text(raw.language, 32);
+			return { kind: 'code', ...at, ...(language ? { language } : {}) };
+		}
+		case 'download': {
+			const filename = text(raw.filename, 120);
+			return { kind: 'download', ...at, filename: safeFilename(filename ?? 'result.txt') };
+		}
+		default:
+			return { kind: 'json', ...at };
+	}
 }
 
 function parseRequest(raw: unknown): ExtensionRequest | undefined {

@@ -12,6 +12,7 @@ import {
 	type ChartSection,
 	type CodeSection,
 	type ExtensionAccess,
+	type ExtensionAction,
 	type ExtensionSection,
 	type ExtensionTableGrant,
 	type FormSection,
@@ -39,8 +40,12 @@ interface DrawnChart {
 }
 const charts = vi.hoisted(() => ({ drawn: [] as { kind: string; props: DrawnChart }[] }));
 const copyText = vi.hoisted(() => vi.fn());
+const downloads = vi.hoisted(() => ({ saved: [] as { blob: Blob; filename: string }[] }));
 
 vi.mock('@/hooks/useCopyToClipboard', () => ({ useCopyTextToClipboard: () => copyText }));
+vi.mock('@/lib/download', () => ({
+	triggerBlobDownload: (blob: Blob, filename: string) => downloads.saved.push({ blob, filename }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() } }));
 
 // Recharts draws nothing in jsdom, so each chart records what it was given.
@@ -97,6 +102,7 @@ afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
 	charts.drawn = [];
+	downloads.saved = [];
 });
 
 const section: TableSection = {
@@ -1898,5 +1904,173 @@ describe('SectionsContent markdown and code', () => {
 		);
 		await Promise.resolve();
 		expect(dataSource.readOperation).not.toHaveBeenCalled();
+	});
+});
+
+describe('SectionsContent action inputs and results', () => {
+	const access: ExtensionAccess = { operations: ['cache_purge', 'cdn_rules'] };
+	const purge: ExtensionAction = {
+		label: 'Purge by tag',
+		requires: ['action-io'],
+		variant: 'destructive',
+		confirm: 'Pages with this tag render again on their next request.',
+		request: { operation: 'cache_purge', scope: 'tag' },
+		inputs: [
+			{ attribute: 'tag', label: 'Tag', input: 'text', required: true },
+			{ attribute: 'limit', label: 'Limit', input: 'number', defaultValue: 100 },
+		],
+		result: { kind: 'table', path: 'purged', columns: [{ attribute: 'url', label: 'URL' }] },
+	};
+
+	function open(action: ExtensionAction, dataSource = testDataSource()) {
+		renderSections([{ type: 'actions', actions: [action] }], access, undefined, dataSource);
+		fireEvent.click(screen.getByRole('button', { name: action.label }));
+		return screen.getByRole('dialog');
+	}
+	const request = () => JSON.parse(screen.getByLabelText('Request').textContent!);
+	const submit = (dialog: HTMLElement, label: string) =>
+		fireEvent.click(within(dialog).getByRole('button', { name: label }));
+
+	it('asks for its inputs before sending, previewing the request as they change', () => {
+		const dataSource = testDataSource();
+		const dialog = open(purge, dataSource);
+		expect(dialog.textContent).toContain('Pages with this tag render again on their next request.');
+		expect(dialog.textContent).toContain('Studio will send the cache_purge operation:');
+		expect(request()).toEqual({ limit: 100, operation: 'cache_purge', scope: 'tag' });
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		fireEvent.change(within(dialog).getByLabelText(/Limit/), { target: { value: '' } });
+		expect(request()).toEqual({ tag: 'product', operation: 'cache_purge', scope: 'tag' });
+		expect(dataSource.send).not.toHaveBeenCalled();
+	});
+
+	it("won't send until a required input is filled", async () => {
+		const dataSource = testDataSource();
+		const dialog = open(purge, dataSource);
+		// The browser's own check stops a text input; Studio's catches the rest, such as a select.
+		submit(dialog, 'Purge by tag');
+		expect((within(dialog).getByLabelText(/Tag/) as HTMLInputElement).validity.valueMissing).toBe(true);
+		fireEvent.submit(dialog.querySelector('form')!);
+		expect((await within(dialog).findByRole('alert')).textContent).toBe('Tag is required.');
+		expect(dataSource.send).not.toHaveBeenCalled();
+	});
+
+	it('sends exactly what it previewed, then shows the answer as a read-only table, staying open', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ purged: [{ id: 'p1', url: '/shoes' }, { id: 'p2', url: '/hats' }] });
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		const previewed = request();
+		submit(dialog, 'Purge by tag');
+		const result = await within(dialog).findByRole('region', { name: 'Purge by tag result' });
+		expect(dataSource.send).toHaveBeenCalledWith(previewed);
+		expect(within(result).getByTestId('p1.url').textContent).toBe('/shoes');
+		expect(within(result).getByTestId('p2.url').textContent).toBe('/hats');
+		expect(screen.getByRole('dialog')).toBe(dialog);
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(within(dialog).queryByRole('button', { name: 'Cancel' })).toBeNull();
+	});
+
+	it('shows a JSON result as text, and copies it', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ rules: [{ path: '/<script>' }] });
+		const dialog = open({
+			label: 'Generate rules',
+			requires: ['action-io'],
+			request: { operation: 'cdn_rules' },
+			result: { kind: 'json', path: 'rules' },
+		}, dataSource);
+		submit(dialog, 'Generate rules');
+		const result = await within(dialog).findByRole('region', { name: 'Generate rules result' });
+		const json = JSON.stringify([{ path: '/<script>' }], null, 2);
+		expect(result.querySelector('pre')?.textContent).toBe(json);
+		expect(document.querySelector('script')).toBeNull();
+		fireEvent.click(within(result).getByRole('button', { name: 'Copy Generate rules result' }));
+		expect(copyText).toHaveBeenCalledWith(json);
+	});
+
+	it('shows a code result under its language', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ snippet: 'curl https://cluster.example.com\n' });
+		const dialog = open({
+			label: 'Make a snippet',
+			requires: ['action-io'],
+			request: { operation: 'cdn_rules' },
+			result: { kind: 'code', path: 'snippet', language: 'shell' },
+		}, dataSource);
+		submit(dialog, 'Make a snippet');
+		const result = await within(dialog).findByRole('region', { name: 'Make a snippet result' });
+		expect(result.textContent).toContain('shell');
+		expect(result.querySelector('pre')?.textContent).toBe('curl https://cluster.example.com');
+	});
+
+	it('saves a download only when asked, as a file Studio never opens', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue({ csv: 'url,hits\n/a,3\n' });
+		const dialog = open({
+			label: 'Export',
+			requires: ['action-io'],
+			request: { operation: 'cdn_rules' },
+			result: { kind: 'download', path: 'csv', filename: 'hits.csv' },
+		}, dataSource);
+		submit(dialog, 'Export');
+		const save = await within(dialog).findByRole('button', { name: 'Download hits.csv' });
+		expect(within(dialog).getByText('14 bytes')).toBeTruthy();
+		expect(downloads.saved).toEqual([]);
+		fireEvent.click(save);
+		expect(downloads.saved).toHaveLength(1);
+		expect(downloads.saved[0].filename).toBe('hits.csv');
+		expect(downloads.saved[0].blob.type).toBe('application/octet-stream');
+		expect(await downloads.saved[0].blob.text()).toBe('url,hits\n/a,3\n');
+	});
+
+	it("says the action ran when Studio can't show what it answered", async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockResolvedValue('<html>Bad gateway</html>');
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		submit(dialog, 'Purge by tag');
+		const status = await within(dialog).findByRole('status');
+		expect(status.textContent).toContain("Purge by tag ran, but Studio can't show what it answered.");
+		expect(status.textContent).toContain("isn't a list of records");
+	});
+
+	it('shows a failure in the dialog, keeping the inputs to try again', async () => {
+		const dataSource = testDataSource();
+		vi.mocked(dataSource.send).mockRejectedValue(new Error('Tag not found'));
+		const dialog = open(purge, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'nope' } });
+		submit(dialog, 'Purge by tag');
+		expect((await within(dialog).findByRole('alert')).textContent).toContain('Tag not found');
+		expect((within(dialog).getByLabelText(/Tag/) as HTMLInputElement).value).toBe('nope');
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('closes an action with inputs but no result once it succeeds, saying so', async () => {
+		const dataSource = testDataSource();
+		const dialog = open({
+			label: 'Warm',
+			requires: ['action-io'],
+			request: { operation: 'cache_purge' },
+			inputs: [{ attribute: 'url', label: 'URL', input: 'url' }],
+			successMessage: 'Warming started',
+		}, dataSource);
+		fireEvent.change(within(dialog).getByLabelText(/URL/), { target: { value: 'https://a.example/x' } });
+		submit(dialog, 'Warm');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(dataSource.send).toHaveBeenCalledWith({ url: 'https://a.example/x', operation: 'cache_purge' });
+		expect(toast.success).toHaveBeenCalledWith('Warming started');
+	});
+
+	it('starts again from the defaults each time it opens', () => {
+		const dialog = open(purge);
+		fireEvent.change(within(dialog).getByLabelText(/Tag/), { target: { value: 'product' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Purge by tag' }));
+		expect(request()).toEqual({ limit: 100, operation: 'cache_purge', scope: 'tag' });
+	});
+
+	it("isn't offered to a role that can't send its request", () => {
+		renderSections([{ type: 'actions', actions: [purge] }], { operations: ['cdn_rules'] });
+		expect((screen.getByRole('button', { name: 'Purge by tag' }) as HTMLButtonElement).disabled).toBe(true);
 	});
 });

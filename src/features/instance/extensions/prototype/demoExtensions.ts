@@ -231,6 +231,8 @@ const clientInsights: StudioExtensionManifest = {
 			tables: [{ database: 'insights', table: 'Load', actions: ['read'] }],
 			// Reads: sections send these unasked, on view and on every refresh, so they only read.
 			reads: ['client_insights_summary', 'client_insights_fields', 'client_insights_history'],
+			// Actions: sent only when the viewer asks.
+			operations: ['client_insights_lookup', 'client_insights_retire', 'client_insights_export'],
 		},
 		content: {
 			kind: 'sections',
@@ -329,6 +331,65 @@ const clientInsights: StudioExtensionManifest = {
 						{ attribute: 'removable', label: 'Safe to remove', format: 'boolean' },
 					],
 				},
+				{
+					type: 'actions',
+					title: 'Tools',
+					description: 'Look closer at a build or a field.',
+					actions: [
+						{
+							label: 'Clients on a build',
+							icon: 'search',
+							requires: ['action-io'],
+							request: { operation: 'client_insights_lookup' },
+							inputs: [{
+								attribute: 'build',
+								label: 'Build',
+								input: 'select',
+								required: true,
+								options: [
+									{ value: '3.4.1', label: '3.4.1 (iOS)' },
+									{ value: '3.4.0', label: '3.4.0 (Android)' },
+									{ value: '3.2.7', label: '3.2.7 (iOS)' },
+									{ value: '3.1.0', label: '3.1.0 (Android)' },
+									{ value: '2026.11.30', label: '2026.11.30 (Web)' },
+								],
+							}],
+							result: {
+								kind: 'table',
+								path: 'clients',
+								columns: [
+									{ attribute: 'client', label: 'Client', format: 'code' },
+									{ attribute: 'platform', label: 'Platform' },
+									{ attribute: 'lastSeen', label: 'Last seen', format: 'datetime' },
+									{ attribute: 'fieldsRead', label: 'Fields read', format: 'number' },
+								],
+							},
+						},
+						{
+							label: 'Can this field go?',
+							icon: 'scissors',
+							requires: ['action-io'],
+							request: { operation: 'client_insights_retire' },
+							inputs: [{
+								attribute: 'field',
+								label: 'Field',
+								input: 'text',
+								required: true,
+								placeholder: 'Customer.fax',
+								description: 'A field as Type.field, such as Order.legacyStatus.',
+							}],
+							result: { kind: 'json' },
+						},
+						{
+							label: 'Export field usage',
+							icon: 'download',
+							requires: ['action-io'],
+							request: { operation: 'client_insights_export' },
+							inputs: [{ attribute: 'days', label: 'Days', input: 'number', defaultValue: 7 }],
+							result: { kind: 'download', path: 'csv', filename: 'field-usage.csv' },
+						},
+					],
+				},
 			],
 		},
 	}, {
@@ -337,7 +398,7 @@ const clientInsights: StudioExtensionManifest = {
 		icon: 'book-open',
 		placement: 'config',
 		description: 'How to point a client at this cluster and turn on reporting.',
-		access: { reads: ['client_insights_setup'] },
+		access: { reads: ['client_insights_setup'], operations: ['client_insights_snippet'] },
 		content: {
 			kind: 'sections',
 			sections: [
@@ -377,6 +438,27 @@ const clientInsights: StudioExtensionManifest = {
 					language: 'TypeScript',
 					description: "The component writes this with the cluster's own address, so it can be pasted as is.",
 					source: { operation: 'client_insights_setup', path: 'snippet' },
+				},
+				{
+					type: 'actions',
+					actions: [{
+						label: 'Snippet in another language',
+						icon: 'code',
+						requires: ['action-io'],
+						request: { operation: 'client_insights_snippet' },
+						inputs: [{
+							attribute: 'language',
+							label: 'Language',
+							input: 'select',
+							defaultValue: 'shell',
+							options: [
+								{ value: 'shell', label: 'Shell (curl)' },
+								{ value: 'python', label: 'Python' },
+								{ value: 'typescript', label: 'TypeScript' },
+							],
+						}],
+						result: { kind: 'code', path: 'snippet' },
+					}],
 				},
 			],
 		},

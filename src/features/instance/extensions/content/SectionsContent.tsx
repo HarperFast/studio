@@ -26,6 +26,7 @@ import {
 	isDeclared,
 	isTableWrite,
 } from '@/features/instance/extensions/access';
+import { actionRequest, readActionResult, type ShownResult } from '@/features/instance/extensions/actionResult';
 import { type ChartPoints, readChartPoints } from '@/features/instance/extensions/chartData';
 import { attributeValue, displayText, primitiveValue } from '@/features/instance/extensions/content/displayText';
 import { defaultValues, ExtensionFields, findMissingField } from '@/features/instance/extensions/content/fields';
@@ -35,11 +36,13 @@ import {
 	type ExtensionCount,
 	type ExtensionDataSource,
 	type ExtensionRecord,
+	type ExtensionRows,
 	PartialWriteError,
 	UnconfirmedWriteError,
 } from '@/features/instance/extensions/dataSource';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
 import type {
+	ActionResult,
 	ActionsSection,
 	ChartSection,
 	CodeSection,
@@ -47,6 +50,7 @@ import type {
 	ExtensionAction,
 	ExtensionColumn,
 	ExtensionField,
+	ExtensionRequest,
 	ExtensionSection,
 	FormSection,
 	OperationSource,
@@ -66,6 +70,7 @@ import {
 import { axisTickFormatter } from '@/features/instance/status/analytics/lib/time';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { triggerBlobDownload } from '@/lib/download';
 import type { ValueFormatter } from '@/lib/formatValue';
 import type { ColumnDef } from '@/lib/table';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
@@ -75,6 +80,7 @@ import {
 	CheckIcon,
 	CircleAlertIcon,
 	CircleArrowUpIcon,
+	DownloadIcon,
 	EyeIcon,
 	FileWarningIcon,
 	MinusIcon,
@@ -1306,6 +1312,9 @@ function asSentence(reason: string): string {
 function ActionButton({ action, dataSource, permission, access }: SectionProps & { action: ExtensionAction }) {
 	const queryClient = useQueryClient();
 	const [confirming, setConfirming] = useState(false);
+	// `action-io`: one with inputs or a result opens its own dialog, which shows the request it sends.
+	const withDialog = action.inputs !== undefined || action.result !== undefined;
+	const [dialogOpen, setDialogOpen] = useState(false);
 	// An action usually changes what the page's tables show.
 	const refresh = () => queryClient.invalidateQueries({ queryKey: [dataSource.id] });
 	const run = useMutation({
@@ -1343,7 +1352,7 @@ function ActionButton({ action, dataSource, permission, access }: SectionProps &
 					variant={destructive ? 'destructiveOutline' : 'defaultOutline'}
 					disabled={run.isPending || blocked !== undefined}
 					aria-describedby={blocked && noteId}
-					onClick={() => needsConfirm ? setConfirming(true) : run.mutate()}
+					onClick={() => withDialog ? setDialogOpen(true) : needsConfirm ? setConfirming(true) : run.mutate()}
 				>
 					{action.icon && <ExtensionIcon name={action.icon} />}
 					{action.label}
@@ -1351,7 +1360,18 @@ function ActionButton({ action, dataSource, permission, access }: SectionProps &
 				{/* A disabled button shows no tooltip, so the reason is written out. */}
 				{blocked && <p id={noteId} className="text-xs text-muted-foreground max-w-60">{blocked}</p>}
 			</div>
-			{needsConfirm && (
+			{/* Mounted only while open, so each opening starts from the inputs' defaults. */}
+			{withDialog && dialogOpen && (
+				<ActionDialog
+					action={action}
+					dataSource={dataSource}
+					permission={permission}
+					access={access}
+					refresh={refresh}
+					onClose={() => setDialogOpen(false)}
+				/>
+			)}
+			{needsConfirm && !withDialog && (
 				<AlertDialog open={confirming} onOpenChange={setConfirming}>
 					<AlertDialogContent>
 						<AlertDialogHeader className="min-w-0">
@@ -1384,6 +1404,208 @@ function ActionButton({ action, dataSource, permission, access }: SectionProps &
 			)}
 		</>
 	);
+}
+
+/**
+ * `action-io`: an action's inputs, the literal request they make (redrawn as they change, so the viewer
+ * confirms exactly what is sent), and after it runs, its result. It stays open with the inputs kept, so the
+ * viewer can change them and run it again; one without a result closes once it succeeds.
+ */
+function ActionDialog({ action, dataSource, permission, access, refresh, onClose }: SectionProps & {
+	action: ExtensionAction;
+	refresh: () => Promise<unknown>;
+	onClose: () => void;
+}) {
+	const inputs = useMemo(() => action.inputs ?? [], [action.inputs]);
+	const [values, setValues] = useState<ExtensionRecord>(() => defaultValues(inputs));
+	const [error, setError] = useState<string>();
+	const request = useMemo(() => actionRequest(action.request, inputs, values), [action.request, inputs, values]);
+	const verdict = checkPageRequest(permission, access, request);
+	const destructive = action.variant === 'destructive';
+	const showing = useShowing(true);
+	const idPrefix = useId();
+	const send = useMutation({
+		meta: { skipGlobalErrorToast: true },
+		// The declared data source refuses anything checkPageRequest does, inputs and all.
+		mutationFn: async (sent: ExtensionRequest) => ({ sent, answer: await dataSource.send(sent) }),
+		onSuccess: async () => {
+			await refresh();
+			if (!action.result) {
+				toast.success(action.successMessage ?? `${action.label}: done`);
+			}
+		},
+		onError: (failure) =>
+			reportWriteFailure(failure, {
+				inline: showing.current ? setError : undefined,
+				failed: `${action.label} failed`,
+				partly: `${action.label} only partly took effect`,
+				unconfirmed: `Studio couldn't confirm whether ${action.label} ran. Check whether it took effect before `
+					+ 'you run it again, or it may run twice.',
+				refresh,
+			}),
+	});
+	const onSubmit = (event: React.FormEvent) => {
+		event.preventDefault();
+		const missing = findMissingField(inputs, values);
+		if (missing) {
+			setError(`${missing.label} is required.`);
+			return;
+		}
+		setError(undefined);
+		send.mutate(request, { onSuccess: () => !action.result && onClose() });
+	};
+	return (
+		<Dialog open onOpenChange={(next) => !next && onClose()}>
+			<DialogContent className="sm:max-w-[720px]" aria-describedby={undefined}>
+				<form onSubmit={onSubmit} className="grid gap-4 min-w-0">
+					<DialogTitle>{action.label}</DialogTitle>
+					{action.confirm && <p className="text-sm text-muted-foreground">{action.confirm}</p>}
+					{inputs.length > 0 && (
+						<ExtensionFields
+							fields={inputs}
+							values={values}
+							disabled={send.isPending}
+							idPrefix={idPrefix}
+							onChange={(attribute, value) => {
+								setError(undefined);
+								setValues((current) => ({ ...current, [attribute]: value }));
+							}}
+						/>
+					)}
+					<div className="grid gap-1.5 min-w-0">
+						<p className="text-sm font-medium break-words">{describePageRequest(request)}</p>
+						<pre
+							aria-label="Request"
+							className="max-h-48 overflow-auto rounded-md border bg-muted p-3 text-left text-xs font-mono"
+						>
+							{JSON.stringify(request, null, 2)}
+						</pre>
+					</div>
+					{!verdict.allowed && <p className="text-sm text-destructive">{asSentence(verdict.reason)}</p>}
+					{error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
+					{action.result && send.data && (
+						<ActionResultView
+							key={send.submittedAt}
+							action={action}
+							result={action.result}
+							answer={send.data.answer}
+							operation={send.data.sent.operation}
+						/>
+					)}
+					<DialogFooter className="gap-2">
+						<Button type="button" variant="ghost" onClick={onClose}>{send.data ? 'Close' : 'Cancel'}</Button>
+						<Button
+							type="submit"
+							variant={destructive ? 'destructive' : 'submit'}
+							disabled={send.isPending || !verdict.allowed}
+						>
+							{action.icon && <ExtensionIcon name={action.icon} />}
+							{action.label}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** `action-io`: what an action answered, as its result asks; if Studio can't, it says so: the action still ran. */
+function ActionResultView({ action, result, answer, operation }: {
+	action: ExtensionAction;
+	result: ActionResult;
+	answer: unknown;
+	operation: string;
+}) {
+	const shown = useMemo((): ShownResult | { problem: string } => {
+		try {
+			return readActionResult(answer, result, operation);
+		} catch (failure) {
+			return { problem: failure instanceof Error ? failure.message : String(failure) };
+		}
+	}, [answer, result, operation]);
+	const label = `${action.label} result`;
+	let body: ReactNode;
+	if ('problem' in shown) {
+		body = (
+			<Alert variant="warning" role="status">
+				<AlertDescription className="break-words">
+					{action.label} ran, but Studio can't show what it answered. {shown.problem}
+				</AlertDescription>
+			</Alert>
+		);
+	} else {
+		switch (shown.kind) {
+			case 'json':
+				body = (
+					<>
+						<CodeBlock code={shown.text} label={label} />
+						{shown.truncated && (
+							<p className="text-xs text-muted-foreground">
+								Studio shows the first {shown.text.length.toLocaleString()} characters.
+							</p>
+						)}
+					</>
+				);
+				break;
+			case 'code':
+				body = <CodeBlock code={shown.code} label={label} />;
+				break;
+			case 'table':
+				body = <ResultTable columns={result.kind === 'table' ? result.columns : []} rows={shown.rows} />;
+				break;
+			case 'download':
+				body = (
+					<div className="flex flex-wrap items-center gap-3">
+						<Button
+							type="button"
+							variant="defaultOutline"
+							// Saved, never opened: Studio's origin shouldn't render a file the component wrote.
+							onClick={() =>
+								triggerBlobDownload(new Blob([shown.text], { type: 'application/octet-stream' }), shown.filename)}
+						>
+							<DownloadIcon />
+							Download {shown.filename}
+						</Button>
+						<span className="text-xs text-muted-foreground">{formatBytes(shown.bytes)}</span>
+					</div>
+				);
+				break;
+		}
+	}
+	return (
+		<section aria-label={label} className="grid gap-2 min-w-0">
+			<div className="flex items-center gap-2">
+				<h3 className="text-sm font-semibold">Result</h3>
+				{result.kind === 'code' && result.language && <Badge variant="outline">{result.language}</Badge>}
+			</div>
+			{action.successMessage && !('problem' in shown) && (
+				<p className="text-sm text-muted-foreground">{action.successMessage}</p>
+			)}
+			{body}
+		</section>
+	);
+}
+
+function ResultTable({ columns, rows }: { columns: ExtensionColumn[]; rows: ExtensionRows }) {
+	const tableColumns = useRecordColumns(columns);
+	return (
+		<div className="grid gap-1 min-w-0">
+			{rows.truncated && (
+				<Badge variant="outline" className="justify-self-start">
+					First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
+				</Badge>
+			)}
+			<SimpleBrowseDataTable columns={tableColumns} data={rows.records} isFetching={false} paginated />
+		</div>
+	);
+}
+
+function formatBytes(bytes: number): string {
+	return bytes < 1024
+		? `${bytes.toLocaleString()} bytes`
+		: bytes < 1024 * 1024
+		? `${(bytes / 1024).toFixed(1)} KB`
+		: `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function SectionHeading({ title, description, children }: {
