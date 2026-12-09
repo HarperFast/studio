@@ -142,6 +142,8 @@ describe('checkExtensionAccess', () => {
 
 	it.each([
 		[{ optional: ['x'] }, ['access.optional']],
+		[{ optional: { role: 'super_user' } }, ['access.optional.role']],
+		[{ optional: { optional: { reads: ['client_audit'] } } }, ['access.optional.optional']],
 		[{ optional: { tables: [{ database: 'redirects', table: 'Rule', actions: ['drop'] }] } }, [
 			'access.optional.tables[0].actions',
 		]],
@@ -153,7 +155,7 @@ describe('checkExtensionAccess', () => {
 	});
 
 	it("ignores a key under access.optional it doesn't know, which can't decide who sees the page", () => {
-		const access = parseAccess({ optional: { role: 'super_user', streams: ['client_feed'] } });
+		const access = parseAccess({ optional: { streams: ['client_feed'] } });
 		expect(access).toEqual({
 			role: undefined,
 			tables: undefined,

@@ -50,7 +50,8 @@ unchanged.
   `operations` are what actions send, only when the viewer asks; `reads` (`operation-data`, below) are
   what sections send unasked. Grants under `optional` (`tables`, `operations`, `reads`) are declared but
   not required, and a key there Studio doesn't know is ignored (it never decides who sees the page, and a
-  Studio that doesn't know it can't send what it grants), while one directly under `access` closes the
+  Studio that doesn't know it can't send what it grants), except `role` and `optional`, which can never
+  mean anything there and close the page as they always have; one directly under `access` closes the
   page, since it might have been required. So readers can see a table that
   only writers edit, or an admin-only action can sit on a page every reader sees; a table control that
   needs one appears only for roles that hold it, and an action is drawn disabled, saying what the role

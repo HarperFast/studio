@@ -69,6 +69,8 @@ const FIELD_INPUTS = new Set<string>(['text', 'url', 'number', 'textarea', 'sele
 const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime']);
 const ACCESS_KEYS = new Set<string>(['role', 'tables', 'operations', 'reads', 'optional']);
 const GRANT_KEYS = new Set<string>(['database', 'table', 'actions']);
+/** Keys `access.optional` can never use; any other it doesn't know is ignored. */
+const MEANINGLESS_OPTIONAL_KEYS = ['role', 'optional'];
 // What a placeholder may repeat back. A declaration can hold anything, so anything else is described instead.
 const IDENTIFIER = /^[\w.:-]{1,64}$/;
 // Keys separated by dots, none empty.
@@ -226,9 +228,15 @@ function parseAccess(raw: unknown): ExtensionAccess | undefined {
 	let optional: ExtensionAccess['optional'];
 	if (raw.optional !== undefined) {
 		if (isRecord(raw.optional)) {
-			// Other keys are ignored, unlike under access: an optional grant never decides who sees the page,
-			// and a Studio that doesn't know one can't send what it grants. So a page using a newer one still
-			// opens on an older Studio, which closes a page for any key under access it doesn't know.
+			// An optional role, or optional grants inside optional, mean nothing, so no Studio will define either:
+			// a page naming one is malformed, as it always was. Other keys are ignored, unlike under access: an
+			// optional grant never decides who sees the page, and a Studio that doesn't know one can't send what
+			// it grants. So a page using a newer one still opens on this Studio, which closes a page for any key
+			// under access it doesn't know.
+			unreadable.push(
+				...MEANINGLESS_OPTIONAL_KEYS.filter((key) => Object.hasOwn(raw.optional as object, key))
+					.map((key) => `access.optional.${key}`),
+			);
 			optional = {
 				tables: raw.optional.tables === undefined
 					? undefined
