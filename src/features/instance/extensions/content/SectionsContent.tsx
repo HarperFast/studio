@@ -463,8 +463,9 @@ function formatCount({ count, bound }: ExtensionCount): string {
 function StatsView({ section, ...props }: SectionProps & { section: StatsSection }) {
 	return (
 		<div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-			{section.items.map((item) => (
-				<Card key={item.label} className="py-4">
+			{/* Keyed by place as well, since two items may share a label. */}
+			{section.items.map((item, index) => (
+				<Card key={`${index}:${item.label}`} className="py-4">
 					<CardContent className="flex items-center gap-3 px-4">
 						{item.icon && <ExtensionIcon name={item.icon} className="size-5 text-muted-foreground" />}
 						<div className="min-w-0">
@@ -1035,7 +1036,10 @@ function ActionsView({ section, ...props }: SectionProps & { section: ActionsSec
 		<section>
 			<SectionHeading title={section.title} description={section.description} />
 			<div className="flex flex-wrap gap-2">
-				{section.actions.map((action) => <ActionButton key={action.label} action={action} {...props} />)}
+				{/* Keyed by place as well, since two actions may share a label. */}
+				{section.actions.map((action, index) => (
+					<ActionButton key={`${index}:${action.label}`} action={action} {...props} />
+				))}
 			</div>
 		</section>
 	);

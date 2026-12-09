@@ -539,14 +539,14 @@ describe('actions', () => {
 		expect(action.unsupported).toBeUndefined();
 	});
 
-	it('refuses two actions with one label, since each button is known by its label', () => {
+	it('keeps two actions with one label, as Studio always has', () => {
 		expect(parseSection({
 			type: 'actions',
 			actions: [
 				{ label: 'Refresh', request: { operation: 'prerender_refresh' } },
 				{ label: 'Refresh', request: { operation: 'prerender_purge' } },
 			],
-		})).toMatchObject({ type: 'unsupported', reason: 'Two of its actions are labelled "Refresh".' });
+		})).toMatchObject({ type: 'actions', actions: [{ label: 'Refresh' }, { label: 'Refresh' }] });
 	});
 
 	it('marks an action that requires a capability this Studio lacks, keeping it in place', () => {
@@ -775,11 +775,11 @@ describe('operation-data', () => {
 		]);
 	});
 
-	it('refuses two stats with one label, since each card is known by its label', () => {
+	it('keeps two stats with one label, as Studio always has', () => {
 		expect(parseSection({
 			type: 'stats',
 			items: [{ label: 'Live', value: summary }, { label: 'Live', value: { kind: 'static', value: '1' } }],
-		})).toMatchObject({ type: 'unsupported', reason: 'Two of its items are labelled "Live".' });
+		})).toMatchObject({ type: 'stats', items: [{ label: 'Live' }, { label: 'Live' }] });
 	});
 });
 
@@ -808,6 +808,22 @@ describe('access.reads', () => {
 		expect(parsePage({ access: raw }).access).toEqual({
 			refused: [Object.values(raw)[0] instanceof Array ? 'describe_all' : 'search_by_value'],
 		});
+	});
+
+	it('ignores a key under optional it does not know, so a page using a newer grant still opens', () => {
+		expect(
+			parsePage({
+				access: { reads: ['client_summary'], optional: { reads: ['client_audit'], streams: ['client_feed'] } },
+			}).access,
+		).toEqual({
+			role: undefined,
+			tables: undefined,
+			operations: undefined,
+			reads: ['client_summary'],
+			optional: { tables: undefined, operations: undefined, reads: ['client_audit'] },
+		});
+		// Directly under access, an unknown key still closes the page: there it might have been required.
+		expect(parsePage({ access: { streams: ['client_feed'] } }).access).toEqual({ unreadable: ['access.streams'] });
 	});
 
 	it.each([['reads', { reads: 'client_summary' }], ['optional reads', { optional: { reads: [1] } }]])(

@@ -460,6 +460,32 @@ describe('SectionsContent placeholders', () => {
 		expect(screen.getByText('Before')).toBeTruthy();
 	});
 
+	it('draws every stat and action, even two sharing a label', () => {
+		const logged = vi.spyOn(console, 'error');
+		renderSections([
+			{
+				type: 'stats',
+				items: [
+					{ label: 'Hits', value: { kind: 'static', value: 'today 4' } },
+					{ label: 'Hits', value: { kind: 'static', value: 'week 30' } },
+				],
+			},
+			{
+				type: 'actions',
+				actions: [
+					{ label: 'Flush', request: { operation: 'cache_flush' } },
+					{ label: 'Flush', request: { operation: 'cache_flush', scope: 'all' } },
+				],
+			},
+		], { operations: ['cache_flush'] });
+		expect(screen.getByText('today 4')).toBeTruthy();
+		expect(screen.getByText('week 30')).toBeTruthy();
+		expect(screen.getAllByRole('button', { name: 'Flush' })).toHaveLength(2);
+		// No warning that two children share a key.
+		expect(logged).not.toHaveBeenCalled();
+		logged.mockRestore();
+	});
+
 	it('draws a stat it cannot show as a dash, keeping its label and saying why', () => {
 		const dataSource = renderSections([{
 			type: 'stats',

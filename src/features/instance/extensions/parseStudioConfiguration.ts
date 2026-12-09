@@ -68,7 +68,6 @@ const TABLE_ACTIONS = new Set<string>(['read', 'insert', 'update', 'delete']);
 const FIELD_INPUTS = new Set<string>(['text', 'url', 'number', 'textarea', 'select', 'switch']);
 const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime']);
 const ACCESS_KEYS = new Set<string>(['role', 'tables', 'operations', 'reads', 'optional']);
-const OPTIONAL_ACCESS_KEYS = new Set<string>(['tables', 'operations', 'reads']);
 const GRANT_KEYS = new Set<string>(['database', 'table', 'actions']);
 // What a placeholder may repeat back. A declaration can hold anything, so anything else is described instead.
 const IDENTIFIER = /^[\w.:-]{1,64}$/;
@@ -227,7 +226,9 @@ function parseAccess(raw: unknown): ExtensionAccess | undefined {
 	let optional: ExtensionAccess['optional'];
 	if (raw.optional !== undefined) {
 		if (isRecord(raw.optional)) {
-			unreadable.push(...unknownKeys(raw.optional, OPTIONAL_ACCESS_KEYS, 'access.optional'));
+			// Other keys are ignored, unlike under access: an optional grant never decides who sees the page,
+			// and a Studio that doesn't know one can't send what it grants. So a page using a newer one still
+			// opens on an older Studio, which closes a page for any key under access it doesn't know.
 			optional = {
 				tables: raw.optional.tables === undefined
 					? undefined
@@ -373,23 +374,7 @@ function parseStats(raw: Record<string, unknown>, requires: readonly string[]): 
 	if (!items.length) {
 		return unreadable('It has no items with a label.');
 	}
-	// Each card is known by its label, so two alike would be drawn as one.
-	const repeated = repeatedLabel(items);
-	return repeated === undefined
-		? { type: 'stats', items, ...refresh }
-		: unreadable(`Two of its items are labelled "${repeated}".`);
-}
-
-/** The first label two of `entries` share, if any. */
-function repeatedLabel(entries: readonly { label: string }[]): string | undefined {
-	const seen = new Set<string>();
-	for (const { label } of entries) {
-		if (seen.has(label)) {
-			return label;
-		}
-		seen.add(label);
-	}
-	return undefined;
+	return { type: 'stats', items, ...refresh };
 }
 
 function parseStatValue(raw: unknown): StatValue {
@@ -670,11 +655,7 @@ function parseActions(
 	if (!actions.length) {
 		return unreadable('It has no actions with a label and an operation to run.');
 	}
-	// Each button is known by its label, so two alike would be drawn as one.
-	const repeated = repeatedLabel(actions);
-	return repeated === undefined
-		? { type: 'actions', title, description, actions }
-		: unreadable(`Two of its actions are labelled "${repeated}".`);
+	return { type: 'actions', title, description, actions };
 }
 
 function parseAction(raw: unknown, capabilities: ReadonlySet<string>): ExtensionAction | undefined {

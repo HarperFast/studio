@@ -142,7 +142,6 @@ describe('checkExtensionAccess', () => {
 
 	it.each([
 		[{ optional: ['x'] }, ['access.optional']],
-		[{ optional: { role: 'super_user' } }, ['access.optional.role']],
 		[{ optional: { tables: [{ database: 'redirects', table: 'Rule', actions: ['drop'] }] } }, [
 			'access.optional.tables[0].actions',
 		]],
@@ -151,6 +150,18 @@ describe('checkExtensionAccess', () => {
 		const access = parseAccess(raw);
 		expect(access).toEqual({ unreadable });
 		expect(checkExtensionAccess(superUser, access).allowed).toBe(false);
+	});
+
+	it("ignores a key under access.optional it doesn't know, which can't decide who sees the page", () => {
+		const access = parseAccess({ optional: { role: 'super_user', streams: ['client_feed'] } });
+		expect(access).toEqual({
+			role: undefined,
+			tables: undefined,
+			operations: undefined,
+			reads: undefined,
+			optional: { tables: undefined, operations: undefined, reads: undefined },
+		});
+		expect(checkExtensionAccess({ super_user: false }, access).allowed).toBe(true);
 	});
 
 	it("still shows the demo pages, which declare what they read, to the roles they're meant for", () => {

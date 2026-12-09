@@ -49,7 +49,9 @@ unchanged.
   viewer's role must meet all of it to see the page, and it bounds everything the page's sections send.
   `operations` are what actions send, only when the viewer asks; `reads` (`operation-data`, below) are
   what sections send unasked. Grants under `optional` (`tables`, `operations`, `reads`) are declared but
-  not required, so readers can see a table that
+  not required, and a key there Studio doesn't know is ignored (it never decides who sees the page, and a
+  Studio that doesn't know it can't send what it grants), while one directly under `access` closes the
+  page, since it might have been required. So readers can see a table that
   only writers edit, or an admin-only action can sit on a page every reader sees; a table control that
   needs one appears only for roles that hold it, and an action is drawn disabled, saying what the role
   lacks (`checkPageRequest`). A page naming one of Harper's own operations (`HARPER_OPERATIONS`,
@@ -118,8 +120,8 @@ component in another repo is written against these names, so they don't change.
   declares (a table section reads a table). Envelope keys and the viewer's role are checked as for an
   action, and a required read counts toward seeing the page as a required operation does. Studio can't
   tell whether an operation only reads, so a component lists only reads in `reads`. A Studio without this
-  change can't read `access.reads`, so it shows such a page to no role, saying it may need a newer
-  Studio. Sections reading the same request share one read, and an action's success reads it again. The answer is the component's and trusted no further than a table's: `path`
+  change can't read `access.reads`, or `optional.reads` (one before unknown optional keys were ignored),
+  so it shows such a page to no role, saying it may need a newer Studio. Sections reading the same request share one read, and an action's success reads it again. The answer is the component's and trusted no further than a table's: `path`
   follows only its own keys, a stat shows only a number, text or true/false there, and a table only a list
   of records, at most `EXTENSION_ROW_LIMIT` (saying so), each value as text in its column's format.
   Anything else is an error in the section's place, never rows. A source table never edits, so `fields`
@@ -132,8 +134,7 @@ component in another repo is written against these names, so they don't change.
   rows, and a stat whose later reads fail keeps its last value only muted, marked out of date with why.
   A malformed `refreshSeconds` makes the section a placeholder, so it never reads once while looking live,
   and so does one on a section that doesn't require `operation-data` (itself or through its content),
-  since a Studio without it would ignore `refreshSeconds` and read once. Stats and actions are known by
-  their labels, so two items or two actions sharing one make their section a placeholder.
+  since a Studio without it would ignore `refreshSeconds` and read once.
 
 ## Presets (cluster creation)
 
