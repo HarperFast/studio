@@ -100,7 +100,7 @@ describe('readOperationText', () => {
 		['a number', { snippet: 42 }, "The client_setup operation's answer at snippet isn't text"],
 		['a map', { snippet: { code: 'x' } }, "isn't text"],
 		['nothing', {}, "isn't text"],
-		['an inherited key', { snippet: undefined }, "isn't text"],
+		['text it inherits rather than holds', Object.create({ snippet: 'fetch(url);' }), "isn't text"],
 		['blank text', { snippet: ' \n ' }, "The client_setup operation's answer at snippet is empty."],
 		['text too long to show', { snippet: 'x'.repeat(50_001) }, 'is longer than the 50,000 characters Studio shows.'],
 	])('refuses %s rather than showing it', (_label, answer, message) => {
@@ -109,5 +109,6 @@ describe('readOperationText', () => {
 
 	it("never reads text from Object's own members", () => {
 		expect(() => readOperationText({}, { operation: 'client_setup', path: 'constructor.name' })).toThrow("isn't text");
+		expect(() => readOperationText({}, { operation: 'client_setup', path: 'toString' })).toThrow("isn't text");
 	});
 });

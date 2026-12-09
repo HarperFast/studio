@@ -172,19 +172,29 @@ component in another repo is written against these names, so they don't change.
 - **`markdown`**: a `type: markdown` section draws its `body` as GitHub-flavoured Markdown (react-markdown
   and remark-gfm, as the Applications tab draws a README) in Studio's own type, its headings starting
   below the section's title. Raw HTML is dropped (`skipHtml`), and every address passes `safeLinkUrl`: a
-  link opens only an absolute `http`, `https` or `mailto` address, in a new tab with `noopener
-  noreferrer`, and anything else, a relative address included since it would open a Studio route, is
-  drawn as its text. An image is never loaded, so viewing a page fetches nothing from elsewhere: it is a
-  link to the image named by its alt text. A fenced block is a `CodeBlock` with a copy button. A body over
-  20,000 characters makes the section a placeholder rather than being cut inside a table or a fence. The
-  body is in the manifest, which every role that sees the page can read, so it holds no secrets.
-- **`code`**: a `type: code` section is a `CodeBlock` (the API explorer's, with a copy button) under its
-  `title`, `language` (a label: nothing is highlighted) and `description`. Its text is the manifest's
-  `code`, without the blank lines around it, or what a registered operation answers with (`source`, read
-  as `operation-data` reads one, so it requires that too), for a snippet only the cluster can write, such
-  as one holding its own address. An answer that isn't text at `path`, is empty, or is over 50,000
-  characters is an error in place, and written code over that is a placeholder: a snippet is copied, so
-  it is never cut short. Either is drawn as text, never run.
+  link opens only an absolute `http` or `https` address, in a new tab with `noopener noreferrer` and
+  visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app; anything else, a relative
+  address included since it would open a Studio route, is drawn as its text. An image is never loaded, so
+  viewing a page fetches nothing from elsewhere: it is a link to the image named by its alt text, or,
+  inside a link (a badge), the alt text alone, so a link never holds a link. A fenced block is a
+  `CodeBlock` whose copy button names its section and place ("Copy Setup, code block 2 (sh)"). A body
+  over 20,000 characters makes the section a placeholder rather than being cut inside a table or a fence,
+  but length doesn't bound what is drawn: GFM pads every row to its header's width, and a line without
+  pipes is a row, so 20,000 characters made half a million cells, and thousands of nested quotes or list
+  markers took seconds and then overflowed the stack. So `MarkdownBody` draws a note saying why in place
+  of a body that nests quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`), read from each line's
+  markers before parsing, since parsing a deep line is the slow part, and from the parsed tree, without
+  recursion, for nesting built by indenting; whose tables hold more than 5,000 cells counted at the
+  header's width; or that has more than 20,000 parts, a backstop. The body is in the manifest, which every
+  role that sees the page can read, so it holds no secrets.
+- **`code`**: a `type: code` section is a `CodeBlock` (the API explorer's, with a copy button named by its
+  title, else its language) under its `title`, `language` (a label: nothing is highlighted) and
+  `description`. Its text is the manifest's `code`, without the blank lines around it, or what a
+  registered operation answers with (`source`, read as `operation-data` reads one, from `access.reads`;
+  the section should list `operation-data`, though every Studio with `code` has it), for a snippet only
+  the cluster can write, such as one holding its own address. An answer that isn't text at `path`, is
+  empty, or is over 50,000 characters is an error in place, and written code over that is a placeholder:
+  a snippet is copied, so it is never cut short. Either is drawn as text, never run.
 
 ## Presets (cluster creation)
 

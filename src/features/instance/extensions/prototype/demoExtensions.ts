@@ -337,7 +337,7 @@ const clientInsights: StudioExtensionManifest = {
 		icon: 'book-open',
 		placement: 'config',
 		description: 'How to point a client at this cluster and turn on reporting.',
-		access: { operations: ['client_insights_setup'] },
+		access: { reads: ['client_insights_setup'] },
 		content: {
 			kind: 'sections',
 			sections: [

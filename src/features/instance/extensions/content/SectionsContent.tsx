@@ -193,7 +193,7 @@ function SectionView({ section, ...props }: SectionProps & { section: ExtensionS
 			return (
 				<div className="max-w-3xl">
 					{section.title && <h2 className="text-lg font-semibold mb-1">{section.title}</h2>}
-					<MarkdownBody markdown={section.body} />
+					<MarkdownBody markdown={section.body} name={section.title} />
 				</div>
 			);
 		case 'code':
@@ -786,7 +786,8 @@ function ReadableOperationTable({ section, dataSource }: SectionProps & { sectio
 /** `code`: the manifest's code, or an operation's answer when its page declares it and the role may read it. */
 function CodeView(props: SectionProps & { section: CodeSection }) {
 	const { section, permission, access } = props;
-	const label = section.title ?? 'code';
+	// Names its copy button, apart from other sections' where it can.
+	const label = section.title ?? section.language ?? 'code';
 	let body: ReactNode;
 	if (section.source) {
 		const verdict = checkOperationRead(permission, access, operationRequest(section.source));

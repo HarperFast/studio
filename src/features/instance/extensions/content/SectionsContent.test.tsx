@@ -1822,7 +1822,7 @@ describe('SectionsContent charts', () => {
 });
 
 describe('SectionsContent markdown and code', () => {
-	const access: ExtensionAccess = { operations: ['client_setup'] };
+	const access: ExtensionAccess = { reads: ['client_setup'] };
 	const fromOperation: CodeSection = {
 		type: 'code',
 		title: 'Report from a client',
@@ -1858,6 +1858,17 @@ describe('SectionsContent markdown and code', () => {
 		expect(copyText).toHaveBeenCalledWith('client-insights:\n  retainDays: 30');
 	});
 
+	it('names each copy button apart: by title, else language, and a fenced block by its section and place', () => {
+		renderSections([
+			{ type: 'code', language: 'shell', code: 'npm start' },
+			{ type: 'markdown', title: 'Setup', body: '```sh\nnpm install\n```' },
+		]);
+		fireEvent.click(screen.getByRole('button', { name: 'Copy shell' }));
+		expect(copyText).toHaveBeenLastCalledWith('npm start');
+		fireEvent.click(screen.getByRole('button', { name: 'Copy Setup, code block 1 (sh)' }));
+		expect(copyText).toHaveBeenLastCalledWith('npm install');
+	});
+
 	it('shows and copies the text an operation answers with, as text', async () => {
 		const dataSource = testDataSource();
 		const snippet = "await fetch('https://cluster.example.com/Report/');\n<script>alert(1)</script>";
@@ -1881,8 +1892,10 @@ describe('SectionsContent markdown and code', () => {
 	});
 
 	it("never reads code from an operation its page doesn't declare", async () => {
-		const dataSource = renderSections([fromOperation], { operations: ['client_other'] });
-		expect(screen.getByRole('note').textContent).toContain('The client_setup operation is not declared by this page.');
+		const dataSource = renderSections([fromOperation], { reads: ['client_other'] });
+		expect(screen.getByRole('note').textContent).toContain(
+			'The client_setup operation is not declared by this page as a read.',
+		);
 		await Promise.resolve();
 		expect(dataSource.readOperation).not.toHaveBeenCalled();
 	});
