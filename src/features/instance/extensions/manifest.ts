@@ -187,10 +187,12 @@ export const MAX_MARKDOWN_LENGTH = 20_000;
 /**
  * `markdown`: text in GitHub-flavoured Markdown (headings, lists, tables, task lists, fenced code with a copy
  * button). Raw HTML is dropped. A link opens only an absolute `http` or `https` address, in a new tab, or a
- * `mailto` one, in the viewer's mail app, and anything else is drawn as its text; an image is never loaded,
- * but drawn as a link to it named by its alt text, or inside a link as the alt text alone. A body nesting
- * quotes and lists more than `MAX_MARKDOWN_NESTING` deep, or whose tables hold more than
- * `MAX_MARKDOWN_TABLE_CELLS` cells (a row counts as wide as its header), is drawn as a note saying so. The
+ * `mailto` one, in the viewer's mail app, and anything else, or an address longer than
+ * `MAX_MARKDOWN_URL_LENGTH` (2,048) characters, is drawn as its text; an image is never loaded, but drawn
+ * as a link to it named by its alt text, or inside a link as the alt text alone. A body nesting quotes and
+ * lists more than `MAX_MARKDOWN_NESTING` deep (fenced code and rules such as `- - -` aside), opening
+ * emphasis or links nearly a hundred deep, or whose tables hold more than `MAX_MARKDOWN_TABLE_CELLS` cells
+ * (a row counts as wide as its header), is drawn as a note saying so. The
  * body is part of the manifest, so every role that can see the page can read it: it holds no secrets.
  */
 export interface MarkdownSection extends RequiresCapabilities {

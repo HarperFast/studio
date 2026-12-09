@@ -174,18 +174,27 @@ component in another repo is written against these names, so they don't change.
   below the section's title. Raw HTML is dropped (`skipHtml`), and every address passes `safeLinkUrl`: a
   link opens only an absolute `http` or `https` address, in a new tab with `noopener noreferrer` and
   visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app; anything else, a relative
-  address included since it would open a Studio route, is drawn as its text. An image is never loaded, so
+  address included since it would open a Studio route, is drawn as its text, as is one longer than 2,048
+  characters (`MAX_MARKDOWN_URL_LENGTH`), so one long reference used a thousand times doesn't write
+  megabytes of addresses into the page. An image is never loaded, so
   viewing a page fetches nothing from elsewhere: it is a link to the image named by its alt text, or,
   inside a link (a badge), the alt text alone, so a link never holds a link. A fenced block is a
   `CodeBlock` whose copy button names its section and place ("Copy Setup, code block 2 (sh)"). A body
   over 20,000 characters makes the section a placeholder rather than being cut inside a table or a fence,
   but length doesn't bound what is drawn: GFM pads every row to its header's width, and a line without
   pipes is a row, so 20,000 characters made half a million cells, and thousands of nested quotes or list
-  markers took seconds and then overflowed the stack. So `MarkdownBody` draws a note saying why in place
-  of a body that nests quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`), read from each line's
-  markers before parsing, since parsing a deep line is the slow part, and from the parsed tree, without
-  recursion, for nesting built by indenting; whose tables hold more than 5,000 cells counted at the
-  header's width; or that has more than 20,000 parts, a backstop. The body is in the manifest, which every
+  markers took seconds and then overflowed the stack; thousands of `*` or `_` opening emphasis, or of
+  `![` opening images, took seconds too. So `MarkdownBody` draws a note saying why in place of a body that nests
+  quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`), or opens more than 96 emphasis
+  delimiters of one kind or link brackets at once in a paragraph, as read from the text before parsing
+  (`readTextNesting`, one pass, with any line break, a bare `\r` too), since parsing is the slow part;
+  and, from the parsed tree, without recursion, for nesting built by indenting, or deeper than 96 parts;
+  whose tables hold more than 5,000 cells counted at the
+  header's width; or that has more than 20,000 parts, a backstop. Reading the text, a thematic break
+  (`- - -`) isn't lists, and a fenced block isn't counted against those limits, since nothing in it
+  nests: only against a ceiling (96 markers on a line, 384 open delimiters) well short of where parsing
+  slows, since something that only looks like a fence to a line-by-line reading (inside raw HTML, or in a
+  list item that ends) is parsed as Markdown. The body is in the manifest, which every
   role that sees the page can read, so it holds no secrets.
 - **`code`**: a `type: code` section is a `CodeBlock` (the API explorer's, with a copy button named by its
   title, else its language) under its `title`, `language` (a label: nothing is highlighted) and

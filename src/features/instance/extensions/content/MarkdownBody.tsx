@@ -25,17 +25,25 @@ export const MAX_MARKDOWN_NODES = 20_000;
 export const MAX_MARKDOWN_TABLE_CELLS = 5_000;
 /** How deep any part sits, inline ones included, so nothing drawing a body recurses without bound. */
 const MAX_MARKDOWN_DEPTH = 4 * MAX_MARKDOWN_NESTING;
+/** The longest address a link or image may name; a longer one is drawn as its text. */
+export const MAX_MARKDOWN_URL_LENGTH = 2_048;
 
 const TOO_DEEP = `It nests quotes, lists or text deeper than the ${MAX_MARKDOWN_NESTING} levels Studio draws.`;
 
 /**
- * The address a link may open: an absolute `http`, `https` or `mailto` one, or '' for anything else. A
- * relative one is refused too, since it would resolve against Studio and open one of its own routes.
+ * The address a link may open: an absolute `http`, `https` or `mailto` one of at most
+ * {@link MAX_MARKDOWN_URL_LENGTH} characters, or '' for anything else. A relative one is refused too, since
+ * it would resolve against Studio and open one of its own routes. The length bounds what a body puts on the
+ * page: one long address, referenced a thousand times, would otherwise be written into it each time.
  */
 export function safeLinkUrl(value: string): string {
+	if (value.length > MAX_MARKDOWN_URL_LENGTH) {
+		return '';
+	}
 	try {
 		const url = new URL(value);
-		return LINK_PROTOCOLS.has(url.protocol) ? url.href : '';
+		// Checked again as written, since escaping can make it longer.
+		return LINK_PROTOCOLS.has(url.protocol) && url.href.length <= MAX_MARKDOWN_URL_LENGTH ? url.href : '';
 	} catch {
 		return '';
 	}
@@ -43,22 +51,168 @@ export function safeLinkUrl(value: string): string {
 
 /** A quote marker, or a list item's, which a space, a tab or the line's end follows. */
 const CONTAINER_MARKER = /[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))/y;
+/** A code fence: three or more backticks or tildes, indented less than code is. */
+const CODE_FENCE = /[ \t]{0,3}(`{3,}|~{3,})/y;
+const PUNCTUATION = /[\p{P}\p{S}]/u;
+const SPACE = /\s/u;
+/**
+ * How many emphasis delimiters or link brackets may be open at once in fenced code, counted in case the
+ * text holds what only looks like a fence (inside raw HTML, say, or a list item that ends): enough for any
+ * code, and still far short of where parsing slows.
+ */
+const MAX_FENCED_INLINE = 4 * MAX_MARKDOWN_DEPTH;
+
+/** How deep a body's text nests, before it's parsed. */
+export interface TextNesting {
+	/** The most quote and list markers one line opens with. */
+	containers: number;
+	/** The most emphasis delimiters of one kind (`*` or `_`), or link brackets, open at once in a paragraph. */
+	inline: number;
+}
 
 /**
- * The most quote and list markers any line opens with. Parsing slows with how deep one line nests
- * (thousands of `>` take seconds) before what a body holds can be counted, so this is read from the text.
+ * What emphasis delimiters and link brackets a paragraph has opened, read as CommonMark reads them: a run of
+ * `*` or `_` opens when it starts a word and closes when it ends one, so `snake_case` and `2 * 3` do neither.
  */
-export function deepestLineNesting(markdown: string): number {
-	let deepest = 0;
-	for (const line of markdown.split('\n')) {
-		CONTAINER_MARKER.lastIndex = 0;
-		let markers = 0;
-		while (CONTAINER_MARKER.test(line)) {
-			markers++;
-		}
-		deepest = Math.max(deepest, markers);
+class OpenInline {
+	private stars = 0;
+	private underscores = 0;
+	private brackets = 0;
+
+	get deepest(): number {
+		return Math.max(this.stars, this.underscores, this.brackets);
 	}
-	return deepest;
+
+	reset(): void {
+		this.stars = this.underscores = this.brackets = 0;
+	}
+
+	/** Reads one line of a paragraph from `from`, returning the most that were open at once. */
+	read(line: string, from: number): number {
+		let deepest = this.deepest;
+		for (let index = from; index < line.length; index++) {
+			const char = line[index];
+			if (char === '\\') {
+				// An escaped character is text.
+				index++;
+			} else if (char === '[') {
+				deepest = Math.max(deepest, ++this.brackets);
+			} else if (char === ']') {
+				this.brackets = Math.max(0, this.brackets - 1);
+			} else if (char === '*' || char === '_') {
+				let end = index + 1;
+				while (line[end] === char) {
+					end++;
+				}
+				// A line's ends are whitespace, as the line breaks around it are.
+				const before = line[index - 1] ?? ' ';
+				const after = line[end] ?? ' ';
+				const spaceBefore = SPACE.test(before);
+				const spaceAfter = SPACE.test(after);
+				const punctuationBefore = PUNCTUATION.test(before);
+				const punctuationAfter = PUNCTUATION.test(after);
+				const startsWord = !spaceAfter && (!punctuationAfter || spaceBefore || punctuationBefore);
+				const endsWord = !spaceBefore && (!punctuationBefore || spaceAfter || punctuationAfter);
+				const opens = char === '*' ? startsWord : startsWord && (!endsWord || punctuationBefore);
+				const closes = char === '*' ? endsWord : endsWord && (!startsWord || punctuationAfter);
+				const open = char === '*' ? this.stars : this.underscores;
+				// A run that can do either closes what's open, as CommonMark's does.
+				const now = closes && open > 0 ? Math.max(0, open - (end - index)) : opens ? open + end - index : open;
+				if (char === '*') {
+					this.stars = now;
+				} else {
+					this.underscores = now;
+				}
+				deepest = Math.max(deepest, now);
+				index = end - 1;
+			}
+		}
+		return deepest;
+	}
+}
+
+/**
+ * Where a line's thematic break (`- - -`, `***`) starts, if it ends in one, or -1: from there it holds only
+ * spaces, tabs and three or more of one of `-`, `*` or `_`. Such a line is a rule, however many list markers
+ * it seems to open.
+ */
+function thematicBreakStart(line: string): number {
+	let start = -1;
+	let mark: string | undefined;
+	let marks = 0;
+	for (let index = line.length - 1; index >= 0; index--) {
+		const char = line[index];
+		if ((char === '-' || char === '*' || char === '_') && (mark === undefined || char === mark)) {
+			mark = char;
+			marks++;
+		} else if (char !== ' ' && char !== '\t') {
+			break;
+		}
+		start = index;
+	}
+	return marks >= 3 ? start : -1;
+}
+
+/**
+ * How deep a body nests, as far as its text shows. Parsing slows with nesting (thousands of `>`, or of `*`
+ * opening emphasis, take seconds) before what a body holds can be counted, so this is read from the text
+ * first, in one pass. Every line break counts, a bare `\r` too. A thematic break isn't counted as lists,
+ * and `outsideCode` leaves out fenced code, where nothing nests; `anywhere` counts it too, held to higher
+ * limits, in case something only looks like a fence.
+ */
+export function readTextNesting(markdown: string): { outsideCode: TextNesting; anywhere: TextNesting } {
+	const outsideCode: TextNesting = { containers: 0, inline: 0 };
+	const anywhere: TextNesting = { containers: 0, inline: 0 };
+	const paragraph = new OpenInline();
+	const paragraphAnywhere = new OpenInline();
+	let fence: string | undefined;
+	for (const line of markdown.split(/\r\n|\r|\n/)) {
+		if (!line.trim()) {
+			// A blank line ends a paragraph, and with it whatever it had open.
+			paragraph.reset();
+			paragraphAnywhere.reset();
+			continue;
+		}
+		const breakStart = thematicBreakStart(line);
+		let containers = 0;
+		// Where what the markers hold starts; kept apart, since a sticky regex that fails starts again at 0.
+		let content = 0;
+		CONTAINER_MARKER.lastIndex = 0;
+		while (!(breakStart >= 0 && content >= breakStart) && CONTAINER_MARKER.test(line)) {
+			containers++;
+			content = CONTAINER_MARKER.lastIndex;
+		}
+		CODE_FENCE.lastIndex = content;
+		const run = CODE_FENCE.exec(line)?.[1];
+		const info = run === undefined ? '' : line.slice(CODE_FENCE.lastIndex);
+		// The markers before a fence that opens are drawn, and what follows them is code until one closes it.
+		const inFence = fence !== undefined;
+		const opensFence = !inFence && run !== undefined && !(run[0] === '`' && info.includes('`'));
+		if (opensFence) {
+			fence = run;
+			paragraph.reset();
+		} else if (fence && run?.[0] === fence[0] && run.length >= fence.length && !info.trim()) {
+			fence = undefined;
+			paragraph.reset();
+		}
+		const isBreak = breakStart >= 0 && content >= breakStart;
+		anywhere.containers = Math.max(anywhere.containers, containers);
+		anywhere.inline = Math.max(anywhere.inline, isBreak ? 0 : paragraphAnywhere.read(line, content));
+		if (!inFence) {
+			outsideCode.containers = Math.max(outsideCode.containers, containers);
+			if (!opensFence && !isBreak) {
+				outsideCode.inline = Math.max(outsideCode.inline, paragraph.read(line, content));
+			}
+		}
+	}
+	return { outsideCode, anywhere };
+}
+
+/** Whether a body's text alone shows it nests deeper than Studio draws: see {@link readTextNesting}. */
+export function textNestsTooDeep(markdown: string): boolean {
+	const { outsideCode, anywhere } = readTextNesting(markdown);
+	return outsideCode.containers > MAX_MARKDOWN_NESTING || outsideCode.inline > MAX_MARKDOWN_DEPTH
+		|| anywhere.containers > MAX_MARKDOWN_DEPTH || anywhere.inline > MAX_FENCED_INLINE;
 }
 
 /** An mdast node, as far as {@link remarkLimits} reads one. */
@@ -230,7 +384,7 @@ const COMPONENTS = {
  * each draw parses the body again.
  */
 export const MarkdownBody = memo(function MarkdownBody({ markdown, name }: { markdown: string; name?: string }) {
-	const tooDeep = useMemo(() => deepestLineNesting(markdown) > MAX_MARKDOWN_NESTING, [markdown]);
+	const tooDeep = useMemo(() => textNestsTooDeep(markdown), [markdown]);
 	const remarkPlugins = useMemo<NonNullable<Options['remarkPlugins']>>(() => [remarkGfm, [remarkLimits, { name }]], [
 		name,
 	]);
