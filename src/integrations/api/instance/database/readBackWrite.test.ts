@@ -211,7 +211,7 @@ describe('readBackByKeys', () => {
 			['over JSON', { encoding: 'json' as const, primaryKey: 'id' }, [key]],
 			['without the primary key to search', { encoding: 'cbor' as const }, [key]],
 			['among several keys', { encoding: 'cbor' as const, primaryKey: 'id' }, [key, key + 1n]],
-			['on a String key, which stores its digits', {
+			['on a String key, which refuses one', {
 				encoding: 'cbor' as const,
 				primaryKey: 'id',
 				primaryKeyType: 'String',

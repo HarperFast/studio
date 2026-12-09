@@ -76,7 +76,7 @@ const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
 	'float',
 ]);
 
-/** Key types that store a BigInt as sent; a String key would hold its digits, which an equality on the BigInt misses. */
+/** Key types that can hold a BigInt. Harper refuses one in an ID or String key, so that write was answered. */
 const BIGINT_KEY_TYPES: ReadonlySet<string | undefined> = new Set([undefined, 'bigint', 'any']);
 
 /**

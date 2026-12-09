@@ -236,12 +236,15 @@ Harper can't write as CBOR (HarperFast/harper#127). A table can hold one it does
 fails on a Blob (a 500 naming it, or a dropped connection) is read again as JSON on the same connection
 (`readListFallingBackToJson`), and every page carries the encoding that read it.
 
-Opening, deleting or reading back by a key past 2^53 is refused only when the key came from a JSON page.
+Opening or deleting by a key past 2^53 is refused only when the key came from a JSON page.
 The editor checks the encoding of the page its key was taken from (`selectedIdsEncoding` in
 [`DatabaseTableView`](components/DatabaseTableView.tsx)), not the page on screen now, because the list
 can switch encodings while the editor is open. Harper's `search_by_id` refuses a BigInt, so one is opened
-and read back with a `search_by_conditions` equality that fails on anything but exactly that record
-(`searchByBigIntKey` in [`getSearchById.ts`](../../../integrations/api/instance/database/getSearchById.ts)).
+with a `search_by_conditions` equality that fails on anything but exactly that record (`searchByBigIntKey` in
+[`getSearchById.ts`](../../../integrations/api/instance/database/getSearchById.ts)). A read-back after a write
+with no verdict uses it only for a single BigInt key on a key type that can hold one (`readStored` in
+[`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)), and skips any other key past
+2^53: a number typed into Add Record may already be rounded.
 
 ## A record write with no verdict refetches the open record only when it changed
 

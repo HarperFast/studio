@@ -99,14 +99,20 @@ function writeContainer(value: object, ancestors: object[]): string | undefined 
 	if (Array.isArray(value)) {
 		return `[${value.map((item) => writeJson(item, ancestors) ?? 'null').join(',')}]`;
 	}
-	const entries = value instanceof Map
-		? [...value].map(([key, member]) => [mapKeyText(key, ancestors), member] as const)
-		: Object.keys(value).map((key) => [key, (value as Record<string, unknown>)[key]] as const);
 	const members: string[] = [];
-	for (const [key, member] of entries) {
+	const add = (key: string, member: unknown) => {
 		const written = writeJson(member, ancestors);
 		if (written !== undefined) {
 			members.push(`${JSON.stringify(key)}:${written}`);
+		}
+	};
+	if (value instanceof Map) {
+		for (const [key, member] of value) {
+			add(mapKeyText(key, ancestors), member);
+		}
+	} else {
+		for (const key of Object.keys(value)) {
+			add(key, (value as Record<string, unknown>)[key]);
 		}
 	}
 	return `{${members.join(',')}}`;
