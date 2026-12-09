@@ -3,7 +3,7 @@ import { SectionsContent } from '@/features/instance/extensions/content/Sections
 import type { ExtensionDataSource } from '@/features/instance/extensions/dataSource';
 import type { ExtensionAction } from '@/features/instance/extensions/manifest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -61,21 +61,43 @@ describe('SectionsContent action results, drawn', () => {
 		expect(after).toContain(WIDE);
 	});
 
+	const showConfig: ExtensionAction = {
+		label: 'Show config',
+		requires: ['action-io'],
+		request: { operation: 'show_config' },
+		result: { kind: 'code', path: 'text', language: 'yaml' },
+	};
+
 	it.each<[string, string, string]>([
 		['short lines', 'x'.repeat(80), NARROW],
 		['a line too long for it', `${'x'.repeat(40)}\n${'y'.repeat(81)}`, WIDE],
 	])('sizes the dialog for a code result with %s once it arrives', async (_label, code, width) => {
-		const show: ExtensionAction = {
-			label: 'Show config',
-			requires: ['action-io'],
-			request: { operation: 'show_config' },
-			result: { kind: 'code', path: 'text', language: 'yaml' },
-		};
-		drawActions([show], { text: code });
+		drawActions([showConfig], { text: code });
 		const { before, after } = await run('Show config');
 		expect(before).toContain(NARROW);
 		expect(after).toContain(width);
 		expect(after.includes(width === WIDE ? NARROW : WIDE)).toBe(false);
+	});
+
+	it('keeps a widened dialog wide while it sends again, so its buttons stay put, until it opens afresh', async () => {
+		const wideCode = { text: 'y'.repeat(81) };
+		const send = drawActions([showConfig], wideCode);
+		expect((await run('Show config')).after).toContain(WIDE);
+		const dialog = screen.getByRole('dialog');
+		let answer: (value: unknown) => void = () => {};
+		send.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show config' }));
+		// Sending again clears the last answer while the next is on its way.
+		await waitFor(() => expect(within(dialog).queryByRole('region', { name: 'Show config result' })).toBeNull());
+		expect(dialog.className).toContain(WIDE);
+		expect(dialog.className).not.toContain(NARROW);
+		answer(wideCode);
+		await within(dialog).findByRole('region', { name: 'Show config result' });
+		expect(dialog.className).toContain(WIDE);
+		// The footer's Close; the dialog's own close button has the same name.
+		fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
+		fireEvent.click(screen.getByRole('button', { name: 'Show config' }));
+		expect(screen.getByRole('dialog').className).toContain(NARROW);
 	});
 
 	it('widens a JSON result whose lines are longer than the dialog holds', async () => {

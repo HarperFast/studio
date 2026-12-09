@@ -1498,6 +1498,8 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 	const [open, setOpen] = useState(false);
 	// Set when Enter didn't send, since the action asks first, so the dialog says what does.
 	const [pressToRun, setPressToRun] = useState(false);
+	// Set once a result widens the dialog, until it opens afresh, so it doesn't narrow while sending again.
+	const [keptWide, setKeptWide] = useState(false);
 	const idPrefix = useId();
 	// Read when a request settles, which may be after the dialog closed or the page went away.
 	const openNow = useRef(false);
@@ -1540,6 +1542,7 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 			setValues(defaultValues(inputs));
 			setError(undefined);
 			setPressToRun(false);
+			setKeptWide(false);
 			send.reset();
 		}
 		show(true);
@@ -1578,7 +1581,13 @@ function InputsAction({ action, dataSource, permission, access, blocked }: Secti
 		[action.result, send.data],
 	);
 	// A table, or code with lines the dialog can't hold, gets the room a table section has; inputs alone don't.
-	const wide = action.result?.kind === 'table' || (shown !== undefined && hasWideLines(shown));
+	// Sending again clears the last answer until the next arrives, and narrowing meanwhile would move the
+	// button just pressed, so the dialog stays as wide as it got until it opens afresh.
+	const wideNow = action.result?.kind === 'table' || (shown !== undefined && hasWideLines(shown));
+	if (wideNow && !keptWide) {
+		setKeptWide(true);
+	}
+	const wide = wideNow || keptWide;
 	return (
 		<>
 			<ActionTrigger action={action} blocked={blocked} onClick={openDialog} />
