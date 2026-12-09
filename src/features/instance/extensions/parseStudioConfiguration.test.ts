@@ -1,6 +1,7 @@
 import {
 	type ExtensionContent,
 	type ExtensionSection,
+	MAX_CHART_SERIES,
 	REFRESH_MAX_SECONDS,
 	REFRESH_MIN_SECONDS,
 	type ResolvedExtensionPage,
@@ -346,7 +347,7 @@ describe('sections', () => {
 	it('keeps an unknown section type as a placeholder in its place, with its title', () => {
 		const sections = parseSections([
 			{ type: 'text', body: 'Before' },
-			{ type: 'chart', title: 'Traffic', series: [] },
+			{ type: 'heatmap', title: 'Traffic', cells: [] },
 			{ type: 'text', body: 'After' },
 		]);
 		expect(sections.map((section) => section.type)).toEqual(['text', 'unsupported', 'text']);
@@ -354,7 +355,7 @@ describe('sections', () => {
 			type: 'unsupported',
 			title: 'Traffic',
 			cause: 'newer-studio',
-			reason: 'Its type "chart" isn\'t one this version of Studio knows.',
+			reason: 'Its type "heatmap" isn\'t one this version of Studio knows.',
 		});
 	});
 
@@ -832,4 +833,100 @@ describe('access.reads', () => {
 			expect(parsePage({ access: raw }).access).toMatchObject({ unreadable: [expect.stringContaining('reads')] });
 		},
 	);
+});
+
+describe('chart', () => {
+	const chart = (overrides: Record<string, unknown> = {}) => ({
+		type: 'chart',
+		title: 'Connections',
+		source: { operation: 'client_history', args: { hours: 24 } },
+		x: 'time',
+		series: [{ attribute: 'live', label: 'Live' }],
+		...overrides,
+	});
+
+	it('is a capability this Studio has, and a section requiring it is a placeholder on one without it', () => {
+		expect(STUDIO_CAPABILITIES.has('chart')).toBe(true);
+		expect(parseSections([chart({ requires: ['chart'] })])[0]).toMatchObject({ type: 'chart' });
+		expect(parseSections([chart({ requires: ['chart'] })], new Set(['operation-data']))[0]).toEqual({
+			type: 'unsupported',
+			title: 'Connections',
+			cause: 'newer-studio',
+			reason: 'It requires "chart", which this version of Studio doesn\'t have.',
+		});
+	});
+
+	it('reads a chart of an operation, keeping only what it draws', () => {
+		expect(parseSection(chart({
+			description: 'Last day',
+			style: 'stacked-area',
+			format: 'count',
+			unit: '/s',
+			refreshSeconds: 60,
+			series: [{ attribute: 'ios', label: 'iOS', colour: 'red' }, { attribute: 'web', label: 'Web' }],
+		}))).toEqual({
+			type: 'chart',
+			title: 'Connections',
+			description: 'Last day',
+			style: 'stacked-area',
+			source: { operation: 'client_history', args: { hours: 24 } },
+			x: 'time',
+			series: [{ attribute: 'ios', label: 'iOS' }, { attribute: 'web', label: 'Web' }],
+			format: 'count',
+			unit: '/s',
+			refreshSeconds: 60,
+		});
+	});
+
+	it('reads a chart of a table', () => {
+		expect(parseSection(chart({ source: undefined, database: 'insights', table: 'Load', primaryKey: 'hour' })))
+			.toEqual({
+				type: 'chart',
+				title: 'Connections',
+				description: undefined,
+				database: 'insights',
+				table: 'Load',
+				primaryKey: 'hour',
+				x: 'time',
+				series: [{ attribute: 'live', label: 'Live' }],
+			});
+	});
+
+	it('draws a format it does not know plainly, as a column does, since a chart only displays', () => {
+		expect(parseSection(chart({ format: 'joules' }))).not.toHaveProperty('format');
+	});
+
+	it("waits for a newer Studio for a style it doesn't know, rather than drawing it as lines", () => {
+		expect(parseSection(chart({ style: 'bar' }))).toMatchObject({
+			type: 'unsupported',
+			cause: 'newer-studio',
+			reason: 'Its chart style "bar" isn\'t one this version of Studio knows.',
+		});
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['a source and a table', { database: 'insights', table: 'Load' }, 'It names both a source and a table'],
+		['neither a source nor a table', { source: undefined }, 'It names neither a source nor a database and table'],
+		['a table without a database', { source: undefined, table: 'Load' }, "doesn't name a database and table"],
+		['a source that is not a map', { source: 'client_history' }, "Its source isn't a map."],
+		['a source naming no operation', { source: { args: {} } }, 'names no operation'],
+		['no time attribute', { x: undefined }, "doesn't name the attribute holding each point's time"],
+		['no series', { series: [] }, 'It has no series to draw.'],
+		['a series without a label', { series: [{ attribute: 'live' }] }, 'needs an attribute and a label'],
+		['a series that is not a map', { series: ['live'] }, 'needs an attribute and a label'],
+		['more series than it draws', {
+			series: Array.from(
+				{ length: MAX_CHART_SERIES + 1 },
+				(_, index) => ({ attribute: `a${index}`, label: `A${index}` }),
+			),
+		}, `Studio draws at most ${MAX_CHART_SERIES}`],
+		['an unreadable refresh', { refreshSeconds: 'often' }, "Its refreshSeconds isn't a number of seconds."],
+	])('makes a chart with %s a placeholder', (_label, overrides, reason) => {
+		expect(parseSection(chart(overrides))).toMatchObject({
+			type: 'unsupported',
+			title: 'Connections',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
 });

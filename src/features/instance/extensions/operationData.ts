@@ -1,4 +1,8 @@
-import { EXTENSION_ROW_LIMIT, type ExtensionRows } from '@/features/instance/extensions/dataSource';
+import {
+	EXTENSION_ROW_LIMIT,
+	type ExtensionRecord,
+	type ExtensionRows,
+} from '@/features/instance/extensions/dataSource';
 import type { ExtensionRequest, OperationSource } from '@/features/instance/extensions/manifest';
 
 /**
@@ -36,15 +40,20 @@ export function describeAnswer({ operation, path }: Pick<OperationSource, 'opera
 }
 
 /**
- * The records at the source's `path`, at most {@link EXTENSION_ROW_LIMIT} of them, as a table section reads
- * a table. Anything else, such as a page from something in front of Harper, would otherwise draw its
- * characters as rows, so it throws.
+ * The records at the source's `path`. Anything else, such as a page from something in front of Harper,
+ * would otherwise draw its characters as rows, so it throws.
  */
-export function readOperationRows(answer: unknown, source: OperationSource): ExtensionRows {
+export function readRecordList(answer: unknown, source: OperationSource): ExtensionRecord[] {
 	const list = valueAtPath(answer, source.path);
 	if (!Array.isArray(list) || !list.every(isRecord)) {
 		throw new Error(`${describeAnswer(source)} isn't a list of records, so Studio can't show it.`);
 	}
+	return list;
+}
+
+/** The records at the source's `path`, at most {@link EXTENSION_ROW_LIMIT} of them, as a table section reads a table. */
+export function readOperationRows(answer: unknown, source: OperationSource): ExtensionRows {
+	const list = readRecordList(answer, source);
 	return { records: list.slice(0, EXTENSION_ROW_LIMIT), truncated: list.length > EXTENSION_ROW_LIMIT };
 }
 

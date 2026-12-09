@@ -136,6 +136,20 @@ component in another repo is written against these names, so they don't change.
   A malformed `refreshSeconds` makes the section a placeholder, so it never reads once while looking live,
   and so does one on a section that doesn't require `operation-data` (itself or through its content),
   since a Studio without it would ignore `refreshSeconds` and read once.
+- **`chart`**: a `type: chart` section draws values over time with the Status tab's `LineChart`, or with
+  `style: stacked-area` its `StackedAreaChart` for parts of a whole, loaded with the first chart a page
+  draws. Its points are the records of a registered operation (`source`, read and bounded as
+  `operation-data` reads one, so it also requires that) or the rows of a table the page declares reading
+  (`database`, `table`, `primaryKey?`, asking only for the key, `x` and the series' attributes). Each
+  record is one point: `x` names its time, epoch milliseconds or a string `Date` reads, and `series` (one
+  to ten, one per palette colour) each a number attribute to plot with its label. A record without a
+  readable time is left out and the chart says how many were; a series value that isn't a finite number is
+  a gap, so nothing from a record reaches the page except as a number. A chart draws at most
+  `EXTENSION_ROW_LIMIT` points: an operation's latest, saying so, or a table's first by primary key, saying
+  it may not reach the latest, so a component keeping more history than that answers through an operation
+  with the window to show. `format` (`number`, `count`, `percent`, `bytes`, `duration`) and `unit` write
+  the axis and tooltip, an unknown format drawn plainly as a column's is; an unknown `style` waits for a
+  newer Studio, since lines would misdraw a stack. `refreshSeconds` works as on a table.
 
 ## Presets (cluster creation)
 
