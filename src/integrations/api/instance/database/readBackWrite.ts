@@ -6,7 +6,7 @@ import {
 	WriteNotAppliedError,
 } from '@/integrations/api/unansweredWrite';
 import type { AxiosInstance } from 'axios';
-import { searchById } from './getSearchById';
+import { searchByBigIntKey, searchById } from './getSearchById';
 import type { RecordEncoding } from './recordEncoding';
 
 /**
@@ -33,6 +33,8 @@ export interface ReadBackTarget extends InstanceTypeConfig {
 	encoding: RecordEncoding;
 	/** Undefined for a dynamic table, which declares no types. */
 	primaryKeyType: string | undefined;
+	/** Searched by to read a BigInt key back, which `search_by_id` refuses. */
+	primaryKey?: string;
 }
 
 interface NotAppliedCopy {
@@ -61,9 +63,9 @@ const NOT_YET_APPLIED_MESSAGE =
 	"Harper didn't confirm the change, and the stored records don't show it yet. It may still land, or replicate from another node.";
 
 /**
- * Key types `search_by_id` finds by the string or number Studio holds. The grid reads rows as JSON, so a Date or
- * binary key (`Any` allows them) arrives as a string that finds nothing, and a delete would read as applied. A
- * dynamic table refuses those keys.
+ * Key types `search_by_id` finds by the string or number Studio holds. A grid page read as JSON holds a Date or
+ * binary key (`Any` allows them) as a string that finds nothing, and a delete would read as applied. A dynamic
+ * table refuses those keys.
  */
 const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
 	undefined,
@@ -73,6 +75,9 @@ const LOOKUP_KEY_TYPES: ReadonlySet<string | undefined> = new Set([
 	'long',
 	'float',
 ]);
+
+/** Key types that can hold a BigInt. Harper refuses one in an ID or String key, so that write was answered. */
+const BIGINT_KEY_TYPES: ReadonlySet<string | undefined> = new Set([undefined, 'bigint', 'any']);
 
 /**
  * `search_by_id` takes only string and number keys. A number the grid may have rounded could name another record,
@@ -85,22 +90,34 @@ function lookupKeys(keys: readonly unknown[]): boolean {
 		);
 }
 
+function readStored(target: ReadBackTarget, keys: unknown[]): (() => Promise<unknown>) | undefined {
+	const { instanceClient, databaseName, tableName, encoding, primaryKey } = target;
+	const options = { timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true };
+	const [key] = keys;
+	if (keys.length === 1 && typeof key === 'bigint') {
+		return encoding === 'cbor' && primaryKey && BIGINT_KEY_TYPES.has(target.primaryKeyType?.toLowerCase())
+			? async () =>
+				(await searchByBigIntKey(instanceClient, { databaseName, tableName, primaryKey, key }, options)).data
+			: undefined;
+	}
+	if (!LOOKUP_KEY_TYPES.has(target.primaryKeyType?.toLowerCase()) || !lookupKeys(keys)) {
+		return undefined;
+	}
+	return async () => (await searchById(instanceClient, { databaseName, tableName, ids: keys, encoding }, options)).data;
+}
+
 export function readBackByKeys(
 	target: ReadBackTarget,
 	keys: unknown[],
 	judge: (answer: unknown) => ReadBackVerdict,
 ): ReadBack | undefined {
-	if (!LOOKUP_KEY_TYPES.has(target.primaryKeyType?.toLowerCase()) || !lookupKeys(keys)) {
+	const read = readStored(target, keys);
+	if (!read) {
 		return undefined;
 	}
-	const { instanceClient, databaseName, tableName, encoding, entityType } = target;
+	const { entityType } = target;
 	return async () => {
-		const { data } = await searchById(
-			instanceClient,
-			{ databaseName, tableName, ids: keys, encoding },
-			{ timeout: READ_BACK_TIMEOUT_MS, skipGatewayRetry: true },
-		);
-		const verdict = judge(data);
+		const verdict = judge(await read());
 		return verdict.kind === 'notApplied' ? { kind: 'notApplied', sameNode: entityType === 'instance' } : verdict;
 	};
 }

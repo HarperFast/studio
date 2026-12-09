@@ -1154,18 +1154,40 @@ describe('EditTableRowModal', () => {
 				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
 			});
 
-			it('opens one keyed by a BigInt as view-only rather than crashing', () => {
-				renderAddressableModal({ data: [{ id: 5n, name: 'Ada' }], encoding: 'cbor' });
+			it('opens one keyed by a BigInt for editing and deleting', () => {
+				renderAddressableModal({ data: [{ id: 2n ** 54n + 1n, name: 'Ada' }], encoding: 'cbor' });
 
-				expect(screen.getByText(/holds a BigInt rather than a string or a number/)).toBeTruthy();
-				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
-				expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
+				expect(screen.queryByText('This record can only be viewed here')).toBeNull();
+				expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
+				expect(editorText()).toContain('18014398509481985n');
+				expect(screen.getByRole('button', { name: /Delete Record/i })).toBeTruthy();
+			});
+
+			it('saves an edit to one keyed by a BigInt under that same key', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [{ id: 2n ** 54n + 1n, name: 'Ada' }], encoding: 'cbor', onSaveChanges });
+
+				edit(editorText().replace('"Ada"', '"Ada Lovelace"'));
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).toHaveBeenCalledWith([{ id: 2n ** 54n + 1n, name: 'Ada Lovelace' }]);
+			});
+
+			it('refuses an edit that turns its BigInt key into the number with the same digits', () => {
+				const onSaveChanges = vi.fn();
+				renderAddressableModal({ data: [{ id: 2n ** 54n + 1n, name: 'Ada' }], encoding: 'cbor', onSaveChanges });
+
+				edit(editorText().replace('18014398509481985n', '18014398509481985'));
+				fireEvent.click(saveButton());
+
+				expect(onSaveChanges).not.toHaveBeenCalled();
+				expect(toast.error).toHaveBeenCalledWith("This record's id is missing from the save", expect.anything());
 			});
 
 			it('opens one keyed by a value that is not a string or a number with no write actions', () => {
 				renderAddressableModal({ data: [{ id: new Uint8Array([1]), name: 'Ada' }], encoding: 'cbor' });
 
-				expect(screen.getByText(/holds binary data rather than a string or a number/)).toBeTruthy();
+				expect(screen.getByText(/holds binary data rather than a string, a number or a BigInt/)).toBeTruthy();
 				expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
 				expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 			});
