@@ -2,6 +2,7 @@ import { EXTENSION_ROW_LIMIT } from '@/features/instance/extensions/dataSource';
 import {
 	operationRequest,
 	readOperationRows,
+	readOperationText,
 	readStatValue,
 	valueAtPath,
 } from '@/features/instance/extensions/operationData';
@@ -84,5 +85,29 @@ describe('readStatValue', () => {
 		});
 		expect(read([1])).toMatchObject({ problem: expect.stringContaining('neither a number nor text') });
 		expect(read(Number.NaN)).toMatchObject({ problem: expect.stringContaining('neither a number nor text') });
+	});
+});
+
+describe('readOperationText', () => {
+	const source = { operation: 'client_setup', path: 'snippet' };
+
+	it('reads the text at the path, without trailing blank lines', () => {
+		expect(readOperationText({ snippet: '  fetch(url);\n\n' }, source)).toBe('  fetch(url);');
+		expect(readOperationText('curl -X POST', { operation: 'client_setup' })).toBe('curl -X POST');
+	});
+
+	it.each<[string, unknown, string]>([
+		['a number', { snippet: 42 }, "The client_setup operation's answer at snippet isn't text"],
+		['a map', { snippet: { code: 'x' } }, "isn't text"],
+		['nothing', {}, "isn't text"],
+		['an inherited key', { snippet: undefined }, "isn't text"],
+		['blank text', { snippet: ' \n ' }, "The client_setup operation's answer at snippet is empty."],
+		['text too long to show', { snippet: 'x'.repeat(50_001) }, 'is longer than the 50,000 characters Studio shows.'],
+	])('refuses %s rather than showing it', (_label, answer, message) => {
+		expect(() => readOperationText(answer, source)).toThrow(message);
+	});
+
+	it("never reads text from Object's own members", () => {
+		expect(() => readOperationText({}, { operation: 'client_setup', path: 'constructor.name' })).toThrow("isn't text");
 	});
 });

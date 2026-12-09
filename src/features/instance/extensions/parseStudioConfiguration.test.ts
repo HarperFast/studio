@@ -2,6 +2,8 @@ import {
 	type ExtensionContent,
 	type ExtensionSection,
 	MAX_CHART_SERIES,
+	MAX_CODE_LENGTH,
+	MAX_MARKDOWN_LENGTH,
 	REFRESH_MAX_SECONDS,
 	REFRESH_MIN_SECONDS,
 	type ResolvedExtensionPage,
@@ -360,13 +362,13 @@ describe('sections', () => {
 	});
 
 	it('keeps a section that requires a capability this Studio lacks as a placeholder', () => {
-		expect(parseSection({ type: 'text', title: 'Notes', body: 'Hi', requires: ['markdown'] })).toEqual({
+		expect(parseSection({ type: 'text', title: 'Notes', body: 'Hi', requires: ['footnotes'] })).toEqual({
 			type: 'unsupported',
 			title: 'Notes',
 			cause: 'newer-studio',
-			reason: expect.stringContaining('"markdown"'),
+			reason: expect.stringContaining('"footnotes"'),
 		});
-		expect(parseSections([{ type: 'text', body: 'Hi', requires: ['markdown'] }], new Set(['markdown']))[0].type)
+		expect(parseSections([{ type: 'text', body: 'Hi', requires: ['footnotes'] }], new Set(['footnotes']))[0].type)
 			.toBe('text');
 	});
 
@@ -940,6 +942,83 @@ describe('chart', () => {
 		expect(parseSection(chart(overrides))).toMatchObject({
 			type: 'unsupported',
 			title: 'Connections',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
+});
+
+describe('markdown', () => {
+	it('is a capability this Studio has, and keeps the body as written', () => {
+		expect(STUDIO_CAPABILITIES.has('markdown')).toBe(true);
+		const body = '# Setup\n\n  - indented\n\n[Docs](https://example.com)';
+		expect(parseSection({ type: 'markdown', requires: ['markdown'], title: 'Guide', body })).toEqual({
+			type: 'markdown',
+			title: 'Guide',
+			body,
+		});
+	});
+
+	it.each<[string, unknown, string]>([
+		['no body', undefined, 'It has no body.'],
+		['a blank body', '  \n ', 'It has no body.'],
+		['a body that is not text', ['# Hi'], 'It has no body.'],
+		['a body too long to draw', 'x'.repeat(MAX_MARKDOWN_LENGTH + 1), 'Its body is longer than the 20,000 characters'],
+	])('makes one with %s a placeholder rather than cutting it short', (_label, body, reason) => {
+		expect(parseSection({ type: 'markdown', title: 'Guide', body })).toMatchObject({
+			type: 'unsupported',
+			title: 'Guide',
+			cause: 'unreadable',
+			reason: expect.stringContaining(reason),
+		});
+	});
+
+	it('is a placeholder on a Studio without it', () => {
+		expect(parseSections([{ type: 'markdown', requires: ['markdown'], body: 'Hi' }], new Set())[0]).toMatchObject({
+			type: 'unsupported',
+			cause: 'newer-studio',
+		});
+	});
+});
+
+describe('code', () => {
+	it('is a capability this Studio has', () => {
+		expect(STUDIO_CAPABILITIES.has('code')).toBe(true);
+	});
+
+	it('keeps written code, dropping the blank lines around it but not its indentation', () => {
+		expect(parseSection({
+			type: 'code',
+			title: 'Config',
+			description: 'Add this.',
+			language: 'YAML',
+			code: '\n\n  a:\n    b: 1\n\n',
+		})).toEqual({ type: 'code', title: 'Config', description: 'Add this.', language: 'YAML', code: '  a:\n    b: 1' });
+	});
+
+	it('reads code from an operation', () => {
+		expect(parseSection({ type: 'code', source: { operation: 'client_setup', args: { tls: true }, path: 'snippet' } }))
+			.toEqual({
+				type: 'code',
+				title: undefined,
+				description: undefined,
+				source: { operation: 'client_setup', args: { tls: true }, path: 'snippet' },
+			});
+	});
+
+	it.each<[string, Record<string, unknown>, string]>([
+		['neither code nor a source', {}, 'It has no code, and no source to read it from.'],
+		['blank code', { code: ' \n' }, 'It has no code'],
+		['code that is not text', { code: 42 }, 'It has no code'],
+		['code too long to show', { code: 'x'.repeat(MAX_CODE_LENGTH + 1) }, 'longer than the 50,000 characters'],
+		['both code and a source', { code: 'x', source: { operation: 'client_setup' } }, 'It has both code and a source'],
+		['a source that is not a map', { source: 'client_setup' }, "Its source isn't a map."],
+		['a source naming no operation', { source: { path: 'snippet' } }, 'names no operation'],
+		['a source with a bad path', { source: { operation: 'client_setup', path: 'a..b' } }, "path isn't a list of keys"],
+	])('makes one with %s a placeholder', (_label, overrides, reason) => {
+		expect(parseSection({ type: 'code', title: 'Snippet', ...overrides })).toMatchObject({
+			type: 'unsupported',
+			title: 'Snippet',
 			cause: 'unreadable',
 			reason: expect.stringContaining(reason),
 		});

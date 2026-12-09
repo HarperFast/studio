@@ -111,6 +111,22 @@ function connectionHistory(hours: number) {
 	});
 }
 
+/** What `client_insights_setup` answers: a snippet with this cluster's own address in it. */
+function clientSetup() {
+	const endpoint = 'https://demo-cluster.example.com:9926/ClientReport/';
+	return {
+		endpoint,
+		snippet: [
+			`await fetch('${endpoint}', {`,
+			"\tmethod: 'POST',",
+			"\theaders: { 'Content-Type': 'application/json' },",
+			"\tbody: JSON.stringify({ build: '3.4.1', platform: 'ios', fieldsRead: ['title', 'body'] }),",
+			'});',
+			'',
+		].join('\n'),
+	};
+}
+
 function fieldUsage() {
 	return fieldReads.map(([field, reads, deprecated]) => ({
 		id: field,
@@ -197,6 +213,8 @@ export const demoDataSource: ExtensionDataSource = {
 				return clientInsightsSummary();
 			case 'client_insights_fields':
 				return fieldUsage();
+			case 'client_insights_setup':
+				return clientSetup();
 			case 'client_insights_history':
 				return connectionHistory(typeof request.hours === 'number' ? request.hours : 24);
 		}
