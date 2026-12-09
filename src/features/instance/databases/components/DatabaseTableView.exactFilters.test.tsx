@@ -10,7 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DatabaseTableView } from './DatabaseTableView';
 
 // 9007199254740993, which a double rounds to 2^53: the key of the other owner.
-const A = 2n ** 53n + 1n;
+const PAST_2_53 = 2n ** 53n + 1n;
 
 const harper = vi.hoisted(() => ({
 	client: undefined as AxiosInstance | undefined,
@@ -84,7 +84,7 @@ function sameValue(stored: unknown, wanted: unknown): boolean {
 
 function connect(baseURL: string, { withBlob = false } = {}) {
 	const pets = [
-		{ id: 'p1', name: 'pet-A', ownerId: A },
+		{ id: 'p1', name: 'pet-A', ownerId: PAST_2_53 },
 		{ id: 'p2', name: 'pet-2^53', ownerId: 2n ** 53n },
 	];
 	const { client, requests } = fakeHarperClient((request) => {
@@ -153,7 +153,7 @@ describe('DatabaseTableView filtering by an integer past 2^53', { timeout: 30_00
 		expect(searches()).toEqual([{
 			cbor: true,
 			body: expect.objectContaining({
-				conditions: [{ search_attribute: 'ownerId', search_type: 'equals', search_value: A }],
+				conditions: [{ search_attribute: 'ownerId', search_type: 'equals', search_value: PAST_2_53 }],
 			}),
 		}]);
 	});
@@ -169,7 +169,7 @@ describe('DatabaseTableView filtering by an integer past 2^53', { timeout: 30_00
 			cbor: true,
 			jsonAnswer: true,
 			body: expect.objectContaining({
-				conditions: [{ search_attribute: 'ownerId', search_type: 'equals', search_value: A }],
+				conditions: [{ search_attribute: 'ownerId', search_type: 'equals', search_value: PAST_2_53 }],
 			}),
 		}]);
 	});
@@ -233,7 +233,7 @@ describe('DatabaseTableView filtering by an integer past 2^53', { timeout: 30_00
 		expect(screen.queryByRole('button', { name: /Delete Selected \([1-9]/ })).toBeNull();
 		expect(searches().map(({ body }) => (body.conditions as [{ search_value: unknown }])[0].search_value)).toEqual([
 			2 ** 53,
-			A,
+			PAST_2_53,
 		]);
 	});
 });

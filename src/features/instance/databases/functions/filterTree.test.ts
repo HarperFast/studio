@@ -449,7 +449,7 @@ describe('updateFilterNode', () => {
 });
 
 describe('integers past 2^53 in the advanced filter', () => {
-	const A = 2n ** 53n + 1n; // 9007199254740993
+	const PAST_2_53 = 2n ** 53n + 1n; // 9007199254740993
 	const bigSchema = {
 		attributesMap: { ...attributesMap, ownerId: { attribute: 'ownerId', type: 'BigInt' } },
 		relationshipInfoMap,
@@ -461,8 +461,8 @@ describe('integers past 2^53 in the advanced filter', () => {
 			rule(['ownerId'], 'between', '9007199254740993', '9007199254740999'),
 		]);
 		expect(filterTreeToConditions(tree, { ...bigSchema, encoding: 'cbor' })).toEqual([
-			{ search_attribute: 'ownerId', search_type: 'greater_than', search_value: A },
-			{ search_attribute: 'ownerId', search_type: 'between', search_value: [A, A + 6n] },
+			{ search_attribute: 'ownerId', search_type: 'greater_than', search_value: PAST_2_53 },
+			{ search_attribute: 'ownerId', search_type: 'between', search_value: [PAST_2_53, PAST_2_53 + 6n] },
 		]);
 		expect(() => filterTreeToConditions(tree, bigSchema)).toThrow(
 			"ownerId: 9007199254740993 can't be searched exactly over this connection",
@@ -471,14 +471,14 @@ describe('integers past 2^53 in the advanced filter', () => {
 
 	it('shows a BigInt and a double past 2^53 by their exact digits', () => {
 		const filters: SearchFilter[] = [
-			{ search_attribute: 'ownerId', search_type: 'equals', search_value: A },
+			{ search_attribute: 'ownerId', search_type: 'equals', search_value: PAST_2_53 },
 			{ search_attribute: 'ownerId', search_type: 'less_than', search_value: 2 ** 55 },
 		];
 		expect(describeSearchFilters(filters)).toBe(
 			'ownerId equals 9007199254740993 and ownerId is less than 36028797018963968',
 		);
 		const [first] = conditionsToFilterTree(filters).children as FilterRule[];
-		expect(first).toMatchObject({ value: '9007199254740993', typedValue: A });
+		expect(first).toMatchObject({ value: '9007199254740993', typedValue: PAST_2_53 });
 		const [past64] = conditionsToFilterTree([{ ...filters[0], search_value: 2 ** 70 }]).children as FilterRule[];
 		expect(past64).toMatchObject({ value: '1180591620717411303424' });
 	});
@@ -487,7 +487,7 @@ describe('integers past 2^53 in the advanced filter', () => {
 		const filters: SearchFilter[] = [{
 			operator: 'or',
 			conditions: [
-				{ search_attribute: 'ownerId', search_type: 'equals', search_value: A },
+				{ search_attribute: 'ownerId', search_type: 'equals', search_value: PAST_2_53 },
 				{ search_attribute: 'ownerId', search_type: 'between', search_value: [2 ** 55, 2 ** 70] },
 				{ search_attribute: 'name', search_type: 'equals', search_value: '9007199254740993' },
 			],
@@ -502,7 +502,7 @@ describe('integers past 2^53 in the advanced filter', () => {
 	it('reads an integer literal a double would round as a BigInt over CBOR, and refuses it over JSON', () => {
 		const text = '[{"search_attribute":"ownerId","search_type":"equals","search_value":-9007199254740993}]';
 		expect(parseConditionsJson(text, 'cbor')).toEqual([
-			{ search_attribute: 'ownerId', search_type: 'equals', search_value: -A },
+			{ search_attribute: 'ownerId', search_type: 'equals', search_value: -PAST_2_53 },
 		]);
 		expect(() => parseConditionsJson(text)).toThrow(
 			"-9007199254740993 can't be searched exactly over this connection, which sends searches as JSON: as a number it becomes -9007199254740992.",
@@ -511,10 +511,10 @@ describe('integers past 2^53 in the advanced filter', () => {
 
 	// A trailing zero in the integer is no excuse: 2^54 + 6 rounds to 2^54 + 8, whose first 16 digits are the same.
 	it.each([
-		['9007199254740993.0', A],
-		['9007199254740993e0', A],
-		['9.007199254740993e15', A],
-		['90071992547409930e-1', A],
+		['9007199254740993.0', PAST_2_53],
+		['9007199254740993e0', PAST_2_53],
+		['9.007199254740993e15', PAST_2_53],
+		['90071992547409930e-1', PAST_2_53],
 		['18014398509481990.0', 2n ** 54n + 6n],
 		['1801439850948199e1', 2n ** 54n + 6n],
 		['90071992547409940.0', 90071992547409940n],

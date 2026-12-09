@@ -346,7 +346,11 @@ function decimalInteger(text: string): { integer: bigint; cut: boolean } | undef
 	if (whole === undefined) {
 		return undefined;
 	}
-	const digits = (whole + fraction).replace(/^0+/, '') || '0';
+	const digits = (whole + fraction).replace(/^0+/, '');
+	if (!digits) {
+		// A finite parse bounds the exponent only when there are digits to scale: `0e9999999` is 0.
+		return { integer: 0n, cut: false };
+	}
 	const shift = Number(exponent) - fraction.length;
 	if (shift >= 0) {
 		return { integer: BigInt(sign + digits) * 10n ** BigInt(shift), cut: false };
