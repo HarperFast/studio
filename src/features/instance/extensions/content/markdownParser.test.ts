@@ -3,11 +3,13 @@ import {
 	BoundedMarkdownParser,
 	MARKDOWN_PARSE_BUDGET_MS,
 	type MarkdownWorkerMessage,
+	reloadIfWorkerGone,
 	TOO_SLOW,
+	UNAVAILABLE,
 } from '@/features/instance/extensions/content/markdownParser';
 import { reportPossibleStaleDeploy } from '@/lib/installStaleDeployReload';
 import { Worker as NodeWorker } from 'node:worker_threads';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/installStaleDeployReload', () => ({ reportPossibleStaleDeploy: vi.fn() }));
 
@@ -35,12 +37,14 @@ class FakeWorker extends EventTarget {
 	}
 }
 
-const fakeParser = () => new BoundedMarkdownParser(() => new FakeWorker() as unknown as Worker);
+const failed = vi.fn();
+const fakeParser = () => new BoundedMarkdownParser({ create: () => new FakeWorker() as unknown as Worker, failed });
 const hast = { type: 'root' as const, children: [] };
 
 describe('BoundedMarkdownParser', () => {
 	afterEach(() => {
 		FakeWorker.made = [];
+		failed.mockClear();
 		vi.useRealTimers();
 	});
 
@@ -84,13 +88,87 @@ describe('BoundedMarkdownParser', () => {
 		expect(await next).toEqual({ hast });
 	});
 
-	it('refuses a body whose worker fails to load, which may be a stale deploy', async () => {
+	it('refuses a body whose worker fails to load, saying so', async () => {
 		const parser = fakeParser();
 		const body = parser.parse('# One');
 		FakeWorker.made[0].dispatchEvent(new Event('error'));
-		expect(await body).toMatchObject({ refused: expect.stringContaining("couldn't start reading it") });
+		expect(await body).toEqual({ refused: UNAVAILABLE });
 		expect(FakeWorker.made[0].terminated).toBe(true);
-		expect(reportPossibleStaleDeploy).toHaveBeenCalled();
+		expect(failed).toHaveBeenCalledTimes(1);
+	});
+
+	it('refuses every body, and keeps reading, when a worker throws as it is made', async () => {
+		let throws = true;
+		const parser = new BoundedMarkdownParser({
+			create: () => {
+				if (throws) {
+					throw new DOMException('Script from another origin', 'SecurityError');
+				}
+				return new FakeWorker() as unknown as Worker;
+			},
+			failed,
+		});
+		expect(await parser.parse('# One')).toEqual({ refused: UNAVAILABLE });
+		expect(await parser.parse('# Two')).toEqual({ refused: UNAVAILABLE });
+		// Not a deploy's missing script, so nothing to reload for.
+		expect(failed).not.toHaveBeenCalled();
+		throws = false;
+		const three = parser.parse('# Three');
+		const [worker] = FakeWorker.made;
+		worker.answer({ id: worker.sent[0].id, started: true });
+		worker.answer({ id: worker.sent[0].id, result: { hast } });
+		expect(await three).toEqual({ hast });
+	});
+
+	it('reads a body once for every section showing it', async () => {
+		const parser = fakeParser();
+		const first = parser.parse('# Same', 'Setup');
+		const second = parser.parse('# Same', 'Setup');
+		const other = parser.parse('# Same', 'Other');
+		const [worker] = FakeWorker.made;
+		worker.answer({ id: worker.sent[0].id, started: true });
+		worker.answer({ id: worker.sent[0].id, result: { hast } });
+		expect(await first).toEqual({ hast });
+		expect(await second).toEqual({ hast });
+		expect(worker.sent.map(({ markdown }) => markdown)).toEqual(['# Same', '# Same']);
+		worker.answer({ id: worker.sent[1].id, started: true });
+		worker.answer({ id: worker.sent[1].id, result: { hast } });
+		expect(await other).toEqual({ hast });
+	});
+
+	it('lets go of a body no section waits for: dropped if queued, its worker stopped if being read', async () => {
+		const parser = fakeParser();
+		const reading = new AbortController();
+		const queued = new AbortController();
+		void parser.parse('# Gone', undefined, reading.signal);
+		void parser.parse('# Also gone', undefined, queued.signal);
+		const kept = parser.parse('# Kept');
+		const [first] = FakeWorker.made;
+		first.answer({ id: first.sent[0].id, started: true });
+		queued.abort();
+		reading.abort();
+		await Promise.resolve();
+		expect(first.terminated).toBe(true);
+		const fresh = FakeWorker.made[1];
+		expect(fresh.sent.map(({ markdown }) => markdown)).toEqual(['# Kept']);
+		fresh.answer({ id: fresh.sent[0].id, started: true });
+		fresh.answer({ id: fresh.sent[0].id, result: { hast } });
+		expect(await kept).toEqual({ hast });
+	});
+
+	it('keeps reading a body a section stops waiting for and asks for again at once, as Strict Mode does', async () => {
+		const parser = fakeParser();
+		const strict = new AbortController();
+		void parser.parse('# One', undefined, strict.signal);
+		strict.abort();
+		const again = parser.parse('# One');
+		await Promise.resolve();
+		const [worker] = FakeWorker.made;
+		expect(worker.terminated).toBe(false);
+		worker.answer({ id: worker.sent[0].id, started: true });
+		worker.answer({ id: worker.sent[0].id, result: { hast } });
+		expect(await again).toEqual({ hast });
+		expect(worker.sent).toHaveLength(1);
 	});
 
 	it('refuses a body whose worker never starts on it', async () => {
@@ -102,6 +180,45 @@ describe('BoundedMarkdownParser', () => {
 
 	it('reads in place where there are no workers, as in a test DOM', async () => {
 		expect(await new BoundedMarkdownParser(undefined).parse('>'.repeat(100))).toEqual({ refused: TOO_DEEP });
+	});
+});
+
+describe('reloadIfWorkerGone', () => {
+	const fetch = vi.fn<typeof globalThis.fetch>();
+	beforeEach(() => {
+		vi.stubGlobal('fetch', fetch);
+		vi.stubGlobal('navigator', { onLine: true });
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		fetch.mockReset();
+		vi.mocked(reportPossibleStaleDeploy).mockClear();
+	});
+
+	it('reloads for a worker whose script the server says is gone, as after a deploy', async () => {
+		fetch.mockResolvedValue(new Response(null, { status: 404 }));
+		await reloadIfWorkerGone('/assets/markdownWorker-old.js');
+		expect(fetch).toHaveBeenCalledWith('/assets/markdownWorker-old.js', { method: 'HEAD', cache: 'no-store' });
+		expect(reportPossibleStaleDeploy).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, () => void]>([
+		["offline, which a reload would swap for the browser's offline page", () => {
+			vi.stubGlobal('navigator', { onLine: false });
+		}],
+		['when the script is there, as when a policy or a fault stopped the worker', () => {
+			fetch.mockResolvedValue(new Response(null, { status: 200 }));
+		}],
+		['when the server fails', () => {
+			fetch.mockResolvedValue(new Response(null, { status: 503 }));
+		}],
+		['when the network fails', () => {
+			fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+		}],
+	])('only says so %s', async (_label, arrange) => {
+		arrange();
+		await reloadIfWorkerGone('/assets/markdownWorker-old.js');
+		expect(reportPossibleStaleDeploy).not.toHaveBeenCalled();
 	});
 });
 
@@ -146,7 +263,7 @@ class ThreadWorker extends EventTarget {
 
 describe('BoundedMarkdownParser in a thread', () => {
 	const repeat = (text: string, times: number) => text.repeat(times);
-	const parser = new BoundedMarkdownParser(() => new ThreadWorker() as unknown as Worker);
+	const parser = new BoundedMarkdownParser({ create: () => new ThreadWorker() as unknown as Worker, failed });
 
 	/** Reads a body, noting the longest this thread went without running a timer meanwhile. */
 	async function parseWatching(markdown: string) {
@@ -170,17 +287,20 @@ describe('BoundedMarkdownParser in a thread', () => {
 		expect(parsed).toMatchObject({ hast: { type: 'root' } });
 	}, 20_000);
 
-	// Each took seconds to parse on the page's thread. Read where they can be stopped, each is refused once
-	// it has taken the budget, and the page's thread never waits on it.
+	// Each takes one to four seconds to parse within a manifest's 20,000 characters, as the page did before
+	// it read in a worker. Read where they can be stopped, each is refused once it has taken the budget, and
+	// the page's thread never waits on it. Each is long enough to take about three seconds unbounded (on an
+	// Apple M-series laptop), ten times the budget, so faster hardware still can't read it in time; those
+	// marked are longer than a manifest holds to get there.
 	it.each<[string, string]>([
 		['nested strikethrough', `${repeat('~a ', 3_300)}x${repeat(' a~', 3_300)}`],
-		['runs of double tildes', `${repeat('~~a ', 2_400)}x${repeat(' a~~', 2_400)}`],
-		['images nested in images, their brackets in code spans', `${repeat('![`]`', 1_900)}a${repeat('](u)', 1_900)}`],
-		['alternating emphasis', `${repeat('*_', 4_999)}a${repeat('_*', 4_999)}`],
+		['runs of double tildes (longer)', `${repeat('~~a ', 3_600)}x${repeat(' a~~', 3_600)}`],
+		['images nested in images, their brackets in code spans', `${repeat('![`]`', 2_200)}a${repeat('](u)', 2_200)}`],
+		['alternating emphasis (longer)', `${repeat('*_', 8_000)}a${repeat('_*', 8_000)}`],
 		['a run of stars', `${repeat('*', 9_999)}a${repeat('*', 9_999)}`],
 		['a run of underscores', `${repeat('_', 9_999)}a${repeat('_', 9_999)}`],
-		['emphasis opened word by word', `${repeat('*a ', 3_000)}${repeat('a* ', 3_000)}`],
-		['stars that underscores never close', repeat('*a a_ ', 3_000)],
+		['emphasis opened word by word', `${repeat('*a ', 3_333)}${repeat('a* ', 3_333)}`],
+		['stars that underscores never close (longer)', repeat('*a a_ ', 8_000)],
 		['images nested in images', `${repeat('![', 4_000)}a${repeat('](x)', 3_000)}`],
 	])('refuses %s as too slow, without stalling the page', async (_label, markdown) => {
 		const { parsed, took, longestStall } = await parseWatching(markdown);

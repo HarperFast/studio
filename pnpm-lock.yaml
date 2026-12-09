@@ -321,9 +321,6 @@ importers:
       html-to-image:
         specifier: ^1.11.13
         version: 1.11.13
-      html-url-attributes:
-        specifier: ^3.0.1
-        version: 3.0.1
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1

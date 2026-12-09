@@ -2,9 +2,10 @@
 import { README } from '@/features/instance/extensions/content/__tests__/markdownSamples';
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
 import { TOO_DEEP } from '@/features/instance/extensions/content/markdownParse';
-import { markdownParser, TOO_SLOW } from '@/features/instance/extensions/content/markdownParser';
+import { markdownParser, TOO_SLOW, UNAVAILABLE } from '@/features/instance/extensions/content/markdownParser';
 import { MAX_MARKDOWN_URL_LENGTH } from '@/features/instance/extensions/content/markdownSafety';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { Root } from 'hast';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const copyText = vi.hoisted(() => vi.fn());
@@ -75,8 +76,8 @@ describe('MarkdownBody', () => {
 			'Before <script>alert(1)</script><img src="x" onerror="alert(1)"> after\n\n<div>block</div>',
 		);
 		expect(container.querySelector('script, img')).toBeNull();
-		// The wrapper and the paragraph only: the block of HTML is gone.
-		expect([...container.querySelectorAll('*')].map((element) => element.tagName)).toEqual(['DIV', 'P']);
+		// The section, what it read, and the paragraph only: the block of HTML is gone.
+		expect([...container.querySelectorAll('*')].map((element) => element.tagName)).toEqual(['DIV', 'DIV', 'P']);
 		expect(container.innerHTML).not.toContain('onerror');
 		expect(container.textContent).not.toContain('block');
 		expect(container.textContent).toContain('Before');
@@ -174,5 +175,74 @@ describe('MarkdownBody', () => {
 		expect(screen.getAllByRole('link').length).toBeGreaterThan(30);
 		expect(container.querySelectorAll('li')).toHaveLength(34);
 		expect(screen.getByRole('button', { name: 'Copy About, code block 1 (python)' })).toBeTruthy();
+	});
+
+	it('adds what it read to the section in one go, however many blocks it holds', async () => {
+		// Placed one at a time, each block looked past every new one after it, so thousands took a long task.
+		const { container, rerender } = render(<MarkdownBody markdown={'# a\n\n'.repeat(2_000)} />);
+		const section = container.firstElementChild!;
+		let records: MutationRecord[] = [];
+		const changes = new MutationObserver((delivered) => records.push(...delivered));
+		changes.observe(section, { childList: true });
+		/** What the section gained and lost since last asked. */
+		const taken = () => {
+			const all = [...records, ...changes.takeRecords()];
+			records = [];
+			return [all.flatMap((record) => [...record.addedNodes]), all.flatMap((record) => [...record.removedNodes])];
+		};
+		await waitFor(() => expect(section.hasAttribute('aria-busy')).toBe(false));
+		expect(taken().map((nodes) => nodes.length)).toEqual([1, 0]);
+		expect(container.querySelectorAll('h3')).toHaveLength(2_000);
+		rerender(<MarkdownBody markdown={'b\n\n'.repeat(2_000)} />);
+		await waitFor(() => expect(container.querySelectorAll('p')).toHaveLength(2_000));
+		expect(taken().map((nodes) => nodes.length)).toEqual([1, 1]);
+		changes.disconnect();
+	});
+
+	it("says it couldn't read a body whose read fails, rather than staying busy", async () => {
+		vi.spyOn(markdownParser, 'parse').mockRejectedValue(new Error('Worker failed'));
+		await draw('# One');
+		expect(screen.getByRole('note').textContent).toBe(`Studio doesn't draw this Markdown. ${UNAVAILABLE}`);
+	});
+
+	it('stops waiting for a body it no longer shows', async () => {
+		const parse = vi.spyOn(markdownParser, 'parse').mockImplementation(() => new Promise(() => {}));
+		const { rerender, unmount } = render(<MarkdownBody markdown="# One" />);
+		rerender(<MarkdownBody markdown="# Two" />);
+		unmount();
+		expect(parse.mock.calls.map(([markdown, , signal]) => [markdown, signal?.aborted])).toEqual([
+			['# One', true],
+			['# Two', true],
+		]);
+	});
+
+	it('draws only what GFM writes, whatever tree it is handed', async () => {
+		const element = (tagName: string, properties: Record<string, unknown>, children: unknown[] = []) => ({
+			type: 'element',
+			tagName,
+			properties,
+			children,
+		});
+		const hast = {
+			type: 'root',
+			children: [
+				element('p', { dangerouslySetInnerHTML: { __html: '<img src=x onerror=alert(1)>' } }),
+				element('iframe', { srcDoc: '<script>alert(1)</script>' }),
+				element('style', {}, [{ type: 'text', value: 'body{display:none}' }]),
+				element('p', { style: 'background:url(https://evil.example/beacon)', className: ['fixed', 'inset-0'] }, [
+					{ type: 'text', value: 'Kept' },
+				]),
+				element('script', { async: true, src: 'https://evil.example/x.js' }),
+				element('meta', { httpEquiv: 'refresh', content: '0;url=https://evil.example' }),
+				{ type: 'raw', value: '<b>raw</b>' },
+			],
+		} as unknown as Root;
+		vi.spyOn(markdownParser, 'parse').mockResolvedValue({ hast });
+		const container = await draw('# Crafted');
+		expect(container.querySelector('iframe, style, script, meta, img, b')).toBeNull();
+		expect(container.querySelector('[style], [srcdoc], [class~="fixed"]')).toBeNull();
+		expect(document.head.querySelector('script[src], meta[http-equiv]')).toBeNull();
+		expect(container.innerHTML).not.toContain('onerror');
+		expect(container.textContent).toBe('Kept');
 	});
 });

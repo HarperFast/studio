@@ -1,6 +1,6 @@
 import { CodeBlock } from '@/features/instance/apis/explorer/CodeBlock';
 import type { ParsedMarkdown } from '@/features/instance/extensions/content/markdownParse';
-import { markdownParser } from '@/features/instance/extensions/content/markdownParser';
+import { markdownParser, UNAVAILABLE } from '@/features/instance/extensions/content/markdownParser';
 import { sanitizeMarkdownTree } from '@/features/instance/extensions/content/markdownSafety';
 import { cn } from '@/lib/cn';
 import { type Components, toJsxRuntime } from 'hast-util-to-jsx-runtime';
@@ -112,20 +112,20 @@ const COMPONENTS = {
 
 /**
  * A body of Markdown; `name`, its section's title, names its fenced blocks' copy buttons. Until it is read
- * the section is empty and busy; read again, it keeps showing what it last read meanwhile.
+ * the section is empty and busy; read again, it keeps showing what it last read meanwhile. A section that
+ * goes, or changes its body, stops waiting, so a read no section needs stops too.
  */
 export const MarkdownBody = memo(function MarkdownBody({ markdown, name }: { markdown: string; name?: string }) {
-	const [read, setRead] = useState<{ markdown: string; name?: string; parsed: ParsedMarkdown }>();
+	const [read, setRead] = useState<{ markdown: string; name?: string; parsed: ParsedMarkdown; serial: number }>();
 	useEffect(() => {
-		let current = true;
-		void markdownParser.parse(markdown, name).then((parsed) => {
-			if (current) {
-				setRead({ markdown, name, parsed });
+		const waiting = new AbortController();
+		const show = (parsed: ParsedMarkdown) => {
+			if (!waiting.signal.aborted) {
+				setRead((last) => ({ markdown, name, parsed, serial: (last?.serial ?? 0) + 1 }));
 			}
-		});
-		return () => {
-			current = false;
 		};
+		void markdownParser.parse(markdown, name, waiting.signal).then(show, () => show({ refused: UNAVAILABLE }));
+		return () => waiting.abort();
 	}, [markdown, name]);
 	const parsed = read?.parsed;
 	const drawn = useMemo(
@@ -144,9 +144,16 @@ export const MarkdownBody = memo(function MarkdownBody({ markdown, name }: { mar
 		[parsed],
 	);
 	const busy = read?.markdown !== markdown || read.name !== name;
+	// Each read is drawn into an element of its own, keyed to it, so it is added whole. Placed one by one into
+	// the section, each block would look past every new block after it for where to go, which for thousands
+	// of blocks took hundreds of milliseconds. `contents` leaves the blocks laid out in the section's grid.
 	return (
 		<div className="grid gap-3 text-sm leading-relaxed" aria-busy={busy || undefined}>
-			{parsed && ('refused' in parsed ? <LimitNote reason={parsed.refused} /> : drawn)}
+			{read && (
+				<div key={read.serial} className="contents">
+					{'refused' in read.parsed ? <LimitNote reason={read.parsed.refused} /> : drawn}
+				</div>
+			)}
 		</div>
 	);
 });

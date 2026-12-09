@@ -175,8 +175,10 @@ component in another repo is written against these names, so they don't change.
   `safeLinkUrl`: a link opens only an absolute `http` or `https` address, in a new tab with
   `noopener noreferrer` and visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app;
   anything else, a relative address included since it would open a Studio route, is drawn as its text, as
-  is one longer than 2,048 characters (`MAX_MARKDOWN_URL_LENGTH`), so one long reference used a thousand
-  times doesn't write megabytes of addresses into the page. An image is never loaded, so viewing a page
+  is one longer than 2,048 characters (`MAX_MARKDOWN_URL_LENGTH`). That bounds each address, not their
+  total: 20,000 characters can use one 2,048-character reference about 4,500 times, which writes some
+  9 MB of addresses into the page (Chrome drew it in about 60 ms), where an address of 15,000 characters
+  could have been written as often. An image is never loaded, so viewing a page
   fetches nothing from elsewhere: it is a link to the image named by its alt text, or, inside a link (a
   badge), the alt text alone, so a link never holds a link. A fenced block is a `CodeBlock` whose copy
   button names its section and place ("Copy Setup, code block 2 (sh)"). A body over 20,000 characters
@@ -189,11 +191,25 @@ component in another repo is written against these names, so they don't change.
   module worker (`markdownWorker.ts`), which `markdownParser` stops when a body has taken 300 ms
   (`MARKDOWN_PARSE_BUDGET_MS`), counted from when the worker starts on it, so loading the worker and
   waiting its turn don't count; the section draws a note saying it took too long, and the next body gets a
-  fresh worker. Bodies take turns in one worker. The worker returns the elements to draw (hast), already
-  stripped of raw HTML and checked by `safeLinkUrl`; `MarkdownBody` checks them again
-  (`sanitizeMarkdownTree`) and draws them with `hast-util-to-jsx-runtime` and the overrides above. A
-  worker that won't load (a stale deploy's) reports a possible stale deploy and draws a note. Where there
-  are no workers, as in a test DOM, a body is parsed in place, behind the same interface.
+  fresh worker. Bodies take turns in one worker; sections showing the same body share one read, and a
+  read no section waits for any longer (each went, or changed its body) is dropped from the queue, or its
+  worker stopped. A worker that fails to load draws a note in its sections. The page is reloaded only if
+  the browser is online and a `HEAD` of the worker's script answers 404, as when a deploy has removed it
+  (`reloadIfWorkerGone`): offline, a reload would swap Studio for the browser's offline page, and for a
+  network error or a content security policy it fixes nothing. A browser that won't make the worker at
+  all (it throws, as for a script from another origin) gets the same note for every body. Where there are
+  no workers, as in a test DOM, a body is parsed in place, behind the same interface.
+
+  The worker returns the elements to draw (hast). It and `MarkdownBody` both pass them through
+  `sanitizeMarkdownTree`, so neither trusts the other: an allowlist of the elements GFM writes, each with
+  only the properties it may have, as strings, numbers or true and false. Addresses pass `safeLinkUrl`, a
+  `style` may only align a table cell, a class must be one GFM writes (Studio's own could cover the page),
+  an id one its footnotes write, and a checkbox is disabled. So a tree that didn't come from Markdown still
+  can't put a script, a frame, a style sheet, a refresh or raw HTML on the page. `MarkdownBody` draws them
+  with `hast-util-to-jsx-runtime` and the overrides above, each read into an element of its own (keyed to
+  the read, laid out with `display: contents`) so it is added to the page whole: placed into the section
+  one block at a time, each block looked past every new block after it, and 9,990 empty headings took a
+  400 ms task.
 
   Nor does length bound what is drawn: GFM pads every row to its header's width, and a line without pipes
   is a row, so 20,000 characters made half a million cells, and thousands of nested quotes overflowed the
