@@ -892,6 +892,21 @@ describe('chart', () => {
 			});
 	});
 
+	it.each(['number', 'count', 'percent', 'bytes', 'duration'])('keeps the %s format', (format) => {
+		expect(parseSection(chart({ format }))).toMatchObject({ type: 'chart', format });
+	});
+
+	it('refreshes without requiring operation-data, since every Studio that draws a chart refreshes it', () => {
+		expect(parseSection(chart({ refreshSeconds: 30, requires: ['chart'] }))).toMatchObject({
+			type: 'chart',
+			refreshSeconds: 30,
+		});
+		expect(parseSection(chart({ refreshSeconds: 1 }))).toMatchObject({
+			type: 'chart',
+			refreshSeconds: REFRESH_MIN_SECONDS,
+		});
+	});
+
 	it('draws a format it does not know plainly, as a column does, since a chart only displays', () => {
 		expect(parseSection(chart({ format: 'joules' }))).not.toHaveProperty('format');
 	});

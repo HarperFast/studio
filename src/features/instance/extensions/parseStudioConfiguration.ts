@@ -366,7 +366,7 @@ function readSection(
 		case 'table':
 			return parseTable(raw, title, description, requires);
 		case 'chart':
-			return parseChart(raw, title, description, requires);
+			return parseChart(raw, title, description);
 		case 'form':
 			return parseForm(raw, title, description);
 		case 'actions':
@@ -545,7 +545,6 @@ function parseChart(
 	raw: Record<string, unknown>,
 	title: string | undefined,
 	description: string | undefined,
-	requires: readonly string[],
 ): ChartSection | UnsupportedNotice {
 	// A style this Studio doesn't know would mean something else drawn as lines, so it waits for a newer one.
 	if (raw.style !== undefined && (typeof raw.style !== 'string' || !CHART_STYLES.has(raw.style))) {
@@ -592,7 +591,9 @@ function parseChart(
 	if (!series) {
 		return unreadable('Each of its series needs an attribute and a label.');
 	}
-	const refresh = parseRefresh(raw.refreshSeconds, requires);
+	// A chart needn't require operation-data to refresh: every Studio that draws one refreshes it, and one
+	// without `chart` draws a placeholder rather than reading it once.
+	const refresh = parseRefresh(raw.refreshSeconds, ['operation-data']);
 	if (isNotice(refresh)) {
 		return refresh;
 	}

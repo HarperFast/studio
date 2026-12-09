@@ -139,17 +139,25 @@ component in another repo is written against these names, so they don't change.
 - **`chart`**: a `type: chart` section draws values over time with the Status tab's `LineChart`, or with
   `style: stacked-area` its `StackedAreaChart` for parts of a whole, loaded with the first chart a page
   draws. Its points are the records of a registered operation (`source`, read and bounded as
-  `operation-data` reads one, so it also requires that) or the rows of a table the page declares reading
-  (`database`, `table`, `primaryKey?`, asking only for the key, `x` and the series' attributes). Each
-  record is one point: `x` names its time, epoch milliseconds or a string `Date` reads, and `series` (one
-  to ten, one per palette colour) each a number attribute to plot with its label. A record without a
-  readable time is left out and the chart says how many were; a series value that isn't a finite number is
-  a gap, so nothing from a record reaches the page except as a number. A chart draws at most
-  `EXTENSION_ROW_LIMIT` points: an operation's latest, saying so, or a table's first by primary key, saying
-  it may not reach the latest, so a component keeping more history than that answers through an operation
-  with the window to show. `format` (`number`, `count`, `percent`, `bytes`, `duration`) and `unit` write
-  the axis and tooltip, an unknown format drawn plainly as a column's is; an unknown `style` waits for a
-  newer Studio, since lines would misdraw a stack. `refreshSeconds` works as on a table.
+  `operation-data` reads one, from `access.reads`; the section should list `operation-data` too, though
+  every Studio with `chart` has it) or the rows of a table the page declares reading (`database`,
+  `table`, `primaryKey?`, asking only for the key, `x` and the series' attributes). Each record is one
+  point: `x` names its time, epoch milliseconds or an ISO 8601 string, and `series` (one to ten, each with
+  its own palette colour, kept as a stack reorders its bands by size) each a number attribute to plot
+  with its label. A record without such a time, one past the range a `Date` holds (epoch nanoseconds,
+  say) or a string that merely parses (`Date.parse` reads "build 7" as 2001), is left out and counted;
+  of records sharing a time only the last in the answer is drawn, also counted, so a line and a stack
+  agree. A series value that isn't a finite number is a gap, so nothing from a record reaches the page
+  except as a number. A chart draws at most `EXTENSION_ROW_LIMIT` points: an operation's latest, of its
+  answer's last `MAX_CHART_RECORDS` (10,000) records so no answer is sorted whole, or a table's first in
+  primary key order, which with random keys such as UUIDs is a sample across time. Either says so in
+  text under the chart, and a component keeping history answers through an operation with the window to
+  show. The axis labels the time of day under a day, the date and time up to a week, and the date
+  past that. `format` (`number`, `count`, `percent`, `bytes`, `duration`) and `unit` write the axis and
+  tooltip, an unknown format drawn plainly as a column's is; an unknown `style` waits for a newer Studio,
+  since lines would misdraw a stack. `refreshSeconds` works as on a table, without requiring
+  `operation-data`: every Studio that draws a chart refreshes it, and one without `chart` draws a
+  placeholder rather than reading it once.
 
 ## Presets (cluster creation)
 

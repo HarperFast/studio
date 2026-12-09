@@ -271,13 +271,15 @@ export const MAX_CHART_SERIES = 10;
 
 /**
  * `chart`: values over time, drawn with the Status tab's charts. Its points are the records a registered
- * operation answers with (`source`, read as `operation-data` reads one, so the page lists the operation and
- * needs that capability too), or the rows of a table the page declares reading (`database` and `table`).
- * Each record is a point: `x` names the attribute holding its time, and each of `series` a number to plot.
- * A record without a time Studio can read is left out, and the chart says how many were; a series value
- * that isn't a number is a gap. A chart draws at most `EXTENSION_ROW_LIMIT` points: from an operation the
- * latest, from a table the first rows it reads by primary key, so a table keeping more history than that
- * is better charted through an operation that answers with the window to show.
+ * operation answers with (`source`, read as `operation-data` reads one, so the page lists the operation in
+ * `access.reads`, and the section should list that capability too), or the rows of a table the page
+ * declares reading (`database` and `table`). Each record is a point: `x` names the attribute holding its
+ * time, and each of `series` a number to plot. A record without a time Studio can read is left out, and
+ * the chart says how many were; so is one sharing its time with a later record, and a series value that
+ * isn't a number is a gap. A chart draws at most `EXTENSION_ROW_LIMIT` points: from an operation the latest
+ * (of the answer's last `MAX_CHART_RECORDS` records), from a table the first rows it reads in primary key
+ * order, which with random keys such as UUIDs is a sample across time. History is better charted through
+ * an operation that answers with the window to show.
  */
 export type ChartSection =
 	& ChartBase
@@ -292,7 +294,11 @@ interface ChartBase extends RequiresCapabilities, Refreshes {
 	description?: string;
 	/** `line` (the default) draws each series on its own; `stacked-area` stacks them, as parts of a whole. */
 	style?: 'line' | 'stacked-area';
-	/** The attribute holding each point's time: epoch milliseconds, or a date string such as ISO 8601. */
+	/**
+	 * The attribute holding each point's time: epoch milliseconds, or an ISO 8601 string such as
+	 * `2026-12-08T10:00:00Z` (a date alone, or a space before the time, also reads). Anything else, such as
+	 * epoch seconds or nanoseconds, or a label like "build 7", is no time.
+	 */
 	x: string;
 	/** What to plot, each a number attribute of the records; at most {@link MAX_CHART_SERIES}. */
 	series: { attribute: string; label: string }[];

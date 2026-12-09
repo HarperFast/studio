@@ -59,6 +59,7 @@ import {
 	readRecordList,
 	readStatValue,
 } from '@/features/instance/extensions/operationData';
+import { axisTickFormatter } from '@/features/instance/status/analytics/lib/time';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import type { ValueFormatter } from '@/lib/formatValue';
@@ -821,10 +822,10 @@ function OperationChart({ section, source, dataSource }: SectionProps & {
 			read={read}
 			subject={`the ${source.operation} operation's answer`}
 			limit={read.data?.truncated && (
-				<Badge variant="outline" title="Studio draws the latest points of a longer answer">
-					Latest {EXTENSION_ROW_LIMIT.toLocaleString()} points
-				</Badge>
+				<Badge variant="outline">Latest {EXTENSION_ROW_LIMIT.toLocaleString()} points</Badge>
 			)}
+			caveat={read.data?.truncated
+				&& `The answer held more points than Studio draws, so this chart shows the latest ${EXTENSION_ROW_LIMIT.toLocaleString()}.`}
 		/>
 	);
 }
@@ -846,19 +847,14 @@ function TableChart({ section, database, table, dataSource }: SectionProps & {
 			section={section}
 			read={{ ...rows, data: points }}
 			subject={`${database}.${table}`}
-			limit={rows.data?.truncated && (
-				<Badge
-					variant="outline"
-					title={`Studio reads at most ${EXTENSION_ROW_LIMIT.toLocaleString()} rows of a table, by primary key, so this chart may not reach the latest.`}
-				>
-					First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
-				</Badge>
-			)}
+			limit={rows.data?.truncated && <Badge variant="outline">First {EXTENSION_ROW_LIMIT.toLocaleString()} rows</Badge>}
+			caveat={rows.data?.truncated
+				&& `Studio reads at most ${EXTENSION_ROW_LIMIT.toLocaleString()} rows of a table, in primary key order, so this chart may not reach the latest, or may be a sample across time.`}
 		/>
 	);
 }
 
-function ChartCard({ section, read, subject, limit }: {
+function ChartCard({ section, read, subject, limit, caveat }: {
 	section: ChartSection;
 	read: {
 		data: ChartPoints | undefined;
@@ -869,17 +865,24 @@ function ChartCard({ section, read, subject, limit }: {
 	};
 	subject: string;
 	limit: ReactNode;
+	/** Why the chart may not show everything, written out: a badge's tooltip reaches neither touch nor keys. */
+	caveat: string | false | undefined;
 }) {
 	const { data, error, isError, isFetching, refetch } = read;
 	const Chart = section.style === 'stacked-area' ? StackedAreaChart : LineChart;
 	const labels = section.series.map((series) => series.label).join(', ');
 	const formatter = section.format ? CHART_FORMATTERS[section.format] : undefined;
 	const empty = data !== undefined && data.data.series.every((series) => !series.points.length);
+	// Every series shares the same times, so the first spans the window.
+	const xTickFormatter = useMemo(() => {
+		const points = data?.data.series[0]?.points ?? [];
+		return axisTickFormatter(points.length ? points[points.length - 1].x - points[0].x : 0);
+	}, [data]);
 	return (
 		<Card className="gap-3">
 			<CardHeader className="flex-row items-start justify-between gap-4">
 				<div className="grid gap-1.5">
-					{section.title && <CardTitle>{section.title}</CardTitle>}
+					{section.title && <h2 data-slot="card-title" className="leading-none text-lg">{section.title}</h2>}
 					{section.description && <CardDescription>{section.description}</CardDescription>}
 				</div>
 				<div className="flex items-center gap-2">
@@ -912,14 +915,23 @@ function ChartCard({ section, read, subject, limit }: {
 								yAxis={{ unit: section.unit ?? '', formatter }}
 								height={CHART_HEIGHT}
 								ariaLabel={`${section.title ?? 'Chart'}: ${labels} over time`}
+								xTickFormatter={xTickFormatter}
 							/>
 						</Suspense>
 					)}
+				{caveat && <p className="text-xs text-muted-foreground">{caveat}</p>}
 				{data !== undefined && data.skipped > 0 && (
 					<p className="text-xs text-muted-foreground">
 						{data.skipped === 1
 							? "1 record has no time Studio can read, so it isn't drawn."
 							: `${data.skipped.toLocaleString()} records have no time Studio can read, so they aren't drawn.`}
+					</p>
+				)}
+				{data !== undefined && data.repeated > 0 && (
+					<p className="text-xs text-muted-foreground">
+						{data.repeated === 1
+							? '1 record shares its time with a later one, so only the later is drawn.'
+							: `${data.repeated.toLocaleString()} records share their time with a later one, so only the later are drawn.`}
 					</p>
 				)}
 			</CardContent>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAxisTick, formatTooltipTime, getTimezoneAbbr } from '../lib/time';
+import { axisTickFormatter, formatAxisTick, formatTooltipTime, getTimezoneAbbr } from '../lib/time';
 
 describe('formatAxisTick', () => {
 	it('formats a timestamp to local time string', () => {
@@ -25,5 +25,26 @@ describe('getTimezoneAbbr', () => {
 		expect(abbr.length >= 2, `Expected tz abbr >= 2 chars, got: "${abbr}"`).toBeTruthy();
 		// Should not contain spaces (abbreviations are like "EDT", "PST", "UTC+5:30")
 		expect(!abbr.includes('  '), `Expected no double spaces in tz abbr: "${abbr}"`).toBeTruthy();
+	});
+});
+
+describe('axisTickFormatter', () => {
+	const at = Date.UTC(2026, 11, 8, 14, 30);
+	const hour = 60 * 60 * 1000;
+
+	it('labels the time of day under a day, as the Status tab does', () => {
+		expect(axisTickFormatter(23 * hour)).toBe(formatAxisTick);
+	});
+
+	it.each([24, 48])('adds the date over %i hours, so ticks a day apart differ', (hours) => {
+		const format = axisTickFormatter(hours * hour);
+		expect(format(at)).not.toBe(format(at + 24 * hour));
+		expect(format(at)).toContain(formatAxisTick(at));
+	});
+
+	it('labels the date alone past a week', () => {
+		const format = axisTickFormatter(30 * 24 * hour);
+		expect(format(at)).toBe(format(at + hour));
+		expect(format(at)).not.toBe(format(at + 24 * hour));
 	});
 });

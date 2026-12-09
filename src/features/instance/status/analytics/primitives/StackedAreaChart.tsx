@@ -24,6 +24,8 @@ interface Props {
 	xDomain?: [number, number];
 	/** Fill the parent's vertical space; see LineChart for details. */
 	fillParent?: boolean;
+	/** Labels the x-axis's ticks; the time of day ({@link formatAxisTick}) when omitted. */
+	xTickFormatter?: (timestamp: number) => string;
 	/** Render the stack as bare lines (no filled area) so each stack
 	 *  boundary reads as a distinct line. Useful for panels where bands
 	 *  span widely different magnitudes — the filled-area version makes
@@ -42,7 +44,7 @@ function composeAriaLabel(data: SeriesData): string {
 }
 
 export function StackedAreaChart(
-	{ data, yAxis, height = 240, ariaLabel, xDomain, fillParent, lineOnly }: Props,
+	{ data, yAxis, height = 240, ariaLabel, xDomain, fillParent, lineOnly, xTickFormatter }: Props,
 ) {
 	const sortedSeries = useMemo(() => sortByMagnitude(data.series), [data.series]);
 	// Fill opacity is the one genuinely theme-branched value here — dark mode
@@ -109,7 +111,7 @@ export function StackedAreaChart(
 							type="number"
 							domain={xDomain ?? ['dataMin', 'dataMax']}
 							allowDataOverflow={!!xDomain}
-							tickFormatter={formatAxisTick}
+							tickFormatter={xTickFormatter ?? formatAxisTick}
 							stroke={chartColors.axisColor}
 							tick={{ fontSize: 11 }}
 						/>
