@@ -1830,14 +1830,14 @@ describe('SectionsContent markdown and code', () => {
 		source: { operation: 'client_setup', args: { tls: true }, path: 'snippet' },
 	};
 
-	it('draws Markdown under its title, with links opened safely', () => {
+	it('draws Markdown under its title, with links opened safely', async () => {
 		renderSections([{
 			type: 'markdown',
 			title: 'Connecting a client',
 			body: 'Read the [docs](https://example.com/docs), not [this](javascript:alert(1)).',
 		}]);
 		expect(screen.getByRole('heading', { level: 2, name: 'Connecting a client' })).toBeTruthy();
-		expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+		expect((await screen.findAllByRole('link')).map((link) => link.getAttribute('href'))).toEqual([
 			'https://example.com/docs',
 		]);
 	});
@@ -1858,14 +1858,14 @@ describe('SectionsContent markdown and code', () => {
 		expect(copyText).toHaveBeenCalledWith('client-insights:\n  retainDays: 30');
 	});
 
-	it('names each copy button apart: by title, else language, and a fenced block by its section and place', () => {
+	it('names each copy button apart: by title, else language, and a fenced block by its section and place', async () => {
 		renderSections([
 			{ type: 'code', language: 'shell', code: 'npm start' },
 			{ type: 'markdown', title: 'Setup', body: '```sh\nnpm install\n```' },
 		]);
 		fireEvent.click(screen.getByRole('button', { name: 'Copy shell' }));
 		expect(copyText).toHaveBeenLastCalledWith('npm start');
-		fireEvent.click(screen.getByRole('button', { name: 'Copy Setup, code block 1 (sh)' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Copy Setup, code block 1 (sh)' }));
 		expect(copyText).toHaveBeenLastCalledWith('npm install');
 	});
 

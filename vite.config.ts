@@ -171,6 +171,15 @@ export default defineConfig(({ mode }) => ({
 			// convert CommonJS for worker-internal imports, so the YAML worker throws
 			// "module is not defined" in dev. Alias it to a vendored ESM build.
 			'path-browserify': path.resolve(__dirname, './src/lib/monaco/path-browserify-esm.js'),
+			// micromark decodes `&amp;` and the like with this package, whose `browser` build sets an
+			// element's innerHTML to do it. Markdown sections are parsed in a worker (see
+			// src/features/instance/extensions/content/markdownWorker.ts), which has no `document`, so
+			// that build fails the worker as it loads. Its default build decodes from a table instead;
+			// alias it everywhere, since `vite dev` hands workers the same prebundled modules as the page.
+			'decode-named-character-reference': path.resolve(
+				__dirname,
+				'node_modules/decode-named-character-reference/index.js',
+			),
 		},
 	},
 	build: {

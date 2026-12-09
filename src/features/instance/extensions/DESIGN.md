@@ -169,33 +169,41 @@ component in another repo is written against these names, so they don't change.
   since lines would misdraw a stack. `refreshSeconds` works as on a table, without requiring
   `operation-data`: every Studio that draws a chart refreshes it, and one without `chart` draws a
   placeholder rather than reading it once.
-- **`markdown`**: a `type: markdown` section draws its `body` as GitHub-flavoured Markdown (react-markdown
-  and remark-gfm, as the Applications tab draws a README) in Studio's own type, its headings starting
-  below the section's title. Raw HTML is dropped (`skipHtml`), and every address passes `safeLinkUrl`: a
-  link opens only an absolute `http` or `https` address, in a new tab with `noopener noreferrer` and
-  visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app; anything else, a relative
-  address included since it would open a Studio route, is drawn as its text, as is one longer than 2,048
-  characters (`MAX_MARKDOWN_URL_LENGTH`), so one long reference used a thousand times doesn't write
-  megabytes of addresses into the page. An image is never loaded, so
-  viewing a page fetches nothing from elsewhere: it is a link to the image named by its alt text, or,
-  inside a link (a badge), the alt text alone, so a link never holds a link. A fenced block is a
-  `CodeBlock` whose copy button names its section and place ("Copy Setup, code block 2 (sh)"). A body
-  over 20,000 characters makes the section a placeholder rather than being cut inside a table or a fence,
-  but length doesn't bound what is drawn: GFM pads every row to its header's width, and a line without
-  pipes is a row, so 20,000 characters made half a million cells, and thousands of nested quotes or list
-  markers took seconds and then overflowed the stack; thousands of `*` or `_` opening emphasis, or of
-  `![` opening images, took seconds too. So `MarkdownBody` draws a note saying why in place of a body that nests
-  quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`), or opens more than 96 emphasis
-  delimiters of one kind or link brackets at once in a paragraph, as read from the text before parsing
-  (`readTextNesting`, one pass, with any line break, a bare `\r` too), since parsing is the slow part;
-  and, from the parsed tree, without recursion, for nesting built by indenting, or deeper than 96 parts;
-  whose tables hold more than 5,000 cells counted at the
-  header's width; or that has more than 20,000 parts, a backstop. Reading the text, a thematic break
-  (`- - -`) isn't lists, and a fenced block isn't counted against those limits, since nothing in it
-  nests: only against a ceiling (96 markers on a line, 384 open delimiters) well short of where parsing
-  slows, since something that only looks like a fence to a line-by-line reading (inside raw HTML, or in a
-  list item that ends) is parsed as Markdown. The body is in the manifest, which every
-  role that sees the page can read, so it holds no secrets.
+- **`markdown`**: a `type: markdown` section draws its `body` as GitHub-flavoured Markdown (remark-parse
+  and remark-gfm, as react-markdown reads a README on the Applications tab) in Studio's own type, its
+  headings starting below the section's title. Raw HTML is dropped, and every address passes
+  `safeLinkUrl`: a link opens only an absolute `http` or `https` address, in a new tab with
+  `noopener noreferrer` and visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app;
+  anything else, a relative address included since it would open a Studio route, is drawn as its text, as
+  is one longer than 2,048 characters (`MAX_MARKDOWN_URL_LENGTH`), so one long reference used a thousand
+  times doesn't write megabytes of addresses into the page. An image is never loaded, so viewing a page
+  fetches nothing from elsewhere: it is a link to the image named by its alt text, or, inside a link (a
+  badge), the alt text alone, so a link never holds a link. A fenced block is a `CodeBlock` whose copy
+  button names its section and place ("Copy Setup, code block 2 (sh)"). A body over 20,000 characters
+  makes the section a placeholder rather than being cut inside a table or a fence.
+
+  Length doesn't bound how long a body takes to parse, and its text can't say either: runs of `*`, `_` or
+  `~`, and images nested in images, each take time that grows with the square of their length, a few
+  seconds at 20,000 characters, and limits read from the text before parsing refused ordinary READMEs and
+  C or Python code while missing inputs nobody had listed. So a body is parsed off the page's thread, in a
+  module worker (`markdownWorker.ts`), which `markdownParser` stops when a body has taken 300 ms
+  (`MARKDOWN_PARSE_BUDGET_MS`), counted from when the worker starts on it, so loading the worker and
+  waiting its turn don't count; the section draws a note saying it took too long, and the next body gets a
+  fresh worker. Bodies take turns in one worker. The worker returns the elements to draw (hast), already
+  stripped of raw HTML and checked by `safeLinkUrl`; `MarkdownBody` checks them again
+  (`sanitizeMarkdownTree`) and draws them with `hast-util-to-jsx-runtime` and the overrides above. A
+  worker that won't load (a stale deploy's) reports a possible stale deploy and draws a note. Where there
+  are no workers, as in a test DOM, a body is parsed in place, behind the same interface.
+
+  Nor does length bound what is drawn: GFM pads every row to its header's width, and a line without pipes
+  is a row, so 20,000 characters made half a million cells, and thousands of nested quotes overflowed the
+  stack. So, from the parsed tree, without recursion, a body is refused with a note saying why if it
+  nests quotes and lists more than 24 deep (`MAX_MARKDOWN_NESTING`) or any part more than 96 deep, if its
+  tables hold more than 5,000 cells counted at the header's width, or if it has more than 20,000 parts, a
+  backstop. One check reads the text first, as a cheap fast path only: a line opening more than 24 quote
+  or list markers (`deepestLineNesting`, splitting at any line break, a bare `\r` too, and skipping fenced
+  and indented code and rules such as `- - -`) is refused without being parsed. The body is in the
+  manifest, which every role that sees the page can read, so it holds no secrets.
 - **`code`**: a `type: code` section is a `CodeBlock` (the API explorer's, with a copy button named by its
   title, else its language) under its `title`, `language` (a label: nothing is highlighted) and
   `description`. Its text is the manifest's `code`, without the blank lines around it, or what a
