@@ -37,9 +37,10 @@ import {
 } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { FullScan, fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { randomizableAttributes } from '@/features/instance/databases/functions/generateRandomRecords';
-import { isCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
+import { isExactCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
 import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
+import { listEncodingFor } from '@/features/instance/databases/functions/listEncodingFor';
 import {
 	judgeDeleteReadBack,
 	judgeMergeReadBack,
@@ -108,7 +109,11 @@ import {
 	refreshesOpenRecordAfter,
 	refreshesTableAfter,
 } from '@/integrations/api/instance/database/readBackWrite';
-import { recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
+import {
+	preloadRecordCodec,
+	type RecordEncoding,
+	recordEncodingFor,
+} from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
 	describeIncompleteUpdate,
@@ -225,6 +230,15 @@ export function DatabaseTableView({
 	const databaseTables = describedDatabase(instanceDatabaseMap, databaseName);
 	const tableFromMap = describedTable(instanceDatabaseMap, databaseName, tableName);
 	const instanceTable = describeTableData ?? tableFromMap;
+	const recordEncoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [
+		instanceParams.instanceClient,
+	]);
+	const listEncoding = listEncodingFor(recordEncoding, instanceTable);
+	useEffect(() => {
+		if (listEncoding === 'cbor') {
+			preloadRecordCodec();
+		}
+	}, [listEncoding]);
 	// Only Harper 5.3+ describes full-text indexes, and only those with a source this user can read, so
 	// their presence is the whole gate for the search tester: no version check could add anything.
 	const fullTextIndexes = instanceTable?.full_text_indexes ?? [];
@@ -289,6 +303,9 @@ export function DatabaseTableView({
 		[instanceTable, databaseTables, schemaRelationships],
 	);
 	const [selectedIds, setSelectedIds] = useEffectedState<null | unknown[]>(null, allParams);
+	// The encoding of the page `selectedIds` came from: a key read as JSON stays suspect after a CBOR page
+	// replaces that page.
+	const [selectedIdsEncoding, setSelectedIdsEncoding] = useEffectedState<RecordEncoding>('json', allParams);
 	const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 	// The row the user clicked, straight from the list query. We keep it so the edit modal can fall
 	// back to showing it read-only when the record can't be fetched by its declared primary key --
@@ -652,12 +669,68 @@ export function DatabaseTableView({
 		sort,
 		useFilteredList ? appliedSearchConditions : null,
 		onlyIfCached,
+		listEncoding,
 	]);
+
+	// Full list
+	const searchByValueParams = {
+		...instanceParams,
+		enabled: canReadRecords && !useFilteredList && !!primaryKey,
+		databaseName,
+		tableName,
+		searchAttribute: primaryKey,
+		sort,
+		pageSize,
+		pageIndex,
+		onlyIfCached,
+		getAttributes: syntheticGetAttributes,
+		encoding: listEncoding,
+	};
+	const searchByValueOptions = getSearchByValueOptions(searchByValueParams);
+	const { data: fullTableData, isFetching: tableDataFetching, isError: isFullTableError } = useQuery(
+		searchByValueOptions,
+	);
+
+	// Filtered list
+	const searchByConditionsParams = {
+		...instanceParams,
+		enabled: canReadRecords && useFilteredList && !!primaryKey,
+		databaseName,
+		tableName,
+		conditions: appliedSearchConditions,
+		sort,
+		pageSize,
+		pageIndex,
+		onlyIfCached,
+		getAttributes: syntheticGetAttributes,
+		allowFullScan: fullScanAllowed,
+		encoding: listEncoding,
+	};
+	const searchByConditionsOptions = getSearchByConditionsOptions(searchByConditionsParams);
+	const { data: filteredTableData, isFetching: tableConditionsDataFetching, isError: isFilteredTableError } = useQuery(
+		searchByConditionsOptions,
+	);
+
+	const tableData = useFilteredList ? filteredTableData : fullTableData;
+	const isFetching = tableDataFetching || tableConditionsDataFetching;
+	// Whether the page the grid is asking for came back as a failure. Needed by the pending step
+	// below: with `retry: false`, a failed page leaves `pageRows` undefined forever, which is
+	// otherwise indistinguishable from a fetch still in flight.
+	const isPageError = useFilteredList ? isFilteredTableError : isFullTableError;
+	// The page the grid is showing. Undefined while a page is in flight -- neither list query keeps
+	// the previous page's data -- which is what tells a pending record step that its page hasn't
+	// arrived yet.
+	const pageRows = tableData?.data;
+	const pageEncoding = tableData?.encoding ?? 'json';
 
 	// Primary-key values of the checked rows. Selection describes the rows on screen, so it is dropped
 	// whenever they change -- otherwise paging away would leave a "Delete Selected" armed with records
-	// the user can no longer see.
-	const [selectedKeys, setSelectedKeys] = useEffectedState<ReadonlySet<unknown>>(EMPTY_SELECTION, [resultSetKey]);
+	// the user can no longer see. Also when the same rows arrive in another encoding: a key a JSON read
+	// rounded can equal another record's exact key.
+	const [selectedKeys, setSelectedKeys] = useEffectedState<ReadonlySet<unknown>>(EMPTY_SELECTION, [
+		resultSetKey,
+		pageEncoding,
+	]);
 	const toggleRowSelected = useCallback((key: unknown) => {
 		setSelectedKeys((current) => {
 			const next = new Set(current);
@@ -696,54 +769,6 @@ export function DatabaseTableView({
 				setRangeSelected,
 			}
 			: undefined, [canDeleteRecords, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
-
-	// Full list
-	const searchByValueParams = {
-		...instanceParams,
-		enabled: canReadRecords && !useFilteredList && !!primaryKey,
-		databaseName,
-		tableName,
-		searchAttribute: primaryKey,
-		sort,
-		pageSize,
-		pageIndex,
-		onlyIfCached,
-		getAttributes: syntheticGetAttributes,
-	};
-	const searchByValueOptions = getSearchByValueOptions(searchByValueParams);
-	const { data: fullTableData, isFetching: tableDataFetching, isError: isFullTableError } = useQuery(
-		searchByValueOptions,
-	);
-
-	// Filtered list
-	const searchByConditionsParams = {
-		...instanceParams,
-		enabled: canReadRecords && useFilteredList && !!primaryKey,
-		databaseName,
-		tableName,
-		conditions: appliedSearchConditions,
-		sort,
-		pageSize,
-		pageIndex,
-		onlyIfCached,
-		getAttributes: syntheticGetAttributes,
-		allowFullScan: fullScanAllowed,
-	};
-	const searchByConditionsOptions = getSearchByConditionsOptions(searchByConditionsParams);
-	const { data: filteredTableData, isFetching: tableConditionsDataFetching, isError: isFilteredTableError } = useQuery(
-		searchByConditionsOptions,
-	);
-
-	const tableData = useFilteredList ? filteredTableData : fullTableData;
-	const isFetching = tableDataFetching || tableConditionsDataFetching;
-	// Whether the page the grid is asking for came back as a failure. Needed by the pending step
-	// below: with `retry: false`, a failed page leaves `pageRows` undefined forever, which is
-	// otherwise indistinguishable from a fetch still in flight.
-	const isPageError = useFilteredList ? isFilteredTableError : isFullTableError;
-	// The page the grid is showing. Undefined while a page is in flight -- neither list query keeps
-	// the previous page's data -- which is what tells a pending record step that its page hasn't
-	// arrived yet.
-	const pageRows = tableData?.data;
 
 	const columnAttributes = useMemo(
 		() =>
@@ -801,20 +826,17 @@ export function DatabaseTableView({
 		[pageRows, primaryKey, selectedKeys],
 	);
 
-	const recordEncoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [
-		instanceParams.instanceClient,
-	]);
 	const blobAttributes = useMemo(
 		() => (instanceTable?.attributes ?? []).filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
 		[instanceTable],
 	);
 
-	// The grid reads rows as JSON, so a key past 2^53 may arrive rounded, and looking it up could
-	// open a different record stored under the rounded value.
-	const hasRoundedKey = !!selectedIds?.some(isRoundedNumberKey);
+	// A list read as JSON may have rounded a key past 2^53, and looking that up could open a different
+	// record stored under the rounded value. One read as CBOR is exact.
+	const hasRoundedKey = selectedIdsEncoding === 'json' && !!selectedIds?.some(isRoundedNumberKey);
 	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
 	// Harper's search_by_id takes only string and number keys, so a composite key is shown as listed.
-	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isCompositeKey);
+	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isExactCompositeKey);
 
 	// One by id
 	const {
@@ -830,6 +852,7 @@ export function DatabaseTableView({
 			tableName: tableName,
 			ids: selectedIds,
 			encoding: recordEncoding,
+			primaryKey,
 		}),
 	);
 
@@ -999,6 +1022,7 @@ export function DatabaseTableView({
 						tableName,
 						encoding: recordEncoding,
 						primaryKeyType: instanceTable?.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+						primaryKey,
 					},
 					keys,
 					judge,
@@ -1101,6 +1125,7 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				hashValues: hashes,
+				encoding: recordEncoding,
 				readBack: readBackKeys(hashes, (answer) => judgeDeleteReadBack({ answer, keys: hashes, primaryKey })),
 			},
 			{
@@ -1135,6 +1160,7 @@ export function DatabaseTableView({
 		instanceParams,
 		databaseName,
 		tableName,
+		recordEncoding,
 		readBackKeys,
 		primaryKey,
 		refreshTable,
@@ -1145,7 +1171,7 @@ export function DatabaseTableView({
 	// Bulk delete from the toolbar. Unlike the editor's single-record delete there is no record in
 	// front of the user to check against, so it confirms first; both read the answer the same way.
 	const onDeleteSelected = useCallback(() => {
-		if (visibleSelectedKeys.some(isRoundedNumberKey)) {
+		if (pageEncoding === 'json' && visibleSelectedKeys.some(isRoundedNumberKey)) {
 			toast.error("Some selected records can't be deleted from here", {
 				description:
 					'Their primary key is a whole number past 2^53, which the table list may have rounded, so deleting by that value could remove a different record. Unselect them to delete the rest.',
@@ -1155,7 +1181,7 @@ export function DatabaseTableView({
 		if (visibleSelectedKeys.length) {
 			setPendingConfirmation({ kind: 'deleteSelected', context: confirmationContext, hashValues: visibleSelectedKeys });
 		}
-	}, [visibleSelectedKeys, confirmationContext]);
+	}, [pageEncoding, visibleSelectedKeys, confirmationContext]);
 	// The question names the rows on screen; once a refetch moves them it names rows nobody can see.
 	if (
 		pendingConfirmation?.kind === 'deleteSelected'
@@ -1171,6 +1197,7 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				hashValues,
+				encoding: recordEncoding,
 				readBack: readBackKeys(hashValues, (answer) => judgeDeleteReadBack({ answer, keys: hashValues, primaryKey })),
 			},
 			{
@@ -1199,6 +1226,7 @@ export function DatabaseTableView({
 		instanceParams,
 		databaseName,
 		tableName,
+		recordEncoding,
 		readBackKeys,
 		primaryKey,
 		refreshTable,
@@ -1231,8 +1259,9 @@ export function DatabaseTableView({
 		// With no usable primary key there's nothing to look up, so skip the (doomed) fetch; otherwise
 		// fetch the fresh record. Either way the modal can fall back to `clickedRow`.
 		setSelectedIds(primaryKeyValue == null ? null : [primaryKeyValue]);
+		setSelectedIdsEncoding(pageEncoding);
 		setOpenRowIndex(index);
-	}, [primaryKey, setClickedRow, setSelectedIds, setOpenRowIndex]);
+	}, [primaryKey, pageEncoding, setClickedRow, setSelectedIds, setSelectedIdsEncoding, setOpenRowIndex]);
 
 	const stepToRecord = useCallback((offset: -1 | 1) => {
 		if (openRowIndex === null || !pageRows) {
