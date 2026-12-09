@@ -40,8 +40,10 @@ describe('parseMarkdown', () => {
 	// Each of these was refused, or froze a page, before what a body holds was bounded.
 	it.each<[string, string, string]>([
 		[
+			// 101 rows of 50 cells once padded, 5,050; only 150 as written. Just past the limit, as a bigger
+			// table takes CI's coverage run past the test timeout to parse.
 			'a wide table, padded to its header on every row',
-			`|${'a|'.repeat(50)}\n|${'-|'.repeat(50)}\n${'x\n'.repeat(9_000)}`,
+			`|${'a|'.repeat(50)}\n|${'-|'.repeat(50)}\n${'x\n'.repeat(100)}`,
 			'Its tables have more than the 5,000 cells Studio draws.',
 		],
 		['quotes nested on one line', '>'.repeat(19_000), TOO_DEEP],
