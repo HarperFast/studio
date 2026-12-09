@@ -10,7 +10,14 @@ const toastError = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 const { viewer, useOwedPresetSetup } = vi.hoisted(() => ({
-	viewer: { user: null as { username: string } | null, superUser: false, update: true, readOnlyConnect: false },
+	viewer: {
+		user: null as { username: string } | null,
+		superUser: false,
+		update: true,
+		readOnlyConnect: false,
+		containerOps: false,
+		instanceUpdate: true,
+	},
 	useOwedPresetSetup: vi.fn(),
 }));
 
@@ -21,6 +28,7 @@ vi.mock('@tanstack/react-router', () => {
 		Navigate: ({ to }: { to: string }) => <div>redirected to {to}</div>,
 		useNavigate: () => vi.fn(),
 		useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1' }),
+		useRouteContext: () => ({}),
 		useRouter: () => router,
 	};
 });
@@ -32,13 +40,16 @@ vi.mock('@/features/cluster/components/ClusterPageLayout', () => ({
 }));
 vi.mock('@/features/cluster/components/ClusterUsageCard', () => ({ ClusterUsageCard: () => null }));
 vi.mock('@/features/clusters/components/ClusterStateMenu', () => ({ ClusterStateMenu: () => null }));
+const useInstanceAuth = vi.fn(() => ({ user: viewer.user, isLoading: false }));
 vi.mock('@/hooks/useAuth', () => ({
-	useInstanceAuth: () => ({ user: viewer.user, isLoading: false }),
+	useInstanceAuth: () => useInstanceAuth(),
 	useStaffPermission: () => viewer.readOnlyConnect,
 }));
 vi.mock('@/hooks/usePermissions', () => ({
 	useOrganizationClusterPermissions: () => ({ view: true, update: viewer.update }),
 	useInstanceManagePermission: () => viewer.superUser,
+	useContainerOpsPermission: () => viewer.containerOps,
+	useOrganizationClusterInstancePermissions: () => ({ update: viewer.instanceUpdate }),
 }));
 vi.mock('@/features/clusters/presets/usePresetSetup', () => ({ useOwedPresetSetup }));
 
@@ -60,10 +71,13 @@ beforeEach(() => {
 	viewer.superUser = false;
 	viewer.update = true;
 	viewer.readOnlyConnect = false;
+	viewer.containerOps = false;
+	viewer.instanceUpdate = true;
 	useOwedPresetSetup.mockReset();
 });
 afterEach(() => {
 	cleanup();
+	useInstanceAuth.mockClear();
 	apiGet.mockReset();
 	toastError.mockReset();
 	vi.restoreAllMocks();
@@ -175,6 +189,35 @@ describe(ClusterHome, () => {
 		expect(screen.queryByRole('heading', { name: 'Cluster Terminated' })).toBeNull();
 	});
 
+	const paymentStoppedPendingSetup = {
+		...base,
+		status: 'STOPPED',
+		resetPassword: true,
+		suspendedReason: 'PAYMENT_FAILED',
+		grant: { isActive: true, source: 'purchased' } as Cluster['grant'],
+	};
+
+	it('keeps a stopped cluster whose start is refused off the setup pages, with nothing to connect', async () => {
+		await renderHome(paymentStoppedPendingSetup);
+		expect(screen.queryByText(/redirected to/)).toBeNull();
+		expect(screen.getByRole('heading', { name: 'prod-east' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Direct sign-in' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Fabric Connect' })).toBeNull();
+		expect(useInstanceAuth).not.toHaveBeenCalled();
+	});
+
+	it('still shows Pending Owner Setup to a view-only member of such a cluster', async () => {
+		viewer.update = false;
+		await renderHome(paymentStoppedPendingSetup);
+		expect(screen.getByRole('heading', { name: 'Pending Owner Setup' })).toBeTruthy();
+		expect(useInstanceAuth).not.toHaveBeenCalled();
+	});
+
+	it('still holds an ordinary stopped cluster with setup pending on starting-up', async () => {
+		await renderHome({ ...base, status: 'STOPPED', resetPassword: true });
+		expect(screen.getByText('redirected to /org-1/clu-1/starting-up')).toBeTruthy();
+	});
+
 	it('offers Fabric Connect to staff who may connect read-only without update rights', async () => {
 		viewer.update = false;
 		viewer.readOnlyConnect = true;
@@ -195,6 +238,63 @@ describe(ClusterHome, () => {
 		expect(toastError.mock.calls[0][0]).toMatch(/^Read-only access unavailable/);
 		expect(JSON.stringify(toastError.mock.calls[0])).toContain('could not reach it');
 	});
+
+	it.each([
+		[true, 'start or restart that instance in safe mode from the Instances page'],
+		[false, 'ask an organization admin to start or restart it in safe mode'],
+	])('points an updater at safe mode when connecting fails (may run container ops: %s)', async (ops, hint) => {
+		viewer.containerOps = ops;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][0]).toBe('Could not connect to this cluster through Fabric Connect.');
+		expect(toastError.mock.calls[0][1].description).toContain(hint);
+	});
+
+	it('leaves the safe-mode hint out for a member who cannot reach the instances', async () => {
+		viewer.containerOps = true;
+		viewer.instanceUpdate = false;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error('unreachable'));
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][1].description).toBeUndefined();
+	});
+
+	it('keeps the safe-mode hint for staff who can connect to the instances read-only', async () => {
+		viewer.update = false;
+		viewer.instanceUpdate = false;
+		viewer.readOnlyConnect = true;
+		vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(
+			new DirectConnectionRequiredError('unreachable'),
+		);
+		await renderHome({ ...base, status: 'STOPPED' });
+		fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(toastError.mock.calls[0][0]).toMatch(/^Read-only access unavailable/);
+		const { description } = toastError.mock.calls[0][1];
+		expect(description).toContain('could not reach it');
+		expect(description).toContain('ask an organization admin to start or restart it in safe mode');
+	});
+
+	it.each(['Cluster is not active', 'Cluster is not active\n'])(
+		'ends a bare server reason (%j) with a period before appending the safe-mode hint',
+		async (reason) => {
+			viewer.update = false;
+			viewer.instanceUpdate = false;
+			viewer.readOnlyConnect = true;
+			vi.spyOn(authStore, 'establishFabricConnectAuth').mockRejectedValue(new Error(reason));
+			await renderHome({ ...base, status: 'STOPPED' });
+			fireEvent.click(screen.getByRole('button', { name: 'Fabric Connect' }));
+
+			await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+			expect(toastError.mock.calls[0][1].description).toMatch(/active\. If an instance is stopped/);
+		},
+	);
 
 	it('stays quiet when a sign-out interrupts connecting', async () => {
 		const connect = vi.spyOn(authStore, 'establishFabricConnectAuth')

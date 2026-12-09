@@ -1,16 +1,27 @@
 import { Button } from '@/components/ui/button';
-import { isStoppedOrTransitioning } from '@/components/ui/utils/badgeStatus';
+import { buttonVariants } from '@/components/ui/buttonVariants';
+import { isOperationsProxyRefused, isStoppedOrTransitioning } from '@/components/ui/utils/badgeStatus';
 import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
+import { containerActionsForStatus } from '@/features/cluster/containerActionsForStatus';
+import { DownInstanceConnectHelp } from '@/features/cluster/DownInstanceConnectHelp';
 import { signOutOfInstance } from '@/features/cluster/signOutOfInstance';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useOrganizationClusterInstancePermissions } from '@/hooks/usePermissions';
 import { Instance } from '@/integrations/api/api.patch';
+import { cn } from '@/lib/cn';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInstance';
 import { Link, useParams } from '@tanstack/react-router';
-import { LoaderCircleIcon } from 'lucide-react';
+import { Cable, KeyIcon, LoaderCircleIcon, LogOut, Route } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
+
+const connectButton = cn(
+	buttonVariants({ variant: 'outline', size: 'sm' }),
+	'border border-emerald-700/25 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200 dark:hover:bg-emerald-400/20',
+);
+const secondaryBorder = 'border border-border dark:border-white/15';
+const secondaryButton = cn(buttonVariants({ variant: 'outline', size: 'sm' }), secondaryBorder);
 
 export function InstanceLogInCell(
 	{ isSelfManaged, instance }: { readonly isSelfManaged: boolean; readonly instance: Instance },
@@ -29,10 +40,15 @@ export function InstanceLogInCell(
 		await signOutOfInstance({ instance, instanceClient });
 	}, [instance, instanceClient]);
 
+	const isDown = isOperationsProxyRefused(instance.status) && containerActionsForStatus(instance.status).start;
+	if (operationsUrl && isDown && canFabricConnect && !isSelfManaged) {
+		return <DownInstanceConnectHelp key={instance.id} instance={instance} />;
+	}
+
 	// A stopped / mid-transition instance, or one without an address yet, isn't reachable — you can't
 	// connect or sign in — so show a neutral placeholder instead of the perpetual spinner (which is meant
 	// for instances coming up).
-	if (!operationsUrl || isStoppedOrTransitioning(instance.status)) {
+	if (!operationsUrl || isDown || isStoppedOrTransitioning(instance.status)) {
 		return <span className="text-muted-foreground text-sm">—</span>;
 	}
 
@@ -45,47 +61,48 @@ export function InstanceLogInCell(
 
 	if (!instanceUser || isFabricConnect) {
 		return (
-			<span className="flex gap-4">
+			<span className="flex flex-wrap gap-2">
 				{canFabricConnect && !isSelfManaged && (
 					<Link
 						to={instanceHref}
-						className="text-sm"
-						aria-label={`Connect to ${instance.name} instance`}
-						title={`Connect to ${instance.name} instance`}
+						className={connectButton}
+						aria-label={`Fabric Connect to ${instance.name} instance`}
+						title="Connect to this instance through the Host Manager proxy."
 					>
-						<Button variant="positiveOutline">Fabric Connect</Button>
+						<Route aria-hidden="true" /> Fabric Connect
 					</Link>
 				)}
 				<Link
 					to={signInHref}
-					className="text-sm"
+					className={canFabricConnect && !isSelfManaged ? secondaryButton : connectButton}
 					aria-label={`Sign in to ${instance.name} instance`}
 					title={`Sign in to ${instance.name} instance`}
 				>
-					<Button variant={canFabricConnect ? 'defaultOutline' : 'positiveOutline'}>Direct Sign In</Button>
+					<KeyIcon aria-hidden="true" /> Direct Sign In
 				</Link>
 			</span>
 		);
 	}
 
 	return (
-		<span className="flex gap-4">
+		<span className="flex flex-wrap gap-2">
 			<Link
 				to={instanceHref}
-				className="text-sm"
+				className={connectButton}
 				aria-label={`Go to ${instance.name} instance`}
 				title={`Go to ${instance.name} instance`}
 			>
-				<Button variant="positiveOutline">Direct Connect</Button>
+				<Cable aria-hidden="true" /> Direct Connect
 			</Link>
 			<Button
-				variant="destructiveOutline"
-				className="text-sm"
+				variant="outline"
+				size="sm"
+				className={cn(secondaryBorder, 'hover:text-red')}
 				aria-label={`Sign out from ${instance.name} instance`}
 				title={`Sign out from ${instance.name} instance`}
 				onClick={onSignOutClick}
 			>
-				Direct Sign Out
+				<LogOut aria-hidden="true" /> Direct Sign Out
 			</Button>
 		</span>
 	);

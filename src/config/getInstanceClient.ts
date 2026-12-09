@@ -1,9 +1,11 @@
 import { apiClient } from '@/config/apiClient';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { registerConnectionGeneration } from '@/integrations/api/connectionGeneration';
 import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { curryRecoverExpiredOperationToken } from '@/integrations/api/retryExpiredOperationToken';
 import { curryRetryGatewayErrors } from '@/integrations/api/retryGatewayErrors';
 import { installRestartGate } from '@/lib/restart/restartGate';
+import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
 import axios, { AxiosError } from 'axios';
 
 interface InstanceClient {
@@ -64,12 +66,9 @@ export function getInstanceClient(
 
 	const fabricConnect = !operationToken && !disableFabricConnect
 		&& (forceFabricConnect || authStore.checkForFabricConnect(id));
-	if (fabricConnect) {
-		if (id.startsWith('clu-')) {
-			baseURL = apiClient.defaults.baseURL + `/Cluster/${id}/operation`;
-		} else if (id.startsWith('ins-')) {
-			baseURL = apiClient.defaults.baseURL + `/HDBInstance/${id}/operation`;
-		}
+	const proxiedPath = fabricConnect ? proxiedOperationsPath(id) : undefined;
+	if (proxiedPath) {
+		baseURL = apiClient.defaults.baseURL + proxiedPath;
 	}
 
 	const client = axios.create({
@@ -85,31 +84,38 @@ export function getInstanceClient(
 	// The Bearer comes from the store on every send, not from the header baked in at construction: a
 	// client outlives its token, so one refresh has to advance every client the page holds. A retry is
 	// not a new send — `curryRetryGatewayErrors` sleeps up to 20s, long enough to reconnect as someone
-	// else — so a request keeps the generation of its first send.
+	// else — so a request keeps the generation of its first send, or the one its caller stamped (`postOperation`).
+	// Synchronous, so an ordinary request is stamped inside `post()` itself: a reconnect can't land between
+	// the call and the stamp.
 	if (operationToken && !disableTokenRecovery) {
-		client.interceptors.request.use((config) => {
-			const stamped = config as typeof config & { __connectionGeneration?: number };
-			const generation = authStore.getConnectionGeneration(id);
-			if (stamped.__connectionGeneration === undefined) {
-				stamped.__connectionGeneration = generation;
-			} else if (stamped.__connectionGeneration !== generation) {
-				throw new AxiosError(
-					'Connection replaced before this request could be retried.',
-					AxiosError.ERR_CANCELED,
-					config,
-				);
-			}
-			const token = authStore.getOperationToken(id);
-			if (token) {
-				config.headers.Authorization = `Bearer ${token}`;
-			} else {
-				// Signed out: drop the constructor-baked header rather than letting a JWT the store has
-				// discarded — still valid at the instance for ~a day — ride out on a retained client.
-				delete config.headers.Authorization;
-			}
-			return config;
-		});
+		client.interceptors.request.use(
+			(config) => {
+				const stamped = config as typeof config & { __connectionGeneration?: number };
+				const generation = authStore.getConnectionGeneration(id);
+				if (stamped.__connectionGeneration === undefined) {
+					stamped.__connectionGeneration = generation;
+				} else if (stamped.__connectionGeneration !== generation) {
+					throw new AxiosError(
+						'Connection replaced before this request could be sent.',
+						AxiosError.ERR_CANCELED,
+						config,
+					);
+				}
+				const token = authStore.getOperationToken(id);
+				if (token) {
+					config.headers.Authorization = `Bearer ${token}`;
+				} else {
+					// Signed out: drop the constructor-baked header rather than letting a JWT the store has
+					// discarded — still valid at the instance for ~a day — ride out on a retained client.
+					delete config.headers.Authorization;
+				}
+				return config;
+			},
+			undefined,
+			{ synchronous: true },
+		);
 	}
+	registerConnectionGeneration(client, () => authStore.getConnectionGeneration(id));
 	// After the Bearer interceptor, so it runs first: a request held through a restart picks up its
 	// token (and connection generation) when it is finally sent.
 	installRestartGate(client, id, {

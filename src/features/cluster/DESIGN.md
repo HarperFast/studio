@@ -46,7 +46,7 @@ does not expose.
 ## The cluster card's sync chip comes from central manager
 
 The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card
-polling. So the card can't derive sync state from instances the way the Instances table and the Starting-up and
+polling. So the card can't derive sync state from instances the way the Instances page and the Starting-up and
 Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead — computed by central manager
 and keyed by cluster id ([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) —
 which `buildClusterList` attaches to each list item. A cluster with no entry, or a response without the map, shows no
@@ -87,6 +87,7 @@ page or another client ([HarperFast/studio#1981](https://github.com/HarperFast/s
 Before setup, though, Fabric Connect can only connect as the account setup deletes. So the in-cluster pages' guard,
 `checkClusterInstanceAuthenticationBeforeLoad`, sends a cluster whose `resetPassword` is still set to its overview, which
 routes on to Starting-up or Finish-setup, before it restores or mints any connection.
+A `STOPPED` cluster that `isStartBlocked` refuses stays on its overview, which offers no connection.
 The setup flow ([`useInstanceResetPasswordMutation`](../../integrations/api/instance/auth/useInstanceResetPasswordMutation.ts))
 also forgets the cluster's and its instances' connections (`clusterSignInIds`) first and runs on a fresh direct
 client. Otherwise every step would run as the Bearer's account, whatever credentials it presented, because Harper reads
@@ -355,12 +356,12 @@ doesn't check that either, so the page says it instead.
 
 ## Instance CPU and memory come from cluster-wide analytics reads
 
-The usage readings in the Instances table's CPU and Memory columns cost two requests a minute for the whole cluster,
-not one per row. [`getClusterInstanceUsage.ts`](../../integrations/api/instance/status/getClusterInstanceUsage.ts) sends one
+The CPU and Memory meters on the Instances page's cards cost two requests a minute for the whole cluster, not one
+per card. [`getClusterInstanceUsage.ts`](../../integrations/api/instance/status/getClusterInstanceUsage.ts) sends one
 `get_analytics` for `resource-usage` (process CPU time per period, in cores) and one for `main-thread-utilization`
 (which carries `process.memoryUsage()`, so RSS) through central manager's cluster proxy, each over the last five
 minutes. Harper aggregates about once a minute, so polling faster would only repeat the same rows. Each metric is its
-own query, so a failure retries only its own fan-out and leaves the other column up.
+own query, so a failure retries only its own fan-out and leaves the other meter up.
 
 Three facts about Harper shape it, verified against a 5.4.3 cluster on stage:
 
@@ -388,9 +389,9 @@ leans on, so it reads lower than the container's own accounting.
 
 Central manager's operation proxy needs update permission on the cluster and logs every call in `ProxiedRequestLog`
 ([`Cluster.js#L676`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L676), [`#L733`](https://github.com/HarperFast/central-manager/blob/0a9e4dcf1cffe7778bff6ff916101157e0b0bc58/src/resources/cluster/Cluster.js#L733)), so members without it see only each instance's allotment rather than
-a poll into a 403. The usage rides on the row data, not in the column definitions: `flexRender` mounts each column's
-`cell` function as a component, so rebuilding the columns on every refresh would remount every row and restart its
-`get_status` poll.
+a poll into a 403. Cards are keyed by instance id, so a usage refresh, a re-sort or a filter that
+removes cards above one never remounts it or hands its `InstanceStatusCell` (and that cell's `get_status` poll) to
+another instance.
 
 Storage costs no request at all: central manager's cluster GET copies each instance's `usedStorageGb` from its
 `InstanceMonitoring` record

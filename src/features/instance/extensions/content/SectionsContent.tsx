@@ -15,7 +15,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { CodeBlock } from '@/features/instance/apis/explorer/CodeBlock';
 import {
+	checkOperationRead,
 	checkPageRequest,
 	declaredDataSource,
 	describePageRequest,
@@ -24,38 +26,61 @@ import {
 	isDeclared,
 	isTableWrite,
 } from '@/features/instance/extensions/access';
+import { actionRequest, readActionResult, type ShownResult } from '@/features/instance/extensions/actionResult';
+import { type ChartPoints, readChartPoints } from '@/features/instance/extensions/chartData';
 import { attributeValue, displayText, primitiveValue } from '@/features/instance/extensions/content/displayText';
 import { defaultValues, ExtensionFields, findMissingField } from '@/features/instance/extensions/content/fields';
+import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
 import {
 	EXTENSION_ROW_LIMIT,
 	type ExtensionCount,
 	type ExtensionDataSource,
 	type ExtensionRecord,
+	type ExtensionRows,
 	PartialWriteError,
 	UnconfirmedWriteError,
 } from '@/features/instance/extensions/dataSource';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
 import type {
+	ActionResult,
 	ActionsSection,
+	ChartSection,
+	CodeSection,
 	ExtensionAccess,
 	ExtensionAction,
 	ExtensionColumn,
 	ExtensionField,
+	ExtensionRequest,
 	ExtensionSection,
 	FormSection,
+	OperationSource,
+	OperationTableSection,
 	StatsSection,
+	StatValue,
 	TableSection,
 	UnsupportedNotice,
 } from '@/features/instance/extensions/manifest';
+import {
+	operationRequest,
+	readOperationRows,
+	readOperationText,
+	readRecordList,
+	readStatValue,
+} from '@/features/instance/extensions/operationData';
+import { axisTickFormatter } from '@/features/instance/status/analytics/lib/time';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { triggerBlobDownload } from '@/lib/download';
+import type { ValueFormatter } from '@/lib/formatValue';
 import type { ColumnDef } from '@/lib/table';
+import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type Query, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	CheckIcon,
 	CircleAlertIcon,
 	CircleArrowUpIcon,
+	DownloadIcon,
 	EyeIcon,
 	FileWarningIcon,
 	MinusIcon,
@@ -65,7 +90,18 @@ import {
 	ShieldOffIcon,
 	TriangleAlertIcon,
 } from 'lucide-react';
-import { Component, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+	Component,
+	lazy,
+	type ReactNode,
+	Suspense,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { toast } from 'sonner';
 
 interface SectionProps {
@@ -159,10 +195,23 @@ function SectionView({ section, ...props }: SectionProps & { section: ExtensionS
 					))}
 				</div>
 			);
+		case 'markdown':
+			return (
+				<div className="max-w-3xl">
+					{section.title && <h2 className="text-lg font-semibold mb-1">{section.title}</h2>}
+					<MarkdownBody markdown={section.body} name={section.title} />
+				</div>
+			);
+		case 'code':
+			return <CodeView section={section} {...props} />;
 		case 'stats':
 			return <StatsView section={section} {...props} />;
 		case 'table':
-			return <TableView section={section} {...props} />;
+			return section.source
+				? <OperationTableView section={section} {...props} />
+				: <TableView section={section} {...props} />;
+		case 'chart':
+			return <ChartView section={section} {...props} />;
 		case 'form':
 			return <FormView section={section} {...props} />;
 		case 'actions':
@@ -196,25 +245,88 @@ export function UnsupportedNoticeCard({ notice, subject, title }: {
 	);
 }
 
-/** In place of a section that reads a table its page doesn't declare, which Studio won't send. */
-function UndeclaredReadCard({ title, database, table }: { title?: string; database: string; table: string }) {
+/** In place of a section whose read Studio won't send: an undeclared table or operation, or one the role can't run. */
+function UnreadCard({ title, reason, detail }: { title?: string; reason: string; detail?: string }) {
 	return (
 		<Card role="note" className="py-4 border border-dashed bg-muted/40 shadow-none ring-0">
 			<CardContent className="flex items-start gap-3 px-4 text-muted-foreground">
 				<ShieldOffIcon className="size-5 shrink-0 mt-0.5" aria-hidden />
 				<div className="grid gap-0.5 min-w-0">
 					{title && <h2 className="text-sm font-semibold text-foreground">{title}</h2>}
-					<p className="text-sm font-medium break-words">{describeUndeclared(database, table, 'read')}</p>
-					<p className="text-xs">Studio loads only the tables a page lists in its access.</p>
+					<p className="text-sm font-medium break-words">{reason}</p>
+					{detail && <p className="text-xs">{detail}</p>}
 				</div>
 			</CardContent>
 		</Card>
 	);
 }
 
+/** In place of a section that reads a table its page doesn't declare, which Studio won't send. */
+function UndeclaredReadCard({ title, database, table }: { title?: string; database: string; table: string }) {
+	return (
+		<UnreadCard
+			title={title}
+			reason={describeUndeclared(database, table, 'read')}
+			detail="Studio loads only the tables a page lists in its access."
+		/>
+	);
+}
+
 /** Everything read from one table, so a write refreshes its rows, its counts and its records together. */
 function tableQueryKey(dataSource: ExtensionDataSource, database: string, table: string) {
 	return [dataSource.id, 'extension-table', database, table] as const;
+}
+
+/**
+ * `operation-data`: one operation's answer to one request, so sections reading the same operation with the
+ * same args share a single read. Under the data source's id, so an action's success reads it again too.
+ */
+function operationQueryKey(dataSource: ExtensionDataSource, source: Omit<OperationSource, 'path'>) {
+	return [dataSource.id, 'extension-operation', operationRequest(source)] as const;
+}
+
+/**
+ * `operation-data`: how a section with `refreshSeconds` reads again. React Query skips a timed read while
+ * the page is hidden (`refetchIntervalInBackground` is off) and reads at once when it is shown again if the
+ * last read is older than the interval. A 403 stops the timer and a 400 or 5xx slows it
+ * (`pollUnlessForbidden`), and a read failing on every tick would toast on every tick, so the section shows
+ * its failures itself.
+ */
+function refreshOptions(refreshSeconds: number | undefined) {
+	if (refreshSeconds === undefined) {
+		return {};
+	}
+	const interval = refreshSeconds * 1000;
+	return {
+		refetchInterval: pollUnlessForbidden(interval),
+		refetchIntervalInBackground: false,
+		staleTime: interval,
+		retry: retryUnlessRejected(),
+		meta: { reportsOwnFailure: true },
+	};
+}
+
+/**
+ * `operation-data`: a section's read of a registered operation, through the declared data source (which
+ * refuses what {@link checkOperationRead} does). `select` checks the answer's shape for this section, and a
+ * throw there is this section's error, not the read's.
+ */
+function useOperationRead<T>(
+	dataSource: ExtensionDataSource,
+	source: Omit<OperationSource, 'path'>,
+	refreshSeconds: number | undefined,
+	select: (answer: unknown) => T,
+) {
+	return useQuery({
+		queryKey: operationQueryKey(dataSource, source),
+		queryFn: () => dataSource.readOperation(operationRequest(source)),
+		select,
+		// As long as a table's rows, unless the section refreshes.
+		staleTime: 60_000,
+		// Drawn in the section's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
+		...refreshOptions(refreshSeconds),
+	});
 }
 
 /**
@@ -268,6 +380,7 @@ function useTableRows(
 	table: string,
 	primaryKey: string,
 	attributes: readonly string[],
+	refreshSeconds: number | undefined,
 ) {
 	return useQuery({
 		queryKey: [...tableQueryKey(dataSource, database, table), 'rows', primaryKey, attributes],
@@ -275,7 +388,21 @@ function useTableRows(
 		// As long as Browse's reads: up to 1,001 rows shouldn't be read again on every refocus. The page's own
 		// writes invalidate it, and Refresh refetches regardless.
 		staleTime: 60_000,
+		// Drawn in the section's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
+		...refreshOptions(refreshSeconds),
 	});
+}
+
+/** A table section's columns, each drawn from its own attribute in its format. */
+function useRecordColumns(columns: ExtensionColumn[]): ColumnDef<ExtensionRecord>[] {
+	return useMemo(() =>
+		columns.map((column) => ({
+			id: column.attribute,
+			header: column.label,
+			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)),
+			cell: ({ row }) => <FormattedCell column={column} value={attributeValue(row.original, column.attribute)} />,
+		})), [columns]);
 }
 
 /** What a table section shows or edits, so a row carries nothing else (a page cache's rendered HTML, say). */
@@ -342,10 +469,10 @@ function pickFields(fields: ExtensionField[], primaryKey: string, values: Extens
 }
 
 /** In place of what a read would have drawn, so a failed read never looks like an empty table or record. */
-function ReadError({ error, database, table, retrying, onRetry }: {
+function ReadError({ error, subject, retrying, onRetry }: {
 	error: unknown;
-	database: string;
-	table: string;
+	/** What Studio couldn't load: `database.table`, or an operation's answer. */
+	subject: string;
 	retrying: boolean;
 	onRetry: () => void;
 }) {
@@ -357,7 +484,7 @@ function ReadError({ error, database, table, retrying, onRetry }: {
 			<div className="flex items-start gap-2 min-w-0">
 				<CircleAlertIcon className="size-4 shrink-0 mt-0.5 text-destructive" aria-hidden />
 				<div className="grid gap-0.5 min-w-0">
-					<p className="text-sm font-medium text-destructive">Studio couldn't load {database}.{table}</p>
+					<p className="text-sm font-medium text-destructive">Studio couldn't load {subject}</p>
 					<p className="text-xs text-muted-foreground break-words">{describeError(error).message}</p>
 				</div>
 			</div>
@@ -374,23 +501,18 @@ function formatCount({ count, bound }: ExtensionCount): string {
 	return bound === 'at-least' ? `${text}+` : bound === 'estimate' ? `~${text}` : text;
 }
 
-function StatsView({ section, dataSource, access }: SectionProps & { section: StatsSection }) {
+function StatsView({ section, ...props }: SectionProps & { section: StatsSection }) {
 	return (
 		<div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-			{section.items.map((item) => (
-				<Card key={item.label} className="py-4">
+			{/* Keyed by place as well, since two items may share a label. */}
+			{section.items.map((item, index) => (
+				<Card key={`${index}:${item.label}`} className="py-4">
 					<CardContent className="flex items-center gap-3 px-4">
 						{item.icon && <ExtensionIcon name={item.icon} className="size-5 text-muted-foreground" />}
-						<div>
+						<div className="min-w-0">
 							<div className="text-xs text-muted-foreground">{item.label}</div>
-							<div className="text-2xl font-semibold">
-								{item.value.kind === 'static'
-									? item.value.value
-									: item.value.kind === 'unsupported'
-									? <StatDash reason={item.value.reason} />
-									: isDeclared(access, item.value.database, item.value.table, 'read')
-									? <CountValue value={item.value} dataSource={dataSource} />
-									: <StatDash reason={describeUndeclared(item.value.database, item.value.table, 'read')} />}
+							<div className="text-2xl font-semibold break-words">
+								<StatValueView value={item.value} refreshSeconds={section.refreshSeconds} {...props} />
 							</div>
 						</div>
 					</CardContent>
@@ -398,6 +520,28 @@ function StatsView({ section, dataSource, access }: SectionProps & { section: St
 			))}
 		</div>
 	);
+}
+
+function StatValueView({ value, refreshSeconds, dataSource, permission, access }: SectionProps & {
+	value: StatValue;
+	refreshSeconds: number | undefined;
+}) {
+	switch (value.kind) {
+		case 'static':
+			return value.value;
+		case 'unsupported':
+			return <StatDash reason={value.reason} />;
+		case 'count':
+			return isDeclared(access, value.database, value.table, 'read')
+				? <CountValue value={value} dataSource={dataSource} refreshSeconds={refreshSeconds} />
+				: <StatDash reason={describeUndeclared(value.database, value.table, 'read')} />;
+		case 'operation': {
+			const verdict = checkOperationRead(permission, access, operationRequest(value));
+			return verdict.allowed
+				? <OperationValue value={value} dataSource={dataSource} refreshSeconds={refreshSeconds} />
+				: <StatDash reason={asSentence(verdict.reason)} />;
+		}
+	}
 }
 
 function StatDash({ reason }: { reason: string }) {
@@ -408,18 +552,59 @@ function StatDash({ reason }: { reason: string }) {
 	);
 }
 
-function CountValue({ value, dataSource }: {
-	value: Extract<StatsSection['items'][number]['value'], { kind: 'count' }>;
+/**
+ * A value read before, drawn muted with why Studio couldn't read it again, so a refreshing stat whose
+ * reads now fail never passes off its last value as current.
+ */
+function StaleValue({ value, error }: { value: ReactNode; error: unknown }) {
+	return (
+		<>
+			<span className="text-muted-foreground">{value}</span>
+			<span className="mt-1 flex items-start gap-1 text-xs font-normal text-destructive break-words">
+				<TriangleAlertIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden />
+				<span>Out of date: Studio couldn't read it again. {describeError(error).message}</span>
+			</span>
+		</>
+	);
+}
+
+function CountValue({ value, dataSource, refreshSeconds }: {
+	value: Extract<StatValue, { kind: 'count' }>;
 	dataSource: ExtensionDataSource;
+	refreshSeconds: number | undefined;
 }) {
-	const { data, isError } = useQuery({
+	const { data, isError, error } = useQuery({
 		queryKey: [...tableQueryKey(dataSource, value.database, value.table), 'count', value.where ?? null],
 		queryFn: () => dataSource.count(value.database, value.table, value.where),
+		// Drawn in the stat's place, so the global toast would only repeat it.
+		meta: { reportsOwnFailure: true },
+		...refreshOptions(refreshSeconds),
 	});
 	if (!data) {
-		return <span className="text-muted-foreground">{isError ? '—' : '…'}</span>;
+		return isError
+			? <StatDash reason={describeError(error).message} />
+			: <span className="text-muted-foreground">…</span>;
 	}
-	return formatCount(data);
+	return isError ? <StaleValue value={formatCount(data)} error={error} /> : formatCount(data);
+}
+
+/** `operation-data`: one value from a registered operation's answer, as text, or a dash saying why not. */
+function OperationValue({ value, dataSource, refreshSeconds }: {
+	value: Extract<StatValue, { kind: 'operation' }>;
+	dataSource: ExtensionDataSource;
+	refreshSeconds: number | undefined;
+}) {
+	const select = useCallback((answer: unknown) => readStatValue(answer, value), [value]);
+	const { data, isError, error } = useOperationRead(dataSource, value, refreshSeconds, select);
+	if (!data) {
+		return isError
+			? <StatDash reason={describeError(error).message} />
+			: <span className="text-muted-foreground">…</span>;
+	}
+	if (!('text' in data)) {
+		return <StatDash reason={data.problem} />;
+	}
+	return isError ? <StaleValue value={data.text} error={error} /> : data.text;
 }
 
 /** A section's table is loaded only when its page declares reading it. */
@@ -455,6 +640,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 		section.table,
 		primaryKey,
 		attributes,
+		section.refreshSeconds,
 	);
 	// Kept after close so the dialog keeps its content while it animates out; `opened` gives each opening
 	// fresh form state, even for the same record.
@@ -467,13 +653,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 		setDialogOpen(true);
 	};
 
-	const columns = useMemo<ColumnDef<ExtensionRecord>[]>(() =>
-		section.columns.map((column) => ({
-			id: column.attribute,
-			header: column.label,
-			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)),
-			cell: ({ row }) => <FormattedCell column={column} value={attributeValue(row.original, column.attribute)} />,
-		})), [section.columns]);
+	const columns = useRecordColumns(section.columns);
 
 	return (
 		<section>
@@ -509,8 +689,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 				<div className={data ? 'mb-2' : undefined}>
 					<ReadError
 						error={error}
-						database={section.database}
-						table={section.table}
+						subject={`${section.database}.${section.table}`}
 						retrying={isFetching}
 						onRetry={() => refetch()}
 					/>
@@ -552,6 +731,278 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 				/>
 			)}
 		</section>
+	);
+}
+
+/** `operation-data`: a table read from a registered operation, sent only when its page declares it. */
+function OperationTableView(props: SectionProps & { section: OperationTableSection }) {
+	const { section, permission, access } = props;
+	const verdict = checkOperationRead(permission, access, operationRequest(section.source));
+	return verdict.allowed
+		? <ReadableOperationTable {...props} />
+		: <UnreadCard title={section.title} reason={asSentence(verdict.reason)} />;
+}
+
+function ReadableOperationTable({ section, dataSource }: SectionProps & { section: OperationTableSection }) {
+	const select = useCallback((answer: unknown) => readOperationRows(answer, section.source), [section.source]);
+	const { data, isFetching, isError, error, refetch } = useOperationRead(
+		dataSource,
+		section.source,
+		section.refreshSeconds,
+		select,
+	);
+	const columns = useRecordColumns(section.columns);
+	return (
+		<section>
+			<SectionHeading title={section.title} description={section.description}>
+				{data?.truncated && (
+					<Badge variant="outline" title="Search and paging cover only the rows shown">
+						First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
+					</Badge>
+				)}
+			</SectionHeading>
+			{isError && (
+				<div className={data ? 'mb-2' : undefined}>
+					<ReadError
+						error={error}
+						subject={`the ${section.source.operation} operation's answer`}
+						retrying={isFetching}
+						onRetry={() => refetch()}
+					/>
+				</div>
+			)}
+			{(!isError || data) && (
+				<SimpleBrowseDataTable
+					columns={columns}
+					data={data?.records ?? []}
+					isFetching={isFetching}
+					filter={{ label: `Search ${section.title?.toLowerCase() ?? 'records'}` }}
+					paginated
+				>
+					<Button variant="defaultOutline" onClick={() => refetch()} disabled={isFetching}>
+						<RefreshCwIcon />
+						<span className="hidden lg:inline-block">Refresh</span>
+					</Button>
+				</SimpleBrowseDataTable>
+			)}
+		</section>
+	);
+}
+
+/** `code`: the manifest's code, or an operation's answer when its page declares it and the role may read it. */
+function CodeView(props: SectionProps & { section: CodeSection }) {
+	const { section, permission, access } = props;
+	// Names its copy button, apart from other sections' where it can.
+	const label = section.title ?? section.language ?? 'code';
+	let body: ReactNode;
+	if (section.source) {
+		const verdict = checkOperationRead(permission, access, operationRequest(section.source));
+		body = verdict.allowed
+			? <OperationCode {...props} source={section.source} label={label} />
+			: <UnreadCard reason={asSentence(verdict.reason)} />;
+	} else {
+		body = <CodeBlock code={section.code} label={label} />;
+	}
+	return (
+		<div className="max-w-3xl grid gap-2">
+			{(section.title || section.language || section.description) && (
+				<div className="grid gap-1">
+					<div className="flex items-center gap-2">
+						{section.title && <h2 className="text-lg font-semibold">{section.title}</h2>}
+						{section.language && <Badge variant="outline">{section.language}</Badge>}
+					</div>
+					{section.description && <p className="text-sm text-muted-foreground">{section.description}</p>}
+				</div>
+			)}
+			{body}
+		</div>
+	);
+}
+
+function OperationCode({ source, label, dataSource }: SectionProps & { source: OperationSource; label: string }) {
+	const select = useCallback((answer: unknown) => readOperationText(answer, source), [source]);
+	const { data, error, isError, isFetching, refetch } = useOperationRead(dataSource, source, undefined, select);
+	if (isError) {
+		return (
+			<ReadError
+				error={error}
+				subject={`the ${source.operation} operation's answer`}
+				retrying={isFetching}
+				onRetry={() => refetch()}
+			/>
+		);
+	}
+	return data === undefined
+		? <div className="h-16 rounded-md border bg-muted/60" aria-busy="true" />
+		: <CodeBlock code={data} label={label} />;
+}
+
+// Recharts is loaded with the first chart a page draws, not with every component page.
+const LineChart = lazy(() =>
+	import('@/features/instance/status/analytics/primitives/LineChart').then((module) => ({
+		default: module.LineChart,
+	}))
+);
+const StackedAreaChart = lazy(() =>
+	import('@/features/instance/status/analytics/primitives/StackedAreaChart').then((module) => ({
+		default: module.StackedAreaChart,
+	}))
+);
+
+/** `chart`: each format a chart may ask for, as the Status tab's formatter writes it. */
+const CHART_FORMATTERS: Record<NonNullable<ChartSection['format']>, ValueFormatter | undefined> = {
+	number: undefined,
+	count: 'count-si',
+	percent: 'percent',
+	bytes: 'bytes-si',
+	duration: 'ms',
+};
+
+const CHART_HEIGHT = 240;
+
+/** `chart`: drawn only when its page declares where its points come from, and the role may read it. */
+function ChartView(props: SectionProps & { section: ChartSection }) {
+	const { section, permission, access } = props;
+	if (section.source) {
+		const verdict = checkOperationRead(permission, access, operationRequest(section.source));
+		return verdict.allowed
+			? <OperationChart {...props} source={section.source} />
+			: <UnreadCard title={section.title} reason={asSentence(verdict.reason)} />;
+	}
+	return isDeclared(access, section.database, section.table, 'read')
+		? <TableChart {...props} database={section.database} table={section.table} />
+		: <UndeclaredReadCard title={section.title} database={section.database} table={section.table} />;
+}
+
+function OperationChart({ section, source, dataSource }: SectionProps & {
+	section: ChartSection;
+	source: OperationSource;
+}) {
+	const select = useCallback((answer: unknown) => readChartPoints(readRecordList(answer, source), section), [
+		source,
+		section,
+	]);
+	const read = useOperationRead(dataSource, source, section.refreshSeconds, select);
+	return (
+		<ChartCard
+			section={section}
+			read={read}
+			subject={`the ${source.operation} operation's answer`}
+			limit={read.data?.truncated && (
+				<Badge variant="outline">Latest {EXTENSION_ROW_LIMIT.toLocaleString()} points</Badge>
+			)}
+			caveat={read.data?.truncated
+				&& `The answer held more points than Studio draws, so this chart shows the latest ${EXTENSION_ROW_LIMIT.toLocaleString()}.`}
+		/>
+	);
+}
+
+function TableChart({ section, database, table, dataSource }: SectionProps & {
+	section: ChartSection;
+	database: string;
+	table: string;
+}) {
+	const primaryKey = section.primaryKey ?? 'id';
+	const attributes = useMemo(
+		() => [...new Set([primaryKey, section.x, ...section.series.map((series) => series.attribute)])],
+		[primaryKey, section.x, section.series],
+	);
+	const rows = useTableRows(dataSource, database, table, primaryKey, attributes, section.refreshSeconds);
+	const points = useMemo(() => rows.data && readChartPoints(rows.data.records, section), [rows.data, section]);
+	return (
+		<ChartCard
+			section={section}
+			read={{ ...rows, data: points }}
+			subject={`${database}.${table}`}
+			limit={rows.data?.truncated && <Badge variant="outline">First {EXTENSION_ROW_LIMIT.toLocaleString()} rows</Badge>}
+			caveat={rows.data?.truncated
+				&& `Studio reads at most ${EXTENSION_ROW_LIMIT.toLocaleString()} rows of a table, in primary key order, so this chart may not reach the latest, or may be a sample across time.`}
+		/>
+	);
+}
+
+function ChartCard({ section, read, subject, limit, caveat }: {
+	section: ChartSection;
+	read: {
+		data: ChartPoints | undefined;
+		error: unknown;
+		isError: boolean;
+		isFetching: boolean;
+		refetch: () => Promise<unknown>;
+	};
+	subject: string;
+	limit: ReactNode;
+	/** Why the chart may not show everything, written out: a badge's tooltip reaches neither touch nor keys. */
+	caveat: string | false | undefined;
+}) {
+	const { data, error, isError, isFetching, refetch } = read;
+	const Chart = section.style === 'stacked-area' ? StackedAreaChart : LineChart;
+	const labels = section.series.map((series) => series.label).join(', ');
+	const formatter = section.format ? CHART_FORMATTERS[section.format] : undefined;
+	const empty = data !== undefined && data.data.series.every((series) => !series.points.length);
+	// Every series shares the same times, so the first spans the window.
+	const xTickFormatter = useMemo(() => {
+		const points = data?.data.series[0]?.points ?? [];
+		return axisTickFormatter(points.length ? points[points.length - 1].x - points[0].x : 0);
+	}, [data]);
+	return (
+		<Card className="gap-3">
+			<CardHeader className="flex-row items-start justify-between gap-4">
+				<div className="grid gap-1.5">
+					{section.title && <h2 data-slot="card-title" className="leading-none text-lg">{section.title}</h2>}
+					{section.description && <CardDescription>{section.description}</CardDescription>}
+				</div>
+				<div className="flex items-center gap-2">
+					{limit}
+					<Button
+						variant="ghost"
+						size="icon"
+						aria-label={`Refresh ${section.title ?? 'chart'}`}
+						onClick={() => refetch()}
+						disabled={isFetching}
+					>
+						<RefreshCwIcon />
+					</Button>
+				</div>
+			</CardHeader>
+			<CardContent className="grid gap-2">
+				{isError && <ReadError error={error} subject={subject} retrying={isFetching} onRetry={() => refetch()} />}
+				{data === undefined
+					? !isError && <div style={{ height: CHART_HEIGHT }} aria-busy="true" />
+					: empty
+					? (
+						<p role="status" className="text-sm text-muted-foreground py-8 text-center">
+							There are no points to draw yet.
+						</p>
+					)
+					: (
+						<Suspense fallback={<div style={{ height: CHART_HEIGHT }} aria-busy="true" />}>
+							<Chart
+								data={data.data}
+								yAxis={{ unit: section.unit ?? '', formatter }}
+								height={CHART_HEIGHT}
+								ariaLabel={`${section.title ?? 'Chart'}: ${labels} over time`}
+								xTickFormatter={xTickFormatter}
+							/>
+						</Suspense>
+					)}
+				{caveat && <p className="text-xs text-muted-foreground">{caveat}</p>}
+				{data !== undefined && data.skipped > 0 && (
+					<p className="text-xs text-muted-foreground">
+						{data.skipped === 1
+							? "1 record has no time Studio can read, so it isn't drawn."
+							: `${data.skipped.toLocaleString()} records have no time Studio can read, so they aren't drawn.`}
+					</p>
+				)}
+				{data !== undefined && data.repeated > 0 && (
+					<p className="text-xs text-muted-foreground">
+						{data.repeated === 1
+							? '1 record shares its time with a later one, so only the later is drawn.'
+							: `${data.repeated.toLocaleString()} records share their time with a later one, so only the later are drawn.`}
+					</p>
+				)}
+			</CardContent>
+		</Card>
 	);
 }
 
@@ -632,7 +1083,8 @@ function RecordDialog({ open, section, fields, record, dataSource, canSave, canD
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-			<DialogContent className="sm:max-w-[560px]" aria-describedby={undefined}>
+			{/* `lg` too: the base dialog's `lg:max-w-2xl` would otherwise make it 672px from 1024px up. */}
+			<DialogContent className="sm:max-w-[560px] lg:max-w-[560px]" aria-describedby={undefined}>
 				<form onSubmit={onSubmit} className="grid gap-4">
 					<DialogTitle className="capitalize">{record ? `Edit ${itemName}` : `Add ${itemName}`}</DialogTitle>
 					<ExtensionFields
@@ -771,8 +1223,7 @@ function DeclaredFormView({ section, dataSource, permission, access }: SectionPr
 				{isError && (
 					<ReadError
 						error={error}
-						database={section.database}
-						table={section.table}
+						subject={`${section.database}.${section.table}`}
 						retrying={isFetching}
 						onRetry={() => refetch()}
 					/>
@@ -844,7 +1295,10 @@ function ActionsView({ section, ...props }: SectionProps & { section: ActionsSec
 		<section>
 			<SectionHeading title={section.title} description={section.description} />
 			<div className="flex flex-wrap gap-2">
-				{section.actions.map((action) => <ActionButton key={action.label} action={action} {...props} />)}
+				{/* Keyed by place as well, since two actions may share a label. */}
+				{section.actions.map((action, index) => (
+					<ActionButton key={`${index}:${action.label}`} action={action} {...props} />
+				))}
 			</div>
 		</section>
 	);
@@ -856,54 +1310,142 @@ function asSentence(reason: string): string {
 	return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
-function ActionButton({ action, dataSource, permission, access }: SectionProps & { action: ExtensionAction }) {
+/** Query kinds a component page's sections read, under the data source's id. */
+const PAGE_QUERY_KINDS = new Set<unknown>(['extension-table', 'extension-operation']);
+
+/**
+ * What an action's success reads again: what component pages are showing, now, and the rest of the
+ * cluster's data only when next shown, since an action may have written anything but rereading all of it
+ * (the page's own configuration included) at once would hold up nothing useful.
+ */
+function useRefreshAfterAction(dataSource: ExtensionDataSource) {
 	const queryClient = useQueryClient();
+	return useCallback(() => {
+		const shownByPages = (query: Query) => PAGE_QUERY_KINDS.has(query.queryKey[1]);
+		return Promise.all([
+			queryClient.invalidateQueries({ queryKey: [dataSource.id], predicate: shownByPages }),
+			queryClient.invalidateQueries({
+				queryKey: [dataSource.id],
+				predicate: (query) => !shownByPages(query),
+				refetchType: 'none',
+			}),
+		]);
+	}, [queryClient, dataSource.id]);
+}
+
+/** Toast titles for an action's failure, as {@link reportWriteFailure} writes them. */
+function actionFailure(action: ExtensionAction) {
+	return {
+		failed: `${action.label} failed`,
+		partly: `${action.label} only partly took effect`,
+		unconfirmed: `Studio couldn't confirm whether ${action.label} ran. Check whether it took effect before `
+			+ 'you run it again, or it may run twice.',
+	};
+}
+
+function ActionButton(props: SectionProps & { action: ExtensionAction }) {
+	const { action, permission, access } = props;
+	// An action the viewer's role can't run, such as one needing a grant the page lists as optional, is not
+	// offered: the data source would refuse it only after the viewer had confirmed it.
+	const verdict = checkPageRequest(permission, access, action.request);
+	const blocked = action.unsupported?.reason ?? (verdict.allowed ? undefined : asSentence(verdict.reason));
+	// `action-io`: one with inputs or a result opens its own dialog, which shows the request it sends.
+	return action.inputs !== undefined || action.result !== undefined
+		? <InputsAction {...props} blocked={blocked} />
+		: <PlainAction {...props} blocked={blocked} />;
+}
+
+function ActionTrigger({ action, blocked, disabled, onClick }: {
+	action: ExtensionAction;
+	blocked: string | undefined;
+	disabled?: boolean;
+	onClick: () => void;
+}) {
+	const noteId = useId();
+	return (
+		<div className="grid gap-1">
+			<Button
+				variant={action.variant === 'destructive' ? 'destructiveOutline' : 'defaultOutline'}
+				disabled={disabled || blocked !== undefined}
+				aria-describedby={blocked && noteId}
+				onClick={onClick}
+			>
+				{action.icon && <ExtensionIcon name={action.icon} />}
+				{action.label}
+			</Button>
+			{/* A disabled button shows no tooltip, so the reason is written out. */}
+			{blocked && <p id={noteId} className="text-xs text-muted-foreground max-w-60">{blocked}</p>}
+		</div>
+	);
+}
+
+/** Whether an action asks before it runs: its author said to, it's destructive, or it writes a table. */
+function asksFirst(action: ExtensionAction): boolean {
+	return action.confirm !== undefined || action.variant === 'destructive'
+		|| isTableWrite(action.request.operation);
+}
+
+function isAbsoluteUrl(value: string): boolean {
+	try {
+		new URL(value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Why an input holds what its type can't, as a browser checks a form's on submit, or undefined: a `url`
+ * input that isn't a full address, or a `number` one that isn't a number. An action's dialog holds no form
+ * (a table result's pagination holds one), so Send checks.
+ */
+function invalidInput(fields: ExtensionField[], values: ExtensionRecord, idPrefix: string): string | undefined {
+	for (const field of fields) {
+		const element = document.getElementById(`${idPrefix}-${field.attribute}`);
+		const validity = element instanceof HTMLInputElement ? element.validity : undefined;
+		const value = attributeValue(values, field.attribute);
+		if (
+			field.input === 'url' && typeof value === 'string' && value.trim()
+			&& (validity?.typeMismatch || !isAbsoluteUrl(value))
+		) {
+			return `${field.label} needs a full address, such as https://example.com.`;
+		}
+		if (field.input === 'number' && validity?.badInput) {
+			return `${field.label} needs a number.`;
+		}
+	}
+	return undefined;
+}
+
+function PlainAction({ action, dataSource, blocked }: SectionProps & {
+	action: ExtensionAction;
+	blocked: string | undefined;
+}) {
 	const [confirming, setConfirming] = useState(false);
-	// An action usually changes what the page's tables show.
-	const refresh = () => queryClient.invalidateQueries({ queryKey: [dataSource.id] });
+	const refresh = useRefreshAfterAction(dataSource);
 	const run = useMutation({
 		// One toast that names the action, not the global one beside it.
 		meta: { skipGlobalErrorToast: true },
 		// The declared data source refuses anything checkPageRequest does.
 		mutationFn: () => dataSource.send(action.request),
-		onSuccess: async () => {
-			await refresh();
+		onSuccess: () => {
+			// Said at once; what the page shows is read again behind it.
 			toast.success(action.successMessage ?? `${action.label}: done`);
+			void refresh();
 		},
-		onError: (failure) =>
-			reportWriteFailure(failure, {
-				inline: undefined,
-				failed: `${action.label} failed`,
-				partly: `${action.label} only partly took effect`,
-				unconfirmed: `Studio couldn't confirm whether ${action.label} ran. Check whether it took effect before `
-					+ 'you run it again, or it may run twice.',
-				refresh,
-			}),
+		onError: (failure) => reportWriteFailure(failure, { inline: undefined, ...actionFailure(action), refresh }),
 	});
-	// An action the viewer's role can't run, such as one needing a grant the page lists as optional, is not
-	// offered: the data source would refuse it only after the viewer had confirmed it.
-	const verdict = checkPageRequest(permission, access, action.request);
-	const blocked = action.unsupported?.reason ?? (verdict.allowed ? undefined : asSentence(verdict.reason));
 	const destructive = action.variant === 'destructive';
 	// A write's author may not have thought to ask, and the request is all the viewer can judge it by.
-	const needsConfirm = action.confirm !== undefined || destructive || isTableWrite(action.request.operation);
-	const noteId = useId();
-
+	const needsConfirm = asksFirst(action);
 	return (
 		<>
-			<div className="grid gap-1">
-				<Button
-					variant={destructive ? 'destructiveOutline' : 'defaultOutline'}
-					disabled={run.isPending || blocked !== undefined}
-					aria-describedby={blocked && noteId}
-					onClick={() => needsConfirm ? setConfirming(true) : run.mutate()}
-				>
-					{action.icon && <ExtensionIcon name={action.icon} />}
-					{action.label}
-				</Button>
-				{/* A disabled button shows no tooltip, so the reason is written out. */}
-				{blocked && <p id={noteId} className="text-xs text-muted-foreground max-w-60">{blocked}</p>}
-			</div>
+			<ActionTrigger
+				action={action}
+				blocked={blocked}
+				disabled={run.isPending}
+				onClick={() => needsConfirm ? setConfirming(true) : run.mutate()}
+			/>
 			{needsConfirm && (
 				<AlertDialog open={confirming} onOpenChange={setConfirming}>
 					<AlertDialogContent>
@@ -937,6 +1479,306 @@ function ActionButton({ action, dataSource, permission, access }: SectionProps &
 			)}
 		</>
 	);
+}
+
+/**
+ * `action-io`: an action's inputs, the literal request they make (redrawn as they change, so the viewer
+ * confirms exactly what is sent), and after it runs, its result. The dialog stays open with the inputs kept,
+ * so the viewer can change them and run it again; one without a result closes once it succeeds. What it
+ * sends and what came back live here, not in the dialog, so closing the dialog mid-request neither loses
+ * the outcome nor lets the action be sent again before it settles: reopened, it shows that request still
+ * running, and one that settles while it's closed is reported in a toast, with the result a click away.
+ */
+function InputsAction({ action, dataSource, permission, access, blocked }: SectionProps & {
+	action: ExtensionAction;
+	blocked: string | undefined;
+}) {
+	const inputs = useMemo(() => action.inputs ?? [], [action.inputs]);
+	const [values, setValues] = useState<ExtensionRecord>(() => defaultValues(inputs));
+	const [error, setError] = useState<string>();
+	const [open, setOpen] = useState(false);
+	// Set when Enter didn't send, since the action asks first, so the dialog says what does.
+	const [pressToRun, setPressToRun] = useState(false);
+	// Set once a result widens the dialog, until it opens afresh, so it doesn't narrow while sending again.
+	const [keptWide, setKeptWide] = useState(false);
+	const idPrefix = useId();
+	// Read when a request settles, which may be after the dialog closed or the page went away.
+	const openNow = useRef(false);
+	const mounted = useShowing(true);
+	const show = useCallback((next: boolean) => {
+		openNow.current = next;
+		setOpen(next);
+	}, []);
+	const refresh = useRefreshAfterAction(dataSource);
+	const request = useMemo(() => actionRequest(action.request, inputs, values), [action.request, inputs, values]);
+	const verdict = checkPageRequest(permission, access, request);
+	const send = useMutation({
+		meta: { skipGlobalErrorToast: true },
+		// The declared data source refuses anything checkPageRequest does, inputs and all.
+		mutationFn: async (sent: ExtensionRequest) => ({ sent, answer: await dataSource.send(sent) }),
+		onSuccess: () => {
+			// Shown first; what the page shows is read again behind it.
+			void refresh();
+			const showing = openNow.current && mounted.current;
+			if (!action.result) {
+				toast.success(action.successMessage ?? `${action.label}: done`);
+				show(false);
+			} else if (!showing) {
+				toast.success(
+					`${action.label} finished`,
+					mounted.current ? { action: { label: 'Show result', onClick: () => show(true) } } : undefined,
+				);
+			}
+		},
+		onError: (failure) =>
+			reportWriteFailure(failure, {
+				inline: openNow.current && mounted.current ? setError : undefined,
+				...actionFailure(action),
+				refresh,
+			}),
+	});
+	const openDialog = () => {
+		// Each opening starts from the inputs' defaults, unless a request is still running: then it shows that.
+		if (!send.isPending) {
+			setValues(defaultValues(inputs));
+			setError(undefined);
+			setPressToRun(false);
+			setKeptWide(false);
+			send.reset();
+		}
+		show(true);
+	};
+	const trySend = () => {
+		if (send.isPending || !verdict.allowed) {
+			return;
+		}
+		const missing = findMissingField(inputs, values);
+		const invalid = missing ? `${missing.label} is required.` : invalidInput(inputs, values, idPrefix);
+		if (invalid) {
+			setError(invalid);
+			return;
+		}
+		setError(undefined);
+		setPressToRun(false);
+		send.mutate(request);
+	};
+	// Enter in an input sends, unless the action asks first: then only a click on its button does, which the
+	// dialog says.
+	const onKeyDown = (event: React.KeyboardEvent) => {
+		if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+			event.preventDefault();
+			if (asksFirst(action)) {
+				setPressToRun(true);
+			} else {
+				trySend();
+			}
+		}
+	};
+	const destructive = action.variant === 'destructive';
+	const shown = useMemo(
+		() => (action.result && send.data
+			? showActionResult(send.data.answer, action.result, send.data.sent.operation)
+			: undefined),
+		[action.result, send.data],
+	);
+	// A table, or code with lines the dialog can't hold, gets the room a table section has; inputs alone don't.
+	// Sending again clears the last answer until the next arrives, and narrowing meanwhile would move the
+	// button just pressed, so the dialog stays as wide as it got until it opens afresh.
+	const wideNow = action.result?.kind === 'table' || (shown !== undefined && hasWideLines(shown));
+	if (wideNow && !keptWide) {
+		setKeptWide(true);
+	}
+	const wide = wideNow || keptWide;
+	return (
+		<>
+			<ActionTrigger action={action} blocked={blocked} onClick={openDialog} />
+			<Dialog open={open} onOpenChange={(next) => !next && show(false)}>
+				<DialogContent className={wide ? WIDE_ACTION_DIALOG : ACTION_DIALOG} aria-describedby={undefined}>
+					<div className="grid gap-4 min-w-0">
+						<DialogTitle>{action.label}</DialogTitle>
+						{action.confirm && <p className="text-sm text-muted-foreground">{action.confirm}</p>}
+						{/* Not a form: a table result's pagination holds one, and a form can't hold another. */}
+						<div className="grid gap-4 min-w-0" onKeyDown={onKeyDown}>
+							{inputs.length > 0 && (
+								<ExtensionFields
+									fields={inputs}
+									values={values}
+									disabled={send.isPending}
+									idPrefix={idPrefix}
+									onChange={(attribute, value) => {
+										setError(undefined);
+										setValues((current) => ({ ...current, [attribute]: value }));
+									}}
+								/>
+							)}
+							<div className="grid gap-1.5 min-w-0">
+								<p className="text-sm font-medium break-words">{describePageRequest(request)}</p>
+								<pre
+									aria-label="Request"
+									className="max-h-48 overflow-auto rounded-md border bg-muted p-3 text-left text-xs font-mono"
+								>
+									{JSON.stringify(request, null, 2)}
+								</pre>
+							</div>
+						</div>
+						{!verdict.allowed && <p className="text-sm text-destructive">{asSentence(verdict.reason)}</p>}
+						{error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
+						<p aria-live="polite" className="text-sm text-muted-foreground empty:hidden">
+							{pressToRun && !error ? `Press ${action.label} to run it.` : ''}
+						</p>
+						{/* Said to a screen reader, which wouldn't otherwise notice the result appear. */}
+						<p role="status" className="sr-only">
+							{action.result && send.isSuccess ? `${action.label} finished.` : ''}
+						</p>
+						{action.result && shown && (
+							<ActionResultView key={send.submittedAt} action={action} result={action.result} shown={shown} />
+						)}
+						<DialogFooter className="gap-2">
+							<Button type="button" variant="ghost" onClick={() => show(false)}>
+								{send.data ? 'Close' : 'Cancel'}
+							</Button>
+							<Button
+								type="button"
+								variant={destructive ? 'destructive' : 'submit'}
+								disabled={send.isPending || !verdict.allowed}
+								onClick={trySend}
+							>
+								{action.icon && <ExtensionIcon name={action.icon} />}
+								{action.label}
+							</Button>
+						</DialogFooter>
+					</div>
+				</DialogContent>
+			</Dialog>
+		</>
+	);
+}
+
+/**
+ * The base dialog caps itself at `lg:max-w-2xl`, so each width names `lg` too, and keeps its margin on a
+ * narrow screen. An action's dialog is 720px, as its inputs and request need; one showing a table, or code
+ * wider than that holds, is as wide as the page lets it be, as a table section is, to 72rem.
+ */
+const ACTION_DIALOG = 'sm:max-w-[min(720px,calc(100%-2rem))] lg:max-w-[720px]';
+const WIDE_ACTION_DIALOG = 'sm:max-w-[min(72rem,calc(100%-2rem))] lg:max-w-[min(72rem,calc(100%-2rem))]';
+/** A line of more than 80 characters, about the most of a code block's type a 720px dialog holds. */
+const WIDE_LINE = /[^\n]{81}/;
+
+type ShownActionResult = ShownResult | { problem: string };
+
+/** What an action answered, as its result asks, or why Studio can't show it. */
+function showActionResult(answer: unknown, result: ActionResult, operation: string): ShownActionResult {
+	try {
+		return readActionResult(answer, result, operation);
+	} catch (failure) {
+		return { problem: failure instanceof Error ? failure.message : String(failure) };
+	}
+}
+
+/** Whether a JSON or code result has a line longer than a 720px dialog holds, so it would scroll sideways. */
+function hasWideLines(shown: ShownActionResult): boolean {
+	if ('problem' in shown) {
+		return false;
+	}
+	const text = shown.kind === 'json' ? shown.text : shown.kind === 'code' ? shown.code : undefined;
+	return text !== undefined && WIDE_LINE.test(text);
+}
+
+/** `action-io`: what an action answered, as its result asks; if Studio can't, it says so: the action still ran. */
+function ActionResultView({ action, result, shown }: {
+	action: ExtensionAction;
+	result: ActionResult;
+	shown: ShownActionResult;
+}) {
+	const label = `${action.label} result`;
+	let body: ReactNode;
+	if ('problem' in shown) {
+		// Not a live region: the dialog's own says the action finished, and one announcement is enough.
+		body = (
+			<Alert variant="warning" role="note">
+				<AlertDescription className="break-words">
+					{action.label} ran, but Studio can't show what it answered. {shown.problem}
+				</AlertDescription>
+			</Alert>
+		);
+	} else {
+		switch (shown.kind) {
+			case 'json':
+				// Cut short, it isn't JSON any more, so it isn't offered to copy as if it were.
+				body = shown.truncated
+					? (
+						<>
+							<pre className="min-w-0 max-h-96 overflow-auto rounded-md border bg-muted/60 p-3 text-xs leading-relaxed font-mono">
+								{shown.text}
+							</pre>
+							<p className="text-xs text-muted-foreground">
+								Studio shows the first {shown.text.length.toLocaleString()}{' '}
+								characters, which aren't whole JSON, so there's no copy button.
+							</p>
+						</>
+					)
+					: <CodeBlock code={shown.text} label={label} className="min-w-0" />;
+				break;
+			case 'code':
+				// Its own width, not its longest line's, so a long line scrolls the block, not the dialog.
+				body = <CodeBlock code={shown.code} label={label} className="min-w-0" />;
+				break;
+			case 'table':
+				body = <ResultTable columns={result.kind === 'table' ? result.columns : []} rows={shown.rows} />;
+				break;
+			case 'download':
+				body = (
+					<div className="flex flex-wrap items-center gap-3">
+						<Button
+							type="button"
+							variant="defaultOutline"
+							// Saved, never opened: Studio's origin shouldn't render a file the component wrote.
+							onClick={() =>
+								triggerBlobDownload(new Blob([shown.text], { type: 'application/octet-stream' }), shown.filename)}
+						>
+							<DownloadIcon />
+							Download {shown.filename}
+						</Button>
+						<span className="text-xs text-muted-foreground">{formatBytes(shown.bytes)}</span>
+					</div>
+				);
+				break;
+		}
+	}
+	return (
+		<section aria-label={label} className="grid gap-2 min-w-0">
+			<div className="flex items-center gap-2">
+				<h3 className="text-sm font-semibold">Result</h3>
+				{result.kind === 'code' && result.language && <Badge variant="outline">{result.language}</Badge>}
+			</div>
+			{action.successMessage && !('problem' in shown) && (
+				<p className="text-sm text-muted-foreground">{action.successMessage}</p>
+			)}
+			{body}
+		</section>
+	);
+}
+
+function ResultTable({ columns, rows }: { columns: ExtensionColumn[]; rows: ExtensionRows }) {
+	const tableColumns = useRecordColumns(columns);
+	return (
+		<div className="grid gap-1 min-w-0">
+			{rows.truncated && (
+				<Badge variant="outline" className="justify-self-start">
+					First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
+				</Badge>
+			)}
+			<SimpleBrowseDataTable columns={tableColumns} data={rows.records} isFetching={false} paginated />
+		</div>
+	);
+}
+
+function formatBytes(bytes: number): string {
+	return bytes < 1024
+		? `${bytes.toLocaleString()} bytes`
+		: bytes < 1024 * 1024
+		? `${(bytes / 1024).toFixed(1)} KB`
+		: `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function SectionHeading({ title, description, children }: {

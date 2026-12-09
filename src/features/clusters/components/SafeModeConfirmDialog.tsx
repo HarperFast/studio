@@ -47,9 +47,10 @@ export function SafeModeConfirmDialog({
 						<strong className="text-foreground">
 							without loading your applications or components
 						</strong>. Use it to recover {scope === 'cluster' ? 'a cluster' : 'an instance'}{' '}
-						that a bad app, component, or config is keeping from starting. Then fix or remove what&apos;s broken and
+						that a bad app, component, or config is keeping from starting: Fabric Connect, read the Logs, fix or remove
+						what&apos;s broken, then use Restart from {scope === 'cluster' ? 'Cluster actions' : "the instance's menu"}
 						{' '}
-						{action === 'start' ? 'start' : 'restart'} normally to bring everything back.
+						to bring everything back.
 					</DialogDescription>
 				</DialogHeader>
 				<p className="text-sm text-muted-foreground">

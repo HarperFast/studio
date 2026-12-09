@@ -6,7 +6,12 @@ import {
 	RESTART_UNCONFIRMED_TITLE,
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
-import { OUTCOME_UNKNOWN_TITLE, UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
+import {
+	OUTCOME_UNKNOWN_TITLE,
+	ReadBackInconclusiveError,
+	UNANSWERED_WRITE_MESSAGE,
+	WriteNotAppliedError,
+} from '@/integrations/api/unansweredWrite';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
 import { MutationObserver, QueryObserver } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
@@ -263,6 +268,23 @@ describe('errorHandler', () => {
 		expect(toast.error).toHaveBeenCalledWith(
 			'ClientError',
 			expect.objectContaining({ description: 'Plan not found: plan-123' }),
+		);
+	});
+
+	it('titles a 402 as a payment problem rather than by its error class', () => {
+		const message = 'This cluster was stopped because a payment failed. Update the payment method to start it again.';
+		const axiosError = {
+			response: {
+				status: 402,
+				data: { type: 'error:ClientError', code: 'ClientError', title: message, status: 402 },
+			},
+		} as AxiosError<ProblemDetails>;
+
+		errorHandler(axiosError);
+
+		expect(toast.error).toHaveBeenCalledWith(
+			'Payment required',
+			expect.objectContaining({ description: message }),
 		);
 	});
 
@@ -610,6 +632,32 @@ describe('a write Harper answered without saying whether it landed', () => {
 
 		expect(describeError(skipped).title).not.toBe(OUTCOME_UNKNOWN_TITLE);
 		expect(shouldToastOwnFailure(skipped)).toBe(true);
+	});
+
+	it('is still an unknown outcome when reading the records back settled nothing', () => {
+		const inconclusive = new ReadBackInconclusiveError(
+			"Harper didn't confirm the delete, and 1 of 3 records are still stored.",
+		);
+
+		expect(describeError(inconclusive)).toMatchObject({
+			title: OUTCOME_UNKNOWN_TITLE,
+			message: `${inconclusive.message} Check whether it took effect before you try again.`,
+		});
+		expect(shouldToastOwnFailure(inconclusive)).toBe(false);
+	});
+
+	it('reads as a plain failure, under its own title, once the stored records show nothing landed', () => {
+		const notApplied = new WriteNotAppliedError(
+			"The record wasn't updated",
+			"Harper didn't confirm the save, and the stored record doesn't have your change.",
+			{ cause: new UnconfirmedWriteError(message) },
+		);
+
+		expect(describeError(notApplied)).toEqual({
+			title: "The record wasn't updated",
+			description: notApplied.message,
+			message: notApplied.message,
+		});
 	});
 });
 

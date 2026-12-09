@@ -18,6 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
 	Navigate: ({ to }: { to: string }) => <div>redirected to {to}</div>,
 	useNavigate: () => vi.fn(),
 	useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1' }),
+	useRouteContext: () => ({}),
 	useRouter: () => ({ invalidate: vi.fn() }),
 }));
 vi.mock('@/components/SubNavMenu', () => ({ SubNavMenu: () => null }));
@@ -29,6 +30,8 @@ vi.mock('@/features/clusters/components/ClusterStateMenu', () => ({ ClusterState
 vi.mock('@/hooks/usePermissions', () => ({
 	useOrganizationClusterPermissions: () => ({ view: true, update: true }),
 	useInstanceManagePermission: () => false,
+	useContainerOpsPermission: () => false,
+	useOrganizationClusterInstancePermissions: () => ({ update: true }),
 }));
 
 let cluster: Cluster;

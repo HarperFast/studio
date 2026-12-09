@@ -5,6 +5,7 @@ import {
 	describeIncompleteDelete,
 } from '@/integrations/api/instance/database/deleteTableRecords';
 import { isMalformedHashes } from '@/integrations/api/instance/database/incompleteWrite';
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { type AxiosInstance, isAxiosError } from 'axios';
 
 export type ExtensionRecord = Record<string, unknown>;
@@ -69,13 +70,14 @@ export interface ExtensionDataSource {
 	 * the request names; one that skipped some throws {@link PartialWriteError}, and one that wrote none throws.
 	 */
 	send(request: ExtensionRequest): Promise<unknown>;
+	/**
+	 * `operation-data`: sends a section's read of an operation its component registers, resolving with the
+	 * answer as it came. The section checks its shape (operationData.ts).
+	 */
+	readOperation(request: ExtensionRequest): Promise<unknown>;
 }
 
-/**
- * A write Harper answered without saying whether it landed. It may have, so it must not read as a plain
- * failure that invites a retry.
- */
-export class UnconfirmedWriteError extends Error {}
+export { UnconfirmedWriteError };
 
 /** A write Harper says it applied to some of the records it was sent and not the rest. */
 export class PartialWriteError extends Error {}
@@ -350,5 +352,6 @@ export function createHarperDataSource(entityId: string, instanceClient: AxiosIn
 			proveActionWritten(request, answer);
 			return answer;
 		},
+		readOperation: operation,
 	};
 }

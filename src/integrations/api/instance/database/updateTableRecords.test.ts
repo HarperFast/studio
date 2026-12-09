@@ -20,7 +20,7 @@ describe('updateTableRecords', () => {
 			database: 'data',
 			table: 'dog',
 			records: one,
-		});
+		}, expect.anything());
 	});
 
 	// The writer stays a transport: it is shared with the chat agent tool, whose caller must still

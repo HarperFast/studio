@@ -66,7 +66,7 @@ describe('putTableRecords', () => {
 			database: 'data',
 			table: 'dog',
 			records: [{ id: 'abc-123', name: 'Penny' }],
-		});
+		}, expect.anything());
 		expect(result).toEqual({ message: 'updated 1 of 1 records', put_hashes: ['abc-123'] });
 	});
 

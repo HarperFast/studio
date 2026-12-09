@@ -9,7 +9,7 @@ import {
 } from '@/features/instance/databases/functions/tableCsv';
 import { tableJsonBlob } from '@/features/instance/databases/functions/tableJson';
 import { InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
-import { getSearchByConditions, SearchCondition } from '@/integrations/api/instance/database/getSearchByConditions';
+import { getSearchByConditions, SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 import { getSearchByValue } from '@/integrations/api/instance/database/getSearchByValue';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
@@ -25,7 +25,7 @@ interface ExportTableParams {
 	/** Defaults to primary-key order (natural order) when omitted. */
 	sort?: { attribute: string; descending: boolean };
 	/** When provided, exports the filtered result set; otherwise the whole table. */
-	conditions?: SearchCondition[] | null;
+	conditions?: SearchFilter[] | null;
 	/** The user agreed that `conditions` may read every record. */
 	allowFullScan?: boolean;
 	/** Read with `include_computed`: its attributes are the file's first columns, in this order. */

@@ -15,5 +15,21 @@ export function isDirectOperationsUrl(url: string | null | undefined): url is st
 	} catch {
 		return false;
 	}
-	return !/\/(hdbinstance|cluster)/i.test(pathname);
+	return !isProxiedOperationsPath(pathname);
+}
+
+/** Central manager's proxy path for an entity's operations; `undefined` for an id it doesn't proxy. */
+export function proxiedOperationsPath(id: string): string | undefined {
+	if (id.startsWith('clu-')) {
+		return `/Cluster/${id}/operation`;
+	}
+	if (id.startsWith('ins-')) {
+		return `/HDBInstance/${id}/operation`;
+	}
+	return undefined;
+}
+
+/** Whether a URL path is one {@link proxiedOperationsPath} builds, however it is cased. */
+export function isProxiedOperationsPath(pathname: string): boolean {
+	return /\/(hdbinstance|cluster)/i.test(pathname);
 }

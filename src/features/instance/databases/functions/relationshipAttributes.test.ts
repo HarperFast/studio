@@ -384,6 +384,16 @@ describe('getRelationshipInfoMap with schema-declared relationships', () => {
 		expect(map.category.foreignKeyAttribute).toBe('categoryId');
 	});
 
+	it('takes neither key shortcut when the relationship matches one attribute to another', () => {
+		const map = getRelationshipInfoMap(product, catalogTables, [
+			{ attribute: 'sameCategory', relatedTableName: 'Product', isToMany: true, from: 'categoryId', to: 'categoryId' },
+		]);
+		expect(map.sameCategory).toMatchObject({ relatedTableName: 'Product', isToMany: true });
+		expect(map.sameCategory.foreignKeyAttribute).toBeUndefined();
+		expect(map.sameCategory.reverseForeignKey).toBeUndefined();
+		expect(collapsedForeignKeyNames(map)).toEqual([]);
+	});
+
 	it('skips declarations whose related table is unknown', () => {
 		const map = getRelationshipInfoMap(product, catalogTables, [
 			{ attribute: 'vendor', relatedTableName: 'Vendor', isToMany: false, from: 'vendorId' },

@@ -1,11 +1,19 @@
-import { AdminShell } from '@/features/admin/components/AdminShell';
+import { adminRedirectFor, AdminShell } from '@/features/admin/components/AdminShell';
 import { dashboardLayout } from '@/router/dashboardRoute';
+import { guardedAppSignIn } from '@/router/guardedAppSignIn';
 import { createRoute, lazyRouteComponent, redirect } from '@tanstack/react-router';
 
 export const adminLayoutRoute = createRoute({
 	getParentRoute: () => dashboardLayout,
 	path: 'admin',
 	component: AdminShell,
+	// A thrown redirect runs once per load; a <Navigate> in the shell re-runs on every render of the pending location.
+	beforeLoad: ({ context, location }) => {
+		const auth = guardedAppSignIn(context);
+		if (!auth || auth.isLoading) { return; }
+		const to = adminRedirectFor(auth.user, location.pathname);
+		if (to) { throw redirect({ to, replace: true }); }
+	},
 });
 
 // /admin itself has no page of its own: it lands on Notifications, chosen here rather than by the rail's
@@ -32,6 +40,34 @@ const regionsRoute = createRoute({
 	path: 'regions',
 	head: () => ({ meta: [{ title: 'Regions — Harper Fabric' }] }),
 	component: lazyRouteComponent(async () => import('@/features/admin/regions/index'), 'RegionsIndex'),
+});
+
+const billingRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'billing',
+	head: () => ({ meta: [{ title: 'Billing — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/billing/index'), 'BillingAdminIndex'),
+});
+
+const plansRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'plans',
+	head: () => ({ meta: [{ title: 'Plans — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/plans/index'), 'PlansAdminIndex'),
+});
+
+const grantsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'grants',
+	head: () => ({ meta: [{ title: 'Grants — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/grants/index'), 'GrantsAdminIndex'),
+});
+
+const promoCodesRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'promo-codes',
+	head: () => ({ meta: [{ title: 'Promo Codes — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/promoCodes/index'), 'PromoCodesAdminIndex'),
 });
 
 const hostsRoute = createRoute({
@@ -117,6 +153,10 @@ export const adminRoutes = [
 	adminIndexRoute,
 	notificationsAdminRoute,
 	regionsRoute,
+	plansRoute,
+	grantsRoute,
+	promoCodesRoute,
+	billingRoute,
 	hostsRoute,
 	monitoringRoute,
 	usersRoute.addChildren([usersIndexRoute, userDetailsRoute]),

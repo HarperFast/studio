@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { connectsThroughProxy, getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
+import { postOperation, recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const INSTANCE_ID = 'ins-123';
@@ -46,6 +47,47 @@ afterEach(() => {
 });
 
 describe('getInstanceClient', () => {
+	it('stamps a request with the connection and token current when it is made, not a microtask later', async () => {
+		stubAuthStore({ operationToken: 'jwt-old' });
+		let token = 'jwt-old';
+		let generation = 1;
+		vi.spyOn(authStore, 'getOperationToken').mockImplementation(() => token);
+		vi.spyOn(authStore, 'getConnectionGeneration').mockImplementation(() => generation);
+		const client = getInstanceClient({ id: INSTANCE_ID });
+		const sent: { headers: { Authorization?: unknown }; __connectionGeneration?: number }[] = [];
+		client.defaults.adapter = async (config) => {
+			sent.push(config);
+			return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
+		};
+
+		const pending = client.post('/', { operation: 'user_info' });
+		token = 'jwt-new';
+		generation = 2;
+		await pending;
+
+		expect(sent[0].__connectionGeneration).toBe(1);
+		expect(sent[0].headers.Authorization).toBe('Bearer jwt-old');
+	});
+
+	it.each(['json', 'cbor'] as const)(
+		'cancels a %s record write when the connection is replaced before it is sent',
+		async (encoding) => {
+			stubAuthStore({ operationToken: 'jwt-abc' });
+			// Read as 1 when the write is issued (and again after the CBOR codec loads), 2 by the time it is sent.
+			const generation = vi.spyOn(authStore, 'getConnectionGeneration').mockReturnValue(2).mockReturnValueOnce(1);
+			if (encoding === 'cbor') {
+				generation.mockReturnValueOnce(1);
+			}
+			const client = getInstanceClient({ id: INSTANCE_ID });
+			const adapter = vi.fn();
+			client.defaults.adapter = adapter;
+
+			await expect(postOperation(client, { operation: 'update', records: [{ id: 'o1' }] }, encoding)).rejects
+				.toMatchObject({ code: 'ERR_CANCELED' });
+			expect(adapter).not.toHaveBeenCalled();
+		},
+	);
+
 	it('connects directly with a Bearer token when a Fabric Connect JWT is held', () => {
 		stubAuthStore({ operationToken: 'jwt-abc', fabricConnect: true });
 
@@ -116,6 +158,15 @@ describe('getInstanceClient', () => {
 		expect(authHeader(client)).toBe('Bearer jwt-abc');
 		expect(client.defaults.auth).toBeUndefined();
 		expect(client.defaults.baseURL).toBe(DIRECT_URL);
+	});
+
+	it('builds clients the record editor reads as proxied or direct', () => {
+		stubAuthStore({ fabricConnect: true });
+		expect(recordEncodingFor(getInstanceClient({ id: INSTANCE_ID }))).toBe('json');
+		expect(recordEncodingFor(getInstanceClient({ id: 'clu-123' }))).toBe('json');
+
+		stubAuthStore({ operationToken: 'jwt-abc', fabricConnect: true });
+		expect(recordEncodingFor(getInstanceClient({ id: INSTANCE_ID }))).toBe('cbor');
 	});
 
 	it('routes a cluster id through the /Cluster proxy path under Fabric Connect', () => {

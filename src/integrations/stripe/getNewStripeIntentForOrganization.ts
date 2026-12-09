@@ -14,6 +14,7 @@ export async function getNewStripeIntentForOrganization(params: Params): Promise
 
 export function useGetNewStripeIntentForOrganization() {
 	return useMutation<SchemaStripeAccount, Error, Params>({
+		meta: { skipGlobalErrorToast: true },
 		mutationFn: (params: Params) => getNewStripeIntentForOrganization(params),
 	});
 }

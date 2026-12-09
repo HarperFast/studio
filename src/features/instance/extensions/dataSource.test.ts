@@ -363,3 +363,11 @@ describe("an action's table write", () => {
 		await expect(send('flushed', { operation: 'cache_flush' })).resolves.toBe('flushed');
 	});
 });
+
+describe("a section's operation read", () => {
+	it('sends the request as it is and resolves with the answer as it came, leaving its shape to the section', async () => {
+		const { post, dataSource } = harper(() => '<!doctype html>');
+		await expect(dataSource.readOperation({ operation: 'client_summary', days: 7 })).resolves.toBe('<!doctype html>');
+		expect(post).toHaveBeenCalledWith('/', { operation: 'client_summary', days: 7 });
+	});
+});

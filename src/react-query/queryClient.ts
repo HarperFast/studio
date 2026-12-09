@@ -1,5 +1,4 @@
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
-import { UnconfirmedWriteError } from '@/features/instance/extensions/dataSource';
 import {
 	CLUSTER_BUSY_MESSAGE,
 	CLUSTER_BUSY_TITLE,
@@ -19,6 +18,8 @@ import {
 	NO_VERDICT_STATUSES,
 	OUTCOME_UNKNOWN_TITLE,
 	UNANSWERED_WRITE_MESSAGE,
+	UnconfirmedWriteError,
+	WriteNotAppliedError,
 } from '@/integrations/api/unansweredWrite';
 import { errorText } from '@/lib/errorText';
 import { isRestartNoise } from '@/lib/restart/restartGate';
@@ -91,6 +92,9 @@ export function describeError(rawErr: unknown): DescribedError {
 	if (unknownOutcome) {
 		return unknownOutcome;
 	}
+	if (rawErr instanceof WriteNotAppliedError) {
+		return { title: rawErr.title, description: rawErr.message, message: rawErr.message };
+	}
 	// The raw refusal names an internal workflow id; customers see it too, so it gets our own copy.
 	if (clusterHeldByWorkflow(rawErr)) {
 		return { title: CLUSTER_BUSY_TITLE, description: CLUSTER_BUSY_MESSAGE, message: CLUSTER_BUSY_MESSAGE };
@@ -113,7 +117,11 @@ export function describeError(rawErr: unknown): DescribedError {
 			// became { code, title, detail? }. Map code → toast title and title (+ detail) →
 			// description. The title is a plain sentence that may itself contain colons
 			// ("Plan not found: plan-123"), so skip the "Title: detail" split below.
-			if (typeof data.code === 'string' && data.code) {
+			// A 402's code is the server's error class ("ClientError"), and every 402 central manager
+			// sends is about payment, so the status names it better.
+			if (axiosWrappedErr.response.status === 402) {
+				errorTitle = 'Payment required';
+			} else if (typeof data.code === 'string' && data.code) {
 				errorTitle = data.code;
 			}
 			const detail = errorText(data.detail);

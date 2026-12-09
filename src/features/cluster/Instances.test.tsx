@@ -47,7 +47,7 @@ afterEach(() => {
 	cleanup();
 });
 
-describe('Instances status column', () => {
+describe('Instance card status', () => {
 	it('shows data-sync progress for a cloning instance and nothing clone-specific for a running one', async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 		render(
@@ -55,12 +55,12 @@ describe('Instances status column', () => {
 				<Instances />
 			</QueryClientProvider>,
 		);
-		const copyingRow = (await waitFor(() => screen.getByText('copying'))).closest('tr')!;
+		const copyingRow = (await waitFor(() => screen.getByText('copying'))).closest('li')!;
 		expect(within(copyingRow).getByText('Cloning')).toBeTruthy();
 		expect(copyingRow.querySelector('svg.lucide-refresh-cw')).toBeTruthy();
 		expect(within(copyingRow).getByText('Syncing data · ~12.4 of ~40 GB (31%)')).toBeTruthy();
 
-		const settledRow = screen.getByText('settled').closest('tr')!;
+		const settledRow = screen.getByText('settled').closest('li')!;
 		expect(within(settledRow).getByText('Running')).toBeTruthy();
 		expect(settledRow.querySelector('svg.lucide-refresh-cw')).toBeNull();
 		expect(within(settledRow).queryByText(/Syncing data/)).toBeNull();

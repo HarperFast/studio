@@ -5,26 +5,33 @@ import { clusterPresetsEnabled } from '@/config/constants';
 import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessage';
 import { RECORD_LOCKS_MIN_VERSION, supportsRecordLocks } from '@/features/cluster/recordLocks/recordLocksState';
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
+import { SubmitPendingNote } from '@/features/clusters/upsert/components/SubmitPendingNote';
 import { ClusterAbbreviatedName } from '@/features/clusters/upsert/fields/ClusterAbbreviatedName';
 import { ClusterDeploymentDescription } from '@/features/clusters/upsert/fields/ClusterDeploymentDescription';
 import { ClusterFQDN } from '@/features/clusters/upsert/fields/ClusterFQDN';
+import { ClusterGrantId } from '@/features/clusters/upsert/fields/ClusterGrantId';
 import { ClusterName } from '@/features/clusters/upsert/fields/ClusterName';
 import { ClusterPerformanceDescription } from '@/features/clusters/upsert/fields/ClusterPerformanceDescription';
 import { ClusterPreset } from '@/features/clusters/upsert/fields/ClusterPreset';
+import { ClusterPromoCode } from '@/features/clusters/upsert/fields/ClusterPromoCode';
 import { ClusterRecordLocks } from '@/features/clusters/upsert/fields/ClusterRecordLocks';
 import { ClusterSkipGtmWait } from '@/features/clusters/upsert/fields/ClusterSkipGtmWait';
 import { ClusterVersion } from '@/features/clusters/upsert/fields/ClusterVersion';
+import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingStep';
 import { SchemaCloudInstanceTypes, SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
+import { ClusterGrant } from '@/integrations/api/api.patch';
 import { Link } from '@tanstack/react-router';
-import { ArrowRight, Layers3, Server, Sparkles } from 'lucide-react';
-import { ReactNode, useEffect, useMemo } from 'react';
+import { ArrowRight, Layers3, Loader2, Server, Sparkles } from 'lucide-react';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { UseFormReturn, useFormState } from 'react-hook-form';
 import { ClusterRegions } from './ClusterRegions';
 import { ClusterInstances } from './components/ClusterInstances';
 import { calculatePremiumOnlyRegions } from './lib/calculatePremiumOnlyRegions';
 import { calculateUsageScale } from './lib/calculateUsageScale';
+import { ClusterDeployment, deploymentTypeOf, movesDeployment, selectablePlansOfType } from './lib/clusterDeployment';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { RegionLookup } from './lib/regionLookup';
+import { selectablePlansByTier } from './lib/selectablePlans';
 import { UpsertClusterSchemaType } from './upsertClusterSchema';
 
 interface ClusterDetailsProps {
@@ -44,6 +51,28 @@ interface ClusterDetailsProps {
 	regionLocations: SchemaRegion[] | undefined;
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
+	regionSetFrozen?: boolean;
+	currentPlanId?: string;
+	planLevelFloor?: number;
+	/** The organization's unclaimed vouchers, offered on create. */
+	unboundGrants?: ClusterGrant[];
+	/** Set when this user may redeem a promo code for the organization from the create form. */
+	promoCodeOrganizationId?: string;
+	/** A scoped grant is selected: its plan and regions are the request, so those pickers lock. */
+	lockedByGrant?: boolean;
+	/** A trial voucher's allowed plans all share one deployment, so that picker has nothing to offer. */
+	deploymentLockedByGrant?: boolean;
+	/** A trial voucher's allowed plans; tiers outside them are shown but cannot be picked. */
+	grantPlanIds?: string[] | null;
+	/** Its allowed regions; a tier whose own regions share none of them cannot be picked either. */
+	grantRegionIds?: string[] | null;
+	/** The regions a row may pick, from the plan and the grant. */
+	allowedRegionIds?: string[];
+	currentDeployment?: ClusterDeployment | null;
+	coveredByGrant?: boolean;
+	resubmitsCurrentPlan?: boolean;
+	currentPlanRetired?: boolean;
+	planFittingRegionIds?: ReadonlySet<string>;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -72,6 +101,21 @@ export function ClusterDetails({
 	regionLocations,
 	regionLookup,
 	regionNameToLatencyToRegion,
+	regionSetFrozen,
+	currentPlanId,
+	planLevelFloor,
+	unboundGrants,
+	promoCodeOrganizationId,
+	lockedByGrant,
+	deploymentLockedByGrant,
+	grantPlanIds,
+	grantRegionIds,
+	allowedRegionIds,
+	coveredByGrant,
+	resubmitsCurrentPlan = false,
+	currentDeployment = null,
+	currentPlanRetired = false,
+	planFittingRegionIds,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,
@@ -83,19 +127,31 @@ export function ClusterDetails({
 	totalPrice,
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
+	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
+	const deploymentMoved = !!clusterId
+		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
 	const availablePerformanceDescriptions = useMemo(() => {
-		const plansByTier = deploymentToPerformanceToPlan[selectedDeployment] || {};
-		const planLevels = Object.values(plansByTier).map(plan => plan.planLevel ?? 0);
-		const minPlanLevel = planLevels.length ? Math.min(...planLevels) : 0;
-		return Object.keys(plansByTier).map(performanceTier => {
-			const isPremium = (plansByTier[performanceTier].planLevel ?? 0) > minPlanLevel;
+		const plansByTier = selectablePlansByTier(deploymentToPerformanceToPlan[selectedDeployment] || {}, {
+			isExistingCluster: !!clusterId,
+			currentPlanId,
+			selectedPerformance,
+		});
+		return Object.entries(plansByTier).map(([performanceTier, plan]) => {
+			const disabledReason = planLevelFloor != null && plan.deploymentType !== 'self-hosted'
+					&& plan.planLevel < planLevelFloor
+				? 'Moving to a smaller plan isn’t supported yet.'
+				: (grantPlanIds && !grantPlanIds.includes(plan.id))
+						|| (grantRegionIds && plan.allowedRegionIds?.length
+							&& !plan.allowedRegionIds.some((id) => grantRegionIds.includes(id)))
+				? 'Not covered by the grant chosen above.'
+				: undefined;
 			const splitByParens = performanceTier.slice(0, -1).split('(');
 			if (splitByParens.length > 1) {
 				return {
 					performanceTier,
 					name: splitByParens[0],
 					description: splitByParens[1],
-					isPremium,
+					disabledReason,
 				};
 			}
 			const splitByFor = performanceTier.split(' for ');
@@ -104,20 +160,49 @@ export function ClusterDetails({
 					performanceTier,
 					name: splitByFor[0],
 					description: 'For ' + splitByFor[1],
-					isPremium,
+					disabledReason,
 				};
 			}
 			return {
 				performanceTier,
 				name: performanceTier,
 				description: '',
-				isPremium,
+				disabledReason,
 			};
 		});
-	}, [deploymentToPerformanceToPlan, selectedDeployment]);
-	const availableDeploymentTypes = useMemo(() => Object.keys(deploymentToPerformanceToPlan).sort(), [
+	}, [
+		clusterId,
+		currentPlanId,
+		planLevelFloor,
+		grantPlanIds,
+		grantRegionIds,
 		deploymentToPerformanceToPlan,
+		selectedDeployment,
+		selectedPerformance,
 	]);
+	// An edit offers its type's labels that hold a tier it may pick, and the one showing so the picker can leave it;
+	// every label while the form holds another type, so the customer can move it back.
+	const availableDeploymentTypes = useMemo(() => {
+		const labels = Object.keys(deploymentToPerformanceToPlan).sort();
+		if (!clusterId || deploymentMoved || !currentDeployment) { return labels; }
+		const offered = new Set(
+			selectablePlansOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan, {
+				currentPlanId,
+				selectedPerformance,
+			}).map((plan) => plan.deploymentDescription),
+		);
+		return labels.filter((label) => label === selectedDeployment || offered.has(label));
+	}, [
+		clusterId,
+		currentDeployment,
+		currentPlanId,
+		deploymentMoved,
+		deploymentToPerformanceToPlan,
+		selectedDeployment,
+		selectedPerformance,
+	]);
+	const deploymentFixed = !!clusterId && !!currentDeployment && !deploymentMoved
+		&& availableDeploymentTypes.length < 2;
 	const premiumOnlyRegions = useMemo(
 		() =>
 			calculatePremiumOnlyRegions(
@@ -136,40 +221,72 @@ export function ClusterDetails({
 	);
 
 	useEffect(function autoSelectFirstAvailablePerformanceDescription() {
-		if (
-			availablePerformanceDescriptions?.length
-			&& !availablePerformanceDescriptions.find(sp => sp.performanceTier === selectedPerformance)
-		) {
-			form.setValue('performanceDescription', availablePerformanceDescriptions[0].performanceTier);
+		const selectable = availablePerformanceDescriptions?.filter(sp => !sp.disabledReason) ?? [];
+		if (selectable.length && !selectable.find(sp => sp.performanceTier === selectedPerformance)) {
+			form.setValue('performanceDescription', selectable[0].performanceTier);
+			void form.trigger();
+		} else if (availablePerformanceDescriptions?.length && !selectable.length && selectedPerformance) {
+			// Nothing in this deployment can be picked, so the selection is cleared rather than left on a
+			// tier the server would refuse — or, from another deployment, one that names no plan at all.
+			form.setValue('performanceDescription', '');
 			void form.trigger();
 		}
 	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form]);
 
-	const isSelfManaged = selectedDeployment === 'Self-Hosted';
+	const isSelfManaged = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan) === 'self-hosted';
 	const selectedVersion = form.watch('version');
 	const versionsHeldBackByRecordLocks = recordLocksOn
 		&& !!harperVersions?.value?.some(version => !supportsRecordLocks(version.version));
+
+	// Names for a scoped voucher's plan and region ids, so its coverage note reads the way the
+	// pickers above it do. Falls back to the id for anything not in the catalogue.
+	const planNameById = useMemo(
+		() =>
+			Object.fromEntries(
+				Object.values(deploymentToPerformanceToPlan)
+					.flatMap((tier) => Object.values(tier))
+					.map((p) => [p.id, p.performanceDescription ?? p.id]),
+			),
+		[deploymentToPerformanceToPlan],
+	);
+	const regionNameById = useMemo(
+		() => Object.fromEntries((regionLocations ?? []).map((r) => [r.id, r.region ?? r.id])),
+		[regionLocations],
+	);
 
 	// On a partially-upgraded cluster the version is already pre-selected to the latest, so the form
 	// never goes dirty — allow re-submitting it anyway so the lagging instances can be retried. Not
 	// when the target is ambiguous: nothing is pre-selected then, and the user's pick dirties the form.
 	const allowVersionResubmit = mode === 'version' && !!partialUpgrade && !partialUpgrade.ambiguous;
+	// The upgrade CTA opens the editor already showing the plan the customer came to buy, which makes
+	// it the form's default — so `isDirty` is false and the submit button sits disabled on a form that
+	// does have something to submit. Same shape as the version resubmit above: the intent came from
+	// the route, not from a field the customer touched.
+	const allowUpgradeResubmit = !!clusterId && !!currentPlanId
+		&& (selectedPlan?.id !== currentPlanId || resubmitsCurrentPlan);
 
 	const footer = (
 		<DialogFooter className="mt-6 mb-8 border-t border-border/60 pt-6 sm:items-center">
 			<SubmitErrorMessage message={submitError} />
+			<SubmitPendingNote
+				isPending={isPending}
+				dedicated={mode !== 'version' && selectedPlan?.deploymentType === 'dedicated'}
+			/>
 			<Button
 				className="w-full sm:w-auto"
 				type="submit"
 				variant="submit"
-				disabled={isPending || (clusterId && !isDirty && !allowVersionResubmit) || !isValid}
+				disabled={isPending
+					|| redeemingPromoCode
+					|| (clusterId && !isDirty && !allowVersionResubmit && !allowUpgradeResubmit)
+					|| !isValid}
 			>
-				{mode !== 'version' && totalPrice > 0
+				{needsBillingStep({ mode, totalPrice, grantId: form.watch('grantId'), coveredByGrant })
 					? 'Confirm Payment Details'
 					: clusterId
 					? 'Edit Cluster'
 					: 'Create New Cluster'}
-				<ArrowRight />
+				{isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <ArrowRight />}
 			</Button>
 		</DialogFooter>
 	);
@@ -180,7 +297,7 @@ export function ClusterDetails({
 				<Card className="min-w-0 gap-0 overflow-hidden py-0">
 					<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 						<h2 className="flex items-center gap-2 text-base font-semibold">
-							<Server className="size-4 text-primary" aria-hidden="true" />Cluster details
+							<Server className="size-4 text-primary dark:text-grey-300" aria-hidden="true" />Cluster details
 						</h2>
 						<CardDescription>
 							Choose the Harper version for your cluster.
@@ -233,7 +350,7 @@ export function ClusterDetails({
 						<Card className="min-w-0 gap-0 overflow-hidden py-0">
 							<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 								<h2 className="flex items-center gap-2 text-base font-semibold">
-									<Sparkles className="size-4 text-primary" />What is this cluster for?
+									<Sparkles className="size-4 text-primary dark:text-grey-300" />What is this cluster for?
 								</h2>
 								<CardDescription>
 									Pick a job and Studio sets the cluster up for it once you have signed in.
@@ -247,7 +364,7 @@ export function ClusterDetails({
 					<Card className="min-w-0 gap-0 overflow-hidden py-0">
 						<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 							<h2 className="flex items-center gap-2 text-base font-semibold">
-								<Server className="size-4 text-primary" aria-hidden="true" />Cluster details
+								<Server className="size-4 text-primary dark:text-grey-300" aria-hidden="true" />Cluster details
 							</h2>
 							<CardDescription>
 								Your cluster’s identity, version, and address.
@@ -281,27 +398,62 @@ export function ClusterDetails({
 					<Card className="min-w-0 gap-0 overflow-hidden py-0">
 						<CardHeader className="border-b border-primary/10 bg-linear-to-br from-primary/5 to-primary/15 py-5 dark:from-primary/15 dark:to-primary/5">
 							<h2 className="flex items-center gap-2 text-base font-semibold">
-								<Layers3 className="size-4 text-primary" aria-hidden="true" />Deployment &amp; capacity
+								<Layers3 className="size-4 text-primary dark:text-grey-300" aria-hidden="true" />Deployment &amp;
+								capacity
 							</h2>
 							<CardDescription>Choose your infrastructure and the capacity your workload needs.</CardDescription>
 						</CardHeader>
 						<CardContent className="grid min-w-0 grid-cols-3 items-start gap-6 py-6 text-foreground md:grid-cols-6">
-							<ClusterDeploymentDescription form={form} availableDeploymentTypes={availableDeploymentTypes} />
+							{!clusterId && (
+								<ClusterGrantId
+									className="col-span-3 md:col-span-6"
+									form={form}
+									unboundGrants={unboundGrants}
+									planNameById={planNameById}
+									regionNameById={regionNameById}
+								/>
+							)}
+							{!clusterId && promoCodeOrganizationId && (
+								<ClusterPromoCode
+									className="col-span-3 md:col-span-6"
+									form={form}
+									organizationId={promoCodeOrganizationId}
+									onBusyChange={setRedeemingPromoCode}
+								/>
+							)}
+							{currentPlanRetired && (
+								<p role="status" className="col-span-3 text-sm text-amber-800 md:col-span-6 dark:text-amber-400">
+									This cluster's plan is no longer offered. Saving moves it onto the plan chosen below.
+								</p>
+							)}
+							<ClusterDeploymentDescription
+								form={form}
+								availableDeploymentTypes={availableDeploymentTypes}
+								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant}
+							/>
 
 							<ClusterPerformanceDescription
 								availablePerformanceDescriptions={availablePerformanceDescriptions}
 								form={form}
-								selectedDeployment={selectedDeployment}
+								isSelfManaged={isSelfManaged}
+								disabled={lockedByGrant}
 							/>
 
 							{isSelfManaged
-								? <ClusterInstances form={form} />
+								? <ClusterInstances form={form} countSetByGrant={lockedByGrant} />
 								: (
 									<ClusterRegions
+										disabled={regionSetFrozen || lockedByGrant}
+										disabledReason={lockedByGrant
+											? 'Set by the grant chosen above. Choose None there to pick your own regions.'
+											: undefined}
 										form={form}
 										regionLocations={regionLocations}
+										allowedRegionIds={allowedRegionIds}
+										grantRegionIds={grantRegionIds}
 										regionLookup={regionLookup}
 										regionNameToLatencyToRegion={regionNameToLatencyToRegion}
+										planFittingRegionIds={planFittingRegionIds}
 										organizationId={organizationId}
 										canUseCustomRegions={canUseCustomRegions}
 										canDefineCustomRegions={canDefineCustomRegions}
@@ -314,7 +466,6 @@ export function ClusterDetails({
 										cloudProvider={cloudProvider}
 									/>
 								)}
-							{clusterId && !isSelfManaged && <ClusterSkipGtmWait className="col-span-3 md:col-span-6" form={form} />}
 						</CardContent>
 					</Card>
 				</div>

@@ -168,10 +168,13 @@ Harper 5's `ResourceBridge` passes `allowFullScan: true` itself, and 4.7.40 runs
 safeguard is Studio's. [`fullScanAttributes`](functions/fullScanFilter.ts) decides whether a filter
 needs a scan of the whole table: it does when no condition can be served by an index. Harper runs an
 `and` search from its narrowest condition and filters the rest (`resources/Table.ts`
-`orderConditions`), so one indexed condition is enough. `ne`, and the `*hn` (ends with) and `*oh*`
+`orderConditions`), so one indexed condition is enough. An `or` group, which the Advanced Filter
+dialog sends, reads the union of its branches' searches (`resources/search.ts` `executeConditions`), so
+it needs every branch served. `ne`, and the `*hn` (ends with) and `*oh*`
 (contains) wildcards (#1549), scan even on an indexed attribute (`resources/search.ts`
 `searchByIndex`). A relationship filter is a join that Harper answers by searching the related table,
-so it is judged by that table's attribute. Typed filters and deep-linked ones both reach the server only through `applySearchConditions` in
+so it is judged by that table's attribute. A longer path, or one into a plain column's value, is
+filtered record by record (`searchByIndex`), so it counts as a scan. Typed, deep-linked and Advanced Filter conditions all reach the server only through `applySearchConditions` in
 [`DatabaseTableView`](components/DatabaseTableView.tsx), which asks first (#1285). The request then
 carries `allowFullScan: true`, and so does an export of that filter. A new way to apply a filter
 has to go through that function.
@@ -223,6 +226,35 @@ import took effect (`isUnansweredWrite`). A central-manager 504 on a long insert
 example, and only a re-read shows the answer. When the instance is really down, the re-reads fail
 too and add their own error toasts. That noise is cheaper than a stale grid inviting a retry that
 duplicates every record without an id.
+
+## A key from a page read as JSON may be rounded; one read as CBOR is exact
+
+JSON rounds an integer past 2^53, so a key taken from a JSON page can name another record. On a direct
+connection the grid reads its pages over CBOR ([`listEncodingFor`](functions/listEncodingFor.ts)). It reads
+JSON behind the central manager's proxy, which forwards JSON, and for a table that declares a Blob, which
+Harper can't write as CBOR (HarperFast/harper#127). A table can hold one it doesn't declare, so a CBOR read Harper
+fails on a Blob (a 500 naming it, or a dropped connection) is read again as JSON on the same connection
+(`readListFallingBackToJson`), and every page carries the encoding that read it.
+
+Opening or deleting by a key past 2^53 is refused only when the key came from a JSON page.
+The editor checks the encoding of the page its key was taken from (`selectedIdsEncoding` in
+[`DatabaseTableView`](components/DatabaseTableView.tsx)), not the page on screen now, because the list
+can switch encodings while the editor is open. Harper's `search_by_id` refuses a BigInt, so one is opened
+with a `search_by_conditions` equality that fails on anything but exactly that record (`searchByBigIntKey` in
+[`getSearchById.ts`](../../../integrations/api/instance/database/getSearchById.ts)). A read-back after a write
+with no verdict uses it only for a single BigInt key on a key type that can hold one (`readStored` in
+[`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)), and skips any other key past
+2^53: a number typed into Add Record may already be rounded.
+
+## A record write with no verdict refetches the open record only when it changed
+
+When a record write's outcome stays unknown or fails after a read-back (root DESIGN.md, "A write with no
+verdict never reads as failed"), the grid refreshes, but the open record refetches only for a
+`ReadBackInconclusiveError` that found it changed (`refreshesOpenRecordAfter` in
+[`readBackWrite.ts`](../../../integrations/api/instance/database/readBackWrite.ts)). The editor resets its
+draft whenever the refetched record is a new object, and structural sharing never reuses one holding a Date,
+Map or binary value. A refetch that fails swaps the editor for the grid's copy of the row. Either way the
+draft the failure toast just promised is gone.
 
 ## An import job Studio stopped following is not a failed import
 

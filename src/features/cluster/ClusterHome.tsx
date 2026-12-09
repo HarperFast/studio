@@ -13,10 +13,22 @@ import { ClusterUsageCard } from '@/features/cluster/components/ClusterUsageCard
 import { PendingOwnerSetup } from '@/features/cluster/components/PendingOwnerSetup';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMenu';
+import {
+	canKeepCompedPlan,
+	describeGrantReminder,
+	GrantReminder,
+	isStartBlocked,
+	upgradeSearch,
+} from '@/features/clusters/lib/grantExpiry';
 import { useOwedPresetSetup } from '@/features/clusters/presets/usePresetSetup';
 import { useInstanceAuth, useStaffPermission } from '@/hooks/useAuth';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { useInstanceManagePermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
+import {
+	useContainerOpsPermission,
+	useInstanceManagePermission,
+	useOrganizationClusterInstancePermissions,
+	useOrganizationClusterPermissions,
+} from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
@@ -72,13 +84,21 @@ export function ClusterHome() {
 		return <Navigate to={`${base}/instances`} replace />;
 	}
 	if (cluster.resetPassword) {
-		// Only an admin (update) can finish setup / set the password. Match ClusterCardAction: send
-		// updaters into the setup flow, but show view-only members a "pending" message instead of
-		// redirecting them to a page they can't act on.
 		if (!update) {
 			return (
 				<ClusterHomeShell>
 					<PendingOwnerSetup />
+				</ClusterHomeShell>
+			);
+		}
+		// Nothing connects before setup.
+		if (cluster.status === 'STOPPED' && isStartBlocked(cluster)) {
+			return (
+				<ClusterHomeShell>
+					<div className="flex items-start justify-between gap-4 mb-6">
+						<h1 className="text-2xl font-light text-foreground">{cluster.name}</h1>
+						<ClusterStateMenu cluster={cluster} />
+					</div>
 				</ClusterHomeShell>
 			);
 		}
@@ -97,7 +117,16 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 	const navigate = useNavigate();
 	const { user, isLoading } = useInstanceAuth(cluster.id);
 	const [isConnecting, setIsConnecting] = useState(false);
-	const canFabricConnect = useStaffPermission('cluster:connectReadOnly') || update;
+	const hasStaffReadOnlyConnect = useStaffPermission('cluster:connectReadOnly');
+	const canFabricConnect = hasStaffReadOnlyConnect || update;
+	const canRunContainerOps = useContainerOpsPermission(cluster.organizationId);
+	const { update: canUpdateInstances } = useOrganizationClusterInstancePermissions(cluster.organizationId, cluster.id);
+	const canConnectToInstances = hasStaffReadOnlyConnect || canUpdateInstances;
+	const safeModeHint = !canConnectToInstances
+		? undefined
+		: canRunContainerOps
+		? 'If an instance is stopped, or an application keeps Harper from starting, start or restart that instance in safe mode from the Instances page, then Fabric Connect to it to read its logs.'
+		: 'If an instance is stopped, or an application keeps Harper from starting, ask an organization admin to start or restart it in safe mode, then Fabric Connect to it from the Instances page to read its logs.';
 
 	const clusterHost = cluster.domains?.[0]?.domain || cluster.fqdn || '';
 	const [copyHostName, copyApiUrl] = useCopyToClipboard(clusterHost, clusterHost ? `https://${clusterHost}` : '');
@@ -122,15 +151,18 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 				return;
 			}
 			if (update) {
-				toast.error('Could not connect to this cluster through Fabric Connect.');
+				toast.error('Could not connect to this cluster through Fabric Connect.', { description: safeModeHint });
 			} else {
 				const { title, description } = describeError(err);
-				toast.error(`Read-only access unavailable: ${title}`, { description });
+				toast.error(`Read-only access unavailable: ${title}`, {
+					description: [description?.trim().replace(/[^.!?]$/, '$&.'), safeModeHint].filter(Boolean).join(' ')
+						|| undefined,
+				});
 			}
 		} finally {
 			setIsConnecting(false);
 		}
-	}, [cluster, router, update]);
+	}, [cluster, router, safeModeHint, update]);
 
 	const onDirectSignIn = useCallback(() => {
 		authStore.setUserForEntity(cluster, null);
@@ -167,6 +199,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 		&& activeClusterStatuses.includes(cluster.status)
 		&& clusterInstances.length > 0
 		&& clusterInstances.every((instance) => instance.safeMode);
+	const trial = describeGrantReminder(cluster);
 
 	return (
 		<ClusterHomeShell>
@@ -179,6 +212,14 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 						<h1 className="text-2xl font-light text-foreground">{cluster.name}</h1>
 						<StatusPill status={cluster.status} />
 						{allInSafeMode && <SafeModePill />}
+						{trial && (
+							<ReminderPill
+								reminder={trial}
+								upgradeHref={update ? `${base}/edit` : undefined}
+								keepable={canKeepCompedPlan(cluster.grant)}
+								search={upgradeSearch(cluster)}
+							/>
+						)}
 					</div>
 					<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
 						<span>{instanceCount} {instanceCount === 1 ? 'instance' : 'instances'}</span>
@@ -291,7 +332,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 					</div>
 				)}
 
-			<ClusterUsageCard clusterId={cluster.id} base={base} />
+			<ClusterUsageCard clusterId={cluster.id} base={base} grant={cluster.grant} />
 		</ClusterHomeShell>
 	);
 }
@@ -468,6 +509,36 @@ function SafeModePill() {
 		>
 			<LifeBuoy className="size-3" />
 			Safe mode
+		</span>
+	);
+}
+
+// Gives way to the expiry banner once there is a countdown to show.
+function ReminderPill({ reminder, upgradeHref, keepable, search }: {
+	reminder: GrantReminder;
+	upgradeHref?: string;
+	keepable: boolean;
+	search: { upgrade?: string };
+}) {
+	const className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full text-foreground bg-muted';
+	if (upgradeHref) {
+		const action = reminder.pill === 'Trial' ? 'Upgrade' : keepable ? 'Keep this plan' : 'Change plan';
+		return (
+			<Link
+				to={upgradeHref}
+				search={search}
+				title={`${reminder.detail} · ${action}`}
+				aria-label={`${reminder.label} — ${action.toLowerCase()}`}
+				className={`${className} hover:bg-accent hover:underline`}
+			>
+				{reminder.label}
+				<ArrowRight className="size-3" />
+			</Link>
+		);
+	}
+	return (
+		<span title={reminder.detail} className={className}>
+			{reminder.label}
 		</span>
 	);
 }

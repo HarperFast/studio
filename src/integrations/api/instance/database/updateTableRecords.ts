@@ -1,11 +1,14 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
+import { type ReadBackOption, RECORD_EDIT_NOT_APPLIED, settleByReadBack } from './readBackWrite';
+import { postOperation, type RecordEncoding } from './recordEncoding';
 
 interface UpdateTableRecordsParams extends InstanceClientConfig {
 	databaseName: string;
 	tableName: string;
 	records: object[];
+	encoding?: RecordEncoding;
 }
 
 export interface UpdateTableRecordsResponse {
@@ -54,18 +57,19 @@ export function describeIncompleteUpdate(
 }
 
 export async function updateTableRecords(recordsData: UpdateTableRecordsParams) {
-	const { databaseName, tableName, records, instanceClient } = recordsData;
-	const { data } = await instanceClient.post<UpdateTableRecordsResponse>('/', {
+	const { databaseName, tableName, records, instanceClient, encoding } = recordsData;
+	const { data } = await postOperation<UpdateTableRecordsResponse>(instanceClient, {
 		operation: 'update',
 		database: databaseName,
 		table: tableName,
 		records: records,
-	});
+	}, encoding);
 	return data;
 }
 
 export function useUpdateTableRecords() {
 	return useMutation({
-		mutationFn: updateTableRecords,
+		mutationFn: ({ readBack, ...params }: UpdateTableRecordsParams & ReadBackOption) =>
+			settleByReadBack(() => updateTableRecords(params), readBack, RECORD_EDIT_NOT_APPLIED),
 	});
 }

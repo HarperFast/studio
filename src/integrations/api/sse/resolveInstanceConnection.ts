@@ -1,5 +1,6 @@
 import { apiClient } from '@/config/apiClient';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
 
 export interface ResolveInstanceConnectionParams {
 	id?: EntityIds;
@@ -74,12 +75,9 @@ export function resolveInstanceConnection({
 		: authStore.getOperationToken(id);
 	const fabricConnect = !operationToken && !disableFabricConnect
 		&& (forceFabricConnect || authStore.checkForFabricConnect(id));
-	if (fabricConnect) {
-		if (id.startsWith('clu-')) {
-			baseURL = apiClient.defaults.baseURL + `/Cluster/${id}/operation`;
-		} else if (id.startsWith('ins-')) {
-			baseURL = apiClient.defaults.baseURL + `/HDBInstance/${id}/operation`;
-		}
+	const proxiedPath = fabricConnect ? proxiedOperationsPath(id) : undefined;
+	if (proxiedPath) {
+		baseURL = apiClient.defaults.baseURL + proxiedPath;
 	}
 
 	if (!baseURL) {

@@ -30,13 +30,23 @@ import {
 	extraRecordAttributes,
 	sameExtraRecordAttributes,
 } from '@/features/instance/databases/functions/extraRecordAttributes';
+import { describeSearchFilters, filterFields } from '@/features/instance/databases/functions/filterTree';
 import {
 	browsePrimaryKey,
 	formatBrowseDataTableHeader,
 } from '@/features/instance/databases/functions/formatBrowseDataTableHeader';
 import { FullScan, fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { randomizableAttributes } from '@/features/instance/databases/functions/generateRandomRecords';
+import { isExactCompositeKey } from '@/features/instance/databases/functions/isCompositeKey';
+import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { LastPageProof, lastPageProofHolds } from '@/features/instance/databases/functions/lastPageProof';
+import { listEncodingFor } from '@/features/instance/databases/functions/listEncodingFor';
+import {
+	judgeDeleteReadBack,
+	judgeMergeReadBack,
+	judgeReplaceReadBack,
+	SERVER_OWNED_ATTRIBUTES,
+} from '@/features/instance/databases/functions/readBackVerdict';
 import {
 	buildSyntheticGetAttributes,
 	collapsedForeignKeyNames,
@@ -53,6 +63,7 @@ import {
 import { TableExportFormat, useExportTable } from '@/features/instance/databases/hooks/useExportTable';
 import { useSchemaFileLinks } from '@/features/instance/databases/hooks/useSchemaFileLinks';
 import { EditTableRowModal, RecordNavigation } from '@/features/instance/databases/modals/EditTableRowModal';
+import { recordShapeError } from '@/features/instance/databases/modals/recordEditorJson';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useEffectedState } from '@/hooks/useEffectedState';
 import { useInstanceOperationAccess } from '@/hooks/useInstanceOperationPermission';
@@ -77,6 +88,8 @@ import { getDescribeTableQueryOptions } from '@/integrations/api/instance/databa
 import {
 	getSearchByConditionsOptions,
 	SearchCondition,
+	SearchFilter,
+	searchFilterLeaves,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
@@ -88,6 +101,19 @@ import {
 	replaceRecordsBlockedReason,
 	usePutTableRecords,
 } from '@/integrations/api/instance/database/putTableRecords';
+import {
+	CONFIRMED_BY_READ_BACK,
+	describeConfirmedByReadBack,
+	readBackByKeys,
+	type ReadBackVerdict,
+	refreshesOpenRecordAfter,
+	refreshesTableAfter,
+} from '@/integrations/api/instance/database/readBackWrite';
+import {
+	preloadRecordCodec,
+	type RecordEncoding,
+	recordEncodingFor,
+} from '@/integrations/api/instance/database/recordEncoding';
 import { offersSearchByText } from '@/integrations/api/instance/database/searchNearestRecords';
 import {
 	describeIncompleteUpdate,
@@ -99,7 +125,7 @@ import { keyBy } from '@/lib/keyBy';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
 import { pluralize } from '@/lib/pluralize';
 import { Row } from '@/lib/table';
-import { shouldToastOwnFailure } from '@/react-query/queryClient';
+import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
@@ -116,6 +142,7 @@ import {
 	FunnelIcon,
 	FunnelPlusIcon,
 	FunnelXIcon,
+	ListFilterIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	ScanSearchIcon,
@@ -126,6 +153,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { AdvancedFilterDialog } from './AdvancedFilterDialog';
 import { ColumnFiltersSchema } from './ColumnFilters';
 import { EmptyResultSet } from './EmptyResultSet';
 import { FilterSyntaxHelp } from './FilterSyntaxHelp';
@@ -145,7 +173,13 @@ type FilterValues = Record<string, string | undefined>;
 type PendingConfirmation =
 	& { context: string }
 	& (
-		| { kind: 'fullScan'; conditions: SearchCondition[]; scans: FullScan[]; formValues: FilterValues }
+		| {
+			kind: 'fullScan';
+			conditions: SearchFilter[];
+			scans: FullScan[];
+			formValues: FilterValues;
+			advanced: boolean;
+		}
 		| { kind: 'cleanupOrphanBlobs' }
 		| { kind: 'deleteSelected'; hashValues: unknown[] }
 	);
@@ -196,6 +230,15 @@ export function DatabaseTableView({
 	const databaseTables = describedDatabase(instanceDatabaseMap, databaseName);
 	const tableFromMap = describedTable(instanceDatabaseMap, databaseName, tableName);
 	const instanceTable = describeTableData ?? tableFromMap;
+	const recordEncoding = useMemo(() => recordEncodingFor(instanceParams.instanceClient), [
+		instanceParams.instanceClient,
+	]);
+	const listEncoding = listEncodingFor(recordEncoding, instanceTable);
+	useEffect(() => {
+		if (listEncoding === 'cbor') {
+			preloadRecordCodec();
+		}
+	}, [listEncoding]);
 	// Only Harper 5.3+ describes full-text indexes, and only those with a source this user can read, so
 	// their presence is the whole gate for the search tester: no version check could add anything.
 	const fullTextIndexes = instanceTable?.full_text_indexes ?? [];
@@ -260,6 +303,9 @@ export function DatabaseTableView({
 		[instanceTable, databaseTables, schemaRelationships],
 	);
 	const [selectedIds, setSelectedIds] = useEffectedState<null | unknown[]>(null, allParams);
+	// The encoding of the page `selectedIds` came from: a key read as JSON stays suspect after a CBOR page
+	// replaces that page.
+	const [selectedIdsEncoding, setSelectedIdsEncoding] = useEffectedState<RecordEncoding>('json', allParams);
 	const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 	// The row the user clicked, straight from the list query. We keep it so the edit modal can fall
 	// back to showing it read-only when the record can't be fetched by its declared primary key --
@@ -297,13 +343,25 @@ export function DatabaseTableView({
 	const { reset: resetFiltersForm } = columnFiltersForm;
 	const columnFiltersValues = columnFiltersForm.watch();
 
-	const [appliedSearchConditions, setAppliedSearchConditions] = useEffectedState<SearchCondition[] | null>(null, [
+	const [appliedSearchConditions, setAppliedSearchConditions] = useEffectedState<SearchFilter[] | null>(null, [
 		allParams.clusterId,
 		allParams.instanceId,
 		databaseName,
 		tableName,
 	]);
 	const [fullScanAllowed, setFullScanAllowed] = useEffectedState(false, [
+		allParams.clusterId,
+		allParams.instanceId,
+		databaseName,
+		tableName,
+	]);
+	const [advancedFilterApplied, setAdvancedFilterApplied] = useEffectedState(false, [
+		allParams.clusterId,
+		allParams.instanceId,
+		databaseName,
+		tableName,
+	]);
+	const [advancedFilterSeed, setAdvancedFilterSeed] = useEffectedState<SearchFilter[] | null>(null, [
 		allParams.clusterId,
 		allParams.instanceId,
 		databaseName,
@@ -350,32 +408,60 @@ export function DatabaseTableView({
 		[getFilterValues],
 	);
 	const commitSearchConditions = useCallback(
-		(conditions: SearchCondition[], allowFullScan: boolean, formValues: FilterValues) => {
+		(conditions: SearchFilter[], allowFullScan: boolean, formValues: FilterValues, advanced: boolean) => {
 			setFullScanAllowed(allowFullScan);
 			setAppliedSearchConditions(conditions.length ? conditions : null);
+			setAdvancedFilterApplied(advanced && conditions.length > 0);
 			resetFiltersForm(onlyThese(formValues));
+			if (advanced) {
+				setAdvancedFilterSeed(null);
+				showFilters();
+			}
 		},
-		[setFullScanAllowed, setAppliedSearchConditions, onlyThese, resetFiltersForm],
+		[
+			setFullScanAllowed,
+			setAppliedSearchConditions,
+			setAdvancedFilterApplied,
+			onlyThese,
+			resetFiltersForm,
+			setAdvancedFilterSeed,
+			showFilters,
+		],
 	);
 
-	// The only way a filter is applied, typed or deep-linked, so one that no index can answer never runs
+	// The only way a filter is applied, typed, deep-linked or advanced, so one that no index can answer never runs
 	// without the user agreeing to read the whole table.
-	const applySearchConditions = useCallback((conditions: SearchCondition[], formValues: FilterValues) => {
-		const vector = vectorFilterAttribute(conditions, attributesMap, relationshipInfoMap, databaseTables);
-		if (vector) {
-			toast.error(`${vector} is a vector, which can't be filtered`, {
-				description: 'Harper searches a vector only by distance. Open a record and use Find Similar instead.',
-			});
-			return false;
-		}
-		const scans = fullScanAttributes(conditions, attributesMap, relationshipInfoMap);
-		if (scans.length) {
-			setPendingConfirmation({ kind: 'fullScan', context: confirmationContext, conditions, scans, formValues });
-			return false;
-		}
-		commitSearchConditions(conditions, false, formValues);
-		return true;
-	}, [attributesMap, relationshipInfoMap, databaseTables, confirmationContext, commitSearchConditions]);
+	const applySearchConditions = useCallback(
+		(conditions: SearchFilter[], formValues: FilterValues, advanced = false) => {
+			const vector = vectorFilterAttribute(
+				searchFilterLeaves(conditions),
+				attributesMap,
+				relationshipInfoMap,
+				databaseTables,
+			);
+			if (vector) {
+				toast.error(`${vector} is a vector, which can't be filtered`, {
+					description: 'Harper searches a vector only by distance. Open a record and use Find Similar instead.',
+				});
+				return 'refused';
+			}
+			const scans = fullScanAttributes(conditions, attributesMap, relationshipInfoMap);
+			if (scans.length) {
+				setPendingConfirmation({
+					kind: 'fullScan',
+					context: confirmationContext,
+					conditions,
+					scans,
+					formValues,
+					advanced,
+				});
+				return 'asked';
+			}
+			commitSearchConditions(conditions, false, formValues, advanced);
+			return 'applied';
+		},
+		[attributesMap, relationshipInfoMap, databaseTables, confirmationContext, commitSearchConditions],
+	);
 
 	const applyFilters = useCallback(() => {
 		applySearchConditions(translateFilterValues(columnFiltersValues), columnFiltersValues);
@@ -386,8 +472,63 @@ export function DatabaseTableView({
 		resetFiltersForm();
 		setAppliedSearchConditions(null);
 		setFullScanAllowed(false);
+		setAdvancedFilterApplied(false);
 		hideFilters();
-	}, [hideFilters, resetFiltersForm, setAppliedSearchConditions, setFullScanAllowed]);
+	}, [hideFilters, resetFiltersForm, setAppliedSearchConditions, setFullScanAllowed, setAdvancedFilterApplied]);
+
+	const advancedFilterFields = useMemo(
+		() => filterFields(instanceTable?.attributes ?? [], relationshipInfoMap),
+		[instanceTable, relationshipInfoMap],
+	);
+	const advancedFilterSchema = useMemo(
+		() => ({ attributesMap, relationshipInfoMap }),
+		[attributesMap, relationshipInfoMap],
+	);
+	const appliedFilterSummary = useMemo(
+		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions, advancedFilterSchema),
+		[appliedSearchConditions, advancedFilterSchema],
+	);
+	const openAdvancedFilter = useCallback(() => {
+		if (appliedSearchConditions && (advancedFilterApplied || !columnFiltersForm.formState.isDirty)) {
+			setAdvancedFilterSeed(appliedSearchConditions);
+			return;
+		}
+		const seed: SearchCondition[] = [];
+		for (const [key, value] of Object.entries(getFilterValues())) {
+			if (!value?.length) {
+				continue;
+			}
+			try {
+				seed.push(
+					...translateColumnFilterToSearchConditions(
+						key,
+						value,
+						attributesMap[key],
+						Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
+					),
+				);
+			} catch {
+				// An input that doesn't parse stays in the row for the user to fix.
+			}
+		}
+		setAdvancedFilterSeed(seed);
+	}, [
+		appliedSearchConditions,
+		advancedFilterApplied,
+		columnFiltersForm.formState.isDirty,
+		getFilterValues,
+		attributesMap,
+		relationshipInfoMap,
+		setAdvancedFilterSeed,
+	]);
+	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {
+		if (!conditions.length) {
+			setAdvancedFilterSeed(null);
+			clearFilters();
+			return;
+		}
+		applySearchConditions(conditions, {}, true);
+	}, [applySearchConditions, clearFilters, setAdvancedFilterSeed]);
 
 	useEffect(function clearFiltersWhenParamsChange() {
 		return clearFilters();
@@ -413,8 +554,11 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			if (!applySearchConditions(translateFilterValues(urlFilters), urlFilters)) {
-				// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't.
+			const outcome = applySearchConditions(translateFilterValues(urlFilters), urlFilters);
+			// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
+			// advanced filter's summary, as it would replace a typed filter. A refused vector leaves that summary.
+			if (outcome === 'asked' || (outcome === 'refused' && !advancedFilterApplied)) {
+				setAdvancedFilterApplied(false);
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });
 			}
 			showFilters();
@@ -433,6 +577,8 @@ export function DatabaseTableView({
 		onlyThese,
 		translateFilterValues,
 		applySearchConditions,
+		advancedFilterApplied,
+		setAdvancedFilterApplied,
 		showFilters,
 		clearFilters,
 	]);
@@ -523,12 +669,68 @@ export function DatabaseTableView({
 		sort,
 		useFilteredList ? appliedSearchConditions : null,
 		onlyIfCached,
+		listEncoding,
 	]);
+
+	// Full list
+	const searchByValueParams = {
+		...instanceParams,
+		enabled: canReadRecords && !useFilteredList && !!primaryKey,
+		databaseName,
+		tableName,
+		searchAttribute: primaryKey,
+		sort,
+		pageSize,
+		pageIndex,
+		onlyIfCached,
+		getAttributes: syntheticGetAttributes,
+		encoding: listEncoding,
+	};
+	const searchByValueOptions = getSearchByValueOptions(searchByValueParams);
+	const { data: fullTableData, isFetching: tableDataFetching, isError: isFullTableError } = useQuery(
+		searchByValueOptions,
+	);
+
+	// Filtered list
+	const searchByConditionsParams = {
+		...instanceParams,
+		enabled: canReadRecords && useFilteredList && !!primaryKey,
+		databaseName,
+		tableName,
+		conditions: appliedSearchConditions,
+		sort,
+		pageSize,
+		pageIndex,
+		onlyIfCached,
+		getAttributes: syntheticGetAttributes,
+		allowFullScan: fullScanAllowed,
+		encoding: listEncoding,
+	};
+	const searchByConditionsOptions = getSearchByConditionsOptions(searchByConditionsParams);
+	const { data: filteredTableData, isFetching: tableConditionsDataFetching, isError: isFilteredTableError } = useQuery(
+		searchByConditionsOptions,
+	);
+
+	const tableData = useFilteredList ? filteredTableData : fullTableData;
+	const isFetching = tableDataFetching || tableConditionsDataFetching;
+	// Whether the page the grid is asking for came back as a failure. Needed by the pending step
+	// below: with `retry: false`, a failed page leaves `pageRows` undefined forever, which is
+	// otherwise indistinguishable from a fetch still in flight.
+	const isPageError = useFilteredList ? isFilteredTableError : isFullTableError;
+	// The page the grid is showing. Undefined while a page is in flight -- neither list query keeps
+	// the previous page's data -- which is what tells a pending record step that its page hasn't
+	// arrived yet.
+	const pageRows = tableData?.data;
+	const pageEncoding = tableData?.encoding ?? 'json';
 
 	// Primary-key values of the checked rows. Selection describes the rows on screen, so it is dropped
 	// whenever they change -- otherwise paging away would leave a "Delete Selected" armed with records
-	// the user can no longer see.
-	const [selectedKeys, setSelectedKeys] = useEffectedState<ReadonlySet<unknown>>(EMPTY_SELECTION, [resultSetKey]);
+	// the user can no longer see. Also when the same rows arrive in another encoding: a key a JSON read
+	// rounded can equal another record's exact key.
+	const [selectedKeys, setSelectedKeys] = useEffectedState<ReadonlySet<unknown>>(EMPTY_SELECTION, [
+		resultSetKey,
+		pageEncoding,
+	]);
 	const toggleRowSelected = useCallback((key: unknown) => {
 		setSelectedKeys((current) => {
 			const next = new Set(current);
@@ -567,54 +769,6 @@ export function DatabaseTableView({
 				setRangeSelected,
 			}
 			: undefined, [canDeleteRecords, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
-
-	// Full list
-	const searchByValueParams = {
-		...instanceParams,
-		enabled: canReadRecords && !useFilteredList && !!primaryKey,
-		databaseName,
-		tableName,
-		searchAttribute: primaryKey,
-		sort,
-		pageSize,
-		pageIndex,
-		onlyIfCached,
-		getAttributes: syntheticGetAttributes,
-	};
-	const searchByValueOptions = getSearchByValueOptions(searchByValueParams);
-	const { data: fullTableData, isFetching: tableDataFetching, isError: isFullTableError } = useQuery(
-		searchByValueOptions,
-	);
-
-	// Filtered list
-	const searchByConditionsParams = {
-		...instanceParams,
-		enabled: canReadRecords && useFilteredList && !!primaryKey,
-		databaseName,
-		tableName,
-		conditions: appliedSearchConditions,
-		sort,
-		pageSize,
-		pageIndex,
-		onlyIfCached,
-		getAttributes: syntheticGetAttributes,
-		allowFullScan: fullScanAllowed,
-	};
-	const searchByConditionsOptions = getSearchByConditionsOptions(searchByConditionsParams);
-	const { data: filteredTableData, isFetching: tableConditionsDataFetching, isError: isFilteredTableError } = useQuery(
-		searchByConditionsOptions,
-	);
-
-	const tableData = useFilteredList ? filteredTableData : fullTableData;
-	const isFetching = tableDataFetching || tableConditionsDataFetching;
-	// Whether the page the grid is asking for came back as a failure. Needed by the pending step
-	// below: with `retry: false`, a failed page leaves `pageRows` undefined forever, which is
-	// otherwise indistinguishable from a fetch still in flight.
-	const isPageError = useFilteredList ? isFilteredTableError : isFullTableError;
-	// The page the grid is showing. Undefined while a page is in flight -- neither list query keeps
-	// the previous page's data -- which is what tells a pending record step that its page hasn't
-	// arrived yet.
-	const pageRows = tableData?.data;
 
 	const columnAttributes = useMemo(
 		() =>
@@ -672,14 +826,33 @@ export function DatabaseTableView({
 		[pageRows, primaryKey, selectedKeys],
 	);
 
+	const blobAttributes = useMemo(
+		() => (instanceTable?.attributes ?? []).filter(({ type }) => type === 'Blob').map(({ attribute }) => attribute),
+		[instanceTable],
+	);
+
+	// A list read as JSON may have rounded a key past 2^53, and looking that up could open a different
+	// record stored under the rounded value. One read as CBOR is exact.
+	const hasRoundedKey = selectedIdsEncoding === 'json' && !!selectedIds?.some(isRoundedNumberKey);
+	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
+	// Harper's search_by_id takes only string and number keys, so a composite key is shown as listed.
+	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isExactCompositeKey);
+
 	// One by id
-	const { data: searchByIdData, isFetching: isSearchByIdFetching, isError: isSearchByIdError } = useQuery(
+	const {
+		data: searchByIdData,
+		isFetching: isSearchByIdFetching,
+		isError: isSearchByIdError,
+		error: searchByIdError,
+	} = useQuery(
 		getSearchByIdOptions({
 			...instanceParams,
-			enabled: isEditModalOpen,
+			enabled: isEditModalOpen && !hasRoundedKey && !hasCompositeKey,
 			databaseName: databaseName,
 			tableName: tableName,
 			ids: selectedIds,
+			encoding: recordEncoding,
+			primaryKey,
 		}),
 	);
 
@@ -692,20 +865,28 @@ export function DatabaseTableView({
 	const missingPrimaryKey = isEditModalOpen && !isStepPending && !!clickedRow
 		&& (primaryKey ? clickedRow[primaryKey] == null : true);
 	const fetchedRecord = searchByIdData?.data;
-	const recordUnavailable = !missingPrimaryKey
-		&& !isStepPending
-		&& !!selectedIds?.length
-		&& !isSearchByIdFetching
-		&& (isSearchByIdError || (Array.isArray(fetchedRecord) && fetchedRecord.length === 0));
+	// Checked even mid-refetch, when a cached malformed answer would otherwise reach the editor and crash it.
+	const fetchedRecords = Array.isArray(fetchedRecord) && !recordShapeError(fetchedRecord) ? fetchedRecord : undefined;
+	const lookupSettled = !missingPrimaryKey && !keyTooLarge && !isStepPending && !!selectedIds?.length
+		&& !isSearchByIdFetching;
+	const lookupAnswered = lookupSettled && !isSearchByIdError && searchByIdData !== undefined;
+	// A failed or malformed lookup says nothing about the key, so it gets its own reason rather than the #1199 one.
+	const recordReadError = lookupSettled && isSearchByIdError
+		? describeError(searchByIdError).message
+		: lookupAnswered && !fetchedRecords
+		? "Harper's answer wasn't a list of records."
+		: undefined;
+	const recordUnavailable = lookupAnswered && fetchedRecords?.length === 0;
+	const unaddressable = missingPrimaryKey || keyTooLarge || recordUnavailable || recordReadError !== undefined;
 	const editorRecords = isStepPending
 		? undefined
-		: missingPrimaryKey || recordUnavailable
+		: unaddressable || hasCompositeKey
 		? (clickedRow ? [clickedRow] : undefined)
-		: fetchedRecord;
+		: fetchedRecords;
 	// Only from the stored record, which an unaddressable row isn't.
 	const editorSeed = useMemo(
-		() => missingPrimaryKey || recordUnavailable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
-		[missingPrimaryKey, recordUnavailable, editorRecords, primaryKey, vectors],
+		() => unaddressable ? undefined : similarRecordsSeed(editorRecords, primaryKey, vectors),
+		[unaddressable, editorRecords, primaryKey, vectors],
 	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
@@ -800,7 +981,7 @@ export function DatabaseTableView({
 	// refetched record resets the editor's draft by design (#1600). Skip it only when the answer says
 	// plainly that nothing was written — there is nothing new to read then. An undecidable answer
 	// refreshes, because the write may have landed and replicated.
-	const onWriteSettled = useCallback((incomplete: IncompleteWrite | undefined) => {
+	const onWriteSettled = useCallback((incomplete: IncompleteWrite | undefined, confirmedByReadBack = false) => {
 		if (incomplete?.wroteNothing) {
 			// Nothing landed, so nothing is stale and the draft is still what the user needs in order to
 			// act on the message. Refresh neither, and leave the editor open.
@@ -817,39 +998,125 @@ export function DatabaseTableView({
 			toast.error("The record wasn't fully updated", { description: incomplete.message });
 			return;
 		}
-		toast.success('Record updated successfully');
+		toastWriteSuccess('Record updated successfully', confirmedByReadBack ? 1 : undefined);
 	}, [refreshTable, refreshOpenRecord]);
 
+	// The global toast reports the failure. The editor stays open: its draft is what a retry needs.
+	const onWriteUnresolved = useCallback((error: unknown) => {
+		if (refreshesTableAfter(error)) {
+			void refreshTable();
+		}
+		if (refreshesOpenRecordAfter(error)) {
+			void refreshOpenRecord();
+		}
+	}, [refreshTable, refreshOpenRecord]);
+
+	const readBackKeys = useCallback(
+		(keys: unknown[], judge: (answer: unknown) => ReadBackVerdict) =>
+			primaryKey
+				? readBackByKeys(
+					{
+						instanceClient: instanceParams.instanceClient,
+						entityType: instanceParams.entityType,
+						databaseName,
+						tableName,
+						encoding: recordEncoding,
+						primaryKeyType: instanceTable?.attributes.find(({ attribute }) => attribute === primaryKey)?.type,
+						primaryKey,
+					},
+					keys,
+					judge,
+				)
+				: undefined,
+		[
+			primaryKey,
+			instanceParams.instanceClient,
+			instanceParams.entityType,
+			databaseName,
+			tableName,
+			recordEncoding,
+			instanceTable,
+		],
+	);
+	const readBackIgnored = useMemo(
+		() => [...SERVER_OWNED_ATTRIBUTES, ...(syntheticAttributes ?? []), ...blobAttributes],
+		[syntheticAttributes, blobAttributes],
+	);
+
 	const onRecordUpdate = useCallback((data: Record<string, unknown>[]) => {
+		const before = fetchedRecords;
 		updateTableRecords(
 			{
 				...instanceParams,
 				databaseName,
 				tableName,
 				records: data,
+				encoding: recordEncoding,
+				readBack: readBackKeys(
+					data.map((record) => record[primaryKey]),
+					(answer) => judgeMergeReadBack({ answer, sent: data, before, primaryKey, ignored: readBackIgnored }),
+				),
 			},
 			{
-				onSuccess: (response) => onWriteSettled(describeIncompleteUpdate(response, data.length)),
+				onSuccess: (response) =>
+					response === CONFIRMED_BY_READ_BACK
+						? onWriteSettled(undefined, true)
+						: onWriteSettled(describeIncompleteUpdate(response, data.length)),
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [updateTableRecords, instanceParams, databaseName, tableName, onWriteSettled]);
+	}, [
+		fetchedRecords,
+		updateTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+		readBackKeys,
+		primaryKey,
+		readBackIgnored,
+		onWriteSettled,
+		onWriteUnresolved,
+	]);
 
 	// The modal routes here only for an edit that removes an attribute; see
 	// `removedRecordAttributes`. Shares `isUpdateTableRecordsPending` with the update path, so the
 	// editor's Save and Delete stay disabled for either write.
 	const onRecordReplace = useCallback((records: Record<string, unknown>[]) => {
+		const before = fetchedRecords;
 		putTableRecords(
 			{
 				...instanceParams,
 				databaseName,
 				tableName,
 				records,
+				encoding: recordEncoding,
+				readBack: readBackKeys(
+					records.map((record) => record[primaryKey]),
+					(answer) => judgeReplaceReadBack({ answer, sent: records, before, primaryKey, ignored: readBackIgnored }),
+				),
 			},
 			{
-				onSuccess: (response) => onWriteSettled(describeIncompletePut(response, records.length)),
+				onSuccess: (response) =>
+					response === CONFIRMED_BY_READ_BACK
+						? onWriteSettled(undefined, true)
+						: onWriteSettled(describeIncompletePut(response, records.length)),
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [putTableRecords, instanceParams, databaseName, tableName, onWriteSettled]);
+	}, [
+		fetchedRecords,
+		putTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+		readBackKeys,
+		primaryKey,
+		readBackIgnored,
+		onWriteSettled,
+		onWriteUnresolved,
+	]);
 
 	const onDeleteRecord = useCallback((hashes: unknown[]) => {
 		deleteTableRecords(
@@ -858,10 +1125,13 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				hashValues: hashes,
+				encoding: recordEncoding,
+				readBack: readBackKeys(hashes, (answer) => judgeDeleteReadBack({ answer, keys: hashes, primaryKey })),
 			},
 			{
 				onSuccess: (response) => {
-					const incomplete = describeIncompleteDelete(response, hashes.length);
+					const confirmed = response === CONFIRMED_BY_READ_BACK;
+					const incomplete = confirmed ? undefined : describeIncompleteDelete(response, hashes.length);
 					if (incomplete?.wroteNothing) {
 						// The record is still there, so nothing is stale and the user needs it in front
 						// of them to act on the message -- the same call `onWriteSettled` makes for a
@@ -880,19 +1150,38 @@ export function DatabaseTableView({
 						toast.error("The record wasn't fully deleted", { description: incomplete.message });
 						return;
 					}
-					toast.success('Record deleted successfully');
+					toastWriteSuccess('Record deleted successfully', confirmed ? 1 : undefined);
 				},
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
+	}, [
+		deleteTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+		readBackKeys,
+		primaryKey,
+		refreshTable,
+		refreshOpenRecord,
+		onWriteUnresolved,
+	]);
 
 	// Bulk delete from the toolbar. Unlike the editor's single-record delete there is no record in
 	// front of the user to check against, so it confirms first; both read the answer the same way.
 	const onDeleteSelected = useCallback(() => {
+		if (pageEncoding === 'json' && visibleSelectedKeys.some(isRoundedNumberKey)) {
+			toast.error("Some selected records can't be deleted from here", {
+				description:
+					'Their primary key is a whole number past 2^53, which the table list may have rounded, so deleting by that value could remove a different record. Unselect them to delete the rest.',
+			});
+			return;
+		}
 		if (visibleSelectedKeys.length) {
 			setPendingConfirmation({ kind: 'deleteSelected', context: confirmationContext, hashValues: visibleSelectedKeys });
 		}
-	}, [visibleSelectedKeys, confirmationContext]);
+	}, [pageEncoding, visibleSelectedKeys, confirmationContext]);
 	// The question names the rows on screen; once a refetch moves them it names rows nobody can see.
 	if (
 		pendingConfirmation?.kind === 'deleteSelected'
@@ -908,6 +1197,8 @@ export function DatabaseTableView({
 				databaseName,
 				tableName,
 				hashValues,
+				encoding: recordEncoding,
+				readBack: readBackKeys(hashValues, (answer) => judgeDeleteReadBack({ answer, keys: hashValues, primaryKey })),
 			},
 			{
 				onSuccess: (response) => {
@@ -916,23 +1207,39 @@ export function DatabaseTableView({
 					// it cannot, in case one of them is a record the editor still has cached.
 					void refreshTable();
 					void refreshOpenRecord();
-					const incomplete = describeIncompleteDelete(response, hashValues.length);
+					const confirmed = response === CONFIRMED_BY_READ_BACK;
+					const incomplete = confirmed ? undefined : describeIncompleteDelete(response, hashValues.length);
 					if (incomplete) {
 						toast.error("The records weren't all deleted", { description: incomplete.message });
 						return;
 					}
-					toast.success(`${pluralize(hashValues.length, 'record', 'records')} deleted successfully`);
+					toastWriteSuccess(
+						`${pluralize(hashValues.length, 'record', 'records')} deleted successfully`,
+						confirmed ? hashValues.length : undefined,
+					);
 				},
+				onError: onWriteUnresolved,
 			},
 		);
-	}, [deleteTableRecords, instanceParams, databaseName, tableName, refreshTable, refreshOpenRecord]);
+	}, [
+		deleteTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+		readBackKeys,
+		primaryKey,
+		refreshTable,
+		refreshOpenRecord,
+		onWriteUnresolved,
+	]);
 
 	const onConfirmed = () => {
 		const confirmation = pendingConfirmation;
 		setPendingConfirmation(null);
 		switch (confirmation?.kind) {
 			case 'fullScan':
-				commitSearchConditions(confirmation.conditions, true, confirmation.formValues);
+				commitSearchConditions(confirmation.conditions, true, confirmation.formValues, confirmation.advanced);
 				return;
 			case 'cleanupOrphanBlobs':
 				cleanupOrphanBlobsNow();
@@ -952,8 +1259,9 @@ export function DatabaseTableView({
 		// With no usable primary key there's nothing to look up, so skip the (doomed) fetch; otherwise
 		// fetch the fresh record. Either way the modal can fall back to `clickedRow`.
 		setSelectedIds(primaryKeyValue == null ? null : [primaryKeyValue]);
+		setSelectedIdsEncoding(pageEncoding);
 		setOpenRowIndex(index);
-	}, [primaryKey, setClickedRow, setSelectedIds, setOpenRowIndex]);
+	}, [primaryKey, pageEncoding, setClickedRow, setSelectedIds, setSelectedIdsEncoding, setOpenRowIndex]);
 
 	const stepToRecord = useCallback((offset: -1 | 1) => {
 		if (openRowIndex === null || !pageRows) {
@@ -1152,7 +1460,18 @@ export function DatabaseTableView({
 						</Button>
 					)}
 
-					{filtersToggled && (
+					{hasKnownPrimaryKey && (
+						<Button
+							variant="ghost"
+							onClick={openAdvancedFilter}
+							disabled={schemaRelationshipsLoading || instanceDatabaseMapLoading}
+						>
+							<ListFilterIcon className="inline-block" />
+							{advancedFilterApplied ? 'Edit Advanced Filter' : 'Advanced Filter'}
+						</Button>
+					)}
+
+					{filtersToggled && !advancedFilterApplied && (
 						<Button
 							variant="ghost"
 							onClick={toggleFilterHelp}
@@ -1293,7 +1612,19 @@ export function DatabaseTableView({
 					</DropdownMenu>
 				</div>
 			</div>
-			{filtersToggled && filterHelpToggled && <FilterSyntaxHelp id="filter-syntax-help" />}
+			{filtersToggled && filterHelpToggled && !advancedFilterApplied && <FilterSyntaxHelp id="filter-syntax-help" />}
+			{filtersToggled && advancedFilterApplied && appliedSearchConditions && (
+				<button
+					type="button"
+					className="mx-4 mb-2 flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-left text-sm hover:bg-accent"
+					onClick={openAdvancedFilter}
+					title="Edit the filter"
+				>
+					<ListFilterIcon className="size-4 shrink-0" />
+					<span className="text-muted-foreground shrink-0">Filtered by</span>
+					<span className="truncate">{appliedFilterSummary}</span>
+				</button>
+			)}
 
 			<TableView<Record<string, unknown>>
 				primaryKey={primaryKey}
@@ -1323,7 +1654,7 @@ export function DatabaseTableView({
 						</p>
 					)}
 				isFetching={isFetching}
-				filtersToggled={filtersToggled}
+				filtersToggled={filtersToggled && !advancedFilterApplied}
 				columns={dataTableColumns}
 				columnVisibility={columnVisibility}
 				columnSizing={columnSizing}
@@ -1358,7 +1689,11 @@ export function DatabaseTableView({
 				primaryKey={primaryKey}
 				missingPrimaryKey={missingPrimaryKey}
 				recordUnavailable={recordUnavailable}
+				recordReadError={recordReadError}
+				keyTooLarge={keyTooLarge}
 				syntheticAttributes={syntheticAttributes}
+				blobAttributes={blobAttributes}
+				encoding={recordEncoding}
 				recordNavigation={recordNavigation}
 				data={editorRecords}
 				onFindSimilar={editorSeed && (() => setVectorSearch({ kind: 'record', seed: editorSeed }))}
@@ -1368,6 +1703,27 @@ export function DatabaseTableView({
 				isUpdateTableRecordsPending={isUpdateTableRecordsPending || isPutTableRecordsPending}
 				isDeleteTableRecordsPending={isDeleteTableRecordsPending}
 			/>
+			{advancedFilterSeed && (
+				<AdvancedFilterDialog
+					tableName={tableName}
+					initialFilters={advancedFilterSeed}
+					fields={advancedFilterFields}
+					schema={advancedFilterSchema}
+					onApply={applyAdvancedFilter}
+					onClear={appliedSearchConditions
+						? () => {
+							setAdvancedFilterSeed(null);
+							clearFilters();
+						}
+						: undefined}
+					onClose={() => {
+						setAdvancedFilterSeed(null);
+						if (pendingConfirmation?.kind === 'fullScan' && pendingConfirmation.advanced) {
+							setPendingConfirmation(null);
+						}
+					}}
+				/>
+			)}
 			<FullTextSearchDialog
 				open={isFullTextSearchOpen && fullTextIndexes.length > 0}
 				onOpenChange={setIsFullTextSearchOpen}
@@ -1447,4 +1803,12 @@ function describeConfirmation(
 			};
 		}
 	}
+}
+
+function toastWriteSuccess(title: string, confirmedByReadBack: number | undefined) {
+	if (confirmedByReadBack === undefined) {
+		toast.success(title);
+		return;
+	}
+	toast.success(title, { description: describeConfirmedByReadBack(confirmedByReadBack) });
 }

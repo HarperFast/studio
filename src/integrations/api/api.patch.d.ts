@@ -8,7 +8,7 @@ import {
 	SchemaRole,
 	SchemaUser,
 } from './api.gen';
-import { ENTERPRISE, SELF_SERVICE } from './orgType';
+import { ENTERPRISE, SELF_SERVICE, UNRESTRICTED } from './orgType';
 
 /*
  * Over time, it should be our goal to empty out this file. The types here should be described by our OpenAPI docs
@@ -55,12 +55,17 @@ export type StaffPermission =
 	| 'cluster:connectReadOnly'
 	| 'instance:read'
 	| 'instance:update'
+	| 'billing:read'
 	| 'billing:write'
 	| 'config:read'
 	| 'config:write'
 	| 'host:read'
 	| 'region:read'
 	| 'region:write'
+	| 'grant:read'
+	| 'grant:write'
+	| 'plan:read'
+	| 'plan:write'
 	| 'monitoringPolicy:write'
 	| 'user:read'
 	| 'user:status'
@@ -329,7 +334,13 @@ export interface OrganizationHarperVersion {
 }
 
 export interface Organization extends SchemaOrganization {
-	type: ENTERPRISE | SELF_SERVICE | string | undefined;
+	type: UNRESTRICTED | ENTERPRISE | SELF_SERVICE | string | undefined;
+	/**
+	 * Grants minted against this organization that no cluster has claimed yet — what the add-cluster
+	 * page offers as vouchers. Customer projection, claimable only (active and unbound), soonest
+	 * ending first. Absent on a central-manager that predates the field.
+	 */
+	unboundGrants?: ClusterGrant[];
 	harperVersions?: OrganizationHarperVersion[] | null;
 	// From central-manager#888: only the clusters with an instance still copying; absent when central manager can't say.
 	clusterSyncSummaries?: Record<string, ClusterSyncSummary>;
@@ -419,6 +430,8 @@ export type LocalRoleAttributePermissionAction = keyof Omit<LocalRoleAttributePe
 
 export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceFqdn' | 'recordLocks'> {
 	cluster: Cluster;
+	/** Reported disk usage on a managed instance. */
+	usedStorageGb?: number;
 	// Central manager writes null, not false, when it turns record locks off on a member.
 	recordLocks?: boolean | null;
 	// The generated schema marks this required, but central manager can list an instance without one.
@@ -444,11 +457,257 @@ export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceF
 	secretsKeyFingerprint?: string;
 }
 
+/** One row of a comp's shape. `regionId` is null for a self-hosted plan. */
+export interface GrantShapeEntry {
+	planId: string;
+	regionId: string | null;
+	/** An org region's units; absent means 1. */
+	quantity?: number;
+}
+
+/** What a promo code gives: money off the org's bills, or a free cluster of a fixed shape. */
+export type PromoKind = 'credit' | 'voucher';
+
+/** One code an organization redeemed, from `GET /PromoRedemption/?organizationId=` (central-manager#913). */
+export interface PromoRedemptionView {
+	code: string;
+	kind: PromoKind;
+	/**
+	 * CLAIMED while a redemption is still landing; FAILED when it never did (redeeming the code again resumes
+	 * it); EXPIRED is a credit whose use-by date passed.
+	 */
+	status: 'CLAIMED' | 'APPLIED' | 'EXPIRED' | 'FAILED';
+	redeemedAt: string;
+	creditCents?: number;
+	creditExpiresAt?: string;
+	/** Credit no invoice has spent yet. Null when central manager could not read it. */
+	remainingCents?: number | null;
+	expiredAt?: string | null;
+	grantId?: string | null;
+	shape?: GrantShapeEntry[] | null;
+	voucherEndsAt?: string | null;
+	voucherClaimed?: boolean;
+}
+
+/** A promo code as staff see it on `GET /Admin/PromoCode`, with its redemption totals. */
+export interface AdminPromoCode {
+	id: string;
+	kind: PromoKind;
+	redeemBy: string;
+	/** A soft cap: redemptions made at the same moment can go past it, which `overCap` reports. */
+	maxRedemptions: number | null;
+	disabledAt: string | null;
+	creditCents: number | null;
+	creditValidDays: number | null;
+	shape: GrantShapeEntry[] | null;
+	voucherDays: number | null;
+	campaign: string | null;
+	createdByUserId: string | null;
+	createdAt: string | null;
+	redemptions: number;
+	issuedCents: number;
+	expiredCents: number;
+	/** Credit not yet expired that no invoice has taken yet. */
+	liveCreditCents: number;
+	overCap: boolean;
+}
+
+/** One organization's redemption of a code, as `GET /Admin/PromoCode/:code` lists them in `redemptionList`. */
+export interface AdminPromoRedemption {
+	id: string;
+	organizationId: string;
+	organizationName: string | null;
+	redeemedByUserId: string | null;
+	redeemedByEmail: string | null;
+	redeemedAt: string;
+	status: PromoRedemptionView['status'];
+	creditCents?: number | null;
+	creditExpiresAt?: string | null;
+	/** Credit removed at its use-by date, plus any released afterwards; set once the redemption is EXPIRED. */
+	expiredCents?: number | null;
+	/** Credit no invoice has taken yet; 0 once EXPIRED. */
+	remainingCents?: number | null;
+	grantId?: string | null;
+	voucherEndsAt?: string | null;
+	/** The cluster that claimed the voucher; null while it is unclaimed. */
+	clusterId?: string | null;
+}
+
+export interface AdminPromoCodeDetail extends AdminPromoCode {
+	redemptionList: AdminPromoRedemption[];
+}
+
+/**
+ * A cluster's commercial terms, as projected for customers by central-manager. Returned on
+ * `GET /Cluster/:id` and on each cluster in `GET /Organization/:id`. Not in the generated OpenAPI
+ * types yet, so declared here (see the note at the top of this file).
+ *
+ * When no grant is live this carries the last finished one instead, so a suspended cluster can say
+ * what ended and when. Staff-only fields (reason, actor ids, origin) are deliberately not projected.
+ */
+export interface ClusterGrant {
+	id: string;
+	/**
+	 * purchased = self-serve, Stripe-invoiced; contracted = signed contract, billed offline (what an
+	 * unrestricted org derives); trial = clock-bounded; comped = admin-minted for a cluster, scoped to
+	 * plans and regions, never deleted at end; free = a $0 self-hosted plan, never invoiced.
+	 */
+	source: 'trial' | 'purchased' | 'contracted' | 'comped' | 'free' | string;
+	status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | string;
+	/**
+	 * Server-computed. Use this rather than deriving from `status`: an ACTIVE row past its `endsAt`
+	 * is not live until the expiry runner stamps it, so status alone reads as live when service
+	 * has already been withdrawn.
+	 */
+	isActive: boolean;
+	startsAt: string | null;
+	endsAt: string | null;
+	cycleAnchor: string | null;
+	/**
+	 * The rule that chose `cycleAnchor`: the day the grant started (anniversary), or the 1st of the
+	 * month (calendar). Null reads as anniversary. Only a contracted grant may be on the calendar.
+	 */
+	cadence?: 'anniversary' | 'calendar' | null;
+	/** `conversion-pending` is a bounded conversion window, not the customer's terms. */
+	expiryPolicy: 'consumer-trial' | 'enterprise-grace' | 'comped' | 'conversion-pending' | 'none' | null;
+	/** Last expiry-policy stage the runner applied; null before the first one. */
+	currentStage: ExpiryStage | null;
+	stageUpdatedAt: string | null;
+	/**
+	 * Trial only: when its first overage minted the one grace block. `endsAt` is then the sooner of
+	 * the original end and the end of the grace period — the usage was extended, the date may have
+	 * moved earlier.
+	 */
+	overageAt?: string | null;
+	/**
+	 * What an admin-issued grant covers, or null when unrestricted. Both are EXACT lists — an id not
+	 * named is not covered, with no family or size inference. A picker should offer exactly these.
+	 */
+	allowedPlanIds: string[] | null;
+	allowedRegionIds: string[] | null;
+	/**
+	 * A comp is for ONE exact cluster: these (plan, region) pairs, no more, no fewer. A claim must
+	 * match them exactly and any later plan change converts the cluster to paid. Null on every
+	 * other source, which scope through the allow-lists above.
+	 */
+	shape?: GrantShapeEntry[] | null;
+	/**
+	 * The whole expiry schedule with each stage's due date. Computed by central-manager on every
+	 * read, never stored, so editing a policy moves these immediately — don't cache them.
+	 *
+	 * Null when the policy has no stage table (`none`) or the grant has no usable `endsAt`. Length
+	 * varies by policy: `enterprise-grace` has five stages, `consumer-trial` four, `comped` three — read the array,
+	 * never assume a shape, and never infer the policy from `source`.
+	 */
+	timeline: ExpiryStageDue[] | null;
+	/**
+	 * Comp only: the customer chose to keep this plan, paying from `endsAt`. Null while they haven't. The key is
+	 * absent from a central manager that cannot schedule it (older, or the feature flag off), and only its presence
+	 * makes "Keep this plan" an offer.
+	 */
+	continueAsPaid?: { requestedAt: string } | null;
+}
+
+/**
+ * A raw ClusterGrant row as `GET /Admin/ClusterGrant/` returns it — the full table row, staff-only
+ * fields included, unlike the customer projection on Cluster. `isActive` and `timeline` are
+ * computed by central-manager on the customer projection and requested for the admin rows too;
+ * optional here so the page renders honestly against a CM that doesn't compute them yet.
+ */
+export interface AdminClusterGrant {
+	id: string;
+	organizationId: string;
+	/** Null = an unbound voucher the cluster-create flow later claims. */
+	clusterId: string | null;
+	source: ClusterGrant['source'];
+	status: ClusterGrant['status'];
+	origin?: 'derived' | 'admin' | null;
+	cadence?: ClusterGrant['cadence'];
+	startsAt: string | null;
+	cycleAnchor?: string | null;
+	endsAt: string | null;
+	expiryPolicy: ClusterGrant['expiryPolicy'];
+	currentStage: ExpiryStage | null;
+	stageUpdatedAt?: string | null;
+	allowedPlanIds?: string[] | null;
+	allowedRegionIds?: string[] | null;
+	/**
+	 * A comp is for ONE exact cluster: these (plan, region) pairs, no more, no fewer. A claim must
+	 * match them exactly and any later plan change converts the cluster to paid. Null on every
+	 * other source, which scope through the allow-lists above.
+	 */
+	shape?: GrantShapeEntry[] | null;
+	grantedByUserId?: string | null;
+	updatedByUserId?: string | null;
+	reason?: string | null;
+	createdAt?: string;
+	updatedAt?: string;
+	isActive?: boolean;
+	timeline?: ExpiryStageDue[] | null;
+	/**
+	 * When the cluster's earliest live usage block renews — a RENEWAL boundary, not a billing one:
+	 * comp and gift grants renew like anything else, they are simply never invoiced. Read by
+	 * central-manager off the live PurchasedBlocks, so a cluster whose region plans sit on different
+	 * periods reports the soonest, already capped at the grant's own end.
+	 *
+	 * Null when there is nothing to renew: an unbound voucher, a cluster with no live blocks, or a
+	 * trial — a trial's block expiry is the trial end, which its timeline already shows.
+	 */
+	nextCycleAt?: string | null;
+}
+
+/**
+ * GET /Admin/ExpiryPolicy — the expiry policy tables as central-manager runs them. Reference data:
+ * the tables are code (`editableAtRuntime: false`), served so admin surfaces can show a timeline's
+ * meaning without studio encoding any of it. `destructive` marks stages whose actions stop or
+ * delete the cluster; which actions those are stays server-side.
+ */
+export interface AdminExpiryPolicies {
+	editableAtRuntime: false;
+	policies: Record<string, AdminExpiryPolicyStage[]>;
+}
+
+export interface AdminExpiryPolicyStage {
+	stage: ExpiryStage;
+	/** Offset from the grant's endsAt; negative = before it. */
+	daysFromEnd: number;
+	/** Usage percentage that can trigger the stage early, when the policy sets one. */
+	orUsagePct?: number | null;
+	actions: string[];
+	destructive: boolean;
+}
+
+export interface ExpiryStageDue {
+	stage: ExpiryStage;
+	dueAt: string | null;
+	applied: boolean;
+}
+
+export type ExpiryStage = 'AWAITING_PLAN' | 'WARNED' | 'FINAL_WARNING' | 'GRACE' | 'SHUTDOWN' | 'DELETED';
+
 export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
 	// TODO: Can we return enums from the server to make this easier?
 	status?: string | 'PROVISIONING' | 'UPDATING' | 'RUNNING' | 'TERMINATING' | 'TERMINATED' | 'FAILED';
 	// Use the patched Instance (adds status + safeMode) rather than the raw generated shape.
 	instances?: Instance[];
+	/** The governing grant, or null for a cluster that never had one (self-hosted, or pre-grant). */
+	grant?: ClusterGrant | null;
+	/** `purchased` once staff move this cluster of an unrestricted organization onto paid terms (central-manager#890). */
+	commercialSource?: string | null;
+	/** PLAN_ENDED or PAYMENT_FAILED once service was deliberately withdrawn. Distinguishes that stop from a user stop. */
+	suspendedReason?: string | null;
+	/** Who last ran a container op: a user id, or a central-manager actor such as `unpaid-invoices`. */
+	lastContainerActionBy?: string | null;
+	/**
+	 * A trial->paid conversion in flight: APPLYING while the server starts the cluster and lands the
+	 * plan, FAILED if it did not land, null when none is in flight (a completed conversion looks the
+	 * same as a cluster that never converted). Best-effort — FAILED is reliable, but a missing marker
+	 * on a cluster whose grant is still `conversion-pending` means "probably still applying", never
+	 * success.
+	 */
+	conversionState?: 'APPLYING' | 'FAILED' | null;
+	/** From the cluster's plan, even one the catalogue no longer lists; null without a plan. Absent on an older central manager. */
+	deploymentType?: 'colocated' | 'dedicated' | 'self-hosted' | null;
 	plans?: RegionPlan[];
 	// The job the cluster was created for (a Studio `CLUSTER_PRESETS` id); absent or null for a blank cluster.
 	// Being added to central-manager; not yet in the generated OpenAPI schema.
@@ -463,7 +722,8 @@ export interface ClusterSyncSummary {
 	progress?: number;
 }
 
-export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans'> {
+// Every cluster renews; central manager ignores `autoRenew`, so it is never sent.
+export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans' | 'autoRenew'> {
 	/**
 	 * Cluster-wide record locks (Harper 5.3.0+, not self-hosted). On create, `true` opts in. An update
 	 * sends it alone: central manager answers 400 when `name`, `regionPlans`, `version`, `domainIds`
@@ -473,7 +733,17 @@ export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans'> 
 	regionPlans: ClusterUpsertRegionPlan[];
 	skipGtmWait?: boolean;
 	version?: string;
+	/**
+	 * Unbound grant to claim for the new cluster, binding it in place of a payment method. Accepted
+	 * by POST /Cluster (validation.js) but absent from the generated spec. Create only.
+	 */
+	grantId?: string;
 	preset?: string;
+	/**
+	 * Edit only: keep a comp's plan, paid from the comp's end. Central manager acts on it only when the request's
+	 * regions, plans and units (and, self-hosted, instances) equal the cluster's, and answers 400 otherwise.
+	 */
+	continueAsPaid?: true;
 }
 
 export interface InstanceDatabaseMap {

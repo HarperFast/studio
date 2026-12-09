@@ -106,11 +106,10 @@ test('paid creation preserves its values through billing and submits once', asyn
 	await page.getByRole('button', { name: 'Create New Cluster' }).click();
 	await expect.poll(() => payloads).toEqual([{
 		abbreviatedName: 'preview-cluster',
-		autoRenew: true,
 		name: 'Preview Cluster',
 		version: '5.2.13',
 		organizationId: 'org-fixture',
-		regionPlans: [{ autoRenew: true, planId: 'shared', regionId: 'us-1' }],
+		regionPlans: [{ planId: 'shared', regionId: 'us-1' }],
 	}]);
 	await expect(page.getByRole('button', { name: 'Create New Cluster' })).toBeEnabled();
 	expect(payloads).toHaveLength(1);
@@ -209,13 +208,11 @@ test('self-hosted creation keeps instance connection settings and skips billing'
 	await page.getByLabel('Operations API Port').fill('9925');
 	await page.getByRole('button', { name: 'Create New Cluster' }).click();
 	await expect.poll(() => payload).toEqual({
-		autoRenew: true,
 		fqdn: 'cluster.example.test',
 		name: 'Self Hosted',
 		version: '5.2.13',
 		organizationId: 'org-fixture',
 		regionPlans: [{
-			autoRenew: true,
 			instanceFqdn: 'node.example.test',
 			operationsApiPort: 9925,
 			operationsApiSecure: true,
@@ -243,7 +240,7 @@ test('hosted editing retains its restricted identity and submits only capacity c
 	await expect(page.getByRole('complementary', { name: 'Price summary' })).toContainText('$500.00');
 	await page.getByRole('button', { name: 'Edit Cluster', exact: true }).click();
 	await expect.poll(() => payloads).toEqual([{
-		regionPlans: [{ autoRenew: true, planId: 'large', regionId: 'us-1' }],
+		regionPlans: [{ planId: 'large', regionId: 'us-1' }],
 	}]);
 });
 
