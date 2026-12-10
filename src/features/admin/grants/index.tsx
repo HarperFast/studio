@@ -148,15 +148,12 @@ export function GrantsAdminIndex() {
 
 	// An older central-manager ignores `search` and sends no echo of it.
 	const serverSearches = report?.search !== undefined;
-	// The rows on screen are still the previous answer: typed text not yet sent, or a request in flight.
-	const pending = isPlaceholderData || requestedSearch !== searchText;
-	const searchedOnServer = serverSearches && !pending;
-	const searching = serverSearches && pending;
-	const noGrantsAtAll = !isError && !isLoading && !pending && (!grants || grants.length === 0) && source === ANY
+	const searching = isPlaceholderData || (serverSearches && requestedSearch !== searchText);
+	const noGrantsAtAll = !isError && !isLoading && !searching && (!grants || grants.length === 0) && source === ANY
 		&& status === ANY && !searchText;
 
 	const filtered = useMemo(() => {
-		if (searchedOnServer) { return grants ?? []; }
+		if (serverSearches) { return grants ?? []; }
 		const q = searchText;
 		return (grants ?? [])
 			.filter((g) =>
@@ -172,7 +169,7 @@ export function GrantsAdminIndex() {
 			);
 		// No client sort: the server orders the whole filtered set before capping, and re-sorting
 		// here by endsAt would silently undo the next-due ordering it does not know about.
-	}, [grants, searchText, searchedOnServer, orgNameById]);
+	}, [grants, searchText, serverSearches, orgNameById]);
 
 	return (
 		<div className="max-w-6xl">
@@ -268,7 +265,7 @@ export function GrantsAdminIndex() {
 								? !searching && (
 									<p className="text-sm text-muted-foreground">
 										No grants match the current filters.
-										{report?.truncated && !searchedOnServer
+										{report?.truncated && !serverSearches
 											&& " A matching grant may exist past the server's limit — narrow the source or status filters and try again."}
 									</p>
 								)
