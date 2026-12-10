@@ -8,8 +8,9 @@ import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { PricingTable } from '@/features/admin/components/PricingTable';
 import { formatOrgLabel, getOrganizationsQueryOptions } from '@/features/admin/regions/queries/getOrganizations';
 import { useStaffPermission } from '@/hooks/useAuth';
+import { useDebounce } from '@/hooks/useDebounce';
 import { AdminClusterGrant, ClusterGrant } from '@/integrations/api/api.patch';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowUpIcon, PencilIcon, PlusIcon } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
@@ -124,12 +125,18 @@ export function GrantsAdminIndex() {
 	const canWriteGrants = useStaffPermission('grant:write');
 	// Switching a cluster to paid charges the customer's card, so it also needs billing:write.
 	const canBill = useStaffPermission('billing:write');
-	// Source and status narrow on the server, so the page stops fetching the world at fleet scale.
-	const { data: report, isLoading, isError, error } = useQuery(getGrantsQueryOptions({
-		source: source === ANY ? undefined : source,
-		status: status === ANY ? undefined : status,
-		order,
-	}));
+	const searchText = search.trim().toLowerCase();
+	const requestedSearch = useDebounce(searchText, 300);
+	const { data: report, isLoading, isError, error, isPlaceholderData } = useQuery({
+		...getGrantsQueryOptions({
+			source: source === ANY ? undefined : source,
+			status: status === ANY ? undefined : status,
+			order,
+			search: requestedSearch || undefined,
+		}),
+		// Without this the rows give way to the loading line on every search.
+		placeholderData: keepPreviousData,
+	});
 	const { data: orgResult } = useQuery(getOrganizationsQueryOptions());
 	const grants = report?.grants;
 
@@ -138,8 +145,14 @@ export function GrantsAdminIndex() {
 		[orgResult],
 	);
 
+	const serverSearches = report?.search !== undefined;
+	const searching = isPlaceholderData || (serverSearches && requestedSearch !== searchText);
+	const noGrantsAtAll = !isError && !isLoading && !searching && (!grants || grants.length === 0) && source === ANY
+		&& status === ANY && !searchText;
+
 	const filtered = useMemo(() => {
-		const q = search.trim().toLowerCase();
+		if (serverSearches) { return grants ?? []; }
+		const q = searchText;
 		return (grants ?? [])
 			.filter((g) =>
 				!q
@@ -154,7 +167,7 @@ export function GrantsAdminIndex() {
 			);
 		// No client sort: the server orders the whole filtered set before capping, and re-sorting
 		// here by endsAt would silently undo the next-due ordering it does not know about.
-	}, [grants, search, orgNameById]);
+	}, [grants, searchText, serverSearches, orgNameById]);
 
 	return (
 		<div className="max-w-6xl">
@@ -175,11 +188,45 @@ export function GrantsAdminIndex() {
 			</div>
 
 			<div className="mt-6">
+				{/* Outside the result below, so a failed search leaves the filters there to change. */}
+				{!noGrantsAtAll && (
+					<div className="mb-3 flex flex-wrap items-center gap-2">
+						<Input
+							value={search}
+							onChange={(e) => setSearch(e.target.value)}
+							placeholder="Filter by grant, cluster, organization, or reason…"
+							aria-label="Filter grants"
+							className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
+						/>
+						<Select value={source} onValueChange={setSource}>
+							<SelectTrigger className="w-36" aria-label="Filter by source">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectGroup>
+									<SelectItem value={ANY}>Any source</SelectItem>
+									{SOURCES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+								</SelectGroup>
+							</SelectContent>
+						</Select>
+						<Select value={status} onValueChange={setStatus}>
+							<SelectTrigger className="w-36" aria-label="Filter by status">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectGroup>
+									<SelectItem value={ANY}>Any status</SelectItem>
+									{STATUSES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+								</SelectGroup>
+							</SelectContent>
+						</Select>
+					</div>
+				)}
 				{isLoading
 					? <p className="text-sm text-muted-foreground">Loading grants…</p>
 					: isError
 					? <AdminLoadError what="grants" error={error} permissions={['grant:read']} />
-					: (!grants || grants.length === 0) && source === ANY && status === ANY
+					: noGrantsAtAll
 					? (
 						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
 							No grants yet.
@@ -187,39 +234,10 @@ export function GrantsAdminIndex() {
 					)
 					: (
 						<>
-							<div className="mb-3 flex flex-wrap items-center gap-2">
-								<Input
-									value={search}
-									onChange={(e) => setSearch(e.target.value)}
-									placeholder="Filter by grant, cluster, organization, or reason…"
-									aria-label="Filter grants"
-									className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
-								/>
-								<Select value={source} onValueChange={setSource}>
-									<SelectTrigger className="w-36" aria-label="Filter by source">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectGroup>
-											<SelectItem value={ANY}>Any source</SelectItem>
-											{SOURCES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-										</SelectGroup>
-									</SelectContent>
-								</Select>
-								<Select value={status} onValueChange={setStatus}>
-									<SelectTrigger className="w-36" aria-label="Filter by status">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectGroup>
-											<SelectItem value={ANY}>Any status</SelectItem>
-											{STATUSES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-										</SelectGroup>
-									</SelectContent>
-								</Select>
-							</div>
 							<p className="mb-4 text-sm text-muted-foreground" aria-live="polite">
-								{filtered.length === (report?.returned ?? 0)
+								{searching
+									? 'Searching…'
+									: filtered.length === (report?.returned ?? 0)
 									? `${filtered.length} ${filtered.length === 1 ? 'grant' : 'grants'}`
 									: `${filtered.length} of ${report?.returned} ${report?.returned === 1 ? 'grant' : 'grants'}`}
 							</p>
@@ -236,16 +254,16 @@ export function GrantsAdminIndex() {
 								>
 									<span className="font-medium">This list is incomplete.</span> {report.matched != null
 										? `Showing ${report.returned} of ${report.matched} matching grants.`
-										: `The server returned ${report.returned} grants and stopped there.`}{' '}
-									The filter box only searches the ones that loaded, so a grant that exists can look missing. Narrow the
-									source or status filters to see the rest.
+										: `The server returned ${report.returned} grants and stopped there.`} {serverSearches
+										? 'Search, or narrow the source or status filters, to find the rest.'
+										: 'The filter box only searches the ones that loaded, so a grant that exists can look missing. Narrow the source or status filters to see the rest.'}
 								</p>
 							)}
 							{filtered.length === 0
-								? (
+								? !searching && (
 									<p className="text-sm text-muted-foreground">
 										No grants match the current filters.
-										{report?.truncated
+										{report?.truncated && !serverSearches
 											&& " A matching grant may exist past the server's limit — narrow the source or status filters and try again."}
 									</p>
 								)
