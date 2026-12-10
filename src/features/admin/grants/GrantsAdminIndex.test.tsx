@@ -15,6 +15,7 @@ const requestedFilters = vi.fn();
 // False stands in for a central-manager that predates server-side search: it ignores the text and
 // echoes nothing.
 let serverSearches = true;
+let failSearches = false;
 // Off by default, as the rest of the file expects; a test that needs the edit button turns it on.
 let canWriteGrants = false;
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
@@ -33,6 +34,7 @@ vi.mock('./queries/getGrants', () => ({
 		],
 		queryFn: async () => {
 			requestedFilters(filters);
+			if (failSearches && filters.search) { throw new Error('search failed'); }
 			// `matched` is omitted entirely when matchedTotal is null, standing in for a
 			// central-manager that predates the field.
 			return {
@@ -64,6 +66,7 @@ afterEach(() => {
 	truncated = false;
 	matchedTotal = undefined;
 	serverSearches = true;
+	failSearches = false;
 	requestedFilters.mockClear();
 });
 
@@ -323,12 +326,10 @@ describe('GrantsAdminIndex', () => {
 
 	const typeFilter = async (text: string) => {
 		fireEvent.change(screen.getByLabelText('Filter grants'), { target: { value: text } });
-		// Past the debounce, then the refetch.
 		await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
 		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 	};
 
-	// The server matches before its row limit; the loaded rows are only a sample of a long list.
 	it('sends the typed text to the server, trimmed and lowercased', async () => {
 		await mount([grant({})]);
 		await typeFilter('  Harper Documentation ');
@@ -350,12 +351,14 @@ describe('GrantsAdminIndex', () => {
 		expect(screen.getByText('2 grants')).toBeTruthy();
 	});
 
-	it('keeps the filter box in place while a search is in flight', async () => {
+	it('keeps the filters on the page when a search fails', async () => {
 		await mount([grant({})]);
 		const box = screen.getByLabelText('Filter grants');
-		fireEvent.change(box, { target: { value: 'acme' } });
-		await act(() => new Promise((resolve) => setTimeout(resolve, 320)));
+		failSearches = true;
+		await typeFilter('acme');
+		expect(screen.queryByText('cgr-a')).toBeNull();
 		expect(screen.getByLabelText('Filter grants')).toBe(box);
+		expect(screen.getByLabelText('Filter by source')).toBeTruthy();
 	});
 
 	it('tells an older server apart and says its search covers only the loaded rows', async () => {

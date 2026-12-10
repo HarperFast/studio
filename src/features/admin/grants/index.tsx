@@ -135,7 +135,7 @@ export function GrantsAdminIndex() {
 			order,
 			search: requestedSearch || undefined,
 		}),
-		// Without this each keystroke swaps the page for its loading state and unmounts the filter box.
+		// Without this the rows give way to the loading line on every search.
 		placeholderData: keepPreviousData,
 	});
 	const { data: orgResult } = useQuery(getOrganizationsQueryOptions());
@@ -148,8 +148,9 @@ export function GrantsAdminIndex() {
 
 	// An older central-manager ignores `search` and sends no echo of it.
 	const serverSearches = report?.search !== undefined;
-	// False while a newer search is in flight too, so the rows on screen narrow as the text is typed.
 	const searchedOnServer = report?.search === searchText;
+	const noGrantsAtAll = !isError && (!grants || grants.length === 0) && source === ANY && status === ANY
+		&& !searchText && !report?.search;
 
 	const filtered = useMemo(() => {
 		if (searchedOnServer) { return grants ?? []; }
@@ -189,11 +190,45 @@ export function GrantsAdminIndex() {
 			</div>
 
 			<div className="mt-6">
+				{/* Outside the result below, so a failed search leaves the filters there to change. */}
+				{!isLoading && !noGrantsAtAll && (
+					<div className="mb-3 flex flex-wrap items-center gap-2">
+						<Input
+							value={search}
+							onChange={(e) => setSearch(e.target.value)}
+							placeholder="Filter by grant, cluster, organization, or reason…"
+							aria-label="Filter grants"
+							className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
+						/>
+						<Select value={source} onValueChange={setSource}>
+							<SelectTrigger className="w-36" aria-label="Filter by source">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectGroup>
+									<SelectItem value={ANY}>Any source</SelectItem>
+									{SOURCES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+								</SelectGroup>
+							</SelectContent>
+						</Select>
+						<Select value={status} onValueChange={setStatus}>
+							<SelectTrigger className="w-36" aria-label="Filter by status">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectGroup>
+									<SelectItem value={ANY}>Any status</SelectItem>
+									{STATUSES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+								</SelectGroup>
+							</SelectContent>
+						</Select>
+					</div>
+				)}
 				{isLoading
 					? <p className="text-sm text-muted-foreground">Loading grants…</p>
 					: isError
 					? <AdminLoadError what="grants" error={error} permissions={['grant:read']} />
-					: (!grants || grants.length === 0) && source === ANY && status === ANY && !searchText && !report?.search
+					: noGrantsAtAll
 					? (
 						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
 							No grants yet.
@@ -201,37 +236,6 @@ export function GrantsAdminIndex() {
 					)
 					: (
 						<>
-							<div className="mb-3 flex flex-wrap items-center gap-2">
-								<Input
-									value={search}
-									onChange={(e) => setSearch(e.target.value)}
-									placeholder="Filter by grant, cluster, organization, or reason…"
-									aria-label="Filter grants"
-									className="w-full sm:min-w-56 sm:max-w-md sm:flex-1"
-								/>
-								<Select value={source} onValueChange={setSource}>
-									<SelectTrigger className="w-36" aria-label="Filter by source">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectGroup>
-											<SelectItem value={ANY}>Any source</SelectItem>
-											{SOURCES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-										</SelectGroup>
-									</SelectContent>
-								</Select>
-								<Select value={status} onValueChange={setStatus}>
-									<SelectTrigger className="w-36" aria-label="Filter by status">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectGroup>
-											<SelectItem value={ANY}>Any status</SelectItem>
-											{STATUSES.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
-										</SelectGroup>
-									</SelectContent>
-								</Select>
-							</div>
 							<p className="mb-4 text-sm text-muted-foreground" aria-live="polite">
 								{filtered.length === (report?.returned ?? 0)
 									? `${filtered.length} ${filtered.length === 1 ? 'grant' : 'grants'}`
