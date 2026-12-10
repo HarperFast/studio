@@ -128,7 +128,7 @@ export function GrantsAdminIndex() {
 	const searchText = search.trim().toLowerCase();
 	const requestedSearch = useDebounce(searchText, 300);
 	// Every filter narrows on the server, before its row limit: a grant past the limit is still found.
-	const { data: report, isLoading, isError, error } = useQuery({
+	const { data: report, isLoading, isError, error, isPlaceholderData } = useQuery({
 		...getGrantsQueryOptions({
 			source: source === ANY ? undefined : source,
 			status: status === ANY ? undefined : status,
@@ -148,9 +148,12 @@ export function GrantsAdminIndex() {
 
 	// An older central-manager ignores `search` and sends no echo of it.
 	const serverSearches = report?.search !== undefined;
-	const searchedOnServer = report?.search === searchText;
-	const noGrantsAtAll = !isError && (!grants || grants.length === 0) && source === ANY && status === ANY
-		&& !searchText && !report?.search;
+	// The rows on screen are still the previous answer: typed text not yet sent, or a request in flight.
+	const pending = isPlaceholderData || requestedSearch !== searchText;
+	const searchedOnServer = serverSearches && !pending;
+	const searching = serverSearches && pending;
+	const noGrantsAtAll = !isError && !isLoading && !pending && (!grants || grants.length === 0) && source === ANY
+		&& status === ANY && !searchText;
 
 	const filtered = useMemo(() => {
 		if (searchedOnServer) { return grants ?? []; }
@@ -191,7 +194,7 @@ export function GrantsAdminIndex() {
 
 			<div className="mt-6">
 				{/* Outside the result below, so a failed search leaves the filters there to change. */}
-				{!isLoading && !noGrantsAtAll && (
+				{!noGrantsAtAll && (
 					<div className="mb-3 flex flex-wrap items-center gap-2">
 						<Input
 							value={search}
@@ -237,7 +240,9 @@ export function GrantsAdminIndex() {
 					: (
 						<>
 							<p className="mb-4 text-sm text-muted-foreground" aria-live="polite">
-								{filtered.length === (report?.returned ?? 0)
+								{searching
+									? 'Searching…'
+									: filtered.length === (report?.returned ?? 0)
 									? `${filtered.length} ${filtered.length === 1 ? 'grant' : 'grants'}`
 									: `${filtered.length} of ${report?.returned} ${report?.returned === 1 ? 'grant' : 'grants'}`}
 							</p>
@@ -260,7 +265,7 @@ export function GrantsAdminIndex() {
 								</p>
 							)}
 							{filtered.length === 0
-								? (
+								? !searching && (
 									<p className="text-sm text-muted-foreground">
 										No grants match the current filters.
 										{report?.truncated && !searchedOnServer

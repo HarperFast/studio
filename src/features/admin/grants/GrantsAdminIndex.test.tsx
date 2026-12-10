@@ -351,6 +351,29 @@ describe('GrantsAdminIndex', () => {
 		expect(screen.getByText('2 grants')).toBeTruthy();
 	});
 
+	// The rows on screen are the previous answer until the server replies; "no grants match" would
+	// be a claim about a search that has not run.
+	it('says it is searching, not that nothing matches, until the server answers', async () => {
+		await mount([grant({ id: 'cgr-one' })]);
+		fireEvent.change(screen.getByLabelText('Filter grants'), { target: { value: 'past-the-limit' } });
+		await act(() => null);
+		expect(screen.getByText('Searching…')).toBeTruthy();
+		expect(screen.queryByText(/No grants match/)).toBeNull();
+	});
+
+	it('keeps the filters while a search made after a failed one loads', async () => {
+		await mount([grant({})]);
+		const box = screen.getByLabelText('Filter grants');
+		failSearches = true;
+		await typeFilter('acme');
+		failSearches = false;
+		fireEvent.change(box, { target: { value: 'acm' } });
+		await act(() => new Promise((resolve) => setTimeout(resolve, 310)));
+		expect(screen.getByLabelText('Filter grants')).toBe(box);
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(screen.getByText('cgr-a')).toBeTruthy();
+	});
+
 	it('keeps the filters on the page when a search fails', async () => {
 		await mount([grant({})]);
 		const box = screen.getByLabelText('Filter grants');
