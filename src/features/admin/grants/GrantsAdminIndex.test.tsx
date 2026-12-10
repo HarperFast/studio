@@ -16,6 +16,7 @@ const requestedFilters = vi.fn();
 // echoes nothing.
 let serverSearches = true;
 let failSearches = false;
+let failAll = false;
 // Off by default, as the rest of the file expects; a test that needs the edit button turns it on.
 let canWriteGrants = false;
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
@@ -34,7 +35,7 @@ vi.mock('./queries/getGrants', () => ({
 		],
 		queryFn: async () => {
 			requestedFilters(filters);
-			if (failSearches && filters.search) { throw new Error('search failed'); }
+			if (failAll || (failSearches && filters.search)) { throw new Error('search failed'); }
 			// `matched` is omitted entirely when matchedTotal is null, standing in for a
 			// central-manager that predates the field.
 			return {
@@ -67,6 +68,7 @@ afterEach(() => {
 	matchedTotal = undefined;
 	serverSearches = true;
 	failSearches = false;
+	failAll = false;
 	requestedFilters.mockClear();
 });
 
@@ -372,6 +374,12 @@ describe('GrantsAdminIndex', () => {
 		expect(screen.getByLabelText('Filter grants')).toBe(box);
 		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 		expect(screen.getByText('cgr-a')).toBeTruthy();
+	});
+
+	it('offers no filters when the page itself could not load', async () => {
+		failAll = true;
+		await mount([grant({})]);
+		expect(screen.queryByLabelText('Filter grants')).toBeNull();
 	});
 
 	it('keeps the filters on the page when a search fails', async () => {
