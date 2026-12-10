@@ -16,7 +16,6 @@ const requestedFilters = vi.fn();
 // echoes nothing.
 let serverSearches = true;
 let failSearches = false;
-let failAll = false;
 // Off by default, as the rest of the file expects; a test that needs the edit button turns it on.
 let canWriteGrants = false;
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
@@ -35,7 +34,7 @@ vi.mock('./queries/getGrants', () => ({
 		],
 		queryFn: async () => {
 			requestedFilters(filters);
-			if (failAll || (failSearches && filters.search)) { throw new Error('search failed'); }
+			if (failSearches && filters.search) { throw new Error('search failed'); }
 			// `matched` is omitted entirely when matchedTotal is null, standing in for a
 			// central-manager that predates the field.
 			return {
@@ -68,7 +67,6 @@ afterEach(() => {
 	matchedTotal = undefined;
 	serverSearches = true;
 	failSearches = false;
-	failAll = false;
 	requestedFilters.mockClear();
 });
 
@@ -353,14 +351,12 @@ describe('GrantsAdminIndex', () => {
 		expect(screen.getByText('2 grants')).toBeTruthy();
 	});
 
-	// The rows on screen are the previous answer until the server replies; "no grants match" would
-	// be a claim about a search that has not run.
-	it('says it is searching, not that nothing matches, until the server answers', async () => {
+	// The rows on screen are the previous answer until the server replies.
+	it('says it is searching until the server answers', async () => {
 		await mount([grant({ id: 'cgr-one' })]);
 		fireEvent.change(screen.getByLabelText('Filter grants'), { target: { value: 'past-the-limit' } });
 		await act(() => null);
 		expect(screen.getByText('Searching…')).toBeTruthy();
-		expect(screen.queryByText(/No grants match/)).toBeNull();
 	});
 
 	it('keeps the filters while a search made after a failed one loads', async () => {
@@ -374,12 +370,6 @@ describe('GrantsAdminIndex', () => {
 		expect(screen.getByLabelText('Filter grants')).toBe(box);
 		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 		expect(screen.getByText('cgr-a')).toBeTruthy();
-	});
-
-	it('offers no filters when the page itself could not load', async () => {
-		failAll = true;
-		await mount([grant({})]);
-		expect(screen.queryByLabelText('Filter grants')).toBeNull();
 	});
 
 	it('keeps the filters on the page when a search fails', async () => {

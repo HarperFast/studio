@@ -145,11 +145,8 @@ export function GrantsAdminIndex() {
 		[orgResult],
 	);
 
-	// An older central-manager ignores `search` and sends no echo of it.
 	const serverSearches = report?.search !== undefined;
 	const searching = isPlaceholderData || (serverSearches && requestedSearch !== searchText);
-	// The page's opening request failing is not something a filter can recover from.
-	const failedUnfiltered = isError && !searchText && !requestedSearch && source === ANY && status === 'ACTIVE';
 	const noGrantsAtAll = !isError && !isLoading && !searching && (!grants || grants.length === 0) && source === ANY
 		&& status === ANY && !searchText;
 
@@ -192,7 +189,7 @@ export function GrantsAdminIndex() {
 
 			<div className="mt-6">
 				{/* Outside the result below, so a failed search leaves the filters there to change. */}
-				{!noGrantsAtAll && !failedUnfiltered && (
+				{!noGrantsAtAll && (
 					<div className="mb-3 flex flex-wrap items-center gap-2">
 						<Input
 							value={search}
