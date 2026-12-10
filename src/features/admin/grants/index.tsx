@@ -8,8 +8,9 @@ import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { PricingTable } from '@/features/admin/components/PricingTable';
 import { formatOrgLabel, getOrganizationsQueryOptions } from '@/features/admin/regions/queries/getOrganizations';
 import { useStaffPermission } from '@/hooks/useAuth';
+import { useDebounce } from '@/hooks/useDebounce';
 import { AdminClusterGrant, ClusterGrant } from '@/integrations/api/api.patch';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowUpIcon, PencilIcon, PlusIcon } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
@@ -124,12 +125,19 @@ export function GrantsAdminIndex() {
 	const canWriteGrants = useStaffPermission('grant:write');
 	// Switching a cluster to paid charges the customer's card, so it also needs billing:write.
 	const canBill = useStaffPermission('billing:write');
-	// Source and status narrow on the server, so the page stops fetching the world at fleet scale.
-	const { data: report, isLoading, isError, error } = useQuery(getGrantsQueryOptions({
-		source: source === ANY ? undefined : source,
-		status: status === ANY ? undefined : status,
-		order,
-	}));
+	const searchText = search.trim().toLowerCase();
+	const requestedSearch = useDebounce(searchText, 300);
+	// Every filter narrows on the server, before its row limit: a grant past the limit is still found.
+	const { data: report, isLoading, isError, error } = useQuery({
+		...getGrantsQueryOptions({
+			source: source === ANY ? undefined : source,
+			status: status === ANY ? undefined : status,
+			order,
+			search: requestedSearch || undefined,
+		}),
+		// Without this each keystroke swaps the page for its loading state and unmounts the filter box.
+		placeholderData: keepPreviousData,
+	});
 	const { data: orgResult } = useQuery(getOrganizationsQueryOptions());
 	const grants = report?.grants;
 
@@ -138,8 +146,14 @@ export function GrantsAdminIndex() {
 		[orgResult],
 	);
 
+	// An older central-manager ignores `search` and sends no echo of it.
+	const serverSearches = report?.search !== undefined;
+	// False while a newer search is in flight too, so the rows on screen narrow as the text is typed.
+	const searchedOnServer = report?.search === searchText;
+
 	const filtered = useMemo(() => {
-		const q = search.trim().toLowerCase();
+		if (searchedOnServer) { return grants ?? []; }
+		const q = searchText;
 		return (grants ?? [])
 			.filter((g) =>
 				!q
@@ -154,7 +168,7 @@ export function GrantsAdminIndex() {
 			);
 		// No client sort: the server orders the whole filtered set before capping, and re-sorting
 		// here by endsAt would silently undo the next-due ordering it does not know about.
-	}, [grants, search, orgNameById]);
+	}, [grants, searchText, searchedOnServer, orgNameById]);
 
 	return (
 		<div className="max-w-6xl">
@@ -179,7 +193,7 @@ export function GrantsAdminIndex() {
 					? <p className="text-sm text-muted-foreground">Loading grants…</p>
 					: isError
 					? <AdminLoadError what="grants" error={error} permissions={['grant:read']} />
-					: (!grants || grants.length === 0) && source === ANY && status === ANY
+					: (!grants || grants.length === 0) && source === ANY && status === ANY && !searchText && !report?.search
 					? (
 						<p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
 							No grants yet.
@@ -236,16 +250,16 @@ export function GrantsAdminIndex() {
 								>
 									<span className="font-medium">This list is incomplete.</span> {report.matched != null
 										? `Showing ${report.returned} of ${report.matched} matching grants.`
-										: `The server returned ${report.returned} grants and stopped there.`}{' '}
-									The filter box only searches the ones that loaded, so a grant that exists can look missing. Narrow the
-									source or status filters to see the rest.
+										: `The server returned ${report.returned} grants and stopped there.`} {serverSearches
+										? 'Search, or narrow the source or status filters, to find the rest.'
+										: 'The filter box only searches the ones that loaded, so a grant that exists can look missing. Narrow the source or status filters to see the rest.'}
 								</p>
 							)}
 							{filtered.length === 0
 								? (
 									<p className="text-sm text-muted-foreground">
 										No grants match the current filters.
-										{report?.truncated
+										{report?.truncated && !searchedOnServer
 											&& " A matching grant may exist past the server's limit — narrow the source or status filters and try again."}
 									</p>
 								)

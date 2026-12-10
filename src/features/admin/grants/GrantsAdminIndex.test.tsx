@@ -12,6 +12,9 @@ let grantRows: AdminClusterGrant[] = [];
 let truncated = false;
 let matchedTotal: number | null | undefined;
 const requestedFilters = vi.fn();
+// False stands in for a central-manager that predates server-side search: it ignores the text and
+// echoes nothing.
+let serverSearches = true;
 // Off by default, as the rest of the file expects; a test that needs the edit button turns it on.
 let canWriteGrants = false;
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
@@ -19,13 +22,14 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	useStaffPermission: () => canWriteGrants,
 }));
 vi.mock('./queries/getGrants', () => ({
-	getGrantsQueryOptions: (filters: { source?: string; status?: string; order?: string } = {}) => ({
+	getGrantsQueryOptions: (filters: { source?: string; status?: string; order?: string; search?: string } = {}) => ({
 		queryKey: [
 			'test-grants',
 			JSON.stringify(grantRows.map((g) => g.id)),
 			filters.source ?? '',
 			filters.status ?? '',
 			filters.order ?? '',
+			filters.search ?? '',
 		],
 		queryFn: async () => {
 			requestedFilters(filters);
@@ -37,6 +41,7 @@ vi.mock('./queries/getGrants', () => ({
 				...(matchedTotal === null ? {} : { matched: matchedTotal ?? grantRows.length }),
 				truncated,
 				limit: 500,
+				...(serverSearches ? { search: filters.search ?? null } : {}),
 			};
 		},
 		retry: false,
@@ -58,6 +63,7 @@ afterEach(() => {
 	orgType = undefined;
 	truncated = false;
 	matchedTotal = undefined;
+	serverSearches = true;
 	requestedFilters.mockClear();
 });
 
@@ -227,9 +233,10 @@ describe('GrantsAdminIndex', () => {
 		expect(screen.getByText('1 grant')).toBeTruthy();
 	});
 
-	// Free text narrows client-side, so the count has to say both numbers or it looks like the
-	// server returned fewer rows than it did.
+	// Against an older server free text narrows client-side, so the count has to say both numbers
+	// or it looks like the server returned fewer rows than it did.
 	it('shows both numbers when the text filter narrows the server result', async () => {
+		serverSearches = false;
 		await mount([
 			grant({ id: 'cgr-one', reason: 'conference comp' }),
 			grant({ id: 'cgr-two', clusterId: 'clu-t' }),
@@ -275,6 +282,7 @@ describe('GrantsAdminIndex', () => {
 
 	// "No grants match" reads as "no such grant exists" when the row simply fell past the cap.
 	it('says a match may exist past the limit when the result was truncated', async () => {
+		serverSearches = false;
 		truncated = true;
 		await mount([grant({ id: 'cgr-one' })]);
 		const { fireEvent } = await import('@testing-library/react');
@@ -288,6 +296,7 @@ describe('GrantsAdminIndex', () => {
 		truncated = true;
 		await mount([grant({})]);
 		expect(screen.getByRole('alert').textContent).toContain('This list is incomplete');
+		expect(screen.getByRole('alert').textContent).not.toContain('only searches the ones that loaded');
 		// The wording must not promise an ordered prefix — the server caps before it sorts.
 		expect(screen.getByRole('alert').textContent).not.toContain('the first');
 	});
@@ -312,7 +321,52 @@ describe('GrantsAdminIndex', () => {
 		expect(requestedFilters).toHaveBeenLastCalledWith({ source: 'trial', status: 'ACTIVE', order: 'ends-at' });
 	});
 
-	it('filters by free text across id, cluster, org and reason', async () => {
+	const typeFilter = async (text: string) => {
+		fireEvent.change(screen.getByLabelText('Filter grants'), { target: { value: text } });
+		// Past the debounce, then the refetch.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+	};
+
+	// The server matches before its row limit; the loaded rows are only a sample of a long list.
+	it('sends the typed text to the server, trimmed and lowercased', async () => {
+		await mount([grant({})]);
+		await typeFilter('  Harper Documentation ');
+		expect(requestedFilters).toHaveBeenLastCalledWith({
+			source: undefined,
+			status: 'ACTIVE',
+			order: 'ends-at',
+			search: 'harper documentation',
+		});
+	});
+
+	// The server can match on something the page cannot see, such as the name of a deleted
+	// organization; filtering its answer again would hide a real match.
+	it('shows what the server matched without filtering it again', async () => {
+		await mount([grant({ id: 'cgr-one' }), grant({ id: 'cgr-two' })]);
+		await typeFilter('matched-on-the-server-only');
+		expect(screen.getByText('cgr-one')).toBeTruthy();
+		expect(screen.getByText('cgr-two')).toBeTruthy();
+		expect(screen.getByText('2 grants')).toBeTruthy();
+	});
+
+	it('keeps the filter box in place while a search is in flight', async () => {
+		await mount([grant({})]);
+		const box = screen.getByLabelText('Filter grants');
+		fireEvent.change(box, { target: { value: 'acme' } });
+		await act(() => new Promise((resolve) => setTimeout(resolve, 320)));
+		expect(screen.getByLabelText('Filter grants')).toBe(box);
+	});
+
+	it('tells an older server apart and says its search covers only the loaded rows', async () => {
+		serverSearches = false;
+		truncated = true;
+		await mount([grant({})]);
+		expect(screen.getByRole('alert').textContent).toContain('only searches the ones that loaded');
+	});
+
+	it('filters by free text across id, cluster, org and reason against an older server', async () => {
+		serverSearches = false;
 		await mount([
 			grant({ id: 'cgr-one', reason: 'conference comp' }),
 			grant({ id: 'cgr-two', clusterId: 'clu-other' }),
