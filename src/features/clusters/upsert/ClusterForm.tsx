@@ -665,6 +665,10 @@ export function ClusterForm({
 		if (formPlacedRegionId.current && !regionLookup.has(formPlacedRegionId.current)) {
 			return;
 		}
+		// A default placed earlier in this commit is not in this render yet; the next run sees it.
+		if (!selectedRegionPlans?.length) {
+			return;
+		}
 		// Only a plan's first answer moves it, even one that lands while it cannot: a later run must not
 		// swap the region, and its price, under the user.
 		const firstRoomAnswer = !!planRoom && roomCheckedPlanId.current !== planRoom.planId;

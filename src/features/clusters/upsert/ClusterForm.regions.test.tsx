@@ -70,6 +70,7 @@ function renderForm(
 		lockedOrganizationRegionIds = [],
 		regionDefaultedByForm,
 		regionLocations = regions,
+		planTypes = plans,
 		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 	}: {
 		clusterId?: string;
@@ -80,6 +81,7 @@ function renderForm(
 		lockedOrganizationRegionIds?: string[];
 		regionDefaultedByForm?: boolean;
 		regionLocations?: SchemaRegion[];
+		planTypes?: SchemaPlan[];
 		queryClient?: QueryClient;
 	} = {},
 ) {
@@ -101,7 +103,7 @@ function renderForm(
 					regionPlans: [],
 					...defaultValues,
 				}}
-				deploymentToPerformanceToPlan={groupThenKeyBy(plans, 'deploymentDescription', 'performanceDescription')}
+				deploymentToPerformanceToPlan={groupThenKeyBy(planTypes, 'deploymentDescription', 'performanceDescription')}
 				harperVersions={{ name: 'versions', description: '', value: [{ name: 'stable', version: '5.2.13' }] }}
 				mode={undefined}
 				organization={organization}
@@ -111,7 +113,7 @@ function renderForm(
 				canDefineCustomRegions={false}
 				lockedOrganizationRegionIds={lockedOrganizationRegionIds}
 				partialUpgrade={null}
-				planTypes={plans}
+				planTypes={planTypes}
 				regionLocationsColocated={[...regionLocations]}
 				regionLocationsDedicated={[...regionLocations]}
 				regionDefaultedByForm={regionDefaultedByForm}
@@ -786,7 +788,7 @@ describe('ClusterForm — a default region without room for the plan (#2266)', (
 			data: params.planId ? withGlobal.filter(region => roomByPlan[params.planId!]?.includes(region.id)) : withGlobal,
 		}));
 	const renderDefault = (
-		options: { regionDefaultedByForm?: boolean; queryClient?: QueryClient } = {},
+		options: { regionDefaultedByForm?: boolean; queryClient?: QueryClient; planTypes?: SchemaPlan[] } = {},
 		values: Partial<UpsertClusterSchemaType> = {},
 	) =>
 		renderForm({ regionPlans: [{ regionId: 'us-small' }], ...values }, {
@@ -921,5 +923,31 @@ describe('ClusterForm — a default region without room for the plan (#2266)', (
 
 		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
 		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
+	});
+	it('moves a default placed again after a round trip through Self-Hosted', async () => {
+		const selfHosted = {
+			id: 'self',
+			deploymentType: 'self-hosted',
+			deploymentDescription: 'Self-Hosted',
+			// Shared with the colocated tier, so the room answer is cached in the commit that places the default.
+			performanceDescription: 'Medium tier',
+			priceUsd: 0,
+		} as SchemaPlan;
+		withRoomByPlan({ medium: ['global-small'] });
+		renderDefault({ planTypes: [plans[1], selfHosted] });
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Global / 83ms, small distribution']));
+
+		const deployment = () =>
+			screen.getByText('Harper Deployment').closest('[data-slot="form-item"]')!
+				.querySelector('[data-slot="select-trigger"]')!;
+		for (const option of ['Self-Hosted', 'Colocated']) {
+			await act(async () => fireEvent.keyDown(deployment(), { key: 'ArrowDown' }));
+			await act(async () =>
+				fireEvent.keyDown(screen.getByRole('option', { name: new RegExp(option) }), { key: 'Enter' })
+			);
+		}
+
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Global / 83ms, small distribution']));
+		expect(screen.queryByText(noRoomMessage)).toBeNull();
 	});
 });
