@@ -898,4 +898,28 @@ describe('ClusterForm — a default region without room for the plan (#2266)', (
 		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
 		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
 	});
+	it('spends an answer that lands on two rows, so removing one later does not move the default', async () => {
+		let answerRoom: (ids: string[]) => void = () => {};
+		get.mockImplementation((_url: string, { params }: { params: { planId?: string } }) =>
+			params.planId
+				? new Promise(resolve => {
+					answerRoom = ids => resolve({ data: withGlobal.filter(region => ids.includes(region.id)) });
+				})
+				: Promise.resolve({ data: withGlobal })
+		);
+		renderDefault();
+		await awaitRoomFor('medium');
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Add Additional Region Usage' }));
+		});
+		await act(async () => {
+			answerRoom(['global-small', 'eu-small']);
+			await new Promise(resolve => setTimeout(resolve, 0));
+		});
+		await removeRegion(1);
+
+		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
+		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
+	});
 });

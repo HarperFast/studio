@@ -649,17 +649,27 @@ export function ClusterForm({
 	// A remap writes the row in place, so the array alone would not re-run the effect below.
 	const firstSelectedRegionId = selectedRegionPlans[0]?.regionId;
 	useEffect(function autoSelectAllowedRegionWithRoom() {
-		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
-		// the select only stopped the customer changing it — these effects still rewrote the value
-		// underneath, and the mutated set was what got submitted, which the server then refused.
 		// Read live, not from this render: an effect earlier in this commit may have just placed it.
 		if (form.getValues('regionPlans')[0]?.regionId !== formPlacedRegionId.current) {
 			formPlacedRegionId.current = undefined;
 		}
+		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
+		// the select only stopped the customer changing it — these effects still rewrote the value
+		// underneath, and the mutated set was what got submitted, which the server then refused.
 		if (regionSetFrozen || lockedByGrant) { return; }
 		// A choice made before the first answer would never be revisited: it is already allowed by then.
 		if (planRoomPending) {
 			return;
+		}
+		// Another deployment's id: the remap below runs first, and this runs again on its result.
+		if (formPlacedRegionId.current && !regionLookup.has(formPlacedRegionId.current)) {
+			return;
+		}
+		// Only a plan's first answer moves it, even one that lands while it cannot: a later run must not
+		// swap the region, and its price, under the user.
+		const firstRoomAnswer = !!planRoom && roomCheckedPlanId.current !== planRoom.planId;
+		if (planRoom) {
+			roomCheckedPlanId.current = planRoom.planId;
 		}
 		if (selectedRegionPlans?.length !== 1) {
 			return;
@@ -669,15 +679,6 @@ export function ClusterForm({
 			return;
 		}
 		const formPlaced = formPlacedRegionId.current === firstRegionId;
-		// Another deployment's id: the remap below runs first, and this runs again on its result.
-		if (formPlaced && !regionLookup.has(firstRegionId)) {
-			return;
-		}
-		// Only a plan's first answer moves it: a refetch must not swap the region, and its price, under the user.
-		const firstRoomAnswer = !!planRoom && roomCheckedPlanId.current !== planRoom.planId;
-		if (planRoom) {
-			roomCheckedPlanId.current = planRoom.planId;
-		}
 		const notAllowed = !!allowedRegionIds?.length && !allowedRegionIds.includes(firstRegionId);
 		const noRoom = formPlaced && firstRoomAnswer && !planRoom.regionIds.has(firstRegionId);
 		if (!notAllowed && !noRoom) {
