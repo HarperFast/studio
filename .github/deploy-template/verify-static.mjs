@@ -104,6 +104,11 @@ await expect(
 		status: 200,
 	},
 );
+await expect(
+	'Apple app site association is JSON',
+	{ method: 'GET', url: '/.well-known/apple-app-site-association', headers: { accept: '*/*' } },
+	{ status: 200, type: 'application/json', cache: 'public, max-age=3600' },
+);
 await expect('unknown path gets the page', { method: 'GET', url: '/organizations', headers: html }, {
 	status: 404,
 	type: 'text/html',
