@@ -187,7 +187,12 @@ export function UpsertCluster() {
 	);
 
 	const defaultsResult = useMemo<
-		null | { values: UpsertClusterSchemaType; unresolvedRegionIds: string[]; draftDiscarded: boolean }
+		null | {
+			values: UpsertClusterSchemaType;
+			unresolvedRegionIds: string[];
+			draftDiscarded: boolean;
+			regionDefaultedByForm?: boolean;
+		}
 	>(() => {
 		if (
 			!planTypes || !harperVersions || !regionLocationsColocated || !regionLocationsDedicated || !organizationRegions
@@ -309,6 +314,7 @@ export function UpsertCluster() {
 			},
 			unresolvedRegionIds,
 			draftDiscarded,
+			regionDefaultedByForm: !clusterToLoad && !!defaults,
 		};
 	}, [
 		alreadyUsingFree,
@@ -458,6 +464,7 @@ export function UpsertCluster() {
 				regionLocationsColocated={regionLocationsColocated}
 				regionLocationsDedicated={regionLocationsDedicated}
 				regionSetFrozen={regionSetFrozen}
+				regionDefaultedByForm={defaultsResult?.regionDefaultedByForm}
 				currentPlanId={cluster?.plans?.[0]?.planId}
 				planLevelFloor={planLevelFloor}
 				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}

@@ -68,6 +68,8 @@ function renderForm(
 		organizationRegions = [],
 		canUseCustomRegions = false,
 		lockedOrganizationRegionIds = [],
+		regionDefaultedByForm,
+		regionLocations = regions,
 		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 	}: {
 		clusterId?: string;
@@ -76,6 +78,8 @@ function renderForm(
 		organizationRegions?: OrganizationRegion[];
 		canUseCustomRegions?: boolean;
 		lockedOrganizationRegionIds?: string[];
+		regionDefaultedByForm?: boolean;
+		regionLocations?: SchemaRegion[];
 		queryClient?: QueryClient;
 	} = {},
 ) {
@@ -108,8 +112,9 @@ function renderForm(
 				lockedOrganizationRegionIds={lockedOrganizationRegionIds}
 				partialUpgrade={null}
 				planTypes={plans}
-				regionLocationsColocated={[...regions]}
-				regionLocationsDedicated={[...regions]}
+				regionLocationsColocated={[...regionLocations]}
+				regionLocationsDedicated={[...regionLocations]}
+				regionDefaultedByForm={regionDefaultedByForm}
 				setSavedClusterState={vi.fn()}
 				startOffOnBilling={false}
 			/>
@@ -766,6 +771,82 @@ describe('ClusterForm — regions with room for the plan', () => {
 		});
 
 		expect(planRequest()).toBeUndefined();
+		expect(screen.queryByText(noRoomMessage)).toBeNull();
+	});
+});
+
+describe('ClusterForm — a default region without room for the plan (#2266)', () => {
+	const noRoomMessage = 'No host here has room for this performance tier right now. Choose another region or latency.';
+	const withGlobal = [
+		...regions,
+		{ id: 'global-small', region: 'Global', latencyDescription: '83ms, small distribution', instanceCount: 6 },
+	] as SchemaRegion[];
+	const withRoomByPlan = (roomByPlan: Record<string, string[]>) =>
+		get.mockImplementation(async (_url: string, { params }: { params: { planId?: string } }) => ({
+			data: params.planId ? withGlobal.filter(region => roomByPlan[params.planId!]?.includes(region.id)) : withGlobal,
+		}));
+	const renderDefault = (options: { regionDefaultedByForm?: boolean } = { regionDefaultedByForm: true }) =>
+		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, { regionLocations: withGlobal, ...options });
+
+	it('moves to another latency of the same region first', async () => {
+		withRoomByPlan({ medium: ['us-medium', 'global-small'] });
+		renderDefault();
+
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['US / 70ms, medium distribution']));
+		expect(screen.queryByText(noRoomMessage)).toBeNull();
+	});
+
+	it('moves to Global when its region is full', async () => {
+		withRoomByPlan({ medium: ['ap-small', 'global-small'] });
+		renderDefault();
+
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Global / 83ms, small distribution']));
+		expect(screen.queryByText(noRoomMessage)).toBeNull();
+	});
+
+	it('moves to any region with room when Global is full too', async () => {
+		withRoomByPlan({ medium: ['ap-medium'] });
+		renderDefault();
+
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Asia / 140ms, medium distribution']));
+	});
+
+	it('stays put when no region has room', async () => {
+		withRoomByPlan({ medium: [] });
+		renderDefault();
+
+		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
+		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
+	});
+
+	it('leaves a region the form did not choose, such as a draft', async () => {
+		withRoomByPlan({ medium: ['global-small'] });
+		renderDefault({ regionDefaultedByForm: false });
+
+		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
+		expect(selectedRegionPlans()[0]).toMatch(/^US.* \/ 90ms, small distribution/);
+	});
+
+	it('leaves a region the user picked once the plan changes', async () => {
+		withRoomByPlan({ medium: ['us-small', 'eu-small', 'global-small'], free: ['us-small'] });
+		renderDefault();
+		await waitFor(() => expect(get.mock.calls.some(([, { params }]) => params.planId === 'medium')).toBe(true));
+
+		await pickOption('US', 'Europe');
+		await pickOption('Medium tier', 'Free tier');
+
+		expect(await screen.findByText(noRoomMessage)).toBeTruthy();
+		expect(selectedRegionPlans()[0]).toMatch(/^Europe.* \/ 60ms, small distribution/);
+	});
+
+	it('moves the default again when the plan changes', async () => {
+		withRoomByPlan({ medium: ['us-small'], free: ['eu-small'] });
+		renderDefault();
+		await waitFor(() => expect(get.mock.calls.some(([, { params }]) => params.planId === 'medium')).toBe(true));
+
+		await pickOption('Medium tier', 'Free tier');
+
+		await waitFor(() => expect(selectedRegionPlans()).toEqual(['Europe / 60ms, small distribution']));
 		expect(screen.queryByText(noRoomMessage)).toBeNull();
 	});
 });

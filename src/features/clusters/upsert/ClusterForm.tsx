@@ -48,6 +48,7 @@ import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
+import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
 import {
 	buildRegionLookup,
@@ -89,6 +90,8 @@ interface ClusterFormProps {
 	regionLocationsDedicated: SchemaRegion[];
 	/** The cluster's current plan freezes its region set (see central-manager's plan.js). */
 	regionSetFrozen?: boolean;
+	/** The form picked the region itself, so it may move it to one with room for the plan. */
+	regionDefaultedByForm?: boolean;
 	/** What the cluster runs today — kept selectable even when its tier is otherwise not offered. */
 	currentPlanId?: string;
 	/** Lowest planLevel central-manager accepts for this cluster; unset when creating or self-hosted. */
@@ -125,6 +128,7 @@ export function ClusterForm({
 	regionLocationsColocated,
 	regionLocationsDedicated,
 	regionSetFrozen,
+	regionDefaultedByForm = false,
 	currentPlanId,
 	planLevelFloor,
 	currentGrant,
@@ -186,6 +190,9 @@ export function ClusterForm({
 
 	// The resolver is built before the form whose plan it checks, so it reads the room from a ref.
 	const planRoomRef = useRef<PlanRoom | undefined>(undefined);
+	// Only the region the form chose itself moves to one with room: a pick by the user, a draft or a
+	// voucher keeps its "no room" error instead of changing under them.
+	const formPlacedRegionId = useRef(regionDefaultedByForm ? defaultValues.regionPlans[0]?.regionId : undefined);
 
 	const refineZod = useCallback((data: UpsertClusterSchemaType, ctx: z.RefinementCtx) => {
 		const names = new Set();
@@ -507,9 +514,12 @@ export function ClusterForm({
 			}
 			if (!values.regionPlans.length) {
 				pickDefaultDeploymentPerformanceAndRegionPlans(form, planTypes, regionLocations);
+				if (!clusterId) {
+					formPlacedRegionId.current = form.getValues('regionPlans.0.regionId');
+				}
 			}
 		}
-	}, [form, planTypes, regionLocations, selectedDeploymentType]);
+	}, [clusterId, form, planTypes, regionLocations, selectedDeploymentType]);
 
 	const calculatedNames = useMemo(() => {
 		const suggestedAbbreviatedName = collapseKebabsToMaxLength(
@@ -628,7 +638,7 @@ export function ClusterForm({
 		}
 	}, [form, planRoom]);
 
-	useEffect(function autoSelectRegionBasedOnAllowedRegionIds() {
+	useEffect(function autoSelectAllowedRegionWithRoom() {
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
 		// underneath, and the mutated set was what got submitted, which the server then refused.
@@ -637,21 +647,39 @@ export function ClusterForm({
 		if (planRoomPending) {
 			return;
 		}
-		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
-			const firstRegionId = selectedRegionPlans[0].regionId;
-			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
-				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? [];
-				const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
-				const chosenRegionName = regionLookup.get(firstRegionId)?.name;
-				const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
-				const regionToSelect = sameRegion.find(hasRoom) || sameRegion[0]
-					|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
-					|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
-				if (regionToSelect) {
-					form.setValue('regionPlans.0.regionId', regionToSelect.id);
-					void form.trigger();
-				}
+		if (selectedRegionPlans?.length !== 1) {
+			return;
+		}
+		const firstRegionId = selectedRegionPlans[0].regionId;
+		if (isOrganizationRegionId(firstRegionId)) {
+			return;
+		}
+		const formPlaced = formPlacedRegionId.current === firstRegionId;
+		if (!formPlaced) {
+			formPlacedRegionId.current = undefined;
+		}
+		const notAllowed = !!allowedRegionIds?.length && !allowedRegionIds.includes(firstRegionId);
+		const noRoom = formPlaced && !!planRoom && !planRoom.regionIds.has(firstRegionId);
+		if (!notAllowed && !noRoom) {
+			return;
+		}
+		const possibleRegions = allowedRegionIds?.length
+			? regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? []
+			: regionLocations ?? [];
+		const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
+		const chosenRegionName = regionLookup.get(firstRegionId)?.name;
+		const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
+		// The user's region keeps its name even when full; with no room anywhere, an allowed region
+		// still beats a refused one, and a full default stays put.
+		const regionToSelect = (!formPlaced && (sameRegion.find(hasRoom) || sameRegion[0]))
+			|| findRegionWithRoom(possibleRegions, chosenRegionName, hasRoom)
+			|| (notAllowed ? sameRegion[0] || possibleRegions.find(r => r.region === 'US') || possibleRegions[0] : undefined);
+		if (regionToSelect) {
+			form.setValue('regionPlans.0.regionId', regionToSelect.id);
+			if (formPlaced) {
+				formPlacedRegionId.current = regionToSelect.id;
 			}
+			void form.trigger();
 		}
 	}, [
 		allowedRegionIds,
