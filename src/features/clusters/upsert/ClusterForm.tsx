@@ -520,6 +520,7 @@ export function ClusterForm({
 				pickDefaultDeploymentPerformanceAndRegionPlans(form, planTypes, regionLocations);
 				if (!clusterId) {
 					formPlacedRegionId.current = form.getValues('regionPlans.0.regionId');
+					roomCheckedPlanId.current = undefined;
 				}
 			}
 		}
@@ -666,6 +667,10 @@ export function ClusterForm({
 			return;
 		}
 		const formPlaced = formPlacedRegionId.current === firstRegionId;
+		// Another deployment's id: the remap below runs first, and this runs again on its result.
+		if (formPlaced && !regionLookup.has(firstRegionId)) {
+			return;
+		}
 		// Only a plan's first answer moves it: a refetch must not swap the region, and its price, under the user.
 		const firstRoomAnswer = !!planRoom && roomCheckedPlanId.current !== planRoom.planId;
 		if (planRoom) {
@@ -682,7 +687,6 @@ export function ClusterForm({
 		const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
 		const chosenRegionName = regionLookup.get(firstRegionId)?.name;
 		const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
-		// A user's region keeps its name even when that latency is full; a full default stays put.
 		const regionToSelect = formPlaced
 			? findRegionWithRoom(possibleRegions, chosenRegionName, hasRoom)
 				|| (notAllowed

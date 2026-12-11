@@ -73,7 +73,6 @@ interface ClusterDetailsProps {
 	resubmitsCurrentPlan?: boolean;
 	currentPlanRetired?: boolean;
 	planFittingRegionIds?: ReadonlySet<string>;
-	/** The user chose the first row's region or latency. */
 	onFirstRegionPicked?: () => void;
 	organizationId: string;
 	canUseCustomRegions: boolean;

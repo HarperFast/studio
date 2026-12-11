@@ -45,7 +45,6 @@ type RegionFormInputsProps = {
 	/** Regions this row may pick; falls back to the plan's own list. */
 	allowedRegionIds?: string[];
 	planFittingRegionIds?: ReadonlySet<string>;
-	/** The user chose this row's region or latency. */
 	onPicked?: () => void;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
