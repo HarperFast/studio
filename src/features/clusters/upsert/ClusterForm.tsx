@@ -194,7 +194,7 @@ export function ClusterForm({
 	// voucher keeps its "no room" error instead of changing under them.
 	const formPlacedRegionId = useRef(regionDefaultedByForm ? defaultValues.regionPlans[0]?.regionId : undefined);
 	const roomCheckedPlanId = useRef<string | undefined>(undefined);
-	const onFirstRegionPicked = useCallback(() => {
+	const onRegionPicked = useCallback(() => {
 		formPlacedRegionId.current = undefined;
 	}, []);
 
@@ -646,6 +646,8 @@ export function ClusterForm({
 		}
 	}, [form, planRoom]);
 
+	// A remap writes the row in place, so the array alone would not re-run the effect below.
+	const firstSelectedRegionId = selectedRegionPlans[0]?.regionId;
 	useEffect(function autoSelectAllowedRegionWithRoom() {
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
@@ -662,7 +664,7 @@ export function ClusterForm({
 		if (selectedRegionPlans?.length !== 1) {
 			return;
 		}
-		const firstRegionId = selectedRegionPlans[0].regionId;
+		const firstRegionId = firstSelectedRegionId ?? '';
 		if (isOrganizationRegionId(firstRegionId)) {
 			return;
 		}
@@ -707,6 +709,7 @@ export function ClusterForm({
 		allowedRegionIds,
 		selectedPlan,
 		selectedRegionPlans,
+		firstSelectedRegionId,
 		form,
 		regionLookup,
 		regionLocations,
@@ -1204,7 +1207,7 @@ export function ClusterForm({
 									currentDeployment={currentDeployment}
 									currentPlanRetired={!!clusterId && !!currentPlanId && !planTypes.some((p) => p.id === currentPlanId)}
 									planFittingRegionIds={planRoom?.regionIds}
-									onFirstRegionPicked={onFirstRegionPicked}
+									onRegionPicked={onRegionPicked}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}
