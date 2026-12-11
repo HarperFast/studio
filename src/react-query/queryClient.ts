@@ -6,13 +6,16 @@ import {
 } from '@/integrations/api/cluster/clusterHeldByWorkflow';
 import { BackupJobUnreportedError } from '@/integrations/api/instance/backups/backups';
 import { describeImportJobUnconfirmed, ImportJobUnconfirmedError } from '@/integrations/api/instance/database/getJob';
+import { SealedOperationError, UnreadableSealedAnswerError } from '@/integrations/api/instance/sealedOperation';
 import {
 	RESTART_UNCONFIRMED_MESSAGE,
 	RESTART_UNCONFIRMED_TITLE,
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
+import { isReadOperation } from '@/integrations/api/isReadOperation';
 import {
 	isUnansweredWrite,
+	NO_VERDICT_STATUSES,
 	OUTCOME_UNKNOWN_TITLE,
 	UNANSWERED_WRITE_MESSAGE,
 	UnconfirmedWriteError,
@@ -52,6 +55,25 @@ function describeUnknownOutcome(rawErr: unknown): DescribedError | undefined {
 	}
 	if (rawErr instanceof BackupJobUnreportedError) {
 		return copy(OUTCOME_UNKNOWN_TITLE, rawErr.message);
+	}
+	// A sealed read that may have run is only a failed read; a sealed write that may have run is an unknown outcome.
+	if (rawErr instanceof SealedOperationError && !isReadOperation(rawErr.operation)) {
+		if (rawErr.executed) {
+			return copy(
+				OUTCOME_UNKNOWN_TITLE,
+				`The cluster ran ${rawErr.operation} but could not return its result. ${UNCONFIRMED_WRITE_ADVICE}`,
+			);
+		}
+		// Harper answers these when the worker it handed the operation to exits or overruns, so it may have run.
+		if (NO_VERDICT_STATUSES.has(rawErr.status)) {
+			return copy(
+				OUTCOME_UNKNOWN_TITLE,
+				`The cluster answered ${rawErr.operation} with ${rawErr.status}, so it may have run. ${UNCONFIRMED_WRITE_ADVICE}`,
+			);
+		}
+	}
+	if (rawErr instanceof UnreadableSealedAnswerError && !isReadOperation(rawErr.operation)) {
+		return copy(OUTCOME_UNKNOWN_TITLE, `${rawErr.message} ${UNCONFIRMED_WRITE_ADVICE}`);
 	}
 	return undefined;
 }

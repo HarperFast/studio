@@ -162,6 +162,136 @@ describe('authStore.establishFabricConnectAuth', () => {
 		expect(getInstanceUserInfo.mock.calls[0][0].instanceClient.defaults.baseURL).toBe(PROXY_URL);
 	});
 
+	describe('with tokens minted elsewhere', () => {
+		const tokens = { operationToken: 'setup-token', refreshToken: 'setup-refresh' };
+
+		it('connects directly with them, minting nothing', async () => {
+			getInstanceUserInfo.mockResolvedValue(directUser);
+
+			const user = await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+
+			expect(user).toBe(directUser);
+			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
+			expect(createInstanceAuthenticationTokens).not.toHaveBeenCalled();
+		});
+
+		it('throws instead of falling back to the proxy, and keeps nothing resolved', async () => {
+			getInstanceUserInfo.mockRejectedValue(new Error('CORS'));
+
+			await expect(authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens })).rejects
+				.toThrow('could not be reached directly');
+
+			expect(getInstanceUserInfo).toHaveBeenCalledTimes(1);
+			expect(authStore.hasResolvedFabricConnect('ins-1')).toBe(false);
+			expect(authStore.checkForFabricConnect('ins-1')).toBe(false);
+		});
+
+		it('neither joins nor becomes the shared in-flight connect', async () => {
+			let answerMint: (value: { operationToken: string }) => void = () => undefined;
+			createInstanceAuthenticationTokens.mockReturnValueOnce(
+				new Promise((resolve) => {
+					answerMint = resolve;
+				}),
+			);
+			getInstanceUserInfo.mockResolvedValue(directUser);
+			const plain = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+
+			const withTokens = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+			await expect(withTokens).resolves.toBe(directUser);
+			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
+
+			answerMint({ operationToken: 'jwt-token' });
+			await expect(plain).rejects.toThrow('replaced');
+			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
+			expect(authStore.hasResolvedFabricConnect('ins-1')).toBe(true);
+
+			const mintsBefore = createInstanceAuthenticationTokens.mock.calls.length;
+			const joined = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+			const later = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+			await Promise.allSettled([joined, later]);
+			expect(createInstanceAuthenticationTokens.mock.calls.length).toBe(mintsBefore + 1);
+		});
+
+		it('leaves the existing connection alone when it fails before claiming, for want of a direct address', async () => {
+			getInstanceUserInfo.mockResolvedValue(directUser);
+			await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+
+			await expect(authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: PROXY_URL, tokens })).rejects
+				.toThrow('could not be reached directly');
+
+			expect(authStore.getOperationToken('ins-1')).toBe('jwt-token');
+		});
+
+		it('is not erased when an ordinary connect that never claimed fails afterwards', async () => {
+			let refuseMint: (error: Error) => void = () => undefined;
+			createInstanceAuthenticationTokens.mockReturnValueOnce(
+				new Promise((_resolve, reject) => {
+					refuseMint = reject;
+				}),
+			);
+			getInstanceUserInfo.mockResolvedValue(directUser);
+			const plain = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+			await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+
+			refuseMint(new Error('proxy down'));
+			await expect(plain).rejects.toThrow('proxy down');
+
+			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
+			expect(authStore.hasResolvedFabricConnect('ins-1')).toBe(true);
+		});
+
+		it('is not erased by an ordinary connect that starts after it claimed and fails before claiming', async () => {
+			let answerDirect: (value: unknown) => void = () => undefined;
+			getInstanceUserInfo.mockImplementationOnce(() =>
+				new Promise((resolve) => {
+					answerDirect = resolve;
+				})
+			);
+			createInstanceAuthenticationTokens.mockRejectedValueOnce(new Error('proxy down'));
+			const withTokens = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+			await vi.waitFor(() => expect(getInstanceUserInfo).toHaveBeenCalledTimes(1));
+
+			await expect(authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL })).rejects.toThrow(
+				'proxy down',
+			);
+			answerDirect(directUser);
+
+			await expect(withTokens).resolves.toBe(directUser);
+			expect(authStore.getOperationToken('ins-1')).toBe('setup-token');
+		});
+
+		it('does not record its user over a connection that replaced it while it was verifying', async () => {
+			let answerDirect: (value: unknown) => void = () => undefined;
+			getInstanceUserInfo.mockImplementation((
+				{ instanceClient }: { instanceClient: { defaults: { baseURL: string; headers?: Record<string, unknown> } } },
+			) =>
+				instanceClient.defaults.headers?.Authorization === 'Bearer setup-token'
+					? new Promise((resolve) => {
+						answerDirect = resolve;
+					})
+					: Promise.resolve(proxyUser)
+			);
+			getInstanceClient.mockImplementation((
+				{ forceFabricConnect, forceOperationToken }: { forceFabricConnect?: boolean; forceOperationToken?: boolean },
+			) => ({
+				defaults: {
+					baseURL: forceFabricConnect ? PROXY_URL : DIRECT_URL,
+					headers: forceOperationToken ? { Authorization: `Bearer ${authStore.getOperationToken('ins-1')}` } : {},
+				},
+			}));
+			const withTokens = authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+
+			const plain = await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: null });
+			expect(plain).toBe(proxyUser);
+			answerDirect(directUser);
+
+			await expect(withTokens).rejects.toThrow('replaced');
+			expect(authStore.getOperationToken('ins-1')).toBeUndefined();
+			expect(authStore.hasResolvedFabricConnect('ins-1')).toBe(true);
+		});
+	});
+
 	it('drops the in-memory token when Fabric Connect is flagged off (e.g. on logout)', async () => {
 		getInstanceUserInfo.mockResolvedValue(directUser);
 		await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
@@ -319,5 +449,63 @@ describe('authStore.establishFabricConnectAuth with a read-only (scoped) token',
 		await expect(authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: PROXY_URL }))
 			.rejects.toMatchObject({ name: 'DirectConnectionRequiredError', message: expect.stringContaining('no address') });
 		expect(getInstanceUserInfo).not.toHaveBeenCalled();
+	});
+});
+
+describe("authStore.recoverExpiredOperationToken on a connection setup's tokens made", () => {
+	function tokenFor(username: string, issuedAt = 1) {
+		const claims = btoa(JSON.stringify({ username, iat: issuedAt })).replace(/=+$/, '').replace(/\+/g, '-')
+			.replace(/\//g, '_');
+		return `header.${claims}.signature`;
+	}
+
+	beforeEach(() => {
+		getInstanceClient.mockImplementation(({ forceFabricConnect }: { forceFabricConnect?: boolean }) => ({
+			defaults: { baseURL: forceFabricConnect ? PROXY_URL : DIRECT_URL },
+		}));
+		getInstanceUserInfo.mockResolvedValue(directUser);
+		refreshInstanceOperationToken.mockRejectedValue(new Error('invalid token'));
+	});
+
+	afterEach(() => {
+		authStore.flagForFabricConnect('ins-1', false);
+		localStorage.clear();
+		vi.clearAllMocks();
+	});
+
+	async function connectWithSetupTokens() {
+		const tokens = { operationToken: tokenFor('owner@example.com'), refreshToken: 'setup-refresh' };
+		await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL, tokens });
+		return tokens.operationToken;
+	}
+
+	it('refuses a proxy re-mint that names another user, keeping the token it has', async () => {
+		const original = await connectWithSetupTokens();
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: tokenFor('alice@example.com') });
+
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBeNull();
+
+		expect(authStore.getOperationToken('ins-1')).toBe(original);
+	});
+
+	it('takes a proxy re-mint for its own user, and still refuses another one afterwards', async () => {
+		await connectWithSetupTokens();
+		const renewed = tokenFor('owner@example.com', 2);
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: renewed });
+
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBe(renewed);
+
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: tokenFor('alice@example.com') });
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBeNull();
+		expect(authStore.getOperationToken('ins-1')).toBe(renewed);
+	});
+
+	it('leaves an ordinary connection to re-mint as whichever user the proxy names', async () => {
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: tokenFor('HDB_ADMIN') });
+		await authStore.establishFabricConnectAuth({ id: 'ins-1', operationsUrl: DIRECT_URL });
+		const resolved = tokenFor('owner@example.com');
+		createInstanceAuthenticationTokens.mockResolvedValueOnce({ operationToken: resolved });
+
+		await expect(authStore.recoverExpiredOperationToken('ins-1')).resolves.toBe(resolved);
 	});
 });
