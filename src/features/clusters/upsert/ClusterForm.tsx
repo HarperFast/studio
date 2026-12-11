@@ -48,6 +48,7 @@ import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
+import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
 import {
 	buildRegionLookup,
@@ -89,6 +90,8 @@ interface ClusterFormProps {
 	regionLocationsDedicated: SchemaRegion[];
 	/** The cluster's current plan freezes its region set (see central-manager's plan.js). */
 	regionSetFrozen?: boolean;
+	/** A fresh create, not a draft, voucher or retried cluster. */
+	regionDefaultedByForm?: boolean;
 	/** What the cluster runs today — kept selectable even when its tier is otherwise not offered. */
 	currentPlanId?: string;
 	/** Lowest planLevel central-manager accepts for this cluster; unset when creating or self-hosted. */
@@ -125,6 +128,7 @@ export function ClusterForm({
 	regionLocationsColocated,
 	regionLocationsDedicated,
 	regionSetFrozen,
+	regionDefaultedByForm = false,
 	currentPlanId,
 	planLevelFloor,
 	currentGrant,
@@ -186,6 +190,13 @@ export function ClusterForm({
 
 	// The resolver is built before the form whose plan it checks, so it reads the room from a ref.
 	const planRoomRef = useRef<PlanRoom | undefined>(undefined);
+	// Only the region the form chose itself moves to one with room: a pick by the user, a draft or a
+	// voucher keeps its "no room" error instead of changing under them.
+	const formPlacedRegionId = useRef(regionDefaultedByForm ? defaultValues.regionPlans[0]?.regionId : undefined);
+	const roomCheckedPlanId = useRef<string | undefined>(undefined);
+	const onRegionPicked = useCallback(() => {
+		formPlacedRegionId.current = undefined;
+	}, []);
 
 	const refineZod = useCallback((data: UpsertClusterSchemaType, ctx: z.RefinementCtx) => {
 		const names = new Set();
@@ -507,9 +518,13 @@ export function ClusterForm({
 			}
 			if (!values.regionPlans.length) {
 				pickDefaultDeploymentPerformanceAndRegionPlans(form, planTypes, regionLocations);
+				if (!clusterId) {
+					formPlacedRegionId.current = form.getValues('regionPlans.0.regionId');
+					roomCheckedPlanId.current = undefined;
+				}
 			}
 		}
-	}, [form, planTypes, regionLocations, selectedDeploymentType]);
+	}, [clusterId, form, planTypes, regionLocations, selectedDeploymentType]);
 
 	const calculatedNames = useMemo(() => {
 		const suggestedAbbreviatedName = collapseKebabsToMaxLength(
@@ -585,7 +600,10 @@ export function ClusterForm({
 		if (!grantPrefill) { return; }
 		form.setValue('deploymentDescription', grantPrefill.deploymentDescription);
 		form.setValue('performanceDescription', grantPrefill.performanceDescription);
-		if (grantPrefill.regionPlans.length) { form.setValue('regionPlans', grantPrefill.regionPlans); }
+		if (grantPrefill.regionPlans.length) {
+			form.setValue('regionPlans', grantPrefill.regionPlans);
+			formPlacedRegionId.current = undefined;
+		}
 		const { instanceCount } = grantPrefill;
 		const instances = form.getValues('instances');
 		if (instanceCount != null && instances.length !== instanceCount) {
@@ -628,7 +646,13 @@ export function ClusterForm({
 		}
 	}, [form, planRoom]);
 
-	useEffect(function autoSelectRegionBasedOnAllowedRegionIds() {
+	// A remap writes the row in place, so the array alone would not re-run the effect below.
+	const firstSelectedRegionId = selectedRegionPlans[0]?.regionId;
+	useEffect(function autoSelectAllowedRegionWithRoom() {
+		// Read live, not from this render: an effect earlier in this commit may have just placed it.
+		if (form.getValues('regionPlans')[0]?.regionId !== formPlacedRegionId.current) {
+			formPlacedRegionId.current = undefined;
+		}
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
 		// underneath, and the mutated set was what got submitted, which the server then refused.
@@ -637,26 +661,60 @@ export function ClusterForm({
 		if (planRoomPending) {
 			return;
 		}
-		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
-			const firstRegionId = selectedRegionPlans[0].regionId;
-			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
-				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? [];
-				const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
-				const chosenRegionName = regionLookup.get(firstRegionId)?.name;
-				const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
-				const regionToSelect = sameRegion.find(hasRoom) || sameRegion[0]
-					|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
-					|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
-				if (regionToSelect) {
-					form.setValue('regionPlans.0.regionId', regionToSelect.id);
-					void form.trigger();
-				}
+		// Another deployment's id: the remap below runs first, and this runs again on its result.
+		if (formPlacedRegionId.current && !regionLookup.has(formPlacedRegionId.current)) {
+			return;
+		}
+		// A default placed earlier in this commit is not in this render yet; the next run sees it.
+		if (!selectedRegionPlans?.length) {
+			return;
+		}
+		// Only a plan's first answer moves it, even one that lands while it cannot: a later run must not
+		// swap the region, and its price, under the user.
+		const firstRoomAnswer = !!planRoom && roomCheckedPlanId.current !== planRoom.planId;
+		if (planRoom) {
+			roomCheckedPlanId.current = planRoom.planId;
+		}
+		if (selectedRegionPlans?.length !== 1) {
+			return;
+		}
+		const firstRegionId = firstSelectedRegionId ?? '';
+		if (isOrganizationRegionId(firstRegionId)) {
+			return;
+		}
+		const formPlaced = formPlacedRegionId.current === firstRegionId;
+		const notAllowed = !!allowedRegionIds?.length && !allowedRegionIds.includes(firstRegionId);
+		const noRoom = formPlaced && firstRoomAnswer && !planRoom.regionIds.has(firstRegionId);
+		if (!notAllowed && !noRoom) {
+			return;
+		}
+		const possibleRegions = allowedRegionIds?.length
+			? regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? []
+			: regionLocations ?? [];
+		const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
+		const chosenRegionName = regionLookup.get(firstRegionId)?.name;
+		const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
+		const regionToSelect = formPlaced
+			? findRegionWithRoom(possibleRegions, chosenRegionName, hasRoom)
+				|| (notAllowed
+					? sameRegion[0] || possibleRegions.find(r => r.region === 'US') || possibleRegions[0]
+					: undefined)
+			: sameRegion.find(hasRoom) || sameRegion[0]
+				|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
+				|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
+		if (regionToSelect) {
+			form.setValue('regionPlans.0.regionId', regionToSelect.id);
+			if (formPlaced) {
+				formPlacedRegionId.current = regionToSelect.id;
 			}
+			// Only the tier swap needs every field checked; a region move must not flag a name not yet typed.
+			void form.trigger(notAllowed ? undefined : 'regionPlans');
 		}
 	}, [
 		allowedRegionIds,
 		selectedPlan,
 		selectedRegionPlans,
+		firstSelectedRegionId,
 		form,
 		regionLookup,
 		regionLocations,
@@ -704,6 +762,9 @@ export function ClusterForm({
 					region.region === previous.name
 				);
 			form.setValue(`regionPlans.${i}.regionId`, replacement?.id ?? '');
+			if (i === 0 && formPlacedRegionId.current === regionId) {
+				formPlacedRegionId.current = replacement?.id;
+			}
 			remapped = true;
 		}
 		if (remapped) {
@@ -1151,6 +1212,7 @@ export function ClusterForm({
 									currentDeployment={currentDeployment}
 									currentPlanRetired={!!clusterId && !!currentPlanId && !planTypes.some((p) => p.id === currentPlanId)}
 									planFittingRegionIds={planRoom?.regionIds}
+									onRegionPicked={onRegionPicked}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}

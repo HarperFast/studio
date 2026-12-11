@@ -38,7 +38,10 @@ which includes the moment a second region is removed. A custom region is never c
 the catalog. The correction keeps the chosen region, matching the catalog entry's name for the stored region id, and
 moves only its latency when the tier offers that region at all. It falls back to the default region only when the tier
 offers nothing there (#1275). Room for the plan ranks within each step, never across them: a full latency in the chosen
-region beats another region with room, and the form's capacity error then asks for the choice.
+region beats another region with room, and the form's capacity error then asks for the choice. The one exception is a
+region the form chose itself on a fresh create (`formPlacedRegionId`): on each plan's first room answer it moves to
+another latency of that region, then Global, then US, then any region with room (#2266). Any pick in the region
+select ends that, and a later refetch never moves it, so the price the user saw does not change under them.
 
 Central manager refuses a cluster update that leaves every region the cluster runs in while adding another, so moving a
 cluster takes two saves. It matches a catalog region by name, whatever its latency tier, and a custom region by id

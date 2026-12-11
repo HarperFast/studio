@@ -73,6 +73,7 @@ interface ClusterDetailsProps {
 	resubmitsCurrentPlan?: boolean;
 	currentPlanRetired?: boolean;
 	planFittingRegionIds?: ReadonlySet<string>;
+	onRegionPicked?: () => void;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -116,6 +117,7 @@ export function ClusterDetails({
 	currentDeployment = null,
 	currentPlanRetired = false,
 	planFittingRegionIds,
+	onRegionPicked,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,
@@ -454,6 +456,7 @@ export function ClusterDetails({
 										regionLookup={regionLookup}
 										regionNameToLatencyToRegion={regionNameToLatencyToRegion}
 										planFittingRegionIds={planFittingRegionIds}
+										onRegionPicked={onRegionPicked}
 										organizationId={organizationId}
 										canUseCustomRegions={canUseCustomRegions}
 										canDefineCustomRegions={canDefineCustomRegions}
