@@ -1,11 +1,12 @@
-import { InstanceClientConfig } from '@/config/instanceClientConfig';
+import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { containsBigInt } from '@/lib/keyIdentity';
-import { useMutation } from '@tanstack/react-query';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { IncompleteWrite, isMalformedHashes, UNREADABLE_WRITE_MESSAGE } from './incompleteWrite';
+import { namesTable } from './namesTable';
 import { type ReadBackOption, settleByReadBack } from './readBackWrite';
 import { postOperation, type RecordEncoding } from './recordEncoding';
 
-interface DeleteTableRecordsData extends InstanceClientConfig {
+interface DeleteTableRecordsData extends InstanceClientIdConfig {
 	databaseName: string;
 	tableName: string;
 	hashValues: unknown[];
@@ -74,8 +75,11 @@ export async function deleteTableRecords(
 	return data;
 }
 
+const DELETE_TABLE_RECORDS_MUTATION_KEY = ['deleteTableRecords'] as const;
+
 export function useDeleteTableRecords() {
 	return useMutation({
+		mutationKey: DELETE_TABLE_RECORDS_MUTATION_KEY,
 		mutationFn: ({ readBack, ...params }: DeleteTableRecordsData & ReadBackOption) =>
 			settleByReadBack(
 				() => deleteTableRecords(params),
@@ -91,4 +95,16 @@ export function useDeleteTableRecords() {
 					},
 			),
 	});
+}
+
+/** Whether a delete on this table is unfinished, one sent before Browse last mounted included. */
+export function useTableDeletePending(
+	entityId: InstanceClientIdConfig['entityId'],
+	databaseName: string,
+	tableName: string,
+): boolean {
+	return useIsMutating({
+		mutationKey: DELETE_TABLE_RECORDS_MUTATION_KEY,
+		predicate: namesTable(entityId, databaseName, tableName),
+	}) > 0;
 }

@@ -79,6 +79,23 @@ describe('TablePagination record count', () => {
 		expect(action.hasAttribute('disabled')).toBe(true);
 	});
 
+	it('disables Get exact count while no count can be asked for', () => {
+		render(
+			<TablePagination
+				{...baseProps}
+				totalPages={50}
+				totalRecords={1000}
+				isEstimatedCount
+				estimatedRange={[900, 1100]}
+			/>,
+		);
+
+		fireEvent.focus(screen.getByRole('button', { name: /approximately 1,000 records/i }));
+		for (const button of screen.getAllByRole('button', { name: /get exact count/i })) {
+			expect((button as HTMLButtonElement).disabled).toBe(true);
+		}
+	});
+
 	it('surfaces an error and offers a retry when the exact count fails', () => {
 		const onRequestExactCount = vi.fn();
 		render(

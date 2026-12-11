@@ -14,17 +14,14 @@ interface SearchByIdParams extends InstanceClientIdConfig {
 	primaryKey?: string;
 }
 
+const RECORD_LOOKUP = { lookup: 'search_by_id' } as const;
+
 /**
- * The key prefix that invalidates every open-record query for this table.
- *
- * Exported so callers can't hand-build it: `DatabaseTableView`'s table-wide refresher keys on
- * `[entityId, databaseName, tableName]`, which silently does NOT match the key below — `'search_by_id'`
- * sits where that prefix expects the database name, so partial matching fails and a write left the row
- * editor's cached record intact. `searchByIdInvalidationKey` is asserted against the real query key in
- * this module's tests, so the two can't drift apart again.
+ * The key prefix of every open-record query for this table. Its second part is not a string, so no database name makes
+ * a table's reads (`[entityId, databaseName, tableName, ...]`) and these lookups share a prefix.
  */
 export function searchByIdInvalidationKey(entityId: string | undefined, databaseName: string, tableName: string) {
-	return [entityId, 'search_by_id', databaseName, tableName] as const;
+	return [entityId, RECORD_LOOKUP, databaseName, tableName] as const;
 }
 
 export function searchById(
@@ -117,10 +114,7 @@ export function getSearchByIdOptions(
 	return queryOptions({
 		// The encoding is part of the key: the editor must never diff a CBOR edit against a JSON-decoded record.
 		queryKey: [
-			entityId,
-			'search_by_id',
-			databaseName,
-			tableName,
+			...searchByIdInvalidationKey(entityId, databaseName, tableName),
 			validIds?.map(keyIdentity) ?? null,
 			encoding,
 		] as const,

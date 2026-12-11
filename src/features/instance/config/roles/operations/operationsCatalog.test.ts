@@ -186,7 +186,7 @@ describe('getAvailableGroups', () => {
 	it('includes every data write Harper puts in standard_user', () => {
 		const standardUser = OPERATION_GROUPS.find((group) => group.name === 'standard_user');
 		expect(standardUser?.members).toEqual(
-			expect.arrayContaining(['insert', 'update', 'upsert', 'put', 'delete']),
+			expect.arrayContaining(['insert', 'update', 'upsert', 'put', 'delete', 'invalidate']),
 		);
 	});
 
@@ -238,6 +238,17 @@ describe('expandEffectiveOperations', () => {
 		expect(effective.filter((name) => name === 'search')).toHaveLength(1);
 		// A component-registered name is unknown to the catalog, so it cannot be judged inert.
 		expect(effective).toContain('my_component_op');
+	});
+
+	it("leaves out a group member the instance's version predates", () => {
+		// Harper's standard_user gained put in 5.3 and invalidate in 5.5; an older server's group has neither.
+		const standardUserAt = (version: string) =>
+			expandEffectiveOperations(['standard_user'], resolveGrantBand(version), version);
+		expect(standardUserAt('5.2.4')).not.toContain('put');
+		expect(standardUserAt('5.4.2')).toContain('put');
+		expect(standardUserAt('5.4.2')).not.toContain('invalidate');
+		expect(standardUserAt('5.5.0')).toContain('invalidate');
+		expect(expandEffectiveOperations(['standard_user'], '5.3')).toContain('invalidate');
 	});
 
 	it('counts catchup only where the gate still matches its wire name', () => {

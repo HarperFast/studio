@@ -73,6 +73,69 @@ export function checkTablePutPermission(
 }
 
 /**
+ * Harper requires the raw table `read` and `update` flags plus an `invalidate` allowlist entry
+ * (`utility/operation_authorization.ts`: `[READ_PERM, UPDATE_PERM]` under `OPERATIONS_ENUM.INVALIDATE`;
+ * the `standard_user` group carries it). So this is not `checkSchemaTablePermission('update')`, which
+ * asks the allowlist for `update` instead.
+ */
+export function checkTableInvalidatePermission(
+	permission: LocalRolePermission | undefined,
+	databaseName: string,
+	tableName: string,
+): boolean {
+	if (!permission) {
+		return false;
+	}
+	if (permission.super_user === true) {
+		return true;
+	}
+	if (!checkAnyOperationAllowed(permission, ['invalidate'])) {
+		return false;
+	}
+	const table = getDatabasePermissionRecord(permission, databaseName, false)?.tables?.[tableName];
+	return table?.read === true && table.update === true;
+}
+
+/**
+ * Harper also needs `read` on each condition attribute and on the primary key for `invalidate` with `conditions` from a
+ * role that scopes attributes, since the keys it acts on reveal which records match; an attribute such a role doesn't
+ * list is denied.
+ */
+export function checkInvalidateSelectionPermission(
+	permission: LocalRolePermission | undefined,
+	databaseName: string,
+	tableName: string,
+	selection: { primaryKey: string | undefined; attributes: readonly string[] },
+): boolean {
+	if (!permission || !checkTableInvalidatePermission(permission, databaseName, tableName)) {
+		return false;
+	}
+	if (permission.super_user === true) {
+		return true;
+	}
+	const table = getDatabasePermissionRecord(permission, databaseName, false)?.tables?.[tableName];
+	const scoped = [
+		...((table && 'attribute_permissions' in table && table.attribute_permissions) || []),
+		...((table && 'attribute_restrictions' in table && table.attribute_restrictions) || []),
+	];
+	if (!scoped.length) {
+		return true;
+	}
+	const { primaryKey, attributes } = selection;
+	const readable = (attribute: string): boolean => {
+		const entries = scoped.filter((entry) => entry.attribute_name === attribute);
+		if (!entries.length) {
+			// Harper gives an unlisted primary key each action any listed attribute has (`getAttributeViews`).
+			return attribute === primaryKey
+				&& scoped.some((entry) => entry.attribute_name !== primaryKey && entry.read === true);
+		}
+		// `describe: false` hides the attribute, which Harper denies as not found
+		return entries.every((entry) => entry.read === true && (entry as { describe?: boolean }).describe !== false);
+	};
+	return primaryKey !== undefined && [primaryKey, ...attributes].every(readable);
+}
+
+/**
  * Import Data needs the same insert grant Add Records needs, but its sources issue different
  * operations, so the allowlist half of the question differs.
  */

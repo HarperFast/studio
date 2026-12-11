@@ -2,7 +2,9 @@ import { LocalRolePermission } from '@/integrations/api/api.patch';
 import { describe, expect, it } from 'vitest';
 import {
 	checkImportDataPermission,
+	checkInvalidateSelectionPermission,
 	checkSchemaTablePermission,
+	checkTableInvalidatePermission,
 	checkTablePutPermission,
 } from './checkSchemaTablePermission';
 
@@ -227,5 +229,135 @@ describe('checkTablePutPermission', () => {
 	it('denies when the database or table has no entry', () => {
 		expect(checkTablePutPermission(perm({ data: { tables: {} } }), 'data', 'dog')).toBe(false);
 		expect(checkTablePutPermission(perm({}), 'data', 'dog')).toBe(false);
+	});
+});
+
+describe('checkTableInvalidatePermission', () => {
+	const cached = { read: true, insert: false, update: true, delete: false, attribute_permissions: null };
+
+	it('denies while the permission is still loading', () => {
+		expect(checkTableInvalidatePermission(undefined, 'data', 'dog')).toBe(false);
+	});
+
+	it('allows super_user without any table record', () => {
+		expect(checkTableInvalidatePermission(perm({ super_user: true }), 'data', 'dog')).toBe(true);
+	});
+
+	it('does not let structure_user alone stand in for the grants', () => {
+		expect(checkTableInvalidatePermission(perm({ structure_user: true }), 'data', 'dog')).toBe(false);
+	});
+
+	it('needs both read and update on the table', () => {
+		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: cached } } }), 'data', 'dog')).toBe(true);
+		const readOnly = { ...cached, update: false };
+		const updateOnly = { ...cached, read: false };
+		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: readOnly } } }), 'data', 'dog')).toBe(false);
+		expect(checkTableInvalidatePermission(perm({ data: { tables: { dog: updateOnly } } }), 'data', 'dog')).toBe(false);
+	});
+
+	it("follows an allowlist entry for 'invalidate', or a group carrying it, and not one for 'update'", () => {
+		const tables = { data: { tables: { dog: cached } } };
+		expect(checkTableInvalidatePermission(perm({ operations: ['invalidate'], ...tables }), 'data', 'dog')).toBe(true);
+		expect(checkTableInvalidatePermission(perm({ operations: ['standard_user'], ...tables }), 'data', 'dog')).toBe(
+			true,
+		);
+		expect(checkTableInvalidatePermission(perm({ operations: ['update', 'read_only'], ...tables }), 'data', 'dog'))
+			.toBe(false);
+	});
+
+	it('denies when the database or table has no entry', () => {
+		expect(checkTableInvalidatePermission(perm({ data: { tables: {} } }), 'data', 'dog')).toBe(false);
+		expect(checkTableInvalidatePermission(perm({}), 'data', 'dog')).toBe(false);
+	});
+});
+
+describe('checkInvalidateSelectionPermission', () => {
+	const cached = { read: true, insert: false, update: true, delete: false, attribute_permissions: null };
+	const byBreed = { primaryKey: 'id', attributes: ['breed'] };
+	const attribute = (attribute_name: string, read: boolean) => ({ attribute_name, read, insert: false, update: true });
+	const scoped = (...entries: ReturnType<typeof attribute>[]) =>
+		perm({ data: { tables: { dog: { ...cached, attribute_permissions: entries } } } });
+
+	it('needs only the table grant from a role that scopes no attribute', () => {
+		expect(checkInvalidateSelectionPermission(perm({ data: { tables: { dog: cached } } }), 'data', 'dog', byBreed))
+			.toBe(true);
+		expect(checkInvalidateSelectionPermission(perm({ super_user: true }), 'data', 'dog', byBreed)).toBe(true);
+		expect(checkInvalidateSelectionPermission(undefined, 'data', 'dog', byBreed)).toBe(false);
+	});
+
+	it('needs read on the primary key and each condition attribute from a role that scopes attributes', () => {
+		expect(
+			checkInvalidateSelectionPermission(
+				scoped(attribute('id', true), attribute('breed', true)),
+				'data',
+				'dog',
+				byBreed,
+			),
+		)
+			.toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(
+				scoped(attribute('id', false), attribute('breed', true)),
+				'data',
+				'dog',
+				byBreed,
+			),
+		)
+			.toBe(false);
+		const hidden = { ...attribute('breed', true), describe: false };
+		expect(checkInvalidateSelectionPermission(scoped(attribute('id', true), hidden), 'data', 'dog', byBreed)).toBe(
+			false,
+		);
+		expect(checkInvalidateSelectionPermission(scoped(attribute('id', true)), 'data', 'dog', byBreed)).toBe(false);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', true)), 'data', 'dog', {
+				primaryKey: undefined,
+				attributes: ['breed'],
+			}),
+		).toBe(false);
+	});
+
+	it('reads an unlisted primary key the way Harper derives it, from the listed attributes', () => {
+		expect(checkInvalidateSelectionPermission(scoped(attribute('breed', true)), 'data', 'dog', byBreed)).toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', true), attribute('age', false)), 'data', 'dog', {
+				primaryKey: 'id',
+				attributes: ['id', 'breed'],
+			}),
+		).toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', false), attribute('age', true)), 'data', 'dog', {
+				primaryKey: 'id',
+				attributes: ['age'],
+			}),
+		).toBe(true);
+		expect(
+			checkInvalidateSelectionPermission(scoped(attribute('breed', false), attribute('age', false)), 'data', 'dog', {
+				primaryKey: 'id',
+				attributes: [],
+			}),
+		).toBe(false);
+	});
+
+	it('reads a translated v4 role the same way', () => {
+		const legacy = (read: boolean) =>
+			perm({
+				data: {
+					tables: {
+						dog: {
+							read: true,
+							insert: false,
+							update: true,
+							delete: false,
+							attribute_restrictions: [
+								{ attribute_name: 'id', read: true, insert: false, update: true, delete: false },
+								{ attribute_name: 'breed', read, insert: false, update: true, delete: false },
+							],
+						},
+					},
+				},
+			});
+		expect(checkInvalidateSelectionPermission(legacy(true), 'data', 'dog', byBreed)).toBe(true);
+		expect(checkInvalidateSelectionPermission(legacy(false), 'data', 'dog', byBreed)).toBe(false);
 	});
 });

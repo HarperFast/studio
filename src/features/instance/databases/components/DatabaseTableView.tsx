@@ -73,6 +73,7 @@ import {
 	useInstanceImportDataPermission,
 	useInstanceSchemaTablePermission,
 	useInstanceSchemaTableReadDenied,
+	useInstanceTableInvalidatePermission,
 	useInstanceTablePutPermission,
 } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
@@ -83,6 +84,7 @@ import { useCleanupOrphanBlobsMutation } from '@/integrations/api/instance/datab
 import {
 	describeIncompleteDelete,
 	useDeleteTableRecords,
+	useTableDeletePending,
 } from '@/integrations/api/instance/database/deleteTableRecords';
 import { getDescribeTableQueryOptions } from '@/integrations/api/instance/database/getDescribeTable';
 import {
@@ -97,6 +99,17 @@ import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/
 import { getSearchByValueOptions } from '@/integrations/api/instance/database/getSearchByValue';
 import { getTableRecordCountQueryOptions } from '@/integrations/api/instance/database/getTableRecordCount';
 import { IncompleteWrite } from '@/integrations/api/instance/database/incompleteWrite';
+import {
+	invalidateConditionsFor,
+	type InvalidateFilter,
+	invalidateFilterLeaves,
+	offersInvalidate,
+	releaseUnconfirmedRecord,
+	useInvalidateTableRecords,
+	useInvalidationSettled,
+	useRecordsBeingInvalidated,
+	useUnconfirmedRecords,
+} from '@/integrations/api/instance/database/invalidateTableRecords';
 import {
 	describeIncompletePut,
 	replaceRecordsBlockedReason,
@@ -123,6 +136,7 @@ import {
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { keyBy } from '@/lib/keyBy';
+import { keyIdentity } from '@/lib/keyIdentity';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
 import { pluralize } from '@/lib/pluralize';
 import { Row } from '@/lib/table';
@@ -146,12 +160,14 @@ import {
 	ListFilterIcon,
 	PlusIcon,
 	RefreshCwIcon,
+	RotateCwIcon,
 	ScanSearchIcon,
 	TextSearchIcon,
+	TimerOffIcon,
 	Trash2Icon,
 	TrashIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { AdvancedFilterDialog } from './AdvancedFilterDialog';
@@ -183,6 +199,8 @@ type PendingConfirmation =
 		}
 		| { kind: 'cleanupOrphanBlobs' }
 		| { kind: 'deleteSelected'; hashValues: unknown[] }
+		| { kind: 'invalidateSelected'; hashValues: unknown[]; refresh: boolean }
+		| { kind: 'invalidateMatching'; conditions: InvalidateFilter[]; refresh: boolean }
 	);
 
 export function DatabaseTableView({
@@ -277,6 +295,9 @@ export function DatabaseTableView({
 	const hasReplaceGrants = useInstanceTablePutPermission(instanceId ?? clusterId, databaseName, tableName);
 	const replaceBlockedReason = replaceRecordsBlockedReason(registrationInfo?.version, hasReplaceGrants);
 	const canReplaceRecords = replaceBlockedReason === undefined;
+	// Every table: `describe_table` can't tell a caching table apart (see the databases DESIGN.md).
+	const canInvalidateRecords = useInstanceTableInvalidatePermission(instanceId ?? clusterId, databaseName, tableName)
+		&& offersInvalidate(registrationInfo?.version, !isVersionPending);
 	const schemaRelationships = declaredRelationships(schemaRelationshipMap, databaseName, tableName);
 	// Read the attributes from the same map the modal's Random Data option reads (NOT the
 	// describe-first `instanceTable`): where the two disagree, offering Seed reopens the empty-dropdown
@@ -577,6 +598,9 @@ export function DatabaseTableView({
 	]);
 
 	const primaryKey = browsePrimaryKey(instanceTable);
+	const primaryKeyType = primaryKey && Object.hasOwn(attributesMap, primaryKey)
+		? attributesMap[primaryKey].type
+		: undefined;
 	// Both list queries need a primary key, so for a table without one neither ever runs, and the grid
 	// would read that "no data" as rows still in flight (#1748). True until the schema arrives without
 	// one, so the spinner still covers the schema load.
@@ -621,10 +645,24 @@ export function DatabaseTableView({
 	// Exact count is opt-in: it forces a full, unbounded scan, so we only run it when the user asks for
 	// it from the pagination tooltip. Reset the request when the table changes.
 	const [wantExactCount, setWantExactCount] = useEffectedState(false, [databaseName, tableName]);
-	const { data: exactCount, isFetching: isExactCountFetching, isError: isExactCountError, refetch: refetchExactCount } =
-		useQuery(
-			getTableRecordCountQueryOptions({ ...instanceParams, enabled: wantExactCount, databaseName, tableName }),
-		);
+	const recordsBeingInvalidated = useRecordsBeingInvalidated(instanceParams.entityId, databaseName, tableName);
+	const invalidationPending = recordsBeingInvalidated.length > 0;
+	const {
+		data: exactCountData,
+		isFetching: isExactCountFetching,
+		isError: isExactCountError,
+		refetch: refetchExactCount,
+	} = useQuery(
+		getTableRecordCountQueryOptions({
+			...instanceParams,
+			// the request's settle resets the count, and a scan started before then would count the old cache
+			enabled: wantExactCount && !invalidationPending,
+			databaseName,
+			tableName,
+		}),
+	);
+	// a count turned off keeps its cached total, which a cache action may have changed
+	const exactCount = wantExactCount && !invalidationPending ? exactCountData : undefined;
 	// First click enables the (initially disabled) query; later clicks retry a failed fetch via refetch.
 	const requestExactCount = useCallback(() => {
 		if (wantExactCount) {
@@ -649,6 +687,27 @@ export function DatabaseTableView({
 	}
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
+	const shownFilter = useFilteredList ? appliedSearchConditions : null;
+	const matchingConditions = useMemo(
+		() =>
+			canInvalidateRecords && hasKnownPrimaryKey && shownFilter
+				? invalidateConditionsFor(
+					shownFilter,
+					(attribute) => Object.hasOwn(attributesMap, attribute) && !syntheticAttributes.includes(attribute),
+				)
+				: undefined,
+		[canInvalidateRecords, hasKnownPrimaryKey, shownFilter, attributesMap, syntheticAttributes],
+	);
+	const canInvalidateMatching = useInstanceTableInvalidatePermission(
+		instanceId ?? clusterId,
+		databaseName,
+		tableName,
+		matchingConditions && {
+			primaryKey,
+			attributes: [...new Set(invalidateFilterLeaves(matchingConditions).map((condition) => condition.attribute))],
+		},
+	);
+	const invalidateMatchingConditions = canInvalidateMatching ? matchingConditions : undefined;
 
 	// One identity owns everything scoped to the visible rows: selection, the shift anchor, and scroll.
 	// It is flat so names containing dots stay distinct without repeatedly escaping nested JSON keys.
@@ -752,16 +811,24 @@ export function DatabaseTableView({
 			return next;
 		});
 	}, [setSelectedKeys]);
-	// No delete permission, no reason to offer a selection: the grid renders no checkbox column at all.
+	const canActOnSelection = canDeleteRecords || canInvalidateRecords;
 	const rowSelection = useMemo((): TableRowSelection | undefined =>
-		canDeleteRecords
+		canActOnSelection
 			? {
 				selectedKeys,
 				toggleRow: toggleRowSelected,
 				toggleAll: toggleAllSelected,
 				setRangeSelected,
+				exactKeys: pageEncoding === 'cbor',
 			}
-			: undefined, [canDeleteRecords, selectedKeys, toggleRowSelected, toggleAllSelected, setRangeSelected]);
+			: undefined, [
+		canActOnSelection,
+		selectedKeys,
+		toggleRowSelected,
+		toggleAllSelected,
+		setRangeSelected,
+		pageEncoding,
+	]);
 
 	const columnAttributes = useMemo(
 		() =>
@@ -819,9 +886,9 @@ export function DatabaseTableView({
 	const visibleSelectedKeys = useMemo(
 		() =>
 			(pageRows ?? [])
-				.map((row) => rowSelectionKey(row, primaryKey))
+				.map((row) => rowSelectionKey(row, primaryKey, primaryKeyType, pageEncoding === 'cbor'))
 				.filter((key) => key !== undefined && selectedKeys.has(key)),
-		[pageRows, primaryKey, selectedKeys],
+		[pageRows, primaryKey, primaryKeyType, pageEncoding, selectedKeys],
 	);
 
 	const blobAttributes = useMemo(
@@ -829,47 +896,48 @@ export function DatabaseTableView({
 		[instanceTable],
 	);
 
-	// A list read as JSON may have rounded a key past 2^53, and looking that up could open a different
-	// record stored under the rounded value. One read as CBOR is exact.
+	// The clicked row can't be shown from the server in four cases. Two stem from a table whose
+	// declared primary key doesn't match how its rows are actually stored (see #1199):
+	//   - missingPrimaryKey: the row has no value for the declared primary key at all.
+	//   - recordUnavailable: it has a value, we looked it up, but nothing is stored under that key
+	//     (Harper kept keying rows by the original attribute), so the fetch comes back empty.
+	//   - keyTooLarge: a list read as JSON may have rounded its integer key past 2^53, so a lookup could load the record
+	//     stored under the rounded value. One read as CBOR is exact.
+	//   - recordReadError: the lookup failed, or answered with something other than a list of records.
+	// In each we show the row the list already gave us, read-only, with an explanation.
+	const missingPrimaryKey = isEditModalOpen && !isStepPending && !!clickedRow
+		&& (primaryKey ? clickedRow[primaryKey] == null : true);
 	const hasRoundedKey = selectedIdsEncoding === 'json' && !!selectedIds?.some(isRoundedNumberKey);
 	const keyTooLarge = isEditModalOpen && !isStepPending && hasRoundedKey;
 	// Harper's search_by_id takes only string and number keys, so a composite key is shown as listed.
 	const hasCompositeKey = !hasRoundedKey && !!selectedIds?.some(isExactCompositeKey);
 
 	// One by id
+	const openRecordLookup = getSearchByIdOptions({
+		...instanceParams,
+		enabled: isEditModalOpen && !hasRoundedKey && !hasCompositeKey,
+		databaseName: databaseName,
+		tableName: tableName,
+		ids: selectedIds,
+		encoding: recordEncoding,
+		primaryKey,
+	});
 	const {
 		data: searchByIdData,
 		isFetching: isSearchByIdFetching,
 		isError: isSearchByIdError,
 		error: searchByIdError,
-	} = useQuery(
-		getSearchByIdOptions({
-			...instanceParams,
-			enabled: isEditModalOpen && !hasRoundedKey && !hasCompositeKey,
-			databaseName: databaseName,
-			tableName: tableName,
-			ids: selectedIds,
-			encoding: recordEncoding,
-			primaryKey,
-		}),
-	);
+	} = useQuery(openRecordLookup);
 
-	// The clicked row can't be shown from the server in two cases, both stemming from a table whose
-	// declared primary key doesn't match how its rows are actually stored (see #1199):
-	//   - missingPrimaryKey: the row has no value for the declared primary key at all.
-	//   - recordUnavailable: it has a value, we looked it up, but nothing is stored under that key
-	//     (Harper kept keying rows by the original attribute), so the fetch comes back empty.
-	// In both cases we show the row the list already gave us, read-only, with an explanation.
-	const missingPrimaryKey = isEditModalOpen && !isStepPending && !!clickedRow
-		&& (primaryKey ? clickedRow[primaryKey] == null : true);
 	const fetchedRecord = searchByIdData?.data;
 	// Checked even mid-refetch, when a cached malformed answer would otherwise reach the editor and crash it.
 	const fetchedRecords = Array.isArray(fetchedRecord) && !recordShapeError(fetchedRecord) ? fetchedRecord : undefined;
-	const lookupSettled = !missingPrimaryKey && !keyTooLarge && !isStepPending && !!selectedIds?.length
-		&& !isSearchByIdFetching;
-	const lookupAnswered = lookupSettled && !isSearchByIdError && searchByIdData !== undefined;
+	const lookingUp = !missingPrimaryKey && !keyTooLarge && !isStepPending && !!selectedIds?.length;
+	const lookupAnswered = lookingUp && !isSearchByIdFetching && !isSearchByIdError && searchByIdData !== undefined;
 	// A failed or malformed lookup says nothing about the key, so it gets its own reason rather than the #1199 one.
-	const recordReadError = lookupSettled && isSearchByIdError
+	// A failed lookup stays failed through its retry, which keeps the copy from before it: one an invalidation may have
+	// replaced.
+	const recordReadError = lookingUp && isSearchByIdError
 		? describeError(searchByIdError).message
 		: lookupAnswered && !fetchedRecords
 		? "Harper's answer wasn't a list of records."
@@ -888,29 +956,86 @@ export function DatabaseTableView({
 	);
 
 	const { mutate: updateTableRecords, isPending: isUpdateTableRecordsPending } = useUpdateTableRecords();
-	const { mutate: deleteTableRecords, isPending: isDeleteTableRecordsPending } = useDeleteTableRecords();
+	const { mutate: deleteTableRecords } = useDeleteTableRecords();
+	const tableDeletePending = useTableDeletePending(instanceParams.entityId, databaseName, tableName);
 	const { mutate: putTableRecords, isPending: isPutTableRecordsPending } = usePutTableRecords();
+	const { mutate: invalidateTableRecords } = useInvalidateTableRecords();
+	// Edits wait for the copy the request leaves. Compared by value, since a refetch replaces a composite key's array.
+	const openKeyText = selectedIds?.length ? keyIdentity(selectedIds[0]) : undefined;
+	const openRecordReloading = openKeyText !== undefined
+		&& recordsBeingInvalidated.some((ids) => ids === undefined || ids.some((id) => keyIdentity(id) === openKeyText));
+	// A request Harper didn't answer may still be running, so a record it may reach can be read before its write lands,
+	// cached copy included. Each opens read-only until the user reads it again after the latest such settle.
+	const unconfirmed = useUnconfirmedRecords(instanceParams.entityId, databaseName, tableName);
+	const openRecordUnconfirmed = openKeyText !== undefined
+		&& (unconfirmed.everyRecord || unconfirmed.keys.has(openKeyText))
+		&& !unconfirmed.readAgain.has(openKeyText);
+	const queryClient = useQueryClient();
+	const openRecordLookupKey = openRecordLookup.queryKey;
+	const reloadOpenRecord = useCallback(() => {
+		if (openKeyText === undefined) {
+			return;
+		}
+		const { generation } = unconfirmed;
+		// That lookup's own state, not the editor's observer, which may have moved on to another record by the answer.
+		const updatesBefore = queryClient.getQueryState(openRecordLookupKey)?.dataUpdateCount ?? 0;
+		void queryClient.refetchQueries({ queryKey: openRecordLookupKey, exact: true }).then(() => {
+			const read = queryClient.getQueryState<{ data?: unknown }>(openRecordLookupKey);
+			// A cancelled or failed read leaves no new copy, and a malformed answer is no copy at all.
+			if (
+				read?.status === 'success' && read.dataUpdateCount > updatesBefore && Array.isArray(read.data?.data)
+				&& !recordShapeError(read.data.data)
+			) {
+				releaseUnconfirmedRecord(
+					queryClient,
+					instanceParams.entityId,
+					databaseName,
+					tableName,
+					openKeyText,
+					generation,
+				);
+			}
+		});
+	}, [
+		openKeyText,
+		unconfirmed,
+		openRecordLookupKey,
+		queryClient,
+		instanceParams.entityId,
+		databaseName,
+		tableName,
+	]);
 	const { mutate: cleanupOrphanBlobs, isPending: isCleanupOrphanBlobsPending } = useCleanupOrphanBlobsMutation();
 
-	const queryClient = useQueryClient();
+	// The view stays mounted when the route moves to another table, so a request can settle after the user
+	// has left the table it named. Its refetch doesn't reach the table on screen, so neither does its reset.
+	const tableScope = JSON.stringify([instanceParams.entityId, databaseName, tableName]);
+	const currentTableScope = useRef(tableScope);
+	useLayoutEffect(() => {
+		currentTableScope.current = tableScope;
+	}, [tableScope]);
+	const forgetPageState = useCallback(() => {
+		if (tableScope !== currentTableScope.current) {
+			return;
+		}
+		// Records may have been added since a step proved a page terminal, so that proof retires
+		// with the data it was made against.
+		setKnownLastPage(null);
+		// So does the selection: it names records by primary key, and a refetch is precisely the
+		// moment the rows behind those keys can change without the query params moving. Anything
+		// that refreshes the grid -- the toolbar button, a write of ours, another writer's row
+		// landing -- leaves the checked set describing rows nobody has looked at.
+		setSelectedKeys(EMPTY_SELECTION);
+	}, [tableScope, setKnownLastPage, setSelectedKeys]);
 	const refreshTable = useCallback(
 		() => {
-			// Records may have been added since a step proved a page terminal, so that proof retires
-			// with the data it was made against.
-			setKnownLastPage(null);
-			// So does the selection: it names records by primary key, and a refetch is precisely the
-			// moment the rows behind those keys can change without the query params moving. Anything
-			// that refreshes the grid -- the toolbar button, a write of ours, another writer's row
-			// landing -- leaves the checked set describing rows nobody has looked at.
-			setSelectedKeys(EMPTY_SELECTION);
+			forgetPageState();
 			return queryClient.invalidateQueries({ queryKey: [instanceParams.entityId, databaseName, tableName] });
 		},
-		[queryClient, instanceParams.entityId, databaseName, tableName, setKnownLastPage, setSelectedKeys],
+		[queryClient, instanceParams.entityId, databaseName, tableName, forgetPageState],
 	);
-	// `refreshTable`'s prefix does NOT reach the open record: `getSearchById` keys on
-	// `[entityId, 'search_by_id', databaseName, tableName, ids]`, so `'search_by_id'` sits where the
-	// prefix expects the database name and partial matching fails. Without this, a removal that landed
-	// left the row editor's cached record intact, and reopening that row within its gcTime rendered the
+	// `refreshTable`'s prefix does NOT reach the open record (see `searchByIdInvalidationKey`). Without this, a removal
+	// that landed left the row editor's cached record intact, and reopening that row within its gcTime rendered the
 	// attribute the user had just removed — the exact symptom #1643 is about.
 	const refreshOpenRecord = useCallback(
 		() =>
@@ -1180,9 +1305,29 @@ export function DatabaseTableView({
 			setPendingConfirmation({ kind: 'deleteSelected', context: confirmationContext, hashValues: visibleSelectedKeys });
 		}
 	}, [pageEncoding, visibleSelectedKeys, confirmationContext]);
+	const onInvalidateSelected = useCallback((refresh: boolean) => {
+		if (visibleSelectedKeys.length) {
+			setPendingConfirmation({
+				kind: 'invalidateSelected',
+				context: confirmationContext,
+				hashValues: visibleSelectedKeys,
+				refresh,
+			});
+		}
+	}, [visibleSelectedKeys, confirmationContext]);
+	const onInvalidateMatching = useCallback((refresh: boolean) => {
+		if (invalidateMatchingConditions) {
+			setPendingConfirmation({
+				kind: 'invalidateMatching',
+				context: confirmationContext,
+				conditions: invalidateMatchingConditions,
+				refresh,
+			});
+		}
+	}, [invalidateMatchingConditions, confirmationContext]);
 	// The question names the rows on screen; once a refetch moves them it names rows nobody can see.
 	if (
-		pendingConfirmation?.kind === 'deleteSelected'
+		(pendingConfirmation?.kind === 'deleteSelected' || pendingConfirmation?.kind === 'invalidateSelected')
 		&& (pendingConfirmation.hashValues.length !== visibleSelectedKeys.length
 			|| pendingConfirmation.hashValues.some((key) => !visibleSelectedKeys.includes(key)))
 	) {
@@ -1231,6 +1376,43 @@ export function DatabaseTableView({
 		refreshOpenRecord,
 		onWriteUnresolved,
 	]);
+	const invalidateNow = useCallback((
+		selection: { ids: unknown[] } | { conditions: InvalidateFilter[] },
+		refresh: boolean,
+	) => {
+		// A delete started while the question was open would race the reload.
+		if (tableDeletePending) {
+			toast.error("A delete on this table hasn't finished", {
+				description: 'Run the cache action again once it has.',
+			});
+			return;
+		}
+		// Off before the request, so nothing restarts the scan while the request settles and resets the count.
+		setWantExactCount(false);
+		invalidateTableRecords(
+			{
+				...instanceParams,
+				databaseName,
+				tableName,
+				...selection,
+				refresh,
+				encoding: recordEncoding,
+			},
+		);
+	}, [
+		tableDeletePending,
+		setWantExactCount,
+		invalidateTableRecords,
+		instanceParams,
+		databaseName,
+		tableName,
+		recordEncoding,
+	]);
+	const onCacheActionSettled = useCallback(() => {
+		forgetPageState();
+		setWantExactCount(false);
+	}, [forgetPageState, setWantExactCount]);
+	useInvalidationSettled(instanceParams.entityId, databaseName, tableName, onCacheActionSettled);
 
 	const onConfirmed = () => {
 		const confirmation = pendingConfirmation;
@@ -1244,6 +1426,25 @@ export function DatabaseTableView({
 				return;
 			case 'deleteSelected':
 				deleteSelectedNow(confirmation.hashValues);
+				return;
+			case 'invalidateSelected':
+				if (!canInvalidateRecords) {
+					toast.error("You can't run cache actions on this table anymore", {
+						description: 'Your permissions changed while the question was open.',
+					});
+					return;
+				}
+				invalidateNow({ ids: confirmation.hashValues }, confirmation.refresh);
+				return;
+			case 'invalidateMatching':
+				// A role or schema refetch while the question was open can withdraw the filter's eligibility.
+				if (JSON.stringify(invalidateMatchingConditions) !== JSON.stringify(confirmation.conditions)) {
+					toast.error('The filter or your permissions changed', {
+						description: 'Run the cache action again on the filter as it is now.',
+					});
+					return;
+				}
+				invalidateNow({ conditions: confirmation.conditions }, confirmation.refresh);
 				return;
 		}
 	};
@@ -1409,7 +1610,7 @@ export function DatabaseTableView({
 	return (
 		<>
 			<div className="shrink-0 flex flex-col md:flex-row md:flex-wrap items-center justify-between gap-3 pt-15 pb-4 px-4">
-				<div className="flex space-x-2">
+				<div className="flex flex-wrap gap-2">
 					{canAddRecords && hasKnownPrimaryKey && (
 						<Button
 							variant="positiveOutline"
@@ -1426,11 +1627,55 @@ export function DatabaseTableView({
 						<Button
 							variant="destructiveOutline"
 							onClick={onDeleteSelected}
-							disabled={isDeleteTableRecordsPending}
+							disabled={tableDeletePending || invalidationPending}
 						>
 							<Trash2Icon className="text-destructive" />
 							<span>Delete Selected ({visibleSelectedKeys.length})</span>
 						</Button>
+					)}
+					{canInvalidateRecords && visibleSelectedKeys.length > 0 && (
+						<>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateSelected(false)}
+								disabled={invalidationPending || tableDeletePending}
+								title="Mark the cached copies stale, so the next read, other than an Only If Cached one, loads each record from the table's source"
+							>
+								<TimerOffIcon />
+								<span>Invalidate Cache ({visibleSelectedKeys.length})</span>
+							</Button>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateSelected(true)}
+								disabled={invalidationPending || tableDeletePending}
+								title="Reload the records from the table's source; a record with a cached copy keeps serving it until its reload is stored"
+							>
+								<RotateCwIcon />
+								<span>Refresh from Source ({visibleSelectedKeys.length})</span>
+							</Button>
+						</>
+					)}
+					{invalidateMatchingConditions && visibleSelectedKeys.length === 0 && (
+						<>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateMatching(false)}
+								disabled={invalidationPending || tableDeletePending}
+								title="Mark stale every cached copy that matches the filter, on any page, so the next read of each, other than an Only If Cached one, loads it from the table's source"
+							>
+								<TimerOffIcon />
+								<span>Invalidate Cache (all matching)</span>
+							</Button>
+							<Button
+								variant="outline"
+								onClick={() => onInvalidateMatching(true)}
+								disabled={invalidationPending || tableDeletePending}
+								title="Reload every cached record that matches the filter, on any page, from the table's source; each keeps serving its cached copy until its reload is stored"
+							>
+								<RotateCwIcon />
+								<span>Refresh from Source (all matching)</span>
+							</Button>
+						</>
 					)}
 				</div>
 
@@ -1626,6 +1871,7 @@ export function DatabaseTableView({
 
 			<TableView<Record<string, unknown>>
 				primaryKey={primaryKey}
+				primaryKeyType={primaryKeyType}
 				data={hasPrimaryKey && canReadRecords ? pageRows : NO_ROWS}
 				emptyState={canReadRecords
 					? (
@@ -1667,7 +1913,7 @@ export function DatabaseTableView({
 				estimatedRange={estimatedRange}
 				isExactCountFetching={isExactCountFetching}
 				isExactCountError={isExactCountError}
-				onRequestExactCount={requestExactCount}
+				onRequestExactCount={invalidationPending ? undefined : requestExactCount}
 				pageIndex={pageIndex}
 				pageSize={pageSize}
 				resultSetKey={resultSetKey}
@@ -1689,6 +1935,9 @@ export function DatabaseTableView({
 				recordUnavailable={recordUnavailable}
 				recordReadError={recordReadError}
 				keyTooLarge={keyTooLarge}
+				reloadPending={openRecordReloading}
+				reloadUnconfirmed={openRecordUnconfirmed}
+				onReload={reloadOpenRecord}
 				syntheticAttributes={syntheticAttributes}
 				blobAttributes={blobAttributes}
 				encoding={recordEncoding}
@@ -1699,7 +1948,7 @@ export function DatabaseTableView({
 				onReplaceRecord={onRecordReplace}
 				onDeleteRecord={onDeleteRecord}
 				isUpdateTableRecordsPending={isUpdateTableRecordsPending || isPutTableRecordsPending}
-				isDeleteTableRecordsPending={isDeleteTableRecordsPending}
+				isDeleteTableRecordsPending={tableDeletePending}
 			/>
 			{advancedFilterSeed && (
 				<AdvancedFilterDialog
@@ -1800,7 +2049,84 @@ function describeConfirmation(
 				variant: 'destructive',
 			};
 		}
+		case 'invalidateMatching': {
+			const matching = `every cached record in "${tableName}" that matches the filter`;
+			const selected = `Harper selects the records it holds a cached copy of where ${
+				describeInvalidateConditions(confirmation.conditions)
+			}, on every page, not only this one.`;
+			return confirmation.refresh
+				? {
+					title: `Refresh ${matching} from the source?`,
+					description: `${selected} It reloads each from the table's source and serves its cached copy until the `
+						+ `reload is stored. ${RECORD_GONE_FROM_SOURCE} On a cluster, only the node Studio reaches selects and `
+						+ 'reloads them.',
+					action: 'Refresh',
+				}
+				: {
+					title: `Invalidate ${matching}?`,
+					description: `${selected} The next read of each, other than an Only If Cached one, waits for the table's `
+						+ `source. ${RECORD_GONE_FROM_SOURCE}`,
+					action: 'Invalidate',
+					variant: 'warning',
+				};
+		}
+		case 'invalidateSelected': {
+			const records = pluralize(confirmation.hashValues.length, 'record', 'records');
+			const discarded = RECORD_GONE_FROM_SOURCE;
+			return confirmation.refresh
+				? {
+					title: `Refresh ${records} in "${tableName}" from the source?`,
+					description:
+						`Harper reloads the ${records} from the table's source. Until each reload is stored, a record that still `
+						+ `has a cached copy is served from it. ${discarded} On a cluster, only the node Studio reaches reloads them.`,
+					action: 'Refresh',
+				}
+				: {
+					title: `Invalidate ${records} in "${tableName}"?`,
+					description:
+						`The next read of each record, other than an Only If Cached one, waits for the table's source. ${discarded}`,
+					action: 'Invalidate',
+					variant: 'warning',
+				};
+		}
 	}
+}
+
+const RECORD_GONE_FROM_SOURCE = 'A record the source no longer has is removed from the cache.';
+
+const COMPARATOR_LABELS: Record<string, string> = {
+	equals: '=',
+	not_equal: '≠',
+	greater_than: '>',
+	greater_than_equal: '≥',
+	less_than: '<',
+	less_than_equal: '≤',
+	contains: 'contains',
+	starts_with: 'starts with',
+	ends_with: 'ends with',
+	between: 'between',
+};
+
+function describeInvalidateConditions(conditions: InvalidateFilter[]): string {
+	return conditions.map((filter) => describeInvalidateFilter(filter, conditions.length > 1)).join(' and ');
+}
+
+function describeInvalidateFilter(filter: InvalidateFilter, nested: boolean): string {
+	if ('conditions' in filter) {
+		const text = filter.conditions.map((child) => describeInvalidateFilter(child, true)).join(` ${filter.operator} `);
+		return nested && filter.conditions.length > 1 ? `(${text})` : text;
+	}
+	const describeValue = (value: unknown): string =>
+		Array.isArray(value)
+			? `[${value.map(describeValue).join(', ')}]`
+			: typeof value === 'string'
+			? JSON.stringify(value)
+			: String(value);
+	// a composite key is an array too, so only a range reads as two values
+	const operand = filter.comparator === 'between' && Array.isArray(filter.value)
+		? filter.value.map(describeValue).join(' and ')
+		: describeValue(filter.value);
+	return `${filter.attribute} ${COMPARATOR_LABELS[filter.comparator] ?? filter.comparator} ${operand}`;
 }
 
 function toastWriteSuccess(title: string, confirmedByReadBack: number | undefined) {
