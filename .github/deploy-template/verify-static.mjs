@@ -13,6 +13,7 @@
  */
 import { existsSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const build = resolve(process.argv[2] ?? join(import.meta.dirname, '../../web'));
 // `static.js` serves `<template>/web` — the shape `mv web deploy/` produces.
@@ -71,6 +72,13 @@ writeFileSync(join(build, afterBoot), 'console.log(1)');
 process.on('exit', () => rmSync(join(build, afterBoot), { force: true }));
 
 const results = [];
+function parseJson(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+}
 async function expect(label, options, wanted) {
 	const response = await app.inject(options);
 	const actual = {
@@ -79,7 +87,9 @@ async function expect(label, options, wanted) {
 		frameGuard: response.headers['x-frame-options'] ?? '-',
 		cache: response.headers['cache-control'] ?? '-',
 	};
-	const failed = Object.entries(wanted).filter(([key, value]) => String(actual[key]) !== String(value));
+	const failed = Object.entries(wanted).filter(([key, value]) =>
+		key === 'json' ? !isDeepStrictEqual(parseJson(response.body), value) : String(actual[key]) !== String(value)
+	);
 	results.push({ label, actual, failed });
 }
 
@@ -107,7 +117,18 @@ await expect(
 await expect(
 	'Apple app site association is JSON',
 	{ method: 'GET', url: '/.well-known/apple-app-site-association', headers: { accept: '*/*' } },
-	{ status: 200, type: 'application/json', cache: 'public, max-age=3600' },
+	{
+		status: 200,
+		type: 'application/json',
+		cache: 'public, max-age=3600',
+		// Written out here rather than imported, so a typo in static.js fails this check instead of passing it.
+		json: {
+			applinks: {
+				details: [{ appIDs: ['4979PWC2QY.fast.harper.fabric'], components: [{ '/': '/app/oauth/callback' }] }],
+			},
+			webcredentials: { apps: ['4979PWC2QY.fast.harper.fabric'] },
+		},
+	},
 );
 await expect('unknown path gets the page', { method: 'GET', url: '/organizations', headers: html }, {
 	status: 404,
@@ -165,7 +186,9 @@ for (const { label, actual, failed } of results) {
 		console.log(`ok    ${label.padEnd(42)} ${detail}`);
 	} else {
 		console.log(`FAIL  ${label.padEnd(42)} ${detail}`);
-		for (const [key, value] of failed) { console.log(`        expected ${key}=${value}`); }
+		for (const [key, value] of failed) {
+			console.log(`        expected ${key}=${key === 'json' ? JSON.stringify(value) : value}`);
+		}
 	}
 }
 
