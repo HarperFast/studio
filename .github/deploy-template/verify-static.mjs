@@ -121,7 +121,7 @@ await expect(
 		status: 200,
 		type: 'application/json',
 		cache: 'public, max-age=3600',
-		// Written out here rather than imported, so a typo in static.js fails this check instead of passing it.
+		// Not imported from static.js: the check must not compare the constant with itself.
 		json: {
 			applinks: {
 				details: [{ appIDs: ['4979PWC2QY.fast.harper.fabric'], components: [{ '/': '/app/oauth/callback' }] }],
