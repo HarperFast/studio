@@ -79,6 +79,10 @@ async function mockCentralManager(page: Page, user: ReturnType<typeof me>) {
 		state.grants = [...state.grants, grant];
 		return route.fulfill({ json: grant });
 	});
+	await page.route(/\/Admin\/StaffPermissionGrant\/\?userId=/, (route) => {
+		const userId = new URL(route.request().url()).searchParams.get('userId');
+		return route.fulfill({ json: state.grants.filter((grant) => grant.userId === userId) });
+	});
 	await page.route(/\/Admin\/StaffPermissionGrant\/[^/?]+$/, (route) => {
 		const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
 		state.deleted.push(id);
@@ -114,7 +118,10 @@ test('a staff admin grants an upgrade permission and removes one', async ({ page
 	expect(state.posted).toEqual([{ userId: 'usr-new', permission: 'upgradePolicy:manage' }]);
 
 	await existing.getByRole('button', { name: 'Remove' }).click();
-	await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+	const confirm = page.getByRole('alertdialog');
+	await confirm.getByRole('button', { name: 'Remove' }).click();
+	// The open dialog hides the table from the accessibility tree, so the row is looked for once it closes.
+	await expect(confirm).toHaveCount(0);
 	await expect(existing).toHaveCount(0);
 	expect(state.deleted).toEqual(['usr-ops:upgrade:run']);
 	await page.screenshot({ path: testInfo.outputPath('staff-permissions-after.png'), fullPage: true });

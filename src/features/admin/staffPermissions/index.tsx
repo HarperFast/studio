@@ -48,7 +48,8 @@ import { useEffect, useId, useState } from 'react';
 
 const PERMISSION_DESCRIPTIONS: Record<GrantablePermission, string> = {
 	'upgradePolicy:manage': 'Change upgrade policy: releases, blackouts, exceptions, slots, tracks and the mode',
-	'upgrade:run': 'Run upgrades outside the cycle, and roll stage clusters back when pausing a release',
+	'upgrade:run':
+		'Run upgrades outside the cycle; with upgradePolicy:manage, also roll stage clusters back when pausing a release',
 };
 
 const describePermission = (permission: string) =>
@@ -231,7 +232,7 @@ function RemoveDialog({ grant, onClose }: { grant: StaffPermissionGrant; onClose
 						disabled={mutation.isPending}
 						onClick={(event) => {
 							event.preventDefault();
-							mutation.mutate(withSession({ id: grant.id }), { onSuccess: onClose });
+							mutation.mutate(withSession({ grant }), { onSuccess: onClose });
 						}}
 					>
 						{mutation.isPending ? 'Removing…' : 'Remove'}

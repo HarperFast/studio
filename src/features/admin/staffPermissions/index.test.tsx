@@ -45,6 +45,7 @@ const GRANT = {
 };
 
 let listAnswer: () => Promise<unknown>;
+let current: unknown[] = [];
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
@@ -56,8 +57,10 @@ beforeAll(() => {
 beforeEach(() => {
 	for (const mock of [get, post, del, toastError]) { mock.mockReset(); }
 	listAnswer = async () => ({ data: [GRANT] });
+	current = [GRANT];
 	get.mockImplementation((url: string) => {
 		if (url === '/Admin/StaffPermissionGrant/') { return listAnswer(); }
+		if (url === '/Admin/StaffPermissionGrant/?userId=usr-ops') { return Promise.resolve({ data: current }); }
 		if (url === '/Admin/User/usr-ops') {
 			return Promise.resolve({ data: { id: 'usr-ops', email: 'ops@harperdb.io', firstname: 'Oz', lastname: 'Ops' } });
 		}
@@ -149,5 +152,16 @@ describe('StaffPermissionsAdminPage', () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
 		});
 		expect(await within(dialog).findByText(/answered the grant change with something unexpected/)).toBeTruthy();
+	});
+	it('does not remove a grant given again since the dialog opened', async () => {
+		renderPage();
+		fireEvent.click(within(await screen.findByRole('row', { name: GRANT.id })).getByRole('button', { name: 'Remove' }));
+		const dialog = await screen.findByRole('alertdialog');
+		current = [{ ...GRANT, role: 'fabric_support', grantedAt: '2026-12-14T09:00:00.000Z' }];
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+		});
+		expect(await within(dialog).findByText(/The grant changed since this dialog opened/)).toBeTruthy();
+		expect(del).not.toHaveBeenCalled();
 	});
 });
