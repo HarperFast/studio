@@ -7,7 +7,6 @@ import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
 	BotIcon,
-	Building2Icon,
 	CircleArrowUpIcon,
 	CreditCardIcon,
 	GlobeIcon,
@@ -15,7 +14,6 @@ import {
 	LayersIcon,
 	ReceiptTextIcon,
 	ServerIcon,
-	ShieldCheckIcon,
 	SirenIcon,
 	SlidersHorizontalIcon,
 	TicketIcon,
@@ -65,29 +63,10 @@ const items: Array<
 	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
 	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
 	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
-	{
-		to: '/admin/organizations',
-		label: 'Organizations',
-		icon: Building2Icon,
-		permission: 'upgrade:read',
-		alsoNeeds: ['org:read'],
-		needsPermissionsField: true,
-		needsUpgradeRoutes: true,
-	},
 	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
 	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
 	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
-	// Picking the account to grant reads the user table.
-	{
-		to: '/admin/staff-permissions',
-		label: 'Staff Permissions',
-		icon: ShieldCheckIcon,
-		permission: 'staffGrant:manage',
-		alsoNeeds: ['user:read'],
-		needsPermissionsField: true,
-		needsUpgradeRoutes: true,
-	},
 	{
 		to: '/admin/upgrades',
 		label: 'Upgrades',
@@ -132,7 +111,7 @@ export function visibleAdminItems(user: User | LocalUser | null, upgradeRoutesSe
 
 /** Whether the account may enter /admin at all — drives the Navbar link too. */
 export function canSeeAdminSection(user: User | LocalUser | null): boolean {
-	return visibleAdminItems(user).length > 0;
+	return permittedAdminItems(user).some((item) => !item.needsUpgradeRoutes);
 }
 
 // Decided from permissions alone, since it runs before any request: a permitted page stays, whether or not central
@@ -145,11 +124,11 @@ export function adminRedirectFor(user: User | LocalUser | null, pathname: string
 	return current ? landing[0].to : null;
 }
 
-/** Whether central manager serves the automatic-upgrade staff routes; asked only for an account that could see one. */
+/** Asked only for an account that could see an upgrade page; a failed refresh hides them again. */
 export function useUpgradeRoutesServed(user: User | LocalUser | null): boolean {
 	const asks = permittedAdminItems(user).some((item) => item.needsUpgradeRoutes);
-	const { data } = useQuery({ ...upgradeSettingsQueryOptions(), enabled: asks });
-	return asks && data != null;
+	const { data, isError } = useQuery({ ...upgradeSettingsQueryOptions(), enabled: asks });
+	return asks && !isError && data != null;
 }
 
 export function AdminShell() {

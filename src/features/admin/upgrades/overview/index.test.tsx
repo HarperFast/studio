@@ -101,6 +101,7 @@ const STATUS = {
 
 let statusAnswer: () => Promise<unknown>;
 let settingsAnswer: () => Promise<unknown>;
+let planAnswer: (url: string) => Promise<unknown>;
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
@@ -116,9 +117,10 @@ beforeEach(() => {
 	toastError.mockReset();
 	settingsAnswer = async () => ({ data: SETTINGS });
 	statusAnswer = async () => ({ data: STATUS });
+	planAnswer = async () => ({ data: PLAN });
 	get.mockImplementation((url: string) => {
 		if (url === '/Admin/UpgradeSettings/') { return settingsAnswer(); }
-		if (url.startsWith('/Admin/Upgrade/plan')) { return Promise.resolve({ data: PLAN }); }
+		if (url.startsWith('/Admin/Upgrade/plan')) { return planAnswer(url); }
 		if (url === '/Admin/Upgrade/status') { return statusAnswer(); }
 		return Promise.reject(new Error(`unexpected GET ${url}`));
 	});
@@ -136,11 +138,12 @@ function renderPage() {
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 		defaultOptions: { queries: { retry: false } },
 	});
-	return render(
+	render(
 		<QueryClientProvider client={queryClient}>
 			<UpgradesOverview />
 		</QueryClientProvider>,
 	);
+	return queryClient;
 }
 
 describe('UpgradesOverview', () => {
@@ -250,5 +253,63 @@ describe('UpgradesOverview', () => {
 		expect(await screen.findByText('Stored mode refused')).toBeTruthy();
 		expect(screen.getByText(/“all”/)).toBeTruthy();
 		expect(screen.getByText(/"stuckDays" must be a number/)).toBeTruthy();
+	});
+	it('keeps a change another operator made while the editor was open', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
+		patch.mockResolvedValue({ data: SETTINGS });
+		const queryClient = renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit settings' }));
+		const dialog = await screen.findByRole('dialog');
+		await act(async () => {
+			queryClient.setQueryData(['fabric-admin', 'upgrades', 'settings'], {
+				...SETTINGS,
+				settings: { ...SETTINGS.settings, windowStartHourUtc: 17 },
+			});
+		});
+		fireEvent.click(within(dialog).getByLabelText('freeTierNotices'));
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSettings/', { settings: { freeTierNotices: true } });
+	});
+
+	it('stays open while a change is in flight, so its answer is still shown', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
+		let answer: (value: unknown) => void = () => undefined;
+		patch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Change mode' }));
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.change(within(dialog).getByLabelText('Mode'), { target: { value: 'off' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to off' }));
+		});
+		await within(dialog).findByRole('button', { name: 'Saving…' });
+		fireEvent.keyDown(dialog, { key: 'Escape' });
+		expect(screen.getByRole('dialog')).toBe(dialog);
+		await act(async () => answer({ data: '<html></html>' }));
+		expect(await within(dialog).findByText(/answered with something other than the settings/)).toBeTruthy();
+	});
+
+	it('shows no rows of the last month while the next one loads', async () => {
+		renderPage();
+		expect(await screen.findByRole('region', { name: /^Due/ })).toBeTruthy();
+		planAnswer = () => new Promise(() => undefined);
+		fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+		expect(screen.queryByRole('region', { name: /^Due/ })).toBeNull();
+		expect(get).toHaveBeenCalledWith(
+			expect.stringMatching(/^\/Admin\/Upgrade\/plan\?month=\d{4}-\d{2}$/),
+			expect.anything(),
+		);
+	});
+
+	it('says when a refresh failed instead of passing old data off as current', async () => {
+		const queryClient = renderPage();
+		expect(await screen.findByRole('region', { name: /^Due/ })).toBeTruthy();
+		planAnswer = () => Promise.reject(refusal(503, 'Service unavailable'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'plan'] });
+		});
+		expect(await screen.findByText("Couldn't refresh the plan; showing the last one loaded.")).toBeTruthy();
 	});
 });

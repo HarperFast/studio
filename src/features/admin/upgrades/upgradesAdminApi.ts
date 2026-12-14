@@ -21,12 +21,11 @@ export interface UpgradeSettingsView {
 	invalidSettings: string | null;
 }
 
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const stringOrNull = (value: unknown) => (typeof value === 'string' ? value : null);
 
-/** `null` when the body is not the settings, as when a proxy answers with a page of its own. */
 function toSettingsView(data: unknown): UpgradeSettingsView | null {
 	if (!isRecord(data) || typeof data.mode !== 'string' || !isRecord(data.settings)) { return null; }
 	return {
@@ -60,31 +59,34 @@ export function upgradeSettingsQueryOptions() {
 		queryFn: ({ signal }) => getUpgradeSettings(signal),
 		retry: false,
 		staleTime: 60_000,
-		// The admin rail reads it on every staff page and hides what it gates on any failure; the pages show theirs.
 		meta: { reportsOwnFailure: true },
 	});
 }
 
-export interface UpgradeSettingsChange {
+interface UpgradeSettingsChange {
 	mode?: string;
 	settings?: Record<string, UpgradeSettingValue>;
 }
 
-/** Each write shows its failure in its own dialog, so the global toast stays out; the report to RUM stays in. */
+// Each write shows its failure in its own dialog, so the global toast stays out; the RUM report stays in.
 export const inlineWriteMeta = { skipGlobalErrorToast: true };
 export const reportWriteFailure = (error: Error) => console.error(error);
 
-/** PATCH /Admin/UpgradeSettings/ (upgradePolicy:manage): `settings` changes only the fields it names. */
 export function useChangeUpgradeSettingsMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<UpgradeSettingsView | null, Error, UpgradeSettingsChange>({
+	return useMutation<void, Error, UpgradeSettingsChange>({
 		mutationFn: async (change) => {
 			const { data } = await apiClient.patch('/Admin/UpgradeSettings/', change);
-			return toSettingsView(data);
+			if (!isRecord(data) || typeof data.mode !== 'string') {
+				throw new Error('Central manager answered with something other than the settings. Reload to see what is set.');
+			}
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: () => queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }),
+		// A failed answer can still be a committed write, so the settings are read again either way; the reports only
+		// after a change landed.
+		onSettled: () => void queryClient.invalidateQueries({ queryKey: upgradeSettingsQueryOptions().queryKey }),
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }),
 	});
 }
 
@@ -179,10 +181,8 @@ function toPlan(data: unknown): UpgradePlan {
 	};
 }
 
-/** The month central manager reports by default: its months are UTC. */
 export const currentUtcMonth = (now = new Date()) => now.toISOString().slice(0, 7);
 
-/** GET /Admin/Upgrade/plan?month=YYYY-MM (upgrade:read). */
 export function upgradePlanQueryOptions(month: string) {
 	return queryOptions({
 		queryKey: [...upgradesQueryPrefix, 'plan', month],
@@ -306,10 +306,7 @@ function toStatus(data: unknown): UpgradeStatus {
 	};
 }
 
-/**
- * GET /Admin/Upgrade/status (upgrade:read), central-manager#1280. `null` where central manager does not serve the
- * report yet: it answers 404 `Report not found` there.
- */
+// `null` where central manager predates the report (#1280): it answers 404 `Report not found` there.
 export function upgradeStatusQueryOptions() {
 	return queryOptions({
 		queryKey: [...upgradesQueryPrefix, 'status'],

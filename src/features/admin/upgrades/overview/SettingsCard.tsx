@@ -58,10 +58,13 @@ export function SettingsCard({ view, canManage }: { view: UpgradeSettingsView; c
 	);
 }
 
-function SettingsDialog({ settings, onClose }: {
+function SettingsDialog({ settings: current, onClose }: {
 	settings: Record<string, UpgradeSettingValue>;
 	onClose: () => void;
 }) {
+	// The settings as the dialog opened on: a refresh while it is open must not turn another operator's change into
+	// one this save reverts.
+	const [settings] = useState(current);
 	const [drafts, setDrafts] = useState<Record<string, SettingDraft>>(() =>
 		Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, toDraft(value)]))
 	);
@@ -81,7 +84,7 @@ function SettingsDialog({ settings, onClose }: {
 	};
 
 	return (
-		<Dialog open onOpenChange={(open) => !open && onClose()}>
+		<Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>Edit upgrade settings</DialogTitle>

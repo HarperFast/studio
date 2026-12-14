@@ -1,6 +1,5 @@
 import type { UpgradeSettingValue } from '@/features/admin/upgrades/upgradesAdminApi';
 
-/** What an input holds for one setting: a switch's state, or the text of any other input. */
 export type SettingDraft = string | boolean;
 
 /** Settings central manager accepts only from a fixed list (its settings schema); the rest take any value of their type. */

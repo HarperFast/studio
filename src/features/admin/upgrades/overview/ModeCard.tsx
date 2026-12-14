@@ -59,7 +59,7 @@ function ModeDialog({ current, refused, onClose }: { current: string; refused: b
 	const goesLive = LIVE_UPGRADE_MODES.includes(mode) && mode !== current;
 
 	return (
-		<Dialog open onOpenChange={(open) => !open && onClose()}>
+		<Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>Change the automatic-upgrade mode</DialogTitle>

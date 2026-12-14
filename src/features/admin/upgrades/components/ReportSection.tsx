@@ -1,12 +1,11 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ReactNode, useId } from 'react';
 
-export interface ReportColumn<T> {
+interface ReportColumn<T> {
 	header: string;
 	cell: (row: T) => ReactNode;
 }
 
-/** One list of a report, under a heading that carries its count, so an empty list still says it was checked. */
 export function ReportSection<T>({ title, description, rows, columns, rowKey, empty = 'None.' }: {
 	title: string;
 	description?: ReactNode;
@@ -50,13 +49,16 @@ export function ReportSection<T>({ title, description, rows, columns, rowKey, em
 	);
 }
 
-/** A page's own line for a central manager that does not serve the route behind it. */
 export function NotServedNotice({ what }: { what: string }) {
 	return (
 		<p className="text-sm text-muted-foreground">
 			This Central Manager does not serve {what} yet.
 		</p>
 	);
+}
+
+export function RefreshFailedNotice({ what }: { what: string }) {
+	return <p className="text-sm text-destructive">Couldn't refresh {what}; showing the last one loaded.</p>;
 }
 
 export const orDash = (value?: string | number | null) => (value == null || value === '' ? '—' : value);

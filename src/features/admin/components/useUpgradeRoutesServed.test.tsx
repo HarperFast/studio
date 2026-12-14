@@ -66,3 +66,17 @@ describe('useUpgradeRoutesServed', () => {
 		expect(get).not.toHaveBeenCalled();
 	});
 });
+
+it('hides the pages again when a later read fails', async () => {
+	vi.spyOn(console, 'error').mockImplementation(() => undefined);
+	get.mockResolvedValue({ data: { mode: 'off', settings: {} } });
+	const queryClient = new QueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+	);
+	const { result } = renderHook(() => useUpgradeRoutesServed(user('fabric_readonly', ['upgrade:read'])), { wrapper });
+	await waitFor(() => expect(result.current).toBe(true));
+	get.mockRejectedValue(new Error('Network Error'));
+	await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'settings'] });
+	await waitFor(() => expect(result.current).toBe(false));
+});

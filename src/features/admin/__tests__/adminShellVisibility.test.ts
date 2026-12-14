@@ -129,16 +129,14 @@ describe('admin section visibility', () => {
 });
 
 describe('automatic-upgrade pages', () => {
-	const readonlyStaff = user('fabric_readonly', ['org:read', 'region:read', 'upgrade:read', 'user:read']);
+	const readonlyStaff = user('fabric_readonly', ['org:read', 'region:read', 'upgrade:read']);
 	const admin = user('fabric_admin', [
 		'org:read',
 		'region:read',
-		'staffGrant:manage',
 		'systemStatus:write',
 		'upgrade:read',
 		'upgradePolicy:manage',
 		'upgrade:run',
-		'user:read',
 	]);
 
 	it('shows nothing new while central manager does not serve the routes, whatever the permissions', () => {
@@ -146,42 +144,24 @@ describe('automatic-upgrade pages', () => {
 		expect(labels(admin)).toEqual(['Billing', 'Notifications', 'Regions']);
 	});
 
-	it('shows each page to the accounts holding its permissions once the routes answer', () => {
-		expect(labels(readonlyStaff, true)).toEqual(['Billing', 'Organizations', 'Regions', 'Upgrades']);
-		expect(labels(admin, true)).toEqual([
-			'Billing',
-			'Notifications',
-			'Organizations',
-			'Regions',
-			'Staff Permissions',
-			'Upgrades',
-		]);
+	it('shows Upgrades to the accounts holding upgrade:read once the routes answer', () => {
+		expect(labels(readonlyStaff, true)).toEqual(['Billing', 'Regions', 'Upgrades']);
+		expect(labels(admin, true)).toEqual(['Billing', 'Notifications', 'Regions', 'Upgrades']);
 	});
 
-	it('hides them from an account without the permissions, served or not', () => {
+	it('hides it from an account without the permission, served or not', () => {
 		expect(labels(user('fabric_readonly', ['region:read', 'org:read']), true)).toEqual(['Billing', 'Regions']);
-		// Organizations also lists organizations, which needs org:read.
-		expect(labels(user('fabric_readonly', ['region:read', 'upgrade:read']), true)).toEqual(['Regions', 'Upgrades']);
-		// Staff Permissions picks the account from the user table.
-		expect(labels(user('fabric_admin', ['staffGrant:manage']), true)).toEqual([]);
 	});
 
-	it('never shows them on a central manager that predates staffPermissions', () => {
+	it('never shows it on a central manager that predates staffPermissions', () => {
 		expect(labels(user('fabric_admin'), true)).not.toContain('Upgrades');
-		expect(labels(user('super_user'), true)).not.toContain('Staff Permissions');
-	});
-
-	it('reads permissions from the list alone, so a granted one counts without a role change', () => {
-		expect(labels(user('fabric_staff', ['upgrade:read', 'staffGrant:manage', 'user:read']), true)).toEqual([
-			'Staff Permissions',
-			'Upgrades',
-		]);
+		expect(labels(user('super_user'), true)).not.toContain('Upgrades');
 	});
 
 	it('keeps a permitted page open before central manager has answered, and never redirects onto one', () => {
 		expect(adminRedirectFor(readonlyStaff, '/admin/upgrades')).toBeNull();
 		expect(adminRedirectFor(readonlyStaff, '/admin/upgrades/releases')).toBeNull();
-		expect(adminRedirectFor(readonlyStaff, '/admin/staff-permissions')).toBe('/admin/billing');
+		expect(adminRedirectFor(readonlyStaff, '/admin/notifications')).toBe('/admin/billing');
 		expect(adminRedirectFor(user('fabric_readonly', ['upgrade:read']), '/admin/notifications')).toBe('/');
 		expect(adminRedirectFor(user('fabric_readonly', ['upgrade:read']), '/admin/upgrades')).toBeNull();
 	});
@@ -199,7 +179,6 @@ describe('admin rail order', () => {
 				'host:read',
 				'org:read',
 				'region:read',
-				'staffGrant:manage',
 				'systemStatus:write',
 				'upgrade:read',
 				'user:read',
@@ -208,7 +187,7 @@ describe('admin rail order', () => {
 			]),
 			true,
 		).map((item) => item.label);
-		expect(rail).toHaveLength(13);
+		expect(rail).toHaveLength(11);
 		expect(rail).toEqual([...rail].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
 	});
 });

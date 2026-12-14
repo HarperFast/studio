@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { orDash, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import { orDash, RefreshFailedNotice, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
 import { formatHourUtc, formatUtc, shiftMonth, WEEKDAYS } from '@/features/admin/upgrades/upgradeFormat';
 import {
 	currentUtcMonth,
@@ -13,7 +13,7 @@ import {
 	UpgradeCycle,
 	upgradePlanQueryOptions,
 } from '@/features/admin/upgrades/upgradesAdminApi';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
@@ -33,7 +33,7 @@ export const skippedColumns = [
 	{ header: 'Why', cell: (entry: SkippedEntry) => orDash(entry.reason) },
 ];
 
-export const overdueExceptionColumns = [
+const overdueExceptionColumns = [
 	{
 		header: 'Exception',
 		cell: (exception: OverdueException) => <span className="font-mono text-xs">{exception.id}</span>,
@@ -46,10 +46,7 @@ export const overdueExceptionColumns = [
 
 export function PlanSection() {
 	const [month, setMonth] = useState(currentUtcMonth);
-	const { data: plan, isLoading, isError, error } = useQuery({
-		...upgradePlanQueryOptions(month),
-		placeholderData: keepPreviousData,
-	});
+	const { data: plan, isLoading, isError, error } = useQuery(upgradePlanQueryOptions(month));
 	const due = plan?.cycles.flatMap((cycle) =>
 		cycle.upgrades
 			.filter((upgrade) => upgrade.status === 'due')
@@ -88,6 +85,7 @@ export function PlanSection() {
 				? <AdminLoadError what="the plan" error={error} permissions={['upgrade:read']} />
 				: plan && (
 					<>
+						{isError && <RefreshFailedNotice what="the plan" />}
 						{plan.mode === 'off' && (
 							<p className="text-sm text-muted-foreground">
 								The mode is off, so nothing new is planned; this shows what earlier runs wrote.

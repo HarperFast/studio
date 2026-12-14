@@ -1,6 +1,6 @@
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { orDash, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import { orDash, RefreshFailedNotice, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
 import { skippedColumns } from '@/features/admin/upgrades/overview/PlanSection';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { upgradeStatusQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
@@ -8,7 +8,6 @@ import { useQuery } from '@tanstack/react-query';
 
 const versions = (from?: string | null, to?: string | null) => `${orDash(from)} → ${orDash(to)}`;
 
-/** The status report (central-manager#1280); nothing at all where central manager does not serve it yet. */
 export function StatusSection() {
 	const { data: status, isLoading, isError, error } = useQuery(upgradeStatusQueryOptions());
 	if (status === null) { return null; }
@@ -28,6 +27,7 @@ export function StatusSection() {
 				? <AdminLoadError what="the status report" error={error} permissions={['upgrade:read']} />
 				: status && (
 					<>
+						{isError && <RefreshFailedNotice what="the status report" />}
 						<ReportSection
 							title="Behind"
 							description="Clusters running below their major's minimum, with their last upgrade and the exceptions covering them."

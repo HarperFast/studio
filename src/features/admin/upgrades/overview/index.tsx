@@ -2,7 +2,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { NotServedNotice } from '@/features/admin/upgrades/components/ReportSection';
+import { NotServedNotice, RefreshFailedNotice } from '@/features/admin/upgrades/components/ReportSection';
 import { ModeCard } from '@/features/admin/upgrades/overview/ModeCard';
 import { PlanSection } from '@/features/admin/upgrades/overview/PlanSection';
 import { SettingsCard } from '@/features/admin/upgrades/overview/SettingsCard';
@@ -36,6 +36,7 @@ export function UpgradesOverview() {
 				? <NotServedNotice what="automatic upgrades" />
 				: view && (
 					<>
+						{isError && <RefreshFailedNotice what="the upgrade settings" />}
 						{view.refusedMode && (
 							<Alert variant="warning">
 								<AlertTitle>Stored mode refused</AlertTitle>
