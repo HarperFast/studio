@@ -42,6 +42,29 @@ export const offersRollback = (release: HarperRelease) =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const text = (value: unknown) => (typeof value === 'string' ? value : null);
+
+/** Only the shapes the page renders, so an odd field from the server can never reach React as a child. */
+function toRelease(row: Record<string, unknown>): HarperRelease {
+	const rollback = isRecord(row.rollback) ? row.rollback : null;
+	const flag = (value: unknown) => (typeof value === 'boolean' ? value : null);
+	return {
+		...(row as unknown as HarperRelease),
+		releasedAt: text(row.releasedAt),
+		pausedAt: text(row.pausedAt),
+		pausedBy: text(row.pausedBy),
+		pauseReason: text(row.pauseReason),
+		names: Array.isArray(row.names) ? row.names.filter((name): name is string => typeof name === 'string') : [],
+		rollback: rollback
+			? {
+				withinMinor: flag(rollback.withinMinor),
+				toPreviousMinor: flag(rollback.toPreviousMinor),
+				notes: text(rollback.notes),
+			}
+			: null,
+	};
+}
+
 /** `null` where central manager does not serve the release table yet. */
 export function releasesQueryOptions() {
 	return queryOptions({
@@ -52,12 +75,7 @@ export function releasesQueryOptions() {
 				if (!Array.isArray(data)) {
 					throw new Error('Central manager answered with something that is not a list of releases.');
 				}
-				return data
-					.filter((row) => isRecord(row) && typeof row.id === 'string')
-					.map((row) => ({
-						...row,
-						names: Array.isArray(row.names) ? row.names.filter((name: unknown) => typeof name === 'string') : [],
-					})) as HarperRelease[];
+				return data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease);
 			} catch (error) {
 				if (errorStatus(error) === 404) { return null; }
 				throw error;
@@ -105,18 +123,21 @@ function confirmedRelease(data: unknown, version: string, rollbackStages = false
 	) {
 		throw new UnconfirmedWriteError(`Central manager answered the change to ${version} with something unexpected.`);
 	}
-	const answer = data as unknown as ChangedRelease;
-	if (!rollbackStages) { return { ...answer, stageRollback: undefined }; }
+	const answer = toRelease(data);
+	if (!rollbackStages) { return answer; }
 	const report = stages as { rolledBack: unknown[]; notRolledBack: unknown[] };
-	return {
-		...answer,
-		stageRollback: {
-			rolledBack: report.rolledBack.filter(isRecord),
-			notRolledBack: report.notRolledBack.filter((entry): entry is { clusterId: string; reason?: string } =>
-				isRecord(entry) && typeof entry.clusterId === 'string'
-			),
-		},
-	};
+	const notRolledBack = report.notRolledBack.flatMap((entry) =>
+		isRecord(entry) && typeof entry.clusterId === 'string'
+			? [{ clusterId: entry.clusterId, reason: text(entry.reason) }]
+			: []
+	);
+	// A report that does not hold up entry by entry says nothing reliable about what was rolled back.
+	if (!report.rolledBack.every(isRecord) || notRolledBack.length !== report.notRolledBack.length) {
+		throw new UnconfirmedWriteError(
+			`Central manager paused ${version} but answered with an unreadable rollback report.`,
+		);
+	}
+	return { ...answer, stageRollback: { rolledBack: report.rolledBack as StageRollback['rolledBack'], notRolledBack } };
 }
 
 const releasePath = (version: string) =>

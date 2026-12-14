@@ -282,8 +282,9 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 	const commaLabel = (release.names ?? []).some((name) => name.includes(','));
 
 	const save = () => {
-		const released = fromUtcInput(releasedAt, releasedRef.current?.validity.badInput);
-		if (!released.ok) { return setFormError('The release time is incomplete. Finish it, or clear it.'); }
+		const timeChanged = releasedAt !== toUtcInput(release.releasedAt);
+		const released = timeChanged ? fromUtcInput(releasedAt, releasedRef.current?.validity.badInput) : null;
+		if (released && !released.ok) { return setFormError('The release time is incomplete. Finish it, or clear it.'); }
 		const names = parseLabels(labels);
 		const namesChanged = labels !== openedLabels;
 		if (namesChanged && commaLabel) {
@@ -296,7 +297,7 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 			...(namesChanged ? { names } : {}),
 			...(recommended === (release.recommended === true) ? {} : { recommended }),
 			...(minimum === (release.minimum === true) ? {} : { minimum }),
-			...(releasedAt === toUtcInput(release.releasedAt) ? {} : { releasedAt: released.iso }),
+			...(released?.ok ? { releasedAt: released.iso } : {}),
 		};
 		if (Object.keys(change).length === 0) { return onClose(); }
 		mutation.mutate(withSession({ version: release.id, change, openedWith: release }), { onSuccess: onClose });
