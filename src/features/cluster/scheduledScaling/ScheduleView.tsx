@@ -288,13 +288,13 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
 	const send = useConfirmedSnapshot(schedule, action, onClose);
-	const rules = useRef({ timeZone, limits, capacityNeededBy: schedule.capacityNeededBy });
-	rules.current = { timeZone, limits, capacityNeededBy: schedule.capacityNeededBy };
+	const [openedAt] = useState(schedule.scaleDownAt);
+	const rules = useRef({ timeZone, limits, capacityNeededBy: schedule.capacityNeededBy, scaleDownAt: openedAt });
+	rules.current = { timeZone, limits, capacityNeededBy: schedule.capacityNeededBy, scaleDownAt: openedAt };
 	const [resolver] = useState(() =>
 		zodResolver(ScaleDownFormSchema.superRefine((values, ctx) => refineScaleDownDraft(values, ctx, rules.current)))
 	);
-	// The time the field opened on, kept with it: sending "unchanged" must send what was shown, not a newer read's.
-	const [openedAt] = useState(schedule.scaleDownAt);
+	// `openedAt` is the time the field opened on: sending "unchanged" must send what was shown, not a newer read's.
 	const [savedFields] = useState(() => {
 		const fields = wallTimeFields(openedAt, timeZone);
 		return { scaleDownAt: fields.wall, scaleDownOccurrence: fields.occurrence };

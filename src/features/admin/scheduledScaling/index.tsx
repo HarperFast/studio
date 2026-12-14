@@ -8,6 +8,7 @@ import { RefreshFailed } from '@/features/admin/workflows/components/WorkflowBit
 import { statusHeader } from '@/features/cluster/scheduledScaling/scheduleText';
 import { useDebounce } from '@/hooks/useDebounce';
 import { AdminScaleSchedule } from '@/integrations/api/cluster/scaleSchedule';
+import { errorStatus } from '@/lib/errorStatus';
 import { pluralize } from '@/lib/pluralize';
 import { deviceTimeZone, formatZonedDateTime } from '@/lib/zonedTime';
 import { describeError } from '@/react-query/queryClient';
@@ -114,6 +115,8 @@ export function ScheduledScalingAdminIndex() {
 	const debouncedOrganizationText = useDebounce(organizationText, 300);
 	const [timeZone] = useState(deviceTimeZone);
 	const { data: rows, isLoading, error } = useQuery(adminScaleSchedulesQueryOptions());
+	// Refused now: what was read before is no longer this person's to see.
+	const refused = !!error && [401, 403, 404].includes(errorStatus(error) ?? 0);
 
 	// Named by the list itself, so a staff role without org:read still gets labels and a working filter.
 	const organizations = useMemo(() => {
@@ -178,8 +181,14 @@ export function ScheduledScalingAdminIndex() {
 			</div>
 
 			<div className="mt-4">
-				{rows && !!error && <RefreshFailed error={error} />}
-				{organizationProblem
+				{rows && !!error && !refused && <RefreshFailed error={error} />}
+				{refused
+					? (
+						<p className="text-sm text-destructive">
+							The schedules can't be read any more: {describeError(error).message}
+						</p>
+					)
+					: organizationProblem
 					? <p className="text-sm text-muted-foreground">{organizationProblem}</p>
 					: isLoading
 					? <p className="text-sm text-muted-foreground">Loading schedules…</p>

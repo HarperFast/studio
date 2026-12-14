@@ -131,6 +131,23 @@ describe('the staff list', () => {
 		await waitFor(() => expect(clusterColumn()).toEqual(['clu-c-nameclu-c']));
 	});
 
+	it('takes the list away once a read is refused', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ScheduledScalingAdminIndex />
+			</QueryClientProvider>,
+		);
+		await screen.findByRole('table');
+		get.mockRejectedValue(Object.assign(new Error('Forbidden'), { response: { status: 403 } }));
+		await act(async () => {
+			await client.refetchQueries({ queryKey: ['adminScaleSchedules'] }).catch(() => {});
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(await screen.findByText("The schedules can't be read any more: Forbidden")).toBeTruthy();
+		expect(screen.queryByRole('table')).toBeNull();
+	});
+
 	it('says when the list could not be read', async () => {
 		get.mockReset();
 		get.mockRejectedValue(new Error('offline'));
