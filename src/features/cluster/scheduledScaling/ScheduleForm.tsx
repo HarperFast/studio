@@ -43,6 +43,7 @@ import {
 	rebaseDraft,
 	refineScheduleDraft,
 	samePlans,
+	sameSchedule,
 	savedInstantWhileUnchanged,
 	ScheduleFormMode,
 	ScheduleFormSchema,
@@ -306,6 +307,7 @@ export function ScheduleForm({
 		const key = getClusterInfoQueryOptions(clusterId).queryKey;
 		const cached = queryClient.getQueryState(key);
 		if (mounted.current && (!cached || Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) < sentAt)) {
+			await queryClient.cancelQueries({ queryKey: key, exact: true });
 			queryClient.setQueryData(key, cluster);
 		}
 		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes ?? []);
@@ -316,7 +318,8 @@ export function ScheduleForm({
 		const changes = describeScheduleChanges(base, fresh.schedule, displayZone);
 		// Replaced, over, or planning a region this draft can't carry: it can't be saved over that.
 		if (
-			mode === 'create' || !fresh.schedule || fresh.schedule.id !== base?.id || isScheduleOver(fresh.schedule.status)
+			mode === 'create' || !fresh.schedule || !sameSchedule(fresh.schedule, base)
+			|| isScheduleOver(fresh.schedule.status)
 			|| unplacedPlans(rows, fresh.schedule.regionPlans, lookup).length
 		) {
 			setOutcome({ kind: 'gone', changes, unanswered });
@@ -343,6 +346,7 @@ export function ScheduleForm({
 			try {
 				// The cluster after the schedule, so a resize landing between them is still seen.
 				fresh = await reload();
+				if (!mounted.current) { return; }
 				moved = await capacityMoved();
 			} catch (error) {
 				if (!mounted.current) { return; }
@@ -543,73 +547,76 @@ export function ScheduleForm({
 					</div>
 				)}
 
-				<section aria-labelledby={`${headingId}-timing`} className="grid gap-5">
-					<h3 id={`${headingId}-timing`} className="text-base font-semibold">Timing</h3>
-					{zoneLine}
-					<CapacityNeededByField
-						timeZone={timeZone}
-						refusal={refusal?.control === 'capacityNeededBy' ? refusal : null}
-					/>
-					<p className="text-sm">
-						<strong className="font-medium">Scaling and billing scheduled to start</strong>{' '}
-						{capacityInstant === undefined
-							? `${pluralize(limits.leadHours, 'hour', 'hours')} before your target.`
-							: `${formatZonedDateTime(capacityInstant - hoursToMs(limits.leadHours), displayZone)}, ${
-								pluralize(limits.leadHours, 'hour', 'hours')
-							} before your target.`}
-					</p>
-					<FormField
-						control={form.control}
-						name="afterBusyPeriod"
-						render={({ field }) => (
-							<FormItem>
-								<p id={`${headingId}-after`} className="text-sm font-medium">After the busy period</p>
-								<FormControl>
-									<RadioGroup
-										aria-labelledby={`${headingId}-after`}
-										value={field.value}
-										onValueChange={field.onChange}
-										className="flex flex-wrap gap-x-6 gap-y-2"
-									>
-										{([['scale-down', 'Schedule a scale-down'], ['keep', 'Keep the added capacity']] as const).map((
-											[value, label],
-										) => (
-											<div key={value} className="flex items-center gap-2 text-sm">
-												<RadioGroupItem
-													id={`${headingId}-after-${value}`}
-													value={value}
-													ref={value === 'scale-down' ? field.ref : undefined}
-												/>
-												<label htmlFor={`${headingId}-after-${value}`}>{label}</label>
-											</div>
-										))}
-									</RadioGroup>
-								</FormControl>
-								<FormMessage />
-							</FormItem>
-						)}
-					/>
-					{values.afterBusyPeriod === 'scale-down' && (
-						<ScaleDownFields
-							capacityInstant={capacityInstant}
-							limits={limits}
+				{/* Held while sending: a change made then would be lost when the save lands. */}
+				<fieldset disabled={sending} className="contents">
+					<section aria-labelledby={`${headingId}-timing`} className="grid gap-5">
+						<h3 id={`${headingId}-timing`} className="text-base font-semibold">Timing</h3>
+						{zoneLine}
+						<CapacityNeededByField
 							timeZone={timeZone}
-							displayZone={displayZone}
-							refusal={refusal?.control === 'scaleDownAt' ? refusal : null}
+							refusal={refusal?.control === 'capacityNeededBy' ? refusal : null}
 						/>
-					)}
-					{values.afterBusyPeriod === 'keep' && <p className="text-sm text-muted-foreground">{KEEP_CAPACITY_TEXT}</p>}
-				</section>
+						<p className="text-sm">
+							<strong className="font-medium">Scaling and billing scheduled to start</strong>{' '}
+							{capacityInstant === undefined
+								? `${pluralize(limits.leadHours, 'hour', 'hours')} before your target.`
+								: `${formatZonedDateTime(capacityInstant - hoursToMs(limits.leadHours), displayZone)}, ${
+									pluralize(limits.leadHours, 'hour', 'hours')
+								} before your target.`}
+						</p>
+						<FormField
+							control={form.control}
+							name="afterBusyPeriod"
+							render={({ field }) => (
+								<FormItem>
+									<p id={`${headingId}-after`} className="text-sm font-medium">After the busy period</p>
+									<FormControl>
+										<RadioGroup
+											aria-labelledby={`${headingId}-after`}
+											value={field.value}
+											onValueChange={field.onChange}
+											className="flex flex-wrap gap-x-6 gap-y-2"
+										>
+											{([['scale-down', 'Schedule a scale-down'], ['keep', 'Keep the added capacity']] as const).map((
+												[value, label],
+											) => (
+												<div key={value} className="flex items-center gap-2 text-sm">
+													<RadioGroupItem
+														id={`${headingId}-after-${value}`}
+														value={value}
+														ref={value === 'scale-down' ? field.ref : undefined}
+													/>
+													<label htmlFor={`${headingId}-after-${value}`}>{label}</label>
+												</div>
+											))}
+										</RadioGroup>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						{values.afterBusyPeriod === 'scale-down' && (
+							<ScaleDownFields
+								capacityInstant={capacityInstant}
+								limits={limits}
+								timeZone={timeZone}
+								displayZone={displayZone}
+								refusal={refusal?.control === 'scaleDownAt' ? refusal : null}
+							/>
+						)}
+						{values.afterBusyPeriod === 'keep' && <p className="text-sm text-muted-foreground">{KEEP_CAPACITY_TEXT}</p>}
+					</section>
 
-				<section aria-labelledby={`${headingId}-regions`} className="grid gap-4">
-					<h3 id={`${headingId}-regions`} className="text-base font-semibold">Regional changes</h3>
-					<RegionTargets
-						rows={rows}
-						order={order}
-						oldReturns={oldReturns}
-						refusal={refusal?.control === 'regions' ? refusal : null}
-					/>
-				</section>
+					<section aria-labelledby={`${headingId}-regions`} className="grid gap-4">
+						<h3 id={`${headingId}-regions`} className="text-base font-semibold">Regional changes</h3>
+						<RegionTargets
+							rows={rows}
+							order={order}
+							oldReturns={oldReturns}
+							refusal={refusal?.control === 'regions' ? refusal : null}
+						/>
+					</section>
+				</fieldset>
 
 				<section aria-labelledby={`${headingId}-review`} className="grid gap-4">
 					<h3 id={`${headingId}-review`} className="text-base font-semibold">Review and billing</h3>
@@ -639,6 +646,7 @@ export function ScheduleForm({
 											onBlur={field.onBlur}
 											name={field.name}
 											ref={field.ref}
+											disabled={sending}
 										/>
 									</FormControl>
 									<label htmlFor={ackId} className="cursor-pointer">{SCHEDULED_SCALING_BILLING.acknowledgement}</label>

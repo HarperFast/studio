@@ -32,7 +32,7 @@ export const ScheduleFormSchema = z.object({
 });
 
 export type ScheduleFormValues = z.infer<typeof ScheduleFormSchema>;
-export type Occurrence = ScheduleFormValues['capacityOccurrence'];
+type Occurrence = ScheduleFormValues['capacityOccurrence'];
 
 export interface ScheduleTimes {
 	capacityNeededBy: string;
@@ -79,7 +79,7 @@ export function savedInstantWhileUnchanged(
 		: undefined;
 }
 
-export interface DraftSources {
+interface DraftSources {
 	rows: readonly RegionRow[];
 	lookup: RegionLookup;
 	timeZone: string;
@@ -347,6 +347,11 @@ export function scheduleHolds(schedule: ScaleSchedule | null, sent: ScheduleWrit
 		&& samePlans(schedule.regionPlans, sent.regionPlans);
 }
 
+/** The same schedule: the id may carry over to a replacement, so its creation time tells them apart. */
+export function sameSchedule(a: ScaleSchedule | null | undefined, b: ScaleSchedule | null | undefined): boolean {
+	return !!a && !!b && a.id === b.id && a.createdAt === b.createdAt;
+}
+
 /**
  * Whether a schedule read after an unanswered write shows that write landed. A create counts only as a new schedule.
  * An edit counts only when it changed something and the revision moved: the same values at a moved revision can be a
@@ -359,15 +364,16 @@ export function writeLanded(
 	base: ScaleSchedule | null,
 ): boolean {
 	if (!read || !scheduleHolds(read, sent)) { return false; }
-	if (mode === 'create') { return read.id !== base?.id && !isScheduleOver(read.status); }
-	if (!base || read.id !== base.id || read.revision === base.revision) { return false; }
+	if (isScheduleOver(read.status)) { return false; }
+	if (mode === 'create') { return !sameSchedule(read, base); }
+	if (!base || !sameSchedule(read, base) || read.revision === base.revision) { return false; }
 	return mode === 'replan' ? read.attention === null : !scheduleHolds(base, sent);
 }
 
 /** Whether a read still shows the schedule a write was made against, untouched. */
 export function stillAt(read: ScaleScheduleRead, base: ScaleSchedule | null): boolean {
 	if (!base) { return read.schedule === null; }
-	return read.schedule?.id === base.id && read.schedule.revision === base.revision;
+	return sameSchedule(read.schedule, base) && read.schedule!.revision === base.revision;
 }
 
 /** What changed between two reads of a schedule, as lines a person can check. */
@@ -377,7 +383,7 @@ export function describeScheduleChanges(
 	timeZone: string,
 ): string[] {
 	if (!after) { return ['The schedule was cancelled or removed.']; }
-	if (!before || before.id !== after.id) { return ['This cluster now has a different scaling schedule.']; }
+	if (!before || !sameSchedule(before, after)) { return ['This cluster now has a different scaling schedule.']; }
 	const time = (value: string | null) => (value ? formatZonedDateTime(value, timeZone) : 'none');
 	const changes: string[] = [];
 	if (before.status !== after.status) {

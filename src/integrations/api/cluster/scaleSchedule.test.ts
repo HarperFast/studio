@@ -143,7 +143,7 @@ describe('the routes', () => {
 	it('cancels with the revision read, and tolerates an empty answer', async () => {
 		del.mockResolvedValue({ data: '' });
 		expect(await cancelScaleSchedule('clu-1', 7)).toBeNull();
-		expect(del).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { data: { revision: 7 } });
+		expect(del).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { params: { revision: 7 }, data: { revision: 7 } });
 	});
 
 	it('lists every schedule for staff, with its forecast and the hosts it adds per region', async () => {
@@ -214,6 +214,18 @@ describe('readScaleScheduleRefusal', () => {
 			regionId: 'us-lower',
 			title: 'US East would shrink',
 		}))).toMatchObject({ field: 'regionPlans', regionId: 'us-lower', message: 'US East would shrink' });
+	});
+
+	it('reads the specifics from under detail, where a problem body carries them', () => {
+		expect(readScaleScheduleRefusal(refused(400, {
+			code: 'notice-too-short',
+			title: 'Too soon',
+			detail: { field: 'capacityNeededBy', earliest: '2027-02-11T12:00:00Z' },
+		}))).toMatchObject({ field: 'capacityNeededBy', bound: '2027-02-11T12:00:00Z', message: 'Too soon' });
+		expect(readScaleScheduleRefusal(refused(400, {
+			code: 'region-shrinks',
+			detail: { field: 'regionPlans', region: 'us-low' },
+		}))).toMatchObject({ field: 'regionPlans', regionId: 'us-low' });
 	});
 
 	it('is no refusal for a server failure or a request that got no answer', () => {

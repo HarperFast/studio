@@ -234,10 +234,18 @@ describe('writeLanded', () => {
 		).toBe(false);
 	});
 
-	it('confirms a create only as a new schedule still to run', () => {
+	it('confirms a create only as a new schedule still to run, even under the same id', () => {
 		const finished = schedule({ status: 'cancelled' });
 		expect(writeLanded('create', finished, sameValues, finished)).toBe(false);
-		expect(writeLanded('create', schedule({ id: 'sch-2' }), sameValues, finished)).toBe(true);
+		expect(
+			writeLanded('create', schedule({ revision: 9, createdAt: '2027-02-10T12:00:00.000Z' }), sameValues, finished),
+		)
+			.toBe(true);
+	});
+
+	it('never confirms a write over a schedule someone else cancelled meanwhile', () => {
+		const needsReplan = schedule({ attention: { kind: 'needs-replan', phase: null, message: '' } });
+		expect(writeLanded('replan', schedule({ revision: 8, status: 'cancelled' }), sameValues, needsReplan)).toBe(false);
 	});
 });
 

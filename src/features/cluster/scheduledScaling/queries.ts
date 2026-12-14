@@ -103,9 +103,12 @@ export function useScaleScheduleWrite() {
 		},
 		onSuccess: async (read, { clusterId }) => {
 			if (read) {
-				// An older poll still in flight must not land on top of what the write returned.
+				// An older poll still in flight must not land on top of what the write returned, nor this on a newer read.
 				await queryClient.cancelQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
-				queryClient.setQueryData(scaleScheduleQueryKey(clusterId), read);
+				const cached = queryClient.getQueryData<ScaleScheduleRead>(scaleScheduleQueryKey(clusterId));
+				if (!(cached?.schedule && read.schedule && cached.schedule.revision > read.schedule.revision)) {
+					queryClient.setQueryData(scaleScheduleQueryKey(clusterId), read);
+				}
 			}
 		},
 		onSettled: (_data, _error, { clusterId }) =>
