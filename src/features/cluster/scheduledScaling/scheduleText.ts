@@ -48,9 +48,27 @@ export const EMPTY_STATE_TEXT = 'No scaling is scheduled.';
 export const CAPACITY_NEEDED_BY_HELP = 'Choose when you need the extra capacity. This is the target time.';
 export const KEEP_CAPACITY_TEXT =
 	'No scale-down scheduled. The added capacity stays in place and continues to be billed until you scale down.';
-export const TARGET_PASSED_TEXT = 'The ready-by target passed.';
 export const CANCEL_DIALOG_TITLE = 'Cancel this scaling schedule?';
 export const EDITOR_NOTICE_TEXT = 'Saving these capacity changes means the scheduled scale-up needs a new plan.';
+
+/**
+ * The capacity time passed and the scale-up isn't applied: what was missed, in the words of the Capacity needed by row
+ * (`neededBy` formatted as that row shows it), then what is happening now.
+ */
+export function capacityLateText(neededBy: string, status: string): string {
+	return `The added capacity wasn't in place by ${neededBy}. ${
+		status === 'scaling-up' ? 'The scale-up is still running.' : "The scale-up hasn't started yet."
+	}`;
+}
+
+/** What cancelling leaves in place, which is everything: cancelling never changes capacity itself. */
+export function cancelEffectText(schedule: { scaleUpAppliedAt: string | null; scaleDownAt: string | null }): string {
+	if (!schedule.scaleUpAppliedAt) { return 'Nothing has changed yet. The cluster stays at its current capacity.'; }
+	return schedule.scaleDownAt
+		? "The added capacity stays in place. The scheduled scale-down won't run, so scale down from the Scaling page when "
+			+ 'you no longer need it.'
+		: 'The added capacity stays in place. Scale down from the Scaling page when you no longer need it.';
+}
 
 export function needsReplanText(start: string): string {
 	return `Capacity changed after this schedule was saved. Re-plan before ${start} or the scale-up will fail.`;
