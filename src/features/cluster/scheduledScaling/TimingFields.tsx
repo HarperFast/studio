@@ -22,7 +22,7 @@ import {
 import { useId } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { DescribedRefusal } from './describeScheduleRefusal';
-import { chosenInstant, ScheduleFormValues } from './scheduleDraft';
+import { ScheduleFormValues } from './scheduleDraft';
 
 type ScaleDownValues = Pick<ScheduleFormValues, 'scaleDownAt' | 'scaleDownOccurrence'>;
 
@@ -197,11 +197,4 @@ export function ScaleDownFields({ capacityInstant, limits, timeZone, displayZone
 			</div>
 		</div>
 	);
-}
-
-/** The capacity instant the draft names now, or `undefined` until it names exactly one. */
-export function useCapacityInstant(timeZone: string): number | undefined {
-	const form = useFormContext<ScheduleFormValues>();
-	const [wall, occurrence] = useWatch({ control: form.control, name: ['capacityNeededBy', 'capacityOccurrence'] });
-	return chosenInstant(wall, occurrence, timeZone);
 }
