@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatUtc, fromUtcInputValue, toUtcInputValue } from '@/features/upgrades/format';
 import { moveCycleDate } from '@/features/upgrades/mutations';
-import { upgradeCycleQueryOptions, upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
+import { upgradeCyclesQueryOptions, upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
 import type { NextCycle } from '@/features/upgrades/types';
 import { errorStatus } from '@/lib/errorStatus';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -37,7 +37,7 @@ export function MoveDateForm({ organizationId, cycle, field, offHours }: {
 			setOpen(false);
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: upgradeScheduleQueryOptions(organizationId).queryKey }),
-				queryClient.invalidateQueries({ queryKey: upgradeCycleQueryOptions(cycle.id).queryKey }),
+				queryClient.invalidateQueries({ queryKey: upgradeCyclesQueryOptions(organizationId).queryKey }),
 			]);
 		},
 	});

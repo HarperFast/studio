@@ -19,7 +19,7 @@ import {
 import { canManageUpgrades, useUpgradesAvailable } from '@/features/upgrades/hooks';
 import {
 	organizationLinksQueryOptions,
-	upgradeCycleQueryOptions,
+	upgradeCyclesQueryOptions,
 	upgradeScheduleQueryOptions,
 } from '@/features/upgrades/queries';
 import type { NextCycle, UpgradeSchedule } from '@/features/upgrades/types';
@@ -222,10 +222,11 @@ function MovedDate({ cycle, field }: { cycle: NextCycle; field: 'stageAt' | 'pro
 }
 
 function CycleClusters({ organizationId, cycleId }: { organizationId: string; cycleId: string }) {
-	const { data: cycle, isPending, error } = useQuery(upgradeCycleQueryOptions(cycleId));
+	const { data: cycles, isPending, error } = useQuery(upgradeCyclesQueryOptions(organizationId));
+	const cycle = cycles?.find(({ id }) => id === cycleId);
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	if (isPending) { return <Skeleton className="h-16 w-full" />; }
-	if (error && !cycle) {
+	if (error && !cycles) {
 		return (
 			<ServerRefusal
 				title="The clusters in this upgrade couldn't be loaded"
@@ -233,8 +234,7 @@ function CycleClusters({ organizationId, cycleId }: { organizationId: string; cy
 			/>
 		);
 	}
-	// A free-tier round is shared, and central manager answers it for the first of the user's organizations with a row in
-	// it, which need not be this one.
+	// Central manager already lists only this organization's rows; the check keeps any other out of the table regardless.
 	const rows = (cycle?.clusters ?? []).filter((upgrade) => upgrade.organizationId === organizationId);
 	if (rows.length === 0) {
 		return <p className="text-muted-foreground">No cluster is in this upgrade yet.</p>;

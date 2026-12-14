@@ -33,10 +33,12 @@ const STATUS_VARIANT: Partial<Record<ClusterUpgrade['status'], 'success' | 'dest
  */
 export function UpgradeHistoryPage() {
 	const { organizationId, clusterId } = useParams({ strict: false }) as { organizationId: string; clusterId: string };
-	const gate = useQuery(upgradeScheduleQueryOptions(organizationId));
 	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId));
 	// Central manager upgrades only the clusters it hosts; the rail hides this page from a self-hosted one too.
-	const available = useUpgradesAvailable(organizationId) && !clusterIsSelfManaged(cluster);
+	// The cluster's own organization, once read, decides; the URL's stands in until then.
+	const gateOrganizationId = cluster?.organizationId ?? organizationId;
+	const gate = useQuery(upgradeScheduleQueryOptions(gateOrganizationId));
+	const available = useUpgradesAvailable(gateOrganizationId) && !clusterIsSelfManaged(cluster);
 	const history = useQuery(clusterUpgradesQueryOptions(clusterId, available));
 
 	let content: ReactNode;

@@ -17,9 +17,9 @@ const upcoming = [
 ];
 
 async function serveCycle(page: Page) {
-	await page.route((url) => url.pathname === `/UpgradeCycle/${nextCycle.id}`, (route) =>
+	await page.route((url) => url.pathname === '/UpgradeCycle/', (route) =>
 		route.fulfill({
-			json: {
+			json: [{
 				...nextCycle,
 				organizationId,
 				month: '2026-12',
@@ -58,7 +58,7 @@ async function serveCycle(page: Page) {
 						reason: null,
 					},
 				],
-			},
+			}],
 		}));
 	await page.route(
 		(url) => url.pathname === '/OrganizationLink/',

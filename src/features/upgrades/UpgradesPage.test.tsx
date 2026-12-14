@@ -9,7 +9,10 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpgradesPage } from './UpgradesPage';
 
-const { auth } = vi.hoisted(() => ({ auth: { value: { user: null as unknown, isLoading: false } } }));
+const { auth, route } = vi.hoisted(() => ({
+	auth: { value: { user: null as unknown, isLoading: false } },
+	route: { organizationId: 'org-a' },
+}));
 
 vi.mock(
 	'@/config/apiClient',
@@ -19,7 +22,7 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
 	useCloudAuth: () => auth.value,
 }));
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: 'org-a' }) }));
+vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: route.organizationId }) }));
 vi.mock('@/features/organization/components/OrgPageLayout', () => ({
 	OrgPageLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
@@ -80,7 +83,7 @@ const cycle = {
 			finishedAt: null,
 			reason: null,
 		},
-		// Another of the user's organizations in a shared round: central manager can answer the round for either.
+		// Another organization's row in the same shared round, which no list of this organization's should carry.
 		{
 			id: 'cup-9',
 			clusterId: 'clu-elsewhere',
@@ -112,7 +115,16 @@ beforeEach(() => {
 	centralManager.reset();
 	auth.value = asRole('member');
 	centralManager.on('get', '/UpgradeSchedule/', () => schedule);
-	centralManager.on('get', `/UpgradeCycle/${nextCycle.id}`, () => cycle);
+	route.organizationId = 'org-a';
+	// The list central manager answers for one organization: its cycles, each with only its own rows.
+	centralManager.on('get', '/UpgradeCycle/', ({ params }) =>
+		params.organizationId === 'org-a'
+			? [{ ...cycle, clusters: cycle.clusters.filter((upgrade) => upgrade.organizationId === 'org-a') }]
+			: [{
+				...cycle,
+				organizationId: null,
+				clusters: cycle.clusters.filter((upgrade) => upgrade.organizationId === params.organizationId),
+			}]);
 	centralManager.on('get', '/Organization/org-a', () => ({
 		id: 'org-a',
 		name: 'Acme',
@@ -136,6 +148,9 @@ describe('UpgradesPage', () => {
 		expect(within(clusters).getByText('Staging')).toBeTruthy();
 		expect(within(clusters).getByText('Stage')).toBeTruthy();
 		expect(within(clusters).queryByText('clu-elsewhere')).toBeNull();
+		expect(centralManager.requests.find((request) => request.path === '/UpgradeCycle/')?.params).toEqual({
+			organizationId: 'org-a',
+		});
 		const months = screen.getByRole('table', { name: 'Upcoming upgrades' });
 		expect(within(months).getByText('January 2027')).toBeTruthy();
 		expect(within(months).getByText('A blackout covers this month.')).toBeTruthy();
@@ -143,6 +158,26 @@ describe('UpgradesPage', () => {
 
 		expect(screen.getByText(/Only organization admins can move a date/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Move the/ })).toBeNull();
+	});
+
+	it("shows each of the user's organizations its own clusters in a shared free-tier round", async () => {
+		centralManager.on(
+			'get',
+			'/UpgradeSchedule/',
+			({ params }) => ({ ...schedule, organizationId: params.organizationId }),
+		);
+		const view = renderPage();
+		expect(await screen.findByText('Staging')).toBeTruthy();
+
+		route.organizationId = 'org-b';
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<UpgradesPage />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByText('clu-elsewhere')).toBeTruthy();
+		expect(screen.queryByText('Staging')).toBeNull();
 	});
 
 	it('lets an admin move the stage date earlier, sent in UTC', async () => {

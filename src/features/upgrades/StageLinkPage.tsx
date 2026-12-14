@@ -28,10 +28,12 @@ import { type ReactNode, useId, useState } from 'react';
 export function StageLinkPage() {
 	const { organizationId, clusterId } = useParams({ strict: false }) as { organizationId: string; clusterId: string };
 	const { user } = useCloudAuth();
-	const gate = useQuery(upgradeScheduleQueryOptions(organizationId));
 	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId));
 	// Central manager upgrades only the clusters it hosts; the rail hides this page from a self-hosted one too.
-	const available = useUpgradesAvailable(organizationId) && !clusterIsSelfManaged(cluster);
+	// The cluster's own organization, once read, decides; the URL's stands in until then.
+	const gateOrganizationId = cluster?.organizationId ?? organizationId;
+	const gate = useQuery(upgradeScheduleQueryOptions(gateOrganizationId));
+	const available = useUpgradesAvailable(gateOrganizationId) && !clusterIsSelfManaged(cluster);
 	const canSet = canSetStageLinks(user, organizationId);
 	const links = useQuery(linkedClustersQueryOptions(clusterId, available));
 

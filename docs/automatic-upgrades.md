@@ -25,17 +25,17 @@ item and control below waits for that answer, and Studio calls none of the route
 That matters because several of those routes do not answer 404 when the mode is off. They are already on CM's main
 branch, so a deployed CM serves them before upgrades start:
 
-| Route                                                         | Answers while the mode is off | Studio waits for the gate |
-| ------------------------------------------------------------- | ----------------------------- | ------------------------- |
-| `GET /UpgradeSchedule/`, `PATCH /UpgradeSchedule/:org`        | 404                           | it is the gate            |
-| `GET /UpgradeCycle/:id`, `PATCH /UpgradeCycle/:id`            | 404                           | yes                       |
-| `GET /Cluster/:id/upgrades`                                   | 404                           | yes                       |
-| `GET`/`PUT /NotificationSettings/:org`                        | 200                           | yes                       |
-| `GET`/`PUT /NotificationPreference/:org`                      | 200                           | yes                       |
-| `GET /Cluster/:id/linkedClusters`, `/linkableClusters`        | 200                           | yes                       |
-| `PUT /Cluster/:id` with `upgradeBeforeClusterId`              | 200                           | yes                       |
-| `GET /OrganizationLink/?organizationId=`                      | 200                           | yes                       |
-| `GET /OrganizationNotification/?organizationId=` + its socket | 200 (an empty list)           | no, see below             |
+| Route                                                           | Answers while the mode is off | Studio waits for the gate |
+| --------------------------------------------------------------- | ----------------------------- | ------------------------- |
+| `GET /UpgradeSchedule/`, `PATCH /UpgradeSchedule/:org`          | 404                           | it is the gate            |
+| `GET /UpgradeCycle/?organizationId=`, `PATCH /UpgradeCycle/:id` | 404                           | yes                       |
+| `GET /Cluster/:id/upgrades`                                     | 404                           | yes                       |
+| `GET`/`PUT /NotificationSettings/:org`                          | 200                           | yes                       |
+| `GET`/`PUT /NotificationPreference/:org`                        | 200                           | yes                       |
+| `GET /Cluster/:id/linkedClusters`, `/linkableClusters`          | 200                           | yes                       |
+| `PUT /Cluster/:id` with `upgradeBeforeClusterId`                | 200                           | yes                       |
+| `GET /OrganizationLink/?organizationId=`                        | 200                           | yes                       |
+| `GET /OrganizationNotification/?organizationId=` + its socket   | 200 (an empty list)           | no, see below             |
 
 **Organization notices are the one exception.** Studio reads an organization's notices whatever the gate says: staff
 can post one to an organization independently of upgrades (#2094), and an empty list shows nothing new. A 404 (an
@@ -61,15 +61,15 @@ feature narrows them in its own view types, written from the CM doc blocks.
 "Admin" means an organization admin (`role` is `admin`), or the core super user. CM also lets staff holding a staff
 permission do some of these; that permission is named where it applies.
 
-| Screen                | Where                                                                               | CM routes                                                                                                         | Who sees it                        | Who can change it                                                                        |
-| --------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| Notices               | The bell, the banner and `/notifications`                                           | `GET /OrganizationNotification/?organizationId=` and its WebSocket                                                | Every member                       | Nobody: read-only; dismissing is local                                                   |
-| Your email preference | `/notifications`, one switch per organization                                       | `GET`/`PUT /NotificationPreference/:org`                                                                          | Every member, where the gate is on | Each member, for themself only                                                           |
-| Notification settings | Organization menu: Settings › Notifications                                         | `GET`/`PUT /NotificationSettings/:org`                                                                            | Admins, where the gate is on       | Admins                                                                                   |
-| Upgrades              | Organization menu: Upgrades                                                         | `GET /UpgradeSchedule/`, `GET`/`PATCH /UpgradeCycle/:id`, `PATCH /UpgradeSchedule/:org`, `GET /OrganizationLink/` | Every member, where the gate is on | Admins, or staff with `upgradePolicy:manage`: move a date earlier, the conservative hold |
-| Upgrade history       | Cluster menu, next to Version                                                       | `GET /Cluster/:id/upgrades`                                                                                       | Members who can view the cluster   | Nobody: read-only                                                                        |
-| Stage link            | Cluster menu, with the cluster's settings (Scaling, Version, Domains, Record Locks) | `GET /Cluster/:id/linkedClusters`, `GET /Cluster/:id/linkableClusters`, `PUT /Cluster/:id`                        | Members who can update the cluster | Admins, or staff with `cluster:update`                                                   |
-| Linked organizations  | The Upgrades page, read-only                                                        | `GET /OrganizationLink/?organizationId=`                                                                          | Every member, where the gate is on | Nobody here: staff link organizations (#2094)                                            |
+| Screen                | Where                                                                               | CM routes                                                                                                                                         | Who sees it                        | Who can change it                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| Notices               | The bell, the banner and `/notifications`                                           | `GET /OrganizationNotification/?organizationId=` and its WebSocket                                                                                | Every member                       | Nobody: read-only; dismissing is local                                                   |
+| Your email preference | `/notifications`, one switch per organization                                       | `GET`/`PUT /NotificationPreference/:org`                                                                                                          | Every member, where the gate is on | Each member, for themself only                                                           |
+| Notification settings | Organization menu: Settings › Notifications                                         | `GET`/`PUT /NotificationSettings/:org`                                                                                                            | Admins, where the gate is on       | Admins                                                                                   |
+| Upgrades              | Organization menu: Upgrades                                                         | `GET /UpgradeSchedule/`, `GET /UpgradeCycle/?organizationId=`, `PATCH /UpgradeCycle/:id`, `PATCH /UpgradeSchedule/:org`, `GET /OrganizationLink/` | Every member, where the gate is on | Admins, or staff with `upgradePolicy:manage`: move a date earlier, the conservative hold |
+| Upgrade history       | Cluster menu, next to Version                                                       | `GET /Cluster/:id/upgrades`                                                                                                                       | Members who can view the cluster   | Nobody: read-only                                                                        |
+| Stage link            | Cluster menu, with the cluster's settings (Scaling, Version, Domains, Record Locks) | `GET /Cluster/:id/linkedClusters`, `GET /Cluster/:id/linkableClusters`, `PUT /Cluster/:id`                                                        | Members who can update the cluster | Admins, or staff with `cluster:update`                                                   |
+| Linked organizations  | The Upgrades page, read-only                                                        | `GET /OrganizationLink/?organizationId=`                                                                                                          | Every member, where the gate is on | Nobody here: staff link organizations (#2094)                                            |
 
 Upgrade history and the stage link follow Version's rules too: they show only for a cluster that is not deleted and
 not self-hosted, since CM upgrades only the clusters it hosts.
@@ -124,6 +124,9 @@ hold as the cycle applied it), each cluster's upgrade in that cycle (role, versi
 months' dates with blackouts and skipped months, and the linked organizations. An organization with only free
 clusters has no slot: it shows its next round instead.
 
+- **Each cluster's part** comes from the organization's cycle list, not the cycle by id: a free-tier round is one
+  cycle shared by many organizations, and CM answers the by-id read for whichever of the user's organizations it tries
+  first. The list gives each cycle with only that organization's clusters.
 - **Move a date earlier.** For the stage or the production date of this cycle only, never later than the slot, until
   the day before it. Times are entered and shown in UTC, as CM's window is defined.
 - **The conservative hold.** On the conservative track only. CM keeps the standing hold on the schedule

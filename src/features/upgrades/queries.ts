@@ -52,24 +52,31 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 	});
 }
 
-export function upgradeCycleQueryOptions(cycleId: string | undefined) {
+/**
+ * The organization's live cycles, newest first, each with only that organization's clusters. Read as a list rather than
+ * by id: a free-tier round is one cycle shared by many organizations, and the by-id read answers it for whichever of the
+ * user's organizations central manager tries first, which need not be the page's.
+ */
+export function upgradeCyclesQueryOptions(organizationId: string | undefined) {
 	return queryOptions({
-		queryKey: ['upgrade-cycle', cycleId ?? ''],
-		queryFn: async (): Promise<UpgradeCycle | null> => {
-			if (!cycleId) { return null; }
+		queryKey: ['upgrade-cycles', organizationId ?? ''],
+		queryFn: async ({ signal }): Promise<UpgradeCycle[] | null> => {
+			if (!organizationId) { return null; }
 			try {
-				const { data } = await apiClient.get(`/UpgradeCycle/${encodeURIComponent(cycleId)}` as '/UpgradeCycle/{id}');
-				if (!isRecord(data)) { return null; }
-				return {
-					...(data as unknown as UpgradeCycle),
-					clusters: Array.isArray(data.clusters) ? (data.clusters as ClusterUpgrade[]) : [],
-				};
+				const { data } = await apiClient.get('/UpgradeCycle/', { params: { organizationId }, signal });
+				if (!Array.isArray(data)) { return null; }
+				return data.filter(isRecord).map((cycle) => ({
+					...(cycle as unknown as UpgradeCycle),
+					clusters: Array.isArray(cycle.clusters)
+						? (cycle.clusters as unknown[]).filter(isRecord) as unknown as ClusterUpgrade[]
+						: [],
+				}));
 			} catch (error) {
 				if (errorStatus(error) === 404) { return null; }
 				throw error;
 			}
 		},
-		enabled: !!cycleId,
+		enabled: !!organizationId,
 		staleTime: 30_000,
 		meta: { quietErrors: true },
 	});
