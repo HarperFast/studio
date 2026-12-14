@@ -61,10 +61,7 @@ function minimumOf(releases: HarperRelease[], version: string) {
 		.at(-1) ?? null;
 }
 
-/**
- * What a save would also change elsewhere in the table: each label it gives `version` moves off the build that had it,
- * and marking or unmarking a minimum can move its major's floor.
- */
+/** A label names one build, and the newest minimum is the floor, so a save can change other rows too. */
 function releaseEffects(
 	releases: HarperRelease[],
 	version: string,
@@ -512,7 +509,6 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 	);
 }
 
-/** How many clusters a pause dialog names before it counts the rest. */
 const LISTED_CLUSTERS = 20;
 
 function MoreLine({ count }: { count: number }) {
