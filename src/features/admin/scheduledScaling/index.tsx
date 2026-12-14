@@ -210,7 +210,9 @@ export function ScheduledScalingAdminIndex() {
 					: visible.length === 0
 					? (
 						<p className="text-sm text-muted-foreground">
-							{view === NEEDS_ATTENTION
+							{list?.unreadable
+								? 'None of the schedules that could be read match.'
+								: view === NEEDS_ATTENTION
 								? 'No schedules need attention.'
 								: view === ADDS_HOSTS
 								? 'No scale-up is forecast to add hosts.'

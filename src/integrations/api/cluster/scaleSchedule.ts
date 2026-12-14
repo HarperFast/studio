@@ -110,12 +110,18 @@ export interface ScaleScheduleChange {
 	regionPlans?: ScheduledRegionPlan[];
 }
 
+/** What the staff list shows of a schedule: a read-only projection, with none of the fields an edit needs. */
+export type AdminScheduleSummary = Pick<
+	ScaleSchedule,
+	'id' | 'status' | 'attention' | 'regions' | 'scaleUpStartsAt' | 'capacityNeededBy' | 'scaleDownAt'
+>;
+
 export interface AdminScaleSchedule {
 	organizationId: string;
 	organizationName: string | null;
 	clusterId: string;
 	clusterName: string | null;
-	schedule: ScaleSchedule;
+	schedule: AdminScheduleSummary;
 	/** The control plane's forecast for the scale-up: whether it fits on the hosts there are, or adds hosts. */
 	forecast: {
 		/** `fits` or `adds-hosts`; `unknown`, or anything this Studio doesn't know yet, is no forecast. */
@@ -205,9 +211,44 @@ function parseActions(value: unknown): Record<ScaleScheduleActionName, ScaleSche
 	return parsed;
 }
 
+function parseAttention(value: unknown): ScaleScheduleAttention | null {
+	if (value == null) { return null; }
+	const attention = asObject(value, 'attention');
+	return {
+		kind: asString(attention.kind, 'attention.kind'),
+		phase: asOptionalString(attention.phase),
+		message: asOptionalString(attention.message) ?? '',
+	};
+}
+
+function parseRegions(value: unknown): ScaleScheduleRegion[] {
+	return asArray(value, 'regions').map((entry, index) => {
+		const region = asObject(entry, `regions[${index}]`);
+		return {
+			regionId: asString(region.regionId, `regions[${index}].regionId`),
+			region: asOptionalString(region.region) ?? asString(region.regionId, `regions[${index}].regionId`),
+			before: asNumber(region.before, `regions[${index}].before`),
+			target: asNumber(region.target, `regions[${index}].target`),
+			after: asNumber(region.after, `regions[${index}].after`),
+		};
+	});
+}
+
+function parseScheduleSummary(value: unknown): AdminScheduleSummary {
+	const schedule = asObject(value, 'the schedule');
+	return {
+		id: asString(schedule.id, 'id'),
+		status: asString(schedule.status, 'status'),
+		capacityNeededBy: asInstant(schedule.capacityNeededBy, 'capacityNeededBy'),
+		scaleUpStartsAt: asInstant(schedule.scaleUpStartsAt, 'scaleUpStartsAt'),
+		scaleDownAt: asOptionalInstant(schedule.scaleDownAt, 'scaleDownAt'),
+		regions: schedule.regions == null ? [] : parseRegions(schedule.regions),
+		attention: parseAttention(schedule.attention),
+	};
+}
+
 function parseSchedule(value: unknown): ScaleSchedule {
 	const schedule = asObject(value, 'the schedule');
-	const attention = schedule.attention == null ? null : asObject(schedule.attention, 'attention');
 	return {
 		id: asString(schedule.id, 'id'),
 		createdAt: asOptionalString(schedule.createdAt),
@@ -221,21 +262,8 @@ function parseSchedule(value: unknown): ScaleSchedule {
 		cancelledAt: asOptionalInstant(schedule.cancelledAt, 'cancelledAt'),
 		regionPlans: parseRegionPlans(schedule.regionPlans, 'regionPlans'),
 		basePlans: parseRegionPlans(schedule.basePlans, 'basePlans'),
-		regions: asArray(schedule.regions, 'regions').map((entry, index) => {
-			const region = asObject(entry, `regions[${index}]`);
-			return {
-				regionId: asString(region.regionId, `regions[${index}].regionId`),
-				region: asOptionalString(region.region) ?? asString(region.regionId, `regions[${index}].regionId`),
-				before: asNumber(region.before, `regions[${index}].before`),
-				target: asNumber(region.target, `regions[${index}].target`),
-				after: asNumber(region.after, `regions[${index}].after`),
-			};
-		}),
-		attention: attention && {
-			kind: asString(attention.kind, 'attention.kind'),
-			phase: asOptionalString(attention.phase),
-			message: asOptionalString(attention.message) ?? '',
-		},
+		regions: parseRegions(schedule.regions),
+		attention: parseAttention(schedule.attention),
 		actions: parseActions(schedule.actions),
 	};
 }
@@ -297,7 +325,7 @@ function parseAdminScaleSchedules(body: unknown): AdminScaleScheduleList {
 				organizationName: asOptionalString(row.organizationName),
 				clusterId: asString(row.clusterId, `row ${index} clusterId`),
 				clusterName: asOptionalString(row.clusterName),
-				schedule: parseSchedule(row.schedule),
+				schedule: parseScheduleSummary(row.schedule),
 				forecast: parseForecast(row.forecast),
 				lastFailure: lastFailure
 					? { at: asOptionalString(lastFailure.at), message: asOptionalString(lastFailure.message) ?? '' }
