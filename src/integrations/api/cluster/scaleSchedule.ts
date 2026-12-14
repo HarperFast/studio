@@ -130,6 +130,8 @@ export interface AdminScaleSchedule {
 		/** The control plane's own judgement that the forecast is too old to trust. */
 		stale: boolean;
 		hostsByRegion: Array<{ regionId: string; region: string; hosts: number }>;
+		/** A plain sentence naming what the forecast found will make the scale-up fail at its start; `null` for none. */
+		problem: string | null;
 	};
 	lastFailure: { at: string | null; message: string } | null;
 }
@@ -301,6 +303,7 @@ function parseForecast(value: unknown): AdminScaleSchedule['forecast'] {
 		checkedAt: asOptionalString(forecast.checkedAt),
 		stale: forecast.stale === true,
 		hostsByRegion,
+		problem: asOptionalString(forecast.problem)?.trim() || null,
 	};
 }
 

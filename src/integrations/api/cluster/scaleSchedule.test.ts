@@ -167,6 +167,7 @@ describe('the routes', () => {
 			checkedAt: '2027-02-10T00:00:00Z',
 			stale: false,
 			hostsByRegion: [{ regionId: 'us-low', region: 'US East', hosts: 2 }],
+			problem: null,
 		});
 		expect(row.organizationName).toBeNull();
 	});
@@ -207,7 +208,27 @@ describe('the routes', () => {
 	it('reads a row without a forecast as no forecast', async () => {
 		get.mockResolvedValue({ data: [{ organizationId: 'org-1', clusterId: 'clu-1', schedule: wireSchedule }] });
 		const { rows: [row] } = await listAdminScaleSchedules();
-		expect(row.forecast).toEqual({ outcome: 'unknown', checkedAt: null, stale: false, hostsByRegion: [] });
+		expect(row.forecast).toEqual({
+			outcome: 'unknown',
+			checkedAt: null,
+			stale: false,
+			hostsByRegion: [],
+			problem: null,
+		});
+	});
+
+	it('reads the problem a forecast found as its sentence, and anything but a sentence as none', async () => {
+		const withProblem = (problem: unknown) => ({
+			organizationId: 'org-1',
+			clusterId: 'clu-1',
+			schedule: wireSchedule,
+			forecast: { outcome: 'fits', problem },
+		});
+		get.mockResolvedValue({
+			data: [withProblem('No allowed host type in US East.'), withProblem(7), withProblem('  '), withProblem(null)],
+		});
+		const { rows } = await listAdminScaleSchedules();
+		expect(rows.map((row) => row.forecast.problem)).toEqual(['No allowed host type in US East.', null, null, null]);
 	});
 });
 

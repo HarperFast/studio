@@ -62,6 +62,11 @@ const rows = [
 	row('clu-e', '2027-02-18T00:00:00Z', { outcome: 'fits' }, {}, {
 		attention: { kind: 'needs-replan', phase: null, message: '' },
 	}),
+	row('clu-f', '2027-02-16T00:00:00Z', {
+		outcome: 'adds-hosts',
+		hostsByRegion: [{ regionId: 'us-low', region: 'US East', hosts: 1 }],
+		problem: 'No allowed host type in US East.',
+	}),
 ];
 
 beforeEach(() => {
@@ -91,8 +96,11 @@ describe('the staff list', () => {
 		await renderPage();
 		expect(get).toHaveBeenCalledWith('/Admin/ScaleSchedule');
 		expect(screen.getByRole('button', { name: 'Needs attention' }).getAttribute('aria-pressed')).toBe('true');
-		expect(clusterColumn()).toEqual(['clu-e-nameclu-e', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
+		expect(clusterColumn()).toEqual(['clu-f-nameclu-f', 'clu-e-nameclu-e', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
 		expect(screen.getByText('Failed')).toBeTruthy();
+		// The problem a forecast found reads with the same warning as no forecast to trust.
+		expect(screen.getByText('No allowed host type in US East.').className).toMatch(/bg-yellow/);
+		expect(screen.getByText('Forecast unknown or stale').className).toMatch(/bg-yellow/);
 		const failure = screen.getByText('Last failure: Instance ins-3 did not start.');
 		expect(failure.getAttribute('colspan')).toBe('10');
 		expect(within(failure.closest('tr')!.previousElementSibling as HTMLElement).getByText('clu-a-name')).toBeTruthy();
@@ -119,7 +127,7 @@ describe('the staff list', () => {
 		get.mockResolvedValue({ data: [...rows, { id: 'flat', organizationId: 'org-1' }] });
 		await renderPage();
 		expect(screen.getByText("1 schedule couldn't be read and isn't listed.")).toBeTruthy();
-		expect(clusterColumn()).toHaveLength(3);
+		expect(clusterColumn()).toHaveLength(4);
 	});
 
 	it('still says so when no row could be read at all', async () => {
@@ -143,6 +151,7 @@ describe('the staff list', () => {
 		});
 		expect(clusterColumn()).toEqual([
 			'clu-d-nameclu-d',
+			'clu-f-nameclu-f',
 			'clu-e-nameclu-e',
 			'clu-b-nameclu-b',
 			'clu-c-nameclu-c',

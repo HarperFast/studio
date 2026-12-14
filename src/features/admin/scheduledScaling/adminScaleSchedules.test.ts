@@ -12,7 +12,7 @@ function row(overrides: Partial<AdminScaleSchedule> = {}, forecast: Partial<Admi
 		schedule: schedule(),
 		lastFailure: null,
 		...overrides,
-		forecast: { outcome: 'fits', checkedAt: null, stale: false, hostsByRegion: [], ...forecast },
+		forecast: { outcome: 'fits', checkedAt: null, stale: false, hostsByRegion: [], problem: null, ...forecast },
 	} as AdminScaleSchedule;
 }
 
@@ -50,6 +50,16 @@ describe('needsAttention and willAddHosts', () => {
 		expect(needsAttention(adding)).toBe(false);
 		expect(willAddHosts(adding)).toBe(true);
 		expect(willAddHosts(row())).toBe(false);
+	});
+
+	it('holds a forecast problem as needing attention, never as hosts to add and nothing more', () => {
+		const problem = 'No allowed host type in US East.';
+		const blocked = row({}, { outcome: 'adds-hosts', problem });
+		expect(forecastKind(blocked)).toBe('problem');
+		expect(forecastKind(row({}, { outcome: 'fits', problem }))).toBe('problem');
+		expect(needsAttention(blocked)).toBe(true);
+		expect(willAddHosts(blocked)).toBe(false);
+		expect(needsAttention(row({ schedule: schedule({ status: 'scaling-up' }) }, { problem }))).toBe(false);
 	});
 });
 

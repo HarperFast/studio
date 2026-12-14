@@ -77,6 +77,13 @@ function Forecast({ row }: { row: AdminScaleSchedule }) {
 			</span>
 		);
 	}
+	if (kind === 'problem') {
+		return (
+			<div className="grid min-w-42">
+				<Badge variant="warning" className="whitespace-normal text-left">{row.forecast.problem}</Badge>
+			</div>
+		);
+	}
 	return (
 		<div className="grid min-w-42 gap-1">
 			<Badge variant={kind === 'adds-hosts' ? 'outline' : 'warning'}>
@@ -171,8 +178,8 @@ export function ScheduledScalingAdminIndex() {
 		<div>
 			<h1 className="text-2xl font-light">Scheduled scaling</h1>
 			<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-				Every cluster's scheduled scale-up, earliest start first. Opens on the ones that need attention: failed, with no
-				forecast to trust, or needing a re-plan. Times are in {timeZone}.
+				Every cluster's scheduled scale-up, earliest start first. Opens on the ones that need attention: failed, with a
+				forecast problem or no forecast to trust, or needing a re-plan. Times are in {timeZone}.
 			</p>
 
 			<div className="mt-6 flex flex-wrap gap-2">
