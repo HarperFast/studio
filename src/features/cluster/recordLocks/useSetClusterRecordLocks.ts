@@ -2,6 +2,7 @@ import { apiClient } from '@/config/apiClient';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
+import { batchSizeField } from '../updateBatchSize';
 import { rememberSave } from './pendingRecordLocksSaves';
 
 interface Params {
@@ -9,6 +10,7 @@ interface Params {
 	organizationId: string;
 	recordLocks: boolean;
 	skipGtmWait?: boolean;
+	batchSize?: number;
 }
 
 interface SetRecordLocksResponse {
@@ -19,11 +21,11 @@ interface SetRecordLocksResponse {
 
 /**
  * Sends `recordLocks` on its own, as central manager requires: it answers 400 when any other cluster
- * setting rides along, `skipGtmWait` excepted. Sending the value the cluster already has resumes a roll
- * that stopped part way.
+ * setting rides along, `skipGtmWait` and `batchSize` excepted. Sending the value the cluster already has resumes
+ * a roll that stopped part way.
  */
-async function setClusterRecordLocks(clusterId: string, recordLocks: boolean, skipGtmWait = false) {
-	const body = skipGtmWait ? { recordLocks, skipGtmWait } : { recordLocks };
+async function setClusterRecordLocks(clusterId: string, recordLocks: boolean, skipGtmWait = false, batchSize?: number) {
+	const body = { recordLocks, ...(skipGtmWait && { skipGtmWait }), ...batchSizeField(batchSize) };
 	const { data } = await apiClient.put(`/Cluster/${clusterId}` as '/Cluster/{id}', body);
 	return data as unknown as SetRecordLocksResponse;
 }
@@ -50,7 +52,8 @@ export function useSetClusterRecordLocks() {
 	const queryClient = useQueryClient();
 	return useMutation<SetRecordLocksResponse, Error, Params>({
 		mutationKey: SET_RECORD_LOCKS_KEY,
-		mutationFn: ({ clusterId, recordLocks, skipGtmWait }) => setClusterRecordLocks(clusterId, recordLocks, skipGtmWait),
+		mutationFn: ({ clusterId, recordLocks, skipGtmWait, batchSize }) =>
+			setClusterRecordLocks(clusterId, recordLocks, skipGtmWait, batchSize),
 		// The page shows central manager's refusal beside the control, so the fading toast is off.
 		// Reported here rather than in a caller's `onError`, which React Query skips once the page unmounts.
 		meta: { skipGlobalErrorToast: true },

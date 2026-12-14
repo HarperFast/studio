@@ -9,6 +9,7 @@ import {
 	RECORD_LOCKS_MIN_VERSION,
 	supportsRecordLocks,
 } from '@/features/cluster/recordLocks/recordLocksState';
+import { batchSizeField } from '@/features/cluster/updateBatchSize';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
 import { canKeepCompedPlan, onDate, paidPlanStartsAt } from '@/features/clusters/lib/grantExpiry';
@@ -84,6 +85,8 @@ interface ClusterFormProps {
 	/** Custom regions the server already has on this cluster; a member keeps these but adds none. */
 	lockedOrganizationRegionIds: string[];
 	partialUpgrade: PartialUpgrade | null;
+	/** Version mode: the widest update batch the cluster admits. */
+	maxBatchSize?: number;
 	planTypes: SchemaPlan[];
 	recordLocksOn?: boolean;
 	regionLocationsColocated: SchemaRegion[];
@@ -123,6 +126,7 @@ export function ClusterForm({
 	canDefineCustomRegions,
 	lockedOrganizationRegionIds,
 	partialUpgrade,
+	maxBatchSize = 1,
 	planTypes,
 	recordLocksOn = false,
 	regionLocationsColocated,
@@ -992,7 +996,12 @@ export function ClusterForm({
 			const skipGtmWait = mode === 'version' ? formData.skipGtmWait : undefined;
 			submitEditClusterData(
 				mode === 'version'
-					? { id: clusterId, version: formData.version, skipGtmWait }
+					? {
+						id: clusterId,
+						version: formData.version,
+						skipGtmWait,
+						...batchSizeField(Math.min(formData.batchSize ?? 1, maxBatchSize)),
+					}
 					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
 				{
 					onSuccess: (data) =>
@@ -1192,6 +1201,7 @@ export function ClusterForm({
 									harperVersions={harperVersions}
 									mode={mode}
 									partialUpgrade={partialUpgrade}
+									maxBatchSize={maxBatchSize}
 									recordLocksOn={recordLocksOn}
 									onRecordLocksUserChange={onRecordLocksUserChange}
 									regionLocations={regionLocations}

@@ -4,7 +4,7 @@
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { AxiosError } from 'axios';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, put, post: vi.fn() } }));
@@ -56,6 +56,7 @@ function versionForm(
 	version = '5.0.2',
 	queryClient = newQueryClient(),
 	partialUpgrade: typeof partial | null = partial,
+	maxBatchSize?: number,
 ) {
 	return (
 		<QueryClientProvider client={queryClient}>
@@ -82,6 +83,7 @@ function versionForm(
 				canDefineCustomRegions={false}
 				lockedOrganizationRegionIds={[]}
 				partialUpgrade={partialUpgrade}
+				maxBatchSize={maxBatchSize}
 				planTypes={[plan]}
 				regionLocationsColocated={[]}
 				regionLocationsDedicated={[]}
@@ -452,5 +454,48 @@ describe('ClusterBilling', () => {
 		);
 
 		expect(getByText(refusal).getAttribute('role')).toBe('alert');
+	});
+});
+
+describe('ClusterForm — instances at a time', () => {
+	beforeAll(() => {
+		Object.assign(Element.prototype, {
+			hasPointerCapture: () => false,
+			setPointerCapture: () => {},
+			releasePointerCapture: () => {},
+			scrollIntoView: () => {},
+		});
+		window.PointerEvent = class extends MouseEvent {} as typeof PointerEvent;
+	});
+
+	it('sends the chosen batch size with the version, offering up to the maximum', async () => {
+		put.mockReturnValue(new Promise(() => {}));
+		const { findByRole, getAllByRole, getByRole } = render(versionForm('5.0.2', newQueryClient(), partial, 3));
+		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+
+		fireEvent.click(getByRole('combobox', { name: 'Instances at a time' }));
+		expect(getAllByRole('option').map((option) => option.textContent)).toEqual(['1', '2', '3']);
+		fireEvent.click(getByRole('option', { name: '3' }));
+		fireEvent.click(submit);
+
+		await waitFor(() =>
+			expect(put).toHaveBeenCalledWith('/Cluster/clu-1', expect.objectContaining({ version: '5.0.2', batchSize: 3 }), {
+				timeout: 0,
+			})
+		);
+	});
+
+	it('offers no choice and sends no batch size when only one at a time is allowed', async () => {
+		put.mockReturnValue(new Promise(() => {}));
+		const { findByRole, queryByRole } = render(versionForm('5.0.2', newQueryClient(), partial, 1));
+		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		expect(queryByRole('combobox', { name: 'Instances at a time' })).toBeNull();
+
+		fireEvent.click(submit);
+
+		await waitFor(() => expect(put).toHaveBeenCalled());
+		expect(put.mock.calls[0][1]).not.toHaveProperty('batchSize');
 	});
 });

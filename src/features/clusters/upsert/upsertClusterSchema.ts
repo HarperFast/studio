@@ -61,6 +61,8 @@ export const UpsertClusterSchema = z.object({
 	/** Saved with a draft for the billing redirect, so a "Keep this plan" survives it. */
 	keepPlan: z.boolean().optional(),
 	skipGtmWait: z.boolean().optional(),
+	/** Version update only: instances updated at a time, 1 to `maxUpdateBatchSize`. */
+	batchSize: z.number().int().min(1).optional(),
 	sourceClusterId: z.string().optional(),
 	/** A `CLUSTER_PRESETS` id; Studio installs it once the new cluster's admin signs in. */
 	preset: z.string().optional(),

@@ -452,6 +452,8 @@ export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceF
 	// The `models` entries central manager set up for the instance, with each token masked. Returned by
 	// the CM but not yet in the generated OpenAPI schema.
 	modelsConfig?: unknown;
+	// The instance's shard ID on a sharded cluster; never changes. Returned by the CM but not yet in the generated schema.
+	shard?: number;
 }
 
 /** One row of a comp's shape. `regionId` is null for a self-hosted plan. */
@@ -711,6 +713,8 @@ export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
 	preset?: string | null;
 	/** The durable workflow holding the cluster (an upgrade, say); set until it ends, and cluster mutations 409 meanwhile. */
 	workflowId?: string | null;
+	/** Present on a sharded cluster, fixed at create. Returned by the CM but not yet in the generated schema. */
+	sharding?: { shards: number; minOwners: number; spares?: number } | null;
 }
 
 export interface ClusterSyncSummary {
@@ -729,6 +733,11 @@ export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans' |
 	recordLocks?: boolean;
 	regionPlans: ClusterUpsertRegionPlan[];
 	skipGtmWait?: boolean;
+	/**
+	 * With `version` or `recordLocks`: how many instances update at a time, 1 (the default) to half the RUNNING
+	 * instances, and 1 on a sharded cluster. Central manager answers 400 outside that.
+	 */
+	batchSize?: number;
 	version?: string;
 	/**
 	 * Unbound grant to claim for the new cluster, binding it in place of a payment method. Accepted
