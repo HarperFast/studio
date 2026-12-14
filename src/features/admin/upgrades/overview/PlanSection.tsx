@@ -94,18 +94,17 @@ export const skippedColumns = [
 ];
 
 /**
- * Why a due upgrade has not started. Central manager writes a wait reason only once a start was tried and declined, so
- * an untried row says when it is due. The plan does not say which stage a row waits for, so a production cluster's
- * stage is shown as its link was last read, beside that, not as the reason.
+ * Why a due upgrade has not started. The plan does not say which stage a row waits for, so the stage shown here is the
+ * link as last read, never the reason.
  */
 function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 	const organization = useNamedOrganization(upgrade.organizationId);
 	const pointer = upgrade.role === 'stage'
 		? null
 		: organization?.clusters?.get(upgrade.clusterId)?.upgradeAfterClusterId ?? null;
-	// Only a link both clusters record counts; a stage this read cannot see is left out.
 	const stage = pointer ? organization?.clusters?.get(pointer) : undefined;
-	const stageId = stage?.upgradeBeforeClusterId === upgrade.clusterId ? stage.id : null;
+	// Only a link both clusters record counts.
+	const stageId = stage && stage.upgradeBeforeClusterId === upgrade.clusterId ? stage.id : null;
 	const scheduled = upgrade.scheduledAt ? Date.parse(upgrade.scheduledAt) : NaN;
 	const reason = typeof upgrade.waitReason === 'string' && upgrade.waitReason
 		? upgrade.waitReason
