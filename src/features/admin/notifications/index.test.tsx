@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,8 @@ const createMutate = vi.fn();
 vi.mock('@/features/notifications/hooks', () => ({
 	useNotifications: () => ({ data: [], isLoading: false }),
 }));
+vi.mock('@/features/admin/components/AdminShell', () => ({ useUpgradeRoutesServed: () => false }));
+vi.mock('@/hooks/useAuth', () => ({ useCloudAuth: () => ({ user: null }) }));
 vi.mock('@/features/admin/notifications/mutations/useNotificationMutations', () => ({
 	useCreateNotificationMutation: () => ({ mutate: createMutate, isPending: false }),
 	useUpdateNotificationMutation: () => ({ mutate: vi.fn(), isPending: false }),
@@ -29,7 +32,11 @@ beforeEach(() => createMutate.mockReset());
 afterEach(cleanup);
 
 async function openCreateDialog() {
-	render(<NotificationsAdminIndex />);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<NotificationsAdminIndex />
+		</QueryClientProvider>,
+	);
 	await act(async () => {
 		fireEvent.click(screen.getByRole('button', { name: 'New notification' }));
 	});

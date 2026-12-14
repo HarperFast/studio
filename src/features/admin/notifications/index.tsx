@@ -24,23 +24,28 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { useUpgradeRoutesServed } from '@/features/admin/components/AdminShell';
 import {
 	NotificationDraft,
 	useCreateNotificationMutation,
 	useDeleteNotificationMutation,
 	useUpdateNotificationMutation,
 } from '@/features/admin/notifications/mutations/useNotificationMutations';
+import { organizationNoticeMutationKey } from '@/features/admin/notifications/mutations/useOrganizationNoticeMutation';
 import {
 	parseWindowBound,
 	toInputValue,
 	WINDOW_INPUT_MAX,
 	WINDOW_INPUT_MIN,
 } from '@/features/admin/notifications/notificationWindowInput';
+import { OrganizationNoticeForm } from '@/features/admin/notifications/OrganizationNoticeForm';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useNotifications } from '@/features/notifications/hooks';
 import { getSeverityConfig, parseNotificationLink, toMs } from '@/features/notifications/notificationHelpers';
+import { useCloudAuth } from '@/hooks/useAuth';
 import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { ColumnDef } from '@/lib/table';
+import { useIsMutating } from '@tanstack/react-query';
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -197,7 +202,12 @@ function NotificationFormDialog({
 }) {
 	const createMutation = useCreateNotificationMutation();
 	const updateMutation = useUpdateNotificationMutation();
-	const isPending = createMutation.isPending || updateMutation.isPending;
+	const { user } = useCloudAuth();
+	// An organization audience posts through a route that arrived with the automatic-upgrade ones.
+	const audiences = useUpgradeRoutesServed(user) && !editing;
+	const [audience, setAudience] = useState<'everyone' | 'organization'>('everyone');
+	const noticePending = useIsMutating({ mutationKey: organizationNoticeMutationKey }) > 0;
+	const isPending = createMutation.isPending || updateMutation.isPending || noticePending;
 
 	const [type, setType] = useState('error');
 	const [message, setMessage] = useState('');
@@ -211,6 +221,7 @@ function NotificationFormDialog({
 	// Reset the form to the edited row (or blanks for create) each time the dialog opens.
 	useEffect(() => {
 		if (!open) { return; }
+		setAudience('everyone');
 		setType(editing?.type ?? 'error');
 		setMessage(editing?.message ?? '');
 		setUrl(editing?.url ?? '');
@@ -264,92 +275,115 @@ function NotificationFormDialog({
 	};
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent>
+		<Dialog open={open} onOpenChange={(next) => (next || !isPending) && onOpenChange(next)}>
+			<DialogContent className="max-h-[90vh] overflow-y-auto">
 				<DialogHeader>
 					<DialogTitle>{editing ? 'Edit notification' : 'New notification'}</DialogTitle>
 					<DialogDescription>
-						Shown to all users. Leave start/end empty for an open-ended window.
+						{audience === 'organization'
+							? 'Shown to one organization’s members in Studio, and by email or webhook if you choose.'
+							: 'Shown to all users. Leave start/end empty for an open-ended window.'}
 					</DialogDescription>
 				</DialogHeader>
 
-				<div className="flex flex-col gap-4">
+				{audiences && (
 					<div className="flex flex-col gap-2">
-						<Label htmlFor="notification-type">Type</Label>
-						<Select value={type} onValueChange={setType}>
-							<SelectTrigger id="notification-type" className="w-full">
+						<Label htmlFor="notification-audience">Audience</Label>
+						<Select value={audience} onValueChange={(value) => setAudience(value as typeof audience)}>
+							<SelectTrigger id="notification-audience" className="w-full">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								{TYPE_OPTIONS.map((option) => (
-									<SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-								))}
+								<SelectItem value="everyone">Everyone</SelectItem>
+								<SelectItem value="organization">One organization, or one of its clusters</SelectItem>
 							</SelectContent>
 						</Select>
 					</div>
+				)}
 
-					<div className="flex flex-col gap-2">
-						<Label htmlFor="notification-message">Message</Label>
-						<Textarea
-							id="notification-message"
-							rows={3}
-							value={message}
-							onChange={(event) => setMessage(event.target.value)}
-							placeholder="The Fabric control plane will be undergoing maintenance…"
-						/>
-					</div>
+				{audiences && audience === 'organization'
+					? <OrganizationNoticeForm onClose={() => onOpenChange(false)} />
+					: (
+						<>
+							<div className="flex flex-col gap-4">
+								<div className="flex flex-col gap-2">
+									<Label htmlFor="notification-type">Type</Label>
+									<Select value={type} onValueChange={setType}>
+										<SelectTrigger id="notification-type" className="w-full">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{TYPE_OPTIONS.map((option) => (
+												<SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+								</div>
 
-					<div className="flex flex-col gap-2">
-						<Label htmlFor="notification-url">Link (optional)</Label>
-						<Input
-							id="notification-url"
-							value={url}
-							onChange={(event) => setUrl(event.target.value)}
-							placeholder="https://status.harper.io  or  /organizations"
-						/>
-						<p className="text-xs text-muted-foreground">
-							An absolute URL opens in a new tab; a path like <code>/organizations</code> links inside Studio.
-						</p>
-					</div>
+								<div className="flex flex-col gap-2">
+									<Label htmlFor="notification-message">Message</Label>
+									<Textarea
+										id="notification-message"
+										rows={3}
+										value={message}
+										onChange={(event) => setMessage(event.target.value)}
+										placeholder="The Fabric control plane will be undergoing maintenance…"
+									/>
+								</div>
 
-					<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-						<div className="flex flex-col gap-2">
-							<Label htmlFor="notification-start">Start (local time)</Label>
-							<Input
-								id="notification-start"
-								ref={startInputRef}
-								type="datetime-local"
-								min={WINDOW_INPUT_MIN}
-								max={WINDOW_INPUT_MAX}
-								value={startAt}
-								onChange={(event) => setStartAt(event.target.value)}
-							/>
-						</div>
-						<div className="flex flex-col gap-2">
-							<Label htmlFor="notification-end">End (local time)</Label>
-							<Input
-								id="notification-end"
-								ref={endInputRef}
-								type="datetime-local"
-								min={WINDOW_INPUT_MIN}
-								max={WINDOW_INPUT_MAX}
-								value={endAt}
-								onChange={(event) => setEndAt(event.target.value)}
-							/>
-						</div>
-					</div>
+								<div className="flex flex-col gap-2">
+									<Label htmlFor="notification-url">Link (optional)</Label>
+									<Input
+										id="notification-url"
+										value={url}
+										onChange={(event) => setUrl(event.target.value)}
+										placeholder="https://status.harper.io  or  /organizations"
+									/>
+									<p className="text-xs text-muted-foreground">
+										An absolute URL opens in a new tab; a path like <code>/organizations</code> links inside Studio.
+									</p>
+								</div>
 
-					{error && <p className="text-sm text-destructive">{error}</p>}
-				</div>
+								<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+									<div className="flex flex-col gap-2">
+										<Label htmlFor="notification-start">Start (local time)</Label>
+										<Input
+											id="notification-start"
+											ref={startInputRef}
+											type="datetime-local"
+											min={WINDOW_INPUT_MIN}
+											max={WINDOW_INPUT_MAX}
+											value={startAt}
+											onChange={(event) => setStartAt(event.target.value)}
+										/>
+									</div>
+									<div className="flex flex-col gap-2">
+										<Label htmlFor="notification-end">End (local time)</Label>
+										<Input
+											id="notification-end"
+											ref={endInputRef}
+											type="datetime-local"
+											min={WINDOW_INPUT_MIN}
+											max={WINDOW_INPUT_MAX}
+											value={endAt}
+											onChange={(event) => setEndAt(event.target.value)}
+										/>
+									</div>
+								</div>
 
-				<DialogFooter>
-					<Button variant="ghostOutline" onClick={() => onOpenChange(false)} disabled={isPending}>
-						Cancel
-					</Button>
-					<Button variant="submit" onClick={submit} disabled={isPending}>
-						{isPending ? 'Saving…' : editing ? 'Save changes' : 'Create'}
-					</Button>
-				</DialogFooter>
+								{error && <p className="text-sm text-destructive">{error}</p>}
+							</div>
+
+							<DialogFooter>
+								<Button variant="ghostOutline" onClick={() => onOpenChange(false)} disabled={isPending}>
+									Cancel
+								</Button>
+								<Button variant="submit" onClick={submit} disabled={isPending}>
+									{isPending ? 'Saving…' : editing ? 'Save changes' : 'Create'}
+								</Button>
+							</DialogFooter>
+						</>
+					)}
 			</DialogContent>
 		</Dialog>
 	);
