@@ -483,7 +483,7 @@ export function ScheduleView({
 			<section aria-labelledby="scheduled-capacity" className="grid gap-2">
 				<h3 id="scheduled-capacity" className="text-base font-semibold">Capacity</h3>
 				<div className="overflow-x-auto">
-					<Table>
+					<Table className="[&_td]:px-3 [&_td]:py-2 [&_th]:px-3">
 						<TableHeader>
 							<TableRow>
 								<TableHead>Region</TableHead>

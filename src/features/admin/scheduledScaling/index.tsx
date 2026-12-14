@@ -35,7 +35,7 @@ const VIEWS: Array<{ value: View; label: string }> = [
 
 function Time({ value, timeZone }: { value: string | null; timeZone: string }) {
 	if (!value) { return <span className="text-muted-foreground">—</span>; }
-	return <time dateTime={value} className="whitespace-nowrap">{formatZonedDateTime(value, timeZone)}</time>;
+	return <time dateTime={value} className="block min-w-28">{formatZonedDateTime(value, timeZone)}</time>;
 }
 
 function Sizes({ row }: { row: AdminScaleSchedule }) {
@@ -55,9 +55,13 @@ function Sizes({ row }: { row: AdminScaleSchedule }) {
 function Fit({ row }: { row: AdminScaleSchedule }) {
 	const kind = fitKind(row);
 	return (
-		<div className="grid gap-1">
+		<div className="grid min-w-44 gap-1">
 			{kind
-				? <Badge variant={kind === 'insufficient' ? 'destructive' : 'warning'}>{FIT_KIND_LABELS[kind]}</Badge>
+				? (
+					<Badge variant={kind === 'insufficient' ? 'destructive' : 'warning'} className="whitespace-normal text-left">
+						{FIT_KIND_LABELS[kind]}
+					</Badge>
+				)
 				: <span className="text-muted-foreground">{row.fit.status === 'fits' ? 'Fits' : '—'}</span>}
 			{kind === 'needs-scale-down' && row.fit.reliesOn.length > 0 && (
 				<span className="text-xs">
@@ -185,7 +189,7 @@ export function ScheduledScalingAdminIndex() {
 									: `${visible.length} of ${pluralize(rows.length, 'schedule', 'schedules')}`}
 							</p>
 							<div className="overflow-x-auto">
-								<Table className="[&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_th]:px-3 text-xs">
+								<Table className="[&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_td]:whitespace-normal [&_th]:px-3 text-xs">
 									<TableHeader>
 										<TableRow>
 											<TableHead>Organization</TableHead>
@@ -204,7 +208,7 @@ export function ScheduledScalingAdminIndex() {
 										{visible.map((row) => (
 											<TableRow key={`${row.clusterId}:${row.schedule.id}`}>
 												<TableCell>{formatOrgLabel(row.organizationId, row.organizationName ?? undefined)}</TableCell>
-												<TableCell>
+												<TableCell className="min-w-36">
 													<Link
 														to={`/${row.organizationId}/${row.clusterId}/scheduled-scaling`}
 														className="font-medium underline underline-offset-2"
