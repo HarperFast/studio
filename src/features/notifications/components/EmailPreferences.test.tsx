@@ -71,6 +71,15 @@ describe('EmailPreferences', () => {
 
 		await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
 		expect(bodies).toEqual([{ email: true }]);
+		// The switch ends on what central manager reads back, not on the save's own answer.
+		const put = centralManager.requests.findIndex((request) => request.method === 'put');
+		await waitFor(() =>
+			expect(
+				centralManager.requests.slice(put).some((request) =>
+					request.method === 'get' && request.path === '/NotificationPreference/org-a'
+				),
+			).toBe(true)
+		);
 		expect(screen.queryByRole('switch', { name: "Email me Beta's notices" })).toBeNull();
 		expect(centralManager.requests.some((request) => request.path === '/NotificationPreference/org-b')).toBe(false);
 	});

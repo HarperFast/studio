@@ -48,7 +48,7 @@ export function UpgradesPage() {
 	let content: ReactNode;
 	if (isPending) {
 		content = <Skeleton className="h-64 w-full" />;
-	} else if (error && schedule === undefined) {
+	} else if (!available && error) {
 		content = <ServerRefusal title="The upgrade schedule couldn't be loaded" error={error} />;
 	} else if (!available || !schedule) {
 		content = <p className="text-sm text-muted-foreground">Automatic upgrades aren't on for this organization yet.</p>;
@@ -224,7 +224,7 @@ function MovedDate({ cycle, field }: { cycle: NextCycle; field: 'stageAt' | 'pro
 }
 
 function CycleClusters({ organizationId, cycleId }: { organizationId: string; cycleId: string }) {
-	const { data: cycles, isPending, error } = useQuery(upgradeCyclesQueryOptions(organizationId));
+	const { data: cycles, isPending, error } = useQuery(upgradeCyclesQueryOptions(organizationId, cycleId));
 	const cycle = cycles?.find(({ id }) => id === cycleId);
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	if (isPending) { return <Skeleton className="h-16 w-full" />; }
@@ -240,7 +240,9 @@ function CycleClusters({ organizationId, cycleId }: { organizationId: string; cy
 		return <p className="text-muted-foreground">Automatic upgrades aren't on for this organization.</p>;
 	}
 	// Central manager already lists only this organization's rows; the check keeps any other out of the table regardless.
-	const rows = (cycle?.clusters ?? []).filter((upgrade) => upgrade.organizationId === organizationId);
+	const rows = (cycle?.clusters ?? []).filter((upgrade) =>
+		upgrade.organizationId === undefined || upgrade.organizationId === organizationId
+	);
 	if (rows.length === 0) {
 		return <p className="text-muted-foreground">No cluster is in this upgrade yet.</p>;
 	}

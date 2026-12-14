@@ -44,6 +44,8 @@ export function UpgradeHistoryPage() {
 	let content: ReactNode;
 	if (gate.isPending || (available && history.isPending)) {
 		content = <Skeleton className="h-48 w-full" />;
+	} else if (!available && gate.error) {
+		content = <ServerRefusal title="Automatic upgrades couldn't be checked" error={gate.error} />;
 	} else if (!available || history.data === null) {
 		content = <p className="text-sm text-muted-foreground">Upgrade history isn't available for this cluster.</p>;
 	} else if (history.isError) {

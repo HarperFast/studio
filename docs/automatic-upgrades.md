@@ -19,7 +19,8 @@ Studio has no feature flags. CM ships the feature off and turns it on per upgrad
 
 **The gate.** `GET /UpgradeSchedule/?organizationId=<org>` answers 404 until a live mode covers that organization's
 track, and also on a CM that predates the route. Studio reads a 200 as "upgrades are on for this organization", and a
-404 or 403 as "off". The off answer is ordinary data, not an error: no toast, no retry. Every upgrade screen, menu
+404 or 403 as "off". The off answer is ordinary data, not an error: no toast, no retry. Studio reads it again every five
+minutes; a "yes" kept through three failed reads in a row stops counting, and the page says it couldn't check. Every upgrade screen, menu
 item and control below waits for that answer, and Studio calls none of the routes behind it until the answer is 200.
 
 That matters because several of those routes do not answer 404 when the mode is off. They are already on CM's main

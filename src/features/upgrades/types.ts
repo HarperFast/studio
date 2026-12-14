@@ -89,7 +89,8 @@ export interface UpgradeSchedule {
 export interface ClusterUpgrade {
 	id: string;
 	clusterId: string;
-	organizationId: string;
+	/** In CM's customer view of each row; the doc block does not list it. */
+	organizationId?: string;
 	cycleId: string | null;
 	role: 'stage' | 'production' | 'free' | null;
 	source: string;

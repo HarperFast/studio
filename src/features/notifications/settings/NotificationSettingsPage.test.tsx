@@ -151,6 +151,29 @@ describe('NotificationSettingsPage', () => {
 		expect((screen.getByLabelText('Webhook URL') as HTMLInputElement).value).toBe('https://hooks.example.com/other');
 	});
 
+	it("keeps another admin's change to a field this admin left alone", async () => {
+		let current = stored;
+		const bodies: unknown[] = [];
+		centralManager.on('get', '/NotificationSettings/org-a', () => current);
+		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
+			bodies.push(body);
+			return { ...current, ...(body as object), updatedAt: '2026-12-14T18:00:00.000Z' };
+		});
+		renderPage();
+
+		fireEvent.change(await screen.findByLabelText('Webhook URL'), { target: { value: 'https://hooks.example.com/a' } });
+		current = { ...stored, emails: ['ops@example.com', 'sre@example.com'], updatedAt: '2026-12-14T17:00:00.000Z' };
+		await queryClient.refetchQueries({ queryKey: ['notification-settings', 'org-a'] });
+		await screen.findByText('These settings changed since you opened them');
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await screen.findByText('Saved.');
+		expect(bodies).toEqual([{
+			emails: ['ops@example.com', 'sre@example.com'],
+			webhookUrl: 'https://hooks.example.com/a',
+		}]);
+	});
+
 	it("shows central manager's refusal as it words it", async () => {
 		centralManager.on(
 			'put',

@@ -36,7 +36,9 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 				) { return null; }
 				return {
 					...(data as unknown as UpgradeSchedule),
-					upcoming: (data.upcoming as unknown[]).filter(isRecord) as unknown as UpgradeSchedule['upcoming'],
+					upcoming: (data.upcoming as unknown[]).filter((month) =>
+						isRecord(month) && typeof month.month === 'string'
+					) as unknown as UpgradeSchedule['upcoming'],
 					blackouts: Array.isArray(data.blackouts)
 						? (data.blackouts as unknown[]).filter(isRecord) as unknown as UpgradeSchedule['blackouts']
 						: [],
@@ -60,9 +62,10 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
  * by id: a free-tier round is one cycle shared by many organizations, and the by-id read answers it for whichever of the
  * user's organizations central manager tries first, which need not be the page's.
  */
-export function upgradeCyclesQueryOptions(organizationId: string | undefined) {
+export function upgradeCyclesQueryOptions(organizationId: string | undefined, cycleId?: string) {
 	return queryOptions({
-		queryKey: ['upgrade-cycles', organizationId ?? ''],
+		// Keyed by the cycle the page looks for too, so a schedule that names a newer cycle reads the list again.
+		queryKey: ['upgrade-cycles', organizationId ?? '', cycleId ?? ''],
 		queryFn: async ({ signal }): Promise<UpgradeCycle[] | null> => {
 			if (!organizationId) { return null; }
 			try {

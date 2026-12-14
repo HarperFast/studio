@@ -41,6 +41,8 @@ export function NotificationSettingsPage() {
 	let content: ReactNode;
 	if (gate.isPending) {
 		content = <Skeleton className="h-48 w-full" />;
+	} else if (!available && gate.error) {
+		content = <ServerRefusal title="Automatic upgrades couldn't be checked" error={gate.error} />;
 	} else if (!available) {
 		content = (
 			<p className="text-sm text-muted-foreground">Notification settings aren't available for this organization.</p>
@@ -121,10 +123,17 @@ function SettingsForm({
 	const save = useMutation({
 		// The one-time signing secret goes straight to the caller's state, never into the mutation's data.
 		mutationFn: async () => {
+			// CM's PUT replaces both fields, so a field the admin left alone goes as last read, not as first shown: another
+			// admin's change to it since then survives this save.
+			const latest = queryClient.getQueryData<NotificationSettings>(notificationSettingsQueryKey(organizationId))
+				?? shown;
+			const emailsEdited = emails.join('\n') !== shown.emails.join('\n');
+			const urlEdited = webhookUrl !== (shown.webhookUrl ?? '');
+			const url = (urlEdited ? webhookUrl.trim() : latest.webhookUrl) || null;
 			const { settings: saved, webhookSecret } = await saveNotificationSettings(organizationId, {
-				emails,
-				webhookUrl: webhookUrl.trim() || null,
-				...(rotate && webhookUrl.trim() ? { rotateWebhookSecret: true } : {}),
+				emails: emailsEdited ? emails : latest.emails,
+				webhookUrl: url,
+				...(rotate && url ? { rotateWebhookSecret: true } : {}),
 			});
 			if (webhookSecret) { onSecret(webhookSecret); }
 			return saved;

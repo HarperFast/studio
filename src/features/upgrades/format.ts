@@ -20,7 +20,7 @@ export function formatUtc(value: string | null | undefined): string {
 
 /** `YYYY-MM` as "December 2026". */
 export function formatMonth(month: string): string {
-	const [year, monthNumber] = month.split('-').map(Number);
+	const [year, monthNumber] = String(month).split('-').map(Number);
 	if (!year || !monthNumber) { return month; }
 	return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(
 		new Date(Date.UTC(year, monthNumber - 1, 1)),

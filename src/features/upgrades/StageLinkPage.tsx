@@ -40,6 +40,8 @@ export function StageLinkPage() {
 	let content: ReactNode;
 	if (gate.isPending || (available && links.isPending)) {
 		content = <Skeleton className="h-40 w-full" />;
+	} else if (!available && gate.error) {
+		content = <ServerRefusal title="Automatic upgrades couldn't be checked" error={gate.error} />;
 	} else if (!available) {
 		content = <p className="text-sm text-muted-foreground">Stage links aren't available for this cluster.</p>;
 	} else if (links.isError) {
@@ -47,13 +49,17 @@ export function StageLinkPage() {
 	} else {
 		content = (
 			<>
-				<CurrentLinks links={links.data ?? { production: null, stage: null }} />
+				<CurrentLinks
+					organizationId={gateOrganizationId}
+					links={links.data ?? { production: null, stage: null }}
+				/>
 				{canSet
 					? (
 						<StageLinkEditor
-							key={clusterId}
+							// The choice starts again from the link as read back after any change, answered or not.
+							key={`${clusterId}:${links.data?.production?.id ?? ''}`}
 							clusterId={clusterId}
-							organizationId={organizationId}
+							organizationId={gateOrganizationId}
 							links={links.data ?? { production: null, stage: null }}
 						/>
 					)
@@ -85,8 +91,7 @@ const describeCluster = (cluster: LinkedCluster, organizationId: string) =>
 		? cluster.name
 		: `${cluster.name} (${cluster.organizationName ?? cluster.organizationId})`;
 
-function CurrentLinks({ links }: { links: ClusterLinks }) {
-	const { organizationId } = useParams({ strict: false }) as { organizationId: string };
+function CurrentLinks({ organizationId, links }: { organizationId: string; links: ClusterLinks }) {
 	return (
 		<section aria-label="Current stage link" className="space-y-1 rounded-lg border bg-card p-4 text-sm">
 			<p>
@@ -167,7 +172,7 @@ function StageLinkEditor(
 						variant="outline"
 						size="sm"
 						disabled={save.isPending}
-						onClick={() => save.mutate(null, { onSuccess: () => setChoice('') })}
+						onClick={() => save.mutate(null)}
 					>
 						Clear the stage link
 					</Button>
