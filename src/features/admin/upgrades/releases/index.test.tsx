@@ -500,4 +500,20 @@ describe('ReleasesAdminPage', () => {
 		fireEvent.click(within(done).getByRole('button', { name: 'Next' }));
 		expect(within(done).getByText('clu-n29')).toBeTruthy();
 	});
+
+	it('refuses to move a label off a build other than the one the dialog named', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Labels and flags');
+		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
+		expect(within(dialog).getByText('The default for new clusters moves from 5.4.2 to 5.4.1.')).toBeTruthy();
+		listAnswer = async () => ({
+			data: [{ ...RELEASES[0], names: [] }, RELEASES[1], { id: '5.4.0', names: ['stable'] }],
+		});
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		});
+		expect(await within(dialog).findByText(/“stable” is on 5.4.0 now, not 5.4.2/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
 });

@@ -171,11 +171,47 @@ async function assertReleaseUnchanged(version: string, change: ReleaseChange, op
 	}
 }
 
+/** For each label a save gives `version`, the build holding it now: the one the save would take it from. */
+export type LabelHolders = Record<string, string | null>;
+
+export const labelHolders = (releases: HarperRelease[], labels: string[], version: string): LabelHolders =>
+	Object.fromEntries(labels.map((label) => [
+		label,
+		releases.find((release) => release.id !== version && (release.names ?? []).includes(label))?.id ?? null,
+	]));
+
+/** A label is taken from whichever build holds it when the write lands, so the one the dialog named must still hold it. */
+async function assertLabelsUnmoved(version: string, shown: LabelHolders) {
+	const labels = Object.keys(shown);
+	if (!labels.length) { return; }
+	const { data }: { data: unknown } = await apiClient.get('/Admin/HarperRelease/');
+	if (!Array.isArray(data)) {
+		throw new WriteNotSent('Central manager did not answer with the releases, so nothing was sent.');
+	}
+	const now = labelHolders(
+		data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease),
+		labels,
+		version,
+	);
+	const moved = labels.find((label) => now[label] !== shown[label]);
+	if (moved) {
+		throw new WriteNotSent(
+			`“${moved}” is on ${now[moved] ?? 'no build'} now, not ${
+				shown[moved] ?? 'no build'
+			}, since this dialog opened. Close it and open it again.`,
+		);
+	}
+}
+
 export function useAddReleaseMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<ChangedRelease, Error, SessionBound & { release: NewRelease }>({
-		mutationFn: async ({ session, release }) => {
+	return useMutation<ChangedRelease, Error, SessionBound & { release: NewRelease; holders?: LabelHolders }>({
+		mutationFn: async ({ session, release, holders }) => {
 			assertSameSession(session);
+			if (holders) {
+				await assertLabelsUnmoved(release.version, holders);
+				assertSameSession(session);
+			}
 			const { data } = await apiClient.post('/Admin/HarperRelease/', release);
 			return confirmedRelease(data, release.version);
 		},
@@ -191,12 +227,16 @@ export function useChangeReleaseMutation() {
 	return useMutation<
 		ChangedRelease,
 		Error,
-		SessionBound & { version: string; change: ReleaseChange; openedWith?: HarperRelease }
+		SessionBound & { version: string; change: ReleaseChange; openedWith?: HarperRelease; holders?: LabelHolders }
 	>({
-		mutationFn: async ({ session, version, change, openedWith }) => {
+		mutationFn: async ({ session, version, change, openedWith, holders }) => {
 			assertSameSession(session);
 			if (openedWith) {
 				await assertReleaseUnchanged(version, change, openedWith);
+				assertSameSession(session);
+			}
+			if (holders) {
+				await assertLabelsUnmoved(version, holders);
 				assertSameSession(session);
 			}
 			const { data } = await apiClient.patch(releasePath(version), change);
@@ -204,7 +244,6 @@ export function useChangeReleaseMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		// A pause or a new stable build changes the plan and the paused builds in the status report too.
 		onSettled: (_data, _error, { session }) => readAgain(queryClient, ['fabric-admin', 'upgrades'], session),
 	});
 }

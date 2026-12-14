@@ -686,4 +686,12 @@ describe('UpgradesOverview', () => {
 		expect(await screen.findByText(/This count is from the last read; refreshing it failed/)).toBeTruthy();
 		expect(screen.getByText('1 exception is past their review date')).toBeTruthy();
 	});
+
+	it('leaves out a status row that is not a record, instead of failing the page', async () => {
+		statusAnswer = async () => ({ data: { ...STATUS, behind: [null, ...STATUS.behind, { version: '5.0.0' }] } });
+		renderPage();
+		const behind = await screen.findByRole('region', { name: /^Below minimum version/ });
+		expect(within(behind).getAllByRole('row')).toHaveLength(2);
+		expect(within(behind).getByText('clu-old')).toBeTruthy();
+	});
 });

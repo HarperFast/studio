@@ -29,7 +29,7 @@ import {
 import { useNow } from '@/features/admin/upgrades/useNow';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
-import { Fragment, useEffect, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 
 export const versions = (from?: string | null, to?: string | null) => `${orDash(from)} → ${orDash(to)}`;
 
@@ -65,7 +65,7 @@ export function CycleOwner({ organizationId, cycleId }: { organizationId?: strin
 	);
 }
 
-export function SkippedTarget({ entry }: { entry: SkippedEntry }) {
+function SkippedTarget({ entry }: { entry: SkippedEntry }) {
 	if (entry.clusterId) { return <ClusterRef organizationId={entry.organizationId} clusterId={entry.clusterId} />; }
 	if (entry.count !== undefined) { return <span>{entry.count} clusters already current</span>; }
 	return <span>Whole cycle</span>;
@@ -319,9 +319,12 @@ function CyclesTable({ cycles, window, month, now }: {
 	const [open, setOpen] = useState<string | null>(null);
 	const [view, setView] = useState<CycleView>('in-flight');
 	const headingId = useId();
-	const shown = cycles
-		.filter((cycle) => view === 'all' || (view === 'finished') === FINISHED_CYCLES.has(cycle.status))
-		.sort((a, b) => nextMilestone(a, now) - nextMilestone(b, now) || a.id.localeCompare(b.id));
+	const shown = useMemo(() => {
+		const milestones = new Map(cycles.map((cycle) => [cycle.id, nextMilestone(cycle, now)]));
+		return cycles
+			.filter((cycle) => view === 'all' || (view === 'finished') === FINISHED_CYCLES.has(cycle.status))
+			.sort((a, b) => milestones.get(a.id)! - milestones.get(b.id)! || a.id.localeCompare(b.id));
+	}, [cycles, now, view]);
 	const paged = usePaged(shown, REPORT_PAGE_SIZE, `${month}:${view}`);
 	const finished = cycles.filter((cycle) => FINISHED_CYCLES.has(cycle.status)).length;
 	return (

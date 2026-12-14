@@ -228,7 +228,6 @@ export function useChangeUnslottedTrackMutation() {
 				`/Admin/Organization/${organizationSegment(organizationId)}` as '/Admin/Organization/{id}',
 				{ upgradeTrack },
 			);
-			// Central manager answers with the fields it patched.
 			if (!isRecord(data) || data.upgradeTrack !== upgradeTrack) {
 				throw new UnconfirmedWriteError('Central manager answered the track change with something unexpected.');
 			}

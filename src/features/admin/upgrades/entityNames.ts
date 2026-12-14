@@ -19,7 +19,7 @@ export interface NamedOrganization {
 }
 
 /** `null`: central manager has no organization with that id. */
-export type OrganizationLookup = NamedOrganization | null;
+type OrganizationLookup = NamedOrganization | null;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);

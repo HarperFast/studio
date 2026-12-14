@@ -111,9 +111,10 @@ async function changeUpgradeSettings(
 
 export function useChangeUpgradeSettingsMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<UpgradeSettingsView, Error, UpgradeSettingsChange>({
+	return useMutation<UpgradeSettingsView, Error, UpgradeSettingsChange, { sentAt: number }>({
 		mutationKey: upgradeSettingsChangeKey,
 		mutationFn: changeUpgradeSettings,
+		onMutate: () => ({ sentAt: Date.now() }),
 		meta: inlineWriteMeta,
 		onError: (error, { session }) => {
 			reportWriteFailure(error);
@@ -121,13 +122,18 @@ export function useChangeUpgradeSettingsMutation() {
 			// A failed answer can still be a committed write, so a read started before it must not stand for it.
 			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }, { cancelRefetch: !wasNotApplied(error) });
 		},
-		onSuccess: async (view, { session }) => {
+		onSuccess: async (view, { session }, context) => {
 			if (sessionChangedSince(session)) { return; }
 			const { queryKey } = upgradeSettingsQueryOptions();
 			// A read already in flight would land after this answer and put the old mode back.
 			await queryClient.cancelQueries({ queryKey, exact: true });
 			if (sessionChangedSince(session)) { return; }
-			queryClient.setQueryData(queryKey, view);
+			// A read that finished after this write was sent may hold a later change than this answer does.
+			if ((queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) > (context?.sentAt ?? 0)) {
+				void queryClient.invalidateQueries({ queryKey, exact: true });
+			} else {
+				queryClient.setQueryData(queryKey, view);
+			}
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });
 		},
@@ -189,7 +195,7 @@ interface SlotLoad {
 	organizations: number;
 }
 
-export interface OverdueException {
+interface OverdueException {
 	id: string;
 	organizationId: string;
 	clusterId?: string | null;
@@ -334,18 +340,21 @@ function toStatus(data: unknown): UpgradeStatus {
 			'Central manager answered the status report with something that is not one.',
 		);
 	}
+	// Each list keeps only rows carrying the key it is listed by, so one odd row cannot take the report down.
+	const rows = <T>(value: unknown, key: string): T[] =>
+		arrayOf<unknown>(value).filter((row) => isRecord(row) && typeof row[key] === 'string') as T[];
 	return {
 		mode: typeof data.mode === 'string' ? data.mode : 'off',
-		months: arrayOf(data.months),
-		behind: arrayOf(data.behind),
-		skipped: arrayOf(data.skipped),
-		failed: arrayOf(data.failed),
-		stuck: arrayOf(data.stuck),
-		toPatch: arrayOf(data.toPatch),
-		waiting: arrayOf(data.waiting),
-		interrupted: arrayOf(data.interrupted),
-		deadDeliveries: arrayOf(data.deadDeliveries),
-		paused: arrayOf(data.paused),
+		months: arrayOf<unknown>(data.months).filter((month): month is string => typeof month === 'string'),
+		behind: rows(data.behind, 'clusterId'),
+		skipped: rows(data.skipped, 'cycleId'),
+		failed: rows(data.failed, 'id'),
+		stuck: rows(data.stuck, 'id'),
+		toPatch: rows(data.toPatch, 'id'),
+		waiting: rows(data.waiting, 'id'),
+		interrupted: rows(data.interrupted, 'id'),
+		deadDeliveries: rows(data.deadDeliveries, 'id'),
+		paused: rows(data.paused, 'version'),
 		autoPausedLines: isRecord(data.autoPausedLines)
 			? (data.autoPausedLines as UpgradeStatus['autoPausedLines'])
 			: {},

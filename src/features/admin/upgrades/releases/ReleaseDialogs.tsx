@@ -27,6 +27,7 @@ import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/compo
 import {
 	ChangedRelease,
 	HarperRelease,
+	labelHolders,
 	offersRollback,
 	ReleaseChange,
 	ReleaseRollback,
@@ -45,7 +46,6 @@ type Safety = 'unknown' | 'safe' | 'unsafe';
 const toSafety = (value?: boolean | null): Safety => (value === true ? 'safe' : value === false ? 'unsafe' : 'unknown');
 const fromSafety = (value: Safety) => (value === 'safe' ? true : value === 'unsafe' ? false : null);
 
-/** Comma-separated labels, trimmed, blanks and repeats dropped. */
 function parseLabels(text: string): string[] {
 	return [...new Set(text.split(',').map((label) => label.trim()).filter(Boolean))];
 }
@@ -65,7 +65,7 @@ function minimumOf(releases: HarperRelease[], version: string) {
  * What a save would also change elsewhere in the table: each label it gives `version` moves off the build that had it,
  * and marking or unmarking a minimum can move its major's floor.
  */
-export function releaseEffects(
+function releaseEffects(
 	releases: HarperRelease[],
 	version: string,
 	{ names, minimum }: { names?: string[]; minimum?: boolean },
@@ -241,6 +241,7 @@ export function AddReleaseDialog({ releases, onClose }: { releases: HarperReleas
 		const names = parseLabels(labels);
 		mutation.mutate(
 			withSession({
+				holders: labelHolders(releases, names, version.trim()),
 				release: {
 					version: version.trim(),
 					releasedAt: released.iso,
@@ -394,7 +395,16 @@ export function EditReleaseDialog({ release: opened, releases, onClose }: {
 			...(released?.ok ? { releasedAt: released.iso } : {}),
 		};
 		if (Object.keys(change).length === 0) { return; }
-		mutation.mutate(withSession({ version: release.id, change, openedWith: release }), { onSuccess: onClose });
+		const added = namesChanged ? names.filter((name) => !(release.names ?? []).includes(name)) : [];
+		mutation.mutate(
+			withSession({
+				version: release.id,
+				change,
+				openedWith: release,
+				holders: labelHolders(releases, added, release.id),
+			}),
+			{ onSuccess: onClose },
+		);
 	};
 
 	return (
