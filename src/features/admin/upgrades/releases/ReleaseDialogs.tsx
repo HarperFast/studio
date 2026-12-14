@@ -51,7 +51,8 @@ function parseLabels(text: string): string[] {
 
 const majorOf = (version: string) => version.split('.')[0];
 
-const STRICT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+const STRICT_SEMVER =
+	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
 /** As central manager computes the floor (`releases.js` `minimumOf`), which skips an id that is not strict SemVer. */
 function minimumOf(releases: HarperRelease[], version: string) {
@@ -86,6 +87,10 @@ function releaseEffects(
 			.map((release) => release.id)
 			.sort();
 		if (!holders.length) { continue; }
+		if (name === 'stable' && releases.find((release) => release.id === version)?.pausedAt) {
+			effects.push('A paused build cannot become the default for new clusters; Central Manager refuses this save.');
+			continue;
+		}
 		// Central manager marks the default it serves `stable: true`; only taking the label off that build moves it.
 		const takesDefault = name === 'stable'
 			&& releases.some((release) => release.stable === true && holders.includes(release.id));

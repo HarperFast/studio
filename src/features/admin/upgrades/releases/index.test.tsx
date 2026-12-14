@@ -268,10 +268,16 @@ describe('ReleasesAdminPage', () => {
 
 	it('names the build that loses a label, and the default for new clusters that moves, before saving', async () => {
 		granted.add('upgradePolicy:manage');
+		listAnswer = async () => ({ data: [...RELEASES, { id: '5.4.3', recommended: true, names: [] }] });
 		renderPage();
+		const unpaused = await openFromRow('5.4.3', 'Labels and flags');
+		fireEvent.change(within(unpaused).getByLabelText(/Labels/), { target: { value: 'stable' } });
+		expect(within(unpaused).getByText('The default for new clusters moves to 5.4.3, off 5.4.2.')).toBeTruthy();
+		fireEvent.click(within(unpaused).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		const dialog = await openFromRow('5.4.1', 'Labels and flags');
 		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
-		expect(within(dialog).getByText('The default for new clusters moves to 5.4.1, off 5.4.2.')).toBeTruthy();
+		expect(within(dialog).getByText(/A paused build cannot become the default for new clusters/)).toBeTruthy();
 		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
 		expect(within(dialog).getByText(/The oldest 5.x build a cluster may be created with or updated to becomes 5.4.1/))
 			.toBeTruthy();
