@@ -39,7 +39,7 @@ export interface ScheduleTimes {
 	scaleDownAt: string | null;
 }
 
-export interface ScheduleWriteBody extends ScheduleTimes {
+interface ScheduleWriteBody extends ScheduleTimes {
 	regionPlans: ScheduledRegionPlan[];
 }
 
@@ -256,9 +256,15 @@ export type ScaleDownFormValues = z.infer<typeof ScaleDownFormSchema>;
 export function refineScaleDownDraft(
 	values: ScaleDownFormValues,
 	ctx: z.RefinementCtx,
-	{ timeZone, limits, capacityNeededBy }: { timeZone: string; limits: ScaleScheduleLimits; capacityNeededBy: string },
+	{ timeZone, limits, capacityNeededBy, scaleDownAt }: {
+		timeZone: string;
+		limits: ScaleScheduleLimits;
+		capacityNeededBy: string;
+		/** The scale-down the dialog opened on: measured as saved while its field still shows it. */
+		scaleDownAt: string | null;
+	},
 ): void {
-	const scaleDown = checkWallTime(
+	const chosen = checkWallTime(
 		ctx,
 		values.scaleDownAt,
 		values.scaleDownOccurrence,
@@ -267,6 +273,11 @@ export function refineScaleDownDraft(
 		{ timeZone },
 		'Choose when to start scaling down.',
 	);
+	const scaleDown = chosen === undefined ? undefined : savedInstantWhileUnchanged(
+		{ capacityNeededBy: values.scaleDownAt, capacityOccurrence: values.scaleDownOccurrence },
+		scaleDownAt ? { capacityNeededBy: scaleDownAt, scaleDownAt: null } : null,
+		timeZone,
+	) ?? chosen;
 	if (scaleDown !== undefined && scaleDown < Date.parse(capacityNeededBy) + hoursToMs(limits.minScaleDownGapHours)) {
 		ctx.addIssue({
 			code: 'custom',

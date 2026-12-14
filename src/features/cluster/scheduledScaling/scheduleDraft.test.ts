@@ -6,7 +6,9 @@ import {
 	draftConflicts,
 	draftDefaults,
 	rebaseDraft,
+	refineScaleDownDraft,
 	refineScheduleDraft,
+	ScaleDownFormSchema,
 	ScheduleFormSchema,
 	ScheduleFormValues,
 	scheduleHolds,
@@ -118,6 +120,27 @@ describe('refineScheduleDraft', () => {
 				}],
 			})),
 		).toEqual({ 'targets.1.quantity': 'At least 2, the units it has now.' });
+	});
+});
+
+describe('refineScaleDownDraft', () => {
+	const check = (values: { scaleDownAt: string; scaleDownOccurrence: '' }, scaleDownAt: string | null) => {
+		const result = ScaleDownFormSchema.superRefine((v, ctx) =>
+			refineScaleDownDraft(v, ctx, {
+				timeZone: 'UTC',
+				limits,
+				capacityNeededBy: '2027-02-11T12:00:30.000Z',
+				scaleDownAt,
+			})
+		).safeParse(values);
+		return result.success ? [] : result.error.issues.map((issue) => issue.message);
+	};
+
+	it('measures a pair saved exactly at the gap, with seconds, as saved while the field still shows it', () => {
+		expect(check({ scaleDownAt: '2027-02-12T12:00', scaleDownOccurrence: '' }, '2027-02-12T12:00:30.000Z')).toEqual([]);
+		expect(check({ scaleDownAt: '2027-02-12T12:00', scaleDownOccurrence: '' }, null)).toEqual([
+			'Start scaling down at least 24 hours after the capacity is needed.',
+		]);
 	});
 });
 

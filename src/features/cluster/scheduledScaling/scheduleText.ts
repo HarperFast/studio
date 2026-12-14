@@ -14,7 +14,6 @@ export const SCHEDULED_SCALING_BILLING = {
 	acknowledgement: 'I understand that even a short scale-up is billed for a full billing period.',
 } as const;
 
-/** The billing rule, without the sentence about rates where none are shown. */
 export function billingRule(showsRates: boolean): string {
 	return SCHEDULED_SCALING_BILLING.rule.filter((sentence) => showsRates || sentence !== RATES_SENTENCE).join(' ');
 }
@@ -36,12 +35,11 @@ export function statusHeader(status: string): string {
 	return Object.hasOwn(STATUS_HEADERS, status) ? STATUS_HEADERS[status as ScaleScheduleStatus] : status;
 }
 
-/** A scale-up that hasn't started: the overview chip and the cluster editor's line name it as scheduled. */
 export function isScaleUpPending(status: string): boolean {
 	return status === 'scheduled' || status === 'scale-up-due';
 }
 
-/** A schedule that has run its course or was called off; a new one may be scheduled after it. */
+/** A new schedule may follow one that is over. */
 export function isScheduleOver(status: string): boolean {
 	return status === 'done' || status === 'cancelled';
 }
