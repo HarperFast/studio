@@ -21,7 +21,7 @@ import {
 } from '@/features/admin/organizations/organizationsAdminApi';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeError } from '@/react-query/queryClient';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 const TRACK_DESCRIPTIONS: Record<string, string> = {
 	standard: 'Upgrades in any week of the month.',
@@ -37,6 +37,10 @@ export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 	hours: (current?: number) => number[];
 }) {
 	const [moving, setMoving] = useState(false);
+	// A refused account's dialog is closed for good, not hidden until the refusal clears.
+	useEffect(() => {
+		if (!canManage) { setMoving(false); }
+	}, [canManage]);
 	const target = UPGRADE_TRACKS.find((candidate) => candidate !== track) ?? 'standard';
 	return (
 		<Card>

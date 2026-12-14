@@ -48,11 +48,11 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 	const refused = isError && refusedOutright(error);
 	// A refused account's dialog is closed for good, not hidden until the refusal clears.
 	useEffect(() => {
-		if (refused) {
+		if (refused || !canLink) {
 			setLinking(false);
 			setUnlinking(null);
 		}
-	}, [refused]);
+	}, [refused, canLink]);
 
 	return (
 		<Card>
