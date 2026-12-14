@@ -56,7 +56,6 @@ function redirectAwayFromUnschedulableCluster(
 	}
 }
 
-// Built only with the flag on, and loaded on first visit, so a build without it carries no route to the page.
 const clusterScheduledScalingRoutes = scheduledScalingEnabled
 	? [createRoute({
 		getParentRoute: () => clusterLayoutRoute,

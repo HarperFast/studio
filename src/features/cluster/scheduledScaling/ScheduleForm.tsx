@@ -6,9 +6,10 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
-import { getClusterInfo, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { fetchClusterRecord, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { regionCohortKey, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
 import { SchemaPlan } from '@/integrations/api/api.gen';
+import { Cluster } from '@/integrations/api/api.patch';
 import { ScaleScheduleLimits, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
 import { UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
@@ -35,16 +36,16 @@ import {
 import { RegionTargets } from './RegionTargets';
 import {
 	buildScheduleWrite,
-	chosenInstant,
 	describeScheduleChanges,
 	draftConflicts,
 	draftDefaults,
 	DraftRules,
+	outgoingTimes,
+	PickedTime,
 	rebaseDraft,
 	refineScheduleDraft,
 	samePlans,
 	sameSchedule,
-	savedInstantWhileUnchanged,
 	ScheduleFormMode,
 	ScheduleFormSchema,
 	ScheduleFormValues,
@@ -123,19 +124,17 @@ function summaryItems(
 	return items;
 }
 
-function ReviewBlock({ rows, order, values, limits, timeZone, displayZone, rates }: {
+function ReviewBlock({ rows, order, values, limits, displayZone, rates, times }: {
 	rows: readonly RegionRow[];
 	order: readonly number[];
 	values: ScheduleFormValues;
 	limits: ScaleScheduleLimits;
-	timeZone: string;
 	displayZone: string;
 	rates: { current: number | undefined; planned: number | undefined } | null;
+	times: { capacity: number | undefined; scaleDown: number | undefined | null };
 }) {
-	const capacity = chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
-	const scaleDown = values.afterBusyPeriod === 'scale-down'
-		? chosenInstant(values.scaleDownAt, values.scaleDownOccurrence, timeZone)
-		: undefined;
+	const capacity = times.capacity;
+	const scaleDown = times.scaleDown ?? undefined;
 	const time = (instant: number | undefined) => instant === undefined ? '—' : formatZonedDateTime(instant, displayZone);
 	return (
 		<dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
@@ -269,8 +268,14 @@ export function ScheduleForm({
 	}, []);
 
 	const values = useWatch({ control: form.control }) as ScheduleFormValues;
-	const capacityInstant = savedInstantWhileUnchanged(values, saved, timeZone)
-		?? chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
+	const [picked, setPicked] = useState<PickedTime | null>(null);
+	const outgoing = outgoingTimes(values, {
+		timeZone,
+		saved,
+		savedFields: saved ? baseDefaults.current : null,
+		picked,
+	});
+	const capacityInstant = outgoing.capacity;
 
 	// Timing or capacity changed: what was acknowledged no longer describes the draft.
 	const draftKey = JSON.stringify([
@@ -301,20 +306,16 @@ export function ScheduleForm({
 	};
 
 	const reload = () => readScheduleNow(queryClient, clusterId);
+	// Read privately: the check publishes nothing, so it must not mark the cluster as read for anything else. A
+	// newer cluster a poll brought meanwhile counts too.
 	const capacityMoved = async () => {
-		const sentAt = Date.now();
-		const cluster = await getClusterInfo(clusterId);
-		const key = getClusterInfoQueryOptions(clusterId).queryKey;
-		const newer = () => {
-			const cached = queryClient.getQueryState(key);
-			return !!cached && Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) >= sentAt;
+		const differs = (plans: Cluster['plans']) => {
+			const live = buildRegionRows(plans ?? [], lookup, planTypes ?? []);
+			return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 		};
-		if (mounted.current && !newer()) {
-			await queryClient.cancelQueries({ queryKey: key, exact: true });
-			if (mounted.current && !newer()) { queryClient.setQueryData(key, cluster); }
-		}
-		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes ?? []);
-		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
+		const cluster = await fetchClusterRecord(clusterId);
+		const cached = queryClient.getQueryData<Cluster>(getClusterInfoQueryOptions(clusterId).queryKey);
+		return differs(cluster.plans) || (!!cached && differs(cached.plans));
 	};
 
 	const rebase = (fresh: ScaleScheduleRead, unanswered: boolean) => {
@@ -388,6 +389,7 @@ export function ScheduleForm({
 				rows,
 				saved,
 				savedFields: saved ? baseDefaults.current : null,
+				picked,
 			});
 			const against = mode === 'create' ? fresh.schedule : base;
 			const result = await settleScheduleWrite(
@@ -605,6 +607,7 @@ export function ScheduleForm({
 								timeZone={timeZone}
 								displayZone={displayZone}
 								refusal={refusal?.control === 'scaleDownAt' ? refusal : null}
+								onPick={setPicked}
 							/>
 						)}
 						{values.afterBusyPeriod === 'keep' && <p className="text-sm text-muted-foreground">{KEEP_CAPACITY_TEXT}</p>}
@@ -628,9 +631,9 @@ export function ScheduleForm({
 						order={order}
 						values={values}
 						limits={limits}
-						timeZone={timeZone}
 						displayZone={displayZone}
 						rates={rates}
+						times={outgoing}
 					/>
 					<p className="max-w-3xl text-sm">{billingRule(showRates)}</p>
 					<FormField

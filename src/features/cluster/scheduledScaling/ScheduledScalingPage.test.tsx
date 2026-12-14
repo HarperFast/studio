@@ -759,15 +759,27 @@ describe('the schedule view', () => {
 		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { params: { revision: 8 } });
 	});
 
-	it('closes a confirmation once the schedule it showed has been replaced, even under the same id', async () => {
+	it('stops a confirmation once the schedule it showed has been replaced, even under the same id', async () => {
 		api.read = scheduleRead();
 		await renderPage();
 		await click(screen.getByRole('button', { name: 'Cancel schedule' }));
 		api.read = scheduleRead({ revision: 8, createdAt: '2027-02-10T11:00:00.000Z' });
 		await readAgain();
-		await click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel schedule' }));
+		const dialog = screen.getByRole('alertdialog');
+		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
 		expect(del).not.toHaveBeenCalled();
-		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(within(dialog).getByText(/This schedule was replaced while this was open/)).toBeTruthy();
+		expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Cancel schedule' }).disabled).toBe(true);
+	});
+
+	it('sends the exact instant a quick pick named, even when its minute matches the saved scale-down', async () => {
+		api.read = scheduleRead({ capacityNeededBy: '2027-02-16T14:00:00.000Z', scaleDownAt: '2027-02-17T14:00:30.000Z' });
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Change scale-down' }));
+		await click(screen.getByRole('button', { name: '+1 day' }));
+		patch.mockImplementation(answers(scheduleRead({ revision: 8 })));
+		await click(screen.getByRole('button', { name: 'Save scale-down' }));
+		expect(patch).toHaveBeenCalledWith(SCHEDULE_URL, { revision: 7, scaleDownAt: '2027-02-17T14:00:00.000Z' });
 	});
 
 	it('moves the scale-down to the time its field shows, even after someone else moved it', async () => {

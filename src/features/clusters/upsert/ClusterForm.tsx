@@ -111,7 +111,6 @@ interface ClusterFormProps {
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
 	grantOffer?: ClusterGrantOffer | null;
-	/** Beside the save control: what saving does to a scheduled scale-up. */
 	scheduleNotice?: ReactNode;
 }
 

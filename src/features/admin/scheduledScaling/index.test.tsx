@@ -129,7 +129,7 @@ describe('the staff list', () => {
 		);
 		expect(await screen.findByText("2 schedules couldn't be read and aren't listed.")).toBeTruthy();
 		expect(screen.queryByText('No schedules need attention.')).toBeNull();
-		expect(screen.getByText('None of the schedules that could be read match.')).toBeTruthy();
+		expect(screen.queryByText('None of the schedules that could be read match.')).toBeNull();
 	});
 
 	it('lists every schedule on request', async () => {

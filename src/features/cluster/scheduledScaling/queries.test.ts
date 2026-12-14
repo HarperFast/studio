@@ -25,7 +25,7 @@ describe('readScheduleNow', () => {
 		expect(isCancelledError(await poll)).toBe(true);
 	});
 
-	it('never rolls back a read the page received after this one was sent', async () => {
+	it('never rolls back a newer read the page holds, and answers with it', async () => {
 		const queryClient = new QueryClient();
 		let answer!: (value: unknown) => void;
 		get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
@@ -33,7 +33,7 @@ describe('readScheduleNow', () => {
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		queryClient.setQueryData(scaleScheduleQueryKey('clu-1'), scheduleRead({ revision: 9 }));
 		answer({ data: scheduleRead({ revision: 8 }) });
-		expect((await now).schedule?.revision).toBe(8);
+		expect((await now).schedule?.revision).toBe(9);
 		expect(
 			queryClient.getQueryData<{ schedule: { revision: number } }>(scaleScheduleQueryKey('clu-1'))?.schedule.revision,
 		)

@@ -12,7 +12,7 @@ import {
 } from '@/integrations/api/cluster/scaleSchedule';
 import { errorStatus } from '@/lib/errorStatus';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
-import { QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, queryOptions, QueryState, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { scheduleRefreshInterval } from './refreshPolicy';
 
 export const scaleScheduleQueryKey = (clusterId: string) => ['scaleSchedule', clusterId] as const;
@@ -56,16 +56,31 @@ export async function readScheduleNow(queryClient: QueryClient, clusterId: strin
 	const sentAt = Date.now();
 	const read = await getScaleSchedule(clusterId);
 	const key = scaleScheduleQueryKey(clusterId);
-	// A read or a refusal the page received after this one was sent is newer: this one must not roll it back.
-	const newer = () => {
-		const cached = queryClient.getQueryState(key);
-		return !!cached && Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) >= sentAt;
-	};
-	if (!newer()) {
+	const cached = () => queryClient.getQueryState<ScaleScheduleRead>(key);
+	// The newest of this read and what the page holds wins: by revision first (clocks can step back), then by time.
+	const newer = cachedIsNewer(cached(), read, sentAt);
+	if (newer === 'data') { return cached()!.data!; }
+	if (!newer) {
 		await queryClient.cancelQueries({ queryKey: key, exact: true });
-		if (!newer()) { queryClient.setQueryData(key, read); }
+		if (!cachedIsNewer(cached(), read, sentAt)) { queryClient.setQueryData(key, read); }
 	}
 	return read;
+}
+
+function cachedIsNewer(
+	state: QueryState<ScaleScheduleRead> | undefined,
+	read: ScaleScheduleRead,
+	sentAt: number,
+): 'data' | 'refusal' | false {
+	if (!state) { return false; }
+	const cachedRevision = state.data?.schedule?.revision ?? -1;
+	const readRevision = read.schedule?.revision ?? -1;
+	if (
+		state.data && (cachedRevision > readRevision || (state.dataUpdatedAt > sentAt && cachedRevision >= readRevision))
+	) {
+		return 'data';
+	}
+	return state.errorUpdatedAt >= sentAt ? 'refusal' : false;
 }
 
 export type ScheduleWrite =
@@ -107,13 +122,13 @@ export function useScaleScheduleWrite() {
 			const key = scaleScheduleQueryKey(clusterId);
 			// An older poll still in flight must not land on top of what the write returned, nor this on anything newer.
 			await queryClient.cancelQueries({ queryKey: key, exact: true });
-			const state = queryClient.getQueryState<ScaleScheduleRead>(key);
-			const cachedRevision = state?.data?.schedule?.revision ?? -1;
-			const newer = !!state && Math.max(state.dataUpdatedAt, state.errorUpdatedAt) >= (context?.sentAt ?? 0)
-				&& (cachedRevision > (read.schedule?.revision ?? -1) || !!state.error);
-			if (!newer) { queryClient.setQueryData(key, read); }
+			if (!cachedIsNewer(queryClient.getQueryState<ScaleScheduleRead>(key), read, context?.sentAt ?? 0)) {
+				queryClient.setQueryData(key, read);
+			}
 		},
-		onSettled: (_data, _error, { clusterId }) =>
-			queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true }),
+		// Not awaited: the write's verdict must not wait on a refresh that a lost connection can pause.
+		onSettled: (_data, _error, { clusterId }) => {
+			void queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
+		},
 	});
 }

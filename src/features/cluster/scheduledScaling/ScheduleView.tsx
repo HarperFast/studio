@@ -40,8 +40,9 @@ import { describeScheduleRefusal } from './describeScheduleRefusal';
 import { readScheduleNow, ScheduleWrite, useScaleScheduleWrite } from './queries';
 import { changedFirst } from './regionCapacity';
 import {
-	chosenInstant,
 	describeScheduleChanges,
+	outgoingInstant,
+	PickedTime,
 	refineScaleDownDraft,
 	sameInstant,
 	sameSchedule,
@@ -136,31 +137,37 @@ function useScheduleAction(clusterId: string, limits: ScaleScheduleLimits, displ
 			setState(next);
 		}
 	};
+	const replaced = () =>
+		setState({
+			...IDLE,
+			message: 'This schedule was replaced while this was open, so this no longer applies to it. Close this to see it.',
+		});
 	const review = (before: ScaleSchedule, after: ScaleSchedule | null) =>
 		setState({
 			...IDLE,
 			message: 'This schedule changed while this was open. Check the changes, then try again.',
 			changes: describeScheduleChanges(before, after, displayZone),
 		});
-	return { ...state, run, review };
+	return { ...state, run, review, replaced };
 }
 
 /**
  * A confirmation acts on the schedule it showed. When the read moves on while it is open, the first press shows what
- * changed and takes the newer revision as the one shown; only a press after that sends. A different schedule closes it.
+ * changed and takes the newer revision as the one shown; only a press after that sends. A replaced schedule stops it.
  */
-function useConfirmedSnapshot(
-	schedule: ScaleSchedule,
-	action: ReturnType<typeof useScheduleAction>,
-	onClose: () => void,
-) {
+function useConfirmedSnapshot(schedule: ScaleSchedule, action: ReturnType<typeof useScheduleAction>) {
 	const [shown, setShown] = useState(schedule);
+	const [replaced, setReplaced] = useState(false);
+	const stop = () => {
+		setReplaced(true);
+		action.replaced();
+	};
 	const send = async (
 		write: (shown: ScaleSchedule) => ScheduleWrite,
 		landed: (shown: ScaleSchedule) => (read: ScaleScheduleRead) => boolean,
 	): Promise<boolean> => {
 		if (!sameSchedule(schedule, shown)) {
-			onClose();
+			stop();
 			return false;
 		}
 		if (schedule.revision !== shown.revision) {
@@ -170,13 +177,13 @@ function useConfirmedSnapshot(
 		}
 		const { done, latest } = await action.run(write(shown), shown, landed(shown));
 		if (latest !== undefined && !sameSchedule(latest, shown)) {
-			onClose();
+			stop();
 		} else if (latest) {
 			setShown(latest);
 		}
 		return done;
 	};
-	return send;
+	return { send, replaced };
 }
 
 function ActionMessage({ message, changes }: { message: string | null; changes: string[] }) {
@@ -201,7 +208,7 @@ function CancelScheduleDialog({ onClose, clusterId, schedule, limits, displayZon
 	displayZone: string;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
-	const send = useConfirmedSnapshot(schedule, action, onClose);
+	const { send, replaced } = useConfirmedSnapshot(schedule, action);
 	const confirm = async () => {
 		const done = await send(
 			(shown) => ({ kind: 'cancel', clusterId, revision: shown.revision }),
@@ -224,7 +231,7 @@ function CancelScheduleDialog({ onClose, clusterId, schedule, limits, displayZon
 				<ActionMessage message={action.message} changes={action.changes} />
 				<AlertDialogFooter>
 					<AlertDialogCancel disabled={action.sending}>Keep schedule</AlertDialogCancel>
-					<Button variant="destructive" disabled={action.sending} onClick={() => void confirm()}>
+					<Button variant="destructive" disabled={action.sending || replaced} onClick={() => void confirm()}>
 						{action.sending ? 'Cancelling…' : 'Cancel schedule'}
 					</Button>
 				</AlertDialogFooter>
@@ -241,7 +248,7 @@ function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZo
 	displayZone: string;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
-	const send = useConfirmedSnapshot(schedule, action, onClose);
+	const { send, replaced } = useConfirmedSnapshot(schedule, action);
 	const confirm = async () => {
 		const done = await send(
 			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: null } }),
@@ -266,7 +273,7 @@ function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZo
 				<ActionMessage message={action.message} changes={action.changes} />
 				<AlertDialogFooter>
 					<AlertDialogCancel disabled={action.sending}>Keep scale-down</AlertDialogCancel>
-					<Button variant="destructive" disabled={action.sending} onClick={() => void confirm()}>
+					<Button variant="destructive" disabled={action.sending || replaced} onClick={() => void confirm()}>
 						{action.sending ? 'Removing…' : 'Remove scale-down'}
 					</Button>
 				</AlertDialogFooter>
@@ -287,7 +294,7 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 	zoneLine: ReactNode;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
-	const send = useConfirmedSnapshot(schedule, action, onClose);
+	const { send, replaced } = useConfirmedSnapshot(schedule, action);
 	const [openedAt] = useState(schedule.scaleDownAt);
 	const rules = useRef({ timeZone, limits, capacityNeededBy: schedule.capacityNeededBy, scaleDownAt: openedAt });
 	rules.current = { timeZone, limits, capacityNeededBy: schedule.capacityNeededBy, scaleDownAt: openedAt };
@@ -295,17 +302,22 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 		zodResolver(ScaleDownFormSchema.superRefine((values, ctx) => refineScaleDownDraft(values, ctx, rules.current)))
 	);
 	// `openedAt` is the time the field opened on: sending "unchanged" must send what was shown, not a newer read's.
+	const [picked, setPicked] = useState<PickedTime | null>(null);
 	const [savedFields] = useState(() => {
 		const fields = wallTimeFields(openedAt, timeZone);
 		return { scaleDownAt: fields.wall, scaleDownOccurrence: fields.occurrence };
 	});
 	const form = useForm<ScaleDownFormValues>({ mode: 'onTouched', resolver, defaultValues: savedFields });
 	const save = async (values: ScaleDownFormValues) => {
-		const unchanged = !!openedAt && values.scaleDownAt === savedFields.scaleDownAt
-			&& values.scaleDownOccurrence === savedFields.scaleDownOccurrence;
-		const at = unchanged
-			? openedAt!
-			: new Date(chosenInstant(values.scaleDownAt, values.scaleDownOccurrence, timeZone)!).toISOString();
+		const at = new Date(
+			outgoingInstant(
+				values.scaleDownAt,
+				values.scaleDownOccurrence,
+				timeZone,
+				{ wall: savedFields.scaleDownAt, occurrence: savedFields.scaleDownOccurrence, instant: openedAt },
+				picked,
+			)!,
+		).toISOString();
 		const done = await send(
 			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: at } }),
 			(shown) => (read) =>
@@ -338,12 +350,13 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 								timeZone={timeZone}
 								displayZone={displayZone}
 								refusal={null}
+								onPick={setPicked}
 							/>
 						</fieldset>
 						<ActionMessage message={action.message} changes={action.changes} />
 						<DialogFooter>
 							<Button type="button" variant="ghost" disabled={action.sending} onClick={onClose}>Close</Button>
-							<Button type="submit" disabled={action.sending}>
+							<Button type="submit" disabled={action.sending || replaced}>
 								{action.sending ? 'Saving…' : 'Save scale-down'}
 							</Button>
 						</DialogFooter>

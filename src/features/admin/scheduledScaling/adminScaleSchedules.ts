@@ -26,14 +26,12 @@ export function scheduleFailed(row: AdminScaleSchedule): boolean {
 	return row.schedule.status === 'failed' || row.schedule.attention?.kind === 'failed';
 }
 
-/** A schedule still running its course that failed, has no forecast to trust, or needs a re-plan. */
 export function needsAttention(row: AdminScaleSchedule): boolean {
 	if (isScheduleOver(row.schedule.status)) { return false; }
 	return scheduleFailed(row) || forecastKind(row) === 'unknown-or-stale'
 		|| row.schedule.attention?.kind === 'needs-replan';
 }
 
-/** Informational: the control plane will add hosts when the scale-up starts. Not a problem. */
 export function willAddHosts(row: AdminScaleSchedule): boolean {
 	return !isScheduleOver(row.schedule.status) && forecastKind(row) === 'adds-hosts';
 }
