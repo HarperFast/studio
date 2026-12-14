@@ -56,6 +56,7 @@ describe(ClusterPageLayout, () => {
 			'Version /org-1/clu-1/edit/version',
 			'Domains /org-1/clu-1/domains',
 			'Record Locks /org-1/clu-1/record-locks',
+			'Alerts /org-1/clu-1/alerts',
 			'Instances /org-1/clu-1/instances',
 		]);
 	});
@@ -72,7 +73,7 @@ describe(ClusterPageLayout, () => {
 	});
 
 	it('keeps every section of a FAILED cluster without terminatedAt, which may still be serving', async () => {
-		expect(await railFor({ status: 'FAILED' })).toHaveLength(7);
+		expect(await railFor({ status: 'FAILED' })).toHaveLength(8);
 	});
 
 	it('keeps only Overview for a removed self-hosted cluster', async () => {
@@ -87,11 +88,12 @@ describe(ClusterPageLayout, () => {
 		]);
 	});
 
-	it('still hides the manage sections from a view-only member of a running cluster', async () => {
+	it('shows a view-only member of a running cluster its alerts but none of the manage sections', async () => {
 		permissions = { view: true, update: false };
 		expect(await railFor({ status: 'RUNNING' })).toEqual([
 			'Overview /org-1/clu-1',
 			'Usage /org-1/clu-1/usage',
+			'Alerts /org-1/clu-1/alerts',
 			'Instances /org-1/clu-1/instances',
 		]);
 	});

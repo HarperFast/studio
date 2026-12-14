@@ -10,6 +10,7 @@ import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useParams } from '@tanstack/react-router';
 import {
+	BellIcon,
 	ChartColumnIncreasing,
 	GaugeIcon,
 	GlobeIcon,
@@ -21,7 +22,7 @@ import {
 import { ReactNode } from 'react';
 
 /**
- * Shared shell for the cluster-scoped pages (overview/home, instances, scaling, domains, record locks). Renders the
+ * Shared shell for the cluster-scoped pages (overview/home, instances, scaling, domains, record locks, alerts). Renders the
  * same responsive sub-nav rail as the org page so those sections persist across them. The in-cluster
  * studio (apps, databases, …) keeps its own top nav — this rail is the cluster-settings level. Items
  * are gated by cluster permissions (scaling/domains/record locks require manage; domains and record locks also hide
@@ -59,6 +60,8 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 		update && live && !selfManaged && { to: `${base}/edit/version`, label: 'Version', icon: TagIcon, exact: true },
 		update && live && !selfManaged && { to: `${base}/domains`, label: 'Domains', icon: GlobeIcon },
 		update && live && !selfManaged && { to: `${base}/record-locks`, label: 'Record Locks', icon: LockIcon },
+		// Viewers read what pages; changing it needs update, which the page itself enforces.
+		view && live && !selfManaged && { to: `${base}/alerts`, label: 'Alerts', icon: BellIcon },
 		view && live && { to: `${base}/instances`, label: 'Instances', icon: ServerIcon },
 	].filter(Boolean) as SubNavItem[];
 
