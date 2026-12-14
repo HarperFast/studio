@@ -53,9 +53,15 @@ export function useScaleSchedulePage(clusterId: string) {
  * carry on whenever it returned, and one already in flight may predate the press. The page then shows this read.
  */
 export async function readScheduleNow(queryClient: QueryClient, clusterId: string): Promise<ScaleScheduleRead> {
+	const sentAt = Date.now();
 	const read = await getScaleSchedule(clusterId);
-	await queryClient.cancelQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
-	queryClient.setQueryData(scaleScheduleQueryKey(clusterId), read);
+	const key = scaleScheduleQueryKey(clusterId);
+	const cached = queryClient.getQueryState(key);
+	// A read or a refusal the page received after this one was sent is newer: this one must not roll it back.
+	if (!cached || Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) <= sentAt) {
+		await queryClient.cancelQueries({ queryKey: key, exact: true });
+		queryClient.setQueryData(key, read);
+	}
 	return read;
 }
 

@@ -5,7 +5,6 @@ export const SCHEDULED_SCALING_BILLING = {
 	rule: "When scaling up begins, you'll pay full price for the added capacity for a full billing period, and your "
 		+ 'billing cycle will restart. Scaling down gives no credit for the current billing period. The monthly rates '
 		+ 'above describe the capacity shown. Your invoice will show the exact charge.',
-	/** Left out of the rule where no rates are shown. */
 	ratesSentence: ' The monthly rates above describe the capacity shown.',
 	acknowledgement: 'I understand that even a short scale-up is billed for a full billing period.',
 } as const;
