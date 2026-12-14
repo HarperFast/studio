@@ -85,6 +85,8 @@ interface ClusterDetailsProps {
 	selectedPlan: SchemaPlan | undefined;
 	submitError?: string;
 	totalPrice: number;
+	/** Beside the save control: what saving does to a scheduled scale-up. */
+	scheduleNotice?: ReactNode;
 }
 
 export function ClusterDetails({
@@ -130,6 +132,7 @@ export function ClusterDetails({
 	selectedPlan,
 	submitError,
 	totalPrice,
+	scheduleNotice,
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
@@ -273,6 +276,7 @@ export function ClusterDetails({
 	const footer = (
 		<DialogFooter className="mt-6 mb-8 border-t border-border/60 pt-6 sm:items-center">
 			<SubmitErrorMessage message={submitError} />
+			{mode !== 'version' && scheduleNotice}
 			<SubmitPendingNote
 				isPending={isPending}
 				dedicated={mode !== 'version' && selectedPlan?.deploymentType === 'dedicated'}

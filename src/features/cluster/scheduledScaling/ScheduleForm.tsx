@@ -1,0 +1,600 @@
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Form } from '@/components/ui/form/Form';
+import { FormControl } from '@/components/ui/form/FormControl';
+import { FormField } from '@/components/ui/form/FormField';
+import { FormItem } from '@/components/ui/form/FormItem';
+import { FormMessage } from '@/components/ui/form/FormMessage';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
+import { regionCohortKey, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
+import { SchemaPlan } from '@/integrations/api/api.gen';
+import { ScaleScheduleLimits, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
+import { UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
+import { pluralize } from '@/lib/pluralize';
+import { formatZonedDateTime, hoursToMs } from '@/lib/zonedTime';
+import { describeError } from '@/react-query/queryClient';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
+import { TriangleAlertIcon } from 'lucide-react';
+import { ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { FieldErrors, FieldPath, useForm, useWatch } from 'react-hook-form';
+import { DescribedRefusal, describeScheduleRefusal } from './describeScheduleRefusal';
+import { scaleScheduleQueryOptions, useScaleScheduleWrite } from './queries';
+import { formatRate, monthlyRate } from './rates';
+import {
+	changedFirst,
+	currentRegionPlans,
+	regionPlansFor,
+	RegionRow,
+	targetChanged,
+	targetInstances,
+} from './regionCapacity';
+import { RegionTargets } from './RegionTargets';
+import {
+	buildScheduleWrite,
+	chosenInstant,
+	describeScheduleChanges,
+	draftDefaults,
+	DraftRules,
+	rebaseDraft,
+	refineScheduleDraft,
+	ScheduleFormMode,
+	ScheduleFormSchema,
+	ScheduleFormValues,
+	scheduleHolds,
+	ScheduleTimes,
+	stillAt,
+} from './scheduleDraft';
+import { isScheduleOver, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING } from './scheduleText';
+import { settleScheduleWrite } from './scheduleWrites';
+import { CapacityNeededByField, RefusalText, ScaleDownFields, useCapacityInstant } from './TimingFields';
+
+const TITLES: Record<ScheduleFormMode, string> = {
+	create: 'Schedule a scale-up',
+	edit: 'Edit schedule',
+	replan: 'Re-plan scale-up',
+};
+const SUBMIT_LABELS: Record<ScheduleFormMode, string> = {
+	create: 'Schedule a scale-up',
+	edit: 'Save schedule',
+	replan: 'Save new plan',
+};
+
+type Outcome =
+	| { kind: 'stale'; changes: string[]; unanswered: boolean }
+	/** The schedule this draft edits is gone or was replaced: it can't be saved over. */
+	| { kind: 'gone'; changes: string[]; unanswered: boolean }
+	| { kind: 'unconfirmed' }
+	| { kind: 'unknown'; message: string }
+	| { kind: 'failed'; message: string };
+
+interface SummaryItem {
+	message: string;
+	focus?: FieldPath<ScheduleFormValues>;
+}
+
+function summaryItems(
+	errors: FieldErrors<ScheduleFormValues>,
+	rows: readonly RegionRow[],
+	order: readonly number[],
+): SummaryItem[] {
+	const items: SummaryItem[] = [];
+	const add = (message: string | undefined, focus?: FieldPath<ScheduleFormValues>) => {
+		if (message) { items.push({ message, focus }); }
+	};
+	add(errors.capacityNeededBy?.message, 'capacityNeededBy');
+	add(errors.capacityOccurrence?.message, 'capacityOccurrence');
+	add(errors.afterBusyPeriod?.message, 'afterBusyPeriod');
+	add(errors.scaleDownAt?.message, 'scaleDownAt');
+	add(errors.scaleDownOccurrence?.message, 'scaleDownOccurrence');
+	for (const index of order) {
+		const rowErrors = errors.targets?.[index];
+		const name = rows[index].name;
+		if (rowErrors?.quantity?.message) {
+			add(`${name}: ${rowErrors.quantity.message}`, `targets.${index}.quantity`);
+		}
+		if (rowErrors?.regionId?.message) {
+			add(`${name}: ${rowErrors.regionId.message}`, `targets.${index}.regionId`);
+		}
+	}
+	const first = order[0];
+	add(
+		errors.targets?.root?.message,
+		first === undefined
+			? undefined
+			: rows[first].kind === 'organization'
+			? `targets.${first}.quantity`
+			: `targets.${first}.regionId`,
+	);
+	add(errors.acknowledged?.message, 'acknowledged');
+	return items;
+}
+
+function ReviewBlock({ rows, order, values, limits, timeZone, displayZone, rates }: {
+	rows: readonly RegionRow[];
+	order: readonly number[];
+	values: ScheduleFormValues;
+	limits: ScaleScheduleLimits;
+	timeZone: string;
+	displayZone: string;
+	rates: { current: number | undefined; planned: number | undefined } | null;
+}) {
+	const capacity = chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
+	const scaleDown = values.afterBusyPeriod === 'scale-down'
+		? chosenInstant(values.scaleDownAt, values.scaleDownOccurrence, timeZone)
+		: undefined;
+	const time = (instant: number | undefined) => instant === undefined ? '—' : formatZonedDateTime(instant, displayZone);
+	return (
+		<dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+			<dt className="text-muted-foreground">Capacity needed by</dt>
+			<dd>{time(capacity)}</dd>
+			<dt className="text-muted-foreground">Scaling and billing scheduled to start</dt>
+			<dd>{time(capacity === undefined ? undefined : capacity - hoursToMs(limits.leadHours))}</dd>
+			<dt className="text-muted-foreground">Planned scale-down start</dt>
+			<dd>{values.afterBusyPeriod === 'keep' ? 'No scale-down scheduled' : time(scaleDown)}</dd>
+			<dt className="text-muted-foreground">Capacity by region (current → planned → return)</dt>
+			<dd>
+				<ul className="grid gap-1">
+					{order.map((index) => {
+						const row = rows[index];
+						const planned = targetInstances(row, values.targets[index]);
+						const returned = values.afterBusyPeriod === 'keep' ? planned : row.currentInstances;
+						return (
+							<li key={row.key}>
+								{row.name}: {row.currentInstances} → {planned ?? '—'} → {returned ?? '—'} instances
+							</li>
+						);
+					})}
+				</ul>
+			</dd>
+			{rates && (
+				<>
+					<dt className="text-muted-foreground">Monthly capacity rates (current → planned)</dt>
+					<dd>{formatRate(rates.current)} → {formatRate(rates.planned)}</dd>
+				</>
+			)}
+		</dl>
+	);
+}
+
+/**
+ * The schedule form, one page top to bottom: timing, regional changes, then the review, the billing rule and the
+ * acknowledgement directly above the button. It is opened from a read and never reset by a later one: a poll can't
+ * undo a draft. Before sending it reads the schedule again, so the limits are current and a schedule that moved is
+ * reviewed first.
+ */
+export function ScheduleForm({
+	mode,
+	clusterId,
+	opened,
+	limits,
+	rows,
+	lookup,
+	planTypes,
+	showRates,
+	timeZone,
+	displayZone,
+	zoneLine,
+	onSaved,
+	onDiscard,
+}: {
+	mode: ScheduleFormMode;
+	clusterId: string;
+	/** The read the form was opened from. */
+	opened: ScaleScheduleRead;
+	/** The latest limits read. */
+	limits: ScaleScheduleLimits;
+	rows: readonly RegionRow[];
+	lookup: RegionLookup;
+	planTypes: readonly SchemaPlan[] | undefined;
+	showRates: boolean;
+	timeZone: string;
+	displayZone: string;
+	zoneLine: ReactNode;
+	onSaved: () => void;
+	onDiscard: () => void;
+}) {
+	const queryClient = useQueryClient();
+	const headingId = useId();
+	const ackId = useId();
+	const submitRefusalId = useId();
+	const summaryRef = useRef<HTMLDivElement>(null);
+	const { mutateAsync, isPending } = useScaleScheduleWrite();
+
+	const [base, setBase] = useState(opened.schedule);
+	const sources = useMemo(() => ({ rows, lookup, timeZone }), [rows, lookup, timeZone]);
+	const [initialDefaults] = useState(() => draftDefaults(mode, opened.schedule, sources));
+	const baseDefaults = useRef(initialDefaults);
+	const [order] = useState(() =>
+		changedFirst(rows.map((row, index) => ({ index, changed: targetChanged(row, initialDefaults.targets[index]) })))
+			.map(({ index }) => index)
+	);
+	const [oldReturns] = useState(() =>
+		mode === 'replan' && opened.schedule
+			? new Map(rows.map((row) => {
+				const saved = opened.schedule!.regions.find((region) => {
+					const resolved = lookup.get(region.regionId);
+					return resolved && regionCohortKey(resolved) === row.key;
+				});
+				return [row.key, saved?.after ?? row.currentInstances] as const;
+			}))
+			: null
+	);
+
+	const saved: ScheduleTimes | null = mode === 'create' || !base
+		? null
+		: { capacityNeededBy: base.capacityNeededBy, scaleDownAt: base.scaleDownAt };
+	const rules = useRef<Omit<DraftRules, 'now'>>({ timeZone, limits, rows, saved });
+	useEffect(() => {
+		rules.current = { ...rules.current, timeZone, limits, rows, saved };
+	});
+	const [resolver] = useState(() =>
+		zodResolver(
+			ScheduleFormSchema.superRefine((values, ctx) =>
+				refineScheduleDraft(values, ctx, { ...rules.current, now: Date.now() })
+			),
+		)
+	);
+	const form = useForm<ScheduleFormValues>({
+		mode: 'onTouched',
+		resolver,
+		defaultValues: initialDefaults,
+	});
+
+	const [refusal, setRefusal] = useState<DescribedRefusal | null>(null);
+	const [outcome, setOutcome] = useState<Outcome | null>(null);
+	const [showSummary, setShowSummary] = useState(false);
+	const [focusRequest, setFocusRequest] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const inFlight = useRef(false);
+
+	const values = useWatch({ control: form.control }) as ScheduleFormValues;
+	const capacityInstant = useCapacityInstant(timeZone);
+
+	// Timing or capacity changed: what was acknowledged no longer describes the draft.
+	const draftKey = JSON.stringify([
+		values.capacityNeededBy,
+		values.capacityOccurrence,
+		values.afterBusyPeriod,
+		values.scaleDownAt,
+		values.scaleDownOccurrence,
+		values.targets,
+	]);
+	const acknowledgedFor = useRef(draftKey);
+	useEffect(() => {
+		if (acknowledgedFor.current === draftKey) { return; }
+		acknowledgedFor.current = draftKey;
+		if (form.getValues('acknowledged')) {
+			form.setValue('acknowledged', false);
+		}
+		setRefusal(null);
+	}, [draftKey, form]);
+
+	useEffect(() => {
+		if (focusRequest) { summaryRef.current?.focus(); }
+	}, [focusRequest]);
+	const failSubmit = () => {
+		setShowSummary(true);
+		setFocusRequest((request) => request + 1);
+	};
+
+	const reload = () => queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0 });
+
+	const rebase = (fresh: ScaleScheduleRead, unanswered: boolean) => {
+		const changes = describeScheduleChanges(base, fresh.schedule, displayZone);
+		const replaced = !fresh.schedule || fresh.schedule.id !== base?.id || isScheduleOver(fresh.schedule.status);
+		if (mode === 'create' || replaced) {
+			setOutcome({ kind: 'gone', changes, unanswered });
+			return;
+		}
+		const nextDefaults = draftDefaults(mode, fresh.schedule, sources);
+		form.reset(rebaseDraft(form.getValues(), baseDefaults.current, nextDefaults));
+		baseDefaults.current = nextDefaults;
+		setBase(fresh.schedule);
+		setOutcome({ kind: 'stale', changes, unanswered });
+	};
+
+	const submit = async () => {
+		if (inFlight.current) { return; }
+		inFlight.current = true;
+		setBusy(true);
+		setRefusal(null);
+		setOutcome(null);
+		try {
+			let fresh: ScaleScheduleRead;
+			try {
+				fresh = await reload();
+			} catch (error) {
+				setOutcome({
+					kind: 'failed',
+					message: `The schedule couldn't be checked before saving: ${describeError(error).message}`,
+				});
+				failSubmit();
+				return;
+			}
+			rules.current = { ...rules.current, limits: fresh.limits };
+			if (mode === 'create' ? fresh.schedule && !isScheduleOver(fresh.schedule.status) : !stillAt(fresh, base)) {
+				rebase(fresh, false);
+				failSubmit();
+				return;
+			}
+			if (!(await form.trigger())) {
+				failSubmit();
+				return;
+			}
+			const body = buildScheduleWrite(form.getValues(), {
+				timeZone,
+				rows,
+				saved,
+				savedFields: saved ? baseDefaults.current : null,
+			});
+			const against = mode === 'create' ? fresh.schedule : base;
+			const result = await settleScheduleWrite(
+				() =>
+					mutateAsync(
+						mode === 'create'
+							? { kind: 'create', clusterId, body }
+							: { kind: 'change', clusterId, body: { revision: base!.revision, ...body } },
+					),
+				{
+					reload,
+					base: against,
+					landed: (read) => scheduleHolds(read.schedule, body) && (mode === 'create' || read.schedule?.id === base?.id),
+				},
+			);
+			switch (result.kind) {
+				case 'saved':
+					onSaved();
+					return;
+				case 'refused':
+					setRefusal(describeScheduleRefusal(result.refusal, { limits: fresh.limits, timeZone: displayZone }));
+					break;
+				case 'stale':
+					rebase(result.read, result.unanswered);
+					break;
+				case 'unconfirmed':
+					setOutcome({ kind: 'unconfirmed' });
+					break;
+				case 'unknown':
+				case 'failed':
+					setOutcome(result);
+					break;
+			}
+			failSubmit();
+		} finally {
+			inFlight.current = false;
+			setBusy(false);
+		}
+	};
+
+	const items = showSummary ? summaryItems(form.formState.errors, rows, order) : [];
+	const submitRefusal = refusal?.control === 'submit' ? refusal : null;
+	if (showSummary && refusal) {
+		items.push({
+			message: refusal.message,
+			focus: refusal.control === 'capacityNeededBy'
+				? 'capacityNeededBy'
+				: refusal.control === 'scaleDownAt'
+				? 'scaleDownAt'
+				: undefined,
+		});
+	}
+	if (showSummary && outcome && outcome.kind !== 'stale' && outcome.kind !== 'gone') {
+		items.push({
+			message: outcome.kind === 'unconfirmed'
+				? "The control plane didn't confirm the save, and the schedule hasn't changed. Try again."
+				: outcome.kind === 'unknown'
+				? `${UNANSWERED_WRITE_MESSAGE} The schedule couldn't be read to check: ${outcome.message}`
+				: outcome.message,
+		});
+	}
+
+	const rates = showRates
+		? {
+			current: monthlyRate(currentRegionPlans(rows), planTypes, lookup),
+			planned: monthlyRate(regionPlansFor(rows, values.targets), planTypes, lookup),
+		}
+		: null;
+	const sending = busy || isPending;
+
+	return (
+		<Form {...form}>
+			<form
+				noValidate
+				aria-labelledby={headingId}
+				className="grid gap-8"
+				onSubmit={form.handleSubmit(submit, failSubmit)}
+			>
+				<header className="grid gap-2">
+					<h2 id={headingId} className="text-xl font-semibold">{TITLES[mode]}</h2>
+					{mode === 'replan' && (
+						<p className="text-sm text-muted-foreground">
+							A re-plan starts from the cluster's capacity now. Check where each region returns to after the scale-down,
+							then save.
+						</p>
+					)}
+				</header>
+
+				{(outcome?.kind === 'stale' || outcome?.kind === 'gone') && (
+					<Alert variant="warning">
+						<TriangleAlertIcon />
+						<AlertTitle>
+							{outcome.unanswered
+								? UNANSWERED_WRITE_MESSAGE
+								: outcome.kind === 'gone'
+								? 'This schedule changed, and this draft can no longer be saved.'
+								: 'This schedule changed since you opened it. Review the changes, then save again.'}
+						</AlertTitle>
+						<AlertDescription>
+							<ul className="list-disc pl-5">
+								{outcome.changes.map((change) => <li key={change}>{change}</li>)}
+							</ul>
+							{outcome.kind === 'gone' && <p>Discard this draft to see the schedule as it is now.</p>}
+						</AlertDescription>
+					</Alert>
+				)}
+
+				{items.length > 0 && (
+					<div
+						ref={summaryRef}
+						tabIndex={-1}
+						role="alert"
+						aria-labelledby={`${headingId}-summary`}
+						className="rounded-lg border border-destructive p-4 text-sm focus-visible:outline-2 focus-visible:outline-ring"
+					>
+						<p id={`${headingId}-summary`} className="font-medium text-destructive">
+							{pluralize(items.length, 'thing needs', 'things need')} fixing before this can be saved
+						</p>
+						<ul className="mt-2 grid list-disc gap-1 pl-5">
+							{items.map((item) => (
+								<li key={item.message}>
+									{item.focus
+										? (
+											<button
+												type="button"
+												className="text-left underline"
+												onClick={() => form.setFocus(item.focus!)}
+											>
+												{item.message}
+											</button>
+										)
+										: item.message}
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+
+				<section aria-labelledby={`${headingId}-timing`} className="grid gap-5">
+					<h3 id={`${headingId}-timing`} className="text-base font-semibold">Timing</h3>
+					{zoneLine}
+					<CapacityNeededByField
+						timeZone={timeZone}
+						refusal={refusal?.control === 'capacityNeededBy' ? refusal : null}
+					/>
+					<p className="text-sm">
+						<strong className="font-medium">Scaling and billing scheduled to start</strong>{' '}
+						{capacityInstant === undefined
+							? `${pluralize(limits.leadHours, 'hour', 'hours')} before your target.`
+							: `${formatZonedDateTime(capacityInstant - hoursToMs(limits.leadHours), displayZone)}, ${
+								pluralize(limits.leadHours, 'hour', 'hours')
+							} before your target.`}
+					</p>
+					<FormField
+						control={form.control}
+						name="afterBusyPeriod"
+						render={({ field }) => (
+							<FormItem>
+								<p id={`${headingId}-after`} className="text-sm font-medium">After the busy period</p>
+								<FormControl>
+									<RadioGroup
+										aria-labelledby={`${headingId}-after`}
+										value={field.value}
+										onValueChange={field.onChange}
+										className="flex flex-wrap gap-x-6 gap-y-2"
+									>
+										{([['scale-down', 'Schedule a scale-down'], ['keep', 'Keep the added capacity']] as const).map((
+											[value, label],
+										) => (
+											<div key={value} className="flex items-center gap-2 text-sm">
+												<RadioGroupItem
+													id={`${headingId}-after-${value}`}
+													value={value}
+													ref={value === 'scale-down' ? field.ref : undefined}
+												/>
+												<label htmlFor={`${headingId}-after-${value}`}>{label}</label>
+											</div>
+										))}
+									</RadioGroup>
+								</FormControl>
+								<FormMessage />
+							</FormItem>
+						)}
+					/>
+					{values.afterBusyPeriod === 'scale-down' && (
+						<ScaleDownFields
+							capacityInstant={capacityInstant}
+							limits={limits}
+							timeZone={timeZone}
+							displayZone={displayZone}
+							refusal={refusal?.control === 'scaleDownAt' ? refusal : null}
+						/>
+					)}
+					{values.afterBusyPeriod === 'keep' && <p className="text-sm text-muted-foreground">{KEEP_CAPACITY_TEXT}</p>}
+				</section>
+
+				<section aria-labelledby={`${headingId}-regions`} className="grid gap-4">
+					<h3 id={`${headingId}-regions`} className="text-base font-semibold">Regional changes</h3>
+					<RegionTargets
+						rows={rows}
+						order={order}
+						oldReturns={oldReturns}
+						refusal={refusal?.control === 'regions' ? refusal : null}
+					/>
+				</section>
+
+				<section aria-labelledby={`${headingId}-review`} className="grid gap-4">
+					<h3 id={`${headingId}-review`} className="text-base font-semibold">Review and billing</h3>
+					<ReviewBlock
+						rows={rows}
+						order={order}
+						values={values}
+						limits={limits}
+						timeZone={timeZone}
+						displayZone={displayZone}
+						rates={rates}
+					/>
+					<p className="max-w-3xl text-sm">{SCHEDULED_SCALING_BILLING.rule}</p>
+					<FormField
+						control={form.control}
+						name="acknowledged"
+						render={({ field }) => (
+							<FormItem>
+								<div className="flex items-start gap-2 text-sm">
+									<FormControl>
+										<input
+											id={ackId}
+											type="checkbox"
+											className="mt-0.5 size-4 cursor-pointer"
+											checked={field.value}
+											onChange={(event) => field.onChange(event.target.checked)}
+											onBlur={field.onBlur}
+											name={field.name}
+											ref={field.ref}
+										/>
+									</FormControl>
+									<label htmlFor={ackId} className="cursor-pointer">{SCHEDULED_SCALING_BILLING.acknowledgement}</label>
+								</div>
+								<FormMessage />
+							</FormItem>
+						)}
+					/>
+					<RefusalText id={submitRefusalId} refusal={submitRefusal} />
+					{outcome?.kind === 'unconfirmed' && (
+						<p className="text-sm">
+							The control plane didn't confirm the save, and the schedule hasn't changed. Try again.
+						</p>
+					)}
+					{outcome?.kind === 'unknown' && (
+						<p className="text-sm text-destructive">
+							{UNANSWERED_WRITE_MESSAGE} The schedule couldn't be read to check: {outcome.message}
+						</p>
+					)}
+					{outcome?.kind === 'failed' && <p className="text-sm text-destructive">{outcome.message}</p>}
+					<div className="flex flex-wrap items-center gap-3">
+						<Button
+							type="submit"
+							disabled={sending || outcome?.kind === 'gone'}
+							aria-describedby={submitRefusal ? submitRefusalId : undefined}
+						>
+							{sending ? 'Saving…' : outcome?.kind === 'unconfirmed' ? 'Try again' : SUBMIT_LABELS[mode]}
+						</Button>
+						<Button type="button" variant="ghost" onClick={onDiscard} disabled={sending}>
+							Discard draft
+						</Button>
+					</div>
+				</section>
+			</form>
+		</Form>
+	);
+}

@@ -1,3 +1,4 @@
+import { scheduledScalingEnabled } from '@/config/constants';
 import { adminRedirectFor, AdminShell } from '@/features/admin/components/AdminShell';
 import { dashboardLayout } from '@/router/dashboardRoute';
 import { guardedAppSignIn } from '@/router/guardedAppSignIn';
@@ -76,6 +77,19 @@ const hostsRoute = createRoute({
 	head: () => ({ meta: [{ title: 'Hosts — Harper Fabric' }] }),
 	component: lazyRouteComponent(async () => import('@/features/admin/hosts/index'), 'HostsIndex'),
 });
+
+// Only with the flag: the list route is not released yet.
+const scheduledScalingRoutes = scheduledScalingEnabled
+	? [createRoute({
+		getParentRoute: () => adminLayoutRoute,
+		path: 'scheduled-scaling',
+		head: () => ({ meta: [{ title: 'Scheduled scaling — Harper Fabric' }] }),
+		component: lazyRouteComponent(
+			async () => import('@/features/admin/scheduledScaling/index'),
+			'ScheduledScalingAdminIndex',
+		),
+	})]
+	: [];
 
 // Exported for the stable-route check: Slack alerts link here.
 export const MonitoringPage = lazyRouteComponent(
@@ -170,6 +184,7 @@ export const adminRoutes = [
 	promoCodesRoute,
 	billingRoute,
 	hostsRoute,
+	...scheduledScalingRoutes,
 	monitoringRoute,
 	usersRoute.addChildren([usersIndexRoute, userDetailsRoute]),
 	configurationRoute,

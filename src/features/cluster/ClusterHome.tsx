@@ -12,6 +12,7 @@ import { ClusterUsageCard } from '@/features/cluster/components/ClusterUsageCard
 import { PendingOwnerSetup } from '@/features/cluster/components/PendingOwnerSetup';
 import { logOutUnlessProxied } from '@/features/cluster/logOutUnlessProxied';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { ScaleUpScheduledChip } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMenu';
 import {
 	canKeepCompedPlan,
@@ -210,6 +211,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 								search={upgradeSearch(cluster)}
 							/>
 						)}
+						<ScaleUpScheduledChip cluster={cluster} />
 					</div>
 					<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
 						<span>{instanceCount} {instanceCount === 1 ? 'instance' : 'instances'}</span>

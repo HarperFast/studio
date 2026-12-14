@@ -1,9 +1,11 @@
 import { isDeletedCluster } from '@/config/clusterStatuses';
-import { defaultInstanceRouteUpOne } from '@/config/constants';
+import { defaultInstanceRouteUpOne, scheduledScalingEnabled } from '@/config/constants';
 import { ClusterInstanceSignIn } from '@/features/auth/ClusterInstanceSignIn';
 import { authStore } from '@/features/auth/store/authStore';
+import { Cluster } from '@/integrations/api/api.patch';
+import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { appRedirectTarget } from '@/lib/urls/postSignInRedirect';
-import { createRoute, redirect } from '@tanstack/react-router';
+import { createRoute, lazyRouteComponent, redirect } from '@tanstack/react-router';
 import { ClusterHome } from './ClusterHome';
 import { clusterLayoutRoute } from './clusterLayoutRoute';
 import { DomainsPage } from './domains/Page';
@@ -37,6 +39,36 @@ const clusterScalingRoute = createRoute({
 	beforeLoad: redirectAwayFromDeletedCluster,
 	component: Scaling,
 });
+
+/**
+ * A deep link opens Scheduled scaling only where its menu entry shows: a live, managed cluster. The page itself sends
+ * anyone who can't view the cluster to the overview.
+ */
+export function redirectAwayFromUnschedulableCluster(
+	{ context, params }: {
+		context?: { cluster?: Cluster };
+		params: { organizationId: string; clusterId: string };
+	},
+) {
+	redirectAwayFromDeletedCluster({ context, params });
+	if (clusterIsSelfManaged(context?.cluster)) {
+		throw redirect({ to: `/${params.organizationId}/${params.clusterId}` });
+	}
+}
+
+// Built only with the flag on, and loaded on first visit, so a build without it carries no route to the page.
+const clusterScheduledScalingRoutes = scheduledScalingEnabled
+	? [createRoute({
+		getParentRoute: () => clusterLayoutRoute,
+		path: 'scheduled-scaling',
+		head: () => ({ meta: [{ title: 'Scheduled scaling — Harper Fabric' }] }),
+		beforeLoad: redirectAwayFromUnschedulableCluster,
+		component: lazyRouteComponent(
+			async () => import('./scheduledScaling/ScheduledScalingPage'),
+			'ScheduledScalingPage',
+		),
+	})]
+	: [];
 
 const clusterDomainsRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
@@ -147,6 +179,7 @@ export const clusterRoutes = [
 	clusterInstancesRoute,
 	clusterStartingUpRoute,
 	clusterScalingRoute,
+	...clusterScheduledScalingRoutes,
 	clusterDomainsRoute,
 	clusterRecordLocksRoute,
 	clusterUsageRoute,
