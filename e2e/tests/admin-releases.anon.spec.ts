@@ -72,6 +72,9 @@ async function mockCentralManager(
 	});
 	await page.route(/\/Admin\/HarperRelease\/[^/?]+$/, (route) => {
 		const version = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
+		if (route.request().method() === 'GET') {
+			return route.fulfill({ json: state.releases.find((row) => row.id === version) });
+		}
 		const change = route.request().postDataJSON() as { paused?: boolean; pauseReason?: string };
 		state.patched.push({ version, change });
 		state.releases = state.releases.map((row) =>

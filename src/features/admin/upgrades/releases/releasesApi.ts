@@ -33,6 +33,7 @@ export interface HarperRelease {
 	pauseReason?: string | null;
 	rollback?: ReleaseRollback | null;
 	names?: string[] | null;
+	updatedAt?: string | null;
 }
 
 /** Central manager lets a pause roll stage clusters back only for a release that marks some rollback safe. */
@@ -54,6 +55,7 @@ function toRelease(row: Record<string, unknown>): HarperRelease {
 		pausedAt: text(row.pausedAt),
 		pausedBy: text(row.pausedBy),
 		pauseReason: text(row.pauseReason),
+		updatedAt: text(row.updatedAt),
 		names: Array.isArray(row.names) ? row.names.filter((name): name is string => typeof name === 'string') : [],
 		rollback: rollback
 			? {
@@ -157,7 +159,10 @@ async function assertReleaseUnchanged(version: string, change: ReleaseChange, op
 	}
 	// Both sides in the shape the page read, so a field the server leaves out compares as the page showed it.
 	const latest = toRelease(data);
-	const pausedMoved = change.paused !== undefined && latest.pausedAt !== openedWith.pausedAt;
+	// A pause and unpause in between leave pausedAt as it was, so the record's own stamp is compared too where both reads
+	// carry it; it moves on any change, which refuses more than it must but never sends over a newer decision.
+	const touched = !!latest.updatedAt && !!openedWith.updatedAt && latest.updatedAt !== openedWith.updatedAt;
+	const pausedMoved = change.paused !== undefined && (latest.pausedAt !== openedWith.pausedAt || touched);
 	if (
 		pausedMoved
 		|| CHECKED_FIELDS.some((field) => change[field] !== undefined && !same(latest[field], openedWith[field]))

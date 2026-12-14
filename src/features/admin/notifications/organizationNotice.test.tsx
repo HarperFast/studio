@@ -145,7 +145,7 @@ describe('the notice form’s audience', () => {
 		});
 		expect(post).toHaveBeenCalledWith('/Admin/OrganizationNotification/', {
 			action: 'create',
-			sourceId: expect.stringMatching(/^studio-[0-9a-f-]{36}-[0-9a-f]{8}$/),
+			sourceId: expect.stringMatching(/^studio-[0-9a-f]{32}$/),
 			organizationId: 'org-7',
 			type: 'info',
 			title: 'Planned maintenance',
@@ -258,5 +258,30 @@ describe('the notice form’s audience', () => {
 		expect(ids[1]).toBe(ids[0]);
 		expect(ids[2]).not.toBe(ids[0]);
 		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	it('keeps a draft’s sourceId across a reopened dialog until it is posted', async () => {
+		post.mockRejectedValueOnce(new AxiosError('timeout of 30000ms exceeded', 'ECONNABORTED'));
+		post.mockResolvedValue({ data: { id: 'ntf-1', organizationId: 'org-7' } });
+		const postFrom = async (dialog: HTMLElement) => {
+			await fillOrganizationNotice(dialog);
+			await act(async () => {
+				fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
+			});
+		};
+		const first = await openDialog();
+		await postFrom(first);
+		await within(first).findByText(/timeout/);
+		fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		fireEvent.click(screen.getByRole('button', { name: 'New notification' }));
+		await postFrom(await screen.findByRole('dialog'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		fireEvent.click(screen.getByRole('button', { name: 'New notification' }));
+		await postFrom(await screen.findByRole('dialog'));
+		const ids = post.mock.calls.map(([, body]) => (body as { sourceId: string }).sourceId);
+		expect(ids).toHaveLength(3);
+		expect(ids[1]).toBe(ids[0]);
+		expect(ids[2]).not.toBe(ids[0]);
 	});
 });

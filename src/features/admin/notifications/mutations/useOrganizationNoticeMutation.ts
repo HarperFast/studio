@@ -7,6 +7,7 @@ import {
 } from '@/features/admin/upgrades/staffWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { useMutation } from '@tanstack/react-query';
+import { useMemo, useRef } from 'react';
 
 export interface OrganizationNoticeDraft {
 	organizationId: string;
@@ -21,23 +22,31 @@ export interface OrganizationNoticeDraft {
 	channels: string[];
 }
 
-/** FNV-1a, enough to tell one draft from another in a `sourceId`; it guards nothing. */
-function draftHash(draft: OrganizationNoticeDraft) {
-	let hash = 0x811c9dc5;
-	const text = JSON.stringify(draft);
-	for (let index = 0; index < text.length; index++) {
-		hash ^= text.charCodeAt(index);
-		hash = Math.imul(hash, 0x01000193) >>> 0;
-	}
-	return hash.toString(16).padStart(8, '0');
-}
+// getRandomValues, not randomUUID: the page also runs on plain-HTTP dev hosts, where randomUUID is absent.
+const randomId = () =>
+	Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /**
- * Central manager answers a `create` whose `sourceId` it already used with that notice and writes nothing. So the same
- * draft sent again from one dialog, after an answer that never arrived, is the same notice; an edited draft is a new one.
+ * Central manager answers a `create` whose `sourceId` it already used with that notice and writes nothing. So each exact
+ * draft keeps one random `sourceId` while the page is open: sent again after an answer that never arrived, even from a
+ * reopened dialog, it is the same notice; any edit is a new one. A posted draft's id is dropped, so posting it again is
+ * a new notice.
  */
-const noticeSourceId = (dialogNonce: string, draft: OrganizationNoticeDraft) =>
-	`studio-${dialogNonce}-${draftHash(draft)}`;
+export function useNoticeSourceIds() {
+	const ids = useRef(new Map<string, string>());
+	return useMemo(() => ({
+		sourceIdFor(draft: OrganizationNoticeDraft) {
+			const key = JSON.stringify(draft);
+			const id = ids.current.get(key) ?? `studio-${randomId()}`;
+			ids.current.set(key, id);
+			return id;
+		},
+		forget(draft: OrganizationNoticeDraft) {
+			ids.current.delete(JSON.stringify(draft));
+		},
+	}), []);
+}
+export type NoticeSourceIds = ReturnType<typeof useNoticeSourceIds>;
 
 export const organizationNoticeMutationKey = ['fabric-admin', 'organization-notice', 'create'] as const;
 
@@ -46,14 +55,14 @@ export function useCreateOrganizationNoticeMutation() {
 	return useMutation<
 		{ id: string },
 		Error,
-		SessionBound & { draft: OrganizationNoticeDraft; dialogNonce: string }
+		SessionBound & { draft: OrganizationNoticeDraft; sourceId: string }
 	>({
 		mutationKey: organizationNoticeMutationKey,
-		mutationFn: async ({ session, draft, dialogNonce }) => {
+		mutationFn: async ({ session, draft, sourceId }) => {
 			assertSameSession(session);
 			const { data }: { data: unknown } = await apiClient.post('/Admin/OrganizationNotification/', {
 				action: 'create',
-				sourceId: noticeSourceId(dialogNonce, draft),
+				sourceId,
 				...draft,
 			});
 			const notice = data as { id?: unknown; organizationId?: unknown } | null;

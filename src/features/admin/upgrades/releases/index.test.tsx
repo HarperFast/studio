@@ -264,6 +264,21 @@ describe('ReleasesAdminPage', () => {
 		expect(patch).not.toHaveBeenCalled();
 	});
 
+	it('refuses a pause when the release was paused and unpaused since the dialog opened', async () => {
+		granted.add('upgradePolicy:manage');
+		current['5.4.2'] = { ...RELEASES[0], updatedAt: '2026-12-01T00:00:00.000Z' };
+		listAnswer = async () => ({ data: [current['5.4.2'], RELEASES[1]] });
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Pause');
+		current['5.4.2'] = { ...RELEASES[0], updatedAt: '2026-12-14T00:00:00.000Z' };
+		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'bad build' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+		});
+		expect(await within(dialog).findByText(/5.4.2 was changed since this dialog opened/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
 	it('reports a change answered with something else as an unknown outcome', async () => {
 		granted.add('upgradePolicy:manage');
 		patch.mockResolvedValue({ data: '<html></html>' });

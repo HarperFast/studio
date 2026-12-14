@@ -31,7 +31,10 @@ import {
 	useDeleteNotificationMutation,
 	useUpdateNotificationMutation,
 } from '@/features/admin/notifications/mutations/useNotificationMutations';
-import { organizationNoticeMutationKey } from '@/features/admin/notifications/mutations/useOrganizationNoticeMutation';
+import {
+	organizationNoticeMutationKey,
+	useNoticeSourceIds,
+} from '@/features/admin/notifications/mutations/useOrganizationNoticeMutation';
 import {
 	parseWindowBound,
 	toInputValue,
@@ -208,7 +211,7 @@ function NotificationFormDialog({
 	const served = useUpgradeRoutesServed(user);
 	const offered = served && hasStaffPermission(user, 'org:read');
 	const [audience, setAudience] = useState<'everyone' | 'organization'>('everyone');
-	const [noticeNonce, setNoticeNonce] = useState(() => crypto.randomUUID());
+	const noticeSourceIds = useNoticeSourceIds();
 	// Once chosen, the organization form stays: a failed refresh must never swap it for the form that posts to everyone.
 	const audiences = !editing && (offered || audience === 'organization');
 	const noticePending = useIsMutating({ mutationKey: organizationNoticeMutationKey }) > 0;
@@ -227,7 +230,6 @@ function NotificationFormDialog({
 	useEffect(() => {
 		if (!open) { return; }
 		setAudience('everyone');
-		setNoticeNonce(crypto.randomUUID());
 		setType(editing?.type ?? 'error');
 		setMessage(editing?.message ?? '');
 		setUrl(editing?.url ?? '');
@@ -314,7 +316,7 @@ function NotificationFormDialog({
 				{audiences && audience === 'organization'
 					? (
 						<OrganizationNoticeForm
-							dialogNonce={noticeNonce}
+							sourceIds={noticeSourceIds}
 							served={served}
 							clusterSearch={hasStaffPermission(user, 'cluster:read')}
 							onClose={() => onOpenChange(false)}

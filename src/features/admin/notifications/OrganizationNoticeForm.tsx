@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ClusterSearch } from '@/features/admin/components/ClusterSearch';
 import { OrganizationPicker } from '@/features/admin/grants/components/OrganizationPicker';
 import {
+	NoticeSourceIds,
 	OrganizationNoticeDraft,
 	useCreateOrganizationNoticeMutation,
 } from '@/features/admin/notifications/mutations/useOrganizationNoticeMutation';
@@ -36,9 +37,9 @@ const MESSAGE_MAX = 5000;
  * A notice for one organization's members (`POST /Admin/OrganizationNotification/`), optionally about one of its
  * clusters. Studio can neither list nor end these notices, so each needs an end time.
  */
-export function OrganizationNoticeForm({ dialogNonce, served, clusterSearch, onClose }: {
-	/** Kept by the dialog, so switching the audience away and back keeps a resend the same notice. */
-	dialogNonce: string;
+export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClose }: {
+	/** Kept by the dialog, which stays mounted, so a resend from a reopened dialog is still the same notice. */
+	sourceIds: NoticeSourceIds;
 	/** Whether central manager still answers the routes; the draft stays, but nothing is sent while it does not. */
 	served: boolean;
 	/** Picking a cluster searches clusters, which needs cluster:read. */
@@ -94,8 +95,9 @@ export function OrganizationNoticeForm({ dialogNonce, served, clusterSearch, onC
 			endAt: end.iso,
 			channels: ['studio', ...(email ? ['email'] : []), ...(webhook ? ['webhook'] : [])],
 		};
-		mutation.mutate(withSession({ draft, dialogNonce }), {
+		mutation.mutate(withSession({ draft, sourceId: sourceIds.sourceIdFor(draft) }), {
 			onSuccess: (_answer, { session }) => {
+				sourceIds.forget(draft);
 				if (sessionChangedSince(session)) { return; }
 				toast.success('Notice posted', {
 					description: start.iso
