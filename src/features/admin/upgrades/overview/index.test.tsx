@@ -117,7 +117,8 @@ beforeEach(() => {
 	toastError.mockReset();
 	settingsAnswer = async () => ({ data: SETTINGS });
 	statusAnswer = async () => ({ data: STATUS });
-	planAnswer = async () => ({ data: PLAN });
+	// Echoes the month asked for, as central manager does.
+	planAnswer = async (url) => ({ data: { ...PLAN, month: new URL(url, 'http://cm').searchParams.get('month') } });
 	get.mockImplementation((url: string) => {
 		if (url === '/Admin/UpgradeSettings/') { return settingsAnswer(); }
 		if (url.startsWith('/Admin/Upgrade/plan')) { return planAnswer(url); }

@@ -1,7 +1,7 @@
-// Central manager's automatic-upgrade staff reads and the mode and settings write, typed from the route doc blocks at
-// central-manager 4b0ee8b1 (#1242; the status report and the live modes are #1280). The generated spec types nested
+// Central manager's automatic-upgrade staff reads and the mode and settings write. The generated spec types nested
 // objects as `Record<string, never>`, so the shapes the pages read are named here.
 import { apiClient } from '@/config/apiClient';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { errorStatus } from '@/lib/errorStatus';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -40,8 +40,8 @@ function toSettingsView(data: unknown): UpgradeSettingsView | null {
 
 /**
  * GET /Admin/UpgradeSettings/ (upgrade:read). Also the answer to whether this central manager serves the automatic-
- * upgrade staff routes at all: every one of them arrived with this route (central-manager#1242), so `null`, a 404 or a
- * body that is not the settings, hides the pages.
+ * upgrade staff routes at all: every one of them arrived with this route, so `null`, a 404 or a body that is not the
+ * settings, hides the pages.
  */
 async function getUpgradeSettings(signal?: AbortSignal): Promise<UpgradeSettingsView | null> {
 	try {
@@ -68,7 +68,16 @@ interface UpgradeSettingsChange {
 	settings?: Record<string, UpgradeSettingValue>;
 	/** The settings the editor opened on, for the check that nobody changed one of these since. */
 	openedWith?: Record<string, UpgradeSettingValue>;
+	/** Read when the person asks for the change, so a sign-out before it is sent stops it. */
+	signOutGeneration: number;
 }
+
+export const withSession = <T>(change: T) => ({
+	...change,
+	signOutGeneration: authStore.getSignOutGeneration(OverallAppSignIn),
+});
+
+const signedOutSince = (generation: number) => authStore.getSignOutGeneration(OverallAppSignIn) !== generation;
 
 // Each write shows its failure in its own dialog, so the global toast stays out; the RUM report stays in.
 const inlineWriteMeta = { skipGlobalErrorToast: true };
@@ -82,12 +91,20 @@ export const upgradeSettingsChangeKey = [...upgradesQueryPrefix, 'settings', 'ch
  * names that someone else changed since the editor opened is refused here rather than reverted there. A change landing
  * between that read and the write is still lost.
  */
-async function changeUpgradeSettings({ openedWith, ...change }: UpgradeSettingsChange): Promise<UpgradeSettingsView> {
+async function changeUpgradeSettings(
+	{ openedWith, signOutGeneration, ...change }: UpgradeSettingsChange,
+): Promise<UpgradeSettingsView> {
+	const assertSession = () => {
+		if (signedOutSince(signOutGeneration)) { throw new Error('The session ended before the change was sent.'); }
+	};
+	assertSession();
 	if (change.settings && openedWith) {
 		const latest = await getUpgradeSettings();
+		if (!latest) { throw new Error('Central manager did not answer with the settings, so nothing was sent.'); }
+		assertSession();
 		for (const key of Object.keys(change.settings)) {
-			const now = latest?.settings[key];
-			if (latest && now !== openedWith[key]) {
+			const now = latest.settings[key];
+			if (now !== openedWith[key]) {
 				throw new Error(
 					`${key} was changed to ${
 						String(now)
@@ -113,10 +130,14 @@ export function useChangeUpgradeSettingsMutation() {
 		onError: (error) => {
 			reportWriteFailure(error);
 			// A failed answer can still be a committed write.
-			void queryClient.invalidateQueries({ queryKey: upgradeSettingsQueryOptions().queryKey });
+			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix });
 		},
-		onSuccess: (view) => {
-			queryClient.setQueryData(upgradeSettingsQueryOptions().queryKey, view);
+		onSuccess: async (view, { signOutGeneration }) => {
+			if (signedOutSince(signOutGeneration)) { return; }
+			const { queryKey } = upgradeSettingsQueryOptions();
+			// A read already in flight would land after this answer and put the old mode back.
+			await queryClient.cancelQueries({ queryKey, exact: true });
+			queryClient.setQueryData(queryKey, view);
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });
 		},
@@ -138,7 +159,7 @@ export interface PlannedUpgrade {
 	failureCode?: string | null;
 }
 
-export interface CycleStep {
+interface CycleStep {
 	key?: string;
 	at?: string | null;
 	message?: string | null;
@@ -171,7 +192,7 @@ export interface SkippedEntry {
 	month?: string;
 }
 
-export interface SlotLoad {
+interface SlotLoad {
 	week: number;
 	weekday: number;
 	startHourUtc: number;
@@ -187,7 +208,7 @@ export interface OverdueException {
 	reason?: string | null;
 }
 
-export interface UpgradePlan {
+interface UpgradePlan {
 	mode: string;
 	refusedMode: string | null;
 	month: string;
@@ -229,6 +250,7 @@ export function upgradePlanQueryOptions(month: string) {
 			);
 			return toPlan(data, month);
 		},
+		retry: false,
 		meta: { reportsOwnFailure: true },
 	});
 }
@@ -245,7 +267,7 @@ interface UpgradeRowBrief {
 	skipCode?: string | null;
 }
 
-export interface ClusterBehind {
+interface ClusterBehind {
 	clusterId: string;
 	organizationId?: string | null;
 	kind?: string | null;
@@ -255,37 +277,37 @@ export interface ClusterBehind {
 	exceptionIds?: string[] | null;
 }
 
-export interface FailedUpgrade extends UpgradeRowBrief {
+interface FailedUpgrade extends UpgradeRowBrief {
 	failureCode?: string | null;
 	failedCheck?: string | null;
 	error?: string | null;
 	finishedAt?: string | null;
 }
 
-export interface StuckUpgrade extends UpgradeRowBrief {
+interface StuckUpgrade extends UpgradeRowBrief {
 	startedAt?: string | null;
 	workflowId?: string | null;
 	workflowStatus?: string | null;
 }
 
-export interface UpgradeToPatch extends UpgradeRowBrief {
+interface UpgradeToPatch extends UpgradeRowBrief {
 	role?: string | null;
 	meantFor?: string | null;
 	reason?: string | null;
 	month?: string | null;
 }
 
-export interface WaitingUpgrade extends UpgradeRowBrief {
+interface WaitingUpgrade extends UpgradeRowBrief {
 	scheduledAt?: string | null;
 	waitReason?: string | null;
 }
 
-export interface InterruptedUpgrade extends UpgradeRowBrief {
+interface InterruptedUpgrade extends UpgradeRowBrief {
 	scheduledAt?: string | null;
 	reason?: string | null;
 }
 
-export interface DeadDelivery {
+interface DeadDelivery {
 	id: string;
 	notificationId: string;
 	organizationId?: string | null;
@@ -294,14 +316,14 @@ export interface DeadDelivery {
 	lastError?: string | null;
 }
 
-export interface PausedBuild {
+interface PausedBuild {
 	version: string;
 	pausedAt?: string | null;
 	pausedBy?: string | null;
 	pauseReason?: string | null;
 }
 
-export interface UpgradeStatus {
+interface UpgradeStatus {
 	mode: string;
 	months: string[];
 	behind: ClusterBehind[];
@@ -312,7 +334,6 @@ export interface UpgradeStatus {
 	waiting: WaitingUpgrade[];
 	interrupted: InterruptedUpgrade[];
 	deadDeliveries: DeadDelivery[];
-	overdueExceptions: OverdueException[];
 	paused: PausedBuild[];
 	autoPausedLines: Record<string, { at?: string | null; failures?: number | null }>;
 }
@@ -334,7 +355,6 @@ function toStatus(data: unknown): UpgradeStatus {
 		waiting: arrayOf(data.waiting),
 		interrupted: arrayOf(data.interrupted),
 		deadDeliveries: arrayOf(data.deadDeliveries),
-		overdueExceptions: arrayOf(data.overdueExceptions),
 		paused: arrayOf(data.paused),
 		autoPausedLines: isRecord(data.autoPausedLines)
 			? (data.autoPausedLines as UpgradeStatus['autoPausedLines'])
@@ -342,7 +362,7 @@ function toStatus(data: unknown): UpgradeStatus {
 	};
 }
 
-// `null` where central manager predates the report (#1280): it answers 404 `Report not found` there.
+// `null` where central manager predates the report: it answers 404 `Report not found` there.
 export function upgradeStatusQueryOptions() {
 	return queryOptions({
 		queryKey: [...upgradesQueryPrefix, 'status'],

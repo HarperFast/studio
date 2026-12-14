@@ -1,15 +1,24 @@
-import { QueryClient } from '@tanstack/react-query';
+/** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
+const { get, patch, session } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), session: { generation: 0 } }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch } }));
+vi.mock('@/features/auth/store/authStore', () => ({
+	OverallAppSignIn: 'OverallAppSignIn',
+	authStore: { getSignOutGeneration: () => session.generation },
+}));
 
 import {
 	currentUtcMonth,
 	upgradePlanQueryOptions,
 	upgradeSettingsQueryOptions,
 	upgradeStatusQueryOptions,
+	useChangeUpgradeSettingsMutation,
+	withSession,
 } from './upgradesAdminApi';
 
 function httpError(status: number) {
@@ -22,7 +31,7 @@ function httpError(status: number) {
 	});
 }
 
-const fetchWith = <T>(options: { queryFn?: unknown; queryKey: readonly unknown[] }) =>
+const fetchWith = <T,>(options: { queryFn?: unknown; queryKey: readonly unknown[] }) =>
 	new QueryClient().fetchQuery(options as Parameters<QueryClient['fetchQuery']>[0]) as Promise<T>;
 
 const SETTINGS = {
@@ -36,6 +45,8 @@ const SETTINGS = {
 
 beforeEach(() => {
 	get.mockReset();
+	patch.mockReset();
+	session.generation = 0;
 });
 
 describe('upgradeSettingsQueryOptions', () => {
@@ -103,4 +114,41 @@ describe('upgradePlanQueryOptions', () => {
 
 it('names the current month in UTC, as central manager does', () => {
 	expect(currentUtcMonth(new Date('2026-12-31T23:30:00-05:00'))).toBe('2027-01');
+});
+
+describe('useChangeUpgradeSettingsMutation', () => {
+	function change() {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const queryClient = new QueryClient();
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		return renderHook(() => useChangeUpgradeSettingsMutation(), { wrapper }).result;
+	}
+
+	it('sends nothing once the session that asked for the change has ended', async () => {
+		get.mockImplementation(async () => {
+			session.generation++;
+			return { data: SETTINGS };
+		});
+		const mutation = change();
+		const asked = withSession({ settings: { windowStartHourUtc: 16 }, openedWith: SETTINGS.settings });
+		await act(async () => {
+			await expect(mutation.current.mutateAsync(asked)).rejects.toThrow(
+				'The session ended before the change was sent.',
+			);
+		});
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('sends nothing when the fresh read finds no settings to check against', async () => {
+		get.mockResolvedValue({ data: '<html></html>' });
+		const mutation = change();
+		await act(async () => {
+			await expect(
+				mutation.current.mutateAsync(withSession({ settings: { stuckDays: 3 }, openedWith: { stuckDays: 2 } })),
+			).rejects.toThrow('did not answer with the settings');
+		});
+		expect(patch).not.toHaveBeenCalled();
+	});
 });

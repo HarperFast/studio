@@ -23,6 +23,7 @@ import {
 	UpgradeSettingsView,
 	UpgradeSettingValue,
 	useChangeUpgradeSettingsMutation,
+	withSession,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { describeError } from '@/react-query/queryClient';
 import { useIsMutating } from '@tanstack/react-query';
@@ -85,7 +86,7 @@ function SettingsDialog({ settings: current, onClose }: {
 			onClose();
 			return;
 		}
-		mutation.mutate({ settings: changes, openedWith: settings }, { onSuccess: onClose });
+		mutation.mutate(withSession({ settings: changes, openedWith: settings }), { onSuccess: onClose });
 	};
 
 	return (

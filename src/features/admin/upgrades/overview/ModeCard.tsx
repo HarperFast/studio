@@ -19,6 +19,7 @@ import {
 	upgradeSettingsChangeKey,
 	UpgradeSettingsView,
 	useChangeUpgradeSettingsMutation,
+	withSession,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { describeError } from '@/react-query/queryClient';
 import { useIsMutating } from '@tanstack/react-query';
@@ -102,7 +103,7 @@ function ModeDialog({ current, refused, onClose }: { current: string; refused: b
 					<Button
 						variant="submit"
 						disabled={mutation.isPending || (mode === current && !refused)}
-						onClick={() => mutation.mutate({ mode }, { onSuccess: onClose })}
+						onClick={() => mutation.mutate(withSession({ mode }), { onSuccess: onClose })}
 					>
 						{mutation.isPending ? 'Saving…' : `Set to ${mode}`}
 					</Button>
