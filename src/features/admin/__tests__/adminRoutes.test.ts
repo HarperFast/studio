@@ -39,6 +39,7 @@ describe('admin section routes', () => {
 		['/admin/api-token', '/api-token'],
 		['/admin/workflows', '/workflows'],
 		['/admin/workflows/wf-1', '/workflows/$workflowId'],
+		['/admin/upgrades', '/upgrades'],
 	])('%s resolves to its own route', (path, expectedId) => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
 	});

@@ -1,16 +1,21 @@
 import { SubNavItem, SubNavRail } from '@/components/SubNavRail';
+import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { hasStaffPermission, useCloudAuth } from '@/hooks/useAuth';
 import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
+import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
 	BotIcon,
+	Building2Icon,
+	CircleArrowUpIcon,
 	CreditCardIcon,
 	GlobeIcon,
 	KeyRoundIcon,
 	LayersIcon,
 	ReceiptTextIcon,
 	ServerIcon,
+	ShieldCheckIcon,
 	SirenIcon,
 	SlidersHorizontalIcon,
 	TicketIcon,
@@ -24,6 +29,10 @@ import {
  * staff permissions its page needs, plus any account carve-out; the rail shows
  * only the pages the account holds, and holding any of them grants entry. The
  * dashboard route guard already handles the unauthenticated redirect.
+ *
+ * An item with `needsUpgradeRoutes` also waits for central manager to answer its
+ * automatic-upgrade staff routes, so a central manager without them shows the
+ * rail it always did.
  */
 // Sorted by label; a test keeps it so. /admin lands on Notifications (adminIndexRoute) whatever the order, and
 // anyone not permitted on a page is bounced to their first visible one here.
@@ -33,6 +42,7 @@ const items: Array<
 		alsoNeeds?: StaffPermission[];
 		ssoAccountOnly?: boolean;
 		needsPermissionsField?: boolean;
+		needsUpgradeRoutes?: boolean;
 	}
 > = [
 	// A central manager that predates staffPermissions predates the agent endpoints too.
@@ -55,10 +65,38 @@ const items: Array<
 	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
 	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
 	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
+	{
+		to: '/admin/organizations',
+		label: 'Organizations',
+		icon: Building2Icon,
+		permission: 'upgrade:read',
+		alsoNeeds: ['org:read'],
+		needsPermissionsField: true,
+		needsUpgradeRoutes: true,
+	},
 	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
 	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
 	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
+	// Picking the account to grant reads the user table.
+	{
+		to: '/admin/staff-permissions',
+		label: 'Staff Permissions',
+		icon: ShieldCheckIcon,
+		permission: 'staffGrant:manage',
+		alsoNeeds: ['user:read'],
+		needsPermissionsField: true,
+		needsUpgradeRoutes: true,
+	},
+	{
+		to: '/admin/upgrades',
+		label: 'Upgrades',
+		icon: CircleArrowUpIcon,
+		permission: 'upgrade:read',
+		needsPermissionsField: true,
+		needsUpgradeRoutes: true,
+		children: [{ to: '/admin/upgrades', label: 'Overview', exact: true }],
+	},
 	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
 	{
 		to: '/admin/users',
@@ -77,7 +115,7 @@ const items: Array<
 	},
 ];
 
-export function visibleAdminItems(user: User | LocalUser | null) {
+function permittedAdminItems(user: User | LocalUser | null) {
 	const isSuperUser = user !== null && 'fabricRole' in user && user.fabricRole === 'super_user';
 	const hasPermissionsField = user !== null && 'staffPermissions' in user && user.staffPermissions !== undefined;
 	return items.filter((item) =>
@@ -88,30 +126,45 @@ export function visibleAdminItems(user: User | LocalUser | null) {
 	);
 }
 
+export function visibleAdminItems(user: User | LocalUser | null, upgradeRoutesServed = false) {
+	return permittedAdminItems(user).filter((item) => upgradeRoutesServed || !item.needsUpgradeRoutes);
+}
+
 /** Whether the account may enter /admin at all — drives the Navbar link too. */
 export function canSeeAdminSection(user: User | LocalUser | null): boolean {
 	return visibleAdminItems(user).length > 0;
 }
 
+// Decided from permissions alone, since it runs before any request: a permitted page stays, whether or not central
+// manager serves it (the page says so), and a redirect lands only on a page that needs no route check.
 export function adminRedirectFor(user: User | LocalUser | null, pathname: string): string | null {
-	const visible = visibleAdminItems(user);
-	if (!visible.length) { return '/'; }
 	const current = items.find((item) => pathname.startsWith(item.to));
-	return current && !visible.includes(current) ? visible[0].to : null;
+	if (current && permittedAdminItems(user).includes(current)) { return null; }
+	const landing = visibleAdminItems(user);
+	if (!landing.length) { return '/'; }
+	return current ? landing[0].to : null;
+}
+
+/** Whether central manager serves the automatic-upgrade staff routes; asked only for an account that could see one. */
+export function useUpgradeRoutesServed(user: User | LocalUser | null): boolean {
+	const asks = permittedAdminItems(user).some((item) => item.needsUpgradeRoutes);
+	const { data } = useQuery({ ...upgradeSettingsQueryOptions(), enabled: asks });
+	return asks && data != null;
 }
 
 export function AdminShell() {
 	const { isLoading, user } = useCloudAuth();
 	const { pathname } = useLocation();
+	const upgradeRoutesServed = useUpgradeRoutesServed(user);
 
 	if (isLoading || adminRedirectFor(user, pathname)) { return null; }
-	const visible = visibleAdminItems(user);
+	const visible = visibleAdminItems(user, upgradeRoutesServed);
 
 	return (
 		<div className="mt-32 px-4 pt-4 md:px-12 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">
 			<div className="md:grid gap-6 md:grid-cols-12">
 				<aside className="md:col-span-3 lg:col-span-2 mb-4 md:mb-0">
-					<SubNavRail items={visible} ariaLabel="Admin sections" />
+					{visible.length > 0 && <SubNavRail items={visible} ariaLabel="Admin sections" />}
 				</aside>
 				<section className="md:col-span-9 lg:col-span-10 min-w-0">
 					<Outlet />

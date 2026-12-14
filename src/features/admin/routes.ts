@@ -160,6 +160,13 @@ const agentRunRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/agent/RunDetail'), 'RunDetailPage'),
 });
 
+const upgradesOverviewRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades',
+	head: () => ({ meta: [{ title: 'Upgrades — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/overview/index'), 'UpgradesOverview'),
+});
+
 // Parent: adminLayoutRoute (keep in lockstep with rootRouteTree's addChildren).
 export const adminRoutes = [
 	adminIndexRoute,
@@ -178,4 +185,5 @@ export const adminRoutes = [
 	workflowDetailRoute,
 	agentRoute,
 	agentRunRoute,
+	upgradesOverviewRoute,
 ];
