@@ -1,6 +1,6 @@
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { describeUnresolvedOrganization, resolveOrganization } from '@/features/admin/hosts';
 import { formatOrgLabel } from '@/features/admin/regions/queries/getOrganizations';
@@ -17,21 +17,29 @@ import { useMemo, useState } from 'react';
 import {
 	adminScaleSchedulesQueryOptions,
 	byPlannedStart,
-	FIT_KIND_LABELS,
-	fitKind,
+	FORECAST_KIND_LABELS,
+	forecastKind,
 	needsAttention,
+	scheduleFailed,
+	willAddHosts,
 } from './adminScaleSchedules';
 
 const NEEDS_ATTENTION = 'needs-attention';
-const RUNNING = 'running';
+const ADDS_HOSTS = 'adds-hosts';
 const ALL = 'all';
-type View = typeof NEEDS_ATTENTION | typeof RUNNING | typeof ALL;
+type View = typeof NEEDS_ATTENTION | typeof ADDS_HOSTS | typeof ALL;
 
 const VIEWS: Array<{ value: View; label: string }> = [
 	{ value: NEEDS_ATTENTION, label: 'Needs attention' },
-	{ value: RUNNING, label: 'Not finished' },
+	{ value: ADDS_HOSTS, label: 'Will add hosts' },
 	{ value: ALL, label: 'All schedules' },
 ];
+
+const VIEW_FILTERS: Record<View, (row: AdminScaleSchedule) => boolean> = {
+	[NEEDS_ATTENTION]: needsAttention,
+	[ADDS_HOSTS]: willAddHosts,
+	[ALL]: () => true,
+};
 
 function Time({ value, timeZone }: { value: string | null; timeZone: string }) {
 	if (!value) { return <span className="text-muted-foreground">—</span>; }
@@ -52,38 +60,45 @@ function Sizes({ row }: { row: AdminScaleSchedule }) {
 	);
 }
 
-function Fit({ row }: { row: AdminScaleSchedule }) {
-	const kind = fitKind(row);
+function Forecast({ row }: { row: AdminScaleSchedule }) {
+	const kind = forecastKind(row);
+	if (!kind) {
+		return (
+			<span className="text-muted-foreground">
+				{row.forecast.outcome === 'fits' && !row.forecast.stale ? 'Fits on existing hosts' : '—'}
+			</span>
+		);
+	}
 	return (
 		<div className="grid min-w-44 gap-1">
-			{kind
-				? (
-					<Badge variant={kind === 'insufficient' ? 'destructive' : 'warning'} className="whitespace-normal text-left">
-						{FIT_KIND_LABELS[kind]}
-					</Badge>
-				)
-				: <span className="text-muted-foreground">{row.fit.status === 'fits' ? 'Fits' : '—'}</span>}
-			{kind === 'needs-scale-down' && row.fit.reliesOn.length > 0 && (
-				<span className="text-xs">
-					Relies on {row.fit.reliesOn.map((other, index) => (
-						<span key={other.clusterId}>
-							{index > 0 && ', '}
-							{other.organizationId
-								? (
-									<Link
-										to={`/${other.organizationId}/${other.clusterId}/scheduled-scaling`}
-										className="underline"
-									>
-										{other.clusterName ?? other.clusterId}
-									</Link>
-								)
-								: other.clusterName ?? other.clusterId}
-						</span>
+			{/* Adding hosts is the control plane doing its job: shown plainly, never as a warning. */}
+			<Badge variant={kind === 'adds-hosts' ? 'outline' : 'warning'} className="whitespace-normal text-left">
+				{FORECAST_KIND_LABELS[kind]}
+			</Badge>
+			{kind === 'adds-hosts' && (
+				<ul className="grid gap-0.5">
+					{row.forecast.hostsByRegion.map((region) => (
+						<li key={region.regionId}>{region.region}: {pluralize(region.hosts, 'host', 'hosts')}</li>
 					))}
+				</ul>
+			)}
+		</div>
+	);
+}
+
+function Status({ row }: { row: AdminScaleSchedule }) {
+	return (
+		<div className="grid gap-1">
+			{scheduleFailed(row)
+				? <Badge variant="destructive">Failed</Badge>
+				: <span className="whitespace-nowrap">{statusHeader(row.schedule.status)}</span>}
+			{row.schedule.attention?.kind === 'needs-replan' && (
+				<span className="text-muted-foreground">
+					Needs a re-plan
 				</span>
 			)}
 			{row.lastFailure && (
-				<span className="text-xs text-destructive">Last failure: {row.lastFailure.message || 'no reason given'}</span>
+				<span className="text-destructive">Last failure: {row.lastFailure.message || 'no reason given'}</span>
 			)}
 		</div>
 	);
@@ -122,13 +137,7 @@ export function ScheduledScalingAdminIndex() {
 		const organizationId = organizationPick && 'id' in organizationPick ? organizationPick.id : undefined;
 		return (rows ?? [])
 			.filter((row) => !organizationId || row.organizationId === organizationId)
-			.filter((row) =>
-				view === ALL
-					? true
-					: view === RUNNING
-					? !['done', 'cancelled'].includes(row.schedule.status)
-					: needsAttention(row)
-			)
+			.filter(VIEW_FILTERS[view])
 			.sort(byPlannedStart);
 	}, [organizationPick, rows, view]);
 
@@ -136,20 +145,25 @@ export function ScheduledScalingAdminIndex() {
 		<div>
 			<h1 className="text-2xl font-light">Scheduled scaling</h1>
 			<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-				Every cluster's scheduled scale-up, earliest start first. Opens on the ones that need attention. Times are in
-				{' '}
-				{timeZone}.
+				Every cluster's scheduled scale-up, earliest start first. Opens on the ones that need attention: failed, with no
+				forecast to trust, or needing a re-plan. Times are in {timeZone}.
 			</p>
 
 			<div className="mt-6 flex flex-wrap gap-2">
-				<Select value={view} onValueChange={(value) => setView(value as View)}>
-					<SelectTrigger className="w-48" aria-label="Show">
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						{VIEWS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
-					</SelectContent>
-				</Select>
+				<div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+					{VIEWS.map((option) => (
+						<Button
+							key={option.value}
+							type="button"
+							size="sm"
+							variant={view === option.value ? 'default' : 'outline'}
+							aria-pressed={view === option.value}
+							onClick={() => setView(option.value)}
+						>
+							{option.label}
+						</Button>
+					))}
+				</div>
 				<Input
 					value={organizationText}
 					onChange={(event) => setOrganizationText(event.target.value)}
@@ -178,7 +192,11 @@ export function ScheduledScalingAdminIndex() {
 					: visible.length === 0
 					? (
 						<p className="text-sm text-muted-foreground">
-							{view === NEEDS_ATTENTION ? 'No schedules need attention.' : 'No schedules match these filters.'}
+							{view === NEEDS_ATTENTION
+								? 'No schedules need attention.'
+								: view === ADDS_HOSTS
+								? 'No scale-up is forecast to add hosts.'
+								: 'No schedules match these filters.'}
 						</p>
 					)
 					: (
@@ -200,7 +218,7 @@ export function ScheduledScalingAdminIndex() {
 											<TableHead>Capacity needed by</TableHead>
 											<TableHead>Scale-down</TableHead>
 											<TableHead>Status</TableHead>
-											<TableHead>Fit</TableHead>
+											<TableHead>Forecast</TableHead>
 											<TableHead>Last checked</TableHead>
 										</TableRow>
 									</TableHeader>
@@ -219,7 +237,12 @@ export function ScheduledScalingAdminIndex() {
 														<span className="block font-mono text-muted-foreground">{row.clusterId}</span>
 													)}
 												</TableCell>
-												<TableCell>{row.fit.region ?? '—'}</TableCell>
+												<TableCell>
+													{(row.forecast.hostsByRegion.length
+														? row.forecast.hostsByRegion
+														: row.schedule.regions.filter((region) => region.target !== region.before))
+														.map((region) => region.region).join(', ') || '—'}
+												</TableCell>
 												<TableCell>
 													<Sizes row={row} />
 												</TableCell>
@@ -235,17 +258,14 @@ export function ScheduledScalingAdminIndex() {
 														: <span className="text-muted-foreground">None</span>}
 												</TableCell>
 												<TableCell>
-													<span className="whitespace-nowrap">{statusHeader(row.schedule.status)}</span>
-													{row.schedule.attention && (
-														<span className="block text-muted-foreground">{row.schedule.attention.kind}</span>
-													)}
+													<Status row={row} />
 												</TableCell>
 												<TableCell>
-													<Fit row={row} />
+													<Forecast row={row} />
 												</TableCell>
 												<TableCell>
-													{row.fit.checkedAt
-														? <Time value={row.fit.checkedAt} timeZone={timeZone} />
+													{row.forecast.checkedAt
+														? <Time value={row.forecast.checkedAt} timeZone={timeZone} />
 														: <span className="text-muted-foreground">Never</span>}
 												</TableCell>
 											</TableRow>

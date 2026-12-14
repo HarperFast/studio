@@ -5,29 +5,37 @@ import { errorStatus } from '@/lib/errorStatus';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
-export type FitKind = 'insufficient' | 'needs-scale-down' | 'unknown-or-stale';
+export type ForecastKind = 'adds-hosts' | 'unknown-or-stale';
 
-export const FIT_KIND_LABELS: Record<FitKind, string> = {
-	'insufficient': 'Insufficient capacity',
-	'needs-scale-down': 'Fits only if another cluster scales down',
-	'unknown-or-stale': 'Fit unknown or stale',
+export const FORECAST_KIND_LABELS: Record<ForecastKind, string> = {
+	'adds-hosts': 'Will add hosts',
+	'unknown-or-stale': 'Forecast unknown or stale',
 };
 
 /**
- * Which of the three fit problems a schedule has, as the control plane reports it, or `null` when its increase fits
- * (or no longer has to: the scale-up has started, finished or been called off).
+ * What the control plane forecasts for a scale-up that hasn't started: hosts it will add, or no forecast to trust.
+ * `null` when it fits on the hosts there are, or once the scale-up has started, finished or been called off.
  */
-export function fitKind(row: AdminScaleSchedule): FitKind | null {
+export function forecastKind(row: AdminScaleSchedule): ForecastKind | null {
 	if (!isScaleUpPending(row.schedule.status)) { return null; }
-	if (row.fit.status === 'insufficient') { return 'insufficient'; }
-	if (row.fit.status === 'needs-scale-down') { return 'needs-scale-down'; }
-	return row.fit.status === 'fits' && !row.fit.stale ? null : 'unknown-or-stale';
+	if (!row.forecast.stale && row.forecast.outcome === 'fits') { return null; }
+	return !row.forecast.stale && row.forecast.outcome === 'adds-hosts' ? 'adds-hosts' : 'unknown-or-stale';
 }
 
-/** A schedule still running its course that has a fit problem, a problem the control plane flags, or a failure. */
+export function scheduleFailed(row: AdminScaleSchedule): boolean {
+	return row.schedule.status === 'failed' || row.schedule.attention?.kind === 'failed';
+}
+
+/** A schedule still running its course that failed, has no forecast to trust, or needs a re-plan. */
 export function needsAttention(row: AdminScaleSchedule): boolean {
 	if (isScheduleOver(row.schedule.status)) { return false; }
-	return fitKind(row) !== null || row.schedule.attention !== null || row.schedule.status === 'failed';
+	return scheduleFailed(row) || forecastKind(row) === 'unknown-or-stale'
+		|| row.schedule.attention?.kind === 'needs-replan';
+}
+
+/** Informational: the control plane will add hosts when the scale-up starts. Not a problem. */
+export function willAddHosts(row: AdminScaleSchedule): boolean {
+	return !isScheduleOver(row.schedule.status) && forecastKind(row) === 'adds-hosts';
 }
 
 /** Earliest scale-up start first. */

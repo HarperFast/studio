@@ -31,12 +31,12 @@ describe('settleScheduleWrite', () => {
 	});
 
 	it('passes a refusal on to be shown beside its control', async () => {
-		const result = await settleScheduleWrite(() => Promise.reject(answered(400, { code: 'does-not-fit' })), {
+		const result = await settleScheduleWrite(() => Promise.reject(answered(400, { code: 'region-shrinks' })), {
 			reload: vi.fn(),
 			base,
 			landed,
 		});
-		expect(result).toMatchObject({ kind: 'refused', refusal: { code: 'does-not-fit' } });
+		expect(result).toMatchObject({ kind: 'refused', refusal: { code: 'region-shrinks' } });
 	});
 
 	it('reads the schedule again on a stale revision, for the draft to be reviewed against', async () => {

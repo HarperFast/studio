@@ -32,13 +32,7 @@ vi.mock('@/features/cluster/components/ClusterContentWithSubNavMenu', () => ({
 
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { ScheduledScalingPage } from './ScheduledScalingPage';
-import {
-	DOES_NOT_FIT_TEXT,
-	KEEP_CAPACITY_TEXT,
-	MAY_NOT_COMPLETE_TEXT,
-	SCHEDULED_SCALING_BILLING,
-	TARGET_PASSED_TEXT,
-} from './scheduleText';
+import { KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING, TARGET_PASSED_TEXT } from './scheduleText';
 import { catalog, clusterPlans, organizationRegions, planTypes, schedule, scheduleRead } from './testFixtures';
 
 const NOW = Date.parse('2027-02-10T12:00:00Z');
@@ -352,19 +346,23 @@ describe('daylight saving time', () => {
 });
 
 describe('refusals', () => {
-	it('shows a region that has no room beside that region', async () => {
+	it('shows a region that would shrink beside that region', async () => {
 		await openCreateForm();
 		await fillCreateForm();
 		post.mockRejectedValue(
 			axiosFailure('post', {
 				status: 409,
-				data: { code: 'does-not-fit', field: 'regionPlans', regionId: 'us-lower', message: 'No room in us-east' },
+				data: { code: 'region-shrinks', field: 'regionPlans', regionId: 'us-lower', message: 'us-lower shrinks' },
 			}),
 		);
 		await submit();
 		const row = screen.getByRole('group', { name: 'US East' });
-		expect(within(row).getByText(DOES_NOT_FIT_TEXT)).toBeTruthy();
-		expect(screen.queryByText('No room in us-east')).toBeNull();
+		expect(
+			within(row).getByText(
+				"A scale-up can't lower a region's capacity. Keep every region at least at its current capacity.",
+			),
+		).toBeTruthy();
+		expect(screen.queryByText('us-lower shrinks')).toBeNull();
 	});
 
 	it('links a refusal of the capacity time to its input', async () => {
@@ -616,10 +614,11 @@ describe('the schedule view', () => {
 		});
 	});
 
-	it('shows each problem the control plane reports', async () => {
-		api.read = scheduleRead({ attention: { kind: 'may-not-complete', phase: null, message: '' } });
+	it('shows a failure the control plane reports, and nothing for a kind it does not know', async () => {
+		api.read = scheduleRead({ attention: { kind: 'brand-new', phase: null, message: 'Something new.' } });
 		await renderPage();
-		expect(screen.getByText(MAY_NOT_COMPLETE_TEXT)).toBeTruthy();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.queryByText('Something new.')).toBeNull();
 		cleanup();
 
 		api.read = scheduleRead({

@@ -146,27 +146,35 @@ describe('the routes', () => {
 		expect(del).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { data: { revision: 7 } });
 	});
 
-	it('lists every schedule for staff, with what its fit relies on', async () => {
+	it('lists every schedule for staff, with its forecast and the hosts it adds per region', async () => {
 		get.mockResolvedValue({
 			data: [{
 				organizationId: 'org-1',
 				clusterId: 'clu-1',
 				schedule: wireSchedule,
-				fit: { status: 'needs-scale-down', checkedAt: '2027-02-10T00:00:00Z', reliesOn: [{ clusterId: 'clu-2' }] },
+				forecast: {
+					outcome: 'adds-hosts',
+					checkedAt: '2027-02-10T00:00:00Z',
+					hostsByRegion: [{ regionId: 'us-low', region: 'US East', hosts: 2 }, { regionId: 'eu-low', hosts: 'two' }],
+				},
 				lastFailure: null,
 			}],
 		});
 		const [row] = await listAdminScaleSchedules();
 		expect(get).toHaveBeenCalledWith('/Admin/ScaleSchedule');
-		expect(row.fit).toEqual({
-			status: 'needs-scale-down',
+		expect(row.forecast).toEqual({
+			outcome: 'adds-hosts',
 			checkedAt: '2027-02-10T00:00:00Z',
 			stale: false,
-			regionId: null,
-			region: null,
-			reliesOn: [{ clusterId: 'clu-2', organizationId: null, clusterName: null }],
+			hostsByRegion: [{ regionId: 'us-low', region: 'US East', hosts: 2 }],
 		});
 		expect(row.organizationName).toBeNull();
+	});
+
+	it('reads a row without a forecast as no forecast', async () => {
+		get.mockResolvedValue({ data: [{ organizationId: 'org-1', clusterId: 'clu-1', schedule: wireSchedule }] });
+		const [row] = await listAdminScaleSchedules();
+		expect(row.forecast).toEqual({ outcome: 'unknown', checkedAt: null, stale: false, hostsByRegion: [] });
 	});
 });
 
@@ -188,11 +196,11 @@ describe('readScaleScheduleRefusal', () => {
 
 	it('reads a field that names one region plan as the region plans, with the region', () => {
 		expect(readScaleScheduleRefusal(refused(409, {
-			code: 'does-not-fit',
+			code: 'region-shrinks',
 			field: 'regionPlans.1',
 			regionId: 'us-lower',
-			title: 'Not enough room',
-		}))).toMatchObject({ field: 'regionPlans', regionId: 'us-lower', message: 'Not enough room' });
+			title: 'US East would shrink',
+		}))).toMatchObject({ field: 'regionPlans', regionId: 'us-lower', message: 'US East would shrink' });
 	});
 
 	it('is no refusal for a server failure or a request that got no answer', () => {
