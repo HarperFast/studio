@@ -124,7 +124,7 @@ function confirmedRelease(data: unknown, version: string, rollbackStages = false
 		throw new UnconfirmedWriteError(`Central manager answered the change to ${version} with something unexpected.`);
 	}
 	const answer = toRelease(data);
-	if (!rollbackStages) { return answer; }
+	if (!rollbackStages) { return { ...answer, stageRollback: undefined }; }
 	const report = stages as { rolledBack: unknown[]; notRolledBack: unknown[] };
 	const notRolledBack = report.notRolledBack.flatMap((entry) =>
 		isRecord(entry) && typeof entry.clusterId === 'string'
@@ -155,8 +155,10 @@ async function assertReleaseUnchanged(version: string, change: ReleaseChange, op
 	if (!isRecord(data) || data.id !== version) {
 		throw new WriteNotSent(`Central manager did not answer with ${version}, so nothing was sent.`);
 	}
+	// Both sides in the shape the page read, so a field the server leaves out compares as the page showed it.
+	const latest = toRelease(data);
 	for (const field of CHECKED_FIELDS) {
-		if (change[field] !== undefined && !same(data[field], openedWith[field])) {
+		if (change[field] !== undefined && !same(latest[field], openedWith[field])) {
 			throw new WriteNotSent(`${version} was changed since this dialog opened. Close it and open it again.`);
 		}
 	}

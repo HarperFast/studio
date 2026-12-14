@@ -282,8 +282,9 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 	const commaLabel = (release.names ?? []).some((name) => name.includes(','));
 
 	const save = () => {
-		const timeChanged = releasedAt !== toUtcInput(release.releasedAt);
-		const released = timeChanged ? fromUtcInput(releasedAt, releasedRef.current?.validity.badInput) : null;
+		const badInput = releasedRef.current?.validity.badInput === true;
+		const timeChanged = badInput || releasedAt !== toUtcInput(release.releasedAt);
+		const released = timeChanged ? fromUtcInput(releasedAt, badInput) : null;
 		if (released && !released.ok) { return setFormError('The release time is incomplete. Finish it, or clear it.'); }
 		const names = parseLabels(labels);
 		const namesChanged = labels !== openedLabels;
@@ -365,7 +366,17 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 						unchanged
 							? onClose()
 							: mutation.mutate(
-								withSession({ version: release.id, change: { rollback: toRollback(rollback) }, openedWith: release }),
+								withSession({
+									version: release.id,
+									change: {
+										rollback: {
+											...toRollback(rollback),
+											// Notes left alone go back exactly as stored.
+											...(rollback.notes === opening.notes ? { notes: release.rollback?.notes ?? null } : {}),
+										},
+									},
+									openedWith: release,
+								}),
 								{ onSuccess: onClose },
 							)}
 				>

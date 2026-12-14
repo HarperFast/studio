@@ -298,4 +298,19 @@ describe('ReleasesAdminPage', () => {
 		});
 		expect(await within(dialog).findByText(/answered the change to 5.4.2 with something unexpected/)).toBeTruthy();
 	});
+	it('accepts a rollback change on a release whose stored rollback leaves fields out', async () => {
+		granted.add('upgradePolicy:manage');
+		listAnswer = async () => ({ data: [{ ...RELEASES[1], rollback: { withinMinor: true } }] });
+		current['5.4.1'] = { ...RELEASES[1], rollback: { withinMinor: true } };
+		patch.mockResolvedValue({ data: { ...RELEASES[1], rollback: { withinMinor: false } } });
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Rollback safety');
+		fireEvent.change(within(dialog).getByLabelText('Rolling back within its minor'), { target: { value: 'unsafe' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/HarperRelease/5.4.1', {
+			rollback: { withinMinor: false, toPreviousMinor: null, notes: null },
+		});
+	});
 });
