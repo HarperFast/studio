@@ -32,7 +32,7 @@ vi.mock('@/features/cluster/components/ClusterContentWithSubNavMenu', () => ({
 
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { ScheduledScalingPage } from './ScheduledScalingPage';
-import { KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING, TARGET_PASSED_TEXT } from './scheduleText';
+import { billingRule, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING, TARGET_PASSED_TEXT } from './scheduleText';
 import { catalog, clusterPlans, organizationRegions, planTypes, schedule, scheduleRead } from './testFixtures';
 
 const NOW = Date.parse('2027-02-10T12:00:00Z');
@@ -235,7 +235,7 @@ describe('scheduling a scale-up', () => {
 		expect(review.textContent).toContain('Thu, Feb 18, 2027, 9:00 AM (UTC−05:00)');
 		expect(review.textContent).toContain('US East: 2 → 4 → 2 instances');
 		expect(review.textContent).toContain('$300.00/mo → $400.00/mo');
-		expect(screen.getByText(SCHEDULED_SCALING_BILLING.rule)).toBeTruthy();
+		expect(screen.getByText(billingRule(true))).toBeTruthy();
 
 		post.mockImplementation(answers(scheduleRead()));
 		await submit();

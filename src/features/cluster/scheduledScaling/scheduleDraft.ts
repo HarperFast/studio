@@ -350,7 +350,7 @@ export function scheduleHolds(schedule: ScaleSchedule | null, sent: ScheduleWrit
 /**
  * Whether a schedule read after an unanswered write shows that write landed. A create counts only as a new schedule.
  * An edit counts only when it changed something and the revision moved: the same values at a moved revision can be a
- * phase change. A re-plan counts once the schedule no longer needs one, which is its own effect.
+ * phase change. A re-plan counts once the schedule reports nothing wrong, which is its own effect.
  */
 export function writeLanded(
 	mode: ScheduleFormMode,
@@ -361,7 +361,7 @@ export function writeLanded(
 	if (!read || !scheduleHolds(read, sent)) { return false; }
 	if (mode === 'create') { return read.id !== base?.id && !isScheduleOver(read.status); }
 	if (!base || read.id !== base.id || read.revision === base.revision) { return false; }
-	return mode === 'replan' ? read.attention?.kind !== 'needs-replan' : !scheduleHolds(base, sent);
+	return mode === 'replan' ? read.attention === null : !scheduleHolds(base, sent);
 }
 
 /** Whether a read still shows the schedule a write was made against, untouched. */

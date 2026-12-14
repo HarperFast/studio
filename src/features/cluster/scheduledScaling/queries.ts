@@ -56,11 +56,14 @@ export async function readScheduleNow(queryClient: QueryClient, clusterId: strin
 	const sentAt = Date.now();
 	const read = await getScaleSchedule(clusterId);
 	const key = scaleScheduleQueryKey(clusterId);
-	const cached = queryClient.getQueryState(key);
 	// A read or a refusal the page received after this one was sent is newer: this one must not roll it back.
-	if (!cached || Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) <= sentAt) {
+	const newer = () => {
+		const cached = queryClient.getQueryState(key);
+		return !!cached && Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) >= sentAt;
+	};
+	if (!newer()) {
 		await queryClient.cancelQueries({ queryKey: key, exact: true });
-		queryClient.setQueryData(key, read);
+		if (!newer()) { queryClient.setQueryData(key, read); }
 	}
 	return read;
 }
