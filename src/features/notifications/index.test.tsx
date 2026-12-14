@@ -228,4 +228,13 @@ describe('NotificationsCenter', () => {
 		expect(await screen.findByText('No notifications from the organizations read.')).toBeTruthy();
 		expect(screen.queryByText('No notifications right now.')).toBeNull();
 	});
+
+	it('does not blame the sign-in for a read that is still out or failed', async () => {
+		centralManager.on('get', '/SystemStatus/', () => []);
+		centralManager.on('get', '/OrganizationNotification/', () => new Promise(() => {}));
+		renderCenter();
+
+		expect(await screen.findByRole('status', { name: 'Loading notifications' })).toBeTruthy();
+		expect(screen.queryByText(/can't be read with this sign-in/)).toBeNull();
+	});
 });

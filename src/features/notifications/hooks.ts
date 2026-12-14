@@ -18,7 +18,7 @@ import { useCloudAuth } from '@/hooks/useAuth';
 import { useNow } from '@/hooks/useNow';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 /** All notifications from the central-manager `SystemStatus` table. */
 export function useNotifications() {
@@ -71,6 +71,9 @@ const combineLists = (results: UseQueryResult<OrganizationNotice[] | null | type
 	lists: results.map((result) => (result.data === NOTICES_REFUSED ? null : result.data)),
 	// An answer to show from: a list, as read now or last, or the 404 of a central manager with no notices route.
 	usable: results.filter((result) => Array.isArray(result.data) || result.data === null).length,
+	refused: results.filter((result) => result.data === NOTICES_REFUSED).length,
+	erroredAt: results.map((result) => result.isError),
+	fetchingAt: results.map((result) => result.isFetching),
 	// A read paused offline is still waiting, not an empty answer.
 	loading: results.some((result) => result.isPending && result.fetchStatus !== 'idle'),
 	unanswered: results.some((result) => result.data === undefined && !result.isError),
@@ -93,6 +96,7 @@ const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>
 		updatedAt: result.dataUpdatedAt,
 		knownOff: result.data === null && !result.isError,
 		failed: result.isError,
+		fetching: result.isFetching,
 	})),
 	retrying: results.some((result) => result.isError && result.isFetching),
 	retry: () => retryFailed(results),
@@ -123,9 +127,9 @@ export interface NoticesState {
 	settled: boolean;
 	/**
 	 * The organizations read, of all the user's memberships. Not read: those past the bell's bound (`beyond`), and those
-	 * this sign-in may not read (one that needs its single sign-on first, or one central manager refused).
+	 * this sign-in may not read (`unreadable`: one that needs its single sign-on first, or one central manager refused).
 	 */
-	coverage: { shown: number; total: number; beyond: number };
+	coverage: { shown: number; total: number; beyond: number; unreadable: number };
 	retry: () => void;
 	retrying: boolean;
 }
@@ -137,8 +141,22 @@ export interface NoticesState {
  */
 export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 	const system = useNotifications();
-	const { organizations, total, locked, lists, usable, loading, unanswered, failed, stale, retrying, retry } =
-		useOrganizationNoticeLists(scope);
+	const {
+		organizations,
+		total,
+		locked,
+		lists,
+		usable,
+		refused,
+		erroredAt,
+		fetchingAt,
+		loading,
+		unanswered,
+		failed,
+		stale,
+		retrying,
+		retry,
+	} = useOrganizationNoticeLists(scope);
 
 	const now = useNow();
 	// The schedule is read for an organization whose upgrade notice needs the Upgrades link, and, for the bell and the
@@ -201,14 +219,24 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 
 	const systemFailed = system.isError && system.data === undefined;
 	const anyLoading = system.isLoading || loading || gatePending;
-	// A first read retried goes back to pending, which would swap the failure and its focused Retry for "Loading";
-	// the failure stays until the retry settles.
-	const [retried, setRetried] = useState(false);
-	const retryingNow = (system.isError && system.isFetching) || retrying || rereadingSchedules;
+	// A first read retried goes back to pending, which would swap the failure and its focused Retry for "Loading"; the
+	// failure stays while the reads that Retry sent are out.
+	const [retryTargets, setRetryTargets] = useState<string[]>([]);
+	const sawRetry = useRef(false);
+	const fetchingIds = new Set([
+		...(system.isFetching ? ['system'] : []),
+		...organizations.filter((_organization, index) => fetchingAt[index]).map(({ id }) => `organization:${id}`),
+		...gated.filter((_organizationId, index) => schedules[index].fetching).map((id) => `gate:${id}`),
+	]);
+	const holding = retryTargets.some((id) => fetchingIds.has(id));
+	if (holding) { sawRetry.current = true; }
 	useEffect(() => {
-		if (retried && !anyLoading && !retryingNow) { setRetried(false); }
-	}, [retried, anyLoading, retryingNow]);
-	const holding = retried && anyLoading;
+		if (retryTargets.length > 0 && !holding && sawRetry.current) {
+			sawRetry.current = false;
+			setRetryTargets([]);
+		}
+	}, [retryTargets, holding]);
+	const retryingNow = (system.isError && system.isFetching) || retrying || rereadingSchedules;
 	return {
 		notices,
 		// A list still loading holds the page back only while there is nothing else to show.
@@ -217,9 +245,18 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 		failed: failed || systemFailed || gateFailed || holding,
 		stale: stale || (system.isError && system.data !== undefined),
 		settled: !unanswered && !failed && system.data !== undefined && !systemFailed && !gatePending && !gateFailed,
-		coverage: { shown: usable, total: total + locked, beyond: total - organizations.length },
+		coverage: {
+			shown: usable,
+			total: total + locked,
+			beyond: total - organizations.length,
+			unreadable: locked + refused,
+		},
 		retry: () => {
-			setRetried(true);
+			setRetryTargets([
+				...(system.isError ? ['system'] : []),
+				...organizations.filter((_organization, index) => erroredAt[index]).map(({ id }) => `organization:${id}`),
+				...gated.filter((_organizationId, index) => schedules[index].failed).map((id) => `gate:${id}`),
+			]);
 			retryFailed([system]);
 			retry();
 			rereadSchedules();

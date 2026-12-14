@@ -339,4 +339,23 @@ describe('NotificationBell with organization notices', () => {
 		expect(screen.getByText("Notifications couldn't be loaded.")).toBeTruthy();
 		expect(screen.queryByText('Loading notifications…')).toBeNull();
 	});
+
+	it('lets go of the retry once the read it sent answers, while another first read is still out', async () => {
+		queryClient.setQueryDefaults(['organization-notifications'], { retry: false });
+		let orgA: () => unknown = () => refuse(502);
+		centralManager.on(
+			'get',
+			'/OrganizationNotification/',
+			({ params }) => (params.organizationId === 'org-a' ? orgA() : new Promise(() => {})),
+		);
+		renderBell();
+		openMenu();
+		const retry = await screen.findByRole('button', { name: 'Retry' }, { timeout: 4_000 });
+
+		orgA = () => [];
+		fireEvent.click(retry);
+
+		expect(await screen.findByText('Loading notifications…')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Retrying…' })).toBeNull();
+	});
 });

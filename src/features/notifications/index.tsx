@@ -24,7 +24,7 @@ const NOTICES_STEP = 20;
 
 export function NotificationsCenter() {
 	const { notices, isLoading, failed, stale, settled, coverage, retry, retrying } = useNotices('all');
-	const unreadable = coverage.total - coverage.shown;
+	const { unreadable } = coverage;
 	const [shown, showMore] = useShownCount(NOTICES_STEP);
 	const acks = useNotificationAcks();
 	const now = useNow();

@@ -179,7 +179,7 @@ export function NotificationBell() {
 									</p>
 								)}
 						</div>
-						{partial && (
+						{partial && !loading && (
 							<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
 								Showing notices from {coverage.shown} of your {coverage.total} organizations.
 								{coverage.beyond > 0 && ' All notifications reads more of them.'}
