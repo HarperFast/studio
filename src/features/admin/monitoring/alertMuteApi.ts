@@ -19,6 +19,7 @@ export function mutedClustersQueryOptions() {
 	return queryOptions({
 		queryKey: [...alertMuteQueryKey, 'muted'],
 		retry: false,
+		meta: { reportsOwnFailure: true },
 		queryFn: async () => {
 			const { data } = await apiClient.get(BASE as '/Cluster/');
 			return data as unknown as ClusterAlertMute[];
