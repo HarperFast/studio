@@ -81,8 +81,10 @@ async function renderPage() {
 	await screen.findByRole('table');
 }
 
+// A schedule's row; a last failure sits in a one-cell row of its own under it.
 const clusterColumn = () =>
-	screen.getAllByRole('row').slice(1).map((tableRow) => within(tableRow).getAllByRole('cell')[1].textContent);
+	screen.getAllByRole('row').slice(1).map((tableRow) => within(tableRow).getAllByRole('cell'))
+		.filter((cells) => cells.length > 1).map((cells) => cells[1].textContent);
 
 describe('the staff list', () => {
 	it('opens on the schedules that need attention, earliest start first, and tells the kinds apart', async () => {
@@ -91,7 +93,9 @@ describe('the staff list', () => {
 		expect(screen.getByRole('button', { name: 'Needs attention' }).getAttribute('aria-pressed')).toBe('true');
 		expect(clusterColumn()).toEqual(['clu-e-nameclu-e', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
 		expect(screen.getByText('Failed')).toBeTruthy();
-		expect(screen.getByText('Last failure: Instance ins-3 did not start.')).toBeTruthy();
+		const failure = screen.getByText('Last failure: Instance ins-3 did not start.');
+		expect(failure.getAttribute('colspan')).toBe('10');
+		expect(within(failure.closest('tr')!.previousElementSibling as HTMLElement).getByText('clu-a-name')).toBeTruthy();
 		expect(screen.getByText('Forecast unknown or stale')).toBeTruthy();
 		expect(screen.getByText('Needs a re-plan')).toBeTruthy();
 		expect(screen.queryByText('Will add hosts', { selector: 'span' })).toBeNull();

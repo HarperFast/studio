@@ -10,11 +10,11 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { AdminScaleSchedule } from '@/integrations/api/cluster/scaleSchedule';
 import { errorStatus } from '@/lib/errorStatus';
 import { pluralize } from '@/lib/pluralize';
-import { deviceTimeZone, formatZonedDateTime } from '@/lib/zonedTime';
+import { deviceTimeZone, formatZonedDateTimeLines } from '@/lib/zonedTime';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
 	adminScaleSchedulesQueryOptions,
 	byPlannedStart,
@@ -42,9 +42,16 @@ const VIEW_FILTERS: Record<View, (row: AdminScaleSchedule) => boolean> = {
 	[ALL]: () => true,
 };
 
+/** The date over the time of day, neither broken inside, so the four time columns stay narrow and even. */
 function Time({ value, timeZone }: { value: string | null; timeZone: string }) {
 	if (!value) { return <span className="text-muted-foreground">—</span>; }
-	return <time dateTime={value} className="block min-w-28">{formatZonedDateTime(value, timeZone)}</time>;
+	const [date, timeOfDay] = formatZonedDateTimeLines(value, timeZone);
+	return (
+		<time dateTime={value} className="grid whitespace-nowrap">
+			<span>{date}</span>
+			<span>{timeOfDay}</span>
+		</time>
+	);
 }
 
 function Sizes({ row }: { row: AdminScaleSchedule }) {
@@ -71,8 +78,8 @@ function Forecast({ row }: { row: AdminScaleSchedule }) {
 		);
 	}
 	return (
-		<div className="grid min-w-44 gap-1">
-			<Badge variant={kind === 'adds-hosts' ? 'outline' : 'warning'} className="whitespace-normal text-left">
+		<div className="grid min-w-42 gap-1">
+			<Badge variant={kind === 'adds-hosts' ? 'outline' : 'warning'}>
 				{FORECAST_KIND_LABELS[kind]}
 			</Badge>
 			{kind === 'adds-hosts' && (
@@ -93,14 +100,27 @@ function Status({ row }: { row: AdminScaleSchedule }) {
 				? <Badge variant="destructive">Failed</Badge>
 				: <span className="whitespace-nowrap">{statusHeader(row.schedule.status)}</span>}
 			{row.schedule.attention?.kind === 'needs-replan' && (
-				<span className="text-muted-foreground">
-					Needs a re-plan
-				</span>
-			)}
-			{row.lastFailure && (
-				<span className="text-destructive">Last failure: {row.lastFailure.message || 'no reason given'}</span>
+				<span className="whitespace-nowrap text-muted-foreground">Needs a re-plan</span>
 			)}
 		</div>
+	);
+}
+
+/** Comma-separated, a name never broken inside, in a cell wide enough that two short names share a line. */
+function Regions({ row }: { row: AdminScaleSchedule }) {
+	const names = (row.forecast.hostsByRegion.length
+		? row.forecast.hostsByRegion
+		: row.schedule.regions.filter((region) => region.target !== region.before)).map((region) => region.region);
+	if (!names.length) { return <span className="text-muted-foreground">—</span>; }
+	return (
+		<span className="block min-w-24">
+			{names.map((name, index) => (
+				<Fragment key={`${index}:${name}`}>
+					<span className="whitespace-nowrap">{index < names.length - 1 ? `${name},` : name}</span>
+					{index < names.length - 1 && ' '}
+				</Fragment>
+			))}
+		</span>
 	);
 }
 
@@ -230,7 +250,7 @@ export function ScheduledScalingAdminIndex() {
 									: `${visible.length} of ${pluralize(rows.length, 'schedule', 'schedules')}`}
 							</p>
 							<div className="overflow-x-auto">
-								<Table className="[&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_td]:whitespace-normal [&_th]:px-3 text-xs">
+								<Table className="[&_td]:px-2 [&_td]:py-2 [&_td]:align-top [&_td]:whitespace-normal [&_th]:px-2 text-xs">
 									<TableHeader>
 										<TableRow>
 											<TableHead>Organization</TableHead>
@@ -247,51 +267,60 @@ export function ScheduledScalingAdminIndex() {
 									</TableHeader>
 									<TableBody>
 										{visible.map((row) => (
-											<TableRow key={`${row.clusterId}:${row.schedule.id}`}>
-												<TableCell>{formatOrgLabel(row.organizationId, row.organizationName ?? undefined)}</TableCell>
-												<TableCell className="min-w-36">
-													<Link
-														to={`/${row.organizationId}/${row.clusterId}/scheduled-scaling`}
-														className="font-medium underline underline-offset-2"
-													>
-														{row.clusterName ?? row.clusterId}
-													</Link>
-													{row.clusterName && (
-														<span className="block font-mono text-muted-foreground">{row.clusterId}</span>
-													)}
-												</TableCell>
-												<TableCell>
-													{(row.forecast.hostsByRegion.length
-														? row.forecast.hostsByRegion
-														: row.schedule.regions.filter((region) => region.target !== region.before))
-														.map((region) => region.region).join(', ') || '—'}
-												</TableCell>
-												<TableCell>
-													<Sizes row={row} />
-												</TableCell>
-												<TableCell>
-													<Time value={row.schedule.scaleUpStartsAt} timeZone={timeZone} />
-												</TableCell>
-												<TableCell>
-													<Time value={row.schedule.capacityNeededBy} timeZone={timeZone} />
-												</TableCell>
-												<TableCell>
-													{row.schedule.scaleDownAt
-														? <Time value={row.schedule.scaleDownAt} timeZone={timeZone} />
-														: <span className="text-muted-foreground">None</span>}
-												</TableCell>
-												<TableCell>
-													<Status row={row} />
-												</TableCell>
-												<TableCell>
-													<Forecast row={row} />
-												</TableCell>
-												<TableCell>
-													{row.forecast.checkedAt
-														? <Time value={row.forecast.checkedAt} timeZone={timeZone} />
-														: <span className="text-muted-foreground">Never</span>}
-												</TableCell>
-											</TableRow>
+											<Fragment key={`${row.clusterId}:${row.schedule.id}`}>
+												<TableRow className={row.lastFailure ? 'border-b-0' : undefined}>
+													<TableCell className="min-w-24">
+														{formatOrgLabel(row.organizationId, row.organizationName ?? undefined)}
+													</TableCell>
+													<TableCell className="min-w-36">
+														<Link
+															to={`/${row.organizationId}/${row.clusterId}/scheduled-scaling`}
+															className="font-medium underline underline-offset-2"
+														>
+															{row.clusterName ?? row.clusterId}
+														</Link>
+														{row.clusterName && (
+															<span className="block font-mono text-muted-foreground">{row.clusterId}</span>
+														)}
+													</TableCell>
+													<TableCell>
+														<Regions row={row} />
+													</TableCell>
+													<TableCell>
+														<Sizes row={row} />
+													</TableCell>
+													<TableCell>
+														<Time value={row.schedule.scaleUpStartsAt} timeZone={timeZone} />
+													</TableCell>
+													<TableCell>
+														<Time value={row.schedule.capacityNeededBy} timeZone={timeZone} />
+													</TableCell>
+													<TableCell>
+														{row.schedule.scaleDownAt
+															? <Time value={row.schedule.scaleDownAt} timeZone={timeZone} />
+															: <span className="text-muted-foreground">None</span>}
+													</TableCell>
+													<TableCell>
+														<Status row={row} />
+													</TableCell>
+													<TableCell>
+														<Forecast row={row} />
+													</TableCell>
+													<TableCell>
+														{row.forecast.checkedAt
+															? <Time value={row.forecast.checkedAt} timeZone={timeZone} />
+															: <span className="text-muted-foreground">Never</span>}
+													</TableCell>
+												</TableRow>
+												{/* Under its row and across the whole table, so a long reason takes a line or two, not a column's height. */}
+												{row.lastFailure && (
+													<TableRow>
+														<TableCell colSpan={10} className="pt-0! text-destructive">
+															Last failure: {row.lastFailure.message || 'no reason given'}
+														</TableCell>
+													</TableRow>
+												)}
+											</Fragment>
 										))}
 									</TableBody>
 								</Table>
