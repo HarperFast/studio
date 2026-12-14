@@ -4,7 +4,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/compon
 import { ScrollArea } from '@/components/ui/scrollArea';
 import { ackNotification, unackNotification, useNotificationAcks } from '@/features/notifications/acks';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
-import { useActiveNotices, useUnackedActiveNotices } from '@/features/notifications/hooks';
+import { useActiveNotices } from '@/features/notifications/hooks';
 import { latestStep, type Notice } from '@/features/notifications/notices';
 import {
 	BellIcon,
@@ -20,11 +20,10 @@ import { useMemo, useState } from 'react';
 export function NotificationBell() {
 	const [open, setOpen] = useState(false);
 	const active = useActiveNotices();
-	const unacked = useUnackedActiveNotices();
 	const acks = useNotificationAcks();
 	const now = useNow();
 
-	const count = unacked.length;
+	const count = active.filter((notice) => !acks.has(notice.ackKey)).length;
 
 	// Unacknowledged first, then by severity (most serious first).
 	const ordered = useMemo(() => {

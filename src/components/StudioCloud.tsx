@@ -17,7 +17,6 @@ export function StudioCloud() {
 				 */
 			}
 			<NotificationsSubscriptionManager />
-			{/* Signed-in only: each member organization's notices, over the user's CM session. */}
 			<OrganizationNoticesSubscriptions />
 			<Outlet />
 			<NotificationBanner />

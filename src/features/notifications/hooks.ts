@@ -87,7 +87,10 @@ export function useNotices(scope: NoticeScope = 'bounded'): { notices: Notice[];
 	const gated = useMemo(
 		() =>
 			organizations
-				.filter((_organization, index) => lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE))
+				.filter((_organization, index) =>
+					// Only an open notice can be in the bell; an ended one needs no schedule read.
+					lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE && notice.endAt === null)
+				)
 				.map(({ id }) => id),
 		[organizations, lists],
 	);
