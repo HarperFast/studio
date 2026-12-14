@@ -516,4 +516,18 @@ describe('ReleasesAdminPage', () => {
 		expect(await within(dialog).findByText(/“stable” is on 5.4.0 now, not 5.4.2/)).toBeTruthy();
 		expect(patch).not.toHaveBeenCalled();
 	});
+
+	it('refuses a minimum change once another minimum moved the floor the dialog described', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Labels and flags');
+		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
+		expect(within(dialog).getByText(/becomes 5.4.1/)).toBeTruthy();
+		listAnswer = async () => ({ data: [{ ...RELEASES[0], minimum: true }, RELEASES[1]] });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		});
+		expect(await within(dialog).findByText(/the 5.x floor would be 5.4.2, not 5.4.1/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
 });

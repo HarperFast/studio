@@ -55,7 +55,7 @@ export const statusLabel = (status?: string | null) => (status ? STATUS_LABELS[s
 
 const FINISHED_CYCLES = new Set(['done', 'skipped', 'missed']);
 
-/** The organization a cycle or row belongs to; a free-tier round has none. */
+/** A free-tier round belongs to no organization. */
 export function CycleOwner({ organizationId, cycleId }: { organizationId?: string | null; cycleId: string }) {
 	return (
 		<span className="block">
@@ -278,13 +278,13 @@ function upgradeCounts(cycle: UpgradeCycle) {
 	return [...counts].map(([status, count]) => `${count} ${status}`).join(', ');
 }
 
-/** The next of a cycle's dates still ahead, for ordering what is in flight; the last one once all have passed. */
-function nextMilestone(cycle: UpgradeCycle, now: number) {
-	const dates = [cycle.noticeAt, cycle.stageAt, cycle.productionAt]
+const cycleDates = (cycle: UpgradeCycle) =>
+	[cycle.noticeAt, cycle.stageAt, cycle.productionAt]
 		.map((value) => (value ? Date.parse(value) : NaN))
 		.filter((value) => !Number.isNaN(value));
-	return dates.find((value) => value >= now) ?? dates.at(-1) ?? Infinity;
-}
+
+/** The next of a cycle's dates still ahead, for ordering what is in flight; the last one once all have passed. */
+const nextMilestone = (dates: number[], now: number) => dates.find((value) => value >= now) ?? dates.at(-1) ?? Infinity;
 
 const OFF_CYCLE_SHOWN = 3;
 
@@ -319,12 +319,13 @@ function CyclesTable({ cycles, window, month, now }: {
 	const [open, setOpen] = useState<string | null>(null);
 	const [view, setView] = useState<CycleView>('in-flight');
 	const headingId = useId();
+	const dates = useMemo(() => new Map(cycles.map((cycle) => [cycle.id, cycleDates(cycle)])), [cycles]);
 	const shown = useMemo(() => {
-		const milestones = new Map(cycles.map((cycle) => [cycle.id, nextMilestone(cycle, now)]));
+		const milestones = new Map(cycles.map((cycle) => [cycle.id, nextMilestone(dates.get(cycle.id) ?? [], now)]));
 		return cycles
 			.filter((cycle) => view === 'all' || (view === 'finished') === FINISHED_CYCLES.has(cycle.status))
 			.sort((a, b) => milestones.get(a.id)! - milestones.get(b.id)! || a.id.localeCompare(b.id));
-	}, [cycles, now, view]);
+	}, [cycles, dates, now, view]);
 	const paged = usePaged(shown, REPORT_PAGE_SIZE, `${month}:${view}`);
 	const finished = cycles.filter((cycle) => FINISHED_CYCLES.has(cycle.status)).length;
 	return (

@@ -26,8 +26,11 @@ import { ClusterRef } from '@/features/admin/upgrades/components/EntityRefs';
 import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/components/Pager';
 import {
 	ChangedRelease,
+	floorAfter,
 	HarperRelease,
 	labelHolders,
+	majorOf,
+	minimumOf,
 	offersRollback,
 	ReleaseChange,
 	ReleaseRollback,
@@ -37,7 +40,6 @@ import {
 import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { fromUtcInput, toUtcInput } from '@/features/admin/upgrades/upgradeFormat';
 import { currentUtcMonth, upgradePlanQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
-import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { ReactNode, useId, useMemo, useRef, useState } from 'react';
@@ -48,17 +50,6 @@ const fromSafety = (value: Safety) => (value === 'safe' ? true : value === 'unsa
 
 function parseLabels(text: string): string[] {
 	return [...new Set(text.split(',').map((label) => label.trim()).filter(Boolean))];
-}
-
-const majorOf = (version: string) => version.split('.')[0];
-
-/** The newest build of `version`'s major marked minimum: the oldest a cluster of that major may run. */
-function minimumOf(releases: HarperRelease[], version: string) {
-	return releases
-		.filter((release) => release.minimum && majorOf(release.id) === majorOf(version))
-		.map((release) => release.id)
-		.sort(compareVersions)
-		.at(-1) ?? null;
 }
 
 /** A label names one build, and the newest minimum is the floor, so a save can change other rows too. */
@@ -79,10 +70,7 @@ function releaseEffects(
 	}
 	if (minimum !== undefined) {
 		const before = minimumOf(releases, version);
-		const after = minimumOf(
-			releases.filter((release) => release.id !== version).concat(minimum ? [{ id: version, minimum: true }] : []),
-			version,
-		);
+		const after = floorAfter(releases, version, minimum);
 		if (before !== after) {
 			effects.push(
 				`The oldest ${majorOf(version)}.x build a cluster may be created with or updated to ${
@@ -239,6 +227,7 @@ export function AddReleaseDialog({ releases, onClose }: { releases: HarperReleas
 		mutation.mutate(
 			withSession({
 				holders: labelHolders(releases, names, version.trim()),
+				...(minimum ? { floor: { minimum, shown: floorAfter(releases, version.trim(), minimum) } } : {}),
 				release: {
 					version: version.trim(),
 					releasedAt: released.iso,
@@ -399,6 +388,7 @@ export function EditReleaseDialog({ release: opened, releases, onClose }: {
 				change,
 				openedWith: release,
 				holders: labelHolders(releases, added, release.id),
+				...(minimumChanged ? { floor: { minimum, shown: floorAfter(releases, release.id, minimum) } } : {}),
 			}),
 			{ onSuccess: onClose },
 		);

@@ -47,10 +47,6 @@ export function ReportTable<T>({ labelledBy, rows, columns, rowKey, offset = 0 }
 	);
 }
 
-/**
- * A titled table of report rows, paged over what central manager answered. `window` says which rows it covers, such as
- * the month shown; `empty` says what no rows means for this section.
- */
 export function ReportSection<T>({
 	id,
 	title,
@@ -72,7 +68,6 @@ export function ReportSection<T>({
 	columns: ReportColumn<T>[];
 	rowKey: (row: T, index: number) => string;
 	empty: ReactNode;
-	/** Filters shown beside the heading. */
 	toolbar?: ReactNode;
 	/** Names the filter in force, so changing it goes back to the first page. */
 	view?: string;

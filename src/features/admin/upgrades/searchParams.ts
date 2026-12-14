@@ -1,8 +1,8 @@
 /** What the Exceptions and Releases pages read from their URL, so another page can link to a filtered list. */
-export const EXCEPTION_VIEWS = ['overdue', 'active', 'ended', 'all'] as const;
+const EXCEPTION_VIEWS = ['overdue', 'active', 'ended', 'all'] as const;
 export type ExceptionView = (typeof EXCEPTION_VIEWS)[number];
 
-export const RELEASE_VIEWS = ['all', 'recommended', 'paused'] as const;
+const RELEASE_VIEWS = ['all', 'recommended', 'paused'] as const;
 export type ReleaseView = (typeof RELEASE_VIEWS)[number];
 
 const oneOf = <T extends string>(choices: readonly T[], value: unknown): T | undefined =>

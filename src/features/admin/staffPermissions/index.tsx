@@ -88,7 +88,6 @@ export function StaffPermissionsAdminPage() {
 			setRemoving(null);
 		}
 	}, [editable]);
-	// Newest grant first: the one just made, or the one to check after a role change.
 	const sorted = [...(grants ?? [])].sort((a, b) => (b.grantedAt ?? '').localeCompare(a.grantedAt ?? ''));
 	const paged = usePaged(sorted, LIST_PAGE_SIZE);
 

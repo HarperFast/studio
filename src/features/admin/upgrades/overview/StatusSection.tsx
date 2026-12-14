@@ -28,11 +28,12 @@ function Organization({ organizationId }: { organizationId?: string | null }) {
 	return organizationId ? <OrganizationRef organizationId={organizationId} /> : <span>—</span>;
 }
 
-function Exceptions({ ids }: { ids?: unknown }) {
-	if (!Array.isArray(ids) || !ids.length) { return <>—</>; }
+function Exceptions({ ids: listed }: { ids?: unknown }) {
+	const ids = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : [];
+	if (!ids.length) { return <>—</>; }
 	return (
 		<span className="flex flex-col">
-			{ids.slice(0, EXCEPTIONS_SHOWN).map((id) => <ExceptionRef key={String(id)} exceptionId={String(id)} />)}
+			{ids.slice(0, EXCEPTIONS_SHOWN).map((id) => <ExceptionRef key={id} exceptionId={id} />)}
 			{ids.length > EXCEPTIONS_SHOWN && (
 				<span className="text-xs text-muted-foreground">and {ids.length - EXCEPTIONS_SHOWN} more</span>
 			)}
@@ -97,8 +98,8 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 								},
 								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
 								{ header: 'Plan', cell: (row) => (row.kind === 'free' ? 'Free' : row.kind === 'paid' ? 'Paid' : '—') },
-								{ header: 'Current version', cell: (row) => row.version },
-								{ header: 'Minimum', cell: (row) => row.minimum },
+								{ header: 'Current version', cell: (row) => orDash(row.version) },
+								{ header: 'Minimum', cell: (row) => orDash(row.minimum) },
 								{
 									header: 'Last upgrade',
 									wrap: 'words',
@@ -249,7 +250,7 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 							rowKey={(row) => row.version}
 							empty="No build is paused."
 							columns={[
-								{ header: 'Build', cell: (row) => row.version },
+								{ header: 'Build', cell: (row) => orDash(row.version) },
 								{ header: 'Paused', cell: (row) => formatUtc(row.pausedAt) },
 								{ header: 'By', cell: (row) => (row.pausedBy ? <StaffRef userId={row.pausedBy} /> : '—') },
 								{ header: 'Reason', wrap: 'words', cell: (row) => orDash(row.pauseReason) },

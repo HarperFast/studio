@@ -9,6 +9,7 @@ import {
 } from '@/features/admin/upgrades/staffWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { errorStatus } from '@/lib/errorStatus';
+import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
 const releasesQueryKey = ['fabric-admin', 'upgrades', 'releases'] as const;
@@ -185,6 +186,41 @@ async function readCatalog() {
 	return data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease);
 }
 
+export const majorOf = (version: string) => version.split('.')[0];
+
+/** The newest build of `version`'s major marked minimum: the oldest a cluster of that major may run. */
+export function minimumOf(releases: HarperRelease[], version: string) {
+	return releases
+		.filter((release) => release.minimum && majorOf(release.id) === majorOf(version))
+		.map((release) => release.id)
+		.sort(compareVersions)
+		.at(-1) ?? null;
+}
+
+/** The floor of `version`'s major once `version` is marked, or unmarked, minimum. */
+export const floorAfter = (releases: HarperRelease[], version: string, minimum: boolean) =>
+	minimumOf(
+		releases.filter((release) => release.id !== version).concat(minimum ? [{ id: version, minimum: true }] : []),
+		version,
+	);
+
+/** The floor a dialog said a minimum change leaves, so a save refuses once another change moved it. */
+interface FloorShown {
+	minimum: boolean;
+	shown: string | null;
+}
+
+function assertFloorAsShown(version: string, { minimum, shown }: FloorShown, catalog: HarperRelease[]) {
+	const now = floorAfter(catalog, version, minimum);
+	if (now !== shown) {
+		throw new WriteNotSent(
+			`Another minimum changed since this dialog opened: the ${majorOf(version)}.x floor would be ${
+				now ?? 'unset'
+			}, not ${shown ?? 'unset'}. Close it and open it again.`,
+		);
+	}
+}
+
 /** For each label a save gives `version`, the build holding it now: the one the save would take it from. */
 type LabelHolders = Record<string, string | null>;
 
@@ -210,12 +246,18 @@ function assertLabelsUnmoved(version: string, shown: LabelHolders, catalog: Harp
 
 export function useAddReleaseMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<ChangedRelease, Error, SessionBound & { release: NewRelease; holders?: LabelHolders }>({
-		mutationFn: async ({ session, release, holders }) => {
+	return useMutation<
+		ChangedRelease,
+		Error,
+		SessionBound & { release: NewRelease; holders?: LabelHolders; floor?: FloorShown }
+	>({
+		mutationFn: async ({ session, release, holders, floor }) => {
 			assertSameSession(session);
-			if (holders && Object.keys(holders).length) {
-				assertLabelsUnmoved(release.version, holders, await readCatalog());
+			if ((holders && Object.keys(holders).length) || floor) {
+				const catalog = await readCatalog();
 				assertSameSession(session);
+				if (holders) { assertLabelsUnmoved(release.version, holders, catalog); }
+				if (floor) { assertFloorAsShown(release.version, floor, catalog); }
 			}
 			const { data } = await apiClient.post('/Admin/HarperRelease/', release);
 			return confirmedRelease(data, release.version);
@@ -232,12 +274,18 @@ export function useChangeReleaseMutation() {
 	return useMutation<
 		ChangedRelease,
 		Error,
-		SessionBound & { version: string; change: ReleaseChange; openedWith?: HarperRelease; holders?: LabelHolders }
+		SessionBound & {
+			version: string;
+			change: ReleaseChange;
+			openedWith?: HarperRelease;
+			holders?: LabelHolders;
+			floor?: FloorShown;
+		}
 	>({
-		mutationFn: async ({ session, version, change, openedWith, holders }) => {
+		mutationFn: async ({ session, version, change, openedWith, holders, floor }) => {
 			assertSameSession(session);
-			// One read covers both checks where labels move, so nothing lands between them.
-			const catalog = holders && Object.keys(holders).length ? await readCatalog() : undefined;
+			// One read covers every check where a save reaches other rows, so nothing lands between them.
+			const catalog = (holders && Object.keys(holders).length) || floor ? await readCatalog() : undefined;
 			if (openedWith) {
 				const latest = catalog ? catalog.find((release) => release.id === version) : await readRelease(version);
 				assertSameSession(session);
@@ -247,6 +295,7 @@ export function useChangeReleaseMutation() {
 				assertSameSession(session);
 				assertLabelsUnmoved(version, holders, catalog);
 			}
+			if (floor && catalog) { assertFloorAsShown(version, floor, catalog); }
 			const { data } = await apiClient.patch(releasePath(version), change);
 			return confirmedRelease(data, version, change.rollbackStages === true);
 		},
