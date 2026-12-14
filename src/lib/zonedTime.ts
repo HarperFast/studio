@@ -143,6 +143,22 @@ export function formatZonedDateTime(value: number | string | Date, timeZone: str
 	})`;
 }
 
+/**
+ * `formatZonedDateTime` split where its date ends, `['Tue, Feb 16, 2027', '9:00 AM (UTC−05:00)']`, for a narrow cell
+ * that shows it on two lines.
+ */
+export function formatZonedDateTimeLines(value: number | string | Date, timeZone: string): [string, string] {
+	const instant = toInstant(value);
+	if (!Number.isFinite(instant)) { return ['—', '']; }
+	const parts = displayFormatter('dateTime', timeZone).formatToParts(instant);
+	const timeStart = parts.findIndex((part) => part.type === 'hour' || part.type === 'dayPeriod');
+	if (timeStart < 0) { return [formatZonedDateTime(instant, timeZone), '']; }
+	let dateEnd = timeStart;
+	while (dateEnd > 0 && parts[dateEnd - 1].type === 'literal') { dateEnd--; }
+	// The time of day from `format`, as everywhere else: `formatToParts` keeps the narrow space V8's `format` drops.
+	return [parts.slice(0, dateEnd).map((part) => part.value).join(''), formatZonedTimeOfDay(instant, timeZone)];
+}
+
 /** `1:30 AM (UTC−04:00)`, for telling apart the two occurrences of a repeated wall time. */
 export function formatZonedTimeOfDay(value: number | string | Date, timeZone: string): string {
 	const instant = toInstant(value);

@@ -3,6 +3,7 @@ import {
 	formatOffset,
 	formatZonedDate,
 	formatZonedDateTime,
+	formatZonedDateTimeLines,
 	formatZonedTimeOfDay,
 	offsetMinutes,
 	resolveWallTime,
@@ -101,6 +102,18 @@ describe('formatting', () => {
 	it('shows the weekday, date, year, time and offset', () => {
 		expect(formatZonedDateTime('2027-02-16T14:00:00Z', NEW_YORK)).toBe('Tue, Feb 16, 2027, 9:00 AM (UTC−05:00)');
 		expect(formatZonedDateTime('2027-02-16T14:00:00Z', 'UTC')).toBe('Tue, Feb 16, 2027, 2:00 PM (UTC+00:00)');
+	});
+
+	it('splits a time into its date and its time of day, with nothing lost', () => {
+		expect(formatZonedDateTimeLines('2027-02-16T14:00:00Z', NEW_YORK)).toEqual([
+			'Tue, Feb 16, 2027',
+			'9:00 AM (UTC−05:00)',
+		]);
+		expect(formatZonedDateTimeLines('2027-11-07T06:30:00Z', NEW_YORK)).toEqual([
+			'Sun, Nov 7, 2027',
+			'1:30 AM (UTC−05:00)',
+		]);
+		expect(formatZonedDateTimeLines('not a date', NEW_YORK)).toEqual(['—', '']);
 	});
 
 	it('tells the two occurrences of a repeated time apart by offset', () => {
