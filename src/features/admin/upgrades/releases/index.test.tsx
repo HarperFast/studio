@@ -536,4 +536,13 @@ describe('ReleasesAdminPage', () => {
 		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
 		expect(within(dialog).getByText(/build a cluster may be created with or updated to is no longer set/)).toBeTruthy();
 	});
+
+	it('says a paused build cannot take stable even when no other build holds it', async () => {
+		granted.add('upgradePolicy:manage');
+		listAnswer = async () => ({ data: [{ ...RELEASES[0], names: [], stable: false }, RELEASES[1]] });
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Labels and flags');
+		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
+		expect(within(dialog).getByText(/A paused build cannot become the default for new clusters/)).toBeTruthy();
+	});
 });

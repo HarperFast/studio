@@ -86,11 +86,11 @@ function releaseEffects(
 			.filter((release) => release.id !== version && (release.names ?? []).includes(name))
 			.map((release) => release.id)
 			.sort();
-		if (!holders.length) { continue; }
 		if (name === 'stable' && releases.find((release) => release.id === version)?.pausedAt) {
 			effects.push('A paused build cannot become the default for new clusters; Central Manager refuses this save.');
 			continue;
 		}
+		if (!holders.length) { continue; }
 		// Central manager marks the default it serves `stable: true`; only taking the label off that build moves it.
 		const takesDefault = name === 'stable'
 			&& releases.some((release) => release.stable === true && holders.includes(release.id));
