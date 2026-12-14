@@ -39,7 +39,7 @@ import { currentUtcMonth, upgradePlanQueryOptions } from '@/features/admin/upgra
 import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
-import { ReactNode, useId, useRef, useState } from 'react';
+import { ReactNode, useId, useMemo, useRef, useState } from 'react';
 
 type Safety = 'unknown' | 'safe' | 'unsafe';
 const toSafety = (value?: boolean | null): Safety => (value === true ? 'safe' : value === false ? 'unsafe' : 'unknown');
@@ -521,20 +521,23 @@ interface StageCandidate {
  */
 function useStageCandidates(version: string, enabled: boolean) {
 	const { data: plan, isError } = useQuery({ ...upgradePlanQueryOptions(currentUtcMonth()), enabled });
-	const candidates = new Map<string, StageCandidate>();
-	for (const cycle of plan?.cycles ?? []) {
-		if (cycle.dryRun) { continue; }
-		for (const upgrade of cycle.upgrades) {
-			if (upgrade.role === 'stage' && upgrade.status === 'done' && upgrade.toVersion === version) {
-				candidates.set(upgrade.clusterId, {
-					clusterId: upgrade.clusterId,
-					organizationId: upgrade.organizationId ?? cycle.organizationId,
-				});
+	const candidates = useMemo(() => {
+		const byCluster = new Map<string, StageCandidate>();
+		for (const cycle of plan?.cycles ?? []) {
+			if (cycle.dryRun) { continue; }
+			for (const upgrade of cycle.upgrades) {
+				if (upgrade.role === 'stage' && upgrade.status === 'done' && upgrade.toVersion === version) {
+					byCluster.set(upgrade.clusterId, {
+						clusterId: upgrade.clusterId,
+						organizationId: upgrade.organizationId ?? cycle.organizationId,
+					});
+				}
 			}
 		}
-	}
+		return byCluster;
+	}, [plan, version]);
 	// A read not answered yet, paused offline say, is no evidence that nothing is eligible.
-	return { candidates: [...candidates.values()], isLoading: enabled && !plan && !isError, isError };
+	return { candidates, isLoading: enabled && !plan && !isError, isError };
 }
 
 export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose }: {
@@ -570,8 +573,7 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 			<StageRollbackResult
 				version={release.id}
 				rollback={result.stageRollback}
-				organizationOf={(clusterId) =>
-					stages.candidates.find((candidate) => candidate.clusterId === clusterId)?.organizationId ?? null}
+				organizationOf={(clusterId) => stages.candidates.get(clusterId)?.organizationId ?? null}
 				onClose={onClose}
 			/>
 		);
@@ -632,7 +634,7 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 								Couldn't read this month's plan; Central Manager decides at the pause.
 							</p>
 						)
-						: stages.candidates.length === 0
+						: stages.candidates.size === 0
 						? (
 							<p>
 								<strong>None eligible:</strong> this month's plan shows no stage cluster finished on {release.id}.
@@ -641,16 +643,16 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 						: (
 							<>
 								<p>
-									This month's plan shows {stages.candidates.length}{' '}
+									This month's plan shows {stages.candidates.size}{' '}
 									that finished on it; Central Manager decides each again at the pause.
 								</p>
 								<ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="Stage clusters in scope">
-									{stages.candidates.slice(0, LISTED_CLUSTERS).map((candidate) => (
+									{[...stages.candidates.values()].slice(0, LISTED_CLUSTERS).map((candidate) => (
 										<li key={candidate.clusterId}>
 											<ClusterRef organizationId={candidate.organizationId} clusterId={candidate.clusterId} />
 										</li>
 									))}
-									<MoreLine count={stages.candidates.length - LISTED_CLUSTERS} />
+									<MoreLine count={stages.candidates.size - LISTED_CLUSTERS} />
 								</ul>
 							</>
 						)}
