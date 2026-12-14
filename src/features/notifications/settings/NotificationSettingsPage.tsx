@@ -123,10 +123,11 @@ function SettingsForm({
 	const save = useMutation({
 		// The one-time signing secret goes straight to the caller's state, never into the mutation's data.
 		mutationFn: async () => {
-			// CM's PUT replaces both fields, so a field the admin left alone goes as last read, not as first shown: another
-			// admin's change to it since then survives this save.
-			const latest = queryClient.getQueryData<NotificationSettings>(notificationSettingsQueryKey(organizationId))
-				?? shown;
+			// CM's PUT replaces both fields, so a field the admin left alone goes as CM holds it now, read just before the
+			// save, not as first shown: another admin's change to it since then survives this save.
+			const latest = await queryClient
+				.fetchQuery({ ...notificationSettingsQueryOptions(organizationId, true), staleTime: 0 })
+				.catch(() => null) ?? shown;
 			const emailsEdited = emails.join('\n') !== shown.emails.join('\n');
 			const urlEdited = webhookUrl !== (shown.webhookUrl ?? '');
 			const url = (urlEdited ? webhookUrl.trim() : latest.webhookUrl) || null;
@@ -149,8 +150,13 @@ function SettingsForm({
 		onSuccess: async (saved) => {
 			// Again: a read that started while the save was out would answer with what it replaced.
 			await queryClient.cancelQueries({ queryKey: notificationSettingsQueryKey(organizationId) });
-			queryClient.setQueryData(notificationSettingsQueryKey(organizationId), saved);
-			showStored(saved);
+			// A save that answers late never replaces a newer record read since.
+			const cached = queryClient.getQueryData<NotificationSettings>(notificationSettingsQueryKey(organizationId));
+			const older = Date.parse(saved.updatedAt ?? '') < Date.parse(cached?.updatedAt ?? '');
+			if (!older) {
+				queryClient.setQueryData(notificationSettingsQueryKey(organizationId), saved);
+				showStored(saved);
+			}
 			setRotate(false);
 		},
 	});
