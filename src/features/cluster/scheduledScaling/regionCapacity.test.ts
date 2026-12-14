@@ -30,6 +30,13 @@ describe('buildRegionRows', () => {
 		]);
 	});
 
+	it('offers only the tiers the plan allows', () => {
+		const { rows: [row] } = buildRegionRows([{ planId: 'narrow', regionId: 'us-low' }], lookup, [
+			{ id: 'narrow', allowedRegionIds: ['us-low', 'us-lowest'] },
+		]);
+		expect(row.tiers.map((tier) => tier.regionId)).toEqual(['us-low', 'us-lowest']);
+	});
+
 	it('never offers a smaller tier', () => {
 		const { rows: [row] } = buildRegionRows([{ planId: 'p', regionId: 'us-lower' }], lookup);
 		expect(row.tiers.map((tier) => tier.regionId)).toEqual(['us-lower', 'us-lowest']);

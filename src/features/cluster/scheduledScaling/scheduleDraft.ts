@@ -157,7 +157,10 @@ export function refineScheduleDraft(values: ScheduleFormValues, ctx: z.Refinemen
 		rules,
 		'Choose when you need the extra capacity.',
 	);
-	const unchanged = capacity !== undefined && saved && Date.parse(saved.capacityNeededBy) === capacity;
+	// Compared as the form shows it: a saved time with seconds is unchanged while its wall time and occurrence are.
+	const savedCapacity = saved && wallTimeFields(saved.capacityNeededBy, rules.timeZone);
+	const unchanged = capacity !== undefined && !!savedCapacity && savedCapacity.wall === values.capacityNeededBy
+		&& savedCapacity.occurrence === values.capacityOccurrence;
 	if (capacity !== undefined && !unchanged && capacity < now + hoursToMs(limits.minNoticeHours)) {
 		ctx.addIssue({
 			code: 'custom',

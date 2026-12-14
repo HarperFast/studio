@@ -365,6 +365,7 @@ export function ScheduleView({
 	displayZone,
 	zoneLine,
 	rates,
+	canPlan,
 	onEdit,
 	onReplan,
 	onCreate,
@@ -377,6 +378,8 @@ export function ScheduleView({
 	displayZone: string;
 	zoneLine: ReactNode;
 	rates: { current: string; planned: string } | null;
+	/** The cluster's regions are known well enough to open a draft. */
+	canPlan: boolean;
 	onEdit: () => void;
 	onReplan: () => void;
 	onCreate: () => void;
@@ -434,7 +437,7 @@ export function ScheduleView({
 					</AlertTitle>
 					{allowed('edit') && (
 						<AlertDescription>
-							<Button size="sm" className="mt-2" onClick={onReplan}>Re-plan scale-up</Button>
+							<Button size="sm" className="mt-2" disabled={!canPlan} onClick={onReplan}>Re-plan scale-up</Button>
 						</AlertDescription>
 					)}
 				</Alert>
@@ -490,12 +493,13 @@ export function ScheduleView({
 								key={name}
 								variant={name === 'cancel' || name === 'removeScaleDown' ? 'destructiveOutline' : 'outline'}
 								size="sm"
+								disabled={name === 'edit' && !canPlan}
 								onClick={onAction[name]}
 							>
 								{label}
 							</Button>
 						))}
-						{over && <Button size="sm" onClick={onCreate}>Schedule a scale-up</Button>}
+						{over && <Button size="sm" disabled={!canPlan} onClick={onCreate}>Schedule a scale-up</Button>}
 					</div>
 					{reasons.length > 0 && (
 						<ul className="grid gap-1 text-sm text-muted-foreground">
@@ -512,7 +516,7 @@ export function ScheduleView({
 						<TableHeader>
 							<TableRow>
 								<TableHead>Region</TableHead>
-								<TableHead>Current capacity</TableHead>
+								<TableHead>Before scale-up</TableHead>
 								<TableHead>Capacity after scale-up</TableHead>
 								<TableHead>Capacity after scale-down</TableHead>
 							</TableRow>

@@ -302,7 +302,7 @@ export function ScheduleForm({
 			staleTime: 0,
 			networkMode: 'always',
 		});
-		const live = buildRegionRows(cluster.plans ?? [], lookup);
+		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes);
 		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 	};
 

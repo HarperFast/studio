@@ -65,6 +65,14 @@ describe('refineScheduleDraft', () => {
 		expect(problems(draft({ capacityNeededBy: '2027-02-11T06:00', afterBusyPeriod: 'keep' }), saved)).toEqual({});
 	});
 
+	it('takes a saved time with seconds as unchanged while its wall time is', () => {
+		const saved = { capacityNeededBy: '2027-02-11T11:00:30.000Z', scaleDownAt: null };
+		expect(problems(draft({ capacityNeededBy: '2027-02-11T06:00', afterBusyPeriod: 'keep' }), saved)).toEqual({});
+		expect(problems(draft({ capacityNeededBy: '2027-02-11T06:01', afterBusyPeriod: 'keep' }), saved)).toEqual({
+			capacityNeededBy: 'Choose a time at least 24 hours from now.',
+		});
+	});
+
 	it('holds the scale-down to the gap the limits ask for', () => {
 		expect(problems(draft({ scaleDownAt: '2027-02-17T08:59' }))).toEqual({
 			scaleDownAt: 'Start scaling down at least 24 hours after the capacity is needed.',

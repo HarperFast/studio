@@ -378,8 +378,11 @@ rest of Studio reads and fails closed on a body it can't read (an error state, n
   repeated one asks which occurrence (`OccurrenceChoice`) rather than shifting. An edit that leaves a time alone sends
   the saved instant itself (`buildScheduleWrite`).
 - **A write that lost its answer is confirmed only by a read holding exactly what it sent** (`settleScheduleWrite`,
-  `scheduleHolds`), never by a moved revision or a schedule merely existing: those may be someone else's save. A read
+  `scheduleHolds`), never by a moved revision or a schedule merely existing: those may be someone else's save. A
+  create counts only as a new schedule, and a write answered with a body Studio can't read counts as a lost answer. A read
   still at the base offers a retry, which is safe because every write is conditional (`revision` on PATCH and DELETE,
   one schedule per cluster on POST), so a late first attempt turns the retry into a refusal, not a second write.
-- **A read never resets a draft.** The form takes its defaults once; a stale revision re-bases only the fields the
-  person left untouched (`rebaseDraft`), lists what changed, and unticks the acknowledgement.
+- **A read never resets a draft, and a draft never writes over what moved.** The form takes its defaults once; a
+  stale revision re-bases only the fields the person left untouched (`rebaseDraft`), lists what changed, and unticks
+  the acknowledgement. The pre-save read also re-reads the cluster, and a draft whose capacity moved can't be saved:
+  it sends the full region plans. A confirmation dialog acts on the schedule it showed (`useConfirmedSnapshot`).

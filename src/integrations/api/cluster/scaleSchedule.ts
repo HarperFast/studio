@@ -177,15 +177,21 @@ function asOptionalInstant(value: unknown, what: string): string | null {
 	return value == null ? null : asInstant(value, what);
 }
 
+function asArray(value: unknown, what: string): unknown[] {
+	if (!Array.isArray(value)) {
+		throw new ScaleScheduleParseError(`${what} is missing`);
+	}
+	return value;
+}
+
+// A plan set read as empty would be written back as empty, so a missing one fails rather than defaulting.
 function parseRegionPlans(value: unknown, what: string): ScheduledRegionPlan[] {
-	if (!Array.isArray(value)) { return []; }
-	return value.map((entry, index) => {
+	return asArray(value, what).map((entry, index) => {
 		const plan = asObject(entry, `${what}[${index}]`);
-		const quantity = plan.quantity;
 		return {
 			planId: asString(plan.planId, `${what}[${index}].planId`),
 			regionId: asString(plan.regionId, `${what}[${index}].regionId`),
-			...(typeof quantity === 'number' ? { quantity } : {}),
+			...(plan.quantity == null ? {} : { quantity: asNumber(plan.quantity, `${what}[${index}].quantity`) }),
 		};
 	});
 }
@@ -216,7 +222,7 @@ function parseSchedule(value: unknown): ScaleSchedule {
 		cancelledAt: asOptionalInstant(schedule.cancelledAt, 'cancelledAt'),
 		regionPlans: parseRegionPlans(schedule.regionPlans, 'regionPlans'),
 		basePlans: parseRegionPlans(schedule.basePlans, 'basePlans'),
-		regions: (Array.isArray(schedule.regions) ? schedule.regions : []).map((entry, index) => {
+		regions: asArray(schedule.regions, 'regions').map((entry, index) => {
 			const region = asObject(entry, `regions[${index}]`);
 			return {
 				regionId: asString(region.regionId, `regions[${index}].regionId`),

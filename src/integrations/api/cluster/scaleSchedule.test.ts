@@ -93,6 +93,15 @@ describe('parseScaleScheduleRead', () => {
 		['a revision that is not a number', { ...wire, schedule: { ...wireSchedule, revision: '7' } }],
 		['a time that is not a time', { ...wire, schedule: { ...wireSchedule, capacityNeededBy: 'soon' } }],
 		['a region plan without a region', { ...wire, schedule: { ...wireSchedule, regionPlans: [{ planId: 'p' }] } }],
+		['no region plans, which an edit would write back as none', {
+			...wire,
+			schedule: { ...wireSchedule, regionPlans: undefined },
+		}],
+		['no regions', { ...wire, schedule: { ...wireSchedule, regions: undefined } }],
+		['units that are not a number', {
+			...wire,
+			schedule: { ...wireSchedule, basePlans: [{ planId: 'p', regionId: 'oreg-a', quantity: 'two' }] },
+		}],
 	])('fails closed on %s', (_what, body) => {
 		expect(() => parseScaleScheduleRead(body)).toThrow(ScaleScheduleParseError);
 	});
