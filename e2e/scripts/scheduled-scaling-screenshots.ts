@@ -15,10 +15,9 @@
 import { type BrowserContext, chromium, type Page, type Route } from '@playwright/test';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { createServer } from 'node:net';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 
 const e2eDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.dirname(e2eDir);
@@ -260,29 +259,14 @@ async function openPage(context: BrowserContext, appOrigin: string): Promise<Pag
 	return page;
 }
 
-function freePort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const server = createServer();
-		server.once('error', reject);
-		server.listen(0, '127.0.0.1', () => {
-			const address = server.address();
-			server.close(() => typeof address === 'object' && address ? resolve(address.port) : reject(new Error('no port')));
-		});
-	});
-}
-
-/** The app's own dev server, with this run's settings ahead of anything in `.env.local`. */
-async function startDevServer(port: number): Promise<ChildProcess> {
+/**
+ * The app's own dev server, with this run's settings ahead of anything in `.env.local`. Vite picks a free port and
+ * prints the address it bound: that line, from this child, is the only readiness signal another listener can't fake.
+ */
+async function startDevServer(): Promise<{ server: ChildProcess; origin: string }> {
 	const server = spawn(
 		process.execPath,
-		[
-			path.join(repoRoot, 'node_modules/vite/bin/vite.js'),
-			'--host',
-			'127.0.0.1',
-			'--port',
-			String(port),
-			'--strictPort',
-		],
+		[path.join(repoRoot, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1'],
 		{
 			cwd: repoRoot,
 			env: {
@@ -295,31 +279,36 @@ async function startDevServer(port: number): Promise<ChildProcess> {
 		},
 	);
 	let output = '';
-	server.stdout?.on('data', (chunk) => {
-		output += chunk;
-	});
-	server.stderr?.on('data', (chunk) => {
-		output += chunk;
-	});
-	const deadline = Date.now() + 120_000;
-	while (Date.now() < deadline) {
-		if (server.exitCode !== null) {
-			throw new Error(
-				`The dev server stopped before it answered (did \`pnpm install\` run in the repo root?):\n${output}`,
-			);
-		}
-		try {
-			// Vite's own client, and only while this child still runs: another listener that took the port answers
-			// neither way, and Vite under `--strictPort` exits rather than share it.
-			const probe = await fetch(`http://127.0.0.1:${port}/@vite/client`, { signal: AbortSignal.timeout(2_000) });
-			if (probe.ok && server.exitCode === null) { return server; }
-		} catch {
-			// Not listening yet, or this probe stalled.
-		}
-		await sleep(250);
+	try {
+		const origin = await new Promise<string>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				reject(new Error(`The dev server didn't start within two minutes:\n${output}`));
+			}, 120_000);
+			server.stdout?.on('data', (chunk) => {
+				output += chunk;
+				const local = stripVTControlCharacters(output).match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/);
+				if (local) {
+					clearTimeout(timer);
+					resolve(local[1]);
+				}
+			});
+			server.stderr?.on('data', (chunk) => {
+				output += chunk;
+			});
+			server.once('exit', () => {
+				clearTimeout(timer);
+				reject(
+					new Error(
+						`The dev server stopped before it started (did \`pnpm install\` run in the repo root?):\n${output}`,
+					),
+				);
+			});
+		});
+		return { server, origin };
+	} catch (error) {
+		server.kill();
+		throw error;
 	}
-	server.kill();
-	throw new Error(`The dev server didn't answer within two minutes:\n${output}`);
 }
 
 async function takeScreenshots(appOrigin: string) {
@@ -484,12 +473,11 @@ async function takeScreenshots(appOrigin: string) {
 }
 
 mkdirSync(outDir, { recursive: true });
-const port = await freePort();
-console.log(`Starting the dev server on port ${port} with Scheduled scaling on…`);
-const devServer = await startDevServer(port);
+console.log('Starting the dev server with Scheduled scaling on…');
+const { server: devServer, origin } = await startDevServer();
 try {
 	console.log(`Writing to ${path.relative(process.cwd(), outDir) || '.'}:`);
-	await takeScreenshots(`http://127.0.0.1:${port}`);
+	await takeScreenshots(origin);
 	if (unanswered.size) {
 		console.warn(`\nControl plane requests answered 404 (no fixture): ${[...unanswered].sort().join(', ')}`);
 	}
