@@ -331,13 +331,15 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 				<Form {...form}>
 					<form noValidate className="grid gap-4" onSubmit={form.handleSubmit(save)}>
 						{zoneLine}
-						<ScaleDownFields
-							capacityInstant={Date.parse(schedule.capacityNeededBy)}
-							limits={limits}
-							timeZone={timeZone}
-							displayZone={displayZone}
-							refusal={null}
-						/>
+						<fieldset disabled={action.sending} className="contents">
+							<ScaleDownFields
+								capacityInstant={Date.parse(schedule.capacityNeededBy)}
+								limits={limits}
+								timeZone={timeZone}
+								displayZone={displayZone}
+								refusal={null}
+							/>
+						</fieldset>
 						<ActionMessage message={action.message} changes={action.changes} />
 						<DialogFooter>
 							<Button type="button" variant="ghost" disabled={action.sending} onClick={onClose}>Close</Button>
