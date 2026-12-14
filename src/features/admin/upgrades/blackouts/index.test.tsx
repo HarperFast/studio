@@ -18,6 +18,7 @@ let granted = new Set<string>();
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch, post } }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: (permission: string) => granted.has(permission) }));
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn(), dismiss: vi.fn() } }));
+vi.mock('@tanstack/react-router', () => import('@/features/admin/testing/routerMock'));
 
 import { BlackoutsAdminPage } from './index';
 
@@ -48,6 +49,7 @@ const PAST = {
 };
 
 let current: Record<string, unknown>;
+let listed: unknown[];
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
@@ -60,8 +62,9 @@ beforeEach(() => {
 	granted = new Set(['upgrade:read']);
 	for (const mock of [get, patch, post, toastError]) { mock.mockReset(); }
 	current = { 'ubl-1': FREEZE, 'ubl-0': PAST };
+	listed = [PAST, FREEZE];
 	get.mockImplementation((url: string) => {
-		if (url === '/Admin/UpgradeBlackout/') { return Promise.resolve({ data: [PAST, FREEZE] }); }
+		if (url === '/Admin/UpgradeBlackout/') { return Promise.resolve({ data: listed }); }
 		const one = url.match(/^\/Admin\/UpgradeBlackout\/(.+)$/);
 		if (one && current[one[1]]) { return Promise.resolve({ data: current[one[1]] }); }
 		return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -92,10 +95,37 @@ describe('BlackoutsAdminPage', () => {
 		renderPage();
 		const freeze = await screen.findByRole('row', { name: 'Winter freeze' });
 		expect(within(freeze).getByText('2099-12-20 00:00 UTC')).toBeTruthy();
-		expect(within(freeze).getByText('upcoming')).toBeTruthy();
-		expect(within(screen.getByRole('row', { name: 'Old' })).getByText('over')).toBeTruthy();
+		expect(within(freeze).getByText('Upcoming')).toBeTruthy();
+		expect(screen.queryByRole('row', { name: 'Old' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Over or ended (1)' }));
+		expect(within(await screen.findByRole('row', { name: 'Old' })).getByText('Over')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /New blackout/ })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'End' })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^End/ })).toBeNull();
+	});
+
+	it('shows what is in force and ahead first, pages the history behind a filter, and offers no change on it', async () => {
+		granted.add('upgradePolicy:manage');
+		listed = [
+			FREEZE,
+			...Array.from({ length: 30 }, (_, index) => ({
+				...PAST,
+				id: `ubl-old-${index}`,
+				startsAt: `2020-01-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`,
+				endsAt: `2020-01-${String(index + 1).padStart(2, '0')}T12:00:00.000Z`,
+				reason: `Old freeze ${index}, a long reason that keeps going so the column has to wrap at word boundaries`,
+			})),
+		];
+		renderPage();
+		expect(await screen.findByRole('row', { name: 'Winter freeze' })).toBeTruthy();
+		expect(screen.getAllByRole('row')).toHaveLength(2);
+		fireEvent.click(screen.getByRole('button', { name: 'Over or ended (30)' }));
+		expect(await screen.findByRole('row', { name: /Old freeze 29,/ })).toBeTruthy();
+		expect(screen.getByText('1–25 of 30')).toBeTruthy();
+		expect(screen.queryByRole('row', { name: /Old freeze 0,/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Change the blackout/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^End the blackout/ })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		expect(await screen.findByRole('row', { name: /Old freeze 0,/ })).toBeTruthy();
 	});
 
 	it('enters a blackout, read as UTC, and shows a refused range as sent', async () => {
@@ -106,7 +136,7 @@ describe('BlackoutsAdminPage', () => {
 		const dialog = await screen.findByRole('dialog');
 		fireEvent.change(within(dialog).getByLabelText('Starts (UTC)'), { target: { value: '2027-12-20T00:00' } });
 		fireEvent.change(within(dialog).getByLabelText('Ends (UTC)'), { target: { value: '2029-01-05T00:00' } });
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: ' Long freeze ' } });
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: ' Long freeze ' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Enter blackout' }));
 		});
@@ -126,7 +156,7 @@ describe('BlackoutsAdminPage', () => {
 		const dialog = await screen.findByRole('dialog');
 		fireEvent.change(within(dialog).getByLabelText('Starts (UTC)'), { target: { value: '2027-12-20T00:00' } });
 		fireEvent.change(within(dialog).getByLabelText('Ends (UTC)'), { target: { value: '2027-12-19T00:00' } });
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'x' } });
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'x' } });
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Enter blackout' }));
 		expect(await within(dialog).findByText('The end must be after the start.')).toBeTruthy();
 		expect(post).not.toHaveBeenCalled();
@@ -137,9 +167,14 @@ describe('BlackoutsAdminPage', () => {
 		patch.mockResolvedValue({ data: { ...FREEZE, endsAt: '2100-01-10T00:00:00.000Z' } });
 		renderPage();
 		fireEvent.click(
-			within(await screen.findByRole('row', { name: 'Winter freeze' })).getByRole('button', { name: 'Change' }),
+			within(await screen.findByRole('row', { name: 'Winter freeze' })).getByRole('button', {
+				name: /^Change the blackout/,
+			}),
 		);
 		const dialog = await screen.findByRole('dialog');
+		expect((within(dialog).getByRole('button', { name: 'No changes to save' }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
 		fireEvent.change(within(dialog).getByLabelText('Ends (UTC)'), { target: { value: '2100-01-10T00:00' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -152,11 +187,13 @@ describe('BlackoutsAdminPage', () => {
 		granted.add('upgradePolicy:manage');
 		renderPage();
 		fireEvent.click(
-			within(await screen.findByRole('row', { name: 'Winter freeze' })).getByRole('button', { name: 'Change' }),
+			within(await screen.findByRole('row', { name: 'Winter freeze' })).getByRole('button', {
+				name: /^Change the blackout/,
+			}),
 		);
 		const dialog = await screen.findByRole('dialog');
 		current['ubl-1'] = { ...FREEZE, endedAt: '2026-12-14T00:00:00.000Z' };
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'Winter freeze, extended' } });
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Winter freeze, extended' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 		});
@@ -169,11 +206,18 @@ describe('BlackoutsAdminPage', () => {
 		patch.mockResolvedValue({ data: { ...FREEZE, endedAt: '2026-12-14T00:00:00.000Z' } });
 		renderPage();
 		fireEvent.click(
-			within(await screen.findByRole('row', { name: 'Winter freeze' })).getByRole('button', { name: 'End' }),
+			within(await screen.findByRole('row', { name: 'Winter freeze' })).getByRole('button', {
+				name: 'End the blackout 2099-12-20 00:00 UTC to 2100-01-05 00:00 UTC',
+			}),
 		);
 		const dialog = await screen.findByRole('alertdialog');
+		expect(within(dialog).getByText(/Winter freeze/)).toBeTruthy();
+		expect(within(dialog).getByText('2099-12-20 00:00 UTC')).toBeTruthy();
+		const end = within(dialog).getByRole('button', { name: 'End the blackout' });
+		expect(end.className).toMatch(/bg-red-600/);
+		expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'End now' }));
+			fireEvent.click(end);
 		});
 		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeBlackout/ubl-1', { end: true });
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());

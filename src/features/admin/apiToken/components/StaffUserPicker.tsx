@@ -16,6 +16,8 @@ interface StaffUserPickerProps {
 	self: StaffUserSummary;
 	id?: string;
 	disabled?: boolean;
+	/** The accessible name of the button that clears the choice. */
+	clearLabel?: string;
 }
 
 export function formatStaffUserLabel(user: StaffUserSummary, selfId: string): string {
@@ -24,7 +26,9 @@ export function formatStaffUserLabel(user: StaffUserSummary, selfId: string): st
 	return user.id === selfId ? `${who} — you` : who;
 }
 
-export function StaffUserPicker({ value, onChange, self, id, disabled }: StaffUserPickerProps) {
+export function StaffUserPicker(
+	{ value, onChange, self, id, disabled, clearLabel = 'Change owner' }: StaffUserPickerProps,
+) {
 	const listboxId = useId();
 	const queryClient = useQueryClient();
 	const [prefix, setPrefix] = useState('');
@@ -85,7 +89,7 @@ export function StaffUserPicker({ value, onChange, self, id, disabled }: StaffUs
 					size="icon"
 					variant="ghost"
 					className="shrink-0"
-					aria-label="Change owner"
+					aria-label={clearLabel}
 					disabled={disabled}
 					onClick={() => onChange(null)}
 				>

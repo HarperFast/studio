@@ -9,6 +9,7 @@ import {
 	AlertDialogTitle,
 } from '@/components/ui/alertDialog';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/buttonVariants';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
 	Dialog,
@@ -28,11 +29,16 @@ import {
 	useLinkOrganizationMutation,
 	useUnlinkOrganizationMutation,
 } from '@/features/admin/organizations/organizationsAdminApi';
+import { ClusterRef, IdLine, useNamedOrganization } from '@/features/admin/upgrades/components/EntityRefs';
+import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/components/Pager';
 import {
+	ACTIONS_HEADER,
 	RefreshFailedNotice,
 	refusedOutright,
-	ReportSection,
+	ReportColumn,
+	ReportTable,
 } from '@/features/admin/upgrades/components/ReportSection';
+import { NamedCluster, NamedOrganization } from '@/features/admin/upgrades/entityNames';
 import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
@@ -41,10 +47,16 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 
-export function LinksCard({ organizationId, canLink }: { organizationId: string; canLink: boolean }) {
-	const { data: links, isLoading, isError, error } = useQuery(organizationLinksQueryOptions(organizationId));
+export function LinksCard({ organizationId, organizationName, canLink }: {
+	organizationId: string;
+	organizationName: string | null;
+	canLink: boolean;
+}) {
+	const query = useQuery(organizationLinksQueryOptions(organizationId));
+	const { data: links, isLoading, isError, error } = query;
 	const [linking, setLinking] = useState(false);
 	const [unlinking, setUnlinking] = useState<OrganizationLink | null>(null);
+	const headingId = useId();
 	const refused = isError && refusedOutright(error);
 	// A refused account's dialog is closed for good, not hidden until the refusal clears.
 	useEffect(() => {
@@ -53,73 +65,125 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 			setUnlinking(null);
 		}
 	}, [refused, canLink]);
+	const sorted = [...(links ?? [])].sort((a, b) =>
+		(a.organizationName ?? '\uffff').localeCompare(b.organizationName ?? '\uffff') || a.id.localeCompare(b.id)
+	);
+	const paged = usePaged(sorted, LIST_PAGE_SIZE);
+	const columns: ReportColumn<OrganizationLink>[] = [
+		{
+			header: 'Organization',
+			cell: (link) =>
+				link.organizationName == null
+					? (
+						<span className="block">
+							<span className="block text-muted-foreground italic">Deleted organization</span>
+							<IdLine id={link.organizationId} />
+						</span>
+					)
+					: (
+						<span className="block">
+							<Link
+								to="/admin/organizations/$organizationId"
+								params={{ organizationId: link.organizationId }}
+								className="text-primary hover:underline dark:text-white"
+							>
+								{link.organizationName}
+							</Link>
+							<IdLine id={link.organizationId} />
+						</span>
+					),
+		},
+		{ header: 'Linked', cell: (link) => formatUtc(link.createdAt) },
+		...(canLink
+			? [{
+				header: ACTIONS_HEADER,
+				align: 'end' as const,
+				cell: (link: OrganizationLink) => (
+					<Button
+						variant="destructiveGhost"
+						size="sm"
+						aria-label={`Unlink ${link.organizationName ?? link.organizationId}`}
+						onClick={() => setUnlinking(link)}
+					>
+						Unlink
+					</Button>
+				),
+			}]
+			: []),
+	];
 
 	return (
 		<Card>
-			<CardHeader className="flex flex-row items-start justify-between gap-3">
+			<CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 				<div className="space-y-1.5">
-					<CardTitle>Linked organizations</CardTitle>
+					<CardTitle id={headingId}>Linked organizations</CardTitle>
 					<CardDescription>
 						A cluster in a linked organization can be the stage of one of this organization's clusters, or the other way
-						round. Only staff link organizations.
+						round. Only staff link organizations. Sorted by name.
 					</CardDescription>
 				</div>
 				{canLink && !refused && (
-					<Button variant="outline" onClick={() => setLinking(true)}>
+					<Button
+						variant="outline"
+						className="shrink-0 self-start"
+						onClick={() => setLinking(true)}
+					>
 						Link an organization
 					</Button>
 				)}
 			</CardHeader>
-			<CardContent>
+			<CardContent className="space-y-2">
 				{isLoading
 					? <Skeleton className="h-16 w-full" />
 					: isError && (!links || refusedOutright(error))
-					? <AdminLoadError what="the organization's links" error={error} permissions={['org:read']} />
+					? <AdminLoadError what="the organization's links" error={error} permissions={['org:read']} query={query} />
 					: links && (
 						<>
-							{isError && <RefreshFailedNotice what="the links" />}
-							<ReportSection
-								title="Links"
-								rows={links}
-								rowKey={(link) => link.id}
-								empty="Not linked to any organization."
-								columns={[
-									{
-										header: 'Organization',
-										cell: (link) => (
-											<Link
-												to="/admin/organizations/$organizationId"
-												params={{ organizationId: link.organizationId }}
-												className="text-primary hover:underline dark:text-white"
-											>
-												{link.organizationName ?? `${link.organizationId} (deleted)`}
-											</Link>
-										),
-									},
-									{ header: 'Linked', cell: (link) => formatUtc(link.createdAt) },
-									{
-										header: '',
-										cell: (link) =>
-											canLink && (
-												<Button variant="destructiveGhost" size="sm" onClick={() => setUnlinking(link)}>Unlink</Button>
-											),
-									},
-								]}
-							/>
+							{isError && <RefreshFailedNotice what="the links" query={query} />}
+							{links.length === 0
+								? <p className="text-sm text-muted-foreground">Not linked to any organization.</p>
+								: (
+									<>
+										<ReportTable
+											labelledBy={headingId}
+											rows={paged.visible}
+											columns={columns}
+											rowKey={(link) => link.id}
+										/>
+										<Pager label="Linked organizations" paged={paged} />
+									</>
+								)}
 						</>
 					)}
 			</CardContent>
 			{canLink && !refused && (
 				<>
-					{linking && <LinkDialog organizationId={organizationId} onClose={() => setLinking(false)} />}
-					{unlinking && <UnlinkDialog link={unlinking} onClose={() => setUnlinking(null)} />}
+					{linking && (
+						<LinkDialog
+							organizationId={organizationId}
+							linked={(links ?? []).map((link) => link.organizationId)}
+							onClose={() => setLinking(false)}
+						/>
+					)}
+					{unlinking && (
+						<UnlinkDialog
+							organizationId={organizationId}
+							organizationName={organizationName}
+							link={unlinking}
+							onClose={() => setUnlinking(null)}
+						/>
+					)}
 				</>
 			)}
 		</Card>
 	);
 }
 
-function LinkDialog({ organizationId, onClose }: { organizationId: string; onClose: () => void }) {
+function LinkDialog({ organizationId, linked, onClose }: {
+	organizationId: string;
+	linked: string[];
+	onClose: () => void;
+}) {
 	const id = useId();
 	const [otherId, setOtherId] = useState('');
 	const mutation = useLinkOrganizationMutation();
@@ -135,7 +199,12 @@ function LinkDialog({ organizationId, onClose }: { organizationId: string; onClo
 				</DialogHeader>
 				<div className="flex flex-col gap-2">
 					<Label htmlFor={id}>Organization</Label>
-					<OrganizationPicker id={id} value={otherId} onChange={setOtherId} />
+					<OrganizationPicker
+						id={id}
+						value={otherId}
+						onChange={setOtherId}
+						exclude={[organizationId, ...linked]}
+					/>
 				</div>
 				{mutation.isError && (
 					<p role="alert" className="text-sm text-destructive">{describeError(mutation.error).message}</p>
@@ -155,16 +224,72 @@ function LinkDialog({ organizationId, onClose }: { organizationId: string; onClo
 	);
 }
 
-function UnlinkDialog({ link, onClose }: { link: OrganizationLink; onClose: () => void }) {
+interface StageLink {
+	stage: { organizationId: string; cluster: NamedCluster };
+	production: { organizationId: string; cluster: NamedCluster };
+}
+
+/** Stage links in effect between the two organizations' clusters: each cluster names the other. */
+function stageLinksBetween(a: NamedOrganization, b: NamedOrganization): StageLink[] | null {
+	if (!a.clusters || !b.clusters) { return null; }
+	const links: StageLink[] = [];
+	for (const [production, stages] of [[a, b], [b, a]] as const) {
+		for (const cluster of production.clusters?.values() ?? []) {
+			const stage = cluster.upgradeBeforeClusterId ? stages.clusters?.get(cluster.upgradeBeforeClusterId) : undefined;
+			if (stage?.upgradeAfterClusterId === cluster.id) {
+				links.push({
+					stage: { organizationId: stages.id, cluster: stage },
+					production: { organizationId: production.id, cluster },
+				});
+			}
+		}
+	}
+	return links;
+}
+
+function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
+	organizationId: string;
+	organizationName: string | null;
+	link: OrganizationLink;
+	onClose: () => void;
+}) {
 	const mutation = useUnlinkOrganizationMutation();
 	const name = link.organizationName ?? link.organizationId;
+	const thisName = organizationName ?? organizationId;
+	const own = useNamedOrganization(organizationId);
+	const other = useNamedOrganization(link.organizationId);
+	const stageLinks = own && other ? stageLinksBetween(own, other) : null;
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<AlertDialogContent>
 				<AlertDialogHeader>
-					<AlertDialogTitle>Unlink {name}?</AlertDialogTitle>
-					<AlertDialogDescription>
-						Every stage link between a cluster of one organization and a cluster of the other is cleared with it.
+					<AlertDialogTitle>Unlink {name} from {thisName}?</AlertDialogTitle>
+					<AlertDialogDescription asChild>
+						<div className="max-h-[50vh] space-y-2 overflow-y-auto">
+							<p>
+								Neither organization can then make one of its clusters the stage of a cluster in the other. Every stage
+								link between their clusters is cleared with it.
+							</p>
+							{stageLinks === null
+								? null
+								: stageLinks.length === 0
+								? <p>No stage link joins their clusters now.</p>
+								: (
+									<>
+										<p>Stage links this clears now ({stageLinks.length}):</p>
+										<ul className="space-y-2 text-foreground" aria-label="Stage links cleared">
+											{stageLinks.map(({ stage, production }) => (
+												<li key={`${stage.cluster.id}>${production.cluster.id}`} className="flex flex-wrap gap-x-2">
+													<ClusterRef organizationId={stage.organizationId} clusterId={stage.cluster.id} />
+													<span aria-hidden>→</span>
+													<span className="sr-only">is the stage of</span>
+													<ClusterRef organizationId={production.organizationId} clusterId={production.cluster.id} />
+												</li>
+											))}
+										</ul>
+									</>
+								)}
+						</div>
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				{mutation.isError && (
@@ -173,6 +298,7 @@ function UnlinkDialog({ link, onClose }: { link: OrganizationLink; onClose: () =
 				<AlertDialogFooter>
 					<AlertDialogCancel disabled={mutation.isPending}>Cancel</AlertDialogCancel>
 					<AlertDialogAction
+						className={buttonVariants({ variant: 'destructive' })}
 						disabled={mutation.isPending}
 						onClick={(event) => {
 							event.preventDefault();

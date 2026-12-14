@@ -2,12 +2,9 @@ import type { UpgradeSettingValue } from '@/features/admin/upgrades/upgradesAdmi
 
 export type SettingDraft = string | boolean;
 
-/** Settings central manager accepts only from a fixed list (its settings schema); the rest take any value of their type. */
-export const SETTING_CHOICES: Record<string, readonly string[]> = {
-	upgradeChecks: ['off', 'automatic', 'all'],
-	freeTierRoundTrigger: ['both', 'new-build', 'weekly'],
-	stageSkipsHoldProduction: ['any', 'none'],
-};
+/** A value this editor can change; anything else central manager sends is shown and left as it is. */
+export const isEditable = (value: unknown): value is UpgradeSettingValue =>
+	value === null || ['string', 'number', 'boolean'].includes(typeof value);
 
 export function toDraft(value: UpgradeSettingValue): SettingDraft {
 	if (typeof value === 'boolean') { return value; }
@@ -17,16 +14,17 @@ export function toDraft(value: UpgradeSettingValue): SettingDraft {
 /**
  * The settings a save sends: only those changed, each in the type it was read as, since the route changes only the
  * fields it names. An empty text box clears a setting to `null`; central manager refuses that where `null` is not
- * allowed, and the refusal is shown as it sends it.
+ * allowed, and the refusal is shown as it sends it. `errors` holds the boxes that cannot be sent as they are.
  */
 export function settingsChanges(
-	original: Record<string, UpgradeSettingValue>,
+	original: Record<string, unknown>,
 	drafts: Record<string, SettingDraft>,
-): { changes: Record<string, UpgradeSettingValue>; error: string | null } {
+): { changes: Record<string, UpgradeSettingValue>; errors: Record<string, string> } {
 	const changes: Record<string, UpgradeSettingValue> = {};
+	const errors: Record<string, string> = {};
 	for (const [key, before] of Object.entries(original)) {
 		const draft = drafts[key];
-		if (draft === undefined) { continue; }
+		if (draft === undefined || !isEditable(before)) { continue; }
 		if (typeof before === 'boolean') {
 			if (draft !== before) { changes[key] = draft; }
 			continue;
@@ -34,12 +32,15 @@ export function settingsChanges(
 		const text = String(draft).trim();
 		if (typeof before === 'number') {
 			const number = Number(text);
-			if (text === '' || !Number.isFinite(number)) { return { changes: {}, error: `${key} needs a number.` }; }
-			if (number !== before) { changes[key] = number; }
+			if (text === '' || !Number.isFinite(number)) {
+				errors[key] = 'Needs a number.';
+			} else if (number !== before) {
+				changes[key] = number;
+			}
 			continue;
 		}
 		const value = text === '' ? null : text;
 		if (value !== before) { changes[key] = value; }
 	}
-	return { changes, error: null };
+	return Object.keys(errors).length ? { changes: {}, errors } : { changes, errors };
 }

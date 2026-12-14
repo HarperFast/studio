@@ -2,6 +2,7 @@ import { SubNavItem, SubNavRail } from '@/components/SubNavRail';
 import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { hasStaffPermission, useCloudAuth } from '@/hooks/useAuth';
 import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
+import { errorStatus } from '@/lib/errorStatus';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation } from '@tanstack/react-router';
 import {
@@ -147,17 +148,27 @@ export function adminRedirectFor(user: User | LocalUser | null, pathname: string
 	return current ? landing[0].to : null;
 }
 
-/** Asked only for an account that could see an upgrade page; a failed refresh hides them again. */
-export function useUpgradeRoutesServed(user: User | LocalUser | null): boolean {
+/**
+ * Asked only for an account that could see an upgrade page. A failed refresh hides them again, unless
+ * `keepThroughFailedRefresh`: the rail keeps the last answer through a failure that is not a refusal, since the page
+ * under it still shows its data. A 404 answers `null` and hides them either way.
+ */
+export function useUpgradeRoutesServed(
+	user: User | LocalUser | null,
+	{ keepThroughFailedRefresh = false }: { keepThroughFailedRefresh?: boolean } = {},
+): boolean {
 	const asks = permittedAdminItems(user).some((item) => item.needsUpgradeRoutes);
-	const { data, isError } = useQuery({ ...upgradeSettingsQueryOptions(), enabled: asks });
-	return asks && !isError && data != null;
+	const { data, isError, error } = useQuery({ ...upgradeSettingsQueryOptions(), enabled: asks });
+	if (!asks || data == null) { return false; }
+	if (!isError) { return true; }
+	const status = errorStatus(error);
+	return keepThroughFailedRefresh && status !== 401 && status !== 403;
 }
 
 export function AdminShell() {
 	const { isLoading, user } = useCloudAuth();
 	const { pathname } = useLocation();
-	const upgradeRoutesServed = useUpgradeRoutesServed(user);
+	const upgradeRoutesServed = useUpgradeRoutesServed(user, { keepThroughFailedRefresh: true });
 
 	if (isLoading || adminRedirectFor(user, pathname)) { return null; }
 	const visible = visibleAdminItems(user, upgradeRoutesServed);

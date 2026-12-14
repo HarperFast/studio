@@ -117,9 +117,10 @@ test('a staff admin grants an upgrade permission and removes one', async ({ page
 	await expect(page.getByRole('row', { name: 'usr-new:upgradePolicy:manage' }).getByText('Nia New')).toBeVisible();
 	expect(state.posted).toEqual([{ userId: 'usr-new', permission: 'upgradePolicy:manage' }]);
 
-	await existing.getByRole('button', { name: 'Remove' }).click();
-	const confirm = page.getByRole('alertdialog');
-	await confirm.getByRole('button', { name: 'Remove' }).click();
+	await existing.getByRole('button', { name: 'Remove upgrade:run from usr-ops' }).click();
+	const confirm = page.getByRole('alertdialog', { name: 'Remove Run upgrades outside the cycle?' });
+	await expect(confirm.getByText('Oz Ops')).toBeVisible();
+	await confirm.getByRole('button', { name: 'Remove the permission' }).click();
 	// The open dialog hides the table from the accessibility tree, so the row is looked for once it closes.
 	await expect(confirm).toHaveCount(0);
 	await expect(existing).toHaveCount(0);

@@ -1,4 +1,5 @@
 import { adminRedirectFor, AdminShell } from '@/features/admin/components/AdminShell';
+import { validateExceptionsSearch, validateReleasesSearch } from '@/features/admin/upgrades/searchParams';
 import { dashboardLayout } from '@/router/dashboardRoute';
 import { guardedAppSignIn } from '@/router/guardedAppSignIn';
 import { createRoute, lazyRouteComponent, redirect } from '@tanstack/react-router';
@@ -171,6 +172,7 @@ const releasesRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'upgrades/releases',
 	head: () => ({ meta: [{ title: 'Releases — Harper Fabric' }] }),
+	validateSearch: validateReleasesSearch,
 	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/releases/index'), 'ReleasesAdminPage'),
 });
 
@@ -185,6 +187,7 @@ const exceptionsRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'upgrades/exceptions',
 	head: () => ({ meta: [{ title: 'Exceptions — Harper Fabric' }] }),
+	validateSearch: validateExceptionsSearch,
 	component: lazyRouteComponent(
 		async () => import('@/features/admin/upgrades/exceptions/index'),
 		'ExceptionsAdminPage',

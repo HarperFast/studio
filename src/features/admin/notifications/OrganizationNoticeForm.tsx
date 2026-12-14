@@ -18,6 +18,7 @@ import {
 	WINDOW_INPUT_MAX,
 	WINDOW_INPUT_MIN,
 } from '@/features/admin/notifications/notificationWindowInput';
+import { useNamedOrganization } from '@/features/admin/upgrades/components/EntityRefs';
 import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeError } from '@/react-query/queryClient';
 import { useId, useRef, useState } from 'react';
@@ -37,6 +38,19 @@ const MESSAGE_MAX = 5000;
  * A notice for one organization's members (`POST /Admin/OrganizationNotification/`), optionally about one of its
  * clusters. Studio can neither list nor end these notices, so each needs an end time.
  */
+/** Who receives the notice, by name, before it is posted. */
+function Recipients({ organizationId, email, webhook }: { organizationId: string; email: boolean; webhook: boolean }) {
+	const organization = useNamedOrganization(organizationId);
+	const name = organization?.name ?? organizationId;
+	const also = [email && 'by email now', webhook && "to the organization's webhooks now"].filter(Boolean);
+	return (
+		<p role="status" className="rounded-md border p-3 text-sm">
+			Goes to every member of <strong>{name}</strong>, in Studio for the times above
+			{also.length ? `, and ${also.join(' and ')}` : ''}.
+		</p>
+	);
+}
+
 export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClose }: {
 	/** Kept by the dialog, which stays mounted, so a resend from a reopened dialog is still the same notice. */
 	sourceIds: NoticeSourceIds;
@@ -63,8 +77,10 @@ export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClo
 	const [webhook, setWebhook] = useState(false);
 	const [formError, setFormError] = useState<string | null>(null);
 
+	const chosen = target === 'cluster' ? cluster?.organizationId : organizationId;
+
 	const submit = () => {
-		const organization = target === 'cluster' ? cluster?.organizationId : organizationId;
+		const organization = chosen;
 		if (!organization) { return setFormError(target === 'cluster' ? 'Pick the cluster.' : 'Pick the organization.'); }
 		if (!title.trim() || title.trim().length > TITLE_MAX) {
 			return setFormError(`Give a title of at most ${TITLE_MAX} characters.`);
@@ -114,7 +130,11 @@ export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClo
 		<>
 			<div className="flex flex-col gap-4">
 				{clusterSearch && (
-					<RadioGroup value={target} onValueChange={(value) => setTarget(value as typeof target)}>
+					<RadioGroup
+						aria-label="What the notice is about"
+						value={target}
+						onValueChange={(value) => setTarget(value as typeof target)}
+					>
 						<div className="flex items-center gap-2">
 							<RadioGroupItem id={`${id}-organization`} value="organization" />
 							<Label htmlFor={`${id}-organization`}>About the organization</Label>
@@ -230,9 +250,10 @@ export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClo
 						<Label htmlFor={`${id}-webhook`}>Webhook</Label>
 					</div>
 				</div>
+				{chosen && <Recipients organizationId={chosen} email={email} webhook={webhook} />}
 				{!served && (
 					<p role="alert" className="text-sm text-destructive">
-						Central manager is not answering the upgrade routes right now, so nothing can be posted. The draft stays.
+						Organization notices can't be posted right now: Central Manager isn't answering. The draft stays.
 					</p>
 				)}
 				{(formError || mutation.isError) && (

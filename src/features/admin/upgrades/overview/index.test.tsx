@@ -13,6 +13,7 @@ vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch } }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: (permission: string) => granted.has(permission) }));
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn(), dismiss: vi.fn() } }));
 vi.mock('@/components/ui/select', () => import('@/features/admin/testing/nativeSelectMock'));
+vi.mock('@tanstack/react-router', () => import('@/features/admin/testing/routerMock'));
 
 import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryCache } from '@tanstack/react-query';
@@ -66,7 +67,7 @@ const PLAN = {
 				organizationId: 'org-1',
 				role: 'production',
 				status: 'skipped',
-				skipReason: 'exception exc-1 excludes it',
+				skipReason: 'An upgrade exception (exception uex-1 excludes it).',
 			},
 		],
 	}],
@@ -78,7 +79,7 @@ const PLAN = {
 		clusterId: 'clu-held',
 		status: 'skipped',
 		code: 'exception',
-		reason: 'exception exc-1 excludes it',
+		reason: 'An upgrade exception (exception uex-1 excludes it).',
 	}],
 	overdueExceptions: [],
 };
@@ -102,6 +103,8 @@ const STATUS = {
 let statusAnswer: () => Promise<unknown>;
 let settingsAnswer: () => Promise<unknown>;
 let planAnswer: (url: string) => Promise<unknown>;
+let exceptionsAnswer: () => Promise<unknown>;
+let otherAnswer: (url: string) => Promise<unknown>;
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
@@ -118,11 +121,14 @@ beforeEach(() => {
 	settingsAnswer = async () => ({ data: SETTINGS });
 	statusAnswer = async () => ({ data: STATUS });
 	planAnswer = async (url) => ({ data: { ...PLAN, month: new URL(url, 'http://cm').searchParams.get('month') } });
+	exceptionsAnswer = async () => ({ data: [] });
+	otherAnswer = (url) => Promise.reject(new Error(`unexpected GET ${url}`));
 	get.mockImplementation((url: string) => {
 		if (url === '/Admin/UpgradeSettings/') { return settingsAnswer(); }
 		if (url.startsWith('/Admin/Upgrade/plan')) { return planAnswer(url); }
 		if (url === '/Admin/Upgrade/status') { return statusAnswer(); }
-		return Promise.reject(new Error(`unexpected GET ${url}`));
+		if (url === '/Admin/UpgradeException/') { return exceptionsAnswer(); }
+		return otherAnswer(url);
 	});
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -149,7 +155,7 @@ describe('UpgradesOverview', () => {
 	it('says so, and shows nothing else, where central manager does not serve the routes', async () => {
 		settingsAnswer = () => Promise.reject(refusal(404, 'Not found'));
 		renderPage();
-		expect(await screen.findByText(/does not serve automatic upgrades yet/)).toBeTruthy();
+		expect(await screen.findByText(/Automatic upgrades aren't available on this Central Manager yet/)).toBeTruthy();
 		expect(screen.queryByText('Mode')).toBeNull();
 		expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/Admin/Upgrade/'), expect.anything());
 		expect(toastError).not.toHaveBeenCalled();
@@ -159,30 +165,35 @@ describe('UpgradesOverview', () => {
 		renderPage();
 		expect(await screen.findByText('Every cycle is planned and reported. Nothing is sent and nothing is started.'))
 			.toBeTruthy();
-		expect(screen.getByText('windowStartHourUtc')).toBeTruthy();
+		expect(screen.getByText('Window opens')).toBeTruthy();
 
 		const due = await screen.findByRole('region', { name: /^Due/ });
 		expect(within(due).getByText('clu-stage')).toBeTruthy();
 		expect(within(due).getByText('outside the window')).toBeTruthy();
 		expect(within(due).getByText('2026-12-08 15:00 UTC')).toBeTruthy();
 
-		const skipped = screen.getByRole('region', { name: /^Skipped \(/ });
+		const skipped = screen.getByRole('region', { name: /^Skipped ·/ });
 		expect(within(skipped).getByText('clu-held')).toBeTruthy();
-		expect(within(skipped).getByText('exception exc-1 excludes it')).toBeTruthy();
+		expect(within(skipped).getByRole('link', { name: 'uex-1' }).getAttribute('href')).toBe(
+			'/admin/upgrades/exceptions?exception=uex-1',
+		);
 
-		const behind = await screen.findByRole('region', { name: /^Behind/ });
+		const behind = await screen.findByRole('region', { name: /^Below minimum version/ });
 		expect(within(behind).getByText('clu-old')).toBeTruthy();
 		expect(within(behind).getByText('5.2.0')).toBeTruthy();
-		const dead = screen.getByRole('region', { name: /^Dead deliveries/ });
+		const dead = screen.getByRole('region', { name: /^Notice delivery failed/ });
 		expect(within(dead).getByText('550')).toBeTruthy();
 	});
 
 	it('opens a cycle to show each cluster and why one was left out', async () => {
 		renderPage();
 		const cycles = await screen.findByRole('region', { name: /^Cycles/ });
-		fireEvent.click(within(cycles).getByRole('button', { name: '1 due, 1 skipped' }));
-		const upgrades = within(cycles).getByRole('list', { name: 'Upgrades in org-1:2026-12' });
-		expect(within(upgrades).getByText(/exception exc-1 excludes it/)).toBeTruthy();
+		const open = within(cycles).getByRole('button', { name: 'Show the 2 cluster upgrades of org-1:2026-12' });
+		expect(open.textContent).toBe('1 due, 1 skipped');
+		fireEvent.click(open);
+		const upgrades = within(cycles).getByRole('table', { name: 'Cluster upgrades of org-1:2026-12' });
+		expect(within(upgrades).getByText('clu-held')).toBeTruthy();
+		expect(within(upgrades).getByRole('link', { name: 'uex-1' })).toBeTruthy();
 	});
 
 	it('leaves the status report out, quietly, where central manager does not serve it yet', async () => {
@@ -197,7 +208,7 @@ describe('UpgradesOverview', () => {
 
 	it('offers no change without upgradePolicy:manage', async () => {
 		renderPage();
-		await screen.findByText('windowStartHourUtc');
+		await screen.findByText('Window opens');
 		expect(screen.queryByRole('button', { name: 'Change mode' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Edit settings' })).toBeNull();
 	});
@@ -220,7 +231,7 @@ describe('UpgradesOverview', () => {
 		fireEvent.change(within(dialog).getByLabelText('Mode'), { target: { value: 'free' } });
 		expect(within(dialog).getByText(/posts notices and starts upgrades/)).toBeTruthy();
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to free' }));
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to Free tier only' }));
 		});
 		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSettings/', { mode: 'free' });
 		expect(
@@ -235,7 +246,7 @@ describe('UpgradesOverview', () => {
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Edit settings' }));
 		const dialog = await screen.findByRole('dialog');
-		fireEvent.change(within(dialog).getByLabelText('windowStartHourUtc'), { target: { value: '30' } });
+		fireEvent.change(within(dialog).getByLabelText('Window opens'), { target: { value: '30' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
 		});
@@ -265,7 +276,7 @@ describe('UpgradesOverview', () => {
 				settings: { ...SETTINGS.settings, windowStartHourUtc: 17 },
 			});
 		});
-		fireEvent.click(within(dialog).getByLabelText('freeTierNotices'));
+		fireEvent.click(within(dialog).getByLabelText('Notices to free-only organizations'));
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
 		});
@@ -281,7 +292,7 @@ describe('UpgradesOverview', () => {
 		const dialog = await screen.findByRole('dialog');
 		fireEvent.change(within(dialog).getByLabelText('Mode'), { target: { value: 'off' } });
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to off' }));
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to Off' }));
 		});
 		await within(dialog).findByRole('button', { name: 'Saving…' });
 		fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -309,7 +320,12 @@ describe('UpgradesOverview', () => {
 		await act(async () => {
 			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'plan'] });
 		});
-		expect(await screen.findByText("Couldn't refresh the plan; showing the last one loaded.")).toBeTruthy();
+		expect(await screen.findByText(/Couldn't refresh the plan. Showing what loaded at \d{4}-\d{2}-\d{2}/)).toBeTruthy();
+		planAnswer = async (url) => ({ data: { ...PLAN, month: new URL(url, 'http://cm').searchParams.get('month') } });
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		});
+		await waitFor(() => expect(screen.queryByText(/Couldn't refresh the plan/)).toBeNull());
 	});
 	it('refuses to send a setting someone else changed since the editor opened', async () => {
 		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
@@ -319,7 +335,7 @@ describe('UpgradesOverview', () => {
 		settingsAnswer = async () => ({
 			data: { ...SETTINGS, settings: { ...SETTINGS.settings, windowStartHourUtc: 16 } },
 		});
-		fireEvent.change(within(dialog).getByLabelText('windowStartHourUtc'), { target: { value: '18' } });
+		fireEvent.change(within(dialog).getByLabelText('Window opens'), { target: { value: '18' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
 		});
@@ -330,13 +346,13 @@ describe('UpgradesOverview', () => {
 
 	it('shows the mode central manager acknowledged at once, so the next change starts from it', async () => {
 		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
-		patch.mockResolvedValue({ data: { ...SETTINGS, mode: 'free', modeSetBy: 'sky@harperdb.io' } });
+		patch.mockResolvedValue({ data: { ...SETTINGS, mode: 'free', modeSetBy: 'usr-sky' } });
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Change mode' }));
 		const dialog = await screen.findByRole('dialog');
 		fireEvent.change(within(dialog).getByLabelText('Mode'), { target: { value: 'free' } });
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to free' }));
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to Free tier only' }));
 		});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(screen.getByText("The free tier's rounds run live. Every other cycle is planned as a dry run."))
@@ -344,7 +360,7 @@ describe('UpgradesOverview', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Change mode' }));
 		const next = await screen.findByRole('dialog');
 		fireEvent.change(within(next).getByLabelText('Mode'), { target: { value: 'off' } });
-		expect((within(next).getByRole('button', { name: 'Set to off' }) as HTMLButtonElement).disabled).toBe(false);
+		expect((within(next).getByRole('button', { name: 'Set to Off' }) as HTMLButtonElement).disabled).toBe(false);
 	});
 
 	it('refuses a plan answered for another month', async () => {
@@ -356,13 +372,13 @@ describe('UpgradesOverview', () => {
 
 	it('stops showing a loaded report once central manager refuses the account', async () => {
 		const queryClient = renderPage();
-		expect(await screen.findByRole('region', { name: /^Behind/ })).toBeTruthy();
+		expect(await screen.findByRole('region', { name: /^Below minimum version/ })).toBeTruthy();
 		statusAnswer = () => Promise.reject(refusal(403, 'Forbidden'));
 		await act(async () => {
 			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'status'] });
 		});
 		expect(await screen.findByText(/Couldn't load the status report. This needs upgrade:read./)).toBeTruthy();
-		expect(screen.queryByRole('region', { name: /^Behind/ })).toBeNull();
+		expect(screen.queryByRole('region', { name: /^Below minimum version/ })).toBeNull();
 	});
 
 	it('shows a later failure of a status report it had found missing', async () => {
@@ -375,5 +391,215 @@ describe('UpgradesOverview', () => {
 			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'status'] });
 		});
 		expect(await screen.findByText(/Couldn't load the status report/)).toBeTruthy();
+	});
+
+	it('labels each setting with its unit and meaning, groups them, and shows a key it does not know by name', async () => {
+		settingsAnswer = async () => ({
+			data: {
+				...SETTINGS,
+				settings: {
+					noticeLeadBusinessDays: 5,
+					freeTierPerHost: 0,
+					minimumHostManagerVersion: null,
+					upgradeChecks: 'automatic',
+					windowStartHourUtc: 15,
+					brandNewSetting: 7,
+				},
+			},
+		});
+		renderPage();
+		const notice = await screen.findByRole('region', { name: 'Notice and gaps' });
+		expect(within(notice).getByText('Notice lead time')).toBeTruthy();
+		expect(within(notice).getByText('5 business days')).toBeTruthy();
+		expect(screen.getByText('0: no limit')).toBeTruthy();
+		expect(screen.getByText('Not set: no minimum')).toBeTruthy();
+		expect(screen.getByText('Scheduled and staff upgrades')).toBeTruthy();
+		expect(screen.getByText('15:00 UTC')).toBeTruthy();
+		expect(within(screen.getByRole('region', { name: 'Other' })).getByText('brandNewSetting')).toBeTruthy();
+		expect(screen.queryByText('noticeLeadBusinessDays')).toBeNull();
+	});
+
+	it('keeps Save off until a setting changes, and marks a number box that holds no number', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit settings' }));
+		const dialog = await screen.findByRole('dialog');
+		expect((within(dialog).getByRole('button', { name: 'No changes to save' }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
+		fireEvent.change(within(dialog).getByLabelText('Window opens'), { target: { value: 'soon' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+		expect(within(dialog).getByText('Needs a number.')).toBeTruthy();
+		expect(within(dialog).getByLabelText('Window opens').getAttribute('aria-invalid')).toBe('true');
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('names the person who set the mode, and the modes by what they do', async () => {
+		settingsAnswer = async () => ({
+			data: { ...SETTINGS, mode: 'standard', modeSetBy: 'usr-sky', modeSetAt: '2026-12-01T10:00:00.000Z' },
+		});
+		otherAnswer = (url) =>
+			url === '/Admin/User/usr-sky'
+				? Promise.resolve({ data: { id: 'usr-sky', email: 'sky@harperdb.io', firstname: 'Sky', lastname: 'Admin' } })
+				: Promise.reject(new Error(`unexpected GET ${url}`));
+		renderPage();
+		expect(await screen.findByText('Free tier and standard track')).toBeTruthy();
+		expect(await screen.findByText('Sky Admin')).toBeTruthy();
+		expect(screen.queryByText('usr-sky')).toBeNull();
+	});
+
+	it('says why a due row has not started: not due yet, or its stage cluster goes first', async () => {
+		granted = new Set(['upgrade:read', 'org:read', 'cluster:read']);
+		planAnswer = async (url) => ({
+			data: {
+				...PLAN,
+				month: new URL(url, 'http://cm').searchParams.get('month'),
+				cycles: [{
+					id: 'free:r12',
+					organizationId: null,
+					status: 'production',
+					dryRun: false,
+					upgrades: [
+						{
+							clusterId: 'clu-s',
+							organizationId: 'org-1',
+							role: 'stage',
+							status: 'due',
+							scheduledAt: '2099-01-02T15:00:00.000Z',
+						},
+						{
+							clusterId: 'clu-p',
+							organizationId: 'org-1',
+							role: 'free',
+							status: 'due',
+							scheduledAt: '2099-01-05T15:00:00.000Z',
+						},
+					],
+				}],
+			},
+		});
+		otherAnswer = (url) =>
+			url.startsWith('/Admin/Organization/?id=org-1&')
+				? Promise.resolve({
+					data: [{
+						id: 'org-1',
+						name: 'Acme Corp',
+						clusters: [
+							{ id: 'clu-s', name: 'acme-stage', upgradeAfterClusterId: 'clu-p' },
+							{ id: 'clu-p', name: 'acme-prod', upgradeBeforeClusterId: 'clu-s' },
+						],
+					}],
+				})
+				: Promise.reject(new Error(`unexpected GET ${url}`));
+		renderPage();
+		const due = await screen.findByRole('region', { name: /^Due/ });
+		expect(within(due).getByText(/Only clusters whose cycle has reached its stage step/)).toBeTruthy();
+		expect(await within(due).findByText('Not due yet: scheduled for 2099-01-02 15:00 UTC.')).toBeTruthy();
+		const production = within(due).getAllByRole('row')[2];
+		expect(await within(production).findByText(/Its stage cluster upgrades first/)).toBeTruthy();
+		expect(within(production).getAllByRole('link', { name: 'acme-stage' })).toHaveLength(1);
+		expect(within(production).getByRole('link', { name: 'acme-prod' })).toBeTruthy();
+	});
+
+	it('pages a long report and keeps ids off the primary line once names are known', async () => {
+		planAnswer = async (url) => ({
+			data: {
+				...PLAN,
+				month: new URL(url, 'http://cm').searchParams.get('month'),
+				cycles: [{
+					...PLAN.cycles[0],
+					upgrades: Array.from({ length: 30 }, (_, index) => ({
+						clusterId: `clu-${String(index).padStart(2, '0')}`,
+						organizationId: 'org-1',
+						role: 'production',
+						status: 'due',
+						scheduledAt: `2099-01-${String(index + 1).padStart(2, '0')}T15:00:00.000Z`,
+					})),
+				}],
+			},
+		});
+		renderPage();
+		const due = await screen.findByRole('region', { name: /^Due/ });
+		expect(within(due).getByText('1–10 of 30')).toBeTruthy();
+		expect(within(due).getAllByRole('row')).toHaveLength(11);
+		fireEvent.click(within(due).getByRole('button', { name: 'Next' }));
+		expect(within(due).getByText('clu-10')).toBeTruthy();
+		expect(within(due).queryByText('clu-00')).toBeNull();
+	});
+
+	it('shows in-flight cycles first, and a refused emergency as refused, with its clusters, without expanding', async () => {
+		planAnswer = async (url) => ({
+			data: {
+				...PLAN,
+				month: new URL(url, 'http://cm').searchParams.get('month'),
+				cycles: [
+					PLAN.cycles[0],
+					{
+						id: 'emergency:1',
+						organizationId: 'org-2',
+						kind: 'emergency',
+						status: 'done',
+						upgrades: [
+							{
+								clusterId: 'clu-e',
+								organizationId: 'org-2',
+								status: 'skipped',
+								skipCode: 'refused',
+								toVersion: '5.4.3',
+							},
+						],
+					},
+				],
+			},
+		});
+		renderPage();
+		const cycles = await screen.findByRole('region', { name: /^Cycles/ });
+		expect(within(cycles).queryByText('emergency')).toBeNull();
+		fireEvent.click(within(cycles).getByRole('button', { name: 'Done or skipped (1)' }));
+		const row = within(cycles).getAllByRole('row')[1];
+		expect(within(row).getByText('Refused')).toBeTruthy();
+		expect(within(row).queryByText('Done')).toBeNull();
+		expect(within(row).getByText('clu-e')).toBeTruthy();
+		expect(within(row).getByText('→ 5.4.3: refused')).toBeTruthy();
+	});
+
+	it('counts each month’s skips in the status report and shows them in the plan, not twice', async () => {
+		statusAnswer = async () => ({
+			data: {
+				...STATUS,
+				skipped: [
+					{ ...PLAN.skipped[0], month: '2026-12' },
+					{ ...PLAN.skipped[0], month: '2026-11' },
+					{ ...PLAN.skipped[0], clusterId: 'clu-x', month: '2026-11' },
+				],
+			},
+		});
+		renderPage();
+		const counts = await screen.findByRole('region', { name: 'Skipped' });
+		expect(within(counts).getByText('2 in Nov 2026')).toBeTruthy();
+		expect(within(counts).queryByRole('table')).toBeNull();
+		await act(async () => {
+			fireEvent.click(within(counts).getByRole('button', { name: 'Show Nov 2026 in the plan' }));
+		});
+		expect(get).toHaveBeenCalledWith('/Admin/Upgrade/plan?month=2026-11', expect.anything());
+		expect(await screen.findByRole('heading', { name: 'Plan for Nov 2026' })).toBeTruthy();
+	});
+
+	it('counts the exceptions past their review date and links to them, instead of listing them here', async () => {
+		exceptionsAnswer = async () => ({
+			data: [{
+				id: 'uex-1',
+				organizationId: 'org-1',
+				kind: 'exclude',
+				reviewDueAt: '2020-01-01T00:00:00.000Z',
+				endedAt: null,
+			}],
+		});
+		renderPage();
+		expect(await screen.findByText('1 exception is past their review date')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Exceptions' }).getAttribute('href')).toBe(
+			'/admin/upgrades/exceptions?show=overdue',
+		);
+		expect(screen.queryByRole('region', { name: /Exceptions past their review date/ })).toBeNull();
 	});
 });

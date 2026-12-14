@@ -22,6 +22,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { ClusterRef } from '@/features/admin/upgrades/components/EntityRefs';
 import {
 	ChangedRelease,
 	HarperRelease,
@@ -33,7 +34,10 @@ import {
 } from '@/features/admin/upgrades/releases/releasesApi';
 import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { fromUtcInput, toUtcInput } from '@/features/admin/upgrades/upgradeFormat';
+import { currentUtcMonth, upgradePlanQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
+import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
 import { describeError } from '@/react-query/queryClient';
+import { useQuery } from '@tanstack/react-query';
 import { ReactNode, useId, useRef, useState } from 'react';
 
 type Safety = 'unknown' | 'safe' | 'unsafe';
@@ -45,17 +49,80 @@ function parseLabels(text: string): string[] {
 	return [...new Set(text.split(',').map((label) => label.trim()).filter(Boolean))];
 }
 
+const majorOf = (version: string) => version.split('.')[0];
+
+/** The newest build of `version`'s major marked minimum: the oldest a cluster of that major may run. */
+function minimumOf(releases: HarperRelease[], version: string) {
+	return releases
+		.filter((release) => release.minimum && majorOf(release.id) === majorOf(version))
+		.map((release) => release.id)
+		.sort(compareVersions)
+		.at(-1) ?? null;
+}
+
+/**
+ * What a save would also change elsewhere in the table: each label it gives `version` moves off the build that had it,
+ * and marking or unmarking a minimum can move its major's floor.
+ */
+export function releaseEffects(
+	releases: HarperRelease[],
+	version: string,
+	{ names, minimum }: { names?: string[]; minimum?: boolean },
+): string[] {
+	const effects: string[] = [];
+	for (const name of names ?? []) {
+		const holder = releases.find((release) => release.id !== version && (release.names ?? []).includes(name));
+		if (!holder) { continue; }
+		effects.push(
+			name === 'stable'
+				? `The default for new clusters moves from ${holder.id} to ${version}.`
+				: `The label “${name}” moves off ${holder.id}.`,
+		);
+	}
+	if (minimum !== undefined) {
+		const before = minimumOf(releases, version);
+		const after = minimumOf(
+			releases.filter((release) => release.id !== version).concat(minimum ? [{ id: version, minimum: true }] : []),
+			version,
+		);
+		if (before !== after) {
+			effects.push(
+				`The oldest ${majorOf(version)}.x build a cluster may be created with or updated to ${
+					after ? `becomes ${after}` : 'is no longer set'
+				}${before ? `, from ${before}` : ''}.`,
+			);
+		}
+	}
+	return effects;
+}
+
+function Effects({ effects }: { effects: string[] }) {
+	if (!effects.length) { return null; }
+	return (
+		<div className="rounded-md border border-warning/50 p-3 text-sm" role="status">
+			<p className="font-medium">Saving also changes:</p>
+			<ul className="mt-1 list-disc space-y-1 pl-5">
+				{effects.map((effect) => <li key={effect}>{effect}</li>)}
+			</ul>
+		</div>
+	);
+}
+
 function ErrorLine({ error }: { error: unknown }) {
 	return <p role="alert" className="text-sm text-destructive">{describeError(error).message}</p>;
 }
 
-function Field({ label, children, hint }: { label: string; children: (id: string) => ReactNode; hint?: ReactNode }) {
+function Field({ label, children, hint }: {
+	label: string;
+	children: (id: string, describedBy?: string) => ReactNode;
+	hint?: ReactNode;
+}) {
 	const id = useId();
 	return (
 		<div className="flex flex-col gap-2">
 			<Label htmlFor={id}>{label}</Label>
-			{children(id)}
-			{hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+			{children(id, hint ? `${id}-hint` : undefined)}
+			{hint && <p id={`${id}-hint`} className="text-xs text-muted-foreground">{hint}</p>}
 		</div>
 	);
 }
@@ -121,7 +188,7 @@ const toRollback = (rollback: { withinMinor: Safety; toPreviousMinor: Safety; no
 	notes: rollback.notes.trim() || null,
 });
 
-function DialogShell({ title, description, pending, error, onClose, footer, children }: {
+function DialogShell({ title, description, pending, error, onClose, footer, children, effects = [] }: {
 	title: string;
 	description: ReactNode;
 	pending: boolean;
@@ -129,6 +196,7 @@ function DialogShell({ title, description, pending, error, onClose, footer, chil
 	onClose: () => void;
 	footer: ReactNode;
 	children: ReactNode;
+	effects?: string[];
 }) {
 	return (
 		<Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
@@ -138,6 +206,7 @@ function DialogShell({ title, description, pending, error, onClose, footer, chil
 					<DialogDescription>{description}</DialogDescription>
 				</DialogHeader>
 				<div className="flex flex-col gap-4">{children}</div>
+				<Effects effects={effects} />
 				{error != null && <ErrorLine error={error} />}
 				<DialogFooter>
 					<Button variant="ghostOutline" onClick={onClose} disabled={pending}>Cancel</Button>
@@ -148,7 +217,7 @@ function DialogShell({ title, description, pending, error, onClose, footer, chil
 	);
 }
 
-export function AddReleaseDialog({ onClose }: { onClose: () => void }) {
+export function AddReleaseDialog({ releases, onClose }: { releases: HarperRelease[]; onClose: () => void }) {
 	const mutation = useAddReleaseMutation();
 	const releasedRef = useRef<HTMLInputElement>(null);
 	const [version, setVersion] = useState('');
@@ -191,6 +260,9 @@ export function AddReleaseDialog({ onClose }: { onClose: () => void }) {
 			pending={mutation.isPending}
 			error={formError ?? (mutation.isError ? mutation.error : null)}
 			onClose={onClose}
+			effects={version.trim()
+				? releaseEffects(releases, version.trim(), { names: parseLabels(labels), minimum: minimum || undefined })
+				: []}
 			footer={
 				<Button variant="submit" onClick={save} disabled={mutation.isPending}>
 					{mutation.isPending ? 'Adding…' : 'Add release'}
@@ -218,15 +290,21 @@ export function AddReleaseDialog({ onClose }: { onClose: () => void }) {
 					/>
 				)}
 			</Field>
-			<Field label="Recommended">
-				{(id) => (
-					<Select value={recommended} onValueChange={(value) => setRecommended(value as typeof recommended)}>
-						<SelectTrigger id={id} className="w-full">
+			<Field
+				label="Recommended for automatic upgrades"
+				hint="Upgrade cycles deliver only a recommended build. Central Manager's default recommends a stable build and not a prerelease."
+			>
+				{(id, describedBy) => (
+					<Select
+						value={recommended}
+						onValueChange={(value) => setRecommended(value as typeof recommended)}
+					>
+						<SelectTrigger id={id} className="w-full" aria-describedby={describedBy}>
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
-							<SelectItem value="default">Central manager's default (yes for a stable build)</SelectItem>
-							<SelectItem value="yes">Yes: upgrade cycles deliver it</SelectItem>
+							<SelectItem value="default">Central Manager's default</SelectItem>
+							<SelectItem value="yes">Yes</SelectItem>
 							<SelectItem value="no">No</SelectItem>
 						</SelectContent>
 					</Select>
@@ -268,7 +346,11 @@ function SwitchRow(
 }
 
 /** Labels, recommended, minimum and the release time; only what changed is sent. */
-export function EditReleaseDialog({ release: opened, onClose }: { release: HarperRelease; onClose: () => void }) {
+export function EditReleaseDialog({ release: opened, releases, onClose }: {
+	release: HarperRelease;
+	releases: HarperRelease[];
+	onClose: () => void;
+}) {
 	const mutation = useChangeReleaseMutation();
 	const releasedRef = useRef<HTMLInputElement>(null);
 	const [release] = useState(opened);
@@ -277,9 +359,19 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 	const [recommended, setRecommended] = useState(release.recommended === true);
 	const [minimum, setMinimum] = useState(release.minimum === true);
 	const [releasedAt, setReleasedAt] = useState(toUtcInput(release.releasedAt));
+	// A half-typed time reads as an empty value, so whether the box holds one is tracked as it is typed.
+	const [badTime, setBadTime] = useState(false);
 	const [formError, setFormError] = useState<string | null>(null);
 
 	const commaLabel = (release.names ?? []).some((name) => name.includes(','));
+	const namesChanged = labels !== openedLabels;
+	const minimumChanged = minimum !== (release.minimum === true);
+	const unchanged = !namesChanged && !minimumChanged && recommended === (release.recommended === true)
+		&& releasedAt === toUtcInput(release.releasedAt) && !badTime;
+	const effects = releaseEffects(releases, release.id, {
+		names: namesChanged ? parseLabels(labels).filter((name) => !(release.names ?? []).includes(name)) : undefined,
+		minimum: minimumChanged ? minimum : undefined,
+	});
 
 	const save = () => {
 		const badInput = releasedRef.current?.validity.badInput === true;
@@ -287,7 +379,6 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 		const released = timeChanged ? fromUtcInput(releasedAt, badInput) : null;
 		if (released && !released.ok) { return setFormError('The release time is incomplete. Finish it, or clear it.'); }
 		const names = parseLabels(labels);
-		const namesChanged = labels !== openedLabels;
 		if (namesChanged && commaLabel) {
 			return setFormError(
 				'A label of this release holds a comma, which this editor cannot keep apart from the others.',
@@ -297,23 +388,24 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 		const change: ReleaseChange = {
 			...(namesChanged ? { names } : {}),
 			...(recommended === (release.recommended === true) ? {} : { recommended }),
-			...(minimum === (release.minimum === true) ? {} : { minimum }),
+			...(minimumChanged ? { minimum } : {}),
 			...(released?.ok ? { releasedAt: released.iso } : {}),
 		};
-		if (Object.keys(change).length === 0) { return onClose(); }
+		if (Object.keys(change).length === 0) { return; }
 		mutation.mutate(withSession({ version: release.id, change, openedWith: release }), { onSuccess: onClose });
 	};
 
 	return (
 		<DialogShell
-			title={`Change ${release.id}`}
+			title={`Labels and flags of ${release.id}`}
 			description="Only what you change is sent."
 			pending={mutation.isPending}
 			error={formError ?? (mutation.isError ? mutation.error : null)}
 			onClose={onClose}
+			effects={effects}
 			footer={
-				<Button variant="submit" onClick={save} disabled={mutation.isPending}>
-					{mutation.isPending ? 'Saving…' : 'Save'}
+				<Button variant="submit" onClick={save} disabled={mutation.isPending || unchanged}>
+					{mutation.isPending ? 'Saving…' : unchanged ? 'No changes to save' : 'Save'}
 				</Button>
 			}
 		>
@@ -321,10 +413,25 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 				label="Labels (comma separated)"
 				hint="Replaces its labels. Each label names one build; “stable” makes this build the default for new clusters."
 			>
-				{(id) => <Input id={id} value={labels} onChange={(event) => setLabels(event.target.value)} />}
+				{(id, describedBy) => (
+					<Input
+						id={id}
+						aria-describedby={describedBy}
+						value={labels}
+						onChange={(event) => setLabels(event.target.value)}
+					/>
+				)}
 			</Field>
-			<SwitchRow label="Recommended: upgrade cycles deliver it" checked={recommended} onChange={setRecommended} />
-			<SwitchRow label="Minimum: the oldest build of its major allowed" checked={minimum} onChange={setMinimum} />
+			<SwitchRow
+				label="Recommended for automatic upgrades: cycles may deliver it"
+				checked={recommended}
+				onChange={setRecommended}
+			/>
+			<SwitchRow
+				label="Minimum: the oldest build of its major a cluster may be created with or updated to"
+				checked={minimum}
+				onChange={setMinimum}
+			/>
 			<Field label="Released (UTC)">
 				{(id) => (
 					<Input
@@ -332,7 +439,11 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 						ref={releasedRef}
 						type="datetime-local"
 						value={releasedAt}
-						onChange={(event) => setReleasedAt(event.target.value)}
+						onChange={(event) => {
+							setReleasedAt(event.target.value);
+							setBadTime(event.target.validity.badInput);
+						}}
+						onInput={(event) => setBadTime(event.currentTarget.validity.badInput)}
 					/>
 				)}
 			</Field>
@@ -361,10 +472,10 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 			footer={
 				<Button
 					variant="submit"
-					disabled={mutation.isPending}
+					disabled={mutation.isPending || unchanged}
 					onClick={() =>
 						unchanged
-							? onClose()
+							? undefined
 							: mutation.mutate(
 								withSession({
 									version: release.id,
@@ -380,7 +491,7 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 								{ onSuccess: onClose },
 							)}
 				>
-					{mutation.isPending ? 'Saving…' : 'Save'}
+					{mutation.isPending ? 'Saving…' : unchanged ? 'No changes to save' : 'Save'}
 				</Button>
 			}
 		>
@@ -389,91 +500,198 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 	);
 }
 
+interface StageCandidate {
+	clusterId: string;
+	organizationId: string | null;
+}
+
+/**
+ * The stage clusters this month's plan shows finished on `version` in a live cycle: those Central Manager considers when
+ * a pause rolls stages back. It decides each again at the pause (one that no longer runs the build, or whose production
+ * also finished on it, stays), so this is what to expect, not a promise.
+ */
+function useStageCandidates(version: string, enabled: boolean) {
+	const { data: plan, isLoading, isError } = useQuery({ ...upgradePlanQueryOptions(currentUtcMonth()), enabled });
+	const candidates = new Map<string, StageCandidate>();
+	for (const cycle of plan?.cycles ?? []) {
+		if (cycle.dryRun) { continue; }
+		for (const upgrade of cycle.upgrades) {
+			if (upgrade.role === 'stage' && upgrade.status === 'done' && upgrade.toVersion === version) {
+				candidates.set(upgrade.clusterId, {
+					clusterId: upgrade.clusterId,
+					organizationId: upgrade.organizationId ?? cycle.organizationId,
+				});
+			}
+		}
+	}
+	return { candidates: [...candidates.values()], isLoading: enabled && isLoading, isError };
+}
+
 export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose }: {
 	release: HarperRelease;
 	/** upgrade:run: rolling stage clusters back starts upgrades. */
 	canRollBackStages: boolean;
 	onClose: () => void;
 }) {
+	const id = useId();
 	const mutation = useChangeReleaseMutation();
 	const [release] = useState(opened);
 	const [reason, setReason] = useState('');
-	const [rollbackStages, setRollbackStages] = useState(false);
 	const [result, setResult] = useState<ChangedRelease | null>(null);
 	// Fixed when the dialog opens, so a pause confirmed with its rollback is never sent without it.
 	const [offered] = useState(canRollBackStages && offersRollback(release));
+	const stages = useStageCandidates(release.id, offered);
+
+	const pause = (rollbackStages: boolean) =>
+		mutation.mutate(
+			withSession({
+				version: release.id,
+				change: { paused: true, pauseReason: reason.trim(), ...(rollbackStages ? { rollbackStages } : {}) },
+				openedWith: release,
+			}),
+			{
+				onSuccess: (answer, { session }) =>
+					answer.stageRollback && !sessionChangedSince(session) ? setResult(answer) : onClose(),
+			},
+		);
 
 	if (result?.stageRollback) {
-		return <StageRollbackResult version={release.id} rollback={result.stageRollback} onClose={onClose} />;
+		return (
+			<StageRollbackResult
+				version={release.id}
+				rollback={result.stageRollback}
+				organizationOf={(clusterId) =>
+					stages.candidates.find((candidate) => candidate.clusterId === clusterId)?.organizationId ?? null}
+				onClose={onClose}
+			/>
+		);
 	}
 	return (
 		<DialogShell
 			title={`Pause ${release.id}`}
-			description="A paused build is never pinned by a cycle, never served as stable, not listed to customers and not deployable."
+			description="A paused build is never pinned by a cycle, never served as stable, not listed to customers and not deployable. Clusters already on it keep running it."
 			pending={mutation.isPending}
 			error={mutation.isError ? mutation.error : null}
 			onClose={onClose}
 			footer={
-				<Button
-					variant="destructive"
-					disabled={mutation.isPending || !reason.trim()}
-					onClick={() =>
-						mutation.mutate(
-							withSession({
-								version: release.id,
-								change: {
-									paused: true,
-									pauseReason: reason.trim(),
-									...(offered && rollbackStages ? { rollbackStages } : {}),
-								},
-								openedWith: release,
-							}),
-							{
-								onSuccess: (answer, { session }) =>
-									answer.stageRollback && !sessionChangedSince(session) ? setResult(answer) : onClose(),
-							},
-						)}
-				>
-					{mutation.isPending ? 'Pausing…' : 'Pause'}
-				</Button>
+				<>
+					<Button
+						variant={offered ? 'destructiveOutline' : 'destructive'}
+						disabled={mutation.isPending || !reason.trim()}
+						onClick={() => pause(false)}
+					>
+						{mutation.isPending && !mutation.variables?.change.rollbackStages ? 'Pausing…' : 'Pause'}
+					</Button>
+					{offered && (
+						<Button
+							variant="destructive"
+							disabled={mutation.isPending || !reason.trim()}
+							onClick={() => pause(true)}
+						>
+							{mutation.isPending && mutation.variables?.change.rollbackStages
+								? 'Pausing and rolling back…'
+								: 'Pause and start stage rollbacks'}
+						</Button>
+					)}
+				</>
 			}
 		>
-			<Field label="Why">
-				{(id) => <Textarea id={id} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />}
+			<Field label="Reason">
+				{(fieldId) => (
+					<Textarea
+						id={fieldId}
+						rows={3}
+						value={reason}
+						onChange={(event) => setReason(event.target.value)}
+					/>
+				)}
 			</Field>
 			{offered && (
-				<SwitchRow
-					label="Also roll back the stage clusters this month's cycles finished on it (a stage whose production also finished on it stays)"
-					checked={rollbackStages}
-					onChange={setRollbackStages}
-				/>
+				<section aria-labelledby={`${id}-stages`} className="space-y-2 rounded-md border p-3 text-sm">
+					<h3 id={`${id}-stages`} className="font-medium">Stage rollbacks</h3>
+					<p className="text-muted-foreground">
+						<strong>Pause and start stage rollbacks</strong>{' '}
+						also moves back each stage cluster this month's cycles finished on {release.id}{' '}
+						that still runs it. A stage whose production cluster also finished on it stays.
+					</p>
+					{stages.isLoading
+						? <p className="text-muted-foreground">Reading this month's plan…</p>
+						: stages.isError
+						? (
+							<p className="text-muted-foreground">
+								Couldn't read this month's plan; Central Manager decides at the pause.
+							</p>
+						)
+						: stages.candidates.length === 0
+						? (
+							<p>
+								<strong>None eligible:</strong> this month's plan shows no stage cluster finished on {release.id}.
+							</p>
+						)
+						: (
+							<>
+								<p>In scope now ({stages.candidates.length}):</p>
+								<ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="Stage clusters in scope">
+									{stages.candidates.map((candidate) => (
+										<li key={candidate.clusterId}>
+											<ClusterRef organizationId={candidate.organizationId} clusterId={candidate.clusterId} />
+										</li>
+									))}
+								</ul>
+							</>
+						)}
+				</section>
 			)}
 		</DialogShell>
 	);
 }
 
-function StageRollbackResult({ version, rollback, onClose }: {
+function StageRollbackResult({ version, rollback, organizationOf, onClose }: {
 	version: string;
 	rollback: NonNullable<ChangedRelease['stageRollback']>;
+	organizationOf: (clusterId: string) => string | null;
 	onClose: () => void;
 }) {
+	const started = rollback.rolledBack.filter((entry): entry is typeof entry & { clusterId: string } =>
+		typeof entry.clusterId === 'string'
+	);
+	const unnamed = rollback.rolledBack.length - started.length;
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent>
+			<DialogContent className="max-h-[90vh] overflow-y-auto">
 				<DialogHeader>
 					<DialogTitle>{version} is paused</DialogTitle>
 					<DialogDescription>
-						{rollback.rolledBack.length} stage cluster{rollback.rolledBack.length === 1 ? '' : 's'} rolling back.
+						{rollback.rolledBack.length === 0 && rollback.notRolledBack.length === 0
+							? `No stage cluster was eligible: none finished on ${version} this month.`
+							: `Rollback started for ${rollback.rolledBack.length}, not for ${rollback.notRolledBack.length}.`}
 					</DialogDescription>
 				</DialogHeader>
+				{rollback.rolledBack.length > 0 && (
+					<section className="space-y-1 text-sm">
+						<h3 className="font-medium">Rollback started ({rollback.rolledBack.length})</h3>
+						<ul aria-label="Rollback started" className="space-y-1">
+							{started.map((entry) => (
+								<li key={entry.clusterId}>
+									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
+								</li>
+							))}
+							{unnamed > 0 && <li className="text-muted-foreground">{unnamed} more, unnamed in the answer</li>}
+						</ul>
+					</section>
+				)}
 				{rollback.notRolledBack.length > 0 && (
-					<ul aria-label="Not rolled back" className="space-y-1 text-sm">
-						{rollback.notRolledBack.map((entry) => (
-							<li key={entry.clusterId}>
-								<span className="font-mono text-xs">{entry.clusterId}</span>: {entry.reason ?? 'not rolled back'}
-							</li>
-						))}
-					</ul>
+					<section className="space-y-1 text-sm">
+						<h3 className="font-medium">No rollback started ({rollback.notRolledBack.length})</h3>
+						<ul aria-label="No rollback started" className="space-y-2">
+							{rollback.notRolledBack.map((entry) => (
+								<li key={entry.clusterId}>
+									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
+									<span className="block text-muted-foreground">{entry.reason ?? 'No reason given.'}</span>
+								</li>
+							))}
+						</ul>
+					</section>
 				)}
 				<DialogFooter>
 					<Button variant="submit" onClick={onClose}>Done</Button>
@@ -491,7 +709,9 @@ export function UnpauseReleaseDialog({ release, onClose }: { release: HarperRele
 				<AlertDialogHeader>
 					<AlertDialogTitle>Unpause {release.id}?</AlertDialogTitle>
 					<AlertDialogDescription>
-						Cycles may pin it again, customers see it listed, and clusters can be created with it.
+						Cycles may pin {release.id}{' '}
+						again{release.recommended ? '' : ' once it is recommended'}, customers see it listed, and clusters can be
+						created with it.
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				{mutation.isError && <ErrorLine error={mutation.error} />}

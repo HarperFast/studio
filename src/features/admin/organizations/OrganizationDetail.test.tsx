@@ -69,6 +69,22 @@ const LINKS = [{
 	createdAt: '2026-11-01T00:00:00Z',
 }];
 
+const NAMES: Record<string, unknown> = {
+	'org-1': {
+		id: 'org-1',
+		name: 'Acme',
+		clusters: [{ id: 'clu-prod', name: 'acme-prod', upgradeBeforeClusterId: 'clu-eu-stage' }, {
+			id: 'clu-x',
+			name: 'x',
+		}],
+	},
+	'org-2': {
+		id: 'org-2',
+		name: 'Acme EU',
+		clusters: [{ id: 'clu-eu-stage', name: 'acme-eu-stage', upgradeAfterClusterId: 'clu-prod' }],
+	},
+};
+
 let answers: Record<string, () => Promise<unknown>>;
 
 beforeAll(() => {
@@ -89,6 +105,8 @@ beforeEach(() => {
 	};
 	get.mockImplementation((url: string) => {
 		if (answers[url]) { return answers[url](); }
+		const named = /^\/Admin\/Organization\/\?id=([^&]+)&/.exec(url);
+		if (named) { return Promise.resolve({ data: NAMES[named[1]] ? [NAMES[named[1]]] : [] }); }
 		if (url.startsWith('/Admin/Organization/?')) {
 			return Promise.resolve({ data: [{ id: 'org-3', name: 'Other Co' }] });
 		}
@@ -123,7 +141,7 @@ describe('OrganizationDetailPage', () => {
 	it('says so where central manager does not serve the routes', async () => {
 		answers['/Admin/UpgradeSettings/'] = () => Promise.reject(refusal(404, 'Not found'));
 		renderPage();
-		expect(await screen.findByText(/does not serve automatic upgrades yet/)).toBeTruthy();
+		expect(await screen.findByText(/Automatic upgrades aren't available on this Central Manager yet/)).toBeTruthy();
 		expect(screen.queryByText('Upgrade slot')).toBeNull();
 		expect(get).not.toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', expect.anything());
 	});
@@ -145,6 +163,11 @@ describe('OrganizationDetailPage', () => {
 		expect(screen.queryByRole('button', { name: /Move to/ })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Link an organization' })).toBeNull();
 		expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+		const links = await screen.findByRole('table', { name: 'Linked organizations' });
+		expect(within(links).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+			'Organization',
+			'Linked',
+		]);
 	});
 
 	it('sends only the slot field that changed', async () => {
@@ -153,7 +176,10 @@ describe('OrganizationDetailPage', () => {
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Change slot' }));
 		const dialog = await screen.findByRole('dialog');
-		fireEvent.change(within(dialog).getByLabelText('Stage day'), { target: { value: '4' } });
+		expect((within(dialog).getByRole('button', { name: 'No changes to save' }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
+		fireEvent.change(within(dialog).getByLabelText('Stage weekday'), { target: { value: '4' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save slot' }));
 		});
@@ -170,7 +196,7 @@ describe('OrganizationDetailPage', () => {
 		expect(await screen.findByText(/No slot yet/)).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Set slot' }));
 		const dialog = await screen.findByRole('dialog');
-		const hours = within(dialog).getByLabelText('Start hour') as HTMLSelectElement;
+		const hours = within(dialog).getByLabelText('Stage start (UTC)') as HTMLSelectElement;
 		expect([...hours.options].map((option) => option.value)).toEqual(['15', '16', '17', '18', '19', '20', '21', '22']);
 		fireEvent.change(hours, { target: { value: '22' } });
 		await act(async () => {
@@ -181,15 +207,40 @@ describe('OrganizationDetailPage', () => {
 		expect(toastError).not.toHaveBeenCalled();
 	});
 
-	it('turns the off-hours option on', async () => {
+	it('turns the off-hours option on once confirmed, naming the staffed window it leaves', async () => {
 		granted.add('upgradePolicy:manage');
 		patch.mockResolvedValue({ data: { ...SLOT, offHours: true } });
 		renderPage();
 		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		expect(screen.getByText('The staffed window is 15:00 UTC to 23:00 UTC.')).toBeTruthy();
+		fireEvent.click(screen.getByRole('switch'));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Let Acme upgrade outside staffed hours?' });
+		expect(within(dialog).getByText(/not only 15:00 UTC to 23:00 UTC/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
 		await act(async () => {
-			fireEvent.click(screen.getByRole('switch'));
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Allow off-hours' }));
 		});
 		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', { offHours: true });
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
+
+	it('sends nothing when the off-hours confirmation is cancelled', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		fireEvent.click(screen.getByRole('switch'));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('labels the next cycles with their horizon and names who assigned the slot', async () => {
+		renderPage();
+		expect(await screen.findByRole('region', { name: 'Next cycles · the next three months (2)' })).toBeTruthy();
+		expect(screen.getByText('Dec 2026')).toBeTruthy();
+		expect(screen.getByText('Automatic assignment')).toBeTruthy();
 	});
 
 	it('moves a slotted organization to another track with its slot, and shows a week the track refuses', async () => {
@@ -268,10 +319,16 @@ describe('OrganizationDetailPage', () => {
 		granted.add('org:update');
 		del.mockResolvedValue({ data: { id: 'org-1:org-2', stageLinksCleared: 2 } });
 		renderPage();
-		fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
-		const dialog = await screen.findByRole('alertdialog');
+		fireEvent.click(await screen.findByRole('button', { name: 'Unlink Acme EU' }));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Unlink Acme EU from Acme?' });
+		const cleared = await within(dialog).findByRole('list', { name: 'Stage links cleared' });
+		expect(within(cleared).getByText('acme-eu-stage')).toBeTruthy();
+		expect(within(cleared).getByText('acme-prod')).toBeTruthy();
+		const unlink = within(dialog).getByRole('button', { name: 'Unlink' });
+		expect(unlink.className).toMatch(/bg-red-600/);
+		expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }));
+			fireEvent.click(unlink);
 		});
 		expect(del).toHaveBeenCalledWith('/OrganizationLink/org-1%3Aorg-2');
 		await waitFor(() =>
@@ -308,7 +365,7 @@ describe('OrganizationDetailPage', () => {
 		granted.add('org:update');
 		del.mockResolvedValue({ data: '<html></html>' });
 		renderPage();
-		fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Unlink Acme EU' }));
 		const dialog = await screen.findByRole('alertdialog');
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }));

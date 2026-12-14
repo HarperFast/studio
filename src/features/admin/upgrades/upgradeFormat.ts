@@ -6,6 +6,15 @@ export function formatUtc(value?: string | number | null): string {
 	return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
 
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** `2026-12` as `Dec 2026`; anything else as it came. */
+export function formatMonth(month?: string | null): string {
+	const [, year, monthNumber] = /^(\d{4})-(\d{2})$/.exec(month ?? '') ?? [];
+	const name = MONTH_NAMES[Number(monthNumber) - 1];
+	return year && name ? `${name} ${year}` : month || '—';
+}
+
 export function shiftMonth(month: string, by: number): string {
 	const [year, monthNumber] = month.split('-').map(Number);
 	const date = new Date(Date.UTC(year, monthNumber - 1 + by, 1));
@@ -23,6 +32,16 @@ export function describeSlot({ week, weekday, startHourUtc }: { week: number; we
 		formatHourUtc(startHourUtc)
 	}`;
 }
+
+export const MODE_LABELS: Record<string, string> = {
+	'off': 'Off',
+	'dry-run': 'Dry run: plan only',
+	'free': 'Free tier only',
+	'standard': 'Free tier and standard track',
+	'all': 'All tracks',
+};
+
+export const modeLabel = (mode: string) => (Object.hasOwn(MODE_LABELS, mode) ? MODE_LABELS[mode] : mode);
 
 export const MODE_DESCRIPTIONS: Record<string, string> = {
 	'off': 'Nothing automatic runs. Upgrades already started finish and their results are recorded.',

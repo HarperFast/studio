@@ -19,7 +19,9 @@ vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch, post } }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: (permission: string) => granted.has(permission) }));
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn(), dismiss: vi.fn() } }));
 vi.mock('@/components/ui/select', () => import('@/features/admin/testing/nativeSelectMock'));
+vi.mock('@tanstack/react-router', () => import('@/features/admin/testing/routerMock'));
 
+import { routerSearch } from '@/features/admin/testing/routerMock';
 import { ReleasesAdminPage } from './index';
 
 function refusal(status: number, title: string) {
@@ -54,7 +56,39 @@ const RELEASES = [
 ];
 
 let listAnswer: () => Promise<unknown>;
+let planAnswer: () => Promise<unknown>;
 let current: Record<string, unknown> = {};
+
+const thisMonth = new Date().toISOString().slice(0, 7);
+const PLAN = {
+	mode: 'all',
+	refusedMode: null,
+	cycles: [
+		{
+			id: `org-1:${thisMonth}`,
+			organizationId: 'org-1',
+			status: 'production',
+			dryRun: false,
+			upgrades: [
+				{ clusterId: 'clu-a', organizationId: 'org-1', role: 'stage', status: 'done', toVersion: '5.4.2' },
+				{ clusterId: 'clu-b', organizationId: 'org-1', role: 'stage', status: 'done', toVersion: '5.4.2' },
+				{ clusterId: 'clu-c', organizationId: 'org-1', role: 'production', status: 'done', toVersion: '5.4.2' },
+				{ clusterId: 'clu-d', organizationId: 'org-1', role: 'stage', status: 'done', toVersion: '5.4.1' },
+			],
+		},
+		{
+			id: `org-2:${thisMonth}`,
+			organizationId: 'org-2',
+			status: 'production',
+			dryRun: true,
+			upgrades: [{ clusterId: 'clu-dry', organizationId: 'org-2', role: 'stage', status: 'done', toVersion: '5.4.2' }],
+		},
+	],
+	spread: [],
+	builds: {},
+	skipped: [],
+	overdueExceptions: [],
+};
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
@@ -67,9 +101,12 @@ beforeEach(() => {
 	granted = new Set(['upgrade:read']);
 	for (const mock of [get, patch, post, toastError]) { mock.mockReset(); }
 	listAnswer = async () => ({ data: RELEASES });
+	planAnswer = async () => ({ data: { ...PLAN, month: thisMonth } });
+	routerSearch.current = {};
 	current = Object.fromEntries(RELEASES.map((release) => [release.id, release]));
 	get.mockImplementation((url: string) => {
 		if (url === '/Admin/HarperRelease/') { return listAnswer(); }
+		if (url.startsWith('/Admin/Upgrade/plan')) { return planAnswer(); }
 		const one = url.match(/^\/Admin\/HarperRelease\/([^/]+)$/);
 		if (one && current[decodeURIComponent(one[1])]) {
 			return Promise.resolve({ data: current[decodeURIComponent(one[1])] });
@@ -99,8 +136,15 @@ function renderPage() {
 
 const row = (version: string) => screen.findByRole('row', { name: version });
 
+const ACTION_NAMES: Record<string, (version: string) => string> = {
+	'Labels and flags': (version) => `Labels and flags of ${version}`,
+	'Rollback safety': (version) => `Rollback safety of ${version}`,
+	'Pause': (version) => `Pause ${version}`,
+	'Unpause': (version) => `Unpause ${version}`,
+};
+
 async function openFromRow(version: string, action: string) {
-	fireEvent.click(within(await row(version)).getByRole('button', { name: action }));
+	fireEvent.click(within(await row(version)).getByRole('button', { name: ACTION_NAMES[action](version) }));
 	return screen.findByRole(action === 'Unpause' ? 'alertdialog' : 'dialog');
 }
 
@@ -108,7 +152,7 @@ describe('ReleasesAdminPage', () => {
 	it('says so where central manager does not serve the release table', async () => {
 		listAnswer = () => Promise.reject(refusal(404, 'Not found'));
 		renderPage();
-		expect(await screen.findByText(/does not serve the release table yet/)).toBeTruthy();
+		expect(await screen.findByText(/The release table isn't available on this Central Manager yet/)).toBeTruthy();
 		expect(toastError).not.toHaveBeenCalled();
 	});
 
@@ -117,11 +161,43 @@ describe('ReleasesAdminPage', () => {
 		const stable = await row('5.4.2');
 		expect(within(stable).getByText('stable')).toBeTruthy();
 		expect(within(stable).getByText('latest')).toBeTruthy();
-		expect(within(stable).getByText('Within minor: safe')).toBeTruthy();
-		expect(within(stable).getByText('To previous minor: unknown')).toBeTruthy();
+		expect(within(stable).getByText('Within its minor: safe')).toBeTruthy();
+		expect(within(stable).getByText('To the previous minor: unknown')).toBeTruthy();
 		const paused = await row('5.4.1');
 		expect(within(paused).getByText('replication stall')).toBeTruthy();
-		expect(within(paused).getByText(/by sky@harperdb.io/)).toBeTruthy();
+		expect(within(paused).getByText('sky@harperdb.io')).toBeTruthy();
+	});
+
+	it('marks which builds cycles deliver: recommended, and a recommended build that is paused', async () => {
+		listAnswer = async () => ({ data: [...RELEASES, { id: '5.5.0-beta.1', recommended: false, names: [] }] });
+		renderPage();
+		expect(await screen.findByRole('columnheader', { name: 'Recommended for automatic upgrades' })).toBeTruthy();
+		expect(within(await row('5.4.2')).getByText('Recommended')).toBeTruthy();
+		expect(within(await row('5.4.1')).getByText('Recommended, paused')).toBeTruthy();
+		expect(within(await row('5.5.0-beta.1')).getByText('Not recommended')).toBeTruthy();
+		expect(screen.queryByText('Yes')).toBeNull();
+	});
+
+	it('pages a long release table, and filters it to the paused builds a link asks for', async () => {
+		const many = Array.from({ length: 30 }, (_, index) => ({
+			id: `5.3.${29 - index}`,
+			recommended: true,
+			names: [],
+			...(index === 7 ? { pausedAt: '2026-12-01T00:00:00.000Z', pauseReason: 'stall' } : {}),
+		}));
+		listAnswer = async () => ({ data: many });
+		renderPage();
+		expect(await row('5.3.29')).toBeTruthy();
+		expect(screen.queryByRole('row', { name: '5.3.4' })).toBeNull();
+		expect(screen.getByText('1–25 of 30')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		expect(await row('5.3.4')).toBeTruthy();
+		expect(screen.getByText('26–30 of 30')).toBeTruthy();
+		cleanup();
+		routerSearch.current = { state: 'paused' };
+		renderPage();
+		expect(await row('5.3.22')).toBeTruthy();
+		expect(screen.getAllByRole('row')).toHaveLength(2);
 	});
 
 	it('offers no change without upgradePolicy:manage', async () => {
@@ -163,6 +239,9 @@ describe('ReleasesAdminPage', () => {
 		);
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Labels and flags');
+		expect((within(dialog).getByRole('button', { name: 'No changes to save' }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
 		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'previous' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -186,15 +265,26 @@ describe('ReleasesAdminPage', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
+	it('names the build that loses a label, and the default for new clusters that moves, before saving', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Labels and flags');
+		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
+		expect(within(dialog).getByText('The default for new clusters moves from 5.4.2 to 5.4.1.')).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
+		expect(within(dialog).getByText(/The oldest 5.x build a cluster may be created with or updated to becomes 5.4.1/))
+			.toBeTruthy();
+	});
+
 	it('pauses with a reason, offering no stage rollback without upgrade:run', async () => {
 		granted.add('upgradePolicy:manage');
 		patch.mockResolvedValue({ data: { ...RELEASES[0], pausedAt: '2026-12-14T00:00:00.000Z' } });
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
-		expect(within(dialog).queryByRole('switch')).toBeNull();
+		expect(within(dialog).queryByRole('button', { name: 'Pause and start stage rollbacks' })).toBeNull();
 		const pause = within(dialog).getByRole('button', { name: 'Pause' }) as HTMLButtonElement;
 		expect(pause.disabled).toBe(true);
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'health gate failures' } });
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'health gate failures' } });
 		await act(async () => {
 			fireEvent.click(pause);
 		});
@@ -218,10 +308,14 @@ describe('ReleasesAdminPage', () => {
 		});
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'bad build' } });
-		fireEvent.click(within(dialog).getByRole('switch'));
+		const scope = await within(dialog).findByRole('list', { name: 'Stage clusters in scope' });
+		expect(within(scope).getByText('clu-a')).toBeTruthy();
+		expect(within(scope).getByText('clu-b')).toBeTruthy();
+		expect(within(scope).queryByText('clu-dry')).toBeNull();
+		expect(within(scope).queryByText('clu-d')).toBeNull();
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause and start stage rollbacks' }));
 		});
 		expect(patch).toHaveBeenCalledWith('/Admin/HarperRelease/5.4.2', {
 			paused: true,
@@ -229,8 +323,45 @@ describe('ReleasesAdminPage', () => {
 			rollbackStages: true,
 		});
 		const done = await screen.findByRole('dialog', { name: '5.4.2 is paused' });
-		expect(within(done).getByText('1 stage cluster rolling back.')).toBeTruthy();
-		expect(within(done).getByText(/its production also finished on 5.4.2/)).toBeTruthy();
+		expect(within(done).getByText('Rollback started for 1, not for 1.')).toBeTruthy();
+		expect(within(within(done).getByRole('list', { name: 'Rollback started' })).getByText('clu-a')).toBeTruthy();
+		const stayed = within(done).getByRole('list', { name: 'No rollback started' });
+		expect(within(stayed).getByText('clu-b')).toBeTruthy();
+		expect(within(stayed).getByText(/its production also finished on 5.4.2/)).toBeTruthy();
+	});
+
+	it('sends a plain pause from the plain Pause button even where stage rollbacks are offered', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage', 'upgrade:run']);
+		patch.mockResolvedValue({ data: { ...RELEASES[0], pausedAt: '2026-12-14T00:00:00.000Z' } });
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Pause');
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/HarperRelease/5.4.2', { paused: true, pauseReason: 'bad build' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it('says when no stage cluster is eligible, before and after the pause', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage', 'upgrade:run']);
+		planAnswer = async () => ({ data: { ...PLAN, month: thisMonth, cycles: [] } });
+		patch.mockResolvedValue({
+			data: {
+				...RELEASES[0],
+				pausedAt: '2026-12-14T00:00:00.000Z',
+				stageRollback: { rolledBack: [], notRolledBack: [] },
+			},
+		});
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Pause');
+		expect(await within(dialog).findByText(/this month's plan shows no stage cluster finished on 5.4.2/)).toBeTruthy();
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause and start stage rollbacks' }));
+		});
+		const done = await screen.findByRole('dialog', { name: '5.4.2 is paused' });
+		expect(within(done).getByText('No stage cluster was eligible: none finished on 5.4.2 this month.')).toBeTruthy();
 	});
 
 	it('offers no stage rollback for a release that marks no rollback safe', async () => {
@@ -238,7 +369,7 @@ describe('ReleasesAdminPage', () => {
 		listAnswer = async () => ({ data: [{ ...RELEASES[0], rollback: { withinMinor: null, toPreviousMinor: false } }] });
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
-		expect(within(dialog).queryByRole('switch')).toBeNull();
+		expect(within(dialog).queryByRole('button', { name: 'Pause and start stage rollbacks' })).toBeNull();
 	});
 
 	it('unpauses a paused release', async () => {
@@ -271,7 +402,7 @@ describe('ReleasesAdminPage', () => {
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
 		current['5.4.2'] = { ...RELEASES[0], updatedAt: '2026-12-14T00:00:00.000Z' };
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'bad build' } });
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
 		});
@@ -318,10 +449,9 @@ describe('ReleasesAdminPage', () => {
 		patch.mockResolvedValue({ data: { ...RELEASES[0], pausedAt: '2026-12-14T00:00:00.000Z' } });
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
-		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'bad build' } });
-		fireEvent.click(within(dialog).getByRole('switch'));
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause and start stage rollbacks' }));
 		});
 		expect(await within(dialog).findByText(/answered the change to 5.4.2 with something unexpected/)).toBeTruthy();
 	});

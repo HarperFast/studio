@@ -1,0 +1,88 @@
+import { apiClient } from '@/config/apiClient';
+import { queryOptions } from '@tanstack/react-query';
+
+export interface NamedCluster {
+	id: string;
+	name: string | null;
+	/** The stage upgraded before this cluster, as the cluster records it; a link is in effect only both ways. */
+	upgradeBeforeClusterId: string | null;
+	/** The production cluster this one is the stage for, as the cluster records it. */
+	upgradeAfterClusterId: string | null;
+}
+
+export interface NamedOrganization {
+	id: string;
+	name: string | null;
+	deleted: boolean;
+	/** `null`: the answer carried no cluster list, so a cluster missing from it proves nothing. */
+	clusters: Map<string, NamedCluster> | null;
+}
+
+/** `null`: central manager has no organization with that id. */
+export type OrganizationLookup = NamedOrganization | null;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
+
+function toCluster(row: unknown): NamedCluster | null {
+	if (!isRecord(row) || typeof row.id !== 'string') { return null; }
+	return {
+		id: row.id,
+		name: text(row.name),
+		upgradeBeforeClusterId: text(row.upgradeBeforeClusterId),
+		upgradeAfterClusterId: text(row.upgradeAfterClusterId),
+	};
+}
+
+export function toNamedOrganization(data: unknown, organizationId: string): OrganizationLookup {
+	if (!Array.isArray(data)) { throw new Error('Central manager answered with something that is not a list.'); }
+	const row = data.find((candidate) => isRecord(candidate) && candidate.id === organizationId);
+	if (!isRecord(row)) { return null; }
+	const clusters = Array.isArray(row.clusters)
+		? new Map(
+			row.clusters.map(toCluster).filter((cluster) => cluster !== null).map((cluster) => [cluster.id, cluster]),
+		)
+		: null;
+	return { id: organizationId, name: text(row.name), deleted: row.status === 'DELETED', clusters };
+}
+
+// A cold Overview can name a few dozen organizations at once; the rest wait their turn rather than flood the API.
+const MAX_IN_FLIGHT = 6;
+let inFlight = 0;
+const waiting: Array<() => void> = [];
+
+async function limited<T>(read: () => Promise<T>): Promise<T> {
+	if (inFlight >= MAX_IN_FLIGHT) { await new Promise<void>((resolve) => waiting.push(resolve)); }
+	inFlight++;
+	try {
+		return await read();
+	} finally {
+		inFlight--;
+		waiting.shift()?.();
+	}
+}
+
+/**
+ * An organization's name and its clusters' names, for showing names where the reports carry ids. The projection is the
+ * one the billing page reads through, kept to names and the stage-link ids; it needs org:read.
+ */
+export function organizationNamesQueryOptions(organizationId: string) {
+	return queryOptions({
+		queryKey: ['fabric-admin', 'upgrades', 'names', organizationId],
+		queryFn: ({ signal }) =>
+			limited(async () => {
+				const query = [
+					`id=${encodeURIComponent(organizationId)}`,
+					'select(id,name,status,clusters{id,name,upgradeBeforeClusterId,upgradeAfterClusterId})',
+				].join('&');
+				// Trailing slash required to get the records array rather than the collection descriptor.
+				const { data } = await apiClient.get(`/Admin/Organization/?${query}` as '/Admin/Organization/', { signal });
+				return toNamedOrganization(data, organizationId);
+			}),
+		staleTime: 5 * 60_000,
+		retry: false,
+		// A name that cannot be read leaves its id showing; that is not worth a toast.
+		meta: { quietErrors: true },
+	});
+}

@@ -53,7 +53,7 @@ describe('OrganizationsAdminIndex', () => {
 	it('says so, and reads no organization, where central manager does not serve the routes', async () => {
 		served = false;
 		renderPage();
-		expect(await screen.findByText(/does not serve automatic upgrades yet/)).toBeTruthy();
+		expect(await screen.findByText(/Automatic upgrades aren't available on this Central Manager yet/)).toBeTruthy();
 		expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/Admin/Organization/'));
 	});
 

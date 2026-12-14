@@ -44,9 +44,9 @@ export function SlotFields({ draft, onChange, hours, weeks }: {
 	);
 	return (
 		<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-			{field('week', 'Week of the month', weeks.map((week) => [week, String(week)]))}
-			{field('weekday', 'Stage day', [1, 2, 3, 4].map((weekday) => [weekday, WEEKDAYS[weekday]]))}
-			{field('startHourUtc', 'Start hour', hours.map((hour) => [hour, formatHourUtc(hour)]))}
+			{field('week', 'Week of the month', weeks.map((week) => [week, `Week ${week}`]))}
+			{field('weekday', 'Stage weekday', [1, 2, 3, 4].map((weekday) => [weekday, WEEKDAYS[weekday]]))}
+			{field('startHourUtc', 'Stage start (UTC)', hours.map((hour) => [hour, formatHourUtc(hour)]))}
 		</div>
 	);
 }

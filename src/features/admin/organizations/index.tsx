@@ -1,15 +1,20 @@
+import { columnClass, PaddedTable } from '@/components/PaddedTable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { NotServedNotice, refusedOutright } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	NotServedNotice,
+	RefreshFailedNotice,
+	refusedOutright,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { getAllOrganizationsQueryOptions } from '@/features/organizations/queries/getAllOrganizations';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 const trackOf = (organization: object) =>
 	('upgradeTrack' in organization && typeof organization.upgradeTrack === 'string' && organization.upgradeTrack)
@@ -21,10 +26,12 @@ export function OrganizationsAdminIndex() {
 	const [page, setPage] = useState({ search: '', index: 0 });
 	const pageIndex = page.search === search ? page.index : 0;
 	const settings = useQuery(upgradeSettingsQueryOptions());
-	const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
+	const query = useQuery({
 		...getAllOrganizationsQueryOptions(pageIndex, search),
 		enabled: settings.data != null,
 	});
+	const { data, isLoading, isError, error, isPlaceholderData } = query;
+	const headingId = useId();
 
 	if (settings.data === null) {
 		return (
@@ -38,31 +45,48 @@ export function OrganizationsAdminIndex() {
 	return (
 		<div className="max-w-5xl space-y-6">
 			<div>
-				<h1 className="text-2xl font-light">Organizations</h1>
+				<h1 id={headingId} className="text-2xl font-light">Organizations</h1>
 				<p className="mt-2 text-sm text-muted-foreground">
-					Each organization's upgrade track, slot and off-hours option, and the organizations it is linked to.
+					Automatic-upgrade policy per organization: open one for its track, slot, off-hours option and linked
+					organizations. 12 per page, in name order, or best match first while searching.
 				</p>
 			</div>
-			<Input
-				aria-label="Search organizations"
-				placeholder="Search by name or subdomain, or paste an organization or cluster id"
-				value={term}
-				onChange={(event) => setTerm(event.target.value)}
-				className="max-w-md"
-			/>
+			<div className="flex max-w-md flex-col gap-1">
+				<Input
+					aria-label="Search organizations"
+					aria-describedby={`${headingId}-search-help`}
+					placeholder="Name, subdomain or id"
+					value={term}
+					onChange={(event) => setTerm(event.target.value)}
+				/>
+				<p id={`${headingId}-search-help`} className="text-xs text-muted-foreground">
+					Search by name or subdomain, or paste an organization or cluster id.
+				</p>
+			</div>
 			{isLoading || settings.isLoading
 				? <Skeleton className="h-40 w-full" />
 				: settings.isError && (!settings.data || refusedOutright(settings.error))
-				? <AdminLoadError what="the upgrade settings" error={settings.error} permissions={['upgrade:read']} />
+				? (
+					<AdminLoadError
+						what="the upgrade settings"
+						error={settings.error}
+						permissions={['upgrade:read']}
+						query={settings}
+					/>
+				)
 				: isError && !data
-				? <AdminLoadError what="organizations" error={error} permissions={['org:read']} />
+				? <AdminLoadError what="organizations" error={error} permissions={['org:read']} query={query} />
 				: data && (
 					<>
+						{isError && <RefreshFailedNotice what="organizations" query={query} />}
 						{data.organizations.length === 0
 							? <p className="text-sm text-muted-foreground">No organization matches.</p>
 							: (
-								<div className={isPlaceholderData ? 'opacity-60' : undefined}>
-									<Table>
+								<div className={isPlaceholderData ? 'opacity-60' : undefined} aria-busy={isPlaceholderData}>
+									{isPlaceholderData && (
+										<p role="status" className="mb-2 text-sm text-muted-foreground">Loading the next page…</p>
+									)}
+									<PaddedTable aria-labelledby={headingId}>
 										<TableHeader>
 											<TableRow>
 												<TableHead>Organization</TableHead>
@@ -73,7 +97,7 @@ export function OrganizationsAdminIndex() {
 										<TableBody>
 											{data.organizations.map((organization) => (
 												<TableRow key={organization.id}>
-													<TableCell>
+													<TableCell className={columnClass({})}>
 														<Link
 															to="/admin/organizations/$organizationId"
 															params={{ organizationId: organization.id }}
@@ -83,15 +107,16 @@ export function OrganizationsAdminIndex() {
 														</Link>
 														<span className="block font-mono text-xs text-muted-foreground">{organization.id}</span>
 													</TableCell>
-													<TableCell>{organization.type ?? '—'}</TableCell>
-													<TableCell>{trackOf(organization)}</TableCell>
+													<TableCell className={columnClass({})}>{organization.type ?? '—'}</TableCell>
+													<TableCell className={columnClass({})}>{trackOf(organization)}</TableCell>
 												</TableRow>
 											))}
 										</TableBody>
-									</Table>
+									</PaddedTable>
 								</div>
 							)}
 						<div className="flex items-center gap-2">
+							<span className="text-sm text-muted-foreground">Page {pageIndex + 1}</span>
 							<Button
 								variant="outline"
 								size="sm"

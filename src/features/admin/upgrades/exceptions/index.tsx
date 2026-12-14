@@ -1,3 +1,4 @@
+import { columnClass, PaddedTable, WrappedText } from '@/components/PaddedTable';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -10,6 +11,7 @@ import {
 } from '@/components/ui/alertDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/buttonVariants';
 import {
 	Dialog,
 	DialogContent,
@@ -23,17 +25,20 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { ClusterSearch } from '@/features/admin/components/ClusterSearch';
 import { OrganizationPicker } from '@/features/admin/grants/components/OrganizationPicker';
+import { ClusterRef, IdLine, OrganizationRef, StaffRef } from '@/features/admin/upgrades/components/EntityRefs';
+import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/components/Pager';
 import {
+	ACTIONS_HEADER,
 	NotServedNotice,
 	RefreshFailedNotice,
 	refusedOutright,
 } from '@/features/admin/upgrades/components/ReportSection';
+import { ViewFilter } from '@/features/admin/upgrades/components/ViewFilter';
 import {
 	ExceptionFields,
 	exceptionsQueryOptions,
@@ -41,19 +46,40 @@ import {
 	useAddExceptionMutation,
 	useChangeExceptionMutation,
 } from '@/features/admin/upgrades/exceptions/exceptionsApi';
+import { ExceptionView } from '@/features/admin/upgrades/searchParams';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
+import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { useNow } from '@/features/admin/upgrades/useNow';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { useSearch } from '@tanstack/react-router';
 import { PlusIcon } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 /** Central manager applies a stay within the version's own major only. */
 function describeStay(version: string | null) {
-	return version ? `stay at or below ${version} (within ${version.split('.')[0]}.x)` : 'stay';
+	return version ? `Stay at or below ${version} (${version.split('.')[0]}.x only)` : 'Stay';
+}
+
+const describeKind = (exception: UpgradeException) =>
+	exception.kind === 'stay'
+		? describeStay(exception.version)
+		: exception.kind === 'exclude'
+		? 'Exclude from automatic upgrades'
+		: exception.kind;
+
+/** What an exception covers: its organization, and one cluster of it or every cluster. */
+function Covers({ exception }: { exception: UpgradeException }) {
+	return (
+		<span className="block space-y-1">
+			<OrganizationRef organizationId={exception.organizationId} />
+			{exception.clusterId
+				? <ClusterRef organizationId={exception.organizationId} clusterId={exception.clusterId} />
+				: <span className="block text-xs text-muted-foreground">Every cluster</span>}
+		</span>
+	);
 }
 
 type Editing =
@@ -62,11 +88,14 @@ type Editing =
 	| null;
 
 export function ExceptionsAdminPage() {
-	const { data: exceptions, isLoading, isError, error } = useQuery(exceptionsQueryOptions());
+	const query = useQuery(exceptionsQueryOptions());
+	const { data: exceptions, isLoading, isError, error } = query;
+	const search = useSearch({ strict: false }) as { show?: ExceptionView; exception?: string };
 	const canManage = useStaffPermission('upgradePolicy:manage');
 	const [editing, setEditing] = useState<Editing>(null);
-	const [showEnded, setShowEnded] = useState(false);
-	const showEndedId = useId();
+	const [view, setView] = useState<ExceptionView>(search.show ?? (search.exception ? 'all' : 'active'));
+	const [only, setOnly] = useState(search.exception ?? null);
+	const headingId = useId();
 	const refused = isError && refusedOutright(error);
 	const editable = canManage && !refused && exceptions != null;
 	useEffect(() => {
@@ -75,21 +104,47 @@ export function ExceptionsAdminPage() {
 	const close = () => setEditing(null);
 	const now = useNow();
 	const isOverdue = (exception: UpgradeException) => !exception.endedAt && Date.parse(exception.reviewDueAt) <= now;
-	const overdue = exceptions?.filter(isOverdue) ?? [];
-	const listed = exceptions?.filter((exception) => showEnded || !exception.endedAt) ?? [];
+	const counts = {
+		overdue: exceptions?.filter(isOverdue).length ?? 0,
+		active: exceptions?.filter((exception) => !exception.endedAt).length ?? 0,
+		ended: exceptions?.filter((exception) => exception.endedAt).length ?? 0,
+		all: exceptions?.length ?? 0,
+	};
+	const shown = (exceptions ?? [])
+		.filter((exception) =>
+			only
+				? exception.id === only
+				: view === 'all' || (view === 'overdue'
+					? isOverdue(exception)
+					: view === 'active'
+					? !exception.endedAt
+					: !!exception.endedAt)
+		)
+		// What needs a decision first: the soonest review among those in force, then the latest ended.
+		.sort((a, b) =>
+			Number(!!a.endedAt) - Number(!!b.endedAt)
+			|| (a.endedAt && b.endedAt
+				? b.endedAt.localeCompare(a.endedAt)
+				: Date.parse(a.reviewDueAt) - Date.parse(b.reviewDueAt))
+		);
+	const paged = usePaged(shown, LIST_PAGE_SIZE, `${view}:${only}`);
 
 	return (
 		<div className="max-w-6xl space-y-6">
-			<div className="flex items-start justify-between gap-4">
+			<div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 				<div>
-					<h1 className="text-2xl font-light">Exceptions</h1>
+					<h1 id={headingId} className="text-2xl font-light">Exceptions</h1>
 					<p className="mt-2 text-sm text-muted-foreground">
 						The only way to leave an organization or cluster out of automatic upgrades, or keep it at or below a
-						version. Each must be confirmed again every review period, and none ends by itself.
+						version. Confirm each again every review period; none ends by itself.
 					</p>
 				</div>
 				{editable && (
-					<Button variant="submit" className="shrink-0" onClick={() => setEditing({ kind: 'add' })}>
+					<Button
+						variant="submit"
+						className="shrink-0 self-start"
+						onClick={() => setEditing({ kind: 'add' })}
+					>
 						<PlusIcon />
 						New exception
 					</Button>
@@ -98,48 +153,60 @@ export function ExceptionsAdminPage() {
 			{isLoading
 				? <Skeleton className="h-40 w-full" />
 				: isError && (!exceptions || refused)
-				? <AdminLoadError what="the exceptions" error={error} permissions={['upgrade:read']} />
+				? <AdminLoadError what="the exceptions" error={error} permissions={['upgrade:read']} query={query} />
 				: exceptions === null
 				? <NotServedNotice what="exceptions" />
 				: exceptions && (
 					<>
-						{isError && <RefreshFailedNotice what="the exceptions" />}
-						<section aria-labelledby="overdue-exceptions-heading" className="space-y-2">
-							<h2 id="overdue-exceptions-heading" className="text-lg font-light">
-								Past their review date <span className="text-muted-foreground">({overdue.length})</span>
-							</h2>
-							{overdue.length === 0
-								? <p className="text-sm text-muted-foreground">Every exception in force has been confirmed in time.</p>
-								: (
-									<ExceptionsTable
-										exceptions={overdue}
-										isOverdue={isOverdue}
-										editable={editable}
-										onAction={setEditing}
-									/>
-								)}
-						</section>
-						<section aria-labelledby="all-exceptions-heading" className="space-y-2">
-							<div className="flex flex-wrap items-center justify-between gap-3">
-								<h2 id="all-exceptions-heading" className="text-lg font-light">
-									All exceptions <span className="text-muted-foreground">({listed.length})</span>
-								</h2>
-								<div className="flex items-center gap-2">
-									<Switch id={showEndedId} checked={showEnded} onCheckedChange={setShowEnded} />
-									<Label htmlFor={showEndedId}>Show ended</Label>
+						{isError && <RefreshFailedNotice what="the exceptions" query={query} />}
+						{only
+							? (
+								<div className="flex flex-wrap items-center gap-2 text-sm">
+									<span>
+										Showing exception <span className="font-mono text-xs">{only}</span> only.
+									</span>
+									<Button variant="outline" size="sm" onClick={() => setOnly(null)}>Show all exceptions</Button>
 								</div>
-							</div>
-							{listed.length === 0
-								? <p className="text-sm text-muted-foreground">No exception is in force.</p>
-								: (
+							)
+							: (
+								<ViewFilter<ExceptionView>
+									label="Exceptions to show"
+									value={view}
+									onChange={setView}
+									options={[
+										['overdue', `Past their review date (${counts.overdue})`],
+										['active', `In force (${counts.active})`],
+										['ended', `Ended (${counts.ended})`],
+										['all', `All (${counts.all})`],
+									]}
+								/>
+							)}
+						{shown.length === 0
+							? (
+								<p className="text-sm text-muted-foreground">
+									{only
+										? 'No exception has that id; it may have been removed.'
+										: exceptions.length === 0
+										? 'No exception was ever set.'
+										: view === 'overdue'
+										? 'No exception is past its review date.'
+										: view === 'active'
+										? 'No exception is in force.'
+										: 'No exception has ended.'}
+								</p>
+							)
+							: (
+								<>
 									<ExceptionsTable
-										exceptions={listed}
+										labelledBy={headingId}
+										exceptions={paged.visible}
 										isOverdue={isOverdue}
 										editable={editable}
 										onAction={setEditing}
 									/>
-								)}
-						</section>
+									<Pager label="Exceptions" paged={paged} />
+								</>
+							)}
 					</>
 				)}
 			{editable && editing?.kind === 'add' && <NewExceptionDialog onClose={close} />}
@@ -156,82 +223,109 @@ export function ExceptionsAdminPage() {
 	);
 }
 
-function ExceptionsTable({ exceptions, isOverdue, editable, onAction }: {
+function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction }: {
+	labelledBy: string;
 	exceptions: UpgradeException[];
 	isOverdue: (exception: UpgradeException) => boolean;
 	editable: boolean;
 	onAction: (editing: Editing) => void;
 }) {
 	return (
-		<div className="rounded-md bg-card dark:bg-black-dark">
-			<Table>
-				<TableHeader>
-					<TableRow>
-						<TableHead>Covers</TableHead>
-						<TableHead>Kind</TableHead>
-						<TableHead>Why</TableHead>
-						<TableHead>Approved by</TableHead>
-						<TableHead>Review due</TableHead>
-						{editable && <TableHead />}
+		<PaddedTable aria-labelledby={labelledBy}>
+			<TableHeader>
+				<TableRow>
+					<TableHead>Covers</TableHead>
+					<TableHead>Type</TableHead>
+					<TableHead>Reason</TableHead>
+					<TableHead>Approved by</TableHead>
+					<TableHead>Review due</TableHead>
+					{editable && (
+						<TableHead>
+							<span className="sr-only">{ACTIONS_HEADER}</span>
+						</TableHead>
+					)}
+				</TableRow>
+			</TableHeader>
+			<TableBody>
+				{exceptions.map((exception) => (
+					<TableRow key={exception.id} aria-label={exception.id}>
+						<TableCell className={columnClass({})}>
+							<Covers exception={exception} />
+						</TableCell>
+						<TableCell className={columnClass({})}>
+							<span className="block">{describeKind(exception)}</span>
+							<IdLine id={exception.id} />
+						</TableCell>
+						<TableCell className={columnClass({ wrap: 'words' })}>
+							<WrappedText>{exception.reason}</WrappedText>
+						</TableCell>
+						<TableCell className={columnClass({ wrap: 'words' })}>
+							<WrappedText>{exception.approvedBy}</WrappedText>
+						</TableCell>
+						<TableCell className={columnClass({})}>
+							<span className="block">{formatUtc(exception.reviewDueAt)}</span>
+							{exception.endedAt
+								? (
+									<span className="block text-xs text-muted-foreground">
+										<Badge variant="outline">Ended</Badge> {formatUtc(exception.endedAt)}
+										{exception.endedBy && (
+											<>
+												{' by '}
+												<StaffRef userId={exception.endedBy} />
+											</>
+										)}
+									</span>
+								)
+								: isOverdue(exception)
+								? <Badge variant="warning">Past review date</Badge>
+								: exception.confirmedAt && (
+									<span className="block text-xs text-muted-foreground">
+										Confirmed {formatUtc(exception.confirmedAt)}
+										{exception.confirmedBy && (
+											<>
+												{' by '}
+												<StaffRef userId={exception.confirmedBy} />
+											</>
+										)}
+									</span>
+								)}
+						</TableCell>
+						{editable && (
+							<TableCell className={columnClass({ align: 'end' })}>
+								{!exception.endedAt && (
+									<div className="flex justify-end gap-1">
+										<Button
+											variant="ghost"
+											size="sm"
+											aria-label={`Confirm exception ${exception.id}`}
+											onClick={() => onAction({ kind: 'confirm', exception })}
+										>
+											Confirm
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											aria-label={`Change exception ${exception.id}`}
+											onClick={() => onAction({ kind: 'change', exception })}
+										>
+											Change
+										</Button>
+										<Button
+											variant="destructiveGhost"
+											size="sm"
+											aria-label={`End exception ${exception.id}`}
+											onClick={() => onAction({ kind: 'end', exception })}
+										>
+											End
+										</Button>
+									</div>
+								)}
+							</TableCell>
+						)}
 					</TableRow>
-				</TableHeader>
-				<TableBody>
-					{exceptions.map((exception) => (
-						<TableRow key={exception.id} aria-label={exception.id}>
-							<TableCell className="align-top">
-								<Link
-									to="/admin/organizations/$organizationId"
-									params={{ organizationId: exception.organizationId }}
-									className="text-primary hover:underline dark:text-white"
-								>
-									{exception.organizationId}
-								</Link>
-								<span className="block text-xs text-muted-foreground">
-									{exception.clusterId ? `cluster ${exception.clusterId}` : 'every cluster'}
-								</span>
-							</TableCell>
-							<TableCell className="align-top">
-								{exception.kind === 'stay' ? describeStay(exception.version) : exception.kind}
-							</TableCell>
-							<TableCell className="align-top whitespace-normal break-words">{exception.reason}</TableCell>
-							<TableCell className="align-top">{exception.approvedBy}</TableCell>
-							<TableCell className="align-top">
-								<span className="block">{formatUtc(exception.reviewDueAt)}</span>
-								{exception.endedAt
-									? (
-										<Badge variant="outline">
-											ended {formatUtc(exception.endedAt)}
-											{exception.endedBy ? ` by ${exception.endedBy}` : ''}
-										</Badge>
-									)
-									: isOverdue(exception) && <Badge variant="warning">past review date</Badge>}
-							</TableCell>
-							{editable && (
-								<TableCell className="align-top">
-									{!exception.endedAt && (
-										<div className="flex justify-end gap-1">
-											<Button variant="ghost" size="sm" onClick={() => onAction({ kind: 'confirm', exception })}>
-												Confirm
-											</Button>
-											<Button variant="ghost" size="sm" onClick={() => onAction({ kind: 'change', exception })}>
-												Change
-											</Button>
-											<Button
-												variant="destructiveGhost"
-												size="sm"
-												onClick={() => onAction({ kind: 'end', exception })}
-											>
-												End
-											</Button>
-										</div>
-									)}
-								</TableCell>
-							)}
-						</TableRow>
-					))}
-				</TableBody>
-			</Table>
-		</div>
+				))}
+			</TableBody>
+		</PaddedTable>
 	);
 }
 
@@ -283,7 +377,11 @@ function NewExceptionDialog({ onClose }: { onClose: () => void }) {
 					</DialogDescription>
 				</DialogHeader>
 				<div className="flex flex-col gap-4">
-					<RadioGroup value={target} onValueChange={(value) => setTarget(value as typeof target)}>
+					<RadioGroup
+						aria-label="What the exception covers"
+						value={target}
+						onValueChange={(value) => setTarget(value as typeof target)}
+					>
 						<div className="flex items-center gap-2">
 							<RadioGroupItem id={`${id}-organization`} value="organization" />
 							<Label htmlFor={`${id}-organization`}>A whole organization</Label>
@@ -318,16 +416,21 @@ function NewExceptionDialog({ onClose }: { onClose: () => void }) {
 							/>
 						)}
 					<div className="flex flex-col gap-2">
-						<Label htmlFor={`${id}-kind`}>Kind</Label>
+						<Label htmlFor={`${id}-kind`}>Type</Label>
 						<Select value={kind} onValueChange={(value) => setKind(value as typeof kind)}>
 							<SelectTrigger id={`${id}-kind`} className="w-full">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								<SelectItem value="exclude">Exclude: leave it out of automatic upgrades</SelectItem>
-								<SelectItem value="stay">Stay: keep it at or below a version of the same major</SelectItem>
+								<SelectItem value="exclude">Exclude</SelectItem>
+								<SelectItem value="stay">Stay at or below a version</SelectItem>
 							</SelectContent>
 						</Select>
+						<p className="text-xs text-muted-foreground">
+							{kind === 'exclude'
+								? 'Leaves it out of automatic upgrades altogether.'
+								: 'Keeps it at or below a version of the same major; other majors upgrade as usual.'}
+						</p>
 					</div>
 					{kind === 'stay' && (
 						<div className="flex flex-col gap-2">
@@ -344,7 +447,7 @@ function NewExceptionDialog({ onClose }: { onClose: () => void }) {
 						</div>
 					)}
 					<div className="flex flex-col gap-2">
-						<Label htmlFor={`${id}-reason`}>Why</Label>
+						<Label htmlFor={`${id}-reason`}>Reason</Label>
 						<Textarea id={`${id}-reason`} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
 					</div>
 					<div className="flex flex-col gap-2">
@@ -371,26 +474,31 @@ function ChangeExceptionDialog({ exception: opened, onClose }: { exception: Upgr
 	const [reason, setReason] = useState(exception.reason);
 	const [approvedBy, setApprovedBy] = useState(exception.approvedBy);
 	const [version, setVersion] = useState(exception.version ?? '');
+	const fields: ExceptionFields = {
+		...(reason.trim() === exception.reason ? {} : { reason: reason.trim() }),
+		...(approvedBy.trim() === exception.approvedBy ? {} : { approvedBy: approvedBy.trim() }),
+		...(exception.kind !== 'stay' || version.trim() === (exception.version ?? '') ? {} : { version: version.trim() }),
+	};
+	const unchanged = Object.keys(fields).length === 0;
 
 	const save = () => {
-		const fields: ExceptionFields = {
-			...(reason.trim() === exception.reason ? {} : { reason: reason.trim() }),
-			...(approvedBy.trim() === exception.approvedBy ? {} : { approvedBy: approvedBy.trim() }),
-			...(exception.kind !== 'stay' || version.trim() === (exception.version ?? '') ? {} : { version: version.trim() }),
-		};
-		if (Object.keys(fields).length === 0) { return onClose(); }
+		if (unchanged) { return; }
 		mutation.mutate(withSession({ opened: exception, fields }), { onSuccess: onClose });
 	};
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
-			<DialogContent>
+			<DialogContent className="max-h-[90vh] overflow-y-auto">
 				<DialogHeader>
 					<DialogTitle>Change the exception</DialogTitle>
 					<DialogDescription>
 						Only what you change is sent. Changing it does not confirm it: use Confirm for that.
 					</DialogDescription>
 				</DialogHeader>
+				<div className="space-y-1 rounded-md border p-3 text-sm">
+					<Covers exception={exception} />
+					<span className="block">{describeKind(exception)}</span>
+				</div>
 				<div className="flex flex-col gap-4">
 					{exception.kind === 'stay' && (
 						<div className="flex flex-col gap-2">
@@ -399,7 +507,7 @@ function ChangeExceptionDialog({ exception: opened, onClose }: { exception: Upgr
 						</div>
 					)}
 					<div className="flex flex-col gap-2">
-						<Label htmlFor={`${id}-reason`}>Why</Label>
+						<Label htmlFor={`${id}-reason`}>Reason</Label>
 						<Textarea id={`${id}-reason`} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
 					</div>
 					<div className="flex flex-col gap-2">
@@ -410,13 +518,19 @@ function ChangeExceptionDialog({ exception: opened, onClose }: { exception: Upgr
 				{mutation.isError && <ErrorLine error={mutation.error} />}
 				<DialogFooter>
 					<Button variant="ghostOutline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
-					<Button variant="submit" onClick={save} disabled={mutation.isPending}>
-						{mutation.isPending ? 'Saving…' : 'Save'}
+					<Button variant="submit" onClick={save} disabled={mutation.isPending || unchanged}>
+						{mutation.isPending ? 'Saving…' : unchanged ? 'No changes to save' : 'Save'}
 					</Button>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+/** When a confirmation made now would be due again: the review period in force, or `null` if it is not known. */
+function nextReview(now: number, settings: Record<string, unknown> | undefined) {
+	const days = settings?.exceptionReviewDays;
+	return typeof days === 'number' && days > 0 ? new Date(now + days * 86_400_000).toISOString() : null;
 }
 
 function ExceptionActionDialog({ action, exception, onClose }: {
@@ -425,9 +539,9 @@ function ExceptionActionDialog({ action, exception, onClose }: {
 	onClose: () => void;
 }) {
 	const mutation = useChangeExceptionMutation();
-	const covers = exception.clusterId
-		? `cluster ${exception.clusterId}`
-		: `every cluster of ${exception.organizationId}`;
+	const { data: settings } = useQuery(upgradeSettingsQueryOptions());
+	const now = useNow();
+	const due = nextReview(now, settings?.settings);
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<AlertDialogContent>
@@ -435,23 +549,36 @@ function ExceptionActionDialog({ action, exception, onClose }: {
 					<AlertDialogTitle>
 						{action === 'confirm' ? 'Confirm this exception?' : 'End this exception?'}
 					</AlertDialogTitle>
-					<AlertDialogDescription>
-						{action === 'confirm'
-							? `It keeps covering ${covers}, due for review again one review period from now.`
-							: `It stops covering ${covers}. An ended exception cannot be changed or confirmed again.`}
+					<AlertDialogDescription asChild>
+						<div className="max-h-[50vh] space-y-3 overflow-y-auto">
+							<div className="space-y-1 rounded-md border p-3 text-foreground">
+								<Covers exception={exception} />
+								<span className="block">{describeKind(exception)}</span>
+								<span className="block text-muted-foreground">{exception.reason}</span>
+								<IdLine id={exception.id} />
+							</div>
+							<p>
+								{action === 'confirm'
+									? `It keeps covering them, due for review again ${
+										due ? `on ${formatUtc(due)}` : 'one review period from now'
+									}.`
+									: 'It stops covering them, so they upgrade with their next cycle. An ended exception cannot be changed or confirmed again.'}
+							</p>
+						</div>
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				{mutation.isError && <ErrorLine error={mutation.error} />}
 				<AlertDialogFooter>
 					<AlertDialogCancel disabled={mutation.isPending}>Cancel</AlertDialogCancel>
 					<AlertDialogAction
+						className={action === 'end' ? buttonVariants({ variant: 'destructive' }) : undefined}
 						disabled={mutation.isPending}
 						onClick={(event) => {
 							event.preventDefault();
 							mutation.mutate(withSession({ opened: exception, action }), { onSuccess: onClose });
 						}}
 					>
-						{mutation.isPending ? 'Saving…' : action === 'confirm' ? 'Confirm' : 'End'}
+						{mutation.isPending ? 'Saving…' : action === 'confirm' ? 'Confirm' : 'End the exception'}
 					</AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialogContent>

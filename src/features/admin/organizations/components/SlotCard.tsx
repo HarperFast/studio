@@ -1,3 +1,13 @@
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from '@/components/ui/alertDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -19,6 +29,7 @@ import {
 	useChangeUpgradeSlotMutation,
 	weeksOfTrack,
 } from '@/features/admin/organizations/organizationsAdminApi';
+import { StaffRef } from '@/features/admin/upgrades/components/EntityRefs';
 import {
 	orDash,
 	RefreshFailedNotice,
@@ -26,19 +37,22 @@ import {
 	ReportSection,
 } from '@/features/admin/upgrades/components/ReportSection';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
-import { describeSlot, formatUtc } from '@/features/admin/upgrades/upgradeFormat';
+import { describeSlot, formatMonth, formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 
-export function SlotCard({ organizationId, track, canManage, hours }: {
+export function SlotCard({ organizationId, organizationName, track, canManage, hours, staffedWindow }: {
 	organizationId: string;
+	organizationName: string | null;
 	/** `undefined` until the organization is read: no edit before its track's weeks are known. */
 	track: string | undefined;
 	canManage: boolean;
 	hours: (current?: number) => number[];
+	staffedWindow: string | null;
 }) {
-	const { data: slot, isLoading, isError, error } = useQuery(upgradeSlotQueryOptions(organizationId));
+	const query = useQuery(upgradeSlotQueryOptions(organizationId));
+	const { data: slot, isLoading, isError, error } = query;
 	const [editing, setEditing] = useState(false);
 	const refused = isError && refusedOutright(error);
 	// A refused account's dialog is closed for good, not hidden until the refusal clears.
@@ -48,7 +62,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 
 	return (
 		<Card>
-			<CardHeader className="flex flex-row items-start justify-between gap-3">
+			<CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 				<div className="space-y-1.5">
 					<CardTitle>Upgrade slot</CardTitle>
 					<CardDescription>
@@ -58,6 +72,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 				{canManage && track !== undefined && slot !== undefined && !refused && (
 					<Button
 						variant="outline"
+						className="shrink-0 self-start"
 						onClick={() => setEditing(true)}
 					>
 						{slot ? 'Change slot' : 'Set slot'}
@@ -68,7 +83,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 				{isLoading
 					? <Skeleton className="h-16 w-full" />
 					: isError && (!slot || refusedOutright(error))
-					? <AdminLoadError what="the upgrade slot" error={error} permissions={['upgrade:read']} />
+					? <AdminLoadError what="the upgrade slot" error={error} permissions={['upgrade:read']} query={query} />
 					: slot === null
 					? (
 						<p className="text-sm text-muted-foreground">
@@ -78,8 +93,14 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 					)
 					: slot && (
 						<>
-							{isError && <RefreshFailedNotice what="the slot" />}
-							<SlotDetails organizationId={organizationId} slot={slot} canManage={canManage} />
+							{isError && <RefreshFailedNotice what="the slot" query={query} />}
+							<SlotDetails
+								organizationId={organizationId}
+								organizationName={organizationName}
+								slot={slot}
+								canManage={canManage}
+								staffedWindow={staffedWindow}
+							/>
 						</>
 					)}
 			</CardContent>
@@ -96,28 +117,36 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 	);
 }
 
-function SlotDetails({ organizationId, slot, canManage }: {
+function SlotDetails({ organizationId, organizationName, slot, canManage, staffedWindow }: {
 	organizationId: string;
+	organizationName: string | null;
 	slot: UpgradeSlot;
 	canManage: boolean;
+	staffedWindow: string | null;
 }) {
 	const offHoursId = useId();
+	const [confirming, setConfirming] = useState<boolean | null>(null);
 	const offHours = useChangeUpgradeSlotMutation();
+	const name = organizationName ?? organizationId;
 	return (
 		<>
 			<dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
 				<div>
-					<dt className="text-muted-foreground">Stage day</dt>
+					<dt className="text-muted-foreground">Stage upgrade time</dt>
 					<dd>{describeSlot(slot)}</dd>
 				</div>
 				<div>
 					<dt className="text-muted-foreground">Assigned</dt>
-					<dd>{orDash(slot.assignedBy)}, {formatUtc(slot.assignedAt)}</dd>
+					<dd>
+						{slot.assignedBy ? <StaffRef userId={slot.assignedBy} /> : '—'}, {formatUtc(slot.assignedAt)}
+					</dd>
 				</div>
 				{slot.hold?.on && (
 					<div>
 						<dt className="text-muted-foreground">Conservative hold</dt>
-						<dd>On, set by {orDash(slot.hold.by)}, {formatUtc(slot.hold.at)}</dd>
+						<dd>
+							On, set by {slot.hold.by ? <StaffRef userId={slot.hold.by} /> : '—'}, {formatUtc(slot.hold.at)}
+						</dd>
 					</div>
 				)}
 			</dl>
@@ -127,25 +156,68 @@ function SlotDetails({ organizationId, slot, canManage }: {
 						id={offHoursId}
 						checked={slot.offHours === true}
 						disabled={!canManage || offHours.isPending}
-						onCheckedChange={(checked) => offHours.mutate(withSession({ organizationId, offHours: checked }))}
+						aria-describedby={`${offHoursId}-window`}
+						onCheckedChange={setConfirming}
 					/>
 					<Label htmlFor={offHoursId}>Off-hours: may upgrade outside the staffed window</Label>
 				</div>
+				<p id={`${offHoursId}-window`} className="text-xs text-muted-foreground">
+					{staffedWindow ? `The staffed window is ${staffedWindow}.` : 'The staffed window is not known.'}
+				</p>
 				{offHours.isError && (
 					<p role="alert" className="text-sm text-destructive">{describeError(offHours.error).message}</p>
 				)}
 			</div>
+			{confirming !== null && (
+				<AlertDialog
+					open
+					onOpenChange={(open) => !open && !offHours.isPending && setConfirming(null)}
+				>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>
+								{confirming ? `Let ${name} upgrade outside staffed hours?` : `Keep ${name} to staffed hours?`}
+							</AlertDialogTitle>
+							<AlertDialogDescription>
+								{confirming
+									? `Its upgrade steps may then run at any hour, not only ${staffedWindow ?? 'in the staffed window'}.`
+									: `Its upgrade steps then run only ${staffedWindow ?? 'in the staffed window'}.`}{' '}
+								A cycle whose notice already went out keeps its dates.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						{offHours.isError && (
+							<p role="alert" className="text-sm text-destructive">{describeError(offHours.error).message}</p>
+						)}
+						<AlertDialogFooter>
+							<AlertDialogCancel disabled={offHours.isPending}>Cancel</AlertDialogCancel>
+							<AlertDialogAction
+								disabled={offHours.isPending}
+								onClick={(event) => {
+									event.preventDefault();
+									offHours.mutate(withSession({ organizationId, offHours: confirming }), {
+										onSuccess: () => setConfirming(null),
+									});
+								}}
+							>
+								{offHours.isPending ? 'Saving…' : confirming ? 'Allow off-hours' : 'Staffed hours only'}
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
+			)}
 			<ReportSection
 				title="Next cycles"
+				window="the next three months"
 				description="As planned now: a month whose notice already went out keeps its dates when the slot moves."
-				rows={slot.upcoming}
+				rows={[...slot.upcoming].sort((a, b) => a.month.localeCompare(b.month))}
 				rowKey={(cycle) => cycle.month}
+				empty="No cycle is planned in the next three months."
 				columns={[
-					{ header: 'Month', cell: (cycle) => cycle.month },
+					{ header: 'Month', cell: (cycle) => formatMonth(cycle.month) },
 					{ header: 'Notice', cell: (cycle) => formatUtc(cycle.noticeAt) },
 					{ header: 'Stage', cell: (cycle) => formatUtc(cycle.stageAt) },
 					{ header: 'Production', cell: (cycle) => formatUtc(cycle.productionAt) },
-					{ header: 'Skipped', cell: (cycle) => orDash(cycle.skipReason) },
+					{ header: 'Skipped', wrap: 'words', cell: (cycle) => orDash(cycle.skipReason) },
 				]}
 			/>
 		</>
@@ -171,19 +243,17 @@ function SlotDialog({ organizationId, track: openedTrack, slot: current, hours, 
 		startHourUtc: slot?.startHourUtc ?? hours()[0] ?? 15,
 	}));
 	const mutation = useChangeUpgradeSlotMutation();
+	const change = slot
+		? Object.fromEntries(
+			(['week', 'weekday', 'startHourUtc'] as const)
+				.filter((field) => draft[field] !== slot[field])
+				.map((field) => [field, draft[field]]),
+		)
+		: draft;
+	const unchanged = Object.keys(change).length === 0;
 
 	const save = () => {
-		const change = slot
-			? Object.fromEntries(
-				(['week', 'weekday', 'startHourUtc'] as const)
-					.filter((field) => draft[field] !== slot[field])
-					.map((field) => [field, draft[field]]),
-			)
-			: draft;
-		if (Object.keys(change).length === 0) {
-			onClose();
-			return;
-		}
+		if (unchanged) { return; }
 		mutation.mutate(withSession({ organizationId, openedWith: slot, ...change }), { onSuccess: onClose });
 	};
 
@@ -203,8 +273,8 @@ function SlotDialog({ organizationId, track: openedTrack, slot: current, hours, 
 				)}
 				<DialogFooter>
 					<Button variant="ghostOutline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
-					<Button variant="submit" onClick={save} disabled={mutation.isPending}>
-						{mutation.isPending ? 'Saving…' : 'Save slot'}
+					<Button variant="submit" onClick={save} disabled={mutation.isPending || unchanged}>
+						{mutation.isPending ? 'Saving…' : unchanged ? 'No changes to save' : 'Save slot'}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

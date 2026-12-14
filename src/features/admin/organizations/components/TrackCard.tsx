@@ -23,10 +23,13 @@ import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeError } from '@/react-query/queryClient';
 import { useEffect, useId, useState } from 'react';
 
-const TRACK_DESCRIPTIONS: Record<string, string> = {
-	standard: 'Upgrades in any week of the month.',
-	conservative: 'Upgrades in the fourth week of the month, and may hold one minor behind.',
-};
+const weekList = (weeks: readonly number[]) =>
+	weeks.length === 1 ? `week ${weeks[0]}` : `week ${weeks.slice(0, -1).join(', ')} or ${weeks.at(-1)}`;
+
+function describeTrack(track: string) {
+	const weeks = `Its stage upgrades in ${weekList(weeksOfTrack(track))} of the month`;
+	return track === 'conservative' ? `${weeks}, and may hold one minor behind.` : `${weeks}.`;
+}
 
 export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 	organizationId: string;
@@ -44,19 +47,25 @@ export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 	const target = UPGRADE_TRACKS.find((candidate) => candidate !== track) ?? 'standard';
 	return (
 		<Card>
-			<CardHeader className="flex flex-row items-start justify-between gap-3">
+			<CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 				<div className="space-y-1.5">
 					<CardTitle className="flex items-center gap-2">
 						Upgrade track <Badge variant="outline">{track}</Badge>
 					</CardTitle>
 					<CardDescription>
-						{Object.hasOwn(TRACK_DESCRIPTIONS, track)
-							? TRACK_DESCRIPTIONS[track]
-							: 'Central manager treats this track as standard.'}
+						{track === 'standard' || track === 'conservative'
+							? describeTrack(track)
+							: `Central manager treats this track as standard. ${describeTrack('standard')}`}
 					</CardDescription>
 				</div>
 				{canManage && slot !== undefined && (
-					<Button variant="outline" onClick={() => setMoving(true)}>Move to {target}</Button>
+					<Button
+						variant="outline"
+						className="shrink-0 self-start"
+						onClick={() => setMoving(true)}
+					>
+						Move to {target}
+					</Button>
 				)}
 			</CardHeader>
 			{moving && canManage && slot !== undefined && (
@@ -119,7 +128,12 @@ function TrackDialog({ organizationId, target: asked, slot: current, hours, onCl
 				</DialogHeader>
 				{slot && (
 					<div className="space-y-3">
-						<RadioGroup value={choice} onValueChange={(value) => setChoice(value as 'automatic' | 'named')}>
+						<p className="text-sm text-muted-foreground">{describeTrack(target)}</p>
+						<RadioGroup
+							aria-label="The slot on the new track"
+							value={choice}
+							onValueChange={(value) => setChoice(value as 'automatic' | 'named')}
+						>
 							<div className="flex items-center gap-2">
 								<RadioGroupItem id={`${id}-automatic`} value="automatic" />
 								<Label htmlFor={`${id}-automatic`}>Let central manager choose the least-loaded slot</Label>

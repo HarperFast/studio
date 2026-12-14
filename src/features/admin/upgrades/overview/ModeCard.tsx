@@ -12,8 +12,9 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { StaffRef } from '@/features/admin/upgrades/components/EntityRefs';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
-import { formatUtc, MODE_DESCRIPTIONS } from '@/features/admin/upgrades/upgradeFormat';
+import { formatUtc, MODE_DESCRIPTIONS, modeLabel } from '@/features/admin/upgrades/upgradeFormat';
 import {
 	LIVE_UPGRADE_MODES,
 	UPGRADE_MODES,
@@ -32,16 +33,20 @@ export function ModeCard({ view, canManage }: { view: UpgradeSettingsView; canMa
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle className="flex items-center gap-2">
-					Mode <Badge variant={live ? 'warning' : 'outline'}>{view.mode}</Badge>
+				<CardTitle className="flex flex-wrap items-center gap-2">
+					Mode <Badge variant={live ? 'warning' : 'outline'}>{modeLabel(view.mode)}</Badge>
 				</CardTitle>
 				<CardDescription>{MODE_DESCRIPTIONS[view.mode] ?? 'Central manager treats this mode as off.'}</CardDescription>
 			</CardHeader>
 			<CardContent className="flex flex-wrap items-center justify-between gap-3">
 				<p className="text-sm text-muted-foreground">
 					{view.modeSetBy
-						? `Set by ${view.modeSetBy}, ${formatUtc(view.modeSetAt)}`
-						: 'Nothing is tied to a date: the mode is the only switch.'}
+						? (
+							<>
+								Set by <StaffRef userId={view.modeSetBy} />, {formatUtc(view.modeSetAt)}
+							</>
+						)
+						: 'Central Manager records who set a mode only for the live ones.'}
 				</p>
 				{canManage && (
 					<Button variant="outline" disabled={saving} onClick={() => setChanging(true)}>
@@ -84,7 +89,7 @@ function ModeDialog({ current, refused, onClose }: { current: string; refused: b
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
-							{UPGRADE_MODES.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+							{UPGRADE_MODES.map((option) => <SelectItem key={option} value={option}>{modeLabel(option)}</SelectItem>)}
 						</SelectContent>
 					</Select>
 					<p className="text-sm text-muted-foreground">{MODE_DESCRIPTIONS[mode]}</p>
@@ -106,7 +111,7 @@ function ModeDialog({ current, refused, onClose }: { current: string; refused: b
 						disabled={mutation.isPending || (mode === current && !refused && LIVE_UPGRADE_MODES.includes(mode))}
 						onClick={() => mutation.mutate(withSession({ mode }), { onSuccess: onClose })}
 					>
-						{mutation.isPending ? 'Saving…' : `Set to ${mode}`}
+						{mutation.isPending ? 'Saving…' : `Set to ${modeLabel(mode)}${mode === current ? ' again' : ''}`}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

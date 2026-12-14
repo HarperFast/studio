@@ -1,5 +1,4 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import {
@@ -7,40 +6,76 @@ import {
 	RefreshFailedNotice,
 	refusedOutright,
 } from '@/features/admin/upgrades/components/ReportSection';
+import { exceptionsQueryOptions } from '@/features/admin/upgrades/exceptions/exceptionsApi';
 import { ModeCard } from '@/features/admin/upgrades/overview/ModeCard';
 import { PlanSection } from '@/features/admin/upgrades/overview/PlanSection';
 import { SettingsCard } from '@/features/admin/upgrades/overview/SettingsCard';
 import { StatusSection } from '@/features/admin/upgrades/overview/StatusSection';
-import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
+import { currentUtcMonth, upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
+import { useNow } from '@/features/admin/upgrades/useNow';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { useCallback, useState } from 'react';
+
+/** Exceptions past their review date, counted here and listed on Exceptions, so the list lives in one place. */
+function OverdueExceptions() {
+	const { data: exceptions } = useQuery(exceptionsQueryOptions());
+	const now = useNow();
+	const overdue = exceptions?.filter((exception) => !exception.endedAt && Date.parse(exception.reviewDueAt) <= now)
+		?? [];
+	if (!overdue.length) { return null; }
+	return (
+		<Alert variant="warning">
+			<AlertTitle>
+				{overdue.length === 1 ? '1 exception is' : `${overdue.length} exceptions are`} past their review date
+			</AlertTitle>
+			<AlertDescription>
+				<span>
+					Confirm or end each on{' '}
+					<Link
+						to="/admin/upgrades/exceptions"
+						search={{ show: 'overdue' }}
+						className="text-primary underline dark:text-white"
+					>
+						Exceptions
+					</Link>
+					. Staff are reminded until someone does.
+				</span>
+			</AlertDescription>
+		</Alert>
+	);
+}
 
 export function UpgradesOverview() {
-	const { data: view, isLoading, isError, error, refetch, isFetching } = useQuery(upgradeSettingsQueryOptions());
+	const query = useQuery(upgradeSettingsQueryOptions());
+	const { data: view, isLoading, isError, error } = query;
 	const canManage = useStaffPermission('upgradePolicy:manage');
+	const [month, setMonth] = useState(currentUtcMonth);
+	const [focusSkipped, setFocusSkipped] = useState<string | null>(null);
+	const showSkipped = useCallback((skippedMonth: string) => {
+		setMonth(skippedMonth);
+		setFocusSkipped(skippedMonth);
+	}, []);
+	const focused = useCallback(() => setFocusSkipped(null), []);
 
 	return (
 		<div className="max-w-6xl space-y-8">
 			<div>
 				<h1 className="text-2xl font-light">Automatic upgrades</h1>
 				<p className="mt-2 text-sm text-muted-foreground">
-					The mode and settings, this month's plan, and what is behind. Every time is UTC.
+					The mode and settings, a month's plan, and what needs staff now. Every time is UTC.
 				</p>
 			</div>
 			{isLoading
 				? <Skeleton className="h-40 w-full" />
 				: isError && (!view || refusedOutright(error))
-				? (
-					<div className="space-y-2">
-						<AdminLoadError what="the upgrade settings" error={error} permissions={['upgrade:read']} />
-						<Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>Retry</Button>
-					</div>
-				)
+				? <AdminLoadError what="the upgrade settings" error={error} permissions={['upgrade:read']} query={query} />
 				: view === null
 				? <NotServedNotice what="automatic upgrades" />
 				: view && (
 					<>
-						{isError && <RefreshFailedNotice what="the upgrade settings" />}
+						{isError && <RefreshFailedNotice what="the upgrade settings" query={query} />}
 						{view.refusedMode && (
 							<Alert variant="warning">
 								<AlertTitle>Stored mode refused</AlertTitle>
@@ -65,8 +100,9 @@ export function UpgradesOverview() {
 								<SettingsCard view={view} canManage={canManage} />
 							</div>
 						</div>
-						<PlanSection />
-						<StatusSection />
+						<OverdueExceptions />
+						<PlanSection month={month} onMonth={setMonth} focusSkipped={focusSkipped} onFocused={focused} />
+						<StatusSection onShowSkipped={showSkipped} />
 					</>
 				)}
 		</div>

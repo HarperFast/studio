@@ -22,6 +22,7 @@ vi.mock('@/features/admin/components/AdminShell', () => ({ useUpgradeRoutesServe
 vi.mock('@/hooks/useAuth', () => ({
 	useCloudAuth: () => ({ user: null }),
 	hasStaffPermission: (_user: unknown, permission: string) => granted.has(permission),
+	useStaffPermission: (permission: string) => granted.has(permission),
 }));
 vi.mock('@/hooks/useDebounce', () => ({ useDebounce: <T,>(value: T) => value }));
 vi.mock('@/features/notifications/hooks', () => ({
@@ -141,6 +142,8 @@ describe('the notice form’s audience', () => {
 		const dialog = await openDialog();
 		await fillOrganizationNotice(dialog);
 		fireEvent.click(within(dialog).getByLabelText('Email'));
+		expect(await within(dialog).findByText('Seven', { selector: 'strong' })).toBeTruthy();
+		expect(within(dialog).getByText(/Goes to every member of/).textContent).toMatch(/and by email now\.$/);
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
 		});
@@ -222,7 +225,7 @@ describe('the notice form’s audience', () => {
 				<NotificationsAdminIndex />
 			</QueryClientProvider>,
 		);
-		expect(within(dialog).getByText(/not answering the upgrade routes/)).toBeTruthy();
+		expect(within(dialog).getByText(/Organization notices can't be posted right now/)).toBeTruthy();
 		expect((within(dialog).getByRole('button', { name: 'Post notice' }) as HTMLButtonElement).disabled).toBe(true);
 		expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe(' Planned maintenance ');
 		expect(within(dialog).queryByRole('button', { name: 'Create' })).toBeNull();

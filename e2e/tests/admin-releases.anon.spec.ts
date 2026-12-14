@@ -99,9 +99,10 @@ test(
 		await expect(rail.getByRole('link', { name: 'Releases' })).toBeVisible();
 		const stable = page.getByRole('row', { name: '5.4.2' });
 		await expect(stable.getByText('stable')).toBeVisible();
-		await expect(stable.getByText('Within minor: safe')).toBeVisible();
+		await expect(stable.getByText('Within its minor: safe')).toBeVisible();
+		await expect(stable.getByText('Recommended', { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Add release' })).toHaveCount(0);
-		await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: /^Pause \d/ })).toHaveCount(0);
 		await page.screenshot({ path: testInfo.outputPath('releases-read-only.png'), fullPage: true });
 	},
 );
@@ -130,11 +131,11 @@ test('a staff member granted upgradePolicy:manage adds a release and pauses one'
 		},
 	]);
 
-	await page.getByRole('row', { name: '5.4.1' }).getByRole('button', { name: 'Pause' }).click();
+	await page.getByRole('row', { name: '5.4.1' }).getByRole('button', { name: 'Pause 5.4.1' }).click();
 	const pause = page.getByRole('dialog', { name: 'Pause 5.4.1' });
-	await expect(pause.getByRole('switch')).toHaveCount(0);
-	await pause.getByLabel('Why').fill('replication stall');
-	await pause.getByRole('button', { name: 'Pause' }).click();
+	await expect(pause.getByRole('button', { name: 'Pause and start stage rollbacks' })).toHaveCount(0);
+	await pause.getByLabel('Reason').fill('replication stall');
+	await pause.getByRole('button', { name: 'Pause', exact: true }).click();
 	await expect(pause).toHaveCount(0);
 	await expect(page.getByRole('row', { name: '5.4.1' }).getByText('replication stall')).toBeVisible();
 	expect(state.patched).toEqual([{ version: '5.4.1', change: { paused: true, pauseReason: 'replication stall' } }]);
@@ -152,5 +153,5 @@ test('a central manager without the upgrade routes shows no Upgrades item, and t
 	await expect(rail.getByRole('link', { name: 'Regions' })).toBeVisible();
 	await expect(rail.getByRole('link', { name: 'Upgrades' })).toHaveCount(0);
 	await page.goto('/#/admin/upgrades/releases');
-	await expect(page.getByText('This Central Manager does not serve the release table yet.')).toBeVisible();
+	await expect(page.getByText("The release table isn't available on this Central Manager yet.")).toBeVisible();
 });

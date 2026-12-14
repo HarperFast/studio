@@ -14,13 +14,13 @@ const drafts = (overrides: Record<string, string | boolean> = {}) => ({
 
 describe('settingsChanges', () => {
 	it('sends nothing for an untouched form', () => {
-		expect(settingsChanges(SETTINGS, drafts())).toEqual({ changes: {}, error: null });
+		expect(settingsChanges(SETTINGS, drafts())).toEqual({ changes: {}, errors: {} });
 	});
 
 	it('sends only what changed, each in the type it was read as', () => {
 		expect(settingsChanges(SETTINGS, drafts({ windowStartHourUtc: ' 16 ', freeTierNotices: true }))).toEqual({
 			changes: { windowStartHourUtc: 16, freeTierNotices: true },
-			error: null,
+			errors: {},
 		});
 	});
 
@@ -31,12 +31,18 @@ describe('settingsChanges', () => {
 	});
 
 	it('refuses a number box left empty or holding text, instead of sending zero', () => {
-		expect(settingsChanges(SETTINGS, drafts({ windowStartHourUtc: '' })).error).toBe(
-			'windowStartHourUtc needs a number.',
-		);
-		expect(settingsChanges(SETTINGS, drafts({ windowStartHourUtc: 'soon' })).error).toBe(
-			'windowStartHourUtc needs a number.',
-		);
+		expect(settingsChanges(SETTINGS, drafts({ windowStartHourUtc: '' }))).toEqual({
+			changes: {},
+			errors: { windowStartHourUtc: 'Needs a number.' },
+		});
+		expect(settingsChanges(SETTINGS, drafts({ windowStartHourUtc: 'soon', freeTierNotices: true }))).toEqual({
+			changes: {},
+			errors: { windowStartHourUtc: 'Needs a number.' },
+		});
+	});
+
+	it('leaves a value it cannot edit, such as an object, as it is', () => {
+		expect(settingsChanges({ ...SETTINGS, future: { nested: 1 } }, drafts({ future: 'x' })).changes).toEqual({});
 	});
 
 	it('clears a text setting to null, and sets one that was null', () => {
