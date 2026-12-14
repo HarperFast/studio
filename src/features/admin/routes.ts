@@ -78,7 +78,6 @@ const hostsRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/hosts/index'), 'HostsIndex'),
 });
 
-// Only with the flag: the list route is not released yet.
 const scheduledScalingRoutes = scheduledScalingEnabled
 	? [createRoute({
 		getParentRoute: () => adminLayoutRoute,

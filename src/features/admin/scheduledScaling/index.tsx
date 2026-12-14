@@ -72,7 +72,6 @@ function Forecast({ row }: { row: AdminScaleSchedule }) {
 	}
 	return (
 		<div className="grid min-w-44 gap-1">
-			{/* Adding hosts is the control plane doing its job: shown plainly, never as a warning. */}
 			<Badge variant={kind === 'adds-hosts' ? 'outline' : 'warning'} className="whitespace-normal text-left">
 				{FORECAST_KIND_LABELS[kind]}
 			</Badge>
@@ -183,7 +182,6 @@ export function ScheduledScalingAdminIndex() {
 
 			<div className="mt-4">
 				{rows && !!error && !refused && <RefreshFailed error={error} />}
-				{/* Above every empty or filtered state: an empty list must never hide schedules it couldn't read. */}
 				{!refused && !!list?.unreadable && (
 					<p className="mb-2 text-sm text-destructive">
 						{list.unreadable === 1
@@ -207,7 +205,7 @@ export function ScheduledScalingAdminIndex() {
 							Couldn't load the schedules: {error ? describeError(error).message : 'please try again.'}
 						</p>
 					)
-					: visible.length === 0
+					: visible.length === 0 && !(rows.length === 0 && list?.unreadable)
 					? (
 						<p className="text-sm text-muted-foreground">
 							{list?.unreadable
@@ -219,6 +217,8 @@ export function ScheduledScalingAdminIndex() {
 								: 'No schedules match these filters.'}
 						</p>
 					)
+					: visible.length === 0
+					? null
 					: (
 						<>
 							<p className="mb-2 text-xs text-muted-foreground">

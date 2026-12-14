@@ -22,7 +22,7 @@ import {
 import { useId } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { DescribedRefusal } from './describeScheduleRefusal';
-import { ScheduleFormValues } from './scheduleDraft';
+import { PickedTime, ScheduleFormValues } from './scheduleDraft';
 import { CAPACITY_NEEDED_BY_HELP } from './scheduleText';
 
 type ScaleDownValues = Pick<ScheduleFormValues, 'scaleDownAt' | 'scaleDownOccurrence'>;
@@ -53,7 +53,7 @@ export function RefusalText({ id, refusal }: { id: string; refusal: DescribedRef
 }
 
 /** Asks which of a repeated wall time's two instants is meant; renders nothing for any other wall time. */
-export function OccurrenceChoice({ name, wall, timeZone }: {
+function OccurrenceChoice({ name, wall, timeZone }: {
 	name: 'capacityOccurrence' | 'scaleDownOccurrence';
 	wall: WallTime;
 	timeZone: string;
@@ -136,12 +136,13 @@ const QUICK_PICKS = [
  * "Start scaling down at", with the earliest start the gap allows and quick picks that count elapsed hours from the
  * capacity time. A pick that lands on a repeated wall time picks the occurrence it actually is.
  */
-export function ScaleDownFields({ capacityInstant, limits, timeZone, displayZone, refusal }: {
+export function ScaleDownFields({ capacityInstant, limits, timeZone, displayZone, refusal, onPick }: {
 	capacityInstant: number | undefined;
 	limits: ScaleScheduleLimits;
 	timeZone: string;
 	displayZone: string;
 	refusal: DescribedRefusal | null;
+	onPick: (picked: PickedTime) => void;
 }) {
 	const form = useFormContext<ScaleDownValues>();
 	const refusalId = useId();
@@ -152,16 +153,14 @@ export function ScaleDownFields({ capacityInstant, limits, timeZone, displayZone
 	const pick = (instant: number) => {
 		// Up to the next whole minute: the input holds minutes, and rounding down could land inside the gap.
 		const at = Math.ceil(instant / MINUTE_MS) * MINUTE_MS;
-		const picked = zonedWallTime(at, timeZone);
-		const resolved = resolveWallTime(picked, timeZone);
-		form.setValue('scaleDownAt', picked, { shouldDirty: true, shouldValidate: true });
-		form.setValue(
-			'scaleDownOccurrence',
-			resolved.kind === 'repeated'
-				? (Math.abs(at - resolved.first) <= Math.abs(at - resolved.second) ? 'first' : 'second')
-				: '',
-			{ shouldDirty: true },
-		);
+		const wall = zonedWallTime(at, timeZone);
+		const resolved = resolveWallTime(wall, timeZone);
+		const occurrence = resolved.kind === 'repeated'
+			? (Math.abs(at - resolved.first) <= Math.abs(at - resolved.second) ? 'first' : 'second')
+			: '';
+		onPick({ wall, occurrence, instant: at });
+		form.setValue('scaleDownAt', wall, { shouldDirty: true, shouldValidate: true });
+		form.setValue('scaleDownOccurrence', occurrence, { shouldDirty: true });
 	};
 	return (
 		<div className="grid gap-3">

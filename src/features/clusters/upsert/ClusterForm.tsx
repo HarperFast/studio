@@ -100,7 +100,6 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
-	/** Beside the save control: what saving does to a scheduled scale-up. */
 	scheduleNotice?: ReactNode;
 }
 

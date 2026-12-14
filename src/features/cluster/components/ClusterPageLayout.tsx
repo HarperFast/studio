@@ -58,7 +58,6 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 			icon: GaugeIcon,
 			exact: true,
 		},
-		// Viewers see a schedule read-only; its write controls need update permission.
 		scheduledScalingEnabled && view && live && !selfManaged
 		&& { to: `${base}/scheduled-scaling`, label: 'Scheduled scaling', icon: CalendarClockIcon },
 		update && live && !selfManaged && { to: `${base}/edit/version`, label: 'Version', icon: TagIcon, exact: true },

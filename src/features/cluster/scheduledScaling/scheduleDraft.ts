@@ -289,48 +289,79 @@ export function refineScaleDownDraft(
 	}
 }
 
+/** A quick pick, kept so the exact instant it named is sent while the field still shows it. */
+export interface PickedTime {
+	wall: WallTime;
+	occurrence: Occurrence;
+	instant: number;
+}
+
+interface OutgoingSources {
+	timeZone: string;
+	saved: ScheduleTimes | null;
+	savedFields: ScheduleFormValues | null;
+	picked?: PickedTime | null;
+}
+
+/** The instant a time field sends: a pick it still shows, else the saved instant it still shows, else its wall time. */
+export function outgoingInstant(
+	wall: WallTime,
+	occurrence: Occurrence,
+	timeZone: string,
+	saved?: { wall: WallTime; occurrence: Occurrence; instant: string | null } | null,
+	picked?: PickedTime | null,
+): number | undefined {
+	if (picked && picked.wall === wall && picked.occurrence === occurrence) { return picked.instant; }
+	if (saved?.instant && saved.wall === wall && saved.occurrence === occurrence) { return Date.parse(saved.instant); }
+	return chosenInstant(wall, occurrence, timeZone);
+}
+
+/** The instants the form would send now; the review shows exactly these. */
+export function outgoingTimes(
+	values: ScheduleFormValues,
+	{ timeZone, saved, savedFields, picked }: OutgoingSources,
+): { capacity: number | undefined; scaleDown: number | undefined | null } {
+	const capacity = outgoingInstant(
+		values.capacityNeededBy,
+		values.capacityOccurrence,
+		timeZone,
+		savedFields && {
+			wall: savedFields.capacityNeededBy,
+			occurrence: savedFields.capacityOccurrence,
+			instant: saved?.capacityNeededBy ?? null,
+		},
+	);
+	const scaleDown = values.afterBusyPeriod === 'scale-down'
+		? outgoingInstant(
+			values.scaleDownAt,
+			values.scaleDownOccurrence,
+			timeZone,
+			savedFields && {
+				wall: savedFields.scaleDownAt,
+				occurrence: savedFields.scaleDownOccurrence,
+				instant: saved?.scaleDownAt ?? null,
+			},
+			picked,
+		)
+		: null;
+	return { capacity, scaleDown };
+}
+
 /**
  * What the form sends: UTC instants and the full region plans. A time left as it was sends the saved instant itself,
  * so an edit to capacity alone never moves it (a minute-precision input would drop its seconds).
  */
 export function buildScheduleWrite(
 	values: ScheduleFormValues,
-	{ timeZone, rows, saved, savedFields }: {
-		timeZone: string;
-		rows: readonly RegionRow[];
-		saved: ScheduleTimes | null;
-		savedFields: ScheduleFormValues | null;
-	},
+	{ rows, ...sources }: OutgoingSources & { rows: readonly RegionRow[] },
 ): ScheduleWriteBody {
-	const instant = (
-		wall: WallTime,
-		occurrence: Occurrence,
-		savedWall: WallTime | undefined,
-		savedOccurrence: Occurrence | undefined,
-		savedInstant: string | null | undefined,
-	) => {
-		if (savedInstant && wall === savedWall && occurrence === savedOccurrence) { return savedInstant; }
-		const at = chosenInstant(wall, occurrence, timeZone);
-		if (at === undefined) { throw new Error('The schedule draft has a time that names no single instant.'); }
-		return new Date(at).toISOString();
-	};
+	const { capacity, scaleDown } = outgoingTimes(values, sources);
+	if (capacity === undefined || scaleDown === undefined) {
+		throw new Error('The schedule draft has a time that names no single instant.');
+	}
 	return {
-		capacityNeededBy: instant(
-			values.capacityNeededBy,
-			values.capacityOccurrence,
-			savedFields?.capacityNeededBy,
-			savedFields?.capacityOccurrence,
-			saved?.capacityNeededBy,
-		),
-		scaleDownAt: values.afterBusyPeriod === 'scale-down'
-			? instant(
-				values.scaleDownAt,
-				values.scaleDownOccurrence,
-				savedFields?.scaleDownAt,
-				savedFields?.scaleDownOccurrence,
-				saved?.scaleDownAt,
-			)
-			: null,
+		capacityNeededBy: new Date(capacity).toISOString(),
+		scaleDownAt: scaleDown === null ? null : new Date(scaleDown).toISOString(),
 		regionPlans: regionPlansFor(rows, values.targets),
 	};
 }
