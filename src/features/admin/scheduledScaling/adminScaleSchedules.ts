@@ -5,7 +5,7 @@ import { errorStatus } from '@/lib/errorStatus';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
-export type ForecastKind = 'adds-hosts' | 'unknown-or-stale';
+type ForecastKind = 'adds-hosts' | 'unknown-or-stale';
 
 export const FORECAST_KIND_LABELS: Record<ForecastKind, string> = {
 	'adds-hosts': 'Will add hosts',

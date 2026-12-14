@@ -44,6 +44,7 @@ import {
 	describeScheduleChanges,
 	refineScaleDownDraft,
 	sameInstant,
+	sameSchedule,
 	ScaleDownFormSchema,
 	ScaleDownFormValues,
 	wallTimeFields,
@@ -158,7 +159,7 @@ function useConfirmedSnapshot(
 		write: (shown: ScaleSchedule) => ScheduleWrite,
 		landed: (shown: ScaleSchedule) => (read: ScaleScheduleRead) => boolean,
 	): Promise<boolean> => {
-		if (schedule.id !== shown.id) {
+		if (!sameSchedule(schedule, shown)) {
 			onClose();
 			return false;
 		}
@@ -168,7 +169,7 @@ function useConfirmedSnapshot(
 			return false;
 		}
 		const { done, latest } = await action.run(write(shown), shown, landed(shown));
-		if (latest !== undefined && latest?.id !== shown.id) {
+		if (latest !== undefined && !sameSchedule(latest, shown)) {
 			onClose();
 		} else if (latest) {
 			setShown(latest);
@@ -204,7 +205,8 @@ function CancelScheduleDialog({ onClose, clusterId, schedule, limits, displayZon
 	const confirm = async () => {
 		const done = await send(
 			(shown) => ({ kind: 'cancel', clusterId, revision: shown.revision }),
-			(shown) => (read) => !read.schedule || (read.schedule.id === shown.id && read.schedule.status === 'cancelled'),
+			(shown) => (read) =>
+				!read.schedule || (sameSchedule(read.schedule, shown) && read.schedule.status === 'cancelled'),
 		);
 		if (done) { onClose(); }
 	};
@@ -244,7 +246,7 @@ function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZo
 		const done = await send(
 			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: null } }),
 			(shown) => (read) =>
-				read.schedule?.id === shown.id && read.schedule.revision !== shown.revision
+				!!read.schedule && sameSchedule(read.schedule, shown) && read.schedule.revision !== shown.revision
 				&& read.schedule.scaleDownAt === null,
 		);
 		if (done) { onClose(); }
@@ -307,7 +309,7 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 		const done = await send(
 			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: at } }),
 			(shown) => (read) =>
-				read.schedule?.id === shown.id && read.schedule.revision !== shown.revision
+				!!read.schedule && sameSchedule(read.schedule, shown) && read.schedule.revision !== shown.revision
 				&& sameInstant(read.schedule.scaleDownAt, at),
 		);
 		if (done) { onClose(); }

@@ -9,6 +9,7 @@ const refused = { allowed: false, reason: null };
 export function schedule(overrides: Partial<ScaleSchedule> = {}): ScaleSchedule {
 	return {
 		id: 'sch-1',
+		createdAt: '2027-02-01T00:00:00.000Z',
 		revision: 7,
 		status: 'scheduled',
 		capacityNeededBy: '2027-02-16T14:00:00.000Z',

@@ -44,7 +44,7 @@ const clusterScalingRoute = createRoute({
  * A deep link opens Scheduled scaling only where its menu entry shows: a live, managed cluster. The page itself sends
  * anyone who can't view the cluster to the overview.
  */
-export function redirectAwayFromUnschedulableCluster(
+function redirectAwayFromUnschedulableCluster(
 	{ context, params }: {
 		context?: { cluster?: Cluster };
 		params: { organizationId: string; clusterId: string };

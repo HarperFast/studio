@@ -69,6 +69,8 @@ export interface ScaleScheduleAttention {
 
 export interface ScaleSchedule {
 	id: string;
+	/** With `id`, which may stay the same across a replacement, it tells one schedule from the next. */
+	createdAt: string | null;
 	revision: number;
 	/** One of {@link SCALE_SCHEDULE_STATUSES}, or a status this Studio doesn't know yet. */
 	status: string;
@@ -208,6 +210,7 @@ function parseSchedule(value: unknown): ScaleSchedule {
 	const attention = schedule.attention == null ? null : asObject(schedule.attention, 'attention');
 	return {
 		id: asString(schedule.id, 'id'),
+		createdAt: asOptionalString(schedule.createdAt),
 		revision: asNumber(schedule.revision, 'revision'),
 		status: asString(schedule.status, 'status'),
 		capacityNeededBy: asInstant(schedule.capacityNeededBy, 'capacityNeededBy'),
@@ -333,8 +336,12 @@ export async function changeScaleSchedule(clusterId: string, change: ScaleSchedu
 
 /** `null` when the control plane answers the cancel with no body; the caller reads the schedule again. */
 export async function cancelScaleSchedule(clusterId: string, revision: number): Promise<ScaleScheduleRead | null> {
-	// TypedAxios types a DELETE body as `never`; the contract sends the revision read in one.
-	const { data } = await apiClient.delete(schedulePath(clusterId) as never, { data: { revision } as never });
+	// The revision read goes in the query, where the control plane reads it, and in the body as the contract describes
+	// it. TypedAxios types a DELETE body as `never`.
+	const { data } = await apiClient.delete(schedulePath(clusterId) as never, {
+		params: { revision },
+		data: { revision } as never,
+	});
 	return data == null || data === '' ? null : parseWriteAnswer(data);
 }
 
@@ -384,12 +391,16 @@ export function readScaleScheduleRefusal(error: unknown): ScaleScheduleRefusal |
 	if (typeof status !== 'number' || status < 400 || status >= 500) { return null; }
 	const data = error.response?.data;
 	const body = data && typeof data === 'object' ? data as Wire : {};
-	const field = typeof body.field === 'string' ? body.field.split('.')[0] : undefined;
-	const bound = typeof body.bound === 'number' || typeof body.bound === 'string' ? body.bound : null;
+	// The specifics may come beside the code or under `detail`, where the control plane's problem body puts them.
+	const detail = body.detail && typeof body.detail === 'object' ? body.detail as Wire : {};
+	const fieldText = asOptionalString(body.field) ?? asOptionalString(detail.field);
+	const field = fieldText?.split('.')[0];
+	const boundValue = body.bound ?? detail.bound ?? detail.earliest;
+	const bound = typeof boundValue === 'number' || typeof boundValue === 'string' ? boundValue : null;
 	return {
 		code: asOptionalString(body.code),
 		field: field ? REFUSAL_FIELDS[field] ?? null : null,
-		regionId: asOptionalString(body.regionId),
+		regionId: asOptionalString(body.regionId) ?? asOptionalString(detail.regionId) ?? asOptionalString(detail.region),
 		bound,
 		message: typeof data === 'string'
 			? data || null
