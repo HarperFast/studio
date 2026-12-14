@@ -131,8 +131,8 @@ export function targetsFromPlans(
 }
 
 /**
- * The planned plans a draft could not carry: a region the catalog no longer has, or one the cluster no longer runs.
- * Opening an edit over one would send the full plan set without it.
+ * The planned plans a draft could not carry: a region the catalog no longer has, one the cluster no longer runs, or a
+ * tier its plan no longer allows. Opening an edit over one would send the full plan set without it.
  */
 export function unplacedPlans(
 	rows: readonly RegionRow[],
@@ -142,7 +142,11 @@ export function unplacedPlans(
 	return plans
 		.filter((plan) => {
 			const region = lookup.get(plan.regionId);
-			return !region || !rows.some((row) => row.key === regionCohortKey(region));
+			const row = region && rows.find((candidate) => candidate.key === regionCohortKey(region));
+			if (!region || !row) { return true; }
+			// A tier the row can't offer is carried only when it is one the cluster has outgrown (a re-plan's case).
+			return row.kind === 'catalog' && !row.tiers.some((tier) => tier.regionId === plan.regionId)
+				&& region.instanceCount >= row.currentInstances;
 		})
 		.map((plan) => plan.regionId);
 }

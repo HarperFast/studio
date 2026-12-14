@@ -171,6 +171,19 @@ describe('the routes', () => {
 		expect(row.organizationName).toBeNull();
 	});
 
+	it('reads hosts to add with no count to show as no forecast', async () => {
+		get.mockResolvedValue({
+			data: [{
+				organizationId: 'org-1',
+				clusterId: 'clu-1',
+				schedule: wireSchedule,
+				forecast: { outcome: 'adds-hosts' },
+			}],
+		});
+		const [row] = await listAdminScaleSchedules();
+		expect(row.forecast.outcome).toBe('unknown');
+	});
+
 	it('reads a row without a forecast as no forecast', async () => {
 		get.mockResolvedValue({ data: [{ organizationId: 'org-1', clusterId: 'clu-1', schedule: wireSchedule }] });
 		const [row] = await listAdminScaleSchedules();

@@ -6,7 +6,7 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
-import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { regionCohortKey, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { ScaleScheduleLimits, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
@@ -20,7 +20,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { FieldErrors, FieldPath, useForm, useWatch } from 'react-hook-form';
 import { DescribedRefusal, describeScheduleRefusal } from './describeScheduleRefusal';
-import { scaleScheduleQueryOptions, useScaleScheduleWrite } from './queries';
+import { readScheduleNow, useScaleScheduleWrite } from './queries';
 import { formatRate, monthlyRate } from './rates';
 import {
 	buildRegionRows,
@@ -42,6 +42,7 @@ import {
 	rebaseDraft,
 	refineScheduleDraft,
 	samePlans,
+	savedInstantWhileUnchanged,
 	ScheduleFormMode,
 	ScheduleFormSchema,
 	ScheduleFormValues,
@@ -49,7 +50,7 @@ import {
 	ScheduleTimes,
 	stillAt,
 } from './scheduleDraft';
-import { isScheduleOver, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING } from './scheduleText';
+import { billingRule, isScheduleOver, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING } from './scheduleText';
 import { settleScheduleWrite } from './scheduleWrites';
 import { CapacityNeededByField, RefusalText, ScaleDownFields } from './TimingFields';
 
@@ -64,10 +65,14 @@ const SUBMIT_LABELS: Record<ScheduleFormMode, string> = {
 	replan: 'Save new plan',
 };
 
+const LEAD_MOVED_TEXT =
+	'When scaling and billing start has changed since you checked it. Check it, then confirm again.';
+
 type Outcome =
 	| { kind: 'stale'; changes: string[]; conflicts: string[]; unanswered: boolean }
 	/** The cluster's own capacity moved under the draft, whose full region plans would undo or miss it. */
 	| { kind: 'capacity-moved' }
+	| { kind: 'lead-moved' }
 	/** The schedule this draft edits is gone or was replaced: it can't be saved over. */
 	| { kind: 'gone'; changes: string[]; unanswered: boolean }
 	| { kind: 'unconfirmed' }
@@ -185,9 +190,7 @@ export function ScheduleForm({
 }: {
 	mode: ScheduleFormMode;
 	clusterId: string;
-	/** The read the form was opened from. */
 	opened: ScaleScheduleRead;
-	/** The latest limits read. */
 	limits: ScaleScheduleLimits;
 	rows: readonly RegionRow[];
 	lookup: RegionLookup;
@@ -264,7 +267,8 @@ export function ScheduleForm({
 	}, []);
 
 	const values = useWatch({ control: form.control }) as ScheduleFormValues;
-	const capacityInstant = chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
+	const capacityInstant = savedInstantWhileUnchanged(values, saved, timeZone)
+		?? chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
 
 	// Timing or capacity changed: what was acknowledged no longer describes the draft.
 	const draftKey = JSON.stringify([
@@ -274,6 +278,7 @@ export function ScheduleForm({
 		values.scaleDownAt,
 		values.scaleDownOccurrence,
 		values.targets,
+		limits.leadHours,
 	]);
 	const acknowledgedFor = useRef(draftKey);
 	useEffect(() => {
@@ -293,15 +298,9 @@ export function ScheduleForm({
 		setFocusRequest((request) => request + 1);
 	};
 
-	// `networkMode: 'always'`: offline, the check fails now rather than pausing and sending whenever the network returns.
-	const reload = () =>
-		queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0, networkMode: 'always' });
+	const reload = () => readScheduleNow(queryClient, clusterId);
 	const capacityMoved = async () => {
-		const cluster = await queryClient.fetchQuery({
-			...getClusterInfoQueryOptions(clusterId),
-			staleTime: 0,
-			networkMode: 'always',
-		});
+		const cluster = await getClusterInfo(clusterId);
 		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes);
 		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 	};
@@ -354,6 +353,13 @@ export function ScheduleForm({
 				failSubmit();
 				return;
 			}
+			// The billing start moved since it was shown: the acknowledgement was given for another one.
+			if (fresh.limits.leadHours !== limits.leadHours) {
+				form.setValue('acknowledged', false);
+				setOutcome({ kind: 'lead-moved' });
+				failSubmit();
+				return;
+			}
 			if (!(await form.trigger()) || !mounted.current) {
 				if (mounted.current) { failSubmit(); }
 				return;
@@ -380,7 +386,8 @@ export function ScheduleForm({
 						scheduleHolds(read.schedule, body)
 						&& (mode === 'create'
 							? read.schedule!.id !== against?.id && !isScheduleOver(read.schedule!.status)
-							: read.schedule!.id === base?.id),
+							// A save always moves the revision; the same values at the same revision are the old schedule.
+							: read.schedule!.id === base?.id && read.schedule!.revision !== base.revision),
 				},
 			);
 			if (!mounted.current) { return; }
@@ -425,7 +432,9 @@ export function ScheduleForm({
 		showSummary && outcome && outcome.kind !== 'stale' && outcome.kind !== 'gone' && outcome.kind !== 'capacity-moved'
 	) {
 		items.push({
-			message: outcome.kind === 'unconfirmed'
+			message: outcome.kind === 'lead-moved'
+				? LEAD_MOVED_TEXT
+				: outcome.kind === 'unconfirmed'
 				? "The control plane didn't confirm the save, and the schedule hasn't changed. Try again."
 				: outcome.kind === 'unknown'
 				? `${UNANSWERED_WRITE_MESSAGE} The schedule couldn't be read to check: ${outcome.message}`
@@ -606,7 +615,7 @@ export function ScheduleForm({
 						displayZone={displayZone}
 						rates={rates}
 					/>
-					<p className="max-w-3xl text-sm">{SCHEDULED_SCALING_BILLING.rule}</p>
+					<p className="max-w-3xl text-sm">{billingRule(showRates)}</p>
 					<FormField
 						control={form.control}
 						name="acknowledged"
@@ -632,6 +641,7 @@ export function ScheduleForm({
 						)}
 					/>
 					<RefusalText id={submitRefusalId} refusal={submitRefusal} />
+					{outcome?.kind === 'lead-moved' && <p className="text-sm text-destructive">{LEAD_MOVED_TEXT}</p>}
 					{outcome?.kind === 'unconfirmed' && (
 						<p className="text-sm">
 							The control plane didn't confirm the save, and the schedule hasn't changed. Try again.

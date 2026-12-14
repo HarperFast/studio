@@ -63,6 +63,22 @@ export function wallTimeFields(instant: string | null, timeZone: string): { wall
 	return { wall, occurrence: Math.abs(at - resolved.first) <= Math.abs(at - resolved.second) ? 'first' : 'second' };
 }
 
+/**
+ * The saved capacity instant while the form still shows it unchanged: the input holds minutes, the saved time may
+ * carry seconds, and the notice, the earliest scale-down and the quick picks count from the instant itself.
+ */
+export function savedInstantWhileUnchanged(
+	values: Pick<ScheduleFormValues, 'capacityNeededBy' | 'capacityOccurrence'>,
+	saved: ScheduleTimes | null,
+	timeZone: string,
+): number | undefined {
+	if (!saved) { return undefined; }
+	const fields = wallTimeFields(saved.capacityNeededBy, timeZone);
+	return fields.wall === values.capacityNeededBy && fields.occurrence === values.capacityOccurrence
+		? Date.parse(saved.capacityNeededBy)
+		: undefined;
+}
+
 export interface DraftSources {
 	rows: readonly RegionRow[];
 	lookup: RegionLookup;
@@ -157,11 +173,8 @@ export function refineScheduleDraft(values: ScheduleFormValues, ctx: z.Refinemen
 		rules,
 		'Choose when you need the extra capacity.',
 	);
-	// Compared as the form shows it: a saved time with seconds is unchanged while its wall time and occurrence are.
-	const savedCapacity = saved && wallTimeFields(saved.capacityNeededBy, rules.timeZone);
-	const unchanged = capacity !== undefined && !!savedCapacity && savedCapacity.wall === values.capacityNeededBy
-		&& savedCapacity.occurrence === values.capacityOccurrence;
-	if (capacity !== undefined && !unchanged && capacity < now + hoursToMs(limits.minNoticeHours)) {
+	const savedCapacity = savedInstantWhileUnchanged(values, saved, rules.timeZone);
+	if (capacity !== undefined && savedCapacity === undefined && capacity < now + hoursToMs(limits.minNoticeHours)) {
 		ctx.addIssue({
 			code: 'custom',
 			path: ['capacityNeededBy'],
@@ -180,10 +193,8 @@ export function refineScheduleDraft(values: ScheduleFormValues, ctx: z.Refinemen
 			rules,
 			'Choose when to start scaling down.',
 		);
-		if (
-			scaleDown !== undefined && capacity !== undefined
-			&& scaleDown < capacity + hoursToMs(limits.minScaleDownGapHours)
-		) {
+		const from = savedCapacity ?? capacity;
+		if (scaleDown !== undefined && from !== undefined && scaleDown < from + hoursToMs(limits.minScaleDownGapHours)) {
 			ctx.addIssue({
 				code: 'custom',
 				path: ['scaleDownAt'],

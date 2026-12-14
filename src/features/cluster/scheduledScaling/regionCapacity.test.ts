@@ -96,6 +96,14 @@ describe('targets', () => {
 		]);
 	});
 
+	it('names a planned tier the plan no longer allows, but carries one the cluster has outgrown', () => {
+		const { rows: narrowRows } = buildRegionRows([{ planId: 'narrow', regionId: 'us-lower' }], lookup, [
+			{ id: 'narrow', allowedRegionIds: ['us-lower'] },
+		]);
+		expect(unplacedPlans(narrowRows, [{ planId: 'narrow', regionId: 'us-lowest' }], lookup)).toEqual(['us-lowest']);
+		expect(unplacedPlans(narrowRows, [{ planId: 'narrow', regionId: 'us-low' }], lookup)).toEqual([]);
+	});
+
 	it('names planned regions a draft could not carry', () => {
 		expect(unplacedPlans(rows, [
 			{ planId: 'p', regionId: 'us-lower' },

@@ -12,7 +12,7 @@ import {
 } from '@/integrations/api/cluster/scaleSchedule';
 import { errorStatus } from '@/lib/errorStatus';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { scheduleRefreshInterval } from './refreshPolicy';
 
 export const scaleScheduleQueryKey = (clusterId: string) => ['scaleSchedule', clusterId] as const;
@@ -46,6 +46,17 @@ export function useScaleSchedulePage(clusterId: string) {
 				query,
 			),
 	});
+}
+
+/**
+ * Reads the schedule now, past the cache: a poll paused offline would make `fetchQuery` wait for the network and
+ * carry on whenever it returned, and one already in flight may predate the press. The page then shows this read.
+ */
+export async function readScheduleNow(queryClient: QueryClient, clusterId: string): Promise<ScaleScheduleRead> {
+	const read = await getScaleSchedule(clusterId);
+	await queryClient.cancelQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
+	queryClient.setQueryData(scaleScheduleQueryKey(clusterId), read);
+	return read;
 }
 
 export type ScheduleWrite =

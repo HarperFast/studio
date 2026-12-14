@@ -37,7 +37,7 @@ import { CalendarClockIcon, TriangleAlertIcon } from 'lucide-react';
 import { ReactNode, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { describeScheduleRefusal } from './describeScheduleRefusal';
-import { scaleScheduleQueryOptions, ScheduleWrite, useScaleScheduleWrite } from './queries';
+import { readScheduleNow, ScheduleWrite, useScaleScheduleWrite } from './queries';
 import { changedFirst } from './regionCapacity';
 import {
 	chosenInstant,
@@ -49,13 +49,13 @@ import {
 	wallTimeFields,
 } from './scheduleDraft';
 import {
+	billingRule,
 	CANCEL_DIALOG_TITLE,
 	isScaleUpPending,
 	isScheduleOver,
 	KEEP_CAPACITY_TEXT,
 	needsReplanText,
 	phaseFailedText,
-	SCHEDULED_SCALING_BILLING,
 	statusHeader,
 	TARGET_PASSED_TEXT,
 } from './scheduleText';
@@ -91,8 +91,7 @@ function useScheduleAction(clusterId: string, limits: ScaleScheduleLimits, displ
 		let next: ActionState = IDLE;
 		try {
 			const result = await settleScheduleWrite(() => mutateAsync(write), {
-				reload: () =>
-					queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0, networkMode: 'always' }),
+				reload: () => readScheduleNow(queryClient, clusterId),
 				base,
 				landed,
 			});
@@ -147,21 +146,33 @@ function useScheduleAction(clusterId: string, limits: ScaleScheduleLimits, displ
 
 /**
  * A confirmation acts on the schedule it showed. When the read moves on while it is open, the first press shows what
- * changed and takes the newer schedule as the one shown; only a press after that sends.
+ * changed and takes the newer revision as the one shown; only a press after that sends. A different schedule closes it.
  */
-function useConfirmedSnapshot(schedule: ScaleSchedule, action: ReturnType<typeof useScheduleAction>) {
+function useConfirmedSnapshot(
+	schedule: ScaleSchedule,
+	action: ReturnType<typeof useScheduleAction>,
+	onClose: () => void,
+) {
 	const [shown, setShown] = useState(schedule);
 	const send = async (
 		write: (shown: ScaleSchedule) => ScheduleWrite,
 		landed: (shown: ScaleSchedule) => (read: ScaleScheduleRead) => boolean,
 	): Promise<boolean> => {
-		if (schedule.id !== shown.id || schedule.revision !== shown.revision) {
+		if (schedule.id !== shown.id) {
+			onClose();
+			return false;
+		}
+		if (schedule.revision !== shown.revision) {
 			action.review(shown, schedule);
 			setShown(schedule);
 			return false;
 		}
 		const { done, latest } = await action.run(write(shown), shown, landed(shown));
-		if (latest) { setShown(latest); }
+		if (latest !== undefined && latest?.id !== shown.id) {
+			onClose();
+		} else if (latest) {
+			setShown(latest);
+		}
 		return done;
 	};
 	return send;
@@ -189,7 +200,7 @@ function CancelScheduleDialog({ onClose, clusterId, schedule, limits, displayZon
 	displayZone: string;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
-	const send = useConfirmedSnapshot(schedule, action);
+	const send = useConfirmedSnapshot(schedule, action, onClose);
 	const confirm = async () => {
 		const done = await send(
 			(shown) => ({ kind: 'cancel', clusterId, revision: shown.revision }),
@@ -228,11 +239,13 @@ function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZo
 	displayZone: string;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
-	const send = useConfirmedSnapshot(schedule, action);
+	const send = useConfirmedSnapshot(schedule, action, onClose);
 	const confirm = async () => {
 		const done = await send(
 			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: null } }),
-			(shown) => (read) => read.schedule?.id === shown.id && read.schedule.scaleDownAt === null,
+			(shown) => (read) =>
+				read.schedule?.id === shown.id && read.schedule.revision !== shown.revision
+				&& read.schedule.scaleDownAt === null,
 		);
 		if (done) { onClose(); }
 	};
@@ -272,26 +285,30 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 	zoneLine: ReactNode;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
-	const send = useConfirmedSnapshot(schedule, action);
+	const send = useConfirmedSnapshot(schedule, action, onClose);
 	const rules = useRef({ timeZone, limits, capacityNeededBy: schedule.capacityNeededBy });
 	rules.current = { timeZone, limits, capacityNeededBy: schedule.capacityNeededBy };
 	const [resolver] = useState(() =>
 		zodResolver(ScaleDownFormSchema.superRefine((values, ctx) => refineScaleDownDraft(values, ctx, rules.current)))
 	);
+	// The time the field opened on, kept with it: sending "unchanged" must send what was shown, not a newer read's.
+	const [openedAt] = useState(schedule.scaleDownAt);
 	const [savedFields] = useState(() => {
-		const fields = wallTimeFields(schedule.scaleDownAt, timeZone);
+		const fields = wallTimeFields(openedAt, timeZone);
 		return { scaleDownAt: fields.wall, scaleDownOccurrence: fields.occurrence };
 	});
 	const form = useForm<ScaleDownFormValues>({ mode: 'onTouched', resolver, defaultValues: savedFields });
 	const save = async (values: ScaleDownFormValues) => {
-		const unchanged = !!schedule.scaleDownAt && values.scaleDownAt === savedFields.scaleDownAt
+		const unchanged = !!openedAt && values.scaleDownAt === savedFields.scaleDownAt
 			&& values.scaleDownOccurrence === savedFields.scaleDownOccurrence;
 		const at = unchanged
-			? schedule.scaleDownAt!
+			? openedAt!
 			: new Date(chosenInstant(values.scaleDownAt, values.scaleDownOccurrence, timeZone)!).toISOString();
 		const done = await send(
 			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: at } }),
-			(shown) => (read) => read.schedule?.id === shown.id && sameInstant(read.schedule.scaleDownAt, at),
+			(shown) => (read) =>
+				read.schedule?.id === shown.id && read.schedule.revision !== shown.revision
+				&& sameInstant(read.schedule.scaleDownAt, at),
 		);
 		if (done) { onClose(); }
 	};
@@ -526,7 +543,7 @@ export function ScheduleView({
 			<section aria-labelledby="scheduled-billing" className="grid gap-2 text-sm">
 				<h3 id="scheduled-billing" className="text-base font-semibold">Billing</h3>
 				{rates && <p>Monthly capacity rates: {rates.current} → {rates.planned}</p>}
-				<p className="max-w-3xl">{SCHEDULED_SCALING_BILLING.rule}</p>
+				<p className="max-w-3xl">{billingRule(!!rates)}</p>
 			</section>
 
 			{dialog === 'cancel' && (
