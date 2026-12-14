@@ -17,7 +17,7 @@ import {
 	targetInstances,
 	targetsFromPlans,
 } from './regionCapacity';
-import { statusHeader } from './scheduleText';
+import { isScheduleOver, statusHeader } from './scheduleText';
 
 export type ScheduleFormMode = 'create' | 'edit' | 'replan';
 
@@ -194,7 +194,12 @@ export function refineScheduleDraft(values: ScheduleFormValues, ctx: z.Refinemen
 			'Choose when to start scaling down.',
 		);
 		const from = savedCapacity ?? capacity;
-		if (scaleDown !== undefined && from !== undefined && scaleDown < from + hoursToMs(limits.minScaleDownGapHours)) {
+		const until = savedInstantWhileUnchanged(
+			{ capacityNeededBy: values.scaleDownAt, capacityOccurrence: values.scaleDownOccurrence },
+			saved?.scaleDownAt ? { capacityNeededBy: saved.scaleDownAt, scaleDownAt: null } : null,
+			rules.timeZone,
+		) ?? scaleDown;
+		if (until !== undefined && from !== undefined && until < from + hoursToMs(limits.minScaleDownGapHours)) {
 			ctx.addIssue({
 				code: 'custom',
 				path: ['scaleDownAt'],
@@ -340,6 +345,23 @@ export function scheduleHolds(schedule: ScaleSchedule | null, sent: ScheduleWrit
 		&& sameInstant(schedule.capacityNeededBy, sent.capacityNeededBy)
 		&& sameInstant(schedule.scaleDownAt, sent.scaleDownAt)
 		&& samePlans(schedule.regionPlans, sent.regionPlans);
+}
+
+/**
+ * Whether a schedule read after an unanswered write shows that write landed. A create counts only as a new schedule.
+ * An edit counts only when it changed something and the revision moved: the same values at a moved revision can be a
+ * phase change. A re-plan counts once the schedule no longer needs one, which is its own effect.
+ */
+export function writeLanded(
+	mode: ScheduleFormMode,
+	read: ScaleSchedule | null,
+	sent: ScheduleWriteBody,
+	base: ScaleSchedule | null,
+): boolean {
+	if (!read || !scheduleHolds(read, sent)) { return false; }
+	if (mode === 'create') { return read.id !== base?.id && !isScheduleOver(read.status); }
+	if (!base || read.id !== base.id || read.revision === base.revision) { return false; }
+	return mode === 'replan' ? read.attention?.kind !== 'needs-replan' : !scheduleHolds(base, sent);
 }
 
 /** Whether a read still shows the schedule a write was made against, untouched. */

@@ -2,6 +2,7 @@ import { isDeletedCluster } from '@/config/clusterStatuses';
 import { scheduledScalingEnabled } from '@/config/constants';
 import { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
+import { errorStatus } from '@/lib/errorStatus';
 import { deviceTimeZone, formatZonedDate } from '@/lib/zonedTime';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -14,8 +15,10 @@ function schedulable(cluster: Cluster | undefined): cluster is Cluster {
 }
 
 function usePendingScaleUp(cluster: Cluster | undefined) {
-	const { data } = useQuery(scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)));
-	const schedule = schedulable(cluster) ? data?.schedule : undefined;
+	const { data, error } = useQuery(scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)));
+	// A read refused since says this person may no longer see the schedule an earlier read showed.
+	const refused = [401, 403, 404].includes(errorStatus(error) ?? 0);
+	const schedule = schedulable(cluster) && !refused ? data?.schedule : undefined;
 	return schedule && isScaleUpPending(schedule.status) ? schedule : undefined;
 }
 

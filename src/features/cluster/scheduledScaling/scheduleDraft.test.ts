@@ -12,6 +12,7 @@ import {
 	scheduleHolds,
 	ScheduleTimes,
 	wallTimeFields,
+	writeLanded,
 } from './scheduleDraft';
 import { clusterPlans, limits, lookup, planTypes, schedule } from './testFixtures';
 
@@ -71,6 +72,11 @@ describe('refineScheduleDraft', () => {
 		expect(problems(draft({ capacityNeededBy: '2027-02-11T06:01', afterBusyPeriod: 'keep' }), saved)).toEqual({
 			capacityNeededBy: 'Choose a time at least 24 hours from now.',
 		});
+	});
+
+	it('takes a saved scale-down with seconds as unchanged too, so the gap is measured between the saved instants', () => {
+		const saved = { capacityNeededBy: '2027-02-16T14:00:30.000Z', scaleDownAt: '2027-02-17T14:00:30.000Z' };
+		expect(problems(draft({ scaleDownAt: '2027-02-17T09:00' }), saved)).toEqual({});
 	});
 
 	it('holds the scale-down to the gap the limits ask for', () => {
@@ -189,6 +195,41 @@ describe('scheduleHolds', () => {
 		expect(scheduleHolds(schedule({ scaleDownAt: null }), sent)).toBe(false);
 		expect(scheduleHolds(schedule({ regionPlans: schedule().basePlans }), sent)).toBe(false);
 		expect(scheduleHolds(null, sent)).toBe(false);
+	});
+});
+
+describe('writeLanded', () => {
+	const saved = schedule();
+	const sameValues = {
+		capacityNeededBy: saved.capacityNeededBy,
+		scaleDownAt: saved.scaleDownAt,
+		regionPlans: saved.regionPlans,
+	};
+	const moved = { ...sameValues, capacityNeededBy: '2027-02-16T16:00:00.000Z' };
+
+	it('confirms an edit that changed something once the revision moved', () => {
+		expect(writeLanded('edit', schedule({ revision: 8, capacityNeededBy: moved.capacityNeededBy }), moved, saved)).toBe(
+			true,
+		);
+		expect(writeLanded('edit', schedule({ capacityNeededBy: moved.capacityNeededBy }), moved, saved)).toBe(false);
+	});
+
+	it('never confirms an edit that sent the values already saved: a moved revision may be a phase change', () => {
+		expect(writeLanded('edit', schedule({ revision: 8, status: 'scale-up-due' }), sameValues, saved)).toBe(false);
+	});
+
+	it('confirms a re-plan only once the schedule no longer needs one', () => {
+		const needsReplan = { attention: { kind: 'needs-replan', phase: null, message: '' } };
+		const base = schedule(needsReplan);
+		expect(writeLanded('replan', schedule({ ...needsReplan, revision: 8, status: 'scale-up-due' }), sameValues, base))
+			.toBe(false);
+		expect(writeLanded('replan', schedule({ revision: 8 }), sameValues, base)).toBe(true);
+	});
+
+	it('confirms a create only as a new schedule still to run', () => {
+		const finished = schedule({ status: 'cancelled' });
+		expect(writeLanded('create', finished, sameValues, finished)).toBe(false);
+		expect(writeLanded('create', schedule({ id: 'sch-2' }), sameValues, finished)).toBe(true);
 	});
 });
 

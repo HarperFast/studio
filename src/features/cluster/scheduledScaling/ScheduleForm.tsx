@@ -6,7 +6,7 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
-import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
+import { getClusterInfo, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { regionCohortKey, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { ScaleScheduleLimits, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
@@ -30,6 +30,7 @@ import {
 	RegionRow,
 	targetChanged,
 	targetInstances,
+	unplacedPlans,
 } from './regionCapacity';
 import { RegionTargets } from './RegionTargets';
 import {
@@ -46,9 +47,9 @@ import {
 	ScheduleFormMode,
 	ScheduleFormSchema,
 	ScheduleFormValues,
-	scheduleHolds,
 	ScheduleTimes,
 	stillAt,
+	writeLanded,
 } from './scheduleDraft';
 import { billingRule, isScheduleOver, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING } from './scheduleText';
 import { settleScheduleWrite } from './scheduleWrites';
@@ -301,14 +302,18 @@ export function ScheduleForm({
 	const reload = () => readScheduleNow(queryClient, clusterId);
 	const capacityMoved = async () => {
 		const cluster = await getClusterInfo(clusterId);
+		queryClient.setQueryData(getClusterInfoQueryOptions(clusterId).queryKey, cluster);
 		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes ?? []);
 		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 	};
 
 	const rebase = (fresh: ScaleScheduleRead, unanswered: boolean) => {
 		const changes = describeScheduleChanges(base, fresh.schedule, displayZone);
-		const replaced = !fresh.schedule || fresh.schedule.id !== base?.id || isScheduleOver(fresh.schedule.status);
-		if (mode === 'create' || replaced) {
+		// Replaced, over, or planning a region this draft can't carry: it can't be saved over that.
+		if (
+			mode === 'create' || !fresh.schedule || fresh.schedule.id !== base?.id || isScheduleOver(fresh.schedule.status)
+			|| unplacedPlans(rows, fresh.schedule.regionPlans, lookup).length
+		) {
 			setOutcome({ kind: 'gone', changes, unanswered });
 			return;
 		}
@@ -382,12 +387,7 @@ export function ScheduleForm({
 					reload,
 					base: against,
 					// A create is ours only as a new schedule: a finished one with the same values is the one it replaces.
-					landed: (read) =>
-						scheduleHolds(read.schedule, body)
-						&& (mode === 'create'
-							? read.schedule!.id !== against?.id && !isScheduleOver(read.schedule!.status)
-							// A save always moves the revision; the same values at the same revision are the old schedule.
-							: read.schedule!.id === base?.id && read.schedule!.revision !== base.revision),
+					landed: (read) => writeLanded(mode, read.schedule, body, against),
 				},
 			);
 			if (!mounted.current) { return; }
