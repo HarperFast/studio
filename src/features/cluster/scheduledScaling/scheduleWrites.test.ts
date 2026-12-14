@@ -95,6 +95,15 @@ describe('settleScheduleWrite', () => {
 		expect(result).toEqual({ kind: 'unknown', message: 'offline' });
 	});
 
+	it('checks a server failure too, which can come after the write committed', async () => {
+		const result = await settleScheduleWrite(() => Promise.reject(answered(500, { error: 'response failed' })), {
+			reload: vi.fn().mockResolvedValue(ours),
+			base,
+			landed,
+		});
+		expect(result).toEqual({ kind: 'saved', read: ours });
+	});
+
 	it('reports any other failure as it is', async () => {
 		const result = await settleScheduleWrite(() => Promise.reject(new Error('boom')), {
 			reload: vi.fn(),

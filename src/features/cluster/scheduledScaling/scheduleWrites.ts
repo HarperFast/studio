@@ -5,6 +5,7 @@ import {
 	ScaleScheduleRefusal,
 } from '@/integrations/api/cluster/scaleSchedule';
 import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
+import { errorStatus } from '@/lib/errorStatus';
 import { describeError } from '@/react-query/queryClient';
 import { stillAt } from './scheduleDraft';
 
@@ -48,7 +49,9 @@ export async function settleScheduleWrite(
 		if (refusal) {
 			return { kind: 'refused', refusal };
 		}
-		if (!isUnknownWriteOutcome(error)) {
+		// A server failure may come after the write committed (the answer is built after it), so it is checked too.
+		const status = errorStatus(error);
+		if (!isUnknownWriteOutcome(error) && !(status !== undefined && status >= 500)) {
 			return { kind: 'failed', message: describeError(error).message };
 		}
 		let read: ScaleScheduleRead;

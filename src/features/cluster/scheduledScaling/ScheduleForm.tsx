@@ -301,7 +301,7 @@ export function ScheduleForm({
 	const reload = () => readScheduleNow(queryClient, clusterId);
 	const capacityMoved = async () => {
 		const cluster = await getClusterInfo(clusterId);
-		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes);
+		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes ?? []);
 		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 	};
 

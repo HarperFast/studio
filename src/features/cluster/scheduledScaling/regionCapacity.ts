@@ -38,7 +38,7 @@ function tierLabel(region: ResolvedRegion): string {
 export function buildRegionRows(
 	plans: readonly RegionPlan[],
 	lookup: RegionLookup,
-	planTypes: readonly Pick<SchemaPlan, 'id' | 'allowedRegionIds'>[] = [],
+	planTypes: readonly Pick<SchemaPlan, 'id' | 'allowedRegionIds'>[],
 ): { rows: RegionRow[]; unresolvedRegionIds: string[] } {
 	const rows: RegionRow[] = [];
 	const unresolvedRegionIds: string[] = [];
@@ -63,12 +63,14 @@ export function buildRegionRows(
 			});
 			continue;
 		}
-		// A plan that names its regions allows only those tiers, as the cluster editor's latency picker does.
-		const allowed = planTypes.find((planType) => planType.id === plan.planId)?.allowedRegionIds;
+		// A plan that names its regions allows only those tiers, as the cluster editor's latency picker does. A plan
+		// the catalog no longer lists says nothing about what it allows, so its region keeps the tier it has.
+		const planType = planTypes.find((candidate) => candidate.id === plan.planId);
+		const allowed = planType?.allowedRegionIds;
 		const family = [...lookup.values()].filter((candidate) =>
 			candidate.kind === 'catalog' && candidate.name === region.name
 			&& (candidate.id === region.id
-				|| (candidate.instanceCount > region.instanceCount
+				|| (!!planType && candidate.instanceCount > region.instanceCount
 					&& (!allowed?.length || allowed.includes(candidate.id))))
 		);
 		rows.push({

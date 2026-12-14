@@ -10,9 +10,9 @@ import {
 	targetsFromPlans,
 	unplacedPlans,
 } from './regionCapacity';
-import { clusterPlans, lookup } from './testFixtures';
+import { clusterPlans, lookup, planTypes } from './testFixtures';
 
-const { rows } = buildRegionRows(clusterPlans, lookup);
+const { rows } = buildRegionRows(clusterPlans, lookup, planTypes);
 const [catalogRow, customRow] = rows;
 
 describe('buildRegionRows', () => {
@@ -37,8 +37,13 @@ describe('buildRegionRows', () => {
 		expect(row.tiers.map((tier) => tier.regionId)).toEqual(['us-low', 'us-lowest']);
 	});
 
+	it('keeps a region on its tier while its plan is one the catalog no longer lists', () => {
+		const { rows: [row] } = buildRegionRows([{ planId: 'retired-plan', regionId: 'us-low' }], lookup, planTypes);
+		expect(row.tiers.map((tier) => tier.regionId)).toEqual(['us-low']);
+	});
+
 	it('never offers a smaller tier', () => {
-		const { rows: [row] } = buildRegionRows([{ planId: 'p', regionId: 'us-lower' }], lookup);
+		const { rows: [row] } = buildRegionRows([{ planId: 'plan-standard', regionId: 'us-lower' }], lookup, planTypes);
 		expect(row.tiers.map((tier) => tier.regionId)).toEqual(['us-lower', 'us-lowest']);
 	});
 
@@ -53,7 +58,9 @@ describe('buildRegionRows', () => {
 	});
 
 	it('names a plan whose region the catalog no longer has, instead of dropping it', () => {
-		expect(buildRegionRows([...clusterPlans, { planId: 'p', regionId: 'retired' }], lookup).unresolvedRegionIds)
+		expect(
+			buildRegionRows([...clusterPlans, { planId: 'p', regionId: 'retired' }], lookup, planTypes).unresolvedRegionIds,
+		)
 			.toEqual(
 				['retired'],
 			);
@@ -82,10 +89,14 @@ describe('targets', () => {
 	});
 
 	it('re-plans from the current capacity where the cluster has grown past the target', () => {
-		const { rows: grown } = buildRegionRows([
-			{ planId: 'p', regionId: 'us-lowest' },
-			{ planId: 'p', regionId: 'oreg-racks', quantity: 2 },
-		], lookup);
+		const { rows: grown } = buildRegionRows(
+			[
+				{ planId: 'plan-standard', regionId: 'us-lowest' },
+				{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 2 },
+			],
+			lookup,
+			planTypes,
+		);
 		const planned = targetsFromPlans(grown, [
 			{ planId: 'p', regionId: 'us-lower' },
 			{ planId: 'p', regionId: 'oreg-racks', quantity: 4 },
