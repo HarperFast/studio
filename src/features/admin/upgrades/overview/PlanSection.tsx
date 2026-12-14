@@ -3,7 +3,12 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { orDash, RefreshFailedNotice, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	orDash,
+	RefreshFailedNotice,
+	refusedOutright,
+	ReportSection,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { formatHourUtc, formatUtc, shiftMonth, WEEKDAYS } from '@/features/admin/upgrades/upgradeFormat';
 import {
 	currentUtcMonth,
@@ -81,7 +86,7 @@ export function PlanSection() {
 
 			{isLoading
 				? <Skeleton className="h-40 w-full" />
-				: isError && !plan
+				: isError && (!plan || refusedOutright(error))
 				? <AdminLoadError what="the plan" error={error} permissions={['upgrade:read']} />
 				: plan && (
 					<>

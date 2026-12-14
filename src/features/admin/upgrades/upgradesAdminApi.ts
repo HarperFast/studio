@@ -5,7 +5,7 @@ import { apiClient } from '@/config/apiClient';
 import { errorStatus } from '@/lib/errorStatus';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
-export const upgradesQueryPrefix = ['fabric-admin', 'upgrades'] as const;
+const upgradesQueryPrefix = ['fabric-admin', 'upgrades'] as const;
 
 export const UPGRADE_MODES = ['off', 'dry-run', 'free', 'standard', 'all'] as const;
 export const LIVE_UPGRADE_MODES: readonly string[] = ['free', 'standard', 'all'];
@@ -66,27 +66,60 @@ export function upgradeSettingsQueryOptions() {
 interface UpgradeSettingsChange {
 	mode?: string;
 	settings?: Record<string, UpgradeSettingValue>;
+	/** The settings the editor opened on, for the check that nobody changed one of these since. */
+	openedWith?: Record<string, UpgradeSettingValue>;
 }
 
 // Each write shows its failure in its own dialog, so the global toast stays out; the RUM report stays in.
-export const inlineWriteMeta = { skipGlobalErrorToast: true };
-export const reportWriteFailure = (error: Error) => console.error(error);
+const inlineWriteMeta = { skipGlobalErrorToast: true };
+const reportWriteFailure = (error: Error) => console.error(error);
+
+/** Shared by every change, so a card can tell that one is still in flight after its dialog was left behind. */
+export const upgradeSettingsChangeKey = [...upgradesQueryPrefix, 'settings', 'change'] as const;
+
+/**
+ * Central manager has no compare-and-swap, so a change is checked against a fresh read first: a setting this change
+ * names that someone else changed since the editor opened is refused here rather than reverted there. A change landing
+ * between that read and the write is still lost.
+ */
+async function changeUpgradeSettings({ openedWith, ...change }: UpgradeSettingsChange): Promise<UpgradeSettingsView> {
+	if (change.settings && openedWith) {
+		const latest = await getUpgradeSettings();
+		for (const key of Object.keys(change.settings)) {
+			const now = latest?.settings[key];
+			if (latest && now !== openedWith[key]) {
+				throw new Error(
+					`${key} was changed to ${
+						String(now)
+					} since this editor opened. Close it and open it again to edit the current value.`,
+				);
+			}
+		}
+	}
+	const { data } = await apiClient.patch('/Admin/UpgradeSettings/', change);
+	const view = toSettingsView(data);
+	if (!view) {
+		throw new Error('Central manager answered with something other than the settings. Reload to see what is set.');
+	}
+	return view;
+}
 
 export function useChangeUpgradeSettingsMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<void, Error, UpgradeSettingsChange>({
-		mutationFn: async (change) => {
-			const { data } = await apiClient.patch('/Admin/UpgradeSettings/', change);
-			if (!isRecord(data) || typeof data.mode !== 'string') {
-				throw new Error('Central manager answered with something other than the settings. Reload to see what is set.');
-			}
-		},
+	return useMutation<UpgradeSettingsView, Error, UpgradeSettingsChange>({
+		mutationKey: upgradeSettingsChangeKey,
+		mutationFn: changeUpgradeSettings,
 		meta: inlineWriteMeta,
-		onError: reportWriteFailure,
-		// A failed answer can still be a committed write, so the settings are read again either way; the reports only
-		// after a change landed.
-		onSettled: () => void queryClient.invalidateQueries({ queryKey: upgradeSettingsQueryOptions().queryKey }),
-		onSuccess: () => void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }),
+		onError: (error) => {
+			reportWriteFailure(error);
+			// A failed answer can still be a committed write.
+			void queryClient.invalidateQueries({ queryKey: upgradeSettingsQueryOptions().queryKey });
+		},
+		onSuccess: (view) => {
+			queryClient.setQueryData(upgradeSettingsQueryOptions().queryKey, view);
+			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
+			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });
+		},
 	});
 }
 
@@ -167,12 +200,15 @@ export interface UpgradePlan {
 
 const arrayOf = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
-function toPlan(data: unknown): UpgradePlan {
+function toPlan(data: unknown, month: string): UpgradePlan {
 	if (!isRecord(data)) { throw new Error('Central manager answered the plan with something that is not a plan.'); }
+	if (data.month !== month) {
+		throw new Error(`Central manager answered with the plan for ${String(data.month)}, not ${month}.`);
+	}
 	return {
 		mode: typeof data.mode === 'string' ? data.mode : 'off',
 		refusedMode: stringOrNull(data.refusedMode),
-		month: typeof data.month === 'string' ? data.month : '',
+		month,
 		cycles: arrayOf<UpgradeCycle>(data.cycles).map((cycle) => ({ ...cycle, upgrades: arrayOf(cycle.upgrades) })),
 		spread: arrayOf(data.spread),
 		builds: isRecord(data.builds) ? (data.builds as Record<string, number>) : {},
@@ -191,7 +227,7 @@ export function upgradePlanQueryOptions(month: string) {
 				`/Admin/Upgrade/plan?month=${encodeURIComponent(month)}` as '/Admin/Upgrade/plan',
 				{ signal },
 			);
-			return toPlan(data);
+			return toPlan(data, month);
 		},
 		meta: { reportsOwnFailure: true },
 	});

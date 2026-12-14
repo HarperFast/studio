@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { errorStatus } from '@/lib/errorStatus';
 import { ReactNode, useId } from 'react';
 
 interface ReportColumn<T> {
@@ -60,5 +61,8 @@ export function NotServedNotice({ what }: { what: string }) {
 export function RefreshFailedNotice({ what }: { what: string }) {
 	return <p className="text-sm text-destructive">Couldn't refresh {what}; showing the last one loaded.</p>;
 }
+
+/** A 403 refuses the account, so what was loaded before stops showing; any other failure keeps it, with a note. */
+export const refusedOutright = (error: unknown) => errorStatus(error) === 403;
 
 export const orDash = (value?: string | number | null) => (value == null || value === '' ? '—' : value);

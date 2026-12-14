@@ -312,4 +312,69 @@ describe('UpgradesOverview', () => {
 		});
 		expect(await screen.findByText("Couldn't refresh the plan; showing the last one loaded.")).toBeTruthy();
 	});
+	it('refuses to send a setting someone else changed since the editor opened', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit settings' }));
+		const dialog = await screen.findByRole('dialog');
+		settingsAnswer = async () => ({
+			data: { ...SETTINGS, settings: { ...SETTINGS.settings, windowStartHourUtc: 16 } },
+		});
+		fireEvent.change(within(dialog).getByLabelText('windowStartHourUtc'), { target: { value: '18' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+		});
+		expect(await within(dialog).findByText(/windowStartHourUtc was changed to 16 since this editor opened/))
+			.toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('shows the mode central manager acknowledged at once, so the next change starts from it', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
+		patch.mockResolvedValue({ data: { ...SETTINGS, mode: 'free', modeSetBy: 'sky@harperdb.io' } });
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Change mode' }));
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.change(within(dialog).getByLabelText('Mode'), { target: { value: 'free' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Set to free' }));
+		});
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(screen.getByText("The free tier's rounds run live. Every other cycle is planned as a dry run."))
+			.toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Change mode' }));
+		const next = await screen.findByRole('dialog');
+		fireEvent.change(within(next).getByLabelText('Mode'), { target: { value: 'off' } });
+		expect((within(next).getByRole('button', { name: 'Set to off' }) as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	it('refuses a plan answered for another month', async () => {
+		planAnswer = async () => ({ data: { ...PLAN, month: '1999-01' } });
+		renderPage();
+		expect(await screen.findByText(/Central manager answered with the plan for 1999-01/)).toBeTruthy();
+		expect(screen.queryByRole('region', { name: /^Due/ })).toBeNull();
+	});
+
+	it('stops showing a loaded report once central manager refuses the account', async () => {
+		const queryClient = renderPage();
+		expect(await screen.findByRole('region', { name: /^Behind/ })).toBeTruthy();
+		statusAnswer = () => Promise.reject(refusal(403, 'Forbidden'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'status'] });
+		});
+		expect(await screen.findByText(/Couldn't load the status report. This needs upgrade:read./)).toBeTruthy();
+		expect(screen.queryByRole('region', { name: /^Behind/ })).toBeNull();
+	});
+
+	it('shows a later failure of a status report it had found missing', async () => {
+		statusAnswer = () => Promise.reject(refusal(404, 'Report not found'));
+		const queryClient = renderPage();
+		await screen.findByRole('region', { name: /^Due/ });
+		await waitFor(() => expect(get).toHaveBeenCalledWith('/Admin/Upgrade/status', expect.anything()));
+		statusAnswer = () => Promise.reject(refusal(503, 'Service unavailable'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'status'] });
+		});
+		expect(await screen.findByText(/Couldn't load the status report/)).toBeTruthy();
+	});
 });

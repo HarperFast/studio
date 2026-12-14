@@ -16,14 +16,17 @@ import { formatUtc, MODE_DESCRIPTIONS } from '@/features/admin/upgrades/upgradeF
 import {
 	LIVE_UPGRADE_MODES,
 	UPGRADE_MODES,
+	upgradeSettingsChangeKey,
 	UpgradeSettingsView,
 	useChangeUpgradeSettingsMutation,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { describeError } from '@/react-query/queryClient';
+import { useIsMutating } from '@tanstack/react-query';
 import { useState } from 'react';
 
 export function ModeCard({ view, canManage }: { view: UpgradeSettingsView; canManage: boolean }) {
 	const [changing, setChanging] = useState(false);
+	const saving = useIsMutating({ mutationKey: upgradeSettingsChangeKey }) > 0;
 	const live = LIVE_UPGRADE_MODES.includes(view.mode);
 	return (
 		<Card>
@@ -39,7 +42,11 @@ export function ModeCard({ view, canManage }: { view: UpgradeSettingsView; canMa
 						? `Set by ${view.modeSetBy}, ${formatUtc(view.modeSetAt)}`
 						: 'Nothing is tied to a date: the mode is the only switch.'}
 				</p>
-				{canManage && <Button variant="outline" onClick={() => setChanging(true)}>Change mode</Button>}
+				{canManage && (
+					<Button variant="outline" disabled={saving} onClick={() => setChanging(true)}>
+						Change mode
+					</Button>
+				)}
 			</CardContent>
 			{changing && (
 				<ModeDialog

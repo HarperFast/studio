@@ -1,6 +1,11 @@
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { orDash, RefreshFailedNotice, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	orDash,
+	RefreshFailedNotice,
+	refusedOutright,
+	ReportSection,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { skippedColumns } from '@/features/admin/upgrades/overview/PlanSection';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { upgradeStatusQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
@@ -10,7 +15,7 @@ const versions = (from?: string | null, to?: string | null) => `${orDash(from)} 
 
 export function StatusSection() {
 	const { data: status, isLoading, isError, error } = useQuery(upgradeStatusQueryOptions());
-	if (status === null) { return null; }
+	if (status === null && !isError) { return null; }
 
 	return (
 		<section aria-labelledby="upgrade-status-heading" className="space-y-6">
@@ -23,7 +28,7 @@ export function StatusSection() {
 			</div>
 			{isLoading
 				? <Skeleton className="h-40 w-full" />
-				: isError && !status
+				: isError && (!status || refusedOutright(error))
 				? <AdminLoadError what="the status report" error={error} permissions={['upgrade:read']} />
 				: status && (
 					<>

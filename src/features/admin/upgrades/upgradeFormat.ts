@@ -1,4 +1,4 @@
-/** Upgrades are planned in UTC (the window is 15:00 to 23:00 UTC), so staff read every upgrade time in UTC. */
+/** Upgrade windows and slots are set in UTC, so staff read every upgrade time in UTC. */
 export function formatUtc(value?: string | number | null): string {
 	if (value == null || value === '') { return '—'; }
 	const date = new Date(value);

@@ -19,11 +19,13 @@ import {
 	toDraft,
 } from '@/features/admin/upgrades/overview/settingsDraft';
 import {
+	upgradeSettingsChangeKey,
 	UpgradeSettingsView,
 	UpgradeSettingValue,
 	useChangeUpgradeSettingsMutation,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { describeError } from '@/react-query/queryClient';
+import { useIsMutating } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 
 const formatValue = (value: UpgradeSettingValue) =>
@@ -31,6 +33,7 @@ const formatValue = (value: UpgradeSettingValue) =>
 
 export function SettingsCard({ view, canManage }: { view: UpgradeSettingsView; canManage: boolean }) {
 	const [editing, setEditing] = useState(false);
+	const saving = useIsMutating({ mutationKey: upgradeSettingsChangeKey }) > 0;
 	const entries = Object.entries(view.settings).sort(([a], [b]) => a.localeCompare(b));
 	return (
 		<Card>
@@ -41,7 +44,9 @@ export function SettingsCard({ view, canManage }: { view: UpgradeSettingsView; c
 						The settings in force. A setting missing from the stored row reads as its default.
 					</CardDescription>
 				</div>
-				{canManage && <Button variant="outline" onClick={() => setEditing(true)}>Edit settings</Button>}
+				{canManage && (
+					<Button variant="outline" disabled={saving} onClick={() => setEditing(true)}>Edit settings</Button>
+				)}
 			</CardHeader>
 			<CardContent>
 				<dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2 xl:grid-cols-3">
@@ -80,7 +85,7 @@ function SettingsDialog({ settings: current, onClose }: {
 			onClose();
 			return;
 		}
-		mutation.mutate({ settings: changes }, { onSuccess: onClose });
+		mutation.mutate({ settings: changes, openedWith: settings }, { onSuccess: onClose });
 	};
 
 	return (

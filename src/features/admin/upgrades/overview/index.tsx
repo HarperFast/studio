@@ -2,7 +2,11 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { NotServedNotice, RefreshFailedNotice } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	NotServedNotice,
+	RefreshFailedNotice,
+	refusedOutright,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { ModeCard } from '@/features/admin/upgrades/overview/ModeCard';
 import { PlanSection } from '@/features/admin/upgrades/overview/PlanSection';
 import { SettingsCard } from '@/features/admin/upgrades/overview/SettingsCard';
@@ -25,7 +29,7 @@ export function UpgradesOverview() {
 			</div>
 			{isLoading
 				? <Skeleton className="h-40 w-full" />
-				: isError && !view
+				: isError && (!view || refusedOutright(error))
 				? (
 					<div className="space-y-2">
 						<AdminLoadError what="the upgrade settings" error={error} permissions={['upgrade:read']} />
