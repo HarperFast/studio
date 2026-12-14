@@ -478,7 +478,6 @@ async function takeScreenshots(appOrigin: string) {
 		await view({ status: 'scaling-up', actions: nothingAllowed }, AT.capacityLate);
 		await shot('25-banner-capacity-late-running', top(420));
 
-		// The cancel confirmation's three sentences.
 		const cancelDialogs: Array<[string, Schedule, string]> = [
 			['26-cancel-dialog-not-applied', {}, NOW],
 			['27-cancel-dialog-applied', {
