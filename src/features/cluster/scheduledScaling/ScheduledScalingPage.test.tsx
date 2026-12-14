@@ -499,6 +499,49 @@ describe('editing', () => {
 		});
 	});
 
+	it('never takes an unanswered edit as saved while the schedule is still at the revision it was sent against', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		await click(acknowledgement());
+		patch.mockRejectedValueOnce(axiosFailure('patch'));
+		await submit('Save schedule');
+		expect(
+			(await screen.findAllByText(
+				"The control plane didn't confirm the save, and the schedule hasn't changed. Try again.",
+			))
+				.length,
+		).toBeGreaterThan(0);
+		expect(screen.getByRole('heading', { name: 'Edit schedule' })).toBeTruthy();
+	});
+
+	it('asks for the acknowledgement again when the billing start moved before sending', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		await click(acknowledgement());
+		api.read = { ...scheduleRead(), limits: { minNoticeHours: 24, leadHours: 36, minScaleDownGapHours: 24 } };
+		await submit('Save schedule');
+		expect(
+			(await screen.findAllByText(
+				'When scaling and billing start has changed since you checked it. Check it, then confirm again.',
+			)).length,
+		).toBeGreaterThan(0);
+		expect(acknowledgement().checked).toBe(false);
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('counts the quick picks from a saved time with seconds, landing on the occurrence they really are', async () => {
+		api.read = scheduleRead({ capacityNeededBy: '2027-11-06T05:30:30.000Z', scaleDownAt: '2027-11-09T05:30:00.000Z' });
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		await click(screen.getByRole('button', { name: '+1 day' }));
+		expect(screen.getByLabelText<HTMLInputElement>('Start scaling down at').value).toBe('2027-11-07T01:31');
+		expect(screen.getByRole('radio', { name: 'First 1:31 AM (UTC\u221204:00)' }).getAttribute('aria-checked')).toBe(
+			'true',
+		);
+	});
+
 	it('names what both people changed when a stale revision comes back', async () => {
 		api.read = scheduleRead();
 		await renderPage();
@@ -710,6 +753,32 @@ describe('the schedule view', () => {
 		del.mockImplementation(answers(scheduleRead({ revision: 9, status: 'cancelled' })));
 		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
 		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { data: { revision: 8 } });
+	});
+
+	it('closes a confirmation once the schedule it showed has been replaced', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Cancel schedule' }));
+		api.read = scheduleRead({ id: 'sch-2', revision: 1 });
+		await readAgain();
+		await click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel schedule' }));
+		expect(del).not.toHaveBeenCalled();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('moves the scale-down to the time its field shows, even after someone else moved it', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Change scale-down' }));
+		api.read = scheduleRead({ revision: 8, scaleDownAt: '2027-02-20T14:00:00.000Z' });
+		await readAgain();
+		await click(screen.getByRole('button', { name: 'Save scale-down' }));
+		expect(patch).not.toHaveBeenCalled();
+		expect(screen.getByText('This schedule changed while this was open. Check the changes, then try again.'))
+			.toBeTruthy();
+		patch.mockImplementation(answers(scheduleRead({ revision: 9 })));
+		await click(screen.getByRole('button', { name: 'Save scale-down' }));
+		expect(patch).toHaveBeenCalledWith(SCHEDULE_URL, { revision: 8, scaleDownAt: '2027-02-18T14:00:00.000Z' });
 	});
 
 	it('picks the occurrence a quick pick really lands on, from a saved time with seconds', async () => {

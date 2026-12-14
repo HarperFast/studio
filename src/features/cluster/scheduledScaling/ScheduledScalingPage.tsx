@@ -243,7 +243,7 @@ function ScheduledScaling({ cluster, organizationId, canUpdate }: {
 					</AlertTitle>
 				</Alert>
 			)}
-			{unplaced.length > 0 && (
+			{unplaced.length > 0 && !refused && (
 				<Alert variant="warning">
 					<TriangleAlertIcon />
 					<AlertTitle className="line-clamp-none">

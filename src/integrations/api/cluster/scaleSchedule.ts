@@ -23,7 +23,7 @@ export const SCALE_SCHEDULE_STATUSES = [
 ] as const;
 export type ScaleScheduleStatus = (typeof SCALE_SCHEDULE_STATUSES)[number];
 
-export const SCALE_SCHEDULE_ACTIONS = [
+const SCALE_SCHEDULE_ACTIONS = [
 	'edit',
 	'cancel',
 	'changeScaleDown',
@@ -254,13 +254,31 @@ export function parseScaleScheduleRead(body: unknown): ScaleScheduleRead {
 	};
 }
 
+function parseForecast(value: unknown): AdminScaleSchedule['forecast'] {
+	const forecast = value && typeof value === 'object' ? value as Wire : {};
+	const hostsByRegion = (Array.isArray(forecast.hostsByRegion) ? forecast.hostsByRegion : []).flatMap((entry) => {
+		const region = entry && typeof entry === 'object' ? entry as Wire : {};
+		const regionId = asOptionalString(region.regionId);
+		return regionId && typeof region.hosts === 'number'
+			? [{ regionId, region: asOptionalString(region.region) ?? regionId, hosts: region.hosts }]
+			: [];
+	});
+	const outcome = asOptionalString(forecast.outcome) ?? 'unknown';
+	return {
+		// Hosts to add with no count to show is no forecast to act on.
+		outcome: outcome === 'adds-hosts' && !hostsByRegion.length ? 'unknown' : outcome,
+		checkedAt: asOptionalString(forecast.checkedAt),
+		stale: forecast.stale === true,
+		hostsByRegion,
+	};
+}
+
 function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
 	if (!Array.isArray(body)) {
 		throw new ScaleScheduleParseError('the list is missing');
 	}
 	return body.map((entry, index) => {
 		const row = asObject(entry, `row ${index}`);
-		const forecast = row.forecast && typeof row.forecast === 'object' ? row.forecast as Wire : {};
 		const lastFailure = row.lastFailure && typeof row.lastFailure === 'object' ? row.lastFailure as Wire : null;
 		return {
 			organizationId: asString(row.organizationId, `row ${index} organizationId`),
@@ -268,18 +286,7 @@ function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
 			clusterId: asString(row.clusterId, `row ${index} clusterId`),
 			clusterName: asOptionalString(row.clusterName),
 			schedule: parseSchedule(row.schedule),
-			forecast: {
-				outcome: asOptionalString(forecast.outcome) ?? 'unknown',
-				checkedAt: asOptionalString(forecast.checkedAt),
-				stale: forecast.stale === true,
-				hostsByRegion: (Array.isArray(forecast.hostsByRegion) ? forecast.hostsByRegion : []).flatMap((entry) => {
-					const region = entry && typeof entry === 'object' ? entry as Wire : {};
-					const regionId = asOptionalString(region.regionId);
-					return regionId && typeof region.hosts === 'number'
-						? [{ regionId, region: asOptionalString(region.region) ?? regionId, hosts: region.hosts }]
-						: [];
-				}),
-			},
+			forecast: parseForecast(row.forecast),
 			lastFailure: lastFailure
 				? { at: asOptionalString(lastFailure.at), message: asOptionalString(lastFailure.message) ?? '' }
 				: null,
