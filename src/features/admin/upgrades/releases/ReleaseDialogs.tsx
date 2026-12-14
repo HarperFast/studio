@@ -272,7 +272,8 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 	const mutation = useChangeReleaseMutation();
 	const releasedRef = useRef<HTMLInputElement>(null);
 	const [release] = useState(opened);
-	const [labels, setLabels] = useState((release.names ?? []).join(', '));
+	const [openedLabels] = useState((release.names ?? []).join(', '));
+	const [labels, setLabels] = useState(openedLabels);
 	const [recommended, setRecommended] = useState(release.recommended === true);
 	const [minimum, setMinimum] = useState(release.minimum === true);
 	const [releasedAt, setReleasedAt] = useState(toUtcInput(release.releasedAt));
@@ -284,7 +285,7 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 		const released = fromUtcInput(releasedAt, releasedRef.current?.validity.badInput);
 		if (!released.ok) { return setFormError('The release time is incomplete. Finish it, or clear it.'); }
 		const names = parseLabels(labels);
-		const namesChanged = names.join(',') !== (release.names ?? []).join(',');
+		const namesChanged = labels !== openedLabels;
 		if (namesChanged && commaLabel) {
 			return setFormError(
 				'A label of this release holds a comma, which this editor cannot keep apart from the others.',
@@ -340,11 +341,14 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 export function RollbackSafetyDialog({ release: opened, onClose }: { release: HarperRelease; onClose: () => void }) {
 	const mutation = useChangeReleaseMutation();
 	const [release] = useState(opened);
-	const [rollback, setRollback] = useState({
+	const [opening] = useState({
 		withinMinor: toSafety(release.rollback?.withinMinor),
 		toPreviousMinor: toSafety(release.rollback?.toPreviousMinor),
 		notes: release.rollback?.notes ?? '',
 	});
+	const [rollback, setRollback] = useState(opening);
+	const unchanged = rollback.withinMinor === opening.withinMinor
+		&& rollback.toPreviousMinor === opening.toPreviousMinor && rollback.notes === opening.notes;
 	return (
 		<DialogShell
 			title={`Rollback safety of ${release.id}`}
@@ -357,10 +361,12 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 					variant="submit"
 					disabled={mutation.isPending}
 					onClick={() =>
-						mutation.mutate(
-							withSession({ version: release.id, change: { rollback: toRollback(rollback) }, openedWith: release }),
-							{ onSuccess: onClose },
-						)}
+						unchanged
+							? onClose()
+							: mutation.mutate(
+								withSession({ version: release.id, change: { rollback: toRollback(rollback) }, openedWith: release }),
+								{ onSuccess: onClose },
+							)}
 				>
 					{mutation.isPending ? 'Saving…' : 'Save'}
 				</Button>

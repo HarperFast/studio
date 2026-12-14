@@ -52,7 +52,12 @@ export function releasesQueryOptions() {
 				if (!Array.isArray(data)) {
 					throw new Error('Central manager answered with something that is not a list of releases.');
 				}
-				return data.filter((row) => isRecord(row) && typeof row.id === 'string') as HarperRelease[];
+				return data
+					.filter((row) => isRecord(row) && typeof row.id === 'string')
+					.map((row) => ({
+						...row,
+						names: Array.isArray(row.names) ? row.names.filter((name: unknown) => typeof name === 'string') : [],
+					})) as HarperRelease[];
 			} catch (error) {
 				if (errorStatus(error) === 404) { return null; }
 				throw error;
@@ -100,7 +105,18 @@ function confirmedRelease(data: unknown, version: string, rollbackStages = false
 	) {
 		throw new UnconfirmedWriteError(`Central manager answered the change to ${version} with something unexpected.`);
 	}
-	return data as unknown as ChangedRelease;
+	const answer = data as unknown as ChangedRelease;
+	if (!rollbackStages) { return { ...answer, stageRollback: undefined }; }
+	const report = stages as { rolledBack: unknown[]; notRolledBack: unknown[] };
+	return {
+		...answer,
+		stageRollback: {
+			rolledBack: report.rolledBack.filter(isRecord),
+			notRolledBack: report.notRolledBack.filter((entry): entry is { clusterId: string; reason?: string } =>
+				isRecord(entry) && typeof entry.clusterId === 'string'
+			),
+		},
+	};
 }
 
 const releasePath = (version: string) =>
