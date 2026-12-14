@@ -34,7 +34,7 @@ vi.mock('@/features/cluster/components/ClusterContentWithSubNavMenu', () => ({
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { ScheduledScalingPage } from './ScheduledScalingPage';
-import { billingRule, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING, TARGET_PASSED_TEXT } from './scheduleText';
+import { billingRule, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING } from './scheduleText';
 import { catalog, clusterPlans, organizationRegions, planTypes, schedule, scheduleRead } from './testFixtures';
 
 const NOW = Date.parse('2027-02-10T12:00:00Z');
@@ -705,15 +705,36 @@ describe('the schedule view', () => {
 		expect(screen.getByRole('link', { name: 'View instances' }).getAttribute('href')).toBe('/org-1/clu-1/instances');
 	});
 
-	it('says the ready-by target passed only for a scale-up that has not started', async () => {
-		api.read = scheduleRead({ status: 'scale-up-due', capacityNeededBy: '2027-02-10T11:00:00.000Z' });
+	it('says when the added capacity was needed by, and what the scale-up is doing, until it is applied', async () => {
+		const late = { capacityNeededBy: '2027-02-10T11:00:00.000Z' };
+		const missed = "The added capacity wasn't in place by Wed, Feb 10, 2027, 6:00 AM (UTC−05:00).";
+		api.read = scheduleRead({ ...late, status: 'scale-up-due' });
 		await renderPage();
-		expect(screen.getByText(TARGET_PASSED_TEXT)).toBeTruthy();
+		expect(screen.getByText(`${missed} The scale-up hasn't started yet.`)).toBeTruthy();
+		expect(screen.queryByText(/ready-by/i)).toBeNull();
 		cleanup();
 
-		api.read = scheduleRead({ status: 'scaling-up', capacityNeededBy: '2027-02-10T11:00:00.000Z' });
+		api.read = scheduleRead({ ...late, status: 'scaling-up' });
 		await renderPage();
-		expect(screen.queryByText(TARGET_PASSED_TEXT)).toBeNull();
+		expect(screen.getByText(`${missed} The scale-up is still running.`)).toBeTruthy();
+		cleanup();
+
+		api.read = scheduleRead({ ...late, status: 'scaled-up', scaleUpAppliedAt: '2027-02-10T11:30:00.000Z' });
+		await renderPage();
+		expect(screen.queryByText(/wasn't in place/)).toBeNull();
+		cleanup();
+
+		api.read = scheduleRead({ status: 'scale-up-due' });
+		await renderPage();
+		expect(screen.queryByText(/wasn't in place/)).toBeNull();
+	});
+
+	it('never puts a time something happened at in the future, when the device clock runs behind', async () => {
+		api.read = scheduleRead({ status: 'scaled-up', scaleUpAppliedAt: '2027-02-10T12:03:00.000Z' });
+		await renderPage();
+		const applied = screen.getByText('Scale-up applied').nextElementSibling!;
+		expect(applied.textContent).toContain('· This minute');
+		expect(screen.queryByText(/In 3 minutes/)).toBeNull();
 	});
 
 	it('offers the buttons the read allows, and says why where it gives a reason', async () => {
@@ -748,11 +769,40 @@ describe('the schedule view', () => {
 		await renderPage();
 		await click(screen.getByRole('button', { name: 'Cancel schedule' }));
 		const dialog = screen.getByRole('alertdialog', { name: 'Cancel this scaling schedule?' });
+		expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
+		expect(within(dialog).getByText('Nothing has changed yet. The cluster stays at its current capacity.'))
+			.toBeTruthy();
 		expect(within(dialog).getByRole('button', { name: 'Keep schedule' })).toBeTruthy();
 		del.mockImplementation(answers(scheduleRead({ revision: 8, status: 'cancelled' })));
 		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
 		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { params: { revision: 7 } });
 		expect(await screen.findByRole('heading', { name: 'Cancelled' })).toBeTruthy();
+	});
+
+	it('says the added capacity stays when cancelling after the scale-up is applied, by whether a scale-down is set', async () => {
+		const applied = {
+			status: 'scaled-up',
+			scaleUpAppliedAt: '2027-02-10T11:30:00.000Z',
+		} as const;
+		const description = () => {
+			const dialog = screen.getByRole('alertdialog', { name: 'Cancel this scaling schedule?' });
+			return document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent;
+		};
+		api.read = scheduleRead(applied);
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Cancel schedule' }));
+		expect(description()).toBe(
+			"The added capacity stays in place. The scheduled scale-down won't run, so scale down from the Scaling page "
+				+ 'when you no longer need it.',
+		);
+		cleanup();
+
+		api.read = scheduleRead({ ...applied, scaleDownAt: null });
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Cancel schedule' }));
+		expect(description()).toBe(
+			'The added capacity stays in place. Scale down from the Scaling page when you no longer need it.',
+		);
 	});
 
 	it('keeps the cancel dialog open with the reason when the control plane refuses', async () => {

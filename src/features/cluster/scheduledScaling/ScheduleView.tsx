@@ -53,13 +53,14 @@ import {
 import {
 	billingRule,
 	CANCEL_DIALOG_TITLE,
+	cancelEffectText,
+	capacityLateText,
 	isScaleUpPending,
 	isScheduleOver,
 	KEEP_CAPACITY_TEXT,
 	needsReplanText,
 	phaseFailedText,
 	statusHeader,
-	TARGET_PASSED_TEXT,
 } from './scheduleText';
 import { settleScheduleWrite } from './scheduleWrites';
 import { ScaleDownFields } from './TimingFields';
@@ -224,9 +225,10 @@ function CancelScheduleDialog({ onClose, clusterId, schedule, limits, displayZon
 				if (!open && !action.sending) { onClose(); }
 			}}
 		>
-			<AlertDialogContent aria-describedby={undefined}>
+			<AlertDialogContent>
 				<AlertDialogHeader>
 					<AlertDialogTitle>{CANCEL_DIALOG_TITLE}</AlertDialogTitle>
+					<AlertDialogDescription>{cancelEffectText(schedule)}</AlertDialogDescription>
 				</AlertDialogHeader>
 				<ActionMessage message={action.message} changes={action.changes} />
 				<AlertDialogFooter>
@@ -366,11 +368,20 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 	);
 }
 
-function TimeValue({ value, displayZone, now }: { value: string; displayZone: string; now: number }) {
+function TimeValue({ value, happened, displayZone, now }: {
+	value: string;
+	/** A time something happened at, which no device clock running behind the control plane's puts in the future. */
+	happened: boolean;
+	displayZone: string;
+	now: number;
+}) {
+	const instant = Date.parse(value);
 	return (
 		<span>
 			<time dateTime={value}>{formatZonedDateTime(value, displayZone)}</time>{' '}
-			<span className="text-muted-foreground">· {formatRelativeTime(value, now)}</span>
+			<span className="text-muted-foreground">
+				· {formatRelativeTime(value, happened && instant > now ? instant : now)}
+			</span>
 		</span>
 	);
 }
@@ -385,7 +396,8 @@ const ACTION_BUTTONS: Array<{ name: ScaleScheduleActionName; label: string }> = 
 
 /**
  * A schedule as the control plane reports it. Its status, its problems and which buttons exist all come from the
- * read; the one thing derived here is the ready-by banner the spec asks for, limited to a scale-up that hasn't started.
+ * read; the one thing derived here is the banner the spec asks for when the capacity time passes before the scale-up
+ * is applied, limited to a scale-up that is waiting or running.
  */
 export function ScheduleView({
 	clusterId,
@@ -431,16 +443,26 @@ export function ScheduleView({
 		? ACTION_BUTTONS.filter(({ name }) => !schedule.actions[name].allowed && schedule.actions[name].reason)
 			.map(({ name }) => schedule.actions[name].reason!)
 		: [];
-	const targetPassed = isScaleUpPending(schedule.status) && !schedule.scaleUpAppliedAt
-		&& Date.parse(schedule.capacityNeededBy) <= now;
+	const capacityLate = (isScaleUpPending(schedule.status) || schedule.status === 'scaling-up')
+		&& !schedule.scaleUpAppliedAt && Date.parse(schedule.capacityNeededBy) <= now;
 	const attention = schedule.attention;
 	const pending = over ? '—' : 'Not yet';
-	const timeline: Array<{ label: string; value: string | null; missing: string }> = [
-		{ label: 'Capacity needed by', value: schedule.capacityNeededBy, missing: '—' },
-		{ label: 'Planned scale-up start', value: schedule.scaleUpStartsAt, missing: '—' },
-		{ label: 'Scale-up applied', value: schedule.scaleUpAppliedAt, missing: pending },
-		{ label: 'Planned scale-down start', value: schedule.scaleDownAt, missing: 'No scale-down scheduled' },
-		{ label: 'Scale-down applied', value: schedule.scaleDownAppliedAt, missing: schedule.scaleDownAt ? pending : '—' },
+	const timeline: Array<{ label: string; value: string | null; happened: boolean; missing: string }> = [
+		{ label: 'Capacity needed by', value: schedule.capacityNeededBy, happened: false, missing: '—' },
+		{ label: 'Planned scale-up start', value: schedule.scaleUpStartsAt, happened: false, missing: '—' },
+		{ label: 'Scale-up applied', value: schedule.scaleUpAppliedAt, happened: true, missing: pending },
+		{
+			label: 'Planned scale-down start',
+			value: schedule.scaleDownAt,
+			happened: false,
+			missing: 'No scale-down scheduled',
+		},
+		{
+			label: 'Scale-down applied',
+			value: schedule.scaleDownAppliedAt,
+			happened: true,
+			missing: schedule.scaleDownAt ? pending : '—',
+		},
 	];
 	const regions = changedFirst(
 		schedule.regions.map((region) => ({ ...region, changed: region.target !== region.before })),
@@ -483,21 +505,23 @@ export function ScheduleView({
 					</AlertDescription>
 				</Alert>
 			)}
-			{targetPassed && (
+			{capacityLate && (
 				<Alert variant="warning">
 					<TriangleAlertIcon />
-					<AlertTitle className="line-clamp-none">{TARGET_PASSED_TEXT}</AlertTitle>
+					<AlertTitle className="line-clamp-none">
+						{capacityLateText(formatZonedDateTime(schedule.capacityNeededBy, displayZone), schedule.status)}
+					</AlertTitle>
 				</Alert>
 			)}
 
 			{zoneLine}
 			<dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
-				{timeline.map(({ label, value, missing }) => (
+				{timeline.map(({ label, value, happened, missing }) => (
 					<div key={label} className="contents">
 						<dt className="text-muted-foreground">{label}</dt>
 						<dd>
 							{value
-								? <TimeValue value={value} displayZone={displayZone} now={now} />
+								? <TimeValue value={value} happened={happened} displayZone={displayZone} now={now} />
 								: <span className="text-muted-foreground">{missing}</span>}
 						</dd>
 					</div>

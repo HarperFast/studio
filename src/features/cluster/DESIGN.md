@@ -345,8 +345,8 @@ rest of Studio reads and fails closed on a body it can't read (an error state, n
 - **The read decides.** Status, problems (`attention`) and which buttons exist (`actions`) are rendered as read: a
   button shows only when the read allows it and the user may update the cluster. Studio computes display times, with
   the lead, notice and gap taken only from `limits`, plan rates from `clusterTotalPrice` (the cluster editor's own calculation),
-  and one banner the spec asks for, "The ready-by target passed.", which `ScheduleView` limits to `scheduled` and
-  `scale-up-due` so a running or finished scale-up never shows it.
+  and one banner the spec asks for, when the capacity time passes before the scale-up is applied
+  (`capacityLateText`), which `ScheduleView` shows while the scale-up waits or runs and never once it is applied.
 - **A wall time names one instant, or none.** The draft's zone is the device's, fixed when the page opens.
   `resolveWallTime` keeps only candidates that read back as the same wall time, so a skipped time is rejected and a
   repeated one asks which occurrence (`OccurrenceChoice`) rather than shifting. An edit that leaves a time alone sends
