@@ -143,7 +143,7 @@ describe('the routes', () => {
 	it('cancels with the revision read, and tolerates an empty answer', async () => {
 		del.mockResolvedValue({ data: '' });
 		expect(await cancelScaleSchedule('clu-1', 7)).toBeNull();
-		expect(del).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { params: { revision: 7 }, data: { revision: 7 } });
+		expect(del).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { params: { revision: 7 } });
 	});
 
 	it('lists every schedule for staff, with its forecast and the hosts it adds per region', async () => {
@@ -160,7 +160,7 @@ describe('the routes', () => {
 				lastFailure: null,
 			}],
 		});
-		const [row] = await listAdminScaleSchedules();
+		const { rows: [row] } = await listAdminScaleSchedules();
 		expect(get).toHaveBeenCalledWith('/Admin/ScaleSchedule');
 		expect(row.forecast).toEqual({
 			outcome: 'adds-hosts',
@@ -180,13 +180,25 @@ describe('the routes', () => {
 				forecast: { outcome: 'adds-hosts' },
 			}],
 		});
-		const [row] = await listAdminScaleSchedules();
+		const { rows: [row] } = await listAdminScaleSchedules();
 		expect(row.forecast.outcome).toBe('unknown');
+	});
+
+	it('counts a row it cannot read rather than failing the whole list', async () => {
+		get.mockResolvedValue({
+			data: [
+				{ id: 'flat', organizationId: 'org-1', targetPlans: [] },
+				{ organizationId: 'org-1', clusterId: 'clu-1', schedule: wireSchedule },
+			],
+		});
+		const list = await listAdminScaleSchedules();
+		expect(list.unreadable).toBe(1);
+		expect(list.rows.map((row) => row.clusterId)).toEqual(['clu-1']);
 	});
 
 	it('reads a row without a forecast as no forecast', async () => {
 		get.mockResolvedValue({ data: [{ organizationId: 'org-1', clusterId: 'clu-1', schedule: wireSchedule }] });
-		const [row] = await listAdminScaleSchedules();
+		const { rows: [row] } = await listAdminScaleSchedules();
 		expect(row.forecast).toEqual({ outcome: 'unknown', checkedAt: null, stale: false, hostsByRegion: [] });
 	});
 });

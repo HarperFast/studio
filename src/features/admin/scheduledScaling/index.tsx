@@ -114,18 +114,19 @@ export function ScheduledScalingAdminIndex() {
 	const [organizationText, setOrganizationText] = useState('');
 	const debouncedOrganizationText = useDebounce(organizationText, 300);
 	const [timeZone] = useState(deviceTimeZone);
-	const { data: rows, isLoading, error } = useQuery(adminScaleSchedulesQueryOptions());
+	const { data: list, isLoading, error } = useQuery(adminScaleSchedulesQueryOptions());
+	const rows = list?.rows;
 	// Refused now: what was read before is no longer this person's to see.
 	const refused = !!error && [401, 403, 404].includes(errorStatus(error) ?? 0);
 
 	// Named by the list itself, so a staff role without org:read still gets labels and a working filter.
 	const organizations = useMemo(() => {
 		const byId = new Map<string, { id: string; name: string }>();
-		for (const row of rows ?? []) {
+		for (const row of refused ? [] : rows ?? []) {
 			byId.set(row.organizationId, { id: row.organizationId, name: row.organizationName ?? '' });
 		}
 		return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
-	}, [rows]);
+	}, [refused, rows]);
 	const organizationPick = useMemo(
 		() => resolveOrganization(debouncedOrganizationText, organizations),
 		[debouncedOrganizationText, organizations],
@@ -210,6 +211,11 @@ export function ScheduledScalingAdminIndex() {
 					)
 					: (
 						<>
+							{!!list?.unreadable && (
+								<p className="mb-2 text-xs text-destructive">
+									{pluralize(list.unreadable, 'schedule', 'schedules')} couldn't be read and are not listed.
+								</p>
+							)}
 							<p className="mb-2 text-xs text-muted-foreground">
 								{visible.length === rows.length
 									? pluralize(visible.length, 'schedule', 'schedules')
