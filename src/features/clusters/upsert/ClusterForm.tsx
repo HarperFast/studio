@@ -85,7 +85,6 @@ interface ClusterFormProps {
 	/** Custom regions the server already has on this cluster; a member keeps these but adds none. */
 	lockedOrganizationRegionIds: string[];
 	partialUpgrade: PartialUpgrade | null;
-	/** Version mode: the widest update batch the cluster admits. */
 	maxBatchSize?: number;
 	planTypes: SchemaPlan[];
 	recordLocksOn?: boolean;
@@ -209,6 +208,10 @@ export function ClusterForm({
 		const isSelfManaged = deploymentType === 'self-hosted';
 		// A version edit submits neither regions nor instances, so a stale draft cannot block it.
 		if (mode === 'version') {
+			// Another field (immediate restart, batch size) can dirty the form before a version is picked.
+			if (!data.version) {
+				ctx.addIssue({ code: 'custom', path: ['version'], message: 'Choose a Harper version.' });
+			}
 			// The picker disables these, but one picked before the live read showed record locks on stays picked.
 			if (recordLocksOn && data.version && !supportsRecordLocks(data.version)) {
 				ctx.addIssue({
@@ -1066,6 +1069,7 @@ export function ClusterForm({
 		deploymentToPerformanceToPlan,
 		form,
 		keepPlanFrom,
+		maxBatchSize,
 		mode,
 		onClusterSavedCallback,
 		onStartSaving,

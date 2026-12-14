@@ -334,3 +334,12 @@ Storage costs no request at all: central manager's cluster GET copies each insta
 which the host manager fills from `xfs_quota` in base-10 GB, the same unit as the `storageGb` quota
 ([`monitoringController.js#L607-L609`](https://github.com/HarperFast/host-manager/blob/393319c361dd1685bb8ae1b44ea7efbc4831afdc/src/controllers/monitoringController.js#L607-L609)).
 It is absent until the first report.
+
+## Update batch size mirrors central manager's admission cap
+
+A version or record-lock update can roll several instances at a time (`batchSize`). Central manager admits 1 to half
+the cluster's RUNNING members, and only 1 on a sharded cluster, because its batches are slices of member order and a
+wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchSize.ts) copies that rule so the picker
+offers only values that should pass; central manager decides again when the update starts. **Change both together.**
+At 1 Studio sends no `batchSize` ([`batchSizeField`](updateBatchSize.ts)), so a central manager that predates the
+field, which strips it, runs the same update it was asked for.

@@ -23,7 +23,12 @@ export function ClusterBatchSize({
 			name="batchSize"
 			render={({ field }) => (
 				<FormItem className={className}>
-					<UpdateBatchSizeSelect id={id} max={max} value={Math.min(field.value ?? 1, max)} onChange={field.onChange} />
+					<UpdateBatchSizeSelect
+						id={id}
+						max={max}
+						value={Math.min(field.value ?? 1, max)}
+						onChange={field.onChange}
+					/>
 				</FormItem>
 			)}
 		/>

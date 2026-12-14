@@ -1,9 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-/**
- * How many instances a version or record-lock update rolls at a time, from 1 to `max`. Renders nothing when `max` is 1,
- * since there is nothing to choose.
- */
 export function UpdateBatchSizeSelect({
 	id,
 	max,

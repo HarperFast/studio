@@ -14,7 +14,7 @@ export function maxUpdateBatchSize(cluster: Pick<Cluster, 'instances' | 'shardin
 	return Math.max(1, Math.floor(running / 2));
 }
 
-/** The request field: absent at one at a time, so the request is what it was before batches. */
+/** Absent at one at a time, so a central manager without batches still takes the request. */
 export function batchSizeField(batchSize: number | undefined): { batchSize?: number } {
 	return batchSize && batchSize > 1 ? { batchSize } : {};
 }

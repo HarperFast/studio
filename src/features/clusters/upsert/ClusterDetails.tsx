@@ -47,7 +47,6 @@ interface ClusterDetailsProps {
 	isPending: boolean;
 	mode: 'version' | undefined;
 	partialUpgrade: PartialUpgrade | null;
-	/** Version mode: the widest update batch the cluster admits, from `maxUpdateBatchSize`. */
 	maxBatchSize?: number;
 	recordLocksOn: boolean;
 	onRecordLocksUserChange?: () => void;

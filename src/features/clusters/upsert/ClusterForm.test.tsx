@@ -486,6 +486,34 @@ describe('ClusterForm — instances at a time', () => {
 		);
 	});
 
+	it('submits against the latest maximum when a cluster read lowers it after the choice', async () => {
+		put.mockReturnValue(new Promise(() => {}));
+		const queryClient = newQueryClient();
+		const { findByRole, getByRole, rerender } = render(versionForm('5.0.2', queryClient, partial, 3));
+		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		fireEvent.click(getByRole('combobox', { name: 'Instances at a time' }));
+		fireEvent.click(getByRole('option', { name: '3' }));
+
+		rerender(versionForm('5.0.2', queryClient, partial, 2));
+		fireEvent.click(submit);
+
+		await waitFor(() => expect(put).toHaveBeenCalled());
+		expect(put.mock.calls[0][1]).toMatchObject({ version: '5.0.2', batchSize: 2 });
+	});
+
+	it('keeps submit off when a batch size is picked before a version', async () => {
+		const { findByRole, getByRole } = render(
+			versionForm('', newQueryClient(), { ...partial, ambiguous: true }, 3),
+		);
+		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		fireEvent.click(getByRole('combobox', { name: 'Instances at a time' }));
+		fireEvent.click(getByRole('option', { name: '2' }));
+
+		await act(async () => {});
+		expect(submit.disabled).toBe(true);
+	});
+
 	it('offers no choice and sends no batch size when only one at a time is allowed', async () => {
 		put.mockReturnValue(new Promise(() => {}));
 		const { findByRole, queryByRole } = render(versionForm('5.0.2', newQueryClient(), partial, 1));
