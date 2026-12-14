@@ -13,11 +13,11 @@ import {
 	ScheduleTimes,
 	wallTimeFields,
 } from './scheduleDraft';
-import { clusterPlans, limits, lookup, schedule } from './testFixtures';
+import { clusterPlans, limits, lookup, planTypes, schedule } from './testFixtures';
 
 const NEW_YORK = 'America/New_York';
 const NOW = Date.parse('2027-02-10T12:00:00Z');
-const { rows } = buildRegionRows(clusterPlans, lookup);
+const { rows } = buildRegionRows(clusterPlans, lookup, planTypes);
 const sources = { rows, lookup, timeZone: NEW_YORK };
 
 function draft(overrides: Partial<ScheduleFormValues> = {}): ScheduleFormValues {
