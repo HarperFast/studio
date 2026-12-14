@@ -288,7 +288,7 @@ describe('UpgradesOverview', () => {
 		fireEvent.keyDown(dialog, { key: 'Escape' });
 		expect(screen.getByRole('dialog')).toBe(dialog);
 		await act(async () => answer({ data: '<html></html>' }));
-		expect(await within(dialog).findByText(/answered with something other than the settings/)).toBeTruthy();
+		expect(await within(dialog).findByText(/answered the change with something other than the settings/)).toBeTruthy();
 	});
 
 	it('shows no rows of the last month while the next one loads', async () => {

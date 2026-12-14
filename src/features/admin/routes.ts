@@ -178,6 +178,8 @@ const organizationDetailRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'organizations/$organizationId',
 	head: () => ({ meta: [{ title: 'Organization — Harper Fabric' }] }),
+	// Another organization's page is a fresh page: a dialog left open must not carry its choice over to it.
+	remountDeps: ({ params }) => params,
 	component: lazyRouteComponent(
 		async () => import('@/features/admin/organizations/OrganizationDetail'),
 		'OrganizationDetailPage',

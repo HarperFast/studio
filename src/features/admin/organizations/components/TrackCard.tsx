@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
 import { SlotDraft, SlotFields } from '@/features/admin/organizations/components/SlotFields';
 import {
+	TRACK_WEEKS,
 	UPGRADE_TRACKS,
 	UpgradeSlot,
 	useChangeUnslottedTrackMutation,
@@ -74,20 +75,23 @@ function TrackDialog({ organizationId, target, slot, hours, onClose }: {
 }) {
 	const id = useId();
 	const [choice, setChoice] = useState<'automatic' | 'named'>('automatic');
+	const weeks = TRACK_WEEKS[target] ?? TRACK_WEEKS.standard;
 	const [draft, setDraft] = useState<SlotDraft>(() => ({
-		week: slot?.week ?? 4,
+		week: slot && weeks.includes(slot.week) ? slot.week : weeks[0],
 		weekday: slot?.weekday ?? 1,
 		startHourUtc: slot?.startHourUtc ?? hours()[0] ?? 15,
 	}));
-	const move = useChangeUpgradeSlotMutation(organizationId);
-	const unslotted = useChangeUnslottedTrackMutation(organizationId);
+	const move = useChangeUpgradeSlotMutation();
+	const unslotted = useChangeUnslottedTrackMutation();
 	const mutation = slot ? move : unslotted;
 
 	const save = () => {
 		if (slot) {
-			move.mutate(withSession({ track: target, ...(choice === 'named' ? draft : {}) }), { onSuccess: onClose });
+			move.mutate(withSession({ organizationId, track: target, ...(choice === 'named' ? draft : {}) }), {
+				onSuccess: onClose,
+			});
 		} else {
-			unslotted.mutate(withSession({ upgradeTrack: target }), { onSuccess: onClose });
+			unslotted.mutate(withSession({ organizationId, upgradeTrack: target }), { onSuccess: onClose });
 		}
 	};
 
@@ -114,7 +118,9 @@ function TrackDialog({ organizationId, target, slot, hours, onClose }: {
 								<Label htmlFor={`${id}-named`}>Name the slot</Label>
 							</div>
 						</RadioGroup>
-						{choice === 'named' && <SlotFields draft={draft} onChange={setDraft} hours={hours(slot.startHourUtc)} />}
+						{choice === 'named' && (
+							<SlotFields draft={draft} onChange={setDraft} hours={hours(slot.startHourUtc)} weeks={weeks} />
+						)}
 					</div>
 				)}
 				{mutation.isError && (

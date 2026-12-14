@@ -17,7 +17,6 @@ export function OrganizationsAdminIndex() {
 	const [term, setTerm] = useState('');
 	const search = useDebounce(term.trim(), 300);
 	const [page, setPage] = useState({ search: '', index: 0 });
-	// A new search starts from its first page.
 	const pageIndex = page.search === search ? page.index : 0;
 	const { data, isLoading, isError, error, isPlaceholderData } = useQuery(
 		getAllOrganizationsQueryOptions(pageIndex, search),

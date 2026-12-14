@@ -28,10 +28,6 @@ import {
  * staff permissions its page needs, plus any account carve-out; the rail shows
  * only the pages the account holds, and holding any of them grants entry. The
  * dashboard route guard already handles the unauthenticated redirect.
- *
- * An item with `needsUpgradeRoutes` also waits for central manager to answer its
- * automatic-upgrade staff routes, so a central manager without them shows the
- * rail it always did.
  */
 // Sorted by label; a test keeps it so. /admin lands on Notifications (adminIndexRoute) whatever the order, and
 // anyone not permitted on a page is bounced to their first visible one here.

@@ -203,9 +203,10 @@ describe('OrganizationDetailPage', () => {
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Move to conservative' }));
 		});
+		expect(within(dialog).getByLabelText('Week of the month').querySelectorAll('option')).toHaveLength(1);
 		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', {
 			track: 'conservative',
-			week: 2,
+			week: 4,
 			weekday: 2,
 			startHourUtc: 16,
 		});
@@ -274,5 +275,15 @@ describe('OrganizationDetailPage', () => {
 		await waitFor(() =>
 			expect(toastSuccess).toHaveBeenCalledWith('Unlinked Acme EU', { description: '2 stage links cleared.' })
 		);
+	});
+	it('offers a conservative organization only the weeks of its track, keeping a week it already has', async () => {
+		granted.add('upgradePolicy:manage');
+		answers['/Admin/Organization/org-1/'] = async () => ({ data: { ...ORGANIZATION, upgradeTrack: 'conservative' } });
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		fireEvent.click(screen.getByRole('button', { name: 'Change slot' }));
+		const dialog = await screen.findByRole('dialog');
+		const weeks = within(dialog).getByLabelText('Week of the month') as HTMLSelectElement;
+		expect([...weeks.options].map((option) => option.value)).toEqual(['2', '4']);
 	});
 });

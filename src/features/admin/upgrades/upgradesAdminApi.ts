@@ -9,6 +9,7 @@ import {
 	wasNotApplied,
 	WriteNotSent,
 } from '@/features/admin/upgrades/staffWrite';
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { errorStatus } from '@/lib/errorStatus';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -102,7 +103,7 @@ async function changeUpgradeSettings(
 	const { data } = await apiClient.patch('/Admin/UpgradeSettings/', change);
 	const view = toSettingsView(data);
 	if (!view) {
-		throw new Error('Central manager answered with something other than the settings. Reload to see what is set.');
+		throw new UnconfirmedWriteError('Central manager answered the change with something other than the settings.');
 	}
 	return view;
 }

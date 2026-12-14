@@ -13,10 +13,13 @@ const organizationsQueryPrefix = ['fabric-admin', 'organization-upgrades'] as co
 
 export const UPGRADE_TRACKS = ['standard', 'conservative'] as const;
 
+/** The weeks of the month a slot on each track may take, as central manager's track table has them. */
+export const TRACK_WEEKS: Record<string, readonly number[]> = { standard: [1, 2, 3, 4], conservative: [4] };
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export interface AdminOrganization {
+interface AdminOrganization {
 	id: string;
 	name?: string | null;
 	type?: string | null;
@@ -42,7 +45,7 @@ export function adminOrganizationQueryOptions(organizationId: string) {
 	});
 }
 
-export interface UpcomingCycle {
+interface UpcomingCycle {
 	month: string;
 	noticeAt?: string | null;
 	stageAt?: string | null;
@@ -112,13 +115,15 @@ export function organizationLinksQueryOptions(organizationId: string) {
 	});
 }
 
-export interface SlotFields {
+// Each write names its organization, so one asked for on one organization's page never lands on another's.
+interface OrganizationWrite extends SessionBound {
+	organizationId: string;
+}
+
+interface SlotChange extends OrganizationWrite {
 	week?: number;
 	weekday?: number;
 	startHourUtc?: number;
-}
-
-interface SlotChange extends SessionBound, SlotFields {
 	offHours?: boolean;
 	track?: string;
 }
@@ -127,10 +132,10 @@ interface SlotChange extends SessionBound, SlotFields {
  * PATCH /Admin/UpgradeSchedule/:organizationId: the slot, the off-hours option, or (with `track`) a move to another
  * track that moves the slot with it.
  */
-export function useChangeUpgradeSlotMutation(organizationId: string) {
+export function useChangeUpgradeSlotMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, SlotChange>({
-		mutationFn: async ({ signOutGeneration, ...change }) => {
+		mutationFn: async ({ signOutGeneration, organizationId, ...change }) => {
 			assertSameSession(signOutGeneration);
 			const { data } = await apiClient.patch(
 				`/Admin/UpgradeSchedule/${encodeURIComponent(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
@@ -140,7 +145,7 @@ export function useChangeUpgradeSlotMutation(organizationId: string) {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { signOutGeneration }) => {
+		onSettled: (_data, _error, { signOutGeneration, organizationId }) => {
 			if (signedOutSince(signOutGeneration)) { return; }
 			void queryClient.invalidateQueries({ queryKey: [...organizationsQueryPrefix, organizationId] });
 		},
@@ -151,10 +156,10 @@ export function useChangeUpgradeSlotMutation(organizationId: string) {
  * PATCH /Admin/Organization/:id with `upgradeTrack` alone, for an organization with no slot: central manager refuses it
  * with a 409 once a slot exists, since only the schedule's track move moves the slot too.
  */
-export function useChangeUnslottedTrackMutation(organizationId: string) {
+export function useChangeUnslottedTrackMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<unknown, Error, SessionBound & { upgradeTrack: string }>({
-		mutationFn: async ({ signOutGeneration, upgradeTrack }) => {
+	return useMutation<unknown, Error, OrganizationWrite & { upgradeTrack: string }>({
+		mutationFn: async ({ signOutGeneration, organizationId, upgradeTrack }) => {
 			assertSameSession(signOutGeneration);
 			const { data } = await apiClient.patch(
 				`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
@@ -164,7 +169,7 @@ export function useChangeUnslottedTrackMutation(organizationId: string) {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { signOutGeneration }) => {
+		onSettled: (_data, _error, { signOutGeneration, organizationId }) => {
 			if (signedOutSince(signOutGeneration)) { return; }
 			void queryClient.invalidateQueries({ queryKey: [...organizationsQueryPrefix, organizationId] });
 		},
@@ -172,10 +177,10 @@ export function useChangeUnslottedTrackMutation(organizationId: string) {
 }
 
 /** POST /OrganizationLink/ (org:update, signed-in staff only). */
-export function useLinkOrganizationMutation(organizationId: string) {
+export function useLinkOrganizationMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<unknown, Error, SessionBound & { otherId: string }>({
-		mutationFn: async ({ signOutGeneration, otherId }) => {
+	return useMutation<unknown, Error, OrganizationWrite & { otherId: string }>({
+		mutationFn: async ({ signOutGeneration, organizationId, otherId }) => {
 			assertSameSession(signOutGeneration);
 			const { data } = await apiClient.post('/OrganizationLink/', { organizationIds: [organizationId, otherId] });
 			return data;

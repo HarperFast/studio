@@ -46,6 +46,13 @@ describe('admin section routes', () => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
 	});
 
+	it('remounts an organization page when the organization changes', () => {
+		const router = routerAt('/admin');
+		const leaf = matchLeaf('/admin/organizations/org-1');
+		const remountDeps = router.routesById[leaf.routeId as keyof typeof router.routesById].options.remountDeps;
+		expect(remountDeps?.({ params: { organizationId: 'org-2' } } as never)).toEqual({ organizationId: 'org-2' });
+	});
+
 	it('/admin no longer claims a section route', () => {
 		expect(matchLeaf('/admin').routeId).not.toContain('/notifications');
 	});

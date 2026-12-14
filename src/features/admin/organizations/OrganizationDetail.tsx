@@ -8,7 +8,7 @@ import {
 	adminOrganizationQueryOptions,
 	upgradeSlotQueryOptions,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { NotServedNotice } from '@/features/admin/upgrades/components/ReportSection';
+import { NotServedNotice, refusedOutright } from '@/features/admin/upgrades/components/ReportSection';
 import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
@@ -38,7 +38,7 @@ export function OrganizationDetailPage() {
 			</Link>
 			{organization.isLoading
 				? <Skeleton className="h-10 w-1/2" />
-				: organization.isError
+				: organization.isError && (!organization.data || refusedOutright(organization.error))
 				? <AdminLoadError what="the organization" error={organization.error} permissions={['org:read']} />
 				: organization.data && (
 					<div>
@@ -51,10 +51,10 @@ export function OrganizationDetailPage() {
 				)}
 			{settings.isLoading
 				? <Skeleton className="h-40 w-full" />
+				: settings.isError && (!settings.data || refusedOutright(settings.error))
+				? <AdminLoadError what="the upgrade settings" error={settings.error} permissions={['upgrade:read']} />
 				: settings.data === null
 				? <NotServedNotice what="automatic upgrades" />
-				: settings.isError && !settings.data
-				? <AdminLoadError what="the upgrade settings" error={settings.error} permissions={['upgrade:read']} />
 				: (
 					<>
 						{organization.data && (
@@ -66,7 +66,12 @@ export function OrganizationDetailPage() {
 								hours={hours}
 							/>
 						)}
-						<SlotCard organizationId={organizationId} canManage={canManage} hours={hours} />
+						<SlotCard
+							organizationId={organizationId}
+							track={organization.data?.upgradeTrack || 'standard'}
+							canManage={canManage}
+							hours={hours}
+						/>
 					</>
 				)}
 			{settings.data !== null && <LinksCard organizationId={organizationId} canLink={canLink} />}

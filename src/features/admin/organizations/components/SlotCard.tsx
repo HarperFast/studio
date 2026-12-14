@@ -14,19 +14,21 @@ import { Switch } from '@/components/ui/switch';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { SlotDraft, SlotFields } from '@/features/admin/organizations/components/SlotFields';
 import {
+	TRACK_WEEKS,
 	UpgradeSlot,
 	upgradeSlotQueryOptions,
 	useChangeUpgradeSlotMutation,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { orDash, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import { orDash, refusedOutright, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeSlot, formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 
-export function SlotCard({ organizationId, canManage, hours }: {
+export function SlotCard({ organizationId, track, canManage, hours }: {
 	organizationId: string;
+	track: string;
 	canManage: boolean;
 	hours: (current?: number) => number[];
 }) {
@@ -49,7 +51,7 @@ export function SlotCard({ organizationId, canManage, hours }: {
 			<CardContent className="space-y-4">
 				{isLoading
 					? <Skeleton className="h-16 w-full" />
-					: isError && !slot
+					: isError && (!slot || refusedOutright(error))
 					? <AdminLoadError what="the upgrade slot" error={error} permissions={['upgrade:read']} />
 					: slot === null
 					? (
@@ -63,6 +65,7 @@ export function SlotCard({ organizationId, canManage, hours }: {
 			{editing && slot !== undefined && (
 				<SlotDialog
 					organizationId={organizationId}
+					track={track}
 					slot={slot}
 					hours={hours}
 					onClose={() => setEditing(false)}
@@ -78,7 +81,7 @@ function SlotDetails({ organizationId, slot, canManage }: {
 	canManage: boolean;
 }) {
 	const offHoursId = useId();
-	const offHours = useChangeUpgradeSlotMutation(organizationId);
+	const offHours = useChangeUpgradeSlotMutation();
 	return (
 		<>
 			<dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
@@ -103,7 +106,7 @@ function SlotDetails({ organizationId, slot, canManage }: {
 						id={offHoursId}
 						checked={slot.offHours === true}
 						disabled={!canManage || offHours.isPending}
-						onCheckedChange={(checked) => offHours.mutate(withSession({ offHours: checked }))}
+						onCheckedChange={(checked) => offHours.mutate(withSession({ organizationId, offHours: checked }))}
 					/>
 					<Label htmlFor={offHoursId}>Off-hours: may upgrade outside the staffed window</Label>
 				</div>
@@ -128,17 +131,24 @@ function SlotDetails({ organizationId, slot, canManage }: {
 	);
 }
 
-function SlotDialog({ organizationId, slot, hours, onClose }: {
+function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 	organizationId: string;
+	track: string;
 	slot: UpgradeSlot | null;
 	hours: (current?: number) => number[];
 	onClose: () => void;
 }) {
-	const [draft, setDraft] = useState<SlotDraft>(() => {
-		const choices = hours(slot?.startHourUtc);
-		return { week: slot?.week ?? 1, weekday: slot?.weekday ?? 1, startHourUtc: slot?.startHourUtc ?? choices[0] ?? 15 };
-	});
-	const mutation = useChangeUpgradeSlotMutation(organizationId);
+	// The slot as the dialog opened on: a refresh while it is open must not turn another operator's move into one
+	// this save reverts.
+	const [slot] = useState(current);
+	const trackWeeks = TRACK_WEEKS[track] ?? TRACK_WEEKS.standard;
+	const weeks = slot && !trackWeeks.includes(slot.week) ? [...trackWeeks, slot.week].sort() : trackWeeks;
+	const [draft, setDraft] = useState<SlotDraft>(() => ({
+		week: slot?.week ?? weeks[0],
+		weekday: slot?.weekday ?? 1,
+		startHourUtc: slot?.startHourUtc ?? hours()[0] ?? 15,
+	}));
+	const mutation = useChangeUpgradeSlotMutation();
 
 	const save = () => {
 		// A slot that exists takes only what changed; a new one needs all three.
@@ -153,7 +163,7 @@ function SlotDialog({ organizationId, slot, hours, onClose }: {
 			onClose();
 			return;
 		}
-		mutation.mutate(withSession(change), { onSuccess: onClose });
+		mutation.mutate(withSession({ organizationId, ...change }), { onSuccess: onClose });
 	};
 
 	return (
@@ -166,7 +176,7 @@ function SlotDialog({ organizationId, slot, hours, onClose }: {
 						dates; the new slot applies from the next one.
 					</DialogDescription>
 				</DialogHeader>
-				<SlotFields draft={draft} onChange={setDraft} hours={hours(slot?.startHourUtc)} />
+				<SlotFields draft={draft} onChange={setDraft} hours={hours(slot?.startHourUtc)} weeks={weeks} />
 				{mutation.isError && (
 					<p role="alert" className="text-sm text-destructive">{describeError(mutation.error).message}</p>
 				)}

@@ -28,7 +28,7 @@ import {
 	useLinkOrganizationMutation,
 	useUnlinkOrganizationMutation,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import { refusedOutright, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
@@ -57,7 +57,7 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 			<CardContent>
 				{isLoading
 					? <Skeleton className="h-16 w-full" />
-					: isError && !links
+					: isError && (!links || refusedOutright(error))
 					? <AdminLoadError what="the organization's links" error={error} permissions={['org:read']} />
 					: links && (
 						<ReportSection
@@ -99,7 +99,7 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 function LinkDialog({ organizationId, onClose }: { organizationId: string; onClose: () => void }) {
 	const id = useId();
 	const [otherId, setOtherId] = useState('');
-	const mutation = useLinkOrganizationMutation(organizationId);
+	const mutation = useLinkOrganizationMutation();
 	return (
 		<Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<DialogContent>
@@ -122,7 +122,7 @@ function LinkDialog({ organizationId, onClose }: { organizationId: string; onClo
 					<Button
 						variant="submit"
 						disabled={mutation.isPending || !otherId}
-						onClick={() => mutation.mutate(withSession({ otherId }), { onSuccess: onClose })}
+						onClick={() => mutation.mutate(withSession({ organizationId, otherId }), { onSuccess: onClose })}
 					>
 						{mutation.isPending ? 'Linking…' : 'Link'}
 					</Button>

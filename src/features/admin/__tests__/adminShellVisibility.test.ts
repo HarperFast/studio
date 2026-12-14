@@ -151,7 +151,6 @@ describe('automatic-upgrade pages', () => {
 
 	it('hides them from an account without the permissions, served or not', () => {
 		expect(labels(user('fabric_readonly', ['region:read', 'org:read']), true)).toEqual(['Billing', 'Regions']);
-		// Organizations also lists organizations, which needs org:read.
 		expect(labels(user('fabric_readonly', ['region:read', 'upgrade:read']), true)).toEqual(['Regions', 'Upgrades']);
 	});
 

@@ -20,10 +20,11 @@ export function slotHours(window: { start?: unknown; end?: unknown }, current?: 
 	return current === undefined || hours.includes(current) ? hours : [...hours, current].sort((a, b) => a - b);
 }
 
-export function SlotFields({ draft, onChange, hours }: {
+export function SlotFields({ draft, onChange, hours, weeks }: {
 	draft: SlotDraft;
 	onChange: (draft: SlotDraft) => void;
 	hours: number[];
+	weeks: readonly number[];
 }) {
 	const id = useId();
 	const field = (name: keyof SlotDraft, label: string, options: Array<[number, string]>) => (
@@ -41,7 +42,7 @@ export function SlotFields({ draft, onChange, hours }: {
 	);
 	return (
 		<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-			{field('week', 'Week of the month', [1, 2, 3, 4].map((week) => [week, String(week)]))}
+			{field('week', 'Week of the month', weeks.map((week) => [week, String(week)]))}
 			{field('weekday', 'Stage day', [1, 2, 3, 4].map((weekday) => [weekday, WEEKDAYS[weekday]]))}
 			{field('startHourUtc', 'Start hour', hours.map((hour) => [hour, formatHourUtc(hour)]))}
 		</div>
