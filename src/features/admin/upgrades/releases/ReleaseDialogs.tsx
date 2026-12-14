@@ -51,10 +51,14 @@ function parseLabels(text: string): string[] {
 
 const majorOf = (version: string) => version.split('.')[0];
 
-/** As central manager computes the floor (`releases.js` `minimumOf`). */
+const STRICT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+
+/** As central manager computes the floor (`releases.js` `minimumOf`), which skips an id that is not strict SemVer. */
 function minimumOf(releases: HarperRelease[], version: string) {
 	return releases
-		.filter((release) => release.minimum === true && majorOf(release.id) === majorOf(version))
+		.filter((release) =>
+			release.minimum === true && STRICT_SEMVER.test(release.id) && majorOf(release.id) === majorOf(version)
+		)
 		.map((release) => release.id)
 		.sort(compareVersions)
 		.at(-1) ?? null;
@@ -82,9 +86,11 @@ function releaseEffects(
 			.map((release) => release.id)
 			.sort();
 		if (!holders.length) { continue; }
-		const holds = releases.some((release) => release.id === version && (release.names ?? []).includes(name));
+		// Central manager marks the default it serves `stable: true`; only taking the label off that build moves it.
+		const takesDefault = name === 'stable'
+			&& releases.some((release) => release.stable === true && holders.includes(release.id));
 		effects.push(
-			name === 'stable' && !holds
+			takesDefault
 				? `The default for new clusters moves to ${version}, off ${holders.join(' and ')}.`
 				: `The label “${name}” moves off ${holders.join(' and ')}.`,
 		);
