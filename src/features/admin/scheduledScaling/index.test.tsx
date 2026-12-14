@@ -33,26 +33,35 @@ beforeAll(() => {
 	window.PointerEvent = class extends MouseEvent {} as typeof PointerEvent;
 });
 
-const row = (clusterId: string, start: string, fit: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+const row = (
+	clusterId: string,
+	start: string,
+	forecast: Record<string, unknown>,
+	extra: Record<string, unknown> = {},
+	overrides: Parameters<typeof schedule>[0] = {},
+) => ({
 	organizationId: clusterId === 'clu-c' ? 'org-2' : 'org-1',
 	organizationName: clusterId === 'clu-c' ? 'Garden' : 'Shop',
 	clusterId,
 	clusterName: `${clusterId}-name`,
-	schedule: schedule({ id: `sch-${clusterId}`, scaleUpStartsAt: start }),
-	fit: { checkedAt: '2027-02-09T10:00:00Z', ...fit },
+	schedule: schedule({ id: `sch-${clusterId}`, scaleUpStartsAt: start, ...overrides }),
+	forecast: { checkedAt: '2027-02-09T10:00:00Z', ...forecast },
 	...extra,
 });
 
 const rows = [
-	row('clu-a', '2027-03-01T00:00:00Z', { status: 'insufficient', region: 'US East' }, {
-		lastFailure: { at: null, message: 'No host has room.' },
-	}),
+	row('clu-a', '2027-03-01T00:00:00Z', { outcome: 'fits' }, {
+		lastFailure: { at: null, message: 'Instance ins-3 did not start.' },
+	}, { status: 'failed', attention: { kind: 'failed', phase: 'scale-up', message: '' } }),
 	row('clu-b', '2027-02-20T00:00:00Z', {
-		status: 'needs-scale-down',
-		reliesOn: [{ clusterId: 'clu-x', organizationId: 'org-9', clusterName: 'batch' }],
+		outcome: 'adds-hosts',
+		hostsByRegion: [{ regionId: 'us-low', region: 'US East', hosts: 2 }],
 	}),
-	row('clu-c', '2027-02-25T00:00:00Z', { status: 'fits', stale: true, checkedAt: null }),
-	row('clu-d', '2027-02-15T00:00:00Z', { status: 'fits' }),
+	row('clu-c', '2027-02-25T00:00:00Z', { outcome: 'fits', stale: true, checkedAt: null }),
+	row('clu-d', '2027-02-15T00:00:00Z', { outcome: 'fits' }),
+	row('clu-e', '2027-02-18T00:00:00Z', { outcome: 'fits' }, {}, {
+		attention: { kind: 'needs-replan', phase: null, message: '' },
+	}),
 ];
 
 beforeEach(() => {
@@ -79,26 +88,41 @@ describe('the staff list', () => {
 	it('opens on the schedules that need attention, earliest start first, and tells the kinds apart', async () => {
 		await renderPage();
 		expect(get).toHaveBeenCalledWith('/Admin/ScaleSchedule');
-		expect(clusterColumn()).toEqual(['clu-b-nameclu-b', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
-		expect(screen.getByText('Insufficient capacity')).toBeTruthy();
-		expect(screen.getByText('Fits only if another cluster scales down')).toBeTruthy();
-		expect(screen.getByText('Fit unknown or stale')).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'batch' }).getAttribute('href')).toBe('/org-9/clu-x/scheduled-scaling');
-		expect(screen.getByText('Last failure: No host has room.')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Needs attention' }).getAttribute('aria-pressed')).toBe('true');
+		expect(clusterColumn()).toEqual(['clu-e-nameclu-e', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
+		expect(screen.getByText('Failed')).toBeTruthy();
+		expect(screen.getByText('Last failure: Instance ins-3 did not start.')).toBeTruthy();
+		expect(screen.getByText('Forecast unknown or stale')).toBeTruthy();
+		expect(screen.getByText('Needs a re-plan')).toBeTruthy();
+		expect(screen.queryByText('Will add hosts', { selector: 'span' })).toBeNull();
 		expect(screen.getByRole('link', { name: 'clu-a-name' }).getAttribute('href')).toBe(
 			'/org-1/clu-a/scheduled-scaling',
 		);
 	});
 
+	it('lists the scale-ups that will add hosts on their own, with the count per region', async () => {
+		await renderPage();
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Will add hosts' }));
+		});
+		expect(clusterColumn()).toEqual(['clu-b-nameclu-b']);
+		const forecast = screen.getByText('Will add hosts', { selector: 'span' });
+		expect(forecast.className).not.toMatch(/bg-yellow|border-yellow|bg-red/);
+		expect(screen.getByText('US East: 2 hosts')).toBeTruthy();
+	});
+
 	it('lists every schedule on request', async () => {
 		await renderPage();
 		await act(async () => {
-			fireEvent.click(screen.getByRole('combobox', { name: 'Show' }));
+			fireEvent.click(screen.getByRole('button', { name: 'All schedules' }));
 		});
-		await act(async () => {
-			fireEvent.click(screen.getByRole('option', { name: 'All schedules' }));
-		});
-		expect(clusterColumn()).toEqual(['clu-d-nameclu-d', 'clu-b-nameclu-b', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
+		expect(clusterColumn()).toEqual([
+			'clu-d-nameclu-d',
+			'clu-e-nameclu-e',
+			'clu-b-nameclu-b',
+			'clu-c-nameclu-c',
+			'clu-a-nameclu-a',
+		]);
 	});
 
 	it('filters by organization, named from the list itself', async () => {

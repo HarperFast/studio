@@ -24,11 +24,6 @@ describe('describeScheduleRefusal', () => {
 			"A scale-up can't lower a region's capacity. Keep every region at least at its current capacity.",
 		],
 		[
-			'does-not-fit',
-			'regions',
-			"There isn't enough room for this increase right now. Try a smaller increase or contact Harper.",
-		],
-		[
 			'schedule-exists',
 			'submit',
 			"This cluster already has a scaling schedule, so another one can't be added. Discard this draft to see it.",
@@ -53,7 +48,7 @@ describe('describeScheduleRefusal', () => {
 	});
 
 	it('points a region refusal at its region', () => {
-		expect(describeScheduleRefusal(refusal({ code: 'does-not-fit', regionId: 'us-lower' }), context)).toMatchObject({
+		expect(describeScheduleRefusal(refusal({ code: 'region-shrinks', regionId: 'us-lower' }), context)).toMatchObject({
 			control: 'regions',
 			regionId: 'us-lower',
 		});

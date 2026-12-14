@@ -21,7 +21,6 @@ import { Form } from '@/components/ui/form/Form';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useNow } from '@/hooks/useNow';
 import {
-	SCALE_SCHEDULE_ATTENTION_KINDS,
 	ScaleSchedule,
 	ScaleScheduleActionName,
 	ScaleScheduleLimits,
@@ -54,7 +53,6 @@ import {
 	isScaleUpPending,
 	isScheduleOver,
 	KEEP_CAPACITY_TEXT,
-	MAY_NOT_COMPLETE_TEXT,
 	needsReplanText,
 	phaseFailedText,
 	SCHEDULED_SCALING_BILLING,
@@ -442,12 +440,6 @@ export function ScheduleView({
 					)}
 				</Alert>
 			)}
-			{attention?.kind === 'may-not-complete' && (
-				<Alert variant="warning">
-					<TriangleAlertIcon />
-					<AlertTitle className="line-clamp-none">{MAY_NOT_COMPLETE_TEXT}</AlertTitle>
-				</Alert>
-			)}
 			{attention?.kind === 'failed' && (
 				<Alert variant="destructive">
 					<TriangleAlertIcon />
@@ -456,12 +448,6 @@ export function ScheduleView({
 						{attention.message && <p>{attention.message}</p>}
 						<Link to={`/${organizationId}/${clusterId}/instances`} className="underline">View instances</Link>
 					</AlertDescription>
-				</Alert>
-			)}
-			{attention && !SCALE_SCHEDULE_ATTENTION_KINDS.includes(attention.kind) && (
-				<Alert variant="warning">
-					<TriangleAlertIcon />
-					<AlertTitle className="line-clamp-none">{attention.message || 'This schedule needs attention.'}</AlertTitle>
 				</Alert>
 			)}
 			{targetPassed && (

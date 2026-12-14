@@ -39,9 +39,6 @@ export const EMPTY_STATE_TEXT = 'No scaling is scheduled.';
 export const CAPACITY_NEEDED_BY_HELP = 'Choose when you need the extra capacity. This is the target time.';
 export const KEEP_CAPACITY_TEXT =
 	'No scale-down scheduled. The added capacity stays in place and continues to be billed until you scale down.';
-export const DOES_NOT_FIT_TEXT =
-	"There isn't enough room for this increase right now. Try a smaller increase or contact Harper.";
-export const MAY_NOT_COMPLETE_TEXT = 'This scale-up may not be able to complete. Harper has been notified.';
 export const TARGET_PASSED_TEXT = 'The ready-by target passed.';
 export const CANCEL_DIALOG_TITLE = 'Cancel this scaling schedule?';
 export const EDITOR_NOTICE_TEXT = 'Saving these capacity changes means the scheduled scale-up needs a new plan.';

@@ -1,7 +1,6 @@
 import { ScaleScheduleLimits, ScaleScheduleRefusal } from '@/integrations/api/cluster/scaleSchedule';
 import { pluralize } from '@/lib/pluralize';
 import { formatZonedDateTime } from '@/lib/zonedTime';
-import { DOES_NOT_FIT_TEXT } from './scheduleText';
 
 /** Where a refusal is shown: beside the control it concerns, or beside the button that sent it. */
 export type ScheduleControl = 'capacityNeededBy' | 'scaleDownAt' | 'regions' | 'submit';
@@ -68,8 +67,6 @@ export function describeScheduleRefusal(
 				"A scale-up can't lower a region's capacity. Keep every region at least at its current capacity.",
 				regionId,
 			);
-		case 'does-not-fit':
-			return at('regions', DOES_NOT_FIT_TEXT, regionId);
 		case 'schedule-exists':
 			return at(
 				'submit',

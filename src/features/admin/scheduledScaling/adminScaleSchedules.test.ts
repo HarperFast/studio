@@ -1,9 +1,9 @@
 import { AdminScaleSchedule } from '@/integrations/api/cluster/scaleSchedule';
 import { schedule } from '@/integrations/api/cluster/scaleScheduleTestHelpers';
 import { describe, expect, it } from 'vitest';
-import { byPlannedStart, fitKind, needsAttention } from './adminScaleSchedules';
+import { byPlannedStart, forecastKind, needsAttention, willAddHosts } from './adminScaleSchedules';
 
-function row(overrides: Partial<AdminScaleSchedule> = {}, fit: Partial<AdminScaleSchedule['fit']> = {}) {
+function row(overrides: Partial<AdminScaleSchedule> = {}, forecast: Partial<AdminScaleSchedule['forecast']> = {}) {
 	return {
 		organizationId: 'org-1',
 		organizationName: 'Shop',
@@ -12,36 +12,44 @@ function row(overrides: Partial<AdminScaleSchedule> = {}, fit: Partial<AdminScal
 		schedule: schedule(),
 		lastFailure: null,
 		...overrides,
-		fit: { status: 'fits', checkedAt: null, stale: false, regionId: null, region: null, reliesOn: [], ...fit },
+		forecast: { outcome: 'fits', checkedAt: null, stale: false, hostsByRegion: [], ...forecast },
 	} as AdminScaleSchedule;
 }
 
-describe('fitKind', () => {
-	it('tells the three kinds apart', () => {
-		expect(fitKind(row({}, { status: 'insufficient' }))).toBe('insufficient');
-		expect(fitKind(row({}, { status: 'needs-scale-down' }))).toBe('needs-scale-down');
-		expect(fitKind(row({}, { status: 'unknown' }))).toBe('unknown-or-stale');
-		expect(fitKind(row({}, { status: 'fits', stale: true }))).toBe('unknown-or-stale');
-		expect(fitKind(row({}, { status: 'something-new' }))).toBe('unknown-or-stale');
-		expect(fitKind(row())).toBeNull();
+describe('forecastKind', () => {
+	it('tells hosts to add apart from no forecast to trust', () => {
+		expect(forecastKind(row({}, { outcome: 'adds-hosts' }))).toBe('adds-hosts');
+		expect(forecastKind(row({}, { outcome: 'unknown' }))).toBe('unknown-or-stale');
+		expect(forecastKind(row({}, { outcome: 'adds-hosts', stale: true }))).toBe('unknown-or-stale');
+		expect(forecastKind(row({}, { outcome: 'fits', stale: true }))).toBe('unknown-or-stale');
+		expect(forecastKind(row({}, { outcome: 'something-new' }))).toBe('unknown-or-stale');
+		expect(forecastKind(row())).toBeNull();
 	});
 
-	it('stops asking about fit once the scale-up has started', () => {
-		expect(fitKind(row({ schedule: schedule({ status: 'scaling-up' }) }, { status: 'insufficient' }))).toBeNull();
+	it('stops forecasting once the scale-up has started', () => {
+		expect(forecastKind(row({ schedule: schedule({ status: 'scaling-up' }) }, { outcome: 'unknown' }))).toBeNull();
 	});
 });
 
-describe('needsAttention', () => {
-	it('holds a fit problem, a reported problem or a failure, until the schedule is over', () => {
-		expect(needsAttention(row({}, { status: 'insufficient' }))).toBe(true);
+describe('needsAttention and willAddHosts', () => {
+	it('holds a failure, no forecast to trust, or a re-plan, until the schedule is over', () => {
+		expect(needsAttention(row({ schedule: schedule({ status: 'failed' }) }))).toBe(true);
+		expect(
+			needsAttention(row({ schedule: schedule({ attention: { kind: 'failed', phase: 'scale-up', message: '' } }) })),
+		).toBe(true);
+		expect(needsAttention(row({}, { outcome: 'unknown' }))).toBe(true);
 		expect(
 			needsAttention(row({ schedule: schedule({ attention: { kind: 'needs-replan', phase: null, message: '' } }) })),
 		).toBe(true);
-		expect(needsAttention(row({ schedule: schedule({ status: 'failed' }) }))).toBe(true);
 		expect(needsAttention(row())).toBe(false);
-		expect(needsAttention(row({ schedule: schedule({ status: 'cancelled' }) }, { status: 'insufficient' }))).toBe(
-			false,
-		);
+		expect(needsAttention(row({ schedule: schedule({ status: 'cancelled' }) }, { outcome: 'unknown' }))).toBe(false);
+	});
+
+	it('keeps adding hosts out of the problems', () => {
+		const adding = row({}, { outcome: 'adds-hosts' });
+		expect(needsAttention(adding)).toBe(false);
+		expect(willAddHosts(adding)).toBe(true);
+		expect(willAddHosts(row())).toBe(false);
 	});
 });
 

@@ -23,8 +23,6 @@ export const SCALE_SCHEDULE_STATUSES = [
 ] as const;
 export type ScaleScheduleStatus = (typeof SCALE_SCHEDULE_STATUSES)[number];
 
-export const SCALE_SCHEDULE_ATTENTION_KINDS: readonly string[] = ['needs-replan', 'may-not-complete', 'failed'];
-
 export const SCALE_SCHEDULE_ACTIONS = [
 	'edit',
 	'cancel',
@@ -62,7 +60,7 @@ export interface ScaleScheduleRegion {
 }
 
 export interface ScaleScheduleAttention {
-	/** One of {@link SCALE_SCHEDULE_ATTENTION_KINDS}, or a kind this Studio doesn't know yet. */
+	/** `needs-replan` or `failed`, or a kind this Studio doesn't know yet (which shows nothing). */
 	kind: string;
 	/** Which phase failed: `scale-up` or `scale-down`. */
 	phase: string | null;
@@ -116,16 +114,14 @@ export interface AdminScaleSchedule {
 	clusterId: string;
 	clusterName: string | null;
 	schedule: ScaleSchedule;
-	fit: {
-		/** `fits`, `insufficient`, `needs-scale-down` or `unknown`, or one this Studio doesn't know yet. */
-		status: string;
+	/** The control plane's forecast for the scale-up: whether it fits on the hosts there are, or adds hosts. */
+	forecast: {
+		/** `fits` or `adds-hosts`; `unknown`, or anything this Studio doesn't know yet, is no forecast. */
+		outcome: string;
 		checkedAt: string | null;
-		/** The control plane's own judgement that the last check is too old to trust. */
+		/** The control plane's own judgement that the forecast is too old to trust. */
 		stale: boolean;
-		regionId: string | null;
-		region: string | null;
-		/** Other clusters whose scheduled scale-downs this fit counts on. */
-		reliesOn: Array<{ clusterId: string; organizationId: string | null; clusterName: string | null }>;
+		hostsByRegion: Array<{ regionId: string; region: string; hosts: number }>;
 	};
 	lastFailure: { at: string | null; message: string } | null;
 }
@@ -264,7 +260,7 @@ function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
 	}
 	return body.map((entry, index) => {
 		const row = asObject(entry, `row ${index}`);
-		const fit = row.fit && typeof row.fit === 'object' ? row.fit as Wire : {};
+		const forecast = row.forecast && typeof row.forecast === 'object' ? row.forecast as Wire : {};
 		const lastFailure = row.lastFailure && typeof row.lastFailure === 'object' ? row.lastFailure as Wire : null;
 		return {
 			organizationId: asString(row.organizationId, `row ${index} organizationId`),
@@ -272,21 +268,15 @@ function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
 			clusterId: asString(row.clusterId, `row ${index} clusterId`),
 			clusterName: asOptionalString(row.clusterName),
 			schedule: parseSchedule(row.schedule),
-			fit: {
-				status: asOptionalString(fit.status) ?? 'unknown',
-				checkedAt: asOptionalString(fit.checkedAt),
-				stale: fit.stale === true,
-				regionId: asOptionalString(fit.regionId),
-				region: asOptionalString(fit.region),
-				reliesOn: (Array.isArray(fit.reliesOn) ? fit.reliesOn : []).flatMap((other) => {
-					const cluster = other && typeof other === 'object' ? other as Wire : {};
-					const clusterId = asOptionalString(cluster.clusterId);
-					return clusterId
-						? [{
-							clusterId,
-							organizationId: asOptionalString(cluster.organizationId),
-							clusterName: asOptionalString(cluster.clusterName),
-						}]
+			forecast: {
+				outcome: asOptionalString(forecast.outcome) ?? 'unknown',
+				checkedAt: asOptionalString(forecast.checkedAt),
+				stale: forecast.stale === true,
+				hostsByRegion: (Array.isArray(forecast.hostsByRegion) ? forecast.hostsByRegion : []).flatMap((entry) => {
+					const region = entry && typeof entry === 'object' ? entry as Wire : {};
+					const regionId = asOptionalString(region.regionId);
+					return regionId && typeof region.hosts === 'number'
+						? [{ regionId, region: asOptionalString(region.region) ?? regionId, hosts: region.hosts }]
 						: [];
 				}),
 			},
@@ -351,7 +341,6 @@ export const SCALE_SCHEDULE_REFUSAL_CODES = [
 	'scale-down-gap-too-short',
 	'nothing-grows',
 	'region-shrinks',
-	'does-not-fit',
 	'schedule-exists',
 	'stale-revision',
 	'cluster-busy',
