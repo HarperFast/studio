@@ -77,6 +77,11 @@ export async function signedInCentralManager(page: Page, role: 'admin' | 'member
 		await page.route(`**/Cluster/${cluster.id}`, (route) => route.fulfill({ json: cluster }));
 	}
 	await page.route('**/SystemStatus/**', (route) => route.fulfill({ json: [] }));
+	// The clusters list reads these; empty lists keep its own "Not found" toasts out of the screenshots.
+	await page.route(
+		(url) => ['/Region/', '/OrganizationRegion/'].includes(url.pathname),
+		(route) => route.fulfill({ json: [] }),
+	);
 	await page.routeWebSocket('**/*', (socket) => socket.close());
 }
 

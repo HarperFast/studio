@@ -39,6 +39,7 @@
 					"cluster": [
 						"allInstancesRunning",
 						"clusterLayoutRoute",
+						"components/ClusterContentWithSubNavMenu",
 						"components/ClusterExpiryStrip",
 						"components/ClusterTerminated",
 						"components/UsageMeter",

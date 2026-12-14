@@ -89,6 +89,11 @@ test('the notifications page shows the cycle as one notice with its timeline', a
 	await expect(timeline.getByRole('listitem')).toHaveCount(2);
 	await expect(timeline).toContainText('The stage upgrade of Staging failed');
 	await page.screenshot({ path: testInfo.outputPath('notifications-timeline.png'), fullPage: true });
+
+	// CM's notice email links here and sends readers on to the Upgrades page.
+	await page.getByRole('link', { name: 'View details' }).first().click();
+	await expect(page).toHaveURL(new RegExp(`#/${organizationId}/upgrades$`));
+	await expect(page.getByRole('heading', { name: 'Upgrades', level: 2 })).toBeVisible();
 });
 
 test("a cycle notice stays out of the bell and the banner while the organization's upgrades are off", async ({ page }) => {

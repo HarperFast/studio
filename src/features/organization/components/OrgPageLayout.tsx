@@ -8,7 +8,7 @@ import {
 	useOrganizationRolePermissions,
 } from '@/hooks/usePermissions';
 import { useParams } from '@tanstack/react-router';
-import { CreditCardIcon, ServerIcon, SettingsIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
+import { CalendarClockIcon, CreditCardIcon, ServerIcon, SettingsIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
 import { ReactNode } from 'react';
 
 /**
@@ -30,6 +30,7 @@ export function OrgPageLayout({ children }: { children: ReactNode }) {
 
 	const items = [
 		{ to: base, label: 'Clusters', icon: ServerIcon, exact: true },
+		upgradesOn && { to: `${base}/upgrades`, label: 'Upgrades', icon: CalendarClockIcon },
 		canViewUsersAndRoles && { to: `${base}/users`, label: 'Users', icon: UsersIcon },
 		canViewUsersAndRoles && { to: `${base}/roles`, label: 'Roles', icon: ShieldCheckIcon },
 		canViewBilling && {

@@ -1,5 +1,10 @@
 import { useNotificationAcks } from '@/features/notifications/acks';
-import { fromOrganizationNotice, fromSystemStatus, type Notice } from '@/features/notifications/notices';
+import {
+	fromOrganizationNotice,
+	fromSystemStatus,
+	isUpgradeNotice,
+	type Notice,
+} from '@/features/notifications/notices';
 import { isActive } from '@/features/notifications/notificationHelpers';
 import { type OrganizationNotice, organizationNoticesQueryOptions } from '@/features/notifications/organizationNotices';
 import { getSystemStatusQueryOptions } from '@/features/notifications/queries';
@@ -96,13 +101,16 @@ export function useNotices(
 	const { organizations, lists, loading, failed } = useOrganizationNoticeLists(scope);
 
 	const now = useNow();
-	// Dormancy only decides the bell and the banner, which read the bounded scope.
+	// The schedule is read for an organization whose upgrade notice needs the Upgrades link, and, for the bell and the
+	// banner (the bounded scope), whose cycle notice is active and so may be dormant.
 	const gated = useMemo(
 		() =>
-			scope === 'all' ? [] : organizations
+			organizations
 				.filter((_organization, index) =>
-					// Only an active notice can be in the bell; any other needs no schedule read.
-					lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE && isActive(notice, now))
+					lists[index]?.some((notice) =>
+						(isUpgradeNotice(notice) && !notice.url)
+						|| (scope === 'bounded' && notice.source === UPGRADE_CYCLE_SOURCE && isActive(notice, now))
+					)
 				)
 				.map(({ id }) => id),
 		[scope, organizations, lists, now],
@@ -121,13 +129,14 @@ export function useNotices(
 		const fromOrganizations = organizations.flatMap((organization, index) =>
 			(lists[index] ?? []).map((notice) =>
 				fromOrganizationNotice(notice, organization.name, {
-					dormant: notice.source === UPGRADE_CYCLE_SOURCE && !upgradesOn.has(organization.id),
-					upgradesPath: null,
+					dormant: scope === 'bounded' && notice.source === UPGRADE_CYCLE_SOURCE
+						&& !upgradesOn.has(organization.id),
+					upgradesPath: upgradesOn.has(organization.id) ? `/${organization.id}/upgrades` : null,
 				})
 			)
 		);
 		return [...(system ?? []).map(fromSystemStatus), ...fromOrganizations];
-	}, [system, organizations, lists, gated, schedules, now]);
+	}, [scope, system, organizations, lists, gated, schedules, now]);
 
 	// A list still loading holds the page back only while there is nothing else to show.
 	return { notices, isLoading: (systemLoading || loading) && notices.length === 0, failed };
