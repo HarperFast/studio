@@ -42,7 +42,7 @@ import { OrganizationNoticeForm } from '@/features/admin/notifications/Organizat
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useNotifications } from '@/features/notifications/hooks';
 import { getSeverityConfig, parseNotificationLink, toMs } from '@/features/notifications/notificationHelpers';
-import { useCloudAuth } from '@/hooks/useAuth';
+import { hasStaffPermission, useCloudAuth } from '@/hooks/useAuth';
 import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { ColumnDef } from '@/lib/table';
 import { useIsMutating } from '@tanstack/react-query';
@@ -203,12 +203,14 @@ function NotificationFormDialog({
 	const createMutation = useCreateNotificationMutation();
 	const updateMutation = useUpdateNotificationMutation();
 	const { user } = useCloudAuth();
-	// An organization audience posts through a route that arrived with the automatic-upgrade ones.
+	// An organization audience posts through a route that arrived with the automatic-upgrade ones, and picks the
+	// organization from the admin organization search (org:read).
 	const served = useUpgradeRoutesServed(user);
+	const offered = served && hasStaffPermission(user, 'org:read');
 	const [audience, setAudience] = useState<'everyone' | 'organization'>('everyone');
 	const [noticeNonce, setNoticeNonce] = useState(() => crypto.randomUUID());
 	// Once chosen, the organization form stays: a failed refresh must never swap it for the form that posts to everyone.
-	const audiences = !editing && (served || audience === 'organization');
+	const audiences = !editing && (offered || audience === 'organization');
 	const noticePending = useIsMutating({ mutationKey: organizationNoticeMutationKey }) > 0;
 	const isPending = createMutation.isPending || updateMutation.isPending || noticePending;
 
@@ -310,7 +312,14 @@ function NotificationFormDialog({
 				)}
 
 				{audiences && audience === 'organization'
-					? <OrganizationNoticeForm dialogNonce={noticeNonce} served={served} onClose={() => onOpenChange(false)} />
+					? (
+						<OrganizationNoticeForm
+							dialogNonce={noticeNonce}
+							served={served}
+							clusterSearch={hasStaffPermission(user, 'cluster:read')}
+							onClose={() => onOpenChange(false)}
+						/>
+					)
 					: (
 						<>
 							<div className="flex flex-col gap-4">

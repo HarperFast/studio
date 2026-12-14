@@ -36,11 +36,13 @@ const MESSAGE_MAX = 5000;
  * A notice for one organization's members (`POST /Admin/OrganizationNotification/`), optionally about one of its
  * clusters. Studio can neither list nor end these notices, so each needs an end time.
  */
-export function OrganizationNoticeForm({ dialogNonce, served, onClose }: {
+export function OrganizationNoticeForm({ dialogNonce, served, clusterSearch, onClose }: {
 	/** Kept by the dialog, so switching the audience away and back keeps a resend the same notice. */
 	dialogNonce: string;
 	/** Whether central manager still answers the routes; the draft stays, but nothing is sent while it does not. */
 	served: boolean;
+	/** Picking a cluster searches clusters, which needs cluster:read. */
+	clusterSearch: boolean;
 	onClose: () => void;
 }) {
 	const id = useId();
@@ -95,7 +97,11 @@ export function OrganizationNoticeForm({ dialogNonce, served, onClose }: {
 		mutation.mutate(withSession({ draft, dialogNonce }), {
 			onSuccess: (_answer, { session }) => {
 				if (sessionChangedSince(session)) { return; }
-				toast.success('Notice posted', { description: `Members of ${organization} see it in Studio.` });
+				toast.success('Notice posted', {
+					description: start.iso
+						? `The organization’s members see it in Studio from ${new Date(start.iso).toLocaleString()}.`
+						: 'The organization’s members see it in Studio now.',
+				});
 				onClose();
 			},
 		});
@@ -104,16 +110,18 @@ export function OrganizationNoticeForm({ dialogNonce, served, onClose }: {
 	return (
 		<>
 			<div className="flex flex-col gap-4">
-				<RadioGroup value={target} onValueChange={(value) => setTarget(value as typeof target)}>
-					<div className="flex items-center gap-2">
-						<RadioGroupItem id={`${id}-organization`} value="organization" />
-						<Label htmlFor={`${id}-organization`}>About the organization</Label>
-					</div>
-					<div className="flex items-center gap-2">
-						<RadioGroupItem id={`${id}-cluster`} value="cluster" />
-						<Label htmlFor={`${id}-cluster`}>About one of its clusters</Label>
-					</div>
-				</RadioGroup>
+				{clusterSearch && (
+					<RadioGroup value={target} onValueChange={(value) => setTarget(value as typeof target)}>
+						<div className="flex items-center gap-2">
+							<RadioGroupItem id={`${id}-organization`} value="organization" />
+							<Label htmlFor={`${id}-organization`}>About the organization</Label>
+						</div>
+						<div className="flex items-center gap-2">
+							<RadioGroupItem id={`${id}-cluster`} value="cluster" />
+							<Label htmlFor={`${id}-cluster`}>About one of its clusters</Label>
+						</div>
+					</RadioGroup>
+				)}
 				{target === 'organization'
 					? (
 						<div className="flex flex-col gap-2">

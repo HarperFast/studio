@@ -14,10 +14,14 @@ const { get, post, toastError, toastSuccess } = vi.hoisted(() => ({
 	toastSuccess: vi.fn(),
 }));
 let served = true;
+let granted = new Set<string>();
 
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, post } }));
 vi.mock('@/features/admin/components/AdminShell', () => ({ useUpgradeRoutesServed: () => served }));
-vi.mock('@/hooks/useAuth', () => ({ useCloudAuth: () => ({ user: null }) }));
+vi.mock('@/hooks/useAuth', () => ({
+	useCloudAuth: () => ({ user: null }),
+	hasStaffPermission: (_user: unknown, permission: string) => granted.has(permission),
+}));
 vi.mock('@/hooks/useDebounce', () => ({ useDebounce: <T,>(value: T) => value }));
 vi.mock('@/features/notifications/hooks', () => ({
 	useNotifications: () => ({
@@ -49,6 +53,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	served = true;
+	granted = new Set(['systemStatus:write', 'org:read', 'cluster:read']);
 	for (const mock of [get, post, toastError, toastSuccess]) { mock.mockReset(); }
 	get.mockImplementation((url: string) => {
 		if (url.startsWith('/Admin/Organization/?')) { return Promise.resolve({ data: [{ id: 'org-7', name: 'Seven' }] }); }
@@ -105,6 +110,20 @@ describe('the notice form’s audience', () => {
 		expect(within(dialog).getByRole('button', { name: 'Create' })).toBeTruthy();
 	});
 
+	it('is not offered to staff who cannot search organizations', async () => {
+		granted.delete('org:read');
+		const dialog = await openDialog();
+		expect(within(dialog).queryByLabelText('Audience')).toBeNull();
+	});
+
+	it('offers no cluster to staff who cannot search clusters', async () => {
+		granted.delete('cluster:read');
+		const dialog = await openDialog();
+		fireEvent.change(within(dialog).getByLabelText('Audience'), { target: { value: 'organization' } });
+		expect(within(dialog).getByLabelText('Organization')).toBeTruthy();
+		expect(within(dialog).queryByRole('radio', { name: 'About one of its clusters' })).toBeNull();
+	});
+
 	it('is not offered when editing a notice everyone sees', async () => {
 		render(
 			<QueryClientProvider client={new QueryClient()}>
@@ -135,7 +154,9 @@ describe('the notice form’s audience', () => {
 			channels: ['studio', 'email'],
 		});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-		expect(toastSuccess).toHaveBeenCalledWith('Notice posted', { description: 'Members of org-7 see it in Studio.' });
+		expect(toastSuccess).toHaveBeenCalledWith('Notice posted', {
+			description: 'The organization’s members see it in Studio now.',
+		});
 	});
 
 	it('names a cluster picked by search as the notice’s subject', async () => {

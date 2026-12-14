@@ -11,7 +11,7 @@ vi.mock('@/features/notifications/hooks', () => ({
 	useNotifications: () => ({ data: [], isLoading: false }),
 }));
 vi.mock('@/features/admin/components/AdminShell', () => ({ useUpgradeRoutesServed: () => false }));
-vi.mock('@/hooks/useAuth', () => ({ useCloudAuth: () => ({ user: null }) }));
+vi.mock('@/hooks/useAuth', () => ({ useCloudAuth: () => ({ user: null }), hasStaffPermission: () => true }));
 vi.mock('@/features/admin/notifications/mutations/useNotificationMutations', () => ({
 	useCreateNotificationMutation: () => ({ mutate: createMutate, isPending: false }),
 	useUpdateNotificationMutation: () => ({ mutate: vi.fn(), isPending: false }),
