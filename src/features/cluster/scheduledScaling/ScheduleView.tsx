@@ -282,7 +282,6 @@ function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZo
 	);
 }
 
-/** Adds or moves the scale-down: one time, the earliest start and the quick picks, as in the form. */
 function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZone, displayZone, zoneLine }: {
 	adding: boolean;
 	onClose: () => void;

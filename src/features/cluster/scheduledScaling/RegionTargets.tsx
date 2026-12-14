@@ -64,14 +64,14 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 	const form = useFormContext<ScheduleFormValues>();
 	const [targets, afterBusyPeriod] = useWatch({ control: form.control, name: ['targets', 'afterBusyPeriod'] });
 	const rootError = form.formState.errors.targets?.root?.message;
-	const namedRows = refusal?.regionId ? rows.filter((row) => row.name === refusal.regionId) : [];
-	const rowRefusal = (row: RegionRow) => {
-		if (!refusal?.regionId) { return null; }
-		const byId = refusal.regionId === row.currentRegionId
-			|| row.tiers.some((tier) => tier.regionId === refusal.regionId);
-		// A label two regions share names neither: the refusal then stays with the whole table.
-		return byId || (namedRows.length === 1 && namedRows[0] === row) ? refusal : null;
-	};
+	const regionId = refusal?.regionId;
+	const idRows = regionId
+		? rows.filter((row) => row.currentRegionId === regionId || row.tiers.some((tier) => tier.regionId === regionId))
+		: [];
+	// A label counts only when no id matched, and only if one row has it: a shared label stays with the whole table.
+	const namedRows = regionId && !idRows.length ? rows.filter((row) => row.name === regionId) : [];
+	const refusedRows = idRows.length ? idRows : namedRows.length === 1 ? namedRows : [];
+	const rowRefusal = (row: RegionRow) => refusedRows.includes(row) ? refusal : null;
 	const unplacedRefusal = refusal && !rows.some((row) => rowRefusal(row)) ? refusal : null;
 
 	return (

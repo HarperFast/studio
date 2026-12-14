@@ -58,12 +58,16 @@ export async function readScheduleNow(queryClient: QueryClient, clusterId: strin
 	const key = scaleScheduleQueryKey(clusterId);
 	const cached = () => queryClient.getQueryState<ScaleScheduleRead>(key);
 	// The newest of this read and what the page holds wins: by revision first (clocks can step back), then by time.
-	const newer = cachedIsNewer(cached(), read, sentAt);
-	if (newer === 'data') { return cached()!.data!; }
+	let newer = cachedIsNewer(cached(), read, sentAt);
 	if (!newer) {
 		await queryClient.cancelQueries({ queryKey: key, exact: true });
-		if (!cachedIsNewer(cached(), read, sentAt)) { queryClient.setQueryData(key, read); }
+		newer = cachedIsNewer(cached(), read, sentAt);
+		if (!newer) { queryClient.setQueryData(key, read); }
 	}
+	if (newer === 'data') { return cached()!.data!; }
+	// A refusal since the press outranks this read; a failed poll doesn't.
+	const status = newer === 'refusal' ? errorStatus(cached()!.error) : undefined;
+	if (status !== undefined && status >= 400 && status < 500) { throw cached()!.error; }
 	return read;
 }
 

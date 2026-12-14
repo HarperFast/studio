@@ -83,7 +83,6 @@ interface ClusterDetailsProps {
 	selectedPlan: SchemaPlan | undefined;
 	submitError?: string;
 	totalPrice: number;
-	/** Beside the save control: what saving does to a scheduled scale-up. */
 	scheduleNotice?: ReactNode;
 }
 

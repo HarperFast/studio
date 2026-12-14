@@ -133,7 +133,10 @@ export function ScheduledScalingAdminIndex() {
 	const organizationProblem = organizationPick && !('id' in organizationPick)
 		? 'ambiguous' in organizationPick
 			? `${organizationPick.ambiguous} organizations are named “${debouncedOrganizationText.trim()}” — pick one from the list.`
-			: describeUnresolvedOrganization(debouncedOrganizationText.trim(), rows ? 'complete' : 'loading')
+			: describeUnresolvedOrganization(
+				debouncedOrganizationText.trim(),
+				!rows ? 'loading' : list?.unreadable ? 'truncated' : 'complete',
+			)
 		: null;
 
 	const visible = useMemo(() => {

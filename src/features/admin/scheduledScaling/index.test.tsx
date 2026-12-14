@@ -152,6 +152,14 @@ describe('the staff list', () => {
 		await waitFor(() => expect(clusterColumn()).toEqual(['clu-c-nameclu-c']));
 	});
 
+	it('does not say no organization matches while some rows could not be read', async () => {
+		get.mockResolvedValue({ data: [...rows, { id: 'flat', organizationId: 'org-9' }] });
+		await renderPage();
+		fireEvent.change(screen.getByRole('combobox', { name: 'Organization' }), { target: { value: 'Orchard' } });
+		expect(await screen.findByText(/“Orchard” isn't among the organizations loaded/)).toBeTruthy();
+		expect(screen.queryByText(/No organization matches/)).toBeNull();
+	});
+
 	it('takes the list away once a read is refused', async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
