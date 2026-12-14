@@ -309,9 +309,12 @@ async function startDevServer(port: number): Promise<ChildProcess> {
 			);
 		}
 		try {
-			if ((await fetch(`http://127.0.0.1:${port}/`)).ok) { return server; }
+			// Vite's own client, and only while this child still runs: another listener that took the port answers
+			// neither way, and Vite under `--strictPort` exits rather than share it.
+			const probe = await fetch(`http://127.0.0.1:${port}/@vite/client`, { signal: AbortSignal.timeout(2_000) });
+			if (probe.ok && server.exitCode === null) { return server; }
 		} catch {
-			// Not listening yet.
+			// Not listening yet, or this probe stalled.
 		}
 		await sleep(250);
 	}
@@ -347,12 +350,15 @@ async function takeScreenshots(appOrigin: string) {
 			await page.goto(schedulePage);
 			await page.reload();
 			await page.getByRole('heading', { name: 'Scheduled scaling', level: 1 }).waitFor();
+			// The page heading comes before the read: wait for what the read shows, so no capture is the loading state.
+			await (overrides === null
+				? page.getByText('No scaling is scheduled.')
+				: page.getByRole('heading', { level: 2 }).first()).waitFor();
 			await page.waitForTimeout(600);
 		};
 
 		// The empty state, then the form with its review.
 		await view(null);
-		await page.getByText('No scaling is scheduled.').waitFor();
 		await shot('01-empty-state', top(420));
 		await page.getByRole('button', { name: 'Schedule a scale-up' }).click();
 		await page.getByLabel('Capacity needed by').fill('2027-02-16T09:00');
@@ -402,7 +408,6 @@ async function takeScreenshots(appOrigin: string) {
 		];
 		for (const [index, [status, overrides]] of statuses.entries()) {
 			await view(overrides);
-			await page.getByRole('heading', { level: 2 }).first().waitFor();
 			if (status === 'scheduled') {
 				await wholePage(`1${index}-status-${status}`);
 			} else {
