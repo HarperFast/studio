@@ -59,23 +59,21 @@ function releaseEffects(
 	{ names, minimum }: { names?: string[]; minimum?: boolean },
 ): string[] {
 	const effects: string[] = [];
-	for (const name of names ?? []) {
-		const holder = releases.find((release) => release.id !== version && (release.names ?? []).includes(name));
-		if (!holder) { continue; }
+	for (const [name, holders] of Object.entries(labelHolders(releases, names ?? [], version))) {
+		if (!holders.length) { continue; }
 		effects.push(
 			name === 'stable'
-				? `The default for new clusters moves from ${holder.id} to ${version}.`
-				: `The label “${name}” moves off ${holder.id}.`,
+				? `The default for new clusters moves to ${version}, off ${holders.join(' and ')}.`
+				: `The label “${name}” moves off ${holders.join(' and ')}.`,
 		);
 	}
 	if (minimum !== undefined) {
-		const before = minimumOf(releases, version);
 		const after = floorAfter(releases, version, minimum);
-		if (before !== after) {
+		if (minimumOf(releases, version) !== after) {
 			effects.push(
 				`The oldest ${majorOf(version)}.x build a cluster may be created with or updated to ${
 					after ? `becomes ${after}` : 'is no longer set'
-				}${before ? `, from ${before}` : ''}.`,
+				}.`,
 			);
 		}
 	}

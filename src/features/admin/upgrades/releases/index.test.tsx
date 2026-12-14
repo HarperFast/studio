@@ -271,7 +271,7 @@ describe('ReleasesAdminPage', () => {
 		renderPage();
 		const dialog = await openFromRow('5.4.1', 'Labels and flags');
 		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
-		expect(within(dialog).getByText('The default for new clusters moves from 5.4.2 to 5.4.1.')).toBeTruthy();
+		expect(within(dialog).getByText('The default for new clusters moves to 5.4.1, off 5.4.2.')).toBeTruthy();
 		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
 		expect(within(dialog).getByText(/The oldest 5.x build a cluster may be created with or updated to becomes 5.4.1/))
 			.toBeTruthy();
@@ -506,7 +506,7 @@ describe('ReleasesAdminPage', () => {
 		renderPage();
 		const dialog = await openFromRow('5.4.1', 'Labels and flags');
 		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
-		expect(within(dialog).getByText('The default for new clusters moves from 5.4.2 to 5.4.1.')).toBeTruthy();
+		expect(within(dialog).getByText('The default for new clusters moves to 5.4.1, off 5.4.2.')).toBeTruthy();
 		listAnswer = async () => ({
 			data: [{ ...RELEASES[0], names: [] }, RELEASES[1], { id: '5.4.0', names: ['stable'] }],
 		});
@@ -528,6 +528,21 @@ describe('ReleasesAdminPage', () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 		});
 		expect(await within(dialog).findByText(/the 5.x floor would be 5.4.2, not 5.4.1/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('names every build a label moves off, and refuses a save over a release table it cannot read', async () => {
+		granted.add('upgradePolicy:manage');
+		listAnswer = async () => ({ data: [...RELEASES, { id: '5.4.0', names: ['next'] }] });
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Labels and flags');
+		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'stable, next' } });
+		expect(within(dialog).getByText('The label “next” moves off 5.4.0 and 5.4.1.')).toBeTruthy();
+		listAnswer = async () => ({ data: [...RELEASES, { id: '5.4.0', names: 'next' }] });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		});
+		expect(await within(dialog).findByText(/did not answer with a release table this page can check/)).toBeTruthy();
 		expect(patch).not.toHaveBeenCalled();
 	});
 });

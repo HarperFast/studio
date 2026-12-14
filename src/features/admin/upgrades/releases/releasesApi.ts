@@ -178,12 +178,18 @@ async function readRelease(version: string) {
 	return isRecord(data) && data.id === version ? toRelease(data) : undefined;
 }
 
+/** The release table for a check of what a save moves; one row this page cannot read refuses the save. */
 async function readCatalog() {
 	const { data }: { data: unknown } = await apiClient.get('/Admin/HarperRelease/');
-	if (!Array.isArray(data)) {
-		throw new WriteNotSent('Central manager did not answer with the releases, so nothing was sent.');
+	const readable = (row: unknown) =>
+		isRecord(row) && typeof row.id === 'string'
+		&& (row.names == null || (Array.isArray(row.names) && row.names.every((name) => typeof name === 'string')));
+	if (!Array.isArray(data) || !data.every(readable)) {
+		throw new WriteNotSent(
+			'Central manager did not answer with a release table this page can check, so nothing was sent.',
+		);
 	}
-	return data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease);
+	return data.map(toRelease);
 }
 
 export const majorOf = (version: string) => version.split('.')[0];
@@ -204,7 +210,6 @@ export const floorAfter = (releases: HarperRelease[], version: string, minimum: 
 		version,
 	);
 
-/** The floor a dialog said a minimum change leaves, so a save refuses once another change moved it. */
 interface FloorShown {
 	minimum: boolean;
 	shown: string | null;
@@ -221,24 +226,29 @@ function assertFloorAsShown(version: string, { minimum, shown }: FloorShown, cat
 	}
 }
 
-/** For each label a save gives `version`, the build holding it now: the one the save would take it from. */
-type LabelHolders = Record<string, string | null>;
+/** For each label a save gives `version`, every other build holding it: those the save takes it from. */
+type LabelHolders = Record<string, string[]>;
 
 export const labelHolders = (releases: HarperRelease[], labels: string[], version: string): LabelHolders =>
 	Object.fromEntries(labels.map((label) => [
 		label,
-		releases.find((release) => release.id !== version && (release.names ?? []).includes(label))?.id ?? null,
+		releases
+			.filter((release) => release.id !== version && (release.names ?? []).includes(label))
+			.map((release) => release.id)
+			.sort(),
 	]));
 
-/** A label is taken from whichever build holds it when the write lands, so the one the dialog named must still hold it. */
+const listed = (ids: string[]) => ids.join(' and ') || 'no build';
+
+/** A label is taken from whichever builds hold it when the write lands, so those the dialog named must still hold it. */
 function assertLabelsUnmoved(version: string, shown: LabelHolders, catalog: HarperRelease[]) {
 	const labels = Object.keys(shown);
 	const now = labelHolders(catalog, labels, version);
-	const moved = labels.find((label) => now[label] !== shown[label]);
+	const moved = labels.find((label) => now[label].join() !== shown[label].join());
 	if (moved) {
 		throw new WriteNotSent(
-			`“${moved}” is on ${now[moved] ?? 'no build'} now, not ${
-				shown[moved] ?? 'no build'
+			`“${moved}” is on ${listed(now[moved])} now, not ${
+				listed(shown[moved])
 			}, since this dialog opened. Close it and open it again.`,
 		);
 	}
@@ -284,7 +294,7 @@ export function useChangeReleaseMutation() {
 	>({
 		mutationFn: async ({ session, version, change, openedWith, holders, floor }) => {
 			assertSameSession(session);
-			// One read covers every check where a save reaches other rows, so nothing lands between them.
+			// A save that reaches other rows checks them and the release itself from one read.
 			const catalog = (holders && Object.keys(holders).length) || floor ? await readCatalog() : undefined;
 			const latest = openedWith && !catalog ? await readRelease(version) : undefined;
 			assertSameSession(session);
