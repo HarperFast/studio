@@ -340,19 +340,24 @@ function toStatus(data: unknown): UpgradeStatus {
 			'Central manager answered the status report with something that is not one.',
 		);
 	}
-	// Each list keeps only rows carrying the key it is listed by, and a field that should be text but is an object is
-	// dropped, so one odd row cannot take the report down.
-	const plain = (row: Record<string, unknown>): Record<string, unknown> =>
+	// One odd row or field must not take the report down; only these fields are read as a list or a record.
+	const plain = (row: Record<string, unknown>, nested = true): Record<string, unknown> =>
 		Object.fromEntries(
 			Object.entries(row).map(([field, value]) => [
 				field,
-				!isRecord(value) ? value : field === 'lastUpgrade' ? plain(value) : null,
+				value === null || typeof value !== 'object'
+					? value
+					: field === 'exceptionIds' && Array.isArray(value)
+					? value
+					: field === 'lastUpgrade' && nested && isRecord(value)
+					? plain(value, false)
+					: null,
 			]),
 		);
 	const rows = <T>(value: unknown, key: string): T[] =>
 		arrayOf<unknown>(value)
 			.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row[key] === 'string')
-			.map(plain) as T[];
+			.map((row) => plain(row)) as T[];
 	return {
 		mode: typeof data.mode === 'string' ? data.mode : 'off',
 		months: arrayOf<unknown>(data.months).filter((month): month is string => typeof month === 'string'),

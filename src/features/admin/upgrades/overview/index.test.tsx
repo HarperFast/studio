@@ -696,7 +696,11 @@ describe('UpgradesOverview', () => {
 			data: {
 				...STATUS,
 				behind: [null, ...STATUS.behind, { version: '5.0.0' }],
-				deadDeliveries: [{ ...STATUS.deadDeliveries[0], organizationId: { id: 'org-2' }, notificationId: {} }],
+				deadDeliveries: [{
+					...STATUS.deadDeliveries[0],
+					organizationId: { id: 'org-2' },
+					notificationId: [{ id: 'n' }],
+				}],
 			},
 		});
 		renderPage();

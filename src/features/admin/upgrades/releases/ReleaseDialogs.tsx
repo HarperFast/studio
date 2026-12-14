@@ -51,7 +51,7 @@ function parseLabels(text: string): string[] {
 
 const majorOf = (version: string) => version.split('.')[0];
 
-/** Central manager's floor: the newest build of the major whose `minimum` is `true`. */
+/** As central manager computes the floor (`releases.js` `minimumOf`). */
 function minimumOf(releases: HarperRelease[], version: string) {
 	return releases
 		.filter((release) => release.minimum === true && majorOf(release.id) === majorOf(version))
@@ -82,8 +82,9 @@ function releaseEffects(
 			.map((release) => release.id)
 			.sort();
 		if (!holders.length) { continue; }
+		const holds = releases.some((release) => release.id === version && (release.names ?? []).includes(name));
 		effects.push(
-			name === 'stable'
+			name === 'stable' && !holds
 				? `The default for new clusters moves to ${version}, off ${holders.join(' and ')}.`
 				: `The label “${name}” moves off ${holders.join(' and ')}.`,
 		);
