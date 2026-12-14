@@ -95,9 +95,10 @@ export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClo
 			endAt: end.iso,
 			channels: ['studio', ...(email ? ['email'] : []), ...(webhook ? ['webhook'] : [])],
 		};
-		mutation.mutate(withSession({ draft, sourceId: sourceIds.sourceIdFor(draft) }), {
-			onSuccess: (_answer, { session }) => {
-				sourceIds.forget(draft);
+		const write = withSession({ draft });
+		mutation.mutate({ ...write, sourceId: sourceIds.sourceIdFor(draft, write.session) }, {
+			onSuccess: (_answer, { sourceId, session }) => {
+				sourceIds.forget(sourceId);
 				if (sessionChangedSince(session)) { return; }
 				toast.success('Notice posted', {
 					description: start.iso

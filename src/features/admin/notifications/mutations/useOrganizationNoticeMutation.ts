@@ -28,21 +28,23 @@ const randomId = () =>
 
 /**
  * Central manager answers a `create` whose `sourceId` it already used with that notice and writes nothing. So each exact
- * draft keeps one random `sourceId` while the page is open: sent again after an answer that never arrived, even from a
- * reopened dialog, it is the same notice; any edit is a new one. A posted draft's id is dropped, so posting it again is
- * a new notice.
+ * draft keeps one random `sourceId` while the page is open, within one session: sent again after an answer that never
+ * arrived, even from a reopened dialog, it is the same notice; any edit, or another account's draft, is a new one. A
+ * posted draft's id is dropped, so posting it again is a new notice.
  */
 export function useNoticeSourceIds() {
 	const ids = useRef(new Map<string, string>());
 	return useMemo(() => ({
-		sourceIdFor(draft: OrganizationNoticeDraft) {
-			const key = JSON.stringify(draft);
+		sourceIdFor(draft: OrganizationNoticeDraft, { signOutGeneration, signInRevision }: SessionBound['session']) {
+			const key = JSON.stringify([signOutGeneration, signInRevision, draft]);
 			const id = ids.current.get(key) ?? `studio-${randomId()}`;
 			ids.current.set(key, id);
 			return id;
 		},
-		forget(draft: OrganizationNoticeDraft) {
-			ids.current.delete(JSON.stringify(draft));
+		forget(sourceId: string) {
+			for (const [key, id] of ids.current) {
+				if (id === sourceId) { ids.current.delete(key); }
+			}
 		},
 	}), []);
 }

@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -258,6 +259,24 @@ describe('the notice form’s audience', () => {
 		expect(ids[1]).toBe(ids[0]);
 		expect(ids[2]).not.toBe(ids[0]);
 		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	it('gives the same draft a new sourceId once the account signs in again', async () => {
+		post.mockRejectedValue(new AxiosError('timeout of 30000ms exceeded', 'ECONNABORTED'));
+		const dialog = await openDialog();
+		await fillOrganizationNotice(dialog);
+		const send = async () => {
+			await act(async () => {
+				fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
+			});
+			await within(dialog).findByText(/timeout/);
+		};
+		await send();
+		vi.spyOn(authStore, 'getSignInRevision').mockReturnValue(authStore.getSignInRevision(OverallAppSignIn) + 1);
+		await send();
+		const ids = post.mock.calls.map(([, body]) => (body as { sourceId: string }).sourceId);
+		expect(ids).toHaveLength(2);
+		expect(ids[1]).not.toBe(ids[0]);
 	});
 
 	it('keeps a draft’s sourceId across a reopened dialog until it is posted', async () => {
