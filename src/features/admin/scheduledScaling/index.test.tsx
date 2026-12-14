@@ -1,0 +1,137 @@
+/** @vitest-environment jsdom */
+import { schedule } from '@/integrations/api/cluster/scaleScheduleTestHelpers';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ReactNode } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
+vi.mock('@/config/constants', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/config/constants')>()),
+	scheduledScalingEnabled: true,
+}));
+vi.mock('@/lib/zonedTime', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/lib/zonedTime')>()),
+	deviceTimeZone: () => 'UTC',
+}));
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+		<a href={to} className={className}>{children}</a>
+	),
+}));
+
+import { ScheduledScalingAdminIndex } from './index';
+
+beforeAll(() => {
+	Object.assign(Element.prototype, {
+		hasPointerCapture: () => false,
+		setPointerCapture: () => {},
+		releasePointerCapture: () => {},
+		scrollIntoView: () => {},
+	});
+	window.PointerEvent = class extends MouseEvent {} as typeof PointerEvent;
+});
+
+const row = (clusterId: string, start: string, fit: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+	organizationId: clusterId === 'clu-c' ? 'org-2' : 'org-1',
+	organizationName: clusterId === 'clu-c' ? 'Garden' : 'Shop',
+	clusterId,
+	clusterName: `${clusterId}-name`,
+	schedule: schedule({ id: `sch-${clusterId}`, scaleUpStartsAt: start }),
+	fit: { checkedAt: '2027-02-09T10:00:00Z', ...fit },
+	...extra,
+});
+
+const rows = [
+	row('clu-a', '2027-03-01T00:00:00Z', { status: 'insufficient', region: 'US East' }, {
+		lastFailure: { at: null, message: 'No host has room.' },
+	}),
+	row('clu-b', '2027-02-20T00:00:00Z', {
+		status: 'needs-scale-down',
+		reliesOn: [{ clusterId: 'clu-x', organizationId: 'org-9', clusterName: 'batch' }],
+	}),
+	row('clu-c', '2027-02-25T00:00:00Z', { status: 'fits', stale: true, checkedAt: null }),
+	row('clu-d', '2027-02-15T00:00:00Z', { status: 'fits' }),
+];
+
+beforeEach(() => {
+	get.mockResolvedValue({ data: rows });
+});
+afterEach(() => {
+	cleanup();
+	vi.resetAllMocks();
+});
+
+async function renderPage() {
+	render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<ScheduledScalingAdminIndex />
+		</QueryClientProvider>,
+	);
+	await screen.findByRole('table');
+}
+
+const clusterColumn = () =>
+	screen.getAllByRole('row').slice(1).map((tableRow) => within(tableRow).getAllByRole('cell')[1].textContent);
+
+describe('the staff list', () => {
+	it('opens on the schedules that need attention, earliest start first, and tells the kinds apart', async () => {
+		await renderPage();
+		expect(get).toHaveBeenCalledWith('/Admin/ScaleSchedule');
+		expect(clusterColumn()).toEqual(['clu-b-nameclu-b', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
+		expect(screen.getByText('Insufficient capacity')).toBeTruthy();
+		expect(screen.getByText('Fits only if another cluster scales down')).toBeTruthy();
+		expect(screen.getByText('Fit unknown or stale')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'batch' }).getAttribute('href')).toBe('/org-9/clu-x/scheduled-scaling');
+		expect(screen.getByText('Last failure: No host has room.')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'clu-a-name' }).getAttribute('href')).toBe(
+			'/org-1/clu-a/scheduled-scaling',
+		);
+	});
+
+	it('lists every schedule on request', async () => {
+		await renderPage();
+		await act(async () => {
+			fireEvent.click(screen.getByRole('combobox', { name: 'Show' }));
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByRole('option', { name: 'All schedules' }));
+		});
+		expect(clusterColumn()).toEqual(['clu-d-nameclu-d', 'clu-b-nameclu-b', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
+	});
+
+	it('filters by organization, named from the list itself', async () => {
+		await renderPage();
+		fireEvent.change(screen.getByRole('combobox', { name: 'Organization' }), { target: { value: 'Garden' } });
+		await waitFor(() => expect(clusterColumn()).toEqual(['clu-c-nameclu-c']));
+	});
+
+	it('says when the list could not be read', async () => {
+		get.mockReset();
+		get.mockRejectedValue(new Error('offline'));
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<ScheduledScalingAdminIndex />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByText("Couldn't load the schedules: offline", {}, { timeout: 3000 })).toBeTruthy();
+	});
+
+	it('keeps the last list when a refresh fails, and says so', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ScheduledScalingAdminIndex />
+			</QueryClientProvider>,
+		);
+		await screen.findByRole('table');
+		get.mockRejectedValue(new Error('offline'));
+		await act(async () => {
+			await client.refetchQueries({ queryKey: ['adminScaleSchedules'] }).catch(() => {});
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+		});
+		expect(await screen.findByText(/showing what was last read/)).toBeTruthy();
+		expect(screen.getByRole('table')).toBeTruthy();
+	});
+});

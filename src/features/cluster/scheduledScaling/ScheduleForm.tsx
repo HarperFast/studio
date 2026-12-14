@@ -47,7 +47,7 @@ import {
 } from './scheduleDraft';
 import { isScheduleOver, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING } from './scheduleText';
 import { settleScheduleWrite } from './scheduleWrites';
-import { CapacityNeededByField, RefusalText, ScaleDownFields, useCapacityInstant } from './TimingFields';
+import { CapacityNeededByField, RefusalText, ScaleDownFields } from './TimingFields';
 
 const TITLES: Record<ScheduleFormMode, string> = {
 	create: 'Schedule a scale-up',
@@ -239,6 +239,8 @@ export function ScheduleForm({
 		mode: 'onTouched',
 		resolver,
 		defaultValues: initialDefaults,
+		// A failed submit moves focus to the summary of what needs fixing instead.
+		shouldFocusError: false,
 	});
 
 	const [refusal, setRefusal] = useState<DescribedRefusal | null>(null);
@@ -249,7 +251,7 @@ export function ScheduleForm({
 	const inFlight = useRef(false);
 
 	const values = useWatch({ control: form.control }) as ScheduleFormValues;
-	const capacityInstant = useCapacityInstant(timeZone);
+	const capacityInstant = chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
 
 	// Timing or capacity changed: what was acknowledged no longer describes the draft.
 	const draftKey = JSON.stringify([

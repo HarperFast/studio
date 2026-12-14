@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import { buildRegionRows } from './regionCapacity';
+import {
+	buildScheduleWrite,
+	describeScheduleChanges,
+	draftDefaults,
+	rebaseDraft,
+	refineScheduleDraft,
+	ScheduleFormSchema,
+	ScheduleFormValues,
+	scheduleHolds,
+	ScheduleTimes,
+	wallTimeFields,
+} from './scheduleDraft';
+import { clusterPlans, limits, lookup, schedule } from './testFixtures';
+
+const NEW_YORK = 'America/New_York';
+const NOW = Date.parse('2027-02-10T12:00:00Z');
+const { rows } = buildRegionRows(clusterPlans, lookup);
+const sources = { rows, lookup, timeZone: NEW_YORK };
+
+function draft(overrides: Partial<ScheduleFormValues> = {}): ScheduleFormValues {
+	return {
+		...draftDefaults('create', null, sources),
+		capacityNeededBy: '2027-02-16T09:00',
+		afterBusyPeriod: 'scale-down',
+		scaleDownAt: '2027-02-18T09:00',
+		targets: [{ key: 'US East', regionId: 'us-lower' }, { key: 'oreg-racks', regionId: 'oreg-racks', quantity: 2 }],
+		acknowledged: true,
+		...overrides,
+	};
+}
+
+function problems(values: ScheduleFormValues, saved: ScheduleTimes | null = null, now = NOW) {
+	const result = ScheduleFormSchema.superRefine((v, ctx) =>
+		refineScheduleDraft(v, ctx, { timeZone: NEW_YORK, limits, now, rows, saved })
+	).safeParse(values);
+	return result.success
+		? {}
+		: Object.fromEntries(result.error.issues.map((issue) => [issue.path.join('.'), issue.message]));
+}
+
+describe('refineScheduleDraft', () => {
+	it('accepts a complete draft', () => {
+		expect(problems(draft())).toEqual({});
+	});
+
+	it('asks for the capacity time, what happens after, and the acknowledgement', () => {
+		expect(problems(draft({ capacityNeededBy: '', afterBusyPeriod: '', acknowledged: false }))).toEqual({
+			capacityNeededBy: 'Choose when you need the extra capacity.',
+			afterBusyPeriod: 'Choose what happens after the busy period.',
+			acknowledged: 'Confirm that you understand how the scale-up is billed.',
+		});
+	});
+
+	it('holds the capacity time to the notice the limits ask for', () => {
+		expect(problems(draft({ capacityNeededBy: '2027-02-11T06:00' }))).toEqual({
+			capacityNeededBy: 'Choose a time at least 24 hours from now.',
+		});
+	});
+
+	it('does not hold an edit to the notice again when the capacity time is left as it was', () => {
+		const saved = { capacityNeededBy: '2027-02-11T11:00:00.000Z', scaleDownAt: null };
+		expect(problems(draft({ capacityNeededBy: '2027-02-11T06:00', afterBusyPeriod: 'keep' }), saved)).toEqual({});
+	});
+
+	it('holds the scale-down to the gap the limits ask for', () => {
+		expect(problems(draft({ scaleDownAt: '2027-02-17T08:59' }))).toEqual({
+			scaleDownAt: 'Start scaling down at least 24 hours after the capacity is needed.',
+		});
+		expect(problems(draft({ scaleDownAt: '2027-02-17T09:00' }))).toEqual({});
+	});
+
+	// New York springs forward at 2:00 AM on 2027-03-14.
+	it('rejects a wall time the clocks skip', () => {
+		expect(problems(draft({ capacityNeededBy: '2027-03-14T02:30', afterBusyPeriod: 'keep' }))).toEqual({
+			capacityNeededBy:
+				"This time doesn't exist in America/New_York: the clocks go forward over it. Choose another time.",
+		});
+	});
+
+	// New York falls back at 2:00 AM on 2027-11-07.
+	it('asks which of a repeated wall time is meant', () => {
+		expect(problems(draft({ capacityNeededBy: '2027-11-07T01:30', afterBusyPeriod: 'keep' }))).toEqual({
+			capacityOccurrence:
+				'This time happens twice in America/New_York: the clocks go back over it. Choose which one you mean.',
+		});
+		expect(
+			problems(draft({ capacityNeededBy: '2027-11-07T01:30', capacityOccurrence: 'second', afterBusyPeriod: 'keep' })),
+		).toEqual({});
+	});
+
+	it('refuses a draft in which nothing grows, and a region that shrinks', () => {
+		expect(problems(draft({ targets: draftDefaults('create', null, sources).targets }))).toEqual({
+			'targets.root': 'Increase the capacity of at least one region.',
+		});
+		expect(
+			problems(draft({
+				targets: [{ key: 'US East', regionId: 'us-lower' }, {
+					key: 'oreg-racks',
+					regionId: 'oreg-racks',
+					quantity: 1,
+				}],
+			})),
+		).toEqual({ 'targets.1.quantity': 'At least 2, the units it has now.' });
+	});
+});
+
+describe('buildScheduleWrite', () => {
+	it('sends UTC instants and the full region plans', () => {
+		expect(buildScheduleWrite(draft(), { timeZone: NEW_YORK, rows, saved: null, savedFields: null })).toEqual({
+			capacityNeededBy: '2027-02-16T14:00:00.000Z',
+			scaleDownAt: '2027-02-18T14:00:00.000Z',
+			regionPlans: [
+				{ planId: 'plan-standard', regionId: 'us-lower' },
+				{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 2 },
+			],
+		});
+	});
+
+	it('sends the occurrence of a repeated wall time that was picked', () => {
+		const values = draft({
+			capacityNeededBy: '2027-11-07T01:30',
+			capacityOccurrence: 'second',
+			afterBusyPeriod: 'keep',
+		});
+		expect(buildScheduleWrite(values, { timeZone: NEW_YORK, rows, saved: null, savedFields: null })).toMatchObject({
+			capacityNeededBy: '2027-11-07T06:30:00.000Z',
+			scaleDownAt: null,
+		});
+	});
+
+	it('sends a saved time it was not asked to change exactly as it was saved', () => {
+		const saved = schedule({ capacityNeededBy: '2027-02-16T14:00:30.000Z' });
+		const savedFields = draftDefaults('edit', saved, sources);
+		const body = buildScheduleWrite({ ...savedFields, acknowledged: true }, {
+			timeZone: NEW_YORK,
+			rows,
+			saved: { capacityNeededBy: saved.capacityNeededBy, scaleDownAt: saved.scaleDownAt },
+			savedFields,
+		});
+		expect(body.capacityNeededBy).toBe('2027-02-16T14:00:30.000Z');
+	});
+});
+
+describe('wallTimeFields', () => {
+	it('opens a saved repeated time on the occurrence it is', () => {
+		expect(wallTimeFields('2027-11-07T06:30:00Z', NEW_YORK)).toEqual({
+			wall: '2027-11-07T01:30',
+			occurrence: 'second',
+		});
+		expect(wallTimeFields('2027-11-07T05:30:00Z', NEW_YORK)).toEqual({ wall: '2027-11-07T01:30', occurrence: 'first' });
+		expect(wallTimeFields(null, NEW_YORK)).toEqual({ wall: '', occurrence: '' });
+	});
+});
+
+describe('draftDefaults', () => {
+	it('opens an edit on the saved schedule', () => {
+		expect(draftDefaults('edit', schedule({ scaleDownAt: null }), sources)).toEqual({
+			capacityNeededBy: '2027-02-16T09:00',
+			capacityOccurrence: '',
+			afterBusyPeriod: 'keep',
+			scaleDownAt: '',
+			scaleDownOccurrence: '',
+			targets: [{ key: 'US East', regionId: 'us-lower' }, { key: 'oreg-racks', regionId: 'oreg-racks', quantity: 2 }],
+			acknowledged: false,
+		});
+	});
+});
+
+describe('scheduleHolds', () => {
+	const sent = {
+		capacityNeededBy: '2027-02-16T14:00:00.000Z',
+		scaleDownAt: '2027-02-18T14:00:00.000Z',
+		regionPlans: schedule().regionPlans,
+	};
+
+	it('confirms only a schedule holding exactly what was sent', () => {
+		expect(scheduleHolds(schedule({ capacityNeededBy: '2027-02-16T14:00:00Z' }), sent)).toBe(true);
+		expect(scheduleHolds(schedule({ scaleDownAt: null }), sent)).toBe(false);
+		expect(scheduleHolds(schedule({ regionPlans: schedule().basePlans }), sent)).toBe(false);
+		expect(scheduleHolds(null, sent)).toBe(false);
+	});
+});
+
+describe('rebaseDraft', () => {
+	it('keeps what the person changed and takes the newer read for the rest', () => {
+		const oldDefaults = draftDefaults('edit', schedule(), sources);
+		const newDefaults = draftDefaults('edit', schedule({ scaleDownAt: '2027-02-19T14:00:00.000Z' }), sources);
+		const edited = { ...oldDefaults, capacityNeededBy: '2027-02-16T10:00', acknowledged: true };
+		expect(rebaseDraft(edited, oldDefaults, newDefaults)).toEqual({
+			...newDefaults,
+			capacityNeededBy: '2027-02-16T10:00',
+			acknowledged: false,
+		});
+	});
+});
+
+describe('describeScheduleChanges', () => {
+	it('lists what moved between two reads', () => {
+		expect(describeScheduleChanges(
+			schedule(),
+			schedule({
+				revision: 8,
+				status: 'scale-up-due',
+				scaleDownAt: null,
+				regions: [{ regionId: 'us-low', region: 'US East', before: 2, target: 6, after: 2 }],
+			}),
+			'UTC',
+		)).toEqual([
+			'Status: Scheduled → Waiting to start',
+			'Planned scale-down start: Thu, Feb 18, 2027, 2:00 PM (UTC+00:00) → none',
+			'Capacity after scale-up in US East: 4 instances → 6 instances',
+		]);
+		expect(describeScheduleChanges(schedule(), null, 'UTC')).toEqual(['The schedule was cancelled or removed.']);
+	});
+});

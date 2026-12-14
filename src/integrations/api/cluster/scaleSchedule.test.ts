@@ -1,0 +1,185 @@
+import { AxiosError, AxiosHeaders } from 'axios';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { get, post, patch, del } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get, post, patch, delete: del } }));
+
+import {
+	cancelScaleSchedule,
+	changeScaleSchedule,
+	createScaleSchedule,
+	getScaleSchedule,
+	listAdminScaleSchedules,
+	parseScaleScheduleRead,
+	readScaleScheduleRefusal,
+	ScaleScheduleParseError,
+} from './scaleSchedule';
+
+afterEach(() => vi.resetAllMocks());
+
+const wireSchedule = {
+	id: 'sch-1',
+	revision: 7,
+	status: 'scheduled',
+	capacityNeededBy: '2027-02-16T14:00:00Z',
+	scaleUpStartsAt: '2027-02-15T14:00:00Z',
+	scaleDownAt: '2027-02-18T14:00:00Z',
+	scaleUpAppliedAt: null,
+	scaleDownAppliedAt: null,
+	cancelledAt: null,
+	regionPlans: [{ planId: 'p', regionId: 'us-lower' }, { planId: 'p', regionId: 'oreg-a', quantity: 3 }],
+	basePlans: [{ planId: 'p', regionId: 'us-low' }, { planId: 'p', regionId: 'oreg-a', quantity: 2 }],
+	regions: [{ regionId: 'us-low', region: 'US East', before: 2, target: 4, after: 2 }],
+	attention: null,
+	actions: {
+		edit: { allowed: true },
+		cancel: { allowed: true },
+		changeScaleDown: { allowed: false, reason: 'The scale-down has started.' },
+		removeScaleDown: { allowed: false },
+	},
+};
+const wire = { limits: { minNoticeHours: 24, leadHours: 24, minScaleDownGapHours: 24 }, schedule: wireSchedule };
+
+function refused(status: number, data: unknown): AxiosError {
+	return new AxiosError('refused', 'ERR_BAD_REQUEST', undefined, undefined, {
+		status,
+		statusText: '',
+		headers: {},
+		config: { headers: new AxiosHeaders() },
+		data,
+	});
+}
+
+describe('parseScaleScheduleRead', () => {
+	it('reads the contract into the model', () => {
+		const read = parseScaleScheduleRead(wire);
+		expect(read.limits).toEqual({ minNoticeHours: 24, leadHours: 24, minScaleDownGapHours: 24 });
+		expect(read.schedule).toMatchObject({
+			id: 'sch-1',
+			revision: 7,
+			status: 'scheduled',
+			scaleDownAt: '2027-02-18T14:00:00Z',
+			scaleUpAppliedAt: null,
+			regionPlans: [{ planId: 'p', regionId: 'us-lower' }, { planId: 'p', regionId: 'oreg-a', quantity: 3 }],
+			regions: [{ regionId: 'us-low', region: 'US East', before: 2, target: 4, after: 2 }],
+			attention: null,
+		});
+	});
+
+	it('offers only the actions the read grants in so many words', () => {
+		const { actions } = parseScaleScheduleRead(wire).schedule!;
+		expect(actions.edit).toEqual({ allowed: true, reason: null });
+		expect(actions.changeScaleDown).toEqual({ allowed: false, reason: 'The scale-down has started.' });
+		expect(actions.scheduleScaleDown).toEqual({ allowed: false, reason: null });
+	});
+
+	it('reads no schedule as null, never as a parse failure', () => {
+		expect(parseScaleScheduleRead({ limits: wire.limits, schedule: null }).schedule).toBeNull();
+	});
+
+	it('keeps a status and an attention kind it does not know', () => {
+		const read = parseScaleScheduleRead({
+			...wire,
+			schedule: { ...wireSchedule, status: 'paused', attention: { kind: 'new-kind', message: 'Look at this.' } },
+		});
+		expect(read.schedule?.status).toBe('paused');
+		expect(read.schedule?.attention).toEqual({ kind: 'new-kind', phase: null, message: 'Look at this.' });
+	});
+
+	it.each([
+		['no limits', { schedule: null }],
+		['a revision that is not a number', { ...wire, schedule: { ...wireSchedule, revision: '7' } }],
+		['a time that is not a time', { ...wire, schedule: { ...wireSchedule, capacityNeededBy: 'soon' } }],
+		['a region plan without a region', { ...wire, schedule: { ...wireSchedule, regionPlans: [{ planId: 'p' }] } }],
+	])('fails closed on %s', (_what, body) => {
+		expect(() => parseScaleScheduleRead(body)).toThrow(ScaleScheduleParseError);
+	});
+});
+
+describe('the routes', () => {
+	it('reads the schedule by cluster id', async () => {
+		get.mockResolvedValue({ data: wire });
+		await getScaleSchedule('clu-1');
+		expect(get).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1');
+	});
+
+	it('creates without a scale-down when the capacity is kept', async () => {
+		post.mockResolvedValue({ data: wire });
+		await createScaleSchedule('clu-1', {
+			capacityNeededBy: '2027-02-16T14:00:00.000Z',
+			scaleDownAt: null,
+			regionPlans: [{ planId: 'p', regionId: 'us-lower' }],
+		});
+		expect(post).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', {
+			capacityNeededBy: '2027-02-16T14:00:00.000Z',
+			regionPlans: [{ planId: 'p', regionId: 'us-lower' }],
+		});
+	});
+
+	it('changes only what it is given, with the revision read', async () => {
+		patch.mockResolvedValue({ data: wire });
+		await changeScaleSchedule('clu-1', { revision: 7, scaleDownAt: null });
+		expect(patch).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { revision: 7, scaleDownAt: null });
+	});
+
+	it('cancels with the revision read, and tolerates an empty answer', async () => {
+		del.mockResolvedValue({ data: '' });
+		expect(await cancelScaleSchedule('clu-1', 7)).toBeNull();
+		expect(del).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { data: { revision: 7 } });
+	});
+
+	it('lists every schedule for staff, with what its fit relies on', async () => {
+		get.mockResolvedValue({
+			data: [{
+				organizationId: 'org-1',
+				clusterId: 'clu-1',
+				schedule: wireSchedule,
+				fit: { status: 'needs-scale-down', checkedAt: '2027-02-10T00:00:00Z', reliesOn: [{ clusterId: 'clu-2' }] },
+				lastFailure: null,
+			}],
+		});
+		const [row] = await listAdminScaleSchedules();
+		expect(get).toHaveBeenCalledWith('/Admin/ScaleSchedule');
+		expect(row.fit).toEqual({
+			status: 'needs-scale-down',
+			checkedAt: '2027-02-10T00:00:00Z',
+			stale: false,
+			regionId: null,
+			region: null,
+			reliesOn: [{ clusterId: 'clu-2', organizationId: null, clusterName: null }],
+		});
+		expect(row.organizationName).toBeNull();
+	});
+});
+
+describe('readScaleScheduleRefusal', () => {
+	it('reads the code, the field it concerns, the bound and the sentence', () => {
+		expect(readScaleScheduleRefusal(refused(400, {
+			code: 'notice-too-short',
+			field: 'capacityNeededBy',
+			bound: 24,
+			message: 'The capacity time must be at least 24 hours away.',
+		}))).toEqual({
+			code: 'notice-too-short',
+			field: 'capacityNeededBy',
+			regionId: null,
+			bound: 24,
+			message: 'The capacity time must be at least 24 hours away.',
+		});
+	});
+
+	it('reads a field that names one region plan as the region plans, with the region', () => {
+		expect(readScaleScheduleRefusal(refused(409, {
+			code: 'does-not-fit',
+			field: 'regionPlans.1',
+			regionId: 'us-lower',
+			title: 'Not enough room',
+		}))).toMatchObject({ field: 'regionPlans', regionId: 'us-lower', message: 'Not enough room' });
+	});
+
+	it('is no refusal for a server failure or a request that got no answer', () => {
+		expect(readScaleScheduleRefusal(refused(500, { code: 'cluster-busy' }))).toBeNull();
+		expect(readScaleScheduleRefusal(new AxiosError('timeout', 'ECONNABORTED'))).toBeNull();
+		expect(readScaleScheduleRefusal(new Error('boom'))).toBeNull();
+	});
+});

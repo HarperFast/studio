@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import {
+	atLeastCurrent,
+	buildRegionRows,
+	changedFirst,
+	currentTarget,
+	regionPlansFor,
+	targetChanged,
+	targetInstances,
+	targetsFromPlans,
+} from './regionCapacity';
+import { clusterPlans, lookup } from './testFixtures';
+
+const { rows } = buildRegionRows(clusterPlans, lookup);
+const [catalogRow, customRow] = rows;
+
+describe('buildRegionRows', () => {
+	it('offers a catalog region its own tier and the larger ones of the same family', () => {
+		expect(catalogRow).toMatchObject({
+			key: 'US East',
+			kind: 'catalog',
+			currentRegionId: 'us-low',
+			currentInstances: 2,
+		});
+		expect(catalogRow.tiers).toEqual([
+			{ regionId: 'us-low', label: 'Low', instances: 2 },
+			{ regionId: 'us-lower', label: 'Lower', instances: 4 },
+			{ regionId: 'us-lowest', label: 'Lowest', instances: 6 },
+		]);
+	});
+
+	it('never offers a smaller tier', () => {
+		const { rows: [row] } = buildRegionRows([{ planId: 'p', regionId: 'us-lower' }], lookup);
+		expect(row.tiers.map((tier) => tier.regionId)).toEqual(['us-lower', 'us-lowest']);
+	});
+
+	it('gives an organization region its units and instances per unit', () => {
+		expect(customRow).toMatchObject({
+			key: 'oreg-racks',
+			kind: 'organization',
+			currentQuantity: 2,
+			currentInstances: 4,
+			instancesPerUnit: 2,
+		});
+	});
+
+	it('names a plan whose region the catalog no longer has, instead of dropping it', () => {
+		expect(buildRegionRows([...clusterPlans, { planId: 'p', regionId: 'retired' }], lookup).unresolvedRegionIds)
+			.toEqual(
+				['retired'],
+			);
+	});
+});
+
+describe('targets', () => {
+	it('starts every row at its current capacity', () => {
+		expect(rows.map(currentTarget)).toEqual([
+			{ key: 'US East', regionId: 'us-low' },
+			{ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 2 },
+		]);
+		expect(rows.some((row) => targetChanged(row, currentTarget(row)))).toBe(false);
+	});
+
+	it('reads a schedule’s targets by region family', () => {
+		const targets = targetsFromPlans(rows, [
+			{ planId: 'p', regionId: 'us-lowest' },
+			{ planId: 'p', regionId: 'oreg-racks', quantity: 5 },
+		], lookup);
+		expect(targets).toEqual([
+			{ key: 'US East', regionId: 'us-lowest' },
+			{ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 5 },
+		]);
+		expect(targets.map((target, index) => targetInstances(rows[index], target))).toEqual([6, 10]);
+	});
+
+	it('re-plans from the current capacity where the cluster has grown past the target', () => {
+		const { rows: grown } = buildRegionRows([
+			{ planId: 'p', regionId: 'us-lowest' },
+			{ planId: 'p', regionId: 'oreg-racks', quantity: 2 },
+		], lookup);
+		const planned = targetsFromPlans(grown, [
+			{ planId: 'p', regionId: 'us-lower' },
+			{ planId: 'p', regionId: 'oreg-racks', quantity: 4 },
+		], lookup);
+		expect(atLeastCurrent(grown, planned)).toEqual([
+			{ key: 'US East', regionId: 'us-lowest' },
+			{ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 4 },
+		]);
+	});
+
+	it('sends every region, a catalog plan without units', () => {
+		expect(regionPlansFor(rows, [{ key: 'US East', regionId: 'us-lower' }, currentTarget(customRow)])).toEqual([
+			{ planId: 'plan-standard', regionId: 'us-lower' },
+			{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 2 },
+		]);
+	});
+
+	it('puts the changed rows first and keeps the rest in order', () => {
+		expect(changedFirst([{ id: 1, changed: false }, { id: 2, changed: true }, { id: 3, changed: false }])).toEqual([
+			{ id: 2, changed: true },
+			{ id: 1, changed: false },
+			{ id: 3, changed: false },
+		]);
+	});
+});
