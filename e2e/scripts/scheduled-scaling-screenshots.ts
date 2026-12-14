@@ -29,8 +29,23 @@ const FONTS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
 /** Must match `signInMarkerKey(OverallAppSignIn)` in `src/features/auth/store/signInMarkers.ts`. */
 const APP_SIGN_IN_MARKER = 'Studio:PotentiallyAuthenticated:OverallAppSignIn';
 
-// The page's clock is fixed here, so every planned time below sits in the days after it.
+// The schedule below starts scaling up at 14:00 UTC on Feb 15, needs its capacity by 14:00 on Feb 16 and scales down
+// from 14:00 on Feb 18. Each screenshot stops the page's clock at a moment its status could be true: before anything
+// has happened for a schedule waiting to start, and after every time it shows as applied.
 const NOW = '2027-02-10T12:00:00.000Z';
+const AT = {
+	upDue: '2027-02-15T14:05:00.000Z',
+	scalingUp: '2027-02-15T14:12:00.000Z',
+	upFailed: '2027-02-15T15:00:00.000Z',
+	scaledUp: '2027-02-16T15:00:00.000Z',
+	capacityLate: '2027-02-16T14:40:00.000Z',
+	downDue: '2027-02-18T14:05:00.000Z',
+	scalingDown: '2027-02-18T14:12:00.000Z',
+	downFailed: '2027-02-18T15:00:00.000Z',
+	done: '2027-02-18T16:00:00.000Z',
+};
+const SCALE_UP_APPLIED = '2027-02-15T14:20:00.000Z';
+const SCALE_DOWN_APPLIED = '2027-02-18T14:25:00.000Z';
 const ORG = 'org-fixture';
 const CLUSTER = 'clu-fixture';
 const TIME_ZONE = 'America/New_York';
@@ -170,6 +185,7 @@ const adminRows = [
 			id: 'clu-example-web',
 			scaleUpStartsAt: '2027-02-20T08:00:00.000Z',
 			capacityNeededBy: '2027-02-21T08:00:00.000Z',
+			scaleDownAt: '2027-02-23T08:00:00.000Z',
 		}),
 		forecast: { outcome: 'adds-hosts', stale: true, checkedAt: '2027-02-08T03:00:00.000Z' },
 		lastFailure: null,
@@ -179,7 +195,11 @@ const adminRows = [
 		organizationName: 'Example Org A',
 		clusterId: 'clu-example-docs',
 		clusterName: 'docs',
-		schedule: schedule({ id: 'clu-example-docs', scaleUpStartsAt: '2027-02-11T09:00:00.000Z' }),
+		schedule: schedule({
+			id: 'clu-example-docs',
+			scaleUpStartsAt: '2027-02-11T09:00:00.000Z',
+			capacityNeededBy: '2027-02-12T09:00:00.000Z',
+		}),
 		forecast: {
 			outcome: 'adds-hosts',
 			checkedAt: '2027-02-10T11:50:00.000Z',
@@ -195,14 +215,21 @@ const adminRows = [
 		organizationName: 'Example Org D',
 		clusterId: 'clu-example-search',
 		clusterName: 'search',
-		schedule: schedule({ id: 'clu-example-search', scaleUpStartsAt: '2027-02-12T09:00:00.000Z' }),
+		schedule: schedule({
+			id: 'clu-example-search',
+			scaleUpStartsAt: '2027-02-12T09:00:00.000Z',
+			capacityNeededBy: '2027-02-13T09:00:00.000Z',
+		}),
 		forecast: { outcome: 'fits', checkedAt: '2027-02-10T11:55:00.000Z' },
 		lastFailure: null,
 	},
 ];
 
-/** What the schedule route answers now; each screenshot sets it before loading the page. */
-const state: { schedule: Schedule | null } = { schedule: null };
+/** What the schedule and cluster routes answer now; each screenshot sets them before loading the page. */
+const state: { schedule: Schedule | null; clusterPlans: typeof cluster.plans } = {
+	schedule: null,
+	clusterPlans: cluster.plans,
+};
 const unanswered = new Set<string>();
 const blocked = new Set<string>();
 
@@ -211,7 +238,7 @@ function controlPlane(method: string, pathname: string): unknown {
 	const route = pathname.replace(/\/+$/, '');
 	if (route === '/User/current') { return user; }
 	if (route === `/Organization/${ORG}`) { return organization; }
-	if (route === `/Cluster/${CLUSTER}`) { return cluster; }
+	if (route === `/Cluster/${CLUSTER}`) { return { ...cluster, plans: state.clusterPlans }; }
 	if (route === `/Cluster/${CLUSTER}/usage`) {
 		return { clusterId: CLUSTER, selfManaged: false, renewsAt: null, totals: null, mostConstrained: null, regions: [] };
 	}
@@ -335,8 +362,10 @@ async function takeScreenshots(appOrigin: string) {
 			await shot(name);
 			await page.setViewportSize({ width: 1280, height: 900 });
 		};
-		const view = async (overrides: Schedule | null) => {
+		const view = async (overrides: Schedule | null, at = NOW, clusterPlans = cluster.plans) => {
 			state.schedule = overrides === null ? null : schedule(overrides);
+			state.clusterPlans = clusterPlans;
+			await page.clock.setFixedTime(new Date(at));
 			await page.goto(schedulePage);
 			await page.reload();
 			await page.getByRole('heading', { name: 'Scheduled scaling', level: 1 }).waitFor();
@@ -370,34 +399,34 @@ async function takeScreenshots(appOrigin: string) {
 		await page.waitForTimeout(300);
 		await shot('04-dst-gap', top(520));
 
-		// Every status header.
-		const scaledUp = { scaleUpAppliedAt: '2027-02-15T14:20:00.000Z' };
-		const statuses: Array<[string, Schedule]> = [
-			['scheduled', {}],
-			['scale-up-due', { status: 'scale-up-due' }],
-			['scaling-up', { status: 'scaling-up', actions: nothingAllowed }],
+		// Every status header, each at a moment it could be true.
+		const scaledUp = { scaleUpAppliedAt: SCALE_UP_APPLIED };
+		const statuses: Array<[string, Schedule, string]> = [
+			['scheduled', {}, NOW],
+			['scale-up-due', { status: 'scale-up-due', actions: { ...nothingAllowed, cancel: allowed } }, AT.upDue],
+			['scaling-up', { status: 'scaling-up', actions: nothingAllowed }, AT.scalingUp],
 			['scaled-up', {
 				...scaledUp,
 				status: 'scaled-up',
 				actions: { ...nothingAllowed, cancel: allowed, changeScaleDown: allowed, removeScaleDown: allowed },
-			}],
-			['scale-down-due', { ...scaledUp, status: 'scale-down-due', actions: nothingAllowed }],
-			['scaling-down', { ...scaledUp, status: 'scaling-down', actions: nothingAllowed }],
+			}, AT.scaledUp],
+			['scale-down-due', { ...scaledUp, status: 'scale-down-due', actions: nothingAllowed }, AT.downDue],
+			['scaling-down', { ...scaledUp, status: 'scaling-down', actions: nothingAllowed }, AT.scalingDown],
 			['done', {
 				...scaledUp,
 				status: 'done',
-				scaleDownAppliedAt: '2027-02-18T14:25:00.000Z',
+				scaleDownAppliedAt: SCALE_DOWN_APPLIED,
 				actions: nothingAllowed,
-			}],
-			['cancelled', { status: 'cancelled', cancelledAt: '2027-02-10T11:00:00.000Z', actions: nothingAllowed }],
+			}, AT.done],
+			['cancelled', { status: 'cancelled', cancelledAt: '2027-02-10T11:00:00.000Z', actions: nothingAllowed }, NOW],
 			['failed', {
 				status: 'failed',
 				attention: { kind: 'failed', phase: 'scale-up', message: 'Instance ins-3 did not start in US East.' },
 				actions: { ...nothingAllowed, cancel: allowed },
-			}],
+			}, AT.upFailed],
 		];
-		for (const [index, [status, overrides]] of statuses.entries()) {
-			await view(overrides);
+		for (const [index, [status, overrides, at]] of statuses.entries()) {
+			await view(overrides, at);
 			if (status === 'scheduled') {
 				await wholePage(`1${index}-status-${status}`);
 			} else {
@@ -405,36 +434,59 @@ async function takeScreenshots(appOrigin: string) {
 			}
 		}
 
-		// Every banner, and the re-plan form one of them opens.
-		await view({ attention: { kind: 'needs-replan', phase: null, message: '' } });
+		// Every banner, and the re-plan form one of them opens. A re-plan is asked for because the cluster's capacity
+		// changed after the schedule was saved: here EU West was scaled up to the Lower tier by hand.
+		const changedByHand = cluster.plans.map((plan) =>
+			plan.regionId === 'eu-low' ? { ...plan, regionId: 'eu-lower' } : plan
+		);
+		await view({ attention: { kind: 'needs-replan', phase: null, message: '' } }, NOW, changedByHand);
 		await shot('20-banner-needs-replan', top(420));
 		await page.getByRole('button', { name: 'Re-plan scale-up' }).click();
 		await page.waitForTimeout(300);
 		await wholePage('21-replan-form');
 		await view({
+			...scaledUp,
 			status: 'failed',
 			attention: { kind: 'failed', phase: 'scale-down', message: 'Instance ins-2 did not stop.' },
 			actions: { ...nothingAllowed, cancel: allowed },
-		});
+		}, AT.downFailed);
 		await shot('23-banner-failed', top(420));
-		await view({
-			status: 'scale-up-due',
-			capacityNeededBy: '2027-02-10T11:00:00.000Z',
-			scaleUpStartsAt: '2027-02-09T11:00:00.000Z',
-		});
-		await shot('24-banner-target-passed', top(420));
+		await view({ status: 'scale-up-due', actions: { ...nothingAllowed, cancel: allowed } }, AT.capacityLate);
+		await shot('24-banner-capacity-late-not-started', top(420));
+		await view({ status: 'scaling-up', actions: nothingAllowed }, AT.capacityLate);
+		await shot('25-banner-capacity-late-running', top(420));
 
-		// The cancel confirmation.
-		await view({});
-		await page.getByRole('button', { name: 'Cancel schedule' }).click();
-		await page.getByRole('alertdialog').waitFor();
-		await page.waitForTimeout(300);
-		await shot('25-cancel-dialog');
-		await page.getByRole('button', { name: 'Keep schedule' }).click();
+		// The cancel confirmation, before the scale-up is applied and after it, with a scale-down and without one.
+		const cancelDialogs: Array<[string, Schedule, string]> = [
+			['26-cancel-dialog-not-applied', {}, NOW],
+			['27-cancel-dialog-applied', {
+				...scaledUp,
+				status: 'scaled-up',
+				actions: { ...nothingAllowed, cancel: allowed, changeScaleDown: allowed, removeScaleDown: allowed },
+			}, AT.scaledUp],
+			['28-cancel-dialog-applied-no-scale-down', {
+				...scaledUp,
+				status: 'scaled-up',
+				scaleDownAt: null,
+				actions: { ...nothingAllowed, cancel: allowed, scheduleScaleDown: allowed },
+			}, AT.scaledUp],
+		];
+		for (const [name, overrides, at] of cancelDialogs) {
+			await view(overrides, at);
+			await page.getByRole('button', { name: 'Cancel schedule' }).click();
+			await page.getByRole('alertdialog').waitFor();
+			await page.waitForTimeout(300);
+			await shot(name);
+			await page.getByRole('button', { name: 'Keep schedule' }).click();
+		}
 
-		// The overview's chip and the cluster editor's line.
+		// The overview's chip and the cluster editor's line, while the scale-up is still to come.
 		state.schedule = schedule();
+		state.clusterPlans = cluster.plans;
+		await page.clock.setFixedTime(new Date(NOW));
 		await page.goto(`${appOrigin}/#/${ORG}/${CLUSTER}`);
+		// A hash change keeps the app, and its cached read of the last schedule shown; a reload asks again.
+		await page.reload();
 		await page.getByText('Scale-up scheduled ·').waitFor({ timeout: 15_000 });
 		await shot('30-overview-chip', top(300));
 		await page.goto(`${appOrigin}/#/${ORG}/${CLUSTER}/edit`);
