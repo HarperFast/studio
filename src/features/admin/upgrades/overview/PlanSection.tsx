@@ -103,9 +103,9 @@ function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 	const pointer = upgrade.role === 'stage'
 		? null
 		: organization?.clusters?.get(upgrade.clusterId)?.upgradeAfterClusterId ?? null;
-	// A stage in the same organization must name this cluster back; one elsewhere is shown as this cluster names it.
-	const sameOrganization = pointer ? organization?.clusters?.get(pointer) : undefined;
-	const stageId = sameOrganization && sameOrganization.upgradeBeforeClusterId !== upgrade.clusterId ? null : pointer;
+	// Only a link both clusters record counts; a stage this read cannot see is left out.
+	const stage = pointer ? organization?.clusters?.get(pointer) : undefined;
+	const stageId = stage?.upgradeBeforeClusterId === upgrade.clusterId ? stage.id : null;
 	const scheduled = upgrade.scheduledAt ? Date.parse(upgrade.scheduledAt) : NaN;
 	const reason = typeof upgrade.waitReason === 'string' && upgrade.waitReason
 		? upgrade.waitReason
@@ -119,8 +119,7 @@ function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 			<span className="block">{reason}</span>
 			{stageId && (
 				<span className="mt-1 block text-muted-foreground">
-					Its stage cluster, as last read:{' '}
-					<ClusterRef organizationId={sameOrganization ? upgrade.organizationId : null} clusterId={stageId} />
+					Its stage cluster, as last read: <ClusterRef organizationId={upgrade.organizationId} clusterId={stageId} />
 				</span>
 			)}
 		</span>

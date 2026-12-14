@@ -14,6 +14,7 @@ import { StatusSection } from '@/features/admin/upgrades/overview/StatusSection'
 import { currentUtcMonth, upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { useNow } from '@/features/admin/upgrades/useNow';
 import { useStaffPermission } from '@/hooks/useAuth';
+import { errorStatus } from '@/lib/errorStatus';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
@@ -24,7 +25,8 @@ function OverdueExceptions() {
 	const now = useNow();
 	const overdue = exceptions?.filter((exception) => !exception.endedAt && Date.parse(exception.reviewDueAt) <= now)
 		?? [];
-	if (isError && (!exceptions || refusedOutright(error))) {
+	const refused = refusedOutright(error) || errorStatus(error) === 401;
+	if (isError && (!exceptions || refused || !overdue.length)) {
 		return (
 			<p className="text-sm text-destructive">
 				Couldn't check for exceptions past their review date. See{' '}
