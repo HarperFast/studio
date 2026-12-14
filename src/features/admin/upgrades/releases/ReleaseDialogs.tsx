@@ -26,11 +26,7 @@ import { ClusterRef } from '@/features/admin/upgrades/components/EntityRefs';
 import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/components/Pager';
 import {
 	ChangedRelease,
-	floorAfter,
 	HarperRelease,
-	labelHolders,
-	majorOf,
-	minimumOf,
 	offersRollback,
 	ReleaseChange,
 	ReleaseRollback,
@@ -40,6 +36,7 @@ import {
 import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { fromUtcInput, toUtcInput } from '@/features/admin/upgrades/upgradeFormat';
 import { currentUtcMonth, upgradePlanQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
+import { compareVersions } from '@/lib/string/wasAReleasedBeforeB';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { ReactNode, useId, useMemo, useRef, useState } from 'react';
@@ -52,14 +49,38 @@ function parseLabels(text: string): string[] {
 	return [...new Set(text.split(',').map((label) => label.trim()).filter(Boolean))];
 }
 
-/** A label names one build, and the newest minimum is the floor, so a save can change other rows too. */
+const majorOf = (version: string) => version.split('.')[0];
+
+/** Central manager's floor: the newest build of the major whose `minimum` is `true`. */
+function minimumOf(releases: HarperRelease[], version: string) {
+	return releases
+		.filter((release) => release.minimum === true && majorOf(release.id) === majorOf(version))
+		.map((release) => release.id)
+		.sort(compareVersions)
+		.at(-1) ?? null;
+}
+
+const floorAfter = (releases: HarperRelease[], version: string, minimum: boolean) =>
+	minimumOf(
+		releases.filter((release) => release.id !== version).concat(minimum ? [{ id: version, minimum: true }] : []),
+		version,
+	);
+
+/**
+ * Central manager takes each label a save sends off every other build holding it, and the newest minimum is the floor,
+ * so a save can change other rows. This is read from the table as last loaded; Central Manager decides at the write.
+ */
 function releaseEffects(
 	releases: HarperRelease[],
 	version: string,
 	{ names, minimum }: { names?: string[]; minimum?: boolean },
 ): string[] {
 	const effects: string[] = [];
-	for (const [name, holders] of Object.entries(labelHolders(releases, names ?? [], version))) {
+	for (const name of names ?? []) {
+		const holders = releases
+			.filter((release) => release.id !== version && (release.names ?? []).includes(name))
+			.map((release) => release.id)
+			.sort();
 		if (!holders.length) { continue; }
 		effects.push(
 			name === 'stable'
@@ -84,7 +105,7 @@ function Effects({ effects }: { effects: string[] }) {
 	if (!effects.length) { return null; }
 	return (
 		<div className="rounded-md border border-warning/50 p-3 text-sm" role="status">
-			<p className="font-medium">Saving also changes:</p>
+			<p className="font-medium">Saving also changes, as the table was last read:</p>
 			<ul className="mt-1 list-disc space-y-1 pl-5">
 				{effects.map((effect) => <li key={effect}>{effect}</li>)}
 			</ul>
@@ -224,8 +245,6 @@ export function AddReleaseDialog({ releases, onClose }: { releases: HarperReleas
 		const names = parseLabels(labels);
 		mutation.mutate(
 			withSession({
-				holders: labelHolders(releases, names, version.trim()),
-				...(minimum ? { floor: { minimum, shown: floorAfter(releases, version.trim(), minimum) } } : {}),
 				release: {
 					version: version.trim(),
 					releasedAt: released.iso,
@@ -356,7 +375,7 @@ export function EditReleaseDialog({ release: opened, releases, onClose }: {
 	const unchanged = !namesChanged && !minimumChanged && recommended === (release.recommended === true)
 		&& releasedAt === toUtcInput(release.releasedAt) && !badTime;
 	const effects = releaseEffects(releases, release.id, {
-		names: namesChanged ? parseLabels(labels).filter((name) => !(release.names ?? []).includes(name)) : undefined,
+		names: namesChanged ? parseLabels(labels) : undefined,
 		minimum: minimumChanged ? minimum : undefined,
 	});
 
@@ -379,14 +398,11 @@ export function EditReleaseDialog({ release: opened, releases, onClose }: {
 			...(released?.ok ? { releasedAt: released.iso } : {}),
 		};
 		if (Object.keys(change).length === 0) { return; }
-		const added = namesChanged ? names.filter((name) => !(release.names ?? []).includes(name)) : [];
 		mutation.mutate(
 			withSession({
 				version: release.id,
 				change,
 				openedWith: release,
-				holders: labelHolders(releases, added, release.id),
-				...(minimumChanged ? { floor: { minimum, shown: floorAfter(releases, release.id, minimum) } } : {}),
 			}),
 			{ onSuccess: onClose },
 		);

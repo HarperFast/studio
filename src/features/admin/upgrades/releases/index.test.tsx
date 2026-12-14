@@ -501,48 +501,33 @@ describe('ReleasesAdminPage', () => {
 		expect(within(done).getByText('clu-n29')).toBeTruthy();
 	});
 
-	it('refuses to move a label off a build other than the one the dialog named', async () => {
+	it('names every build a save takes a label from, a label it keeps included, as last read', async () => {
 		granted.add('upgradePolicy:manage');
-		renderPage();
-		const dialog = await openFromRow('5.4.1', 'Labels and flags');
-		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'next, stable' } });
-		expect(within(dialog).getByText('The default for new clusters moves to 5.4.1, off 5.4.2.')).toBeTruthy();
+		patch.mockResolvedValue({ data: { ...RELEASES[0], names: ['stable'] } });
 		listAnswer = async () => ({
-			data: [{ ...RELEASES[0], names: [] }, RELEASES[1], { id: '5.4.0', names: ['stable'] }],
+			data: [{ ...RELEASES[0], names: ['stable', 'next', 'qa'] }, RELEASES[1], { id: '5.4.0', names: ['next'] }],
 		});
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-		});
-		expect(await within(dialog).findByText(/“stable” is on 5.4.0 now, not 5.4.2/)).toBeTruthy();
-		expect(patch).not.toHaveBeenCalled();
-	});
-
-	it('refuses a minimum change once another minimum moved the floor the dialog described', async () => {
-		granted.add('upgradePolicy:manage');
-		renderPage();
-		const dialog = await openFromRow('5.4.1', 'Labels and flags');
-		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
-		expect(within(dialog).getByText(/becomes 5.4.1/)).toBeTruthy();
-		listAnswer = async () => ({ data: [{ ...RELEASES[0], minimum: true }, RELEASES[1]] });
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-		});
-		expect(await within(dialog).findByText(/the 5.x floor would be 5.4.2, not 5.4.1/)).toBeTruthy();
-		expect(patch).not.toHaveBeenCalled();
-	});
-
-	it('names every build a label moves off, and refuses a save over a release table it cannot read', async () => {
-		granted.add('upgradePolicy:manage');
-		listAnswer = async () => ({ data: [...RELEASES, { id: '5.4.0', names: ['next'] }] });
+		current['5.4.2'] = { ...RELEASES[0], names: ['stable', 'next', 'qa'] };
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Labels and flags');
 		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'stable, next' } });
+		expect(within(dialog).getByText('Saving also changes, as the table was last read:')).toBeTruthy();
 		expect(within(dialog).getByText('The label “next” moves off 5.4.0 and 5.4.1.')).toBeTruthy();
-		listAnswer = async () => ({ data: [...RELEASES, { id: '5.4.0', names: 'next' }] });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 		});
-		expect(await within(dialog).findByText(/did not answer with a release table this page can check/)).toBeTruthy();
-		expect(patch).not.toHaveBeenCalled();
+		expect(patch).toHaveBeenCalledWith('/Admin/HarperRelease/5.4.2', { names: ['stable', 'next'] });
+	});
+
+	it('counts only a minimum that is true when it describes the floor a change leaves', async () => {
+		granted.add('upgradePolicy:manage');
+		listAnswer = async () => ({
+			data: [{ ...RELEASES[0], minimum: 'false' }, { ...RELEASES[1], minimum: true }],
+		});
+		current['5.4.1'] = { ...RELEASES[1], minimum: true };
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Labels and flags');
+		fireEvent.click(within(dialog).getByRole('switch', { name: /Minimum/ }));
+		expect(within(dialog).getByText(/build a cluster may be created with or updated to is no longer set/)).toBeTruthy();
 	});
 });

@@ -692,10 +692,17 @@ describe('UpgradesOverview', () => {
 	});
 
 	it('leaves out a status row that is not a record, instead of failing the page', async () => {
-		statusAnswer = async () => ({ data: { ...STATUS, behind: [null, ...STATUS.behind, { version: '5.0.0' }] } });
+		statusAnswer = async () => ({
+			data: {
+				...STATUS,
+				behind: [null, ...STATUS.behind, { version: '5.0.0' }],
+				deadDeliveries: [{ ...STATUS.deadDeliveries[0], organizationId: { id: 'org-2' }, notificationId: {} }],
+			},
+		});
 		renderPage();
 		const behind = await screen.findByRole('region', { name: /^Below minimum version/ });
 		expect(within(behind).getAllByRole('row')).toHaveLength(2);
 		expect(within(behind).getByText('clu-old')).toBeTruthy();
+		expect(within(screen.getByRole('region', { name: /^Notice delivery failed/ })).getByText('550')).toBeTruthy();
 	});
 });
