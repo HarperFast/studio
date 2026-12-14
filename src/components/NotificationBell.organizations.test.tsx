@@ -305,4 +305,38 @@ describe('NotificationBell with organization notices', () => {
 		expect(await screen.findByText('Nothing new from the 1 organization read.')).toBeTruthy();
 		expect(screen.getByText(/Showing notices from 1 of your 3 organizations\./)).toBeTruthy();
 	});
+
+	it('treats a schedule it cannot read as unknown, not off, before saying there is nothing', async () => {
+		queryClient.setQueryDefaults(['upgrade-schedule'], { retry: false });
+		centralManager.on('get', '/UpgradeSchedule/', () => '<!doctype html><title>Proxy</title>');
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText("Notifications couldn't be loaded.")).toBeTruthy();
+		expect(screen.queryByText(/Nothing new|caught up/)).toBeNull();
+	});
+
+	it('reads a list whose every notice is unreadable as a failure, not as no notices', async () => {
+		queryClient.setQueryDefaults(['organization-notifications'], { retry: false });
+		centralManager.on('get', '/OrganizationNotification/', () => [{ id: 7 }, 'garbage']);
+		renderBell();
+		openMenu();
+
+		// After the query's own quick retry.
+		expect(await screen.findByText("Notifications couldn't be loaded.", {}, { timeout: 4_000 })).toBeTruthy();
+	});
+
+	it('keeps the failure and its Retry on screen while the retry runs', async () => {
+		queryClient.setQueryDefaults(['organization-notifications'], { retry: false });
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(502));
+		renderBell();
+		openMenu();
+		const retry = await screen.findByRole('button', { name: 'Retry' }, { timeout: 4_000 });
+		centralManager.on('get', '/OrganizationNotification/', () => new Promise(() => {}));
+		fireEvent.click(retry);
+
+		expect(await screen.findByRole('button', { name: 'Retrying…' })).toBeTruthy();
+		expect(screen.getByText("Notifications couldn't be loaded.")).toBeTruthy();
+		expect(screen.queryByText('Loading notifications…')).toBeNull();
+	});
 });

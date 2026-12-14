@@ -32,12 +32,12 @@ describe('upgradeScheduleQueryOptions, the gate for every automatic-upgrade scre
 		await expect(fetchSchedule('org-a')).resolves.toBeNull();
 	});
 
-	it("reads an answer that is not this organization's schedule as off", async () => {
+	it("fails on an answer that is not this organization's schedule: neither yes nor no", async () => {
 		centralManager.on('get', '/UpgradeSchedule/', () => ({ ...schedule, organizationId: 'org-b' }));
-		await expect(fetchSchedule('org-a')).resolves.toBeNull();
+		await expect(fetchSchedule('org-a')).rejects.toThrow("wasn't in a form Studio recognizes");
 
 		centralManager.on('get', '/UpgradeSchedule/', () => '<!doctype html><title>Studio</title>');
-		await expect(fetchSchedule('org-a')).resolves.toBeNull();
+		await expect(fetchSchedule('org-a')).rejects.toThrow("wasn't in a form Studio recognizes");
 	});
 
 	it('fails on a server error, keeping what the cache already holds', async () => {

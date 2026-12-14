@@ -8,13 +8,21 @@ export const systemStatusQueryKey = ['system-status'] as const;
 
 export async function fetchSystemStatus(): Promise<SystemStatusNotification[]> {
 	const { data } = await apiClient.get('/SystemStatus/' as '/Cluster/');
-	// Not a list (a proxy's page) is a failed read, not "no notices"; an entry Studio can't show is skipped.
 	if (!Array.isArray(data)) { throw new Error("The notifications answer wasn't a list."); }
-	return (data as unknown[]).filter((notice): notice is SystemStatusNotification => {
-		if (typeof notice !== 'object' || notice === null) { return false; }
-		const { id, message, type } = notice as Record<string, unknown>;
-		return typeof id === 'string' && typeof message === 'string' && (type == null || typeof type === 'string');
-	});
+	const notices = (data as unknown[]).filter(isShowable);
+	// Notices that all fail the check are a broken answer, not an empty one.
+	if (data.length > 0 && notices.length === 0) { throw new Error('None of the notifications could be read.'); }
+	return notices;
+}
+
+const isInstant = (value: unknown) => value == null || typeof value === 'string' || typeof value === 'number';
+
+/** A global notice Studio can render: every field it reads has the type it reads it as. */
+function isShowable(notice: unknown): notice is SystemStatusNotification {
+	if (typeof notice !== 'object' || notice === null) { return false; }
+	const { id, message, type, url, startAt, endAt } = notice as Record<string, unknown>;
+	return typeof id === 'string' && typeof message === 'string' && (type == null || typeof type === 'string')
+		&& (url == null || typeof url === 'string') && isInstant(startAt) && isInstant(endAt);
 }
 
 export function getSystemStatusQueryOptions() {

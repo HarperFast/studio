@@ -77,7 +77,11 @@ export function organizationNoticesQueryOptions(userId: string, organizationId: 
 			try {
 				const { data } = await apiClient.get('/OrganizationNotification/', { params: { organizationId }, signal });
 				if (!Array.isArray(data)) { throw new Error("The organization's notices answer wasn't a list."); }
-				return data.map((notice) => asNotice(notice, organizationId)).filter((notice) => notice !== null);
+				const notices = data.map((notice) => asNotice(notice, organizationId)).filter((notice) => notice !== null);
+				if (data.length > 0 && notices.length === 0) {
+					throw new Error("None of the organization's notices could be read.");
+				}
+				return notices;
 			} catch (error) {
 				const status = errorStatus(error);
 				if (status === 404) { return null; }

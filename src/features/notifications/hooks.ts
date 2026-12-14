@@ -18,7 +18,7 @@ import { useCloudAuth } from '@/hooks/useAuth';
 import { useNow } from '@/hooks/useNow';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 /** All notifications from the central-manager `SystemStatus` table. */
 export function useNotifications() {
@@ -69,7 +69,8 @@ export function useNoticeOrganizations(
 
 const combineLists = (results: UseQueryResult<OrganizationNotice[] | null | typeof NOTICES_REFUSED>[]) => ({
 	lists: results.map((result) => (result.data === NOTICES_REFUSED ? null : result.data)),
-	refused: results.filter((result) => result.data === NOTICES_REFUSED).length,
+	// An answer to show from: a list, as read now or last, or the 404 of a central manager with no notices route.
+	usable: results.filter((result) => Array.isArray(result.data) || result.data === null).length,
 	// A read paused offline is still waiting, not an empty answer.
 	loading: results.some((result) => result.isPending && result.fetchStatus !== 'idle'),
 	unanswered: results.some((result) => result.data === undefined && !result.isError),
@@ -90,7 +91,7 @@ const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>
 	answers: results.map((result) => ({
 		schedule: result.data,
 		updatedAt: result.dataUpdatedAt,
-		pending: result.data === undefined && !result.isError,
+		knownOff: result.data === null && !result.isError,
 		failed: result.isError,
 	})),
 	retrying: results.some((result) => result.isError && result.isFetching),
@@ -136,7 +137,7 @@ export interface NoticesState {
  */
 export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 	const system = useNotifications();
-	const { organizations, total, locked, lists, refused, loading, unanswered, failed, stale, retrying, retry } =
+	const { organizations, total, locked, lists, usable, loading, unanswered, failed, stale, retrying, retry } =
 		useOrganizationNoticeLists(scope);
 
 	const now = useNow();
@@ -172,13 +173,13 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 				: [],
 		[scope, gated, lists, organizations, now],
 	);
-	// A schedule that says yes shows the notice whatever its last refresh did; one that has not, and has not answered
-	// no, leaves it hidden for a reason nobody knows yet.
+	// A current yes shows the notice and a clean no hides it; anything else (not read yet, failing, unreadable, or a yes
+	// gone stale) hides it for a reason nobody knows yet.
 	const unknownGates = cycleGates.filter(({ index }) =>
-		!upgradesOnAt(schedules[index]?.schedule, schedules[index]?.updatedAt ?? 0, now)
+		!upgradesOnAt(schedules[index].schedule, schedules[index].updatedAt, now) && !schedules[index].knownOff
 	);
-	const gatePending = unknownGates.some(({ index }) => schedules[index]?.pending);
-	const gateFailed = unknownGates.some(({ index }) => schedules[index]?.failed);
+	const gateFailed = unknownGates.some(({ index }) => schedules[index].failed);
+	const gatePending = unknownGates.length > 0 && !gateFailed;
 
 	const notices = useMemo(() => {
 		const upgradesOn = new Set(
@@ -199,21 +200,31 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 	}, [scope, system.data, organizations, lists, gated, schedules, now]);
 
 	const systemFailed = system.isError && system.data === undefined;
+	const anyLoading = system.isLoading || loading || gatePending;
+	// A first read retried goes back to pending, which would swap the failure and its focused Retry for "Loading";
+	// the failure stays until the retry settles.
+	const [retried, setRetried] = useState(false);
+	const retryingNow = (system.isError && system.isFetching) || retrying || rereadingSchedules;
+	useEffect(() => {
+		if (retried && !anyLoading && !retryingNow) { setRetried(false); }
+	}, [retried, anyLoading, retryingNow]);
+	const holding = retried && anyLoading;
 	return {
 		notices,
 		// A list still loading holds the page back only while there is nothing else to show.
-		isLoading: (system.isLoading || loading) && notices.length === 0,
-		loading: system.isLoading || loading || gatePending,
-		failed: failed || systemFailed || gateFailed,
+		isLoading: (system.isLoading || loading) && notices.length === 0 && !holding,
+		loading: anyLoading && !holding,
+		failed: failed || systemFailed || gateFailed || holding,
 		stale: stale || (system.isError && system.data !== undefined),
 		settled: !unanswered && !failed && system.data !== undefined && !systemFailed && !gatePending && !gateFailed,
-		coverage: { shown: organizations.length - refused, total: total + locked, beyond: total - organizations.length },
+		coverage: { shown: usable, total: total + locked, beyond: total - organizations.length },
 		retry: () => {
+			setRetried(true);
 			retryFailed([system]);
 			retry();
 			rereadSchedules();
 		},
-		retrying: (system.isError && system.isFetching) || retrying || rereadingSchedules,
+		retrying: retryingNow || holding,
 	};
 }
 

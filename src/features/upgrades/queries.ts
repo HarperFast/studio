@@ -30,11 +30,11 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 			if (!organizationId) { return null; }
 			try {
 				const { data } = await apiClient.get('/UpgradeSchedule/', { params: { organizationId } });
-				// Anything but the schedule's shape (a proxy's page, an empty body) is not a positive answer.
+				// Anything but the schedule's shape (a proxy's page, an empty body) is neither yes nor no: a failed read.
 				if (
 					!isRecord(data) || data.organizationId !== organizationId || typeof data.track !== 'string'
 					|| !Array.isArray(data.upcoming)
-				) { return null; }
+				) { throw new Error("The upgrade schedule answer wasn't in a form Studio recognizes."); }
 				return {
 					...(data as unknown as UpgradeSchedule),
 					upcoming: (data.upcoming as unknown[]).filter((month) =>

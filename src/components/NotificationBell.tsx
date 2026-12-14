@@ -54,22 +54,29 @@ export function NotificationBell() {
 
 	useEffect(() => {
 		if (!open) { return; }
-		// Across the navigation's breakpoint the trigger is hidden, and a panel pinned to nothing closes.
-		const place = () =>
-			trigger.current?.getClientRects().length ? setPlacement(panelPlacement(trigger.current)) : close();
+		// The desktop and the mobile navigation each have a bell; across their breakpoint this one's trigger is hidden.
+		const place = () => {
+			if (trigger.current?.getClientRects().length) {
+				setPlacement(panelPlacement(trigger.current));
+			} else {
+				panel.current?.hidePopover?.();
+				setOpen(false);
+			}
+		};
 		window.addEventListener('resize', place);
 		return () => window.removeEventListener('resize', place);
-	});
+	}, [open]);
 
-	// Not dismissed first, then by severity (most serious first).
+	// Not dismissed first, then by severity (most serious first); a closed bell shows none of them.
 	const ordered = useMemo(() => {
+		if (!open) { return []; }
 		return [...active].sort((a, b) => {
 			const ackedA = acks.has(a.ackKey) ? 1 : 0;
 			const ackedB = acks.has(b.ackKey) ? 1 : 0;
 			if (ackedA !== ackedB) { return ackedA - ackedB; }
 			return SEVERITY_ORDER[noticeSeverityConfig(a).severity] - SEVERITY_ORDER[noticeSeverityConfig(b).severity];
 		});
-	}, [active, acks]);
+	}, [open, active, acks]);
 
 	return (
 		<>
@@ -104,7 +111,6 @@ export function NotificationBell() {
 				popover="auto"
 				role="dialog"
 				aria-label="Notifications"
-				// Without the API the panel is an ordinary fixed box, shown while open.
 				style={POPOVER_API ? placement : { ...placement, display: open ? 'flex' : 'none' }}
 				onBeforeToggle={(event) => {
 					if (event.newState === 'open') {
@@ -123,7 +129,6 @@ export function NotificationBell() {
 						</div>
 						<div className="border-t border-border" />
 						<div className="min-h-0 flex-1 overflow-y-auto">
-							{/* An empty list that failed has its own retry below. */}
 							{(ordered.length > 0 ? failed || stale : (stale && !failed) || (failed && loading)) && (
 								<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
 							)}
