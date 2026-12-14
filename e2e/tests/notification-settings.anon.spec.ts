@@ -36,7 +36,7 @@ test('an admin adds an address and a webhook, and sees the signing secret once',
 	await expect(sections.getByRole('link', { name: 'Notifications' })).toBeVisible();
 	await expect(page.getByRole('list', { name: 'Extra email addresses' })).toContainText('ops@example.test');
 
-	await page.getByLabel('Email address to add').fill('oncall@example.test');
+	await page.getByLabel('Add an email address').fill('oncall@example.test');
 	await page.getByRole('button', { name: 'Add' }).click();
 	await page.getByLabel('Webhook URL').fill('https://hooks.example.test/harper');
 	await page.screenshot({ path: testInfo.outputPath('notification-settings-form.png'), fullPage: true });
@@ -49,6 +49,10 @@ test('an admin adds an address and a webhook, and sees the signing secret once',
 	}]);
 	await page.screenshot({ path: testInfo.outputPath('notification-settings-secret.png'), fullPage: true });
 	await page.getByRole('button', { name: 'Done' }).click();
+	// Not copied: closing it asks first, since Studio can't show it again.
+	await page.getByRole('alertdialog', { name: 'Close without copying the secret?' }).getByRole('button', {
+		name: 'Close it',
+	}).click();
 	await expect(page.getByText('whsec_Zml4dHVyZS1zZWNyZXQ=')).toHaveCount(0);
 });
 

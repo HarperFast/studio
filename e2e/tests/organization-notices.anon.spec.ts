@@ -4,7 +4,7 @@ import { organizationId, signedInCentralManager, upgradesOn } from './automaticU
 const steps = [
 	{ key: 'created', at: '2026-12-01T15:00:00Z', message: 'Your clusters upgrade to 5.6.2 on December 8.' },
 	{
-		key: 'stage-failed',
+		key: 'cluster-failed:clu-stage',
 		at: '2026-12-08T15:20:00Z',
 		message: 'The stage upgrade of Staging failed; Harper staff are looking at it.',
 	},
@@ -47,17 +47,17 @@ test(
 		);
 
 		await page.goto('/#/');
-		const bell = page.getByRole('button', { name: 'Notifications (1 unread)' });
+		const bell = page.getByRole('button', { name: 'Notifications (1 not dismissed)' });
 		await expect(bell).toBeVisible();
 		await expect(page.getByRole('region', { name: 'System notifications' })).toContainText(
 			'Fixture: Automatic Harper upgrade Your clusters upgrade to 5.6.2 on December 8.',
 		);
 
 		await bell.click();
-		const menu = page.getByRole('menu');
-		await expect(menu).toContainText('Automatic Harper upgrade');
+		const panel = page.getByRole('dialog', { name: 'Notifications' });
+		await expect(panel).toContainText('Automatic Harper upgrade');
 		await page.screenshot({ path: testInfo.outputPath('bell-organization-notice.png') });
-		await menu.getByRole('button', { name: 'Ignore' }).click();
+		await panel.getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' }).click();
 		await page.keyboard.press('Escape');
 		await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
 		await expect(page.getByRole('region', { name: 'System notifications' })).toHaveCount(0);
@@ -68,10 +68,11 @@ test(
 		stepCount = 2;
 		sockets.at(-1)!.send(JSON.stringify({ type: 'put', id: 'onot-cycle', value: cycleNotice(2) }));
 
-		await expect(page.getByRole('button', { name: 'Notifications (1 unread)' })).toBeVisible();
-		await expect(page.getByRole('region', { name: 'System notifications' })).toContainText(
-			'The stage upgrade of Staging failed',
-		);
+		await expect(page.getByRole('button', { name: 'Notifications (1 not dismissed)' })).toBeVisible();
+		// The failed step gives the notice the failure severity, said in words.
+		const banner = page.getByRole('region', { name: 'System notifications' });
+		await expect(banner).toContainText('Upgrade failed. The stage upgrade of Staging failed');
+		await expect(banner).toHaveAttribute('aria-live', 'assertive');
 		await page.screenshot({ path: testInfo.outputPath('bell-new-step.png'), fullPage: true });
 	},
 );
@@ -91,7 +92,7 @@ test('the notifications page shows the cycle as one notice with its timeline', a
 	await page.screenshot({ path: testInfo.outputPath('notifications-timeline.png'), fullPage: true });
 
 	// CM's notice email links here and sends readers on to the Upgrades page.
-	await page.getByRole('link', { name: 'View details' }).first().click();
+	await page.getByRole('link', { name: /^View details/ }).first().click();
 	await expect(page).toHaveURL(new RegExp(`#/${organizationId}/upgrades$`));
 	await expect(page.getByRole('heading', { name: 'Upgrades', level: 2 })).toBeVisible();
 });

@@ -86,9 +86,11 @@ test('a member sees the Upgrades page read-only', async ({ page }, testInfo) => 
 	const clusters = page.getByRole('table', { name: 'Clusters in this upgrade' });
 	await expect(clusters).toContainText('Staging');
 	await expect(clusters).toContainText('Production');
-	await expect(page.getByRole('table', { name: 'Upcoming upgrades' })).toContainText('A blackout covers this month.');
+	await expect(page.getByRole('table', { name: 'Upcoming upgrades' })).toContainText(
+		'Skipped: A blackout covers this month.',
+	);
 	await expect(page.getByRole('list', { name: 'Linked organizations' })).toContainText('Fixture Labs');
-	await expect(page.getByText(/Only organization admins can move a date/)).toBeVisible();
+	await expect(page.getByText(/needs permission to manage this organization's upgrades/)).toBeVisible();
 	await expect(page.getByRole('button', { name: /Move the/ })).toHaveCount(0);
 	await page.screenshot({ path: testInfo.outputPath('upgrades-member.png'), fullPage: true });
 });
@@ -111,11 +113,16 @@ test('an admin moves a date earlier, and a later date is refused plainly', async
 	await page.getByRole('button', { name: 'Move the stage date earlier' }).click();
 	await page.getByLabel('New stage date (UTC)').fill('2026-12-07T16:00');
 	await page.getByRole('button', { name: 'Move', exact: true }).click();
+	const confirm = page.getByRole('alertdialog', { name: 'Move the stage upgrade earlier?' });
+	await expect(confirm).toContainText('Tue, Dec 8, 2026, 15:00 UTC');
+	await expect(confirm).toContainText('Mon, Dec 7, 2026, 16:00 UTC');
+	await confirm.getByRole('button', { name: 'Move the stage date' }).click();
 	await expect(page.getByLabel('New stage date (UTC)')).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Move the production date earlier' }).click();
 	await page.getByLabel('New production date (UTC)').fill('2026-12-11T15:00');
 	await page.getByRole('button', { name: 'Move', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Move the production date' }).click();
 	await expect(page.getByRole('alert')).toContainText("A date can move earlier only, never later than the slot's");
 	expect(bodies).toEqual([{ stageAt: '2026-12-07T16:00:00.000Z' }, { productionAt: '2026-12-11T15:00:00.000Z' }]);
 	await page.screenshot({ path: testInfo.outputPath('upgrades-refusal.png'), fullPage: true });
@@ -138,8 +145,8 @@ test('an admin on the conservative track turns the hold on, and sees when the cy
 	});
 
 	await page.goto(`/#/${organizationId}/upgrades`);
-	await expect(page.getByText(/already chose its build, with the hold off/)).toBeVisible();
-	await page.getByRole('switch', { name: 'Hold on the current minor' }).click();
+	await expect(page.getByText(/already chose its build, with this off/)).toBeVisible();
+	await page.getByRole('switch', { name: 'Stay on your current minor version' }).click();
 	await expect.poll(() => bodies).toEqual([{ hold: true }]);
 });
 
@@ -201,10 +208,16 @@ test(
 		await page.screenshot({ path: testInfo.outputPath('upgrade-history.png'), fullPage: true });
 
 		await sections.getByRole('link', { name: 'Stage Link' }).click();
-		await expect(page.getByText("This cluster isn't a stage cluster.")).toBeVisible();
+		await expect(page.getByText("Staging isn't a stage cluster.")).toBeVisible();
 		await page.getByLabel('Production cluster this cluster upgrades before').selectOption('clu-labs');
 		await page.getByRole('button', { name: 'Save' }).click();
-		await expect(page.getByText('This cluster upgrades before Labs Production (Fixture Labs).')).toBeVisible();
+		await page.getByRole('alertdialog', { name: 'Set the stage link?' }).getByRole('button', {
+			name: 'Save the stage link',
+		})
+			.click();
+		await expect(page.getByRole('region', { name: 'Current stage link' })).toHaveText(
+			'Staging upgrades before Labs Production in Fixture Labs.',
+		);
 		expect(puts).toEqual([{ upgradeBeforeClusterId: 'clu-labs' }]);
 		await page.screenshot({ path: testInfo.outputPath('stage-link.png'), fullPage: true });
 	},
