@@ -1,3 +1,4 @@
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { settleScheduleWrite } from './scheduleWrites';
@@ -74,6 +75,15 @@ describe('settleScheduleWrite', () => {
 			landed,
 		});
 		expect(result).toEqual({ kind: 'stale', read: someoneElses, unanswered: true });
+	});
+
+	it('checks a write answered with an unreadable body the same way', async () => {
+		const result = await settleScheduleWrite(() => Promise.reject(new UnconfirmedWriteError('unreadable')), {
+			reload: vi.fn().mockResolvedValue(ours),
+			base,
+			landed,
+		});
+		expect(result).toEqual({ kind: 'saved', read: ours });
 	});
 
 	it('says the outcome is unknown when the schedule cannot be read to check', async () => {

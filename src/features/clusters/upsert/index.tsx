@@ -4,7 +4,7 @@ import { Loading } from '@/components/Loading';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { SubNavSimpleLayout } from '@/components/SubNavSimpleLayout';
 import { deletedClusterStatuses } from '@/config/clusterStatuses';
-import { hobbyistPlanId, regionFrozenPlanIds } from '@/config/constants';
+import { hobbyistPlanId, regionFrozenPlanIds, scheduledScalingEnabled } from '@/config/constants';
 import { getOrganizationRegionsQueryOptions } from '@/features/admin/organizationRegions/queries/getOrganizationRegions';
 import { ClusterPageLayout } from '@/features/cluster/components/ClusterPageLayout';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
@@ -477,7 +477,8 @@ export function UpsertCluster() {
 				currentInstances={instanceRows(cluster?.instances)}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
-				scheduleNotice={clusterId && mode !== 'version' && <ScheduledScaleUpEditorNotice cluster={currentCluster} />}
+				scheduleNotice={scheduledScalingEnabled && clusterId && mode !== 'version'
+					&& <ScheduledScaleUpEditorNotice cluster={currentCluster} />}
 			/>
 		</UpsertClusterLayout>
 	);

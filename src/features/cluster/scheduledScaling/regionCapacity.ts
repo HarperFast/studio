@@ -26,7 +26,7 @@ export interface RegionTarget {
 	quantity?: number;
 }
 
-export function tierLabel(region: ResolvedRegion): string {
+function tierLabel(region: ResolvedRegion): string {
 	return region.kind === 'catalog' ? region.latencyDescription : region.name;
 }
 
@@ -124,6 +124,23 @@ export function targetsFromPlans(
 	});
 }
 
+/**
+ * The planned plans a draft could not carry: a region the catalog no longer has, or one the cluster no longer runs.
+ * Opening an edit over one would send the full plan set without it.
+ */
+export function unplacedPlans(
+	rows: readonly RegionRow[],
+	plans: readonly ScheduledRegionPlan[],
+	lookup: RegionLookup,
+): string[] {
+	return plans
+		.filter((plan) => {
+			const region = lookup.get(plan.regionId);
+			return !region || !rows.some((row) => row.key === regionCohortKey(region));
+		})
+		.map((plan) => plan.regionId);
+}
+
 /** For a re-plan: the planned target, or the current capacity where the cluster has since grown past it. */
 export function atLeastCurrent(rows: readonly RegionRow[], targets: readonly RegionTarget[]): RegionTarget[] {
 	return rows.map((row, index) => {
@@ -133,7 +150,6 @@ export function atLeastCurrent(rows: readonly RegionRow[], targets: readonly Reg
 	});
 }
 
-/** Rows whose target differs from their current capacity first, otherwise in the cluster's order. */
 export function changedFirst<T extends { changed: boolean }>(entries: readonly T[]): T[] {
 	return [...entries.filter((entry) => entry.changed), ...entries.filter((entry) => !entry.changed)];
 }
