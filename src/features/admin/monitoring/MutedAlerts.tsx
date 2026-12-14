@@ -21,7 +21,7 @@ import { useStaffPermission } from '@/hooks/useAuth';
 import { ColumnDef } from '@/lib/table';
 import { useQuery } from '@tanstack/react-query';
 import { BellOffIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 	muteCluster?: string;
@@ -30,11 +30,19 @@ export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 	const { data, isSuccess, isError } = useQuery(mutedClustersQueryOptions());
 	const canWrite = useStaffPermission('monitoringPolicy:write');
 	const unmute = useSetAlertMuteMutation();
-	// undefined: closed; null: open on the cluster search; an id: open on that cluster.
 	const [picking, setPicking] = useState<string | null | undefined>(undefined);
 	const dialogCluster = muteCluster ?? picking;
 
-	const columns = buildColumns({ canWrite, unmute });
+	const { isPending: unmuting, mutate: setMute } = unmute;
+	const columns = useMemo(
+		() =>
+			buildColumns({
+				canWrite,
+				unmuting,
+				onUnmute: (clusterId: string) => setMute({ clusterId, muted: false }),
+			}),
+		[canWrite, unmuting, setMute],
+	);
 	const close = () => {
 		setPicking(undefined);
 		if (muteCluster) { onCloseMuteCluster(); }
@@ -79,9 +87,10 @@ export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 	);
 }
 
-function buildColumns({ canWrite, unmute }: {
+function buildColumns({ canWrite, unmuting, onUnmute }: {
 	canWrite: boolean;
-	unmute: ReturnType<typeof useSetAlertMuteMutation>;
+	unmuting: boolean;
+	onUnmute: (clusterId: string) => void;
 }): ColumnDef<ClusterAlertMute>[] {
 	return [
 		{
@@ -121,8 +130,8 @@ function buildColumns({ canWrite, unmute }: {
 						<Button
 							variant="outline"
 							size="sm"
-							disabled={unmute.isPending}
-							onClick={() => unmute.mutate({ clusterId: row.original.clusterId, muted: false })}
+							disabled={unmuting}
+							onClick={() => onUnmute(row.original.clusterId)}
 						>
 							Unmute
 						</Button>
@@ -163,15 +172,15 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	mutation: ReturnType<typeof useSetAlertMuteMutation>;
 	onClose: () => void;
 }) {
-	const { data: state, isLoading, isError } = useQuery(clusterAlertMuteQueryOptions(clusterId));
+	const { data: state, isError } = useQuery(clusterAlertMuteQueryOptions(clusterId));
 	const set = (muted: boolean) => mutation.mutate({ clusterId, muted });
 
 	return (
 		<>
-			{isLoading
-				? <Skeleton className="h-12 w-full" />
-				: isError || !state
-				? <p className="text-sm text-destructive">Could not load cluster {clusterId}.</p>
+			{!state
+				? isError
+					? <p className="text-sm text-destructive">Could not load cluster {clusterId}.</p>
+					: <Skeleton className="h-12 w-full" />
 				: (
 					<div className="rounded-md border p-3 text-sm">
 						<p className="font-medium">{state.clusterName ?? state.clusterId}</p>
@@ -184,6 +193,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 								? `Muted by ${state.mutedBy ?? 'unknown'} on ${formatTime(state.mutedAt)}.`
 								: 'Its usage alerts post to Slack.'}
 						</p>
+						{isError && <p className="mt-2 text-destructive">Could not refresh it; this is the last state loaded.</p>}
 					</div>
 				)}
 			<DialogFooter>

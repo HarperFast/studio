@@ -77,6 +77,12 @@ const hostsRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/hosts/index'), 'HostsIndex'),
 });
 
+// Exported for the stable-route check: Slack alerts link here.
+export const MonitoringPage = lazyRouteComponent(
+	async () => import('@/features/admin/monitoring/index'),
+	'MonitoringPolicyAdminIndex',
+);
+
 const monitoringRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'monitoring',
@@ -87,7 +93,7 @@ const monitoringRoute = createRoute({
 			? search.muteCluster.trim()
 			: undefined,
 	}),
-	component: lazyRouteComponent(async () => import('@/features/admin/monitoring/index'), 'MonitoringPolicyAdminIndex'),
+	component: MonitoringPage,
 });
 
 const usersRoute = createRoute({

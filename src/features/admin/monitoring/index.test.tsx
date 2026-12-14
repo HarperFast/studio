@@ -342,7 +342,6 @@ describe('MonitoringPolicyAdminIndex — muted usage alerts', () => {
 		renderPage();
 		const dialog = await screen.findByRole('dialog');
 		await within(dialog).findByText('Its usage alerts post to Slack.');
-		// Someone else unmutes it before the refetch that follows the mute.
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Mute usage alerts' }));
 		});
@@ -351,6 +350,26 @@ describe('MonitoringPolicyAdminIndex — muted usage alerts', () => {
 		);
 		expect(await within(dialog).findByText('Its usage alerts post to Slack.')).toBeTruthy();
 		expect(within(dialog).getByRole('button', { name: 'Mute usage alerts' })).toBeTruthy();
+	});
+
+	it('keeps the last state on screen when the refetch after a mute fails, and says so', async () => {
+		search = { muteCluster: 'clu-2' };
+		const listOnly = get.getMockImplementation()!;
+		post.mockImplementation(async () => {
+			get.mockImplementation(async (url: string) => {
+				if (url === '/Admin/ClusterAlertMute/clu-2') { throw new Error('502'); }
+				return listOnly(url);
+			});
+			return { data: { ...UNMUTED, muted: true, mutedBy: 'me', mutedAt: '2026-12-14T11:00:00.000Z' } };
+		});
+		renderPage();
+		const dialog = await screen.findByRole('dialog');
+		await within(dialog).findByText('Its usage alerts post to Slack.');
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Mute usage alerts' }));
+		});
+		expect(await within(dialog).findByText(/Could not refresh it/)).toBeTruthy();
+		expect(within(dialog).getByText('Its usage alerts post to Slack.')).toBeTruthy();
 	});
 
 	it("closing the link's dialog does not reopen one opened by hand", async () => {

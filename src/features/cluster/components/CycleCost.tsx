@@ -125,7 +125,6 @@ function causeMeter(cause: OverageCause | null | undefined): string | null {
 }
 
 // The latest cause is the server's, never an older top-up's standing in for an unknown one.
-
 export function topUpSummary(
 	{ topUpCount, latestOverageCause }: { topUpCount?: number; latestOverageCause?: OverageCause | null },
 	period: string,

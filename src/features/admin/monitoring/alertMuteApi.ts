@@ -18,6 +18,7 @@ const alertMuteQueryKey = ['fabric-admin', 'alert-mute'] as const;
 export function mutedClustersQueryOptions() {
 	return queryOptions({
 		queryKey: [...alertMuteQueryKey, 'muted'],
+		retry: false,
 		queryFn: async () => {
 			const { data } = await apiClient.get(BASE as '/Cluster/');
 			return data as unknown as ClusterAlertMute[];
@@ -28,6 +29,9 @@ export function mutedClustersQueryOptions() {
 export function clusterAlertMuteQueryOptions(clusterId: string) {
 	return queryOptions({
 		queryKey: [...alertMuteQueryKey, 'cluster', clusterId],
+		retry: false,
+		// The form shows the failure inline.
+		meta: { reportsOwnFailure: true },
 		queryFn: async () => {
 			const { data } = await apiClient.get(`${BASE}${encodeURIComponent(clusterId)}` as '/Cluster/{id}');
 			return data as unknown as ClusterAlertMute;
@@ -44,7 +48,6 @@ export function useSetAlertMuteMutation() {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAlertMute;
 		},
-		onSuccess: (state) => queryClient.setQueryData(clusterAlertMuteQueryOptions(state.clusterId).queryKey, state),
 		onSettled: () => queryClient.invalidateQueries({ queryKey: alertMuteQueryKey }),
 	});
 }
