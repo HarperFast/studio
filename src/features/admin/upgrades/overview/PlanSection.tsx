@@ -114,7 +114,7 @@ function WaitingOn({ upgrade, cycle, now }: { upgrade: PlannedUpgrade; cycle: Up
 	if (stage && upgrade.role !== 'stage') {
 		return (
 			<span className="block">
-				Its stage cluster upgrades first:{' '}
+				Its stage cluster, as linked now, upgrades first:{' '}
 				<ClusterRef organizationId={stage.organizationId ?? cycle.organizationId} clusterId={stage.clusterId} />
 			</span>
 		);
@@ -190,6 +190,7 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 						)}
 						<ReportSection
 							title="Due"
+							view={month}
 							window={label}
 							description="Only clusters whose cycle has reached its stage step, and whose upgrade has not started. A cycle before its stage step has dates but no clusters yet, so it adds nothing here."
 							rows={due}
@@ -218,9 +219,10 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 								},
 							]}
 						/>
-						<CyclesTable cycles={plan.cycles} window={label} now={now} />
+						<CyclesTable cycles={plan.cycles} window={label} month={month} now={now} />
 						<ReportSection<[string, number]>
 							title="Builds"
+							view={month}
 							window={label}
 							description="How many due upgrades each pinned build would reach, most first."
 							rows={Object.entries(plan.builds).sort(([, a], [, b]) => b - a)}
@@ -249,6 +251,7 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 						<ReportSection
 							id="plan-skipped"
 							title="Skipped"
+							view={month}
 							window={label}
 							description="Every cycle skipped, missed or with nothing to change, and every cluster left out, with why."
 							rows={plan.skipped}
@@ -311,14 +314,19 @@ function OffCycleSummary({ cycle }: { cycle: UpgradeCycle }) {
 
 type CycleView = 'in-flight' | 'finished' | 'all';
 
-function CyclesTable({ cycles, window, now }: { cycles: UpgradeCycle[]; window: string; now: number }) {
+function CyclesTable({ cycles, window, month, now }: {
+	cycles: UpgradeCycle[];
+	window: string;
+	month: string;
+	now: number;
+}) {
 	const [open, setOpen] = useState<string | null>(null);
 	const [view, setView] = useState<CycleView>('in-flight');
 	const headingId = useId();
 	const shown = cycles
 		.filter((cycle) => view === 'all' || (view === 'finished') === FINISHED_CYCLES.has(cycle.status))
 		.sort((a, b) => nextMilestone(a, now) - nextMilestone(b, now) || a.id.localeCompare(b.id));
-	const paged = usePaged(shown, REPORT_PAGE_SIZE, view);
+	const paged = usePaged(shown, REPORT_PAGE_SIZE, `${month}:${view}`);
 	const finished = cycles.filter((cycle) => FINISHED_CYCLES.has(cycle.status)).length;
 	return (
 		<section aria-labelledby={headingId} className="space-y-2">

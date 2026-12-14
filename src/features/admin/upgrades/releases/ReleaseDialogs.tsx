@@ -23,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ClusterRef } from '@/features/admin/upgrades/components/EntityRefs';
+import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/components/Pager';
 import {
 	ChangedRelease,
 	HarperRelease,
@@ -519,7 +520,7 @@ interface StageCandidate {
  * also finished on it, stays), so this is what to expect, not a promise.
  */
 function useStageCandidates(version: string, enabled: boolean) {
-	const { data: plan, isLoading, isError } = useQuery({ ...upgradePlanQueryOptions(currentUtcMonth()), enabled });
+	const { data: plan, isError } = useQuery({ ...upgradePlanQueryOptions(currentUtcMonth()), enabled });
 	const candidates = new Map<string, StageCandidate>();
 	for (const cycle of plan?.cycles ?? []) {
 		if (cycle.dryRun) { continue; }
@@ -532,7 +533,8 @@ function useStageCandidates(version: string, enabled: boolean) {
 			}
 		}
 	}
-	return { candidates: [...candidates.values()], isLoading: enabled && isLoading, isError };
+	// A read not answered yet, paused offline say, is no evidence that nothing is eligible.
+	return { candidates: [...candidates.values()], isLoading: enabled && !plan && !isError, isError };
 }
 
 export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose }: {
@@ -668,6 +670,9 @@ function StageRollbackResult({ version, rollback, organizationOf, onClose }: {
 		typeof entry.clusterId === 'string'
 	);
 	const unnamed = rollback.rolledBack.length - started.length;
+	// What Central Manager did is the operator's to act on, so every row stays reachable, a page at a time.
+	const startedPages = usePaged(started, LIST_PAGE_SIZE);
+	const stayedPages = usePaged(rollback.notRolledBack, LIST_PAGE_SIZE);
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
 			<DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -683,28 +688,28 @@ function StageRollbackResult({ version, rollback, organizationOf, onClose }: {
 					<section className="space-y-1 text-sm">
 						<h3 className="font-medium">Rollback started ({rollback.rolledBack.length})</h3>
 						<ul aria-label="Rollback started" className="space-y-1">
-							{started.slice(0, LISTED_CLUSTERS).map((entry) => (
+							{startedPages.visible.map((entry) => (
 								<li key={entry.clusterId}>
 									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
 								</li>
 							))}
-							<MoreLine count={started.length - LISTED_CLUSTERS} />
 							{unnamed > 0 && <li className="text-muted-foreground">{unnamed} more, unnamed in the answer</li>}
 						</ul>
+						<Pager label="Rollback started" paged={startedPages} />
 					</section>
 				)}
 				{rollback.notRolledBack.length > 0 && (
 					<section className="space-y-1 text-sm">
 						<h3 className="font-medium">No rollback started ({rollback.notRolledBack.length})</h3>
 						<ul aria-label="No rollback started" className="space-y-2">
-							{rollback.notRolledBack.slice(0, LISTED_CLUSTERS).map((entry) => (
+							{stayedPages.visible.map((entry) => (
 								<li key={entry.clusterId}>
 									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
 									<span className="block text-muted-foreground">{entry.reason ?? 'No reason given.'}</span>
 								</li>
 							))}
-							<MoreLine count={rollback.notRolledBack.length - LISTED_CLUSTERS} />
 						</ul>
+						<Pager label="No rollback started" paged={stayedPages} />
 					</section>
 				)}
 				<DialogFooter>

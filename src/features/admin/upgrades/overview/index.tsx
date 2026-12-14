@@ -66,6 +66,10 @@ export function UpgradesOverview() {
 		setFocusSkipped(skippedMonth);
 	}, []);
 	const focused = useCallback(() => setFocusSkipped(null), []);
+	const pickMonth = (picked: string) => {
+		setMonth(picked);
+		setFocusSkipped(null);
+	};
 
 	return (
 		<div className="max-w-6xl space-y-8">
@@ -109,7 +113,7 @@ export function UpgradesOverview() {
 							</div>
 						</div>
 						<OverdueExceptions />
-						<PlanSection month={month} onMonth={setMonth} focusSkipped={focusSkipped} onFocused={focused} />
+						<PlanSection month={month} onMonth={pickMonth} focusSkipped={focusSkipped} onFocused={focused} />
 						<StatusSection onShowSkipped={showSkipped} />
 					</>
 				)}

@@ -1,6 +1,5 @@
 import { Button } from '@/components/ui/button';
 
-/** Which rows of a list to show, as a row of toggle buttons. */
 export function ViewFilter<T extends string>({ label, value, options, onChange }: {
 	label: string;
 	value: T;

@@ -496,7 +496,7 @@ describe('UpgradesOverview', () => {
 		expect(within(due).getByText(/Only clusters whose cycle has reached its stage step/)).toBeTruthy();
 		expect(await within(due).findByText('Not due yet: scheduled for 2099-01-02 15:00 UTC.')).toBeTruthy();
 		const production = within(due).getAllByRole('row')[2];
-		expect(await within(production).findByText(/Its stage cluster upgrades first/)).toBeTruthy();
+		expect(await within(production).findByText(/Its stage cluster, as linked now, upgrades first/)).toBeTruthy();
 		expect(within(production).getAllByRole('link', { name: 'acme-stage' })).toHaveLength(1);
 		expect(within(production).getByRole('link', { name: 'acme-prod' })).toBeTruthy();
 	});
@@ -525,6 +525,11 @@ describe('UpgradesOverview', () => {
 		fireEvent.click(within(due).getByRole('button', { name: 'Next' }));
 		expect(within(due).getByText('clu-10')).toBeTruthy();
 		expect(within(due).queryByText('clu-00')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+		await screen.findByRole('heading', { name: /^Plan for / });
+		fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+		const back = await screen.findByRole('region', { name: /^Due/ });
+		expect(await within(back).findByText('clu-00')).toBeTruthy();
 	});
 
 	it('shows in-flight cycles first, and a refused emergency as refused, with its clusters, without expanding', async () => {
@@ -649,7 +654,7 @@ describe('UpgradesOverview', () => {
 		const due = await screen.findByRole('region', { name: /^Due/ });
 		expect(await within(due).findByText('acme-prod')).toBeTruthy();
 		expect(within(due).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
-		expect(within(due).queryByText(/Its stage cluster upgrades first/)).toBeNull();
+		expect(within(due).queryByText(/Its stage cluster, as linked now, upgrades first/)).toBeNull();
 	});
 
 	it('shows a skip reason central manager sent as something other than text, instead of failing the page', async () => {

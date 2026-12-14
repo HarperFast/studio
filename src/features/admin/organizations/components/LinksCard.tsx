@@ -273,7 +273,7 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 							{stageLinks === null
 								? null
 								: stageLinks.length === 0
-								? <p>No stage link joins their clusters now.</p>
+								? <p>No stage link joined their clusters as last read.</p>
 								: (
 									<>
 										<p>

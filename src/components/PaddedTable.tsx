@@ -2,7 +2,7 @@ import { Table } from '@/components/ui/table';
 import { cn } from '@/lib/cn';
 import { ComponentProps, ReactNode } from 'react';
 
-/** The `Table` primitive leaves padding to its callers; this one pads its cells and lets a keyboard scroll it. */
+/** The `Table` primitive leaves padding to its callers, so tables without it ran their columns together. */
 export function PaddedTable({ className, ...props }: ComponentProps<'table'>) {
 	return (
 		<Table

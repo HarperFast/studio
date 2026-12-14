@@ -194,7 +194,7 @@ function SlotDetails({ organizationId, organizationName, slot, canManage, staffe
 						<AlertDialogFooter>
 							<AlertDialogCancel disabled={offHours.isPending}>Cancel</AlertDialogCancel>
 							<AlertDialogAction
-								disabled={offHours.isPending}
+								disabled={!canManage || offHours.isPending}
 								onClick={(event) => {
 									event.preventDefault();
 									offHours.mutate(withSession({ organizationId, offHours: confirming }), {

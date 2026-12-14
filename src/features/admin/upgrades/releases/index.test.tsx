@@ -471,4 +471,32 @@ describe('ReleasesAdminPage', () => {
 			rollback: { withinMinor: false, toPreviousMinor: null, notes: null },
 		});
 	});
+
+	it('keeps every row of a long rollback result reachable', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage', 'upgrade:run']);
+		patch.mockResolvedValue({
+			data: {
+				...RELEASES[0],
+				pausedAt: '2026-12-14T00:00:00.000Z',
+				stageRollback: {
+					rolledBack: [],
+					notRolledBack: Array.from({ length: 30 }, (_, index) => ({
+						clusterId: `clu-n${String(index).padStart(2, '0')}`,
+						reason: 'It no longer runs 5.4.2.',
+					})),
+				},
+			},
+		});
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Pause');
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause and start stage rollbacks' }));
+		});
+		const done = await screen.findByRole('dialog', { name: '5.4.2 is paused' });
+		expect(within(done).getByText('1–25 of 30')).toBeTruthy();
+		expect(within(done).queryByText('clu-n29')).toBeNull();
+		fireEvent.click(within(done).getByRole('button', { name: 'Next' }));
+		expect(within(done).getByText('clu-n29')).toBeTruthy();
+	});
 });
