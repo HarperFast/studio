@@ -4,7 +4,7 @@
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpgradeHistoryPage } from './UpgradeHistoryPage';
@@ -69,12 +69,19 @@ describe('UpgradeHistoryPage', () => {
 		const table = await screen.findByRole('table', { name: 'Upgrade history' });
 		const rows = within(table).getAllByRole('row').slice(1);
 		expect(rows).toHaveLength(2);
-		expect(rows[0].textContent).toContain('5.6.2 → 5.6.3');
+		// A failed upgrade names its target, never a change from one version to the other.
+		expect(rows[0].textContent).not.toContain('→');
+		expect(within(rows[0]).getByText('Target 5.6.3')).toBeTruthy();
+		expect(within(rows[0]).getByText('Was on 5.6.2')).toBeTruthy();
 		expect(rows[0].textContent).toContain('Urgent fix');
 		expect(rows[0].textContent).toContain('Failed');
 		expect(rows[0].textContent).toContain('did not pass its health checks');
-		expect(rows[1].textContent).toContain('Monthly upgrade · Stage');
-		expect(rows[1].textContent).toContain('Tue, Dec 8, 2026, 15:20 UTC');
+		expect(within(rows[1]).getByText('5.6.1 → 5.6.2')).toBeTruthy();
+		expect(within(rows[1]).getByText('Monthly upgrade', { exact: false })).toBeTruthy();
+		expect(within(rows[1]).getByText('Stage')).toBeTruthy();
+		expect(within(rows[1]).getByText('Finished')).toBeTruthy();
+		expect(within(rows[1]).getByText('Dec 8, 2026, 15:20').getAttribute('title')).toBe('Tue, Dec 8, 2026, 15:20 UTC');
+		expect(within(table).getByRole('columnheader', { name: 'Time (UTC)' })).toBeTruthy();
 	});
 
 	it('says so when the cluster has no upgrades yet', async () => {
@@ -104,5 +111,36 @@ describe('UpgradeHistoryPage', () => {
 		renderPage();
 
 		expect(await screen.findByText("Upgrade history isn't available for this cluster.")).toBeTruthy();
+	});
+
+	it('keeps the history on screen when a refresh fails, says so, and retries', async () => {
+		queryClient.setQueryDefaults(['cluster-upgrades'], { retry: false });
+		centralManager.on('get', '/Cluster/clu-stage/upgrades', () => [row({})]);
+		renderPage();
+		expect(await screen.findByRole('table', { name: 'Upgrade history' })).toBeTruthy();
+
+		centralManager.on('get', '/Cluster/clu-stage/upgrades', () => refuse(502, 'Bad gateway'));
+		await queryClient.refetchQueries({ queryKey: ['cluster-upgrades'] });
+
+		expect(await screen.findByText(/Couldn't refresh the upgrade history/)).toBeTruthy();
+		expect(screen.getByRole('table', { name: 'Upgrade history' })).toBeTruthy();
+		centralManager.on('get', '/Cluster/clu-stage/upgrades', () => [row({})]);
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(screen.queryByText(/Couldn't refresh/)).toBeNull());
+	});
+
+	it('shows a long history 25 rows at a time', async () => {
+		centralManager.on(
+			'get',
+			'/Cluster/clu-stage/upgrades',
+			() => Array.from({ length: 30 }, (_, index) => row({ id: `cup-${index}` })),
+		);
+		renderPage();
+
+		const table = await screen.findByRole('table', { name: 'Upgrade history' });
+		expect(within(table).getAllByRole('row')).toHaveLength(26);
+		expect(screen.getByText('Showing 25 of 30 upgrades.')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Show 5 more' }));
+		expect(within(table).getAllByRole('row')).toHaveLength(31);
 	});
 });

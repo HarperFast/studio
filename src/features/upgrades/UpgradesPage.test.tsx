@@ -22,7 +22,12 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
 	useCloudAuth: () => auth.value,
 }));
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: route.organizationId }) }));
+vi.mock('@tanstack/react-router', () => ({
+	useParams: () => ({ organizationId: route.organizationId }),
+	Link: ({ children, to, params }: { children?: ReactNode; to: string; params?: Record<string, string> }) => (
+		<a href={to.replace(/\$(\w+)/g, (_match, name: string) => params?.[name] ?? '')}>{children}</a>
+	),
+}));
 vi.mock('@/features/organization/components/OrgPageLayout', () => ({
 	OrgPageLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
@@ -153,10 +158,10 @@ describe('UpgradesPage', () => {
 		});
 		const months = screen.getByRole('table', { name: 'Upcoming upgrades' });
 		expect(within(months).getByText('January 2027')).toBeTruthy();
-		expect(within(months).getByText('A blackout covers this month.')).toBeTruthy();
+		expect(within(months).getByText(/A blackout covers this month\./)).toBeTruthy();
 		expect(await screen.findByText('Acme Labs')).toBeTruthy();
 
-		expect(screen.getByText(/Only organization admins can move a date/)).toBeTruthy();
+		expect(screen.getByText(/needs permission to manage this organization's upgrades/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Move the/ })).toBeNull();
 	});
 
@@ -166,6 +171,11 @@ describe('UpgradesPage', () => {
 			'/UpgradeSchedule/',
 			({ params }) => ({ ...schedule, organizationId: params.organizationId }),
 		);
+		centralManager.on('get', '/Organization/org-b', () => ({
+			id: 'org-b',
+			name: 'Acme Labs',
+			clusters: [{ id: 'clu-elsewhere', name: 'Elsewhere' }],
+		}));
 		const view = renderPage();
 		expect(await screen.findByText('Staging')).toBeTruthy();
 
@@ -176,7 +186,7 @@ describe('UpgradesPage', () => {
 			</QueryClientProvider>,
 		);
 
-		expect(await screen.findByText('clu-elsewhere')).toBeTruthy();
+		expect(await screen.findByText('Elsewhere')).toBeTruthy();
 		expect(screen.queryByText('Staging')).toBeNull();
 	});
 
@@ -192,6 +202,7 @@ describe('UpgradesPage', () => {
 		fireEvent.click(await screen.findByRole('button', { name: 'Move the stage date earlier' }));
 		fireEvent.change(screen.getByLabelText('New stage date (UTC)'), { target: { value: '2026-12-07T16:00' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Move the stage date' }));
 
 		await waitFor(() => expect(bodies).toEqual([{ stageAt: '2026-12-07T16:00:00.000Z' }]));
 		await waitFor(() => expect(screen.queryByLabelText('New stage date (UTC)')).toBeNull());
@@ -209,6 +220,7 @@ describe('UpgradesPage', () => {
 		fireEvent.click(await screen.findByRole('button', { name: 'Move the production date earlier' }));
 		fireEvent.change(screen.getByLabelText('New production date (UTC)'), { target: { value: '2026-12-11T15:00' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Move the production date' }));
 
 		expect(await screen.findByText("The production date wasn't moved")).toBeTruthy();
 		expect(screen.getByText(/A date can move earlier only, never later than the slot's/)).toBeTruthy();
@@ -242,8 +254,8 @@ describe('UpgradesPage', () => {
 		});
 		renderPage();
 
-		const hold = await screen.findByRole('switch', { name: 'Hold on the current minor' });
-		expect(screen.getByText(/already chose its build, with the hold off/)).toBeTruthy();
+		const hold = await screen.findByRole('switch', { name: 'Stay on your current minor version' });
+		expect(screen.getByText(/already chose its build, with this off/)).toBeTruthy();
 		fireEvent.click(hold);
 
 		await waitFor(() => expect(bodies).toEqual([{ hold: true }]));
@@ -259,7 +271,7 @@ describe('UpgradesPage', () => {
 		);
 		renderPage();
 
-		fireEvent.click(await screen.findByRole('switch', { name: 'Hold on the current minor' }));
+		fireEvent.click(await screen.findByRole('switch', { name: 'Stay on your current minor version' }));
 
 		expect(await screen.findByText('This organization has no upgrade slot yet')).toBeTruthy();
 	});
@@ -268,7 +280,7 @@ describe('UpgradesPage', () => {
 		centralManager.on('get', '/UpgradeSchedule/', () => ({ ...schedule, track: 'conservative', hold: { on: true } }));
 		renderPage();
 
-		const hold = await screen.findByRole('switch', { name: 'Hold on the current minor' });
+		const hold = await screen.findByRole('switch', { name: 'Stay on your current minor version' });
 		expect(hold.hasAttribute('disabled')).toBe(true);
 		expect(hold.getAttribute('aria-checked')).toBe('true');
 	});
@@ -278,7 +290,7 @@ describe('UpgradesPage', () => {
 		centralManager.on('get', '/UpgradeSchedule/', () => ({ ...schedule, track: 'free', slot: null, upcoming: [] }));
 		renderPage();
 
-		expect(await screen.findByText(/only free clusters, which upgrade in rounds/)).toBeTruthy();
+		expect(await screen.findByText(/only free clusters\. They upgrade in rounds/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Move the/ })).toBeNull();
 	});
 
@@ -288,5 +300,169 @@ describe('UpgradesPage', () => {
 
 		expect(await screen.findByText("Automatic upgrades aren't on for this organization yet.")).toBeTruthy();
 		expect(centralManager.requests.map((request) => request.path)).toEqual(['/UpgradeSchedule/']);
+	});
+});
+
+describe('UpgradesPage, read as a customer', () => {
+	const row = cycle.clusters[0];
+	const withRows = (clusters: unknown[], extra: Record<string, unknown> = {}) =>
+		centralManager.on('get', '/UpgradeCycle/', () => [{ ...cycle, ...extra, clusters }]);
+
+	it('says the notice lead and the production gap central manager sends', async () => {
+		centralManager.on('get', '/UpgradeSchedule/', () => ({
+			...schedule,
+			noticeLeadBusinessDays: 3,
+			productionGapDays: 1,
+		}));
+		renderPage();
+
+		const summary = await screen.findByText(/the second Tuesday of each month, 15:00 UTC/);
+		expect(summary.textContent).toMatch(/production clusters 1 working day \(Monday to Thursday\) later/);
+		expect(summary.textContent).toMatch(/A notice goes out 3 business days \(Monday to Friday\) before/);
+	});
+
+	it('says nothing about the notice lead or the production gap when central manager leaves them out', async () => {
+		renderPage();
+
+		const summary = await screen.findByText(/the second Tuesday of each month, 15:00 UTC/);
+		expect(summary.textContent).toMatch(/production clusters after them/);
+		expect(summary.textContent).not.toMatch(/business day|working day|15:00 to 23:00/);
+	});
+
+	it('never shows a skipped or failed upgrade as a version change, and labels what each time means', async () => {
+		withRows([
+			{ ...row, status: 'skipped', toVersion: '5.6.2', reason: 'Its stage cluster had not finished upgrading.' },
+			{
+				...row,
+				id: 'cup-3',
+				clusterId: 'clu-gone',
+				role: 'production',
+				toVersion: '5.6.2',
+				status: 'failed',
+				startedAt: '2026-12-10T15:02:00.000Z',
+				finishedAt: '2026-12-10T15:40:00.000Z',
+				reason: 'An upgraded instance did not pass its health checks; Harper staff are looking at it.',
+			},
+		], { status: 'production' });
+		renderPage();
+
+		const table = await screen.findByRole('table', { name: 'Clusters in this upgrade' });
+		expect(within(table).queryByText(/→/)).toBeNull();
+		expect(within(table).getAllByText('Target 5.6.2')).toHaveLength(2);
+		expect(within(table).getByText('Stayed on 5.6.1')).toBeTruthy();
+		expect(within(table).getByText('Skipped')).toBeTruthy();
+		expect(within(table).getByText('Was scheduled')).toBeTruthy();
+		expect(within(table).getByText('Failed')).toBeTruthy();
+		expect(within(table).getByText('Ended')).toBeTruthy();
+		// A cluster the organization no longer has reads as that, never as its ID.
+		expect(within(table).getByText('A cluster no longer in this organization')).toBeTruthy();
+		expect(within(table).queryByText('clu-gone')).toBeNull();
+		expect(within(table).getByRole('link', { name: 'Staging' }).getAttribute('href')).toBe('/org-a/clu-stage');
+	});
+
+	it("shows why a cycle or a month is skipped in customer words, not central manager's stored text", async () => {
+		withRows([], {
+			status: 'production',
+			skipReason: 'Its production time passed while automatic upgrades were off or Central Manager was down.',
+		});
+		centralManager.on('get', '/UpgradeSchedule/', () => ({
+			...schedule,
+			upcoming: [
+				...schedule.upcoming,
+				{ month: '2027-02', skipReason: 'A blackout covers the stage day for the rest of the month.' },
+			],
+		}));
+		renderPage();
+
+		expect(
+			await screen.findByText(/The upgrade time passed while Harper's automatic upgrades were not running\./),
+		).toBeTruthy();
+		const months = screen.getByRole('table', { name: 'Upcoming upgrades' });
+		expect(within(months).getByText(/A period without automatic upgrades covers the rest of the month\./)).toBeTruthy();
+		expect(screen.queryByText(/Central Manager|stage day/)).toBeNull();
+	});
+
+	it('says clusters join an upgrade when it starts, not that there are none, before the stage step', async () => {
+		withRows([], { status: 'notified' });
+		renderPage();
+
+		expect(await screen.findByText('Clusters are added to this upgrade when it starts.')).toBeTruthy();
+		expect(screen.queryByText(/No cluster is in this upgrade/)).toBeNull();
+	});
+
+	it('asks before moving a date, showing the current and the proposed time in UTC', async () => {
+		auth.value = asRole('admin');
+		const bodies: unknown[] = [];
+		centralManager.on('patch', `/UpgradeCycle/${nextCycle.id}`, ({ body }) => {
+			bodies.push(body);
+			return cycle;
+		});
+		renderPage();
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Move the stage date earlier' }));
+		const move = screen.getByRole('button', { name: 'Move' });
+		// The date the form starts from is the current one: moving it there changes nothing.
+		expect(move.hasAttribute('disabled')).toBe(true);
+		fireEvent.change(screen.getByLabelText('New stage date (UTC)'), { target: { value: '2026-12-07T16:00' } });
+		fireEvent.click(move);
+
+		const dialog = await screen.findByRole('alertdialog', { name: 'Move the stage upgrade earlier?' });
+		expect(within(dialog).getByText('Tue, Dec 8, 2026, 15:00 UTC')).toBeTruthy();
+		expect(within(dialog).getByText('Mon, Dec 7, 2026, 16:00 UTC')).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(bodies).toEqual([]);
+	});
+
+	it('keeps the clusters on screen when a refresh fails, says so, and retries', async () => {
+		queryClient.setQueryDefaults(['upgrade-cycles'], { retry: false });
+		renderPage();
+		expect(await screen.findByRole('link', { name: 'Staging' })).toBeTruthy();
+
+		centralManager.on('get', '/UpgradeCycle/', () => refuse(502, 'Bad gateway'));
+		await queryClient.refetchQueries({ queryKey: ['upgrade-cycles'] });
+
+		expect(await screen.findByText(/Couldn't refresh the clusters in this upgrade/)).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Staging' })).toBeTruthy();
+		withRows(cycle.clusters.slice(0, 1));
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(screen.queryByText(/Couldn't refresh/)).toBeNull());
+	});
+
+	it('names who changed the hold, never by their user ID', async () => {
+		auth.value = {
+			user: {
+				id: 'usr-1',
+				fabricRole: 'least_privileged',
+				roles: { 'org-a': { organizationName: 'Acme', role: 'admin', permission: { super_user: true } } },
+			},
+			isLoading: false,
+		};
+		centralManager.on('get', '/UpgradeSchedule/', () => ({
+			...schedule,
+			track: 'conservative',
+			hold: { on: true, by: 'usr-2', at: '2026-11-20T10:00:00.000Z' },
+		}));
+		centralManager.on('get', '/OrganizationRole/org-a', () => [
+			{ roleName: 'admin', users: [{ id: 'usr-2', firstname: 'Taylor', lastname: 'Ng', email: 'taylor@example.com' }] },
+		]);
+		renderPage();
+
+		expect(await screen.findByText(/Turned on by Taylor Ng/)).toBeTruthy();
+		expect(screen.queryByText(/usr-2/)).toBeNull();
+	});
+
+	it("describes who changed the hold to a member who can't see the organization's members", async () => {
+		centralManager.on('get', '/UpgradeSchedule/', () => ({
+			...schedule,
+			track: 'conservative',
+			hold: { on: true, by: 'usr-2', at: '2026-11-20T10:00:00.000Z' },
+		}));
+		renderPage();
+
+		expect(await screen.findByText('an organization admin or Harper staff')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Copy the user ID' })).toBeTruthy();
+		expect(screen.queryByText(/usr-2/)).toBeNull();
+		expect(centralManager.requests.some((request) => request.path === '/OrganizationRole/org-a')).toBe(false);
 	});
 });

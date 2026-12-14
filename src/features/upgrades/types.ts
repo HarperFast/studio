@@ -1,5 +1,6 @@
 // The nested parts of central manager's customer upgrade routes, which its OpenAPI document leaves as bare objects.
-// Written from the route doc blocks at central-manager 4b0ee8b1 (src/resources/upgrades/, src/lib/upgrades/customer.js).
+// Written from the route doc blocks at central-manager 4b0ee8b1 (src/resources/upgrades/, src/lib/upgrades/customer.js),
+// with the two schedule fields 108f30951 added.
 
 type UpgradeTrack = 'standard' | 'conservative' | 'free';
 
@@ -80,6 +81,13 @@ export interface UpgradeSchedule {
 	hold: UpgradeHold | null;
 	/** `null` for an organization with only free clusters, which upgrades in rounds. */
 	slot: UpgradeSlot | null;
+	/**
+	 * Business days (Monday to Friday) before a slot's stage date that its notice goes out. Central manager sends it
+	 * from 108f30951 (central-manager#1280); an older one leaves it out.
+	 */
+	noticeLeadBusinessDays?: number;
+	/** Working days (Monday to Thursday) from a slot's stage date to its production date; as optional. */
+	productionGapDays?: number;
 	nextCycle: NextCycle | null;
 	upcoming: UpcomingMonth[];
 	blackouts: UpgradeBlackout[];

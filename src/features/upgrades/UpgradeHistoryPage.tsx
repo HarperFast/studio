@@ -1,16 +1,13 @@
 import { ServerRefusal } from '@/components/ServerRefusal';
-import { Badge } from '@/components/ui/badge';
+import { ShowMore, useShownCount } from '@/components/ShowMore';
+import { isStale, StaleNotice } from '@/components/StaleNotice';
+import { ReadableTable } from '@/components/ui/readableTable';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
-import {
-	describeRole,
-	describeSource,
-	describeVersions,
-	formatUtc,
-	UPGRADE_STATUS_LABELS,
-} from '@/features/upgrades/format';
+import { StatusCell, VersionCell, WhenCell } from '@/features/upgrades/components/UpgradeCells';
+import { describeRole, describeSource } from '@/features/upgrades/format';
 import { useUpgradesAvailable } from '@/features/upgrades/hooks';
 import { clusterUpgradesQueryOptions, upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
 import type { ClusterUpgrade } from '@/features/upgrades/types';
@@ -19,13 +16,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
-const STATUS_VARIANT: Partial<Record<ClusterUpgrade['status'], 'success' | 'destructive' | 'warning' | 'outline'>> = {
-	done: 'success',
-	failed: 'destructive',
-	running: 'warning',
-	skipped: 'outline',
-	missed: 'outline',
-};
+const HISTORY_ROWS_STEP = 25;
 
 /**
  * Every Harper version change central manager recorded for the cluster, newest first: monthly upgrades, urgent fixes,
@@ -40,20 +31,47 @@ export function UpgradeHistoryPage() {
 	const gate = useQuery(upgradeScheduleQueryOptions(gateOrganizationId));
 	const available = useUpgradesAvailable(gateOrganizationId) && !clusterIsSelfManaged(cluster);
 	const history = useQuery(clusterUpgradesQueryOptions(clusterId, available));
+	const retry = () => void history.refetch();
 
 	let content: ReactNode;
 	if (gate.isPending || (available && history.isPending)) {
-		content = <Skeleton className="h-48 w-full" />;
+		content = <Skeleton role="status" aria-label="Loading the upgrade history" className="h-48 w-full" />;
 	} else if (!available && gate.error) {
-		content = <ServerRefusal title="Automatic upgrades couldn't be checked" error={gate.error} />;
+		content = (
+			<ServerRefusal
+				title="Automatic upgrades couldn't be checked"
+				error={gate.error}
+				onRetry={() => void gate.refetch()}
+				retrying={gate.isFetching}
+			/>
+		);
 	} else if (!available || history.data === null) {
 		content = <p className="text-sm text-muted-foreground">Upgrade history isn't available for this cluster.</p>;
-	} else if (history.isError) {
-		content = <ServerRefusal title="The upgrade history couldn't be loaded" error={history.error} />;
-	} else if (!history.data || history.data.length === 0) {
-		content = <p className="text-sm text-muted-foreground">No upgrades are recorded for this cluster yet.</p>;
+	} else if (history.data === undefined) {
+		content = (
+			<ServerRefusal
+				title="The upgrade history couldn't be loaded"
+				error={history.error}
+				onRetry={retry}
+				retrying={history.isFetching}
+			/>
+		);
 	} else {
-		content = <HistoryTable upgrades={history.data} />;
+		content = (
+			<div className="space-y-3">
+				{isStale(history) && (
+					<StaleNotice
+						what="the upgrade history"
+						readAt={history.dataUpdatedAt}
+						onRetry={retry}
+						retrying={history.isFetching}
+					/>
+				)}
+				{history.data.length === 0
+					? <p className="text-sm text-muted-foreground">No upgrades are recorded for this cluster yet.</p>
+					: <HistoryTable upgrades={history.data} />}
+			</div>
+		);
 	}
 
 	return (
@@ -61,7 +79,7 @@ export function UpgradeHistoryPage() {
 			<div className="mb-6">
 				<h1 className="text-2xl font-light">Upgrade History</h1>
 				<p className="text-sm text-muted-foreground">
-					Each Harper version change of this cluster: the versions, when, why it ran and how it ended.
+					Each Harper version change of this cluster, newest first: the versions, when, why it ran and how it ended.
 				</p>
 			</div>
 			{content}
@@ -70,34 +88,41 @@ export function UpgradeHistoryPage() {
 }
 
 function HistoryTable({ upgrades }: { upgrades: ClusterUpgrade[] }) {
+	const [shown, showMore] = useShownCount(HISTORY_ROWS_STEP);
 	return (
-		<Table aria-label="Upgrade history">
-			<TableHeader>
-				<TableRow>
-					<TableHead>When</TableHead>
-					<TableHead>Harper</TableHead>
-					<TableHead>Why</TableHead>
-					<TableHead>Outcome</TableHead>
-				</TableRow>
-			</TableHeader>
-			<TableBody>
-				{upgrades.map((upgrade) => (
-					<TableRow key={upgrade.id}>
-						<TableCell>{formatUtc(upgrade.finishedAt ?? upgrade.startedAt ?? upgrade.scheduledAt)}</TableCell>
-						<TableCell>{describeVersions(upgrade)}</TableCell>
-						<TableCell>
-							{describeSource(upgrade.source)}
-							{upgrade.role && <span className="text-muted-foreground">{` · ${describeRole(upgrade.role)}`}</span>}
-						</TableCell>
-						<TableCell className="whitespace-normal">
-							<Badge variant={STATUS_VARIANT[upgrade.status] ?? 'secondary'}>
-								{UPGRADE_STATUS_LABELS[upgrade.status] ?? upgrade.status}
-							</Badge>
-							{upgrade.reason && <p className="mt-1 text-xs text-muted-foreground">{upgrade.reason}</p>}
-						</TableCell>
+		<>
+			<ReadableTable label="Upgrade history">
+				<TableHeader>
+					<TableRow>
+						<TableHead>Time (UTC)</TableHead>
+						<TableHead>Harper version</TableHead>
+						<TableHead>Why</TableHead>
+						<TableHead>Outcome</TableHead>
 					</TableRow>
-				))}
-			</TableBody>
-		</Table>
+				</TableHeader>
+				<TableBody>
+					{upgrades.slice(0, shown).map((upgrade) => (
+						<TableRow key={upgrade.id}>
+							<TableCell>
+								<WhenCell upgrade={upgrade} />
+							</TableCell>
+							<TableCell>
+								<VersionCell upgrade={upgrade} />
+							</TableCell>
+							<TableCell className="min-w-40 whitespace-normal">
+								{describeSource(upgrade.source)}
+								{upgrade.role && (
+									<span className="block text-xs text-muted-foreground">{describeRole(upgrade.role)}</span>
+								)}
+							</TableCell>
+							<TableCell className="min-w-56 whitespace-normal">
+								<StatusCell upgrade={upgrade} />
+							</TableCell>
+						</TableRow>
+					))}
+				</TableBody>
+			</ReadableTable>
+			<ShowMore shown={shown} total={upgrades.length} step={HISTORY_ROWS_STEP} noun="upgrades" onMore={showMore} />
+		</>
 	);
 }

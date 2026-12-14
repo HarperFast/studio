@@ -4,7 +4,7 @@
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StageLinkPage } from './StageLinkPage';
@@ -19,7 +19,12 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
 	useCloudAuth: () => auth.value,
 }));
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: 'org-a', clusterId: 'clu-stage' }) }));
+vi.mock('@tanstack/react-router', () => ({
+	useParams: () => ({ organizationId: 'org-a', clusterId: 'clu-stage' }),
+	Link: ({ children, to, params }: { children?: ReactNode; to: string; params?: Record<string, string> }) => (
+		<a href={to.replace(/\$(\w+)/g, (_match, name: string) => params?.[name] ?? '')}>{children}</a>
+	),
+}));
 vi.mock('@/features/cluster/components/ClusterContentWithSubNavMenu', () => ({
 	ClusterContentWithSubNavMenu: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
@@ -29,7 +34,11 @@ const asRole = (role: string) => ({
 	isLoading: false,
 });
 const production = { id: 'clu-prod', name: 'Production', organizationId: 'org-b', organizationName: 'Acme Labs' };
-let links: { production: typeof production | null; stage: null } = { production: null, stage: null };
+const ownProduction = { id: 'clu-live', name: 'Live', organizationId: 'org-a', organizationName: 'Acme' };
+let links: { production: typeof production | null; stage: typeof production | null } = {
+	production: null,
+	stage: null,
+};
 
 function renderPage() {
 	return render(
@@ -47,6 +56,7 @@ beforeEach(() => {
 	auth.value = asRole('admin');
 	links = { production: null, stage: null };
 	centralManager.on('get', '/UpgradeSchedule/', () => ({ organizationId: 'org-a', track: 'standard', upcoming: [] }));
+	centralManager.on('get', '/Cluster/clu-stage', () => ({ id: 'clu-stage', name: 'Staging', organizationId: 'org-a' }));
 	centralManager.on('get', '/Cluster/clu-stage/linkedClusters', () => links);
 	centralManager.on('get', '/Cluster/clu-stage/linkableClusters', () => [
 		{ id: 'clu-other', name: 'Other', organizationId: 'org-a', organizationName: 'Acme', available: false },
@@ -65,14 +75,24 @@ describe('StageLinkPage', () => {
 		});
 		renderPage();
 
-		expect(await screen.findByText("This cluster isn't a stage cluster.")).toBeTruthy();
+		expect(await screen.findByText("Staging isn't a stage cluster.")).toBeTruthy();
 		await screen.findByRole('option', { name: 'Production' });
-		expect((screen.getByRole('option', { name: 'Other (already linked)' }) as HTMLOptionElement).disabled).toBe(true);
+		expect(
+			(screen.getByRole('option', { name: 'Other (already a stage cluster or has one)' }) as HTMLOptionElement)
+				.disabled,
+		).toBe(true);
 		fireEvent.change(select(), { target: { value: 'clu-prod' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Set the stage link?' });
+		expect(dialog.textContent).toContain('Staging will take each automatic upgrade first, and Production in Acme Labs');
+		expect(bodies).toEqual([]);
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Save the stage link' }));
 
-		expect(await screen.findByText('This cluster upgrades before Production (Acme Labs).')).toBeTruthy();
+		const current = await screen.findByRole('region', { name: 'Current stage link' });
+		await waitFor(() => expect(current.textContent).toBe('Staging upgrades before Production in Acme Labs.'));
 		expect(bodies).toEqual([{ upgradeBeforeClusterId: 'clu-prod' }]);
+		// Not a member of the linked organization: its cluster is named, not linked.
+		expect(within(current).queryByRole('link')).toBeNull();
 	});
 
 	it('clears the link with null', async () => {
@@ -86,8 +106,12 @@ describe('StageLinkPage', () => {
 		renderPage();
 
 		fireEvent.click(await screen.findByRole('button', { name: 'Clear the stage link' }));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Clear the stage link?' });
+		expect(dialog.textContent).toContain('Staging stops upgrading before Production');
+		expect(bodies).toEqual([]);
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Clear the stage link' }));
 
-		expect(await screen.findByText("This cluster isn't a stage cluster.")).toBeTruthy();
+		expect(await screen.findByText("Staging isn't a stage cluster.")).toBeTruthy();
 		expect(bodies).toEqual([{ upgradeBeforeClusterId: null }]);
 	});
 
@@ -98,6 +122,7 @@ describe('StageLinkPage', () => {
 		await screen.findByRole('option', { name: 'Production' });
 		fireEvent.change(select(), { target: { value: 'clu-prod' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Save the stage link' }));
 
 		expect(await screen.findByText('Cluster clu-prod already has a stage cluster')).toBeTruthy();
 	});
@@ -114,8 +139,10 @@ describe('StageLinkPage', () => {
 		links = { production, stage: null };
 		renderPage();
 
-		expect(await screen.findByText('This cluster upgrades before Production (Acme Labs).')).toBeTruthy();
-		expect(screen.getByText('Only organization admins can set or clear the stage link.')).toBeTruthy();
+		const current = await screen.findByRole('region', { name: 'Current stage link' });
+		await waitFor(() => expect(current.textContent).toBe('Staging upgrades before Production in Acme Labs.'));
+		expect(screen.getByText('Setting or clearing the stage link needs permission to update this cluster.'))
+			.toBeTruthy();
 		expect(centralManager.requests.some((request) => request.path.endsWith('/linkableClusters'))).toBe(false);
 	});
 
@@ -128,5 +155,70 @@ describe('StageLinkPage', () => {
 			expect(centralManager.requests.some((request) => request.path.endsWith('/upgrades/'))).toBe(false)
 		);
 		expect(centralManager.requests.some((request) => request.path.endsWith('Clusters'))).toBe(false);
+	});
+
+	it('names the old and the new pairing before replacing a link, and links a cluster the reader can open', async () => {
+		links = { production: ownProduction, stage: null };
+		renderPage();
+
+		const current = await screen.findByRole('region', { name: 'Current stage link' });
+		await waitFor(() =>
+			expect(within(current).getByRole('link', { name: 'Live' }).getAttribute('href')).toBe('/org-a/clu-live')
+		);
+		await screen.findByRole('option', { name: 'Production' });
+		fireEvent.change(select(), { target: { value: 'clu-prod' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		const dialog = await screen.findByRole('alertdialog', { name: 'Replace the stage link?' });
+		expect(dialog.textContent).toContain('Production in Acme Labs');
+		expect(dialog.textContent).toContain('It replaces the link to Live');
+	});
+
+	it('keeps two linked organizations with one name apart', async () => {
+		centralManager.on('get', '/Cluster/clu-stage/linkableClusters', () => [
+			{ id: 'clu-1', name: 'One', organizationId: 'org-b', organizationName: 'Acme Labs', available: true },
+			{ id: 'clu-2', name: 'Two', organizationId: 'org-c', organizationName: 'Acme Labs', available: true },
+		]);
+		renderPage();
+
+		await screen.findByRole('option', { name: 'One' });
+		const groups = [...select().querySelectorAll('optgroup')].map((group) => group.label);
+		expect(groups).toEqual(['Acme Labs (1)', 'Acme Labs (2)']);
+	});
+
+	it('says why no cluster can be chosen instead of offering an empty choice', async () => {
+		centralManager.on('get', '/Cluster/clu-stage/linkableClusters', () => [
+			{ id: 'clu-other', name: 'Other', organizationId: 'org-a', organizationName: 'Acme', available: false },
+		]);
+		renderPage();
+
+		expect(
+			await screen.findByText(/No cluster can be linked right now: each other cluster is already a stage cluster/),
+		).toBeTruthy();
+		expect(screen.queryByRole('combobox')).toBeNull();
+	});
+
+	it('explains that a cluster with a stage cluster of its own cannot be one', async () => {
+		links = { production: null, stage: { ...ownProduction, id: 'clu-pre', name: 'Preview' } };
+		renderPage();
+
+		expect(await screen.findByText(/Staging has a stage cluster of its own, Preview, so it can't be a stage/))
+			.toBeTruthy();
+		expect(screen.queryByRole('combobox')).toBeNull();
+	});
+
+	it('keeps the link on screen when a refresh fails, and offers no change until it reads again', async () => {
+		queryClient.setQueryDefaults(['cluster-links'], { retry: false });
+		links = { production, stage: null };
+		renderPage();
+		const current = await screen.findByRole('region', { name: 'Current stage link' });
+		await screen.findByRole('button', { name: 'Clear the stage link' });
+
+		centralManager.on('get', '/Cluster/clu-stage/linkedClusters', () => refuse(502, 'Bad gateway'));
+		await queryClient.refetchQueries({ queryKey: ['cluster-links'] });
+
+		expect(await screen.findByText(/Couldn't refresh the stage link/)).toBeTruthy();
+		expect(current.textContent).toContain('Production');
+		expect(screen.queryByRole('button', { name: 'Clear the stage link' })).toBeNull();
 	});
 });

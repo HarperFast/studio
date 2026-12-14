@@ -1,12 +1,15 @@
 import { ServerRefusal } from '@/components/ServerRefusal';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { formatUtc } from '@/features/upgrades/format';
+import { UnresolvedReference } from '@/components/UnresolvedReference';
+import { UtcTime } from '@/components/UtcTime';
 import { setConservativeHold } from '@/features/upgrades/mutations';
-import { upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
+import { organizationMemberNamesQueryOptions, upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
 import type { NextCycle, UpgradeHold } from '@/features/upgrades/types';
+import { useCloudAuth } from '@/hooks/useAuth';
+import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { errorStatus } from '@/lib/errorStatus';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId } from 'react';
 
 /**
@@ -37,34 +40,67 @@ export function ConservativeHold({
 	});
 	const on = hold?.on === true;
 	const keptMinors = cycle?.hold?.minors ? Object.values(cycle.hold.minors) : [];
+	// The build a cycle takes is chosen when it starts; one already chosen keeps the hold it chose with.
+	const appliesFrom = cycle?.pins ? 'the upgrade after this one' : 'the next upgrade';
 
 	return (
 		<>
 			<div className="flex items-center gap-3">
 				<Switch
 					id={id}
-					checked={on}
+					checked={change.isPending ? change.variables : on}
 					disabled={!canManage || change.isPending}
 					onCheckedChange={(next) => change.mutate(next)}
 				/>
-				<Label htmlFor={id}>Hold on the current minor</Label>
+				<Label htmlFor={id}>Stay on your current minor version</Label>
+				<span role="status" className="text-xs text-muted-foreground">
+					{change.isPending ? 'Saving…' : change.isSuccess ? `Saved. It applies from ${appliesFrom}.` : ''}
+				</span>
 			</div>
 			<p className="text-muted-foreground">
-				While the hold is on, your clusters stay on the Harper minor they run and take its patches, never more than one
-				minor behind the newest recommended build. With it off, each upgrade takes the newest recommended build.
+				While this is on, your clusters stay on the Harper minor version they run and take its patches, never more than
+				one minor version behind the newest recommended build. With it off, each upgrade takes the newest recommended
+				build. A change applies from {appliesFrom}.
 			</p>
 			{cycle?.pins && (
 				<p>
-					This month's upgrade already chose its build, with the hold {cycle.hold?.on ? 'on' : 'off'}
-					{keptMinors.length > 0 && ` (kept to ${keptMinors.join(', ')})`}. A change now applies from the next upgrade.
+					This month's upgrade already chose its build, with this {cycle.hold?.on ? 'on' : 'off'}
+					{keptMinors.length > 0 && ` (kept to ${keptMinors.join(', ')})`}.
 				</p>
 			)}
 			{hold?.by && (
 				<p className="text-xs text-muted-foreground">
-					Turned {on ? 'on' : 'off'} by {hold.by}, {formatUtc(hold.at)}.
+					Turned {on ? 'on' : 'off'} by <HoldActor organizationId={organizationId} userId={hold.by} />
+					{hold.at && (
+						<>
+							, <UtcTime value={hold.at} />
+						</>
+					)}
+					.
 				</p>
 			)}
-			{change.isError && <ServerRefusal title="The hold wasn't changed" error={change.error} />}
+			{change.isError && <ServerRefusal title="The setting wasn't changed" error={change.error} />}
 		</>
+	);
+}
+
+/**
+ * Who changed the hold. Central manager records the user's ID; only an admin of the organization or Harper staff can
+ * change it, so that is what a reader who cannot see the organization's members reads.
+ */
+function HoldActor({ organizationId, userId }: { organizationId: string; userId: string }) {
+	const { user } = useCloudAuth();
+	const { view: canViewMembers } = useOrganizationRolePermissions(organizationId);
+	const self = user?.id === userId;
+	const { data: names } = useQuery(organizationMemberNamesQueryOptions(organizationId, canViewMembers && !self));
+	if (self) { return <>you</>; }
+	const name = names?.get(userId);
+	if (name) { return <>{name}</>; }
+	return (
+		<UnresolvedReference
+			label={names ? 'Harper staff or a former member' : 'an organization admin or Harper staff'}
+			kind="user"
+			reference={userId}
+		/>
 	);
 }

@@ -72,7 +72,9 @@ export function upgradeCyclesQueryOptions(organizationId: string | undefined, cy
 			try {
 				const { data } = await apiClient.get('/UpgradeCycle/', { params: { organizationId }, signal });
 				// Not a 404, so not "off": an answer the page cannot read.
-				if (!Array.isArray(data)) { throw new Error('The upgrade cycles came back in a form Studio cannot read.'); }
+				if (!Array.isArray(data)) {
+					throw new Error("The answer wasn't in a form Studio recognizes. Try again in a few minutes.");
+				}
 				return data.filter(isRecord).map((cycle) => ({
 					...(cycle as unknown as UpgradeCycle),
 					clusters: Array.isArray(cycle.clusters)
@@ -139,7 +141,9 @@ async function fetchLinkableClusters(clusterId: string) {
 	const { data } = await apiClient.get(
 		`/Cluster/${encodeURIComponent(clusterId)}/linkableClusters` as '/Cluster/{id}/linkableClusters',
 	);
-	return Array.isArray(data) ? data.filter((cluster) => typeof cluster?.id === 'string') : [];
+	return Array.isArray(data)
+		? data.filter((cluster): cluster is typeof cluster & { id: string } => typeof cluster?.id === 'string')
+		: [];
 }
 
 export function linkableClustersQueryOptions(clusterId: string | undefined, enabled: boolean) {
@@ -151,12 +155,42 @@ export function linkableClustersQueryOptions(clusterId: string | undefined, enab
 	});
 }
 
+/**
+ * The organization's members by user ID, as a name to show for who changed something (central manager records the
+ * user ID). Its own key and quiet: a reader without access to the organization's roles falls back to a description.
+ */
+export function organizationMemberNamesQueryOptions(organizationId: string, enabled: boolean) {
+	return queryOptions({
+		queryKey: ['organization-member-names', organizationId],
+		queryFn: async (): Promise<Map<string, string>> => {
+			const { data } = await apiClient.get(`/OrganizationRole/${organizationId}` as '/OrganizationRole/');
+			const names = new Map<string, string>();
+			for (const role of Array.isArray(data) ? data : []) {
+				for (const member of Array.isArray(role?.users) ? role.users : []) {
+					if (typeof member?.id !== 'string') { continue; }
+					const name = [member.firstname, member.lastname].filter(Boolean).join(' ').trim();
+					names.set(member.id, name || member.email || '');
+				}
+			}
+			return names;
+		},
+		enabled,
+		retry: false,
+		staleTime: 5 * 60_000,
+		meta: { quietErrors: true },
+	});
+}
+
 export function organizationLinksQueryOptions(organizationId: string | undefined, enabled: boolean) {
 	return queryOptions({
 		queryKey: ['organization-links', organizationId ?? ''],
 		queryFn: async () => {
 			const { data } = await apiClient.get('/OrganizationLink/', { params: { organizationId } });
-			return Array.isArray(data) ? data.filter((link) => typeof link?.organizationId === 'string') : [];
+			return Array.isArray(data)
+				? data.filter((link): link is typeof link & { organizationId: string } =>
+					typeof link?.organizationId === 'string'
+				)
+				: [];
 		},
 		enabled: !!organizationId && enabled,
 		meta: { quietErrors: true },
