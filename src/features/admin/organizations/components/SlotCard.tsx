@@ -78,7 +78,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 						</>
 					)}
 			</CardContent>
-			{editing && canManage && track !== undefined && slot !== undefined && (
+			{editing && canManage && !(isError && refusedOutright(error)) && track !== undefined && slot !== undefined && (
 				<SlotDialog
 					organizationId={organizationId}
 					track={track}
@@ -147,7 +147,7 @@ function SlotDetails({ organizationId, slot, canManage }: {
 	);
 }
 
-function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
+function SlotDialog({ organizationId, track: openedTrack, slot: current, hours, onClose }: {
 	organizationId: string;
 	track: string;
 	slot: UpgradeSlot | null;
@@ -157,6 +157,7 @@ function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 	// The slot as the dialog opened on: a refresh while it is open must not turn another operator's move into one
 	// this save reverts.
 	const [slot] = useState(current);
+	const [track] = useState(openedTrack);
 	const trackWeeks = weeksOfTrack(track);
 	const weeks = slot && !trackWeeks.includes(slot.week) ? [...trackWeeks, slot.week].sort() : trackWeeks;
 	const [draft, setDraft] = useState<SlotDraft>(() => ({
@@ -178,9 +179,7 @@ function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 			onClose();
 			return;
 		}
-		mutation.mutate(withSession({ organizationId, openedWith: slot, openedTrack: track, ...change }), {
-			onSuccess: onClose,
-		});
+		mutation.mutate(withSession({ organizationId, openedWith: slot, ...change }), { onSuccess: onClose });
 	};
 
 	return (

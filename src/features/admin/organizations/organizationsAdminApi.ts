@@ -21,6 +21,14 @@ const TRACK_WEEKS: Record<string, readonly number[]> = { standard: [1, 2, 3, 4],
 export const weeksOfTrack = (track: string) =>
 	Object.hasOwn(TRACK_WEEKS, track) ? TRACK_WEEKS[track] : TRACK_WEEKS.standard;
 
+/** A path segment for an organization id; `.` and `..` would be resolved away by the browser into another route. */
+function organizationSegment(organizationId: string) {
+	if (organizationId === '.' || organizationId === '..') {
+		throw new Error(`${organizationId} is not an organization id.`);
+	}
+	return encodeURIComponent(organizationId);
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -35,7 +43,7 @@ interface AdminOrganization {
 
 async function getAdminOrganization(organizationId: string, signal?: AbortSignal): Promise<AdminOrganization> {
 	const { data } = await apiClient.get(
-		`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
+		`/Admin/Organization/${organizationSegment(organizationId)}` as '/Admin/Organization/{id}',
 		{ signal },
 	);
 	if (!isRecord(data) || typeof data.id !== 'string') {
@@ -83,7 +91,7 @@ function toSlot(data: unknown): UpgradeSlot {
 async function getUpgradeSlot(organizationId: string, signal?: AbortSignal): Promise<UpgradeSlot | null> {
 	try {
 		const { data } = await apiClient.get(
-			`/Admin/UpgradeSchedule/${encodeURIComponent(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
+			`/Admin/UpgradeSchedule/${organizationSegment(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
 			{ signal },
 		);
 		return toSlot(data);
@@ -114,7 +122,7 @@ export function organizationLinksQueryOptions(organizationId: string) {
 		queryKey: [...organizationsQueryPrefix, organizationId, 'links'],
 		queryFn: async ({ signal }) => {
 			const { data } = await apiClient.get(
-				`/OrganizationLink/?organizationId=${encodeURIComponent(organizationId)}` as '/OrganizationLink/',
+				`/OrganizationLink/?organizationId=${organizationSegment(organizationId)}` as '/OrganizationLink/',
 				{ signal },
 			);
 			if (!Array.isArray(data)) {
@@ -141,8 +149,6 @@ interface SlotChange extends OrganizationWrite {
 	track?: string;
 	/** For a slot edit, the slot the editor opened on (`null`: none), checked against a fresh read first. */
 	openedWith?: UpgradeSlot | null;
-	/** For a plain slot edit, the track whose weeks the editor offered. */
-	openedTrack?: string;
 }
 
 /** An answer that is not the record written leaves the outcome unknown, not a success. */
@@ -163,25 +169,23 @@ const linkId = (organizationIds: string[]) => [...organizationIds].sort().join('
 async function assertSlotUnchanged(organizationId: string, change: SlotChange, openedWith: UpgradeSlot | null) {
 	const latest = await getUpgradeSlot(organizationId);
 	assertSameSession(change.session);
-	if (!openedWith || !latest) {
-		if (openedWith !== latest) {
-			throw new WriteNotSent('The slot changed since this editor opened. Close it and open it again to see it.');
-		}
-		return;
+	if (!openedWith !== !latest) {
+		throw new WriteNotSent('The slot changed since this editor opened. Close it and open it again to see it.');
 	}
 	for (const field of SLOT_FIELDS) {
-		if (change[field] !== undefined && latest[field] !== openedWith[field]) {
+		if (openedWith && latest && change[field] !== undefined && latest[field] !== openedWith[field]) {
 			throw new WriteNotSent(
 				`${field} was changed to ${latest[field]} since this editor opened. Close it and open it again.`,
 			);
 		}
 	}
-	if (change.week !== undefined && change.openedTrack !== undefined) {
+	// A plain slot edit keeps its track, so the week it sets must be one that track allows now; a move names its track.
+	if (change.week !== undefined && change.track === undefined) {
 		const track = (await getAdminOrganization(organizationId)).upgradeTrack || 'standard';
 		assertSameSession(change.session);
-		if (track !== change.openedTrack) {
+		if (!weeksOfTrack(track).includes(change.week)) {
 			throw new WriteNotSent(
-				`The organization moved to the ${track} track since this editor opened. Close it and open it again.`,
+				`The ${track} track does not upgrade in week ${change.week}; the organization may have moved since this editor opened.`,
 			);
 		}
 	}
@@ -199,14 +203,14 @@ export function useChangeUpgradeSlotMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, SlotChange>({
 		mutationFn: async (variables) => {
-			const { session, organizationId, openedWith, openedTrack: _openedTrack, ...change } = variables;
+			const { session, organizationId, openedWith, ...change } = variables;
 			assertSameSession(session);
 			if (openedWith !== undefined) {
 				await assertSlotUnchanged(organizationId, variables, openedWith);
 				assertSameSession(session);
 			}
 			const { data } = await apiClient.patch(
-				`/Admin/UpgradeSchedule/${encodeURIComponent(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
+				`/Admin/UpgradeSchedule/${organizationSegment(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
 				change,
 			);
 			return confirmed(data, 'slot change', organizationId);
@@ -228,7 +232,7 @@ export function useChangeUnslottedTrackMutation() {
 		mutationFn: async ({ session, organizationId, upgradeTrack }) => {
 			assertSameSession(session);
 			const { data }: { data: unknown } = await apiClient.patch(
-				`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
+				`/Admin/Organization/${organizationSegment(organizationId)}` as '/Admin/Organization/{id}',
 				{ upgradeTrack },
 			);
 			// Central manager answers with the fields it patched.
@@ -267,12 +271,13 @@ export function useUnlinkOrganizationMutation() {
 				`/OrganizationLink/${encodeURIComponent(id)}` as '/OrganizationLink/{id}',
 			);
 			const removed = confirmed(data, 'unlink', linkId(id.split(':')));
-			if (typeof removed.stageLinksCleared !== 'number') {
+			const cleared = removed.stageLinksCleared;
+			if (typeof cleared !== 'number' || !Number.isInteger(cleared) || cleared < 0) {
 				throw new UnconfirmedWriteError(
 					'Central manager answered the unlink without saying which stage links it cleared.',
 				);
 			}
-			return { stageLinksCleared: removed.stageLinksCleared };
+			return { stageLinksCleared: cleared };
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,

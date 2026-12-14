@@ -99,8 +99,12 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 						</>
 					)}
 			</CardContent>
-			{linking && <LinkDialog organizationId={organizationId} onClose={() => setLinking(false)} />}
-			{unlinking && <UnlinkDialog link={unlinking} onClose={() => setUnlinking(null)} />}
+			{canLink && !(isError && refusedOutright(error)) && (
+				<>
+					{linking && <LinkDialog organizationId={organizationId} onClose={() => setLinking(false)} />}
+					{unlinking && <UnlinkDialog link={unlinking} onClose={() => setUnlinking(null)} />}
+				</>
+			)}
 		</Card>
 	);
 }

@@ -327,7 +327,7 @@ describe('OrganizationDetailPage', () => {
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save slot' }));
 		});
-		expect(await within(dialog).findByText(/moved to the conservative track since this editor opened/)).toBeTruthy();
+		expect(await within(dialog).findByText(/The conservative track does not upgrade in week 3/)).toBeTruthy();
 		expect(patch).not.toHaveBeenCalled();
 	});
 });
