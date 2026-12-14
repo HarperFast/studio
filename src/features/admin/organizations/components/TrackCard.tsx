@@ -66,13 +66,15 @@ export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 	);
 }
 
-function TrackDialog({ organizationId, target, slot, hours, onClose }: {
+function TrackDialog({ organizationId, target, slot: current, hours, onClose }: {
 	organizationId: string;
 	target: string;
 	slot: UpgradeSlot | null;
 	hours: (current?: number) => number[];
 	onClose: () => void;
 }) {
+	// Whether it had a slot when the dialog opened decides the write; a slot assigned meanwhile is that write's 409.
+	const [slot] = useState(current);
 	const id = useId();
 	const [choice, setChoice] = useState<'automatic' | 'named'>('automatic');
 	const weeks = TRACK_WEEKS[target] ?? TRACK_WEEKS.standard;

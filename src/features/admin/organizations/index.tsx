@@ -3,6 +3,8 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
+import { NotServedNotice } from '@/features/admin/upgrades/components/ReportSection';
+import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { getAllOrganizationsQueryOptions } from '@/features/organizations/queries/getAllOrganizations';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useQuery } from '@tanstack/react-query';
@@ -18,9 +20,20 @@ export function OrganizationsAdminIndex() {
 	const search = useDebounce(term.trim(), 300);
 	const [page, setPage] = useState({ search: '', index: 0 });
 	const pageIndex = page.search === search ? page.index : 0;
-	const { data, isLoading, isError, error, isPlaceholderData } = useQuery(
-		getAllOrganizationsQueryOptions(pageIndex, search),
-	);
+	const settings = useQuery(upgradeSettingsQueryOptions());
+	const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
+		...getAllOrganizationsQueryOptions(pageIndex, search),
+		enabled: settings.data != null,
+	});
+
+	if (settings.data === null) {
+		return (
+			<div className="max-w-5xl space-y-6">
+				<h1 className="text-2xl font-light">Organizations</h1>
+				<NotServedNotice what="automatic upgrades" />
+			</div>
+		);
+	}
 
 	return (
 		<div className="max-w-5xl space-y-6">
@@ -37,8 +50,10 @@ export function OrganizationsAdminIndex() {
 				onChange={(event) => setTerm(event.target.value)}
 				className="max-w-md"
 			/>
-			{isLoading
+			{isLoading || settings.isLoading
 				? <Skeleton className="h-40 w-full" />
+				: settings.isError && !settings.data
+				? <AdminLoadError what="the upgrade settings" error={settings.error} permissions={['upgrade:read']} />
 				: isError && !data
 				? <AdminLoadError what="organizations" error={error} permissions={['org:read']} />
 				: data && (

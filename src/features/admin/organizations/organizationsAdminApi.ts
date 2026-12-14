@@ -4,7 +4,7 @@ import {
 	inlineWriteMeta,
 	reportWriteFailure,
 	SessionBound,
-	signedOutSince,
+	sessionChangedSince,
 } from '@/features/admin/upgrades/staffWrite';
 import { errorStatus } from '@/lib/errorStatus';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -135,8 +135,8 @@ interface SlotChange extends OrganizationWrite {
 export function useChangeUpgradeSlotMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, SlotChange>({
-		mutationFn: async ({ signOutGeneration, organizationId, ...change }) => {
-			assertSameSession(signOutGeneration);
+		mutationFn: async ({ session, organizationId, ...change }) => {
+			assertSameSession(session);
 			const { data } = await apiClient.patch(
 				`/Admin/UpgradeSchedule/${encodeURIComponent(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
 				change,
@@ -145,8 +145,8 @@ export function useChangeUpgradeSlotMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { signOutGeneration, organizationId }) => {
-			if (signedOutSince(signOutGeneration)) { return; }
+		onSettled: (_data, _error, { session, organizationId }) => {
+			if (sessionChangedSince(session)) { return; }
 			void queryClient.invalidateQueries({ queryKey: [...organizationsQueryPrefix, organizationId] });
 		},
 	});
@@ -159,8 +159,8 @@ export function useChangeUpgradeSlotMutation() {
 export function useChangeUnslottedTrackMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, OrganizationWrite & { upgradeTrack: string }>({
-		mutationFn: async ({ signOutGeneration, organizationId, upgradeTrack }) => {
-			assertSameSession(signOutGeneration);
+		mutationFn: async ({ session, organizationId, upgradeTrack }) => {
+			assertSameSession(session);
 			const { data } = await apiClient.patch(
 				`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
 				{ upgradeTrack },
@@ -169,8 +169,8 @@ export function useChangeUnslottedTrackMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { signOutGeneration, organizationId }) => {
-			if (signedOutSince(signOutGeneration)) { return; }
+		onSettled: (_data, _error, { session, organizationId }) => {
+			if (sessionChangedSince(session)) { return; }
 			void queryClient.invalidateQueries({ queryKey: [...organizationsQueryPrefix, organizationId] });
 		},
 	});
@@ -180,15 +180,15 @@ export function useChangeUnslottedTrackMutation() {
 export function useLinkOrganizationMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, OrganizationWrite & { otherId: string }>({
-		mutationFn: async ({ signOutGeneration, organizationId, otherId }) => {
-			assertSameSession(signOutGeneration);
+		mutationFn: async ({ session, organizationId, otherId }) => {
+			assertSameSession(session);
 			const { data } = await apiClient.post('/OrganizationLink/', { organizationIds: [organizationId, otherId] });
 			return data;
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { signOutGeneration }) => {
-			if (signedOutSince(signOutGeneration)) { return; }
+		onSettled: (_data, _error, { session }) => {
+			if (sessionChangedSince(session)) { return; }
 			void queryClient.invalidateQueries({ queryKey: organizationsQueryPrefix });
 		},
 	});
@@ -198,8 +198,8 @@ export function useLinkOrganizationMutation() {
 export function useUnlinkOrganizationMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<{ stageLinksCleared: number | null }, Error, SessionBound & { linkId: string }>({
-		mutationFn: async ({ signOutGeneration, linkId }) => {
-			assertSameSession(signOutGeneration);
+		mutationFn: async ({ session, linkId }) => {
+			assertSameSession(session);
 			const { data } = await apiClient.delete(
 				`/OrganizationLink/${encodeURIComponent(linkId)}` as '/OrganizationLink/{id}',
 			);
@@ -208,8 +208,8 @@ export function useUnlinkOrganizationMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { signOutGeneration }) => {
-			if (signedOutSince(signOutGeneration)) { return; }
+		onSettled: (_data, _error, { session }) => {
+			if (sessionChangedSince(session)) { return; }
 			// The other organization's links changed too.
 			void queryClient.invalidateQueries({ queryKey: organizationsQueryPrefix });
 		},

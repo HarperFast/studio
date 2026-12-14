@@ -5,7 +5,7 @@ import {
 	inlineWriteMeta,
 	reportWriteFailure,
 	SessionBound,
-	signedOutSince,
+	sessionChangedSince,
 	wasNotApplied,
 	WriteNotSent,
 } from '@/features/admin/upgrades/staffWrite';
@@ -82,13 +82,13 @@ export const upgradeSettingsChangeKey = [...upgradesQueryPrefix, 'settings', 'ch
  * between that read and the write is still lost.
  */
 async function changeUpgradeSettings(
-	{ openedWith, signOutGeneration, ...change }: UpgradeSettingsChange,
+	{ openedWith, session, ...change }: UpgradeSettingsChange,
 ): Promise<UpgradeSettingsView> {
-	assertSameSession(signOutGeneration);
+	assertSameSession(session);
 	if (change.settings && openedWith) {
 		const latest = await getUpgradeSettings();
 		if (!latest) { throw new WriteNotSent('Central manager did not answer with the settings, so nothing was sent.'); }
-		assertSameSession(signOutGeneration);
+		assertSameSession(session);
 		for (const key of Object.keys(change.settings)) {
 			const now = latest.settings[key];
 			if (now !== openedWith[key]) {
@@ -114,18 +114,18 @@ export function useChangeUpgradeSettingsMutation() {
 		mutationKey: upgradeSettingsChangeKey,
 		mutationFn: changeUpgradeSettings,
 		meta: inlineWriteMeta,
-		onError: (error, { signOutGeneration }) => {
+		onError: (error, { session }) => {
 			reportWriteFailure(error);
-			if (signedOutSince(signOutGeneration)) { return; }
+			if (sessionChangedSince(session)) { return; }
 			// A failed answer can still be a committed write, so a read started before it must not stand for it.
 			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }, { cancelRefetch: !wasNotApplied(error) });
 		},
-		onSuccess: async (view, { signOutGeneration }) => {
-			if (signedOutSince(signOutGeneration)) { return; }
+		onSuccess: async (view, { session }) => {
+			if (sessionChangedSince(session)) { return; }
 			const { queryKey } = upgradeSettingsQueryOptions();
 			// A read already in flight would land after this answer and put the old mode back.
 			await queryClient.cancelQueries({ queryKey, exact: true });
-			if (signedOutSince(signOutGeneration)) { return; }
+			if (sessionChangedSince(session)) { return; }
 			queryClient.setQueryData(queryKey, view);
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });

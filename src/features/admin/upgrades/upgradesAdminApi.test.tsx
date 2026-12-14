@@ -9,7 +9,7 @@ const { get, patch, session } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn()
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch } }));
 vi.mock('@/features/auth/store/authStore', () => ({
 	OverallAppSignIn: 'OverallAppSignIn',
-	authStore: { getSignOutGeneration: () => session.generation },
+	authStore: { getSignOutGeneration: () => session.generation, getSignInRevision: () => 0 },
 }));
 
 import { withSession } from './staffWrite';
@@ -135,7 +135,7 @@ describe('useChangeUpgradeSettingsMutation', () => {
 		const asked = withSession({ settings: { windowStartHourUtc: 16 }, openedWith: SETTINGS.settings });
 		await act(async () => {
 			await expect(mutation.current.mutateAsync(asked)).rejects.toThrow(
-				'The session ended before the change was sent.',
+				'The session changed before the change was sent.',
 			);
 		});
 		expect(patch).not.toHaveBeenCalled();

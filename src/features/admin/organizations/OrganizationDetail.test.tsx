@@ -239,11 +239,14 @@ describe('OrganizationDetailPage', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Move to conservative' }));
 		const dialog = await screen.findByRole('dialog');
 		expect(within(dialog).queryByRole('radio')).toBeNull();
+		// The slot the refusal names is assigned meanwhile, and read back once the write settles.
+		answers['/Admin/UpgradeSchedule/org-1'] = async () => ({ data: SLOT });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Move to conservative' }));
 		});
 		expect(patch).toHaveBeenCalledWith('/Admin/Organization/org-1', { upgradeTrack: 'conservative' });
-		expect(await within(dialog).findByText(/This organization has an upgrade slot/)).toBeTruthy();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		expect(within(dialog).getByText(/This organization has an upgrade slot/)).toBeTruthy();
 	});
 
 	it('links another organization, and shows a refusal as sent', async () => {
