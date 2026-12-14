@@ -31,7 +31,7 @@ import {
 	useAddReleaseMutation,
 	useChangeReleaseMutation,
 } from '@/features/admin/upgrades/releases/releasesApi';
-import { withSession } from '@/features/admin/upgrades/staffWrite';
+import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { fromUtcInput, toUtcInput } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
 import { ReactNode, useId, useRef, useState } from 'react';
@@ -41,7 +41,7 @@ const toSafety = (value?: boolean | null): Safety => (value === true ? 'safe' : 
 const fromSafety = (value: Safety) => (value === 'safe' ? true : value === 'unsafe' ? false : null);
 
 /** Comma-separated labels, trimmed, blanks and repeats dropped. */
-export function parseLabels(text: string): string[] {
+function parseLabels(text: string): string[] {
 	return [...new Set(text.split(',').map((label) => label.trim()).filter(Boolean))];
 }
 
@@ -278,21 +278,27 @@ export function EditReleaseDialog({ release: opened, onClose }: { release: Harpe
 	const [releasedAt, setReleasedAt] = useState(toUtcInput(release.releasedAt));
 	const [formError, setFormError] = useState<string | null>(null);
 
+	const commaLabel = (release.names ?? []).some((name) => name.includes(','));
+
 	const save = () => {
 		const released = fromUtcInput(releasedAt, releasedRef.current?.validity.badInput);
 		if (!released.ok) { return setFormError('The release time is incomplete. Finish it, or clear it.'); }
-		setFormError(null);
 		const names = parseLabels(labels);
+		const namesChanged = names.join(',') !== (release.names ?? []).join(',');
+		if (namesChanged && commaLabel) {
+			return setFormError(
+				'A label of this release holds a comma, which this editor cannot keep apart from the others.',
+			);
+		}
+		setFormError(null);
 		const change: ReleaseChange = {
-			...(names.join(',') === (release.names ?? []).join(',') ? {} : { names }),
+			...(namesChanged ? { names } : {}),
 			...(recommended === (release.recommended === true) ? {} : { recommended }),
 			...(minimum === (release.minimum === true) ? {} : { minimum }),
-			...(released.iso === (release.releasedAt ? new Date(release.releasedAt).toISOString() : null)
-				? {}
-				: { releasedAt: released.iso }),
+			...(releasedAt === toUtcInput(release.releasedAt) ? {} : { releasedAt: released.iso }),
 		};
 		if (Object.keys(change).length === 0) { return onClose(); }
-		mutation.mutate(withSession({ version: release.id, change }), { onSuccess: onClose });
+		mutation.mutate(withSession({ version: release.id, change, openedWith: release }), { onSuccess: onClose });
 	};
 
 	return (
@@ -351,9 +357,10 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 					variant="submit"
 					disabled={mutation.isPending}
 					onClick={() =>
-						mutation.mutate(withSession({ version: release.id, change: { rollback: toRollback(rollback) } }), {
-							onSuccess: onClose,
-						})}
+						mutation.mutate(
+							withSession({ version: release.id, change: { rollback: toRollback(rollback) }, openedWith: release }),
+							{ onSuccess: onClose },
+						)}
 				>
 					{mutation.isPending ? 'Saving…' : 'Save'}
 				</Button>
@@ -375,7 +382,8 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 	const [reason, setReason] = useState('');
 	const [rollbackStages, setRollbackStages] = useState(false);
 	const [result, setResult] = useState<ChangedRelease | null>(null);
-	const offered = canRollBackStages && offersRollback(release);
+	// Fixed when the dialog opens, so a pause confirmed with its rollback is never sent without it.
+	const [offered] = useState(canRollBackStages && offersRollback(release));
 
 	if (result?.stageRollback) {
 		return <StageRollbackResult version={release.id} rollback={result.stageRollback} onClose={onClose} />;
@@ -401,7 +409,10 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 									...(offered && rollbackStages ? { rollbackStages } : {}),
 								},
 							}),
-							{ onSuccess: (answer) => (answer.stageRollback ? setResult(answer) : onClose()) },
+							{
+								onSuccess: (answer, { session }) =>
+									answer.stageRollback && !sessionChangedSince(session) ? setResult(answer) : onClose(),
+							},
 						)}
 				>
 					{mutation.isPending ? 'Pausing…' : 'Pause'}

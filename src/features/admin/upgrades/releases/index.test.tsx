@@ -54,6 +54,7 @@ const RELEASES = [
 ];
 
 let listAnswer: () => Promise<unknown>;
+let current: Record<string, unknown> = {};
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
@@ -66,9 +67,15 @@ beforeEach(() => {
 	granted = new Set(['upgrade:read']);
 	for (const mock of [get, patch, post, toastError]) { mock.mockReset(); }
 	listAnswer = async () => ({ data: RELEASES });
-	get.mockImplementation((url: string) =>
-		url === '/Admin/HarperRelease/' ? listAnswer() : Promise.reject(new Error(`unexpected GET ${url}`))
-	);
+	current = Object.fromEntries(RELEASES.map((release) => [release.id, release]));
+	get.mockImplementation((url: string) => {
+		if (url === '/Admin/HarperRelease/') { return listAnswer(); }
+		const one = url.match(/^\/Admin\/HarperRelease\/([^/]+)$/);
+		if (one && current[decodeURIComponent(one[1])]) {
+			return Promise.resolve({ data: current[decodeURIComponent(one[1])] });
+		}
+		return Promise.reject(new Error(`unexpected GET ${url}`));
+	});
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -254,5 +261,41 @@ describe('ReleasesAdminPage', () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Unpause' }));
 		});
 		expect(await within(dialog).findByText(/answered the change to 5.4.1 with something unexpected/)).toBeTruthy();
+	});
+	it('refuses to send labels or flags someone else changed since the dialog opened', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Rollback safety');
+		current['5.4.2'] = { ...RELEASES[0], rollback: { withinMinor: false, toPreviousMinor: null, notes: 'regression' } };
+		fireEvent.change(within(dialog).getByLabelText('Rollback notes'), { target: { value: 'checked again' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		});
+		expect(await within(dialog).findByText(/5.4.2 was changed since this dialog opened/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('refuses a labels edit it cannot keep apart, when a label holds a comma', async () => {
+		granted.add('upgradePolicy:manage');
+		listAnswer = async () => ({ data: [{ ...RELEASES[1], names: ['preview,stable'] }] });
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Labels and flags');
+		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'preview,stable, next' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		expect(await within(dialog).findByText(/holds a comma/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('reports a pause with stage rollback answered without its rollback as an unknown outcome', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage', 'upgrade:run']);
+		patch.mockResolvedValue({ data: { ...RELEASES[0], pausedAt: '2026-12-14T00:00:00.000Z' } });
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Pause');
+		fireEvent.change(within(dialog).getByLabelText('Why'), { target: { value: 'bad build' } });
+		fireEvent.click(within(dialog).getByRole('switch'));
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+		});
+		expect(await within(dialog).findByText(/answered the change to 5.4.2 with something unexpected/)).toBeTruthy();
 	});
 });

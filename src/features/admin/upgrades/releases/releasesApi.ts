@@ -5,6 +5,7 @@ import {
 	reportWriteFailure,
 	SessionBound,
 	sessionChangedSince,
+	WriteNotSent,
 } from '@/features/admin/upgrades/staffWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { errorStatus } from '@/lib/errorStatus';
@@ -51,7 +52,7 @@ export function releasesQueryOptions() {
 				if (!Array.isArray(data)) {
 					throw new Error('Central manager answered with something that is not a list of releases.');
 				}
-				return data as HarperRelease[];
+				return data.filter((row) => isRecord(row) && typeof row.id === 'string') as HarperRelease[];
 			} catch (error) {
 				if (errorStatus(error) === 404) { return null; }
 				throw error;
@@ -62,7 +63,7 @@ export function releasesQueryOptions() {
 	});
 }
 
-export interface NewRelease {
+interface NewRelease {
 	version: string;
 	releasedAt?: string | null;
 	recommended?: boolean;
@@ -82,7 +83,7 @@ export interface ReleaseChange {
 	names?: string[];
 }
 
-export interface StageRollback {
+interface StageRollback {
 	rolledBack: Array<{ clusterId?: string; upgradeId?: string } & Record<string, unknown>>;
 	notRolledBack: Array<{ clusterId: string; reason?: string | null }>;
 }
@@ -90,8 +91,13 @@ export interface StageRollback {
 export type ChangedRelease = HarperRelease & { stageRollback?: StageRollback };
 
 /** An answer that is not the release written leaves the outcome unknown, not a success. */
-function confirmedRelease(data: unknown, version: string): ChangedRelease {
-	if (!isRecord(data) || data.id !== version) {
+function confirmedRelease(data: unknown, version: string, rollbackStages = false): ChangedRelease {
+	const stages = isRecord(data) ? data.stageRollback : undefined;
+	if (
+		!isRecord(data) || data.id !== version
+		|| (rollbackStages
+			&& !(isRecord(stages) && Array.isArray(stages.rolledBack) && Array.isArray(stages.notRolledBack)))
+	) {
 		throw new UnconfirmedWriteError(`Central manager answered the change to ${version} with something unexpected.`);
 	}
 	return data as unknown as ChangedRelease;
@@ -99,6 +105,25 @@ function confirmedRelease(data: unknown, version: string): ChangedRelease {
 
 const releasePath = (version: string) =>
 	`/Admin/HarperRelease/${encodeURIComponent(version)}` as '/Admin/HarperRelease/{version}';
+
+const CHECKED_FIELDS = ['names', 'recommended', 'minimum', 'releasedAt', 'rollback'] as const;
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Central manager has no compare-and-swap, and replaces `rollback` whole, so a change is checked against a fresh read
+ * first: a field it sends that someone else changed since the dialog opened is refused here rather than reverted there.
+ */
+async function assertReleaseUnchanged(version: string, change: ReleaseChange, openedWith: HarperRelease) {
+	const { data }: { data: unknown } = await apiClient.get(releasePath(version));
+	if (!isRecord(data) || data.id !== version) {
+		throw new WriteNotSent(`Central manager did not answer with ${version}, so nothing was sent.`);
+	}
+	for (const field of CHECKED_FIELDS) {
+		if (change[field] !== undefined && !same(data[field], openedWith[field])) {
+			throw new WriteNotSent(`${version} was changed since this dialog opened. Close it and open it again.`);
+		}
+	}
+}
 
 function readAgain(queryClient: QueryClient, session: SessionBound['session']) {
 	if (sessionChangedSince(session)) { return; }
@@ -124,11 +149,19 @@ export function useAddReleaseMutation() {
 
 export function useChangeReleaseMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<ChangedRelease, Error, SessionBound & { version: string; change: ReleaseChange }>({
-		mutationFn: async ({ session, version, change }) => {
+	return useMutation<
+		ChangedRelease,
+		Error,
+		SessionBound & { version: string; change: ReleaseChange; openedWith?: HarperRelease }
+	>({
+		mutationFn: async ({ session, version, change, openedWith }) => {
 			assertSameSession(session);
+			if (openedWith) {
+				await assertReleaseUnchanged(version, change, openedWith);
+				assertSameSession(session);
+			}
 			const { data } = await apiClient.patch(releasePath(version), change);
-			return confirmedRelease(data, version);
+			return confirmedRelease(data, version, change.rollbackStages === true);
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
