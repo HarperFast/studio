@@ -89,7 +89,7 @@ notice email links to `/#/notifications`, which names none.
   `/OrganizationNotification/?organizationId=<org>` (CM refuses API tokens there; Studio uses the session). A message
   only tells Studio to read the list again; the REST list stays the one source of truth, since the socket never
   reports deletions. The 60-second poll stays as a backstop, as for `SystemStatus`.
-- **How many organizations.** The bell, the banner and the sockets cover the first ten memberships by name. The
+- **How many organizations.** The bell, the banner and the sockets cover ten memberships: the organization in the URL, then the first by name. The
   notifications page reads every membership while it is open.
 - **An upgrade cycle is one notice.** CM updates it at each step and appends to its `timeline`. The notifications page
   shows the whole timeline; the bell and the banner show the latest step. Upgrade notices (`type: 'upgrade'`) show as

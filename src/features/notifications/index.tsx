@@ -9,6 +9,7 @@ import { useNotices } from '@/features/notifications/hooks';
 import type { Notice } from '@/features/notifications/notices';
 import {
 	getSeverityConfig,
+	getWindowState,
 	getWindowStatus,
 	SEVERITY_ORDER,
 	toMs,
@@ -29,7 +30,7 @@ export function NotificationsCenter() {
 		notices
 			.map((notice) => ({
 				notice,
-				state: STATE_ORDER[getWindowStatus(notice, now).state],
+				state: STATE_ORDER[getWindowState(notice, now)],
 				severity: SEVERITY_ORDER[getSeverityConfig(notice.type).severity],
 				// Use MAX_SAFE_INTEGER (not Infinity) as the open-ended fallback so two never-ending notices
 				// compare as 0, not NaN (unstable sort).

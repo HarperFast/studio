@@ -50,7 +50,8 @@ export function NotificationSettingsPage() {
 			<p className="text-sm text-muted-foreground">Only organization admins can change notification settings.</p>
 		);
 	} else {
-		content = <NotificationSettingsEditor organizationId={organizationId} />;
+		// Keyed by organization, so nothing typed or revealed for one organization carries into another's page.
+		content = <NotificationSettingsEditor key={organizationId} organizationId={organizationId} />;
 	}
 
 	return (
@@ -87,13 +88,7 @@ function NotificationSettingsEditor({ organizationId }: { organizationId: string
 	return (
 		<>
 			{newSecret && <SecretReveal secret={newSecret} onDone={() => setNewSecret(null)} />}
-			{/* Keyed by the stored version, so a save or another admin's change starts the form from what is stored. */}
-			<SettingsForm
-				key={settings.updatedAt ?? 'never'}
-				organizationId={organizationId}
-				settings={settings}
-				onSecret={setNewSecret}
-			/>
+			<SettingsForm organizationId={organizationId} settings={settings} onSecret={setNewSecret} />
 		</>
 	);
 }
@@ -115,20 +110,28 @@ function SettingsForm({
 	const [problem, setProblem] = useState<string | null>(null);
 
 	const save = useMutation({
-		mutationFn: () =>
-			saveNotificationSettings(organizationId, {
+		// The one-time signing secret goes straight to the caller's state, never into the mutation's data.
+		mutationFn: async () => {
+			const { settings: saved, webhookSecret } = await saveNotificationSettings(organizationId, {
 				emails,
 				webhookUrl: webhookUrl.trim() || null,
 				...(rotate && webhookUrl.trim() ? { rotateWebhookSecret: true } : {}),
-			}),
+			});
+			if (webhookSecret) { onSecret(webhookSecret); }
+			return saved;
+		},
 		meta: { skipGlobalErrorToast: true },
+		// A read already out could answer after the save and put the old settings back.
+		onMutate: () => queryClient.cancelQueries({ queryKey: notificationSettingsQueryKey(organizationId) }),
 		onError: (error) => {
 			// A refusal is shown inline as central manager words it; anything else is also reported.
 			if ((errorStatus(error) ?? 500) >= 500) { console.error(error); }
 		},
-		onSuccess: ({ settings: saved, webhookSecret }) => {
-			if (webhookSecret) { onSecret(webhookSecret); }
+		onSuccess: (saved) => {
 			queryClient.setQueryData(notificationSettingsQueryKey(organizationId), saved);
+			setEmails(saved.emails);
+			setWebhookUrl(saved.webhookUrl ?? '');
+			setRotate(false);
 		},
 	});
 

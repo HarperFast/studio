@@ -69,9 +69,9 @@ export const organizationNoticesQueryKey = (userId: string, organizationId: stri
 export function organizationNoticesQueryOptions(userId: string, organizationId: string) {
 	return queryOptions({
 		queryKey: organizationNoticesQueryKey(userId, organizationId),
-		queryFn: async (): Promise<OrganizationNotice[] | null> => {
+		queryFn: async ({ signal }): Promise<OrganizationNotice[] | null> => {
 			try {
-				const { data } = await apiClient.get('/OrganizationNotification/', { params: { organizationId } });
+				const { data } = await apiClient.get('/OrganizationNotification/', { params: { organizationId }, signal });
 				// A 200 that is not a list did not come from the notices route.
 				if (!Array.isArray(data)) { return null; }
 				return data.map((notice) => asNotice(notice, organizationId)).filter((notice) => notice !== null);

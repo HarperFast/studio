@@ -30,7 +30,7 @@ export const MAX_NOTICE_ORGANIZATIONS = 10;
 /** Central manager's producer of monthly-cycle notices, which it delivers only while the mode covers the cycle. */
 const UPGRADE_CYCLE_SOURCE = 'upgrade-cycle';
 
-export type NoticeScope = 'bounded' | 'all';
+type NoticeScope = 'bounded' | 'all';
 
 /**
  * The organizations whose notices the signed-in user reads: every membership, not only the organization in the URL,
@@ -95,22 +95,22 @@ export function useNotices(
 	const { data: system, isLoading: systemLoading } = useNotifications();
 	const { organizations, lists, loading, failed } = useOrganizationNoticeLists(scope);
 
+	const now = useNow();
 	// Dormancy only decides the bell and the banner, which read the bounded scope.
 	const gated = useMemo(
 		() =>
 			scope === 'all' ? [] : organizations
 				.filter((_organization, index) =>
-					// Only an open notice can be in the bell; an ended one needs no schedule read.
-					lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE && notice.endAt === null)
+					// Only an active notice can be in the bell; any other needs no schedule read.
+					lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE && isActive(notice, now))
 				)
 				.map(({ id }) => id),
-		[scope, organizations, lists],
+		[scope, organizations, lists, now],
 	);
 	const schedules = useQueries({
 		queries: gated.map((organizationId) => upgradeScheduleQueryOptions(organizationId)),
 		combine: scheduleAnswers,
 	});
-	const now = useNow();
 
 	const notices = useMemo(() => {
 		const upgradesOn = new Set(

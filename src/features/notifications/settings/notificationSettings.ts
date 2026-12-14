@@ -14,7 +14,7 @@ export interface NotificationSettings {
 	updatedAt: string | null;
 }
 
-export interface NotificationSettingsChange {
+interface NotificationSettingsChange {
 	emails: string[];
 	webhookUrl: string | null;
 	rotateWebhookSecret?: boolean;
@@ -76,19 +76,20 @@ export async function saveNotificationSettings(
 	};
 }
 
-export interface NotificationPreference {
+interface NotificationPreference {
 	organizationId: string;
 	/** The member's own choice; null means the default (on for admins, off for other members). */
 	email: boolean | null;
 	emailEnabled: boolean;
 }
 
-export const notificationPreferenceQueryKey = (organizationId: string) =>
-	['notification-preference', organizationId] as const;
+/** Keyed by the user too: a save that answers after a sign-out must not land on the next account's switch. */
+export const notificationPreferenceQueryKey = (userId: string, organizationId: string) =>
+	['notification-preference', userId, organizationId] as const;
 
-export function notificationPreferenceQueryOptions(organizationId: string, enabled: boolean) {
+export function notificationPreferenceQueryOptions(userId: string, organizationId: string, enabled: boolean) {
 	return queryOptions({
-		queryKey: notificationPreferenceQueryKey(organizationId),
+		queryKey: notificationPreferenceQueryKey(userId, organizationId),
 		queryFn: async (): Promise<NotificationPreference | null> => {
 			try {
 				const { data } = await apiClient.get(

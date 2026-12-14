@@ -77,7 +77,7 @@ export { BellIcon };
 type ParsedInstant = { kind: 'absent' } | { kind: 'valid'; ms: number } | { kind: 'invalid' };
 
 /** The active window a global or an organization notice carries. */
-export interface NoticeWindow {
+interface NoticeWindow {
 	startAt?: string | number | null;
 	endAt?: string | number | null;
 }
@@ -127,6 +127,16 @@ export interface WindowStatus {
 
 function formatAbsolute(ms: number): string {
 	return new Date(ms).toLocaleString();
+}
+
+/** Where `now` sits relative to a notification's active window, without the label's date formatting. */
+export function getWindowState(notification: NoticeWindow, nowMs: number): WindowState {
+	const start = parseInstant(notification.startAt);
+	const end = parseInstant(notification.endAt);
+	if (start.kind === 'invalid' || end.kind === 'invalid') { return 'expired'; }
+	if (start.kind === 'valid' && nowMs < start.ms) { return 'upcoming'; }
+	if (end.kind === 'valid' && nowMs > end.ms) { return 'expired'; }
+	return 'active';
 }
 
 /** Human label describing where `now` sits relative to a notification's active window. */

@@ -20,7 +20,7 @@ const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>
  * whose automatic upgrades are on. It sits on the notifications page because that is where the notice email links.
  */
 export function EmailPreferences() {
-	const { organizations } = useNoticeOrganizations('all');
+	const { userId, organizations } = useNoticeOrganizations('all');
 	const schedules = useQueries({
 		queries: organizations.map(({ id }) => upgradeScheduleQueryOptions(id)),
 		combine: scheduleAnswers,
@@ -42,23 +42,32 @@ export function EmailPreferences() {
 				turn it on.
 			</p>
 			<ul className="mt-3 space-y-3">
-				{shown.map((organization) => <EmailPreference key={organization.id} organization={organization} />)}
+				{shown.map((organization) => (
+					<EmailPreference key={organization.id} userId={userId ?? ''} organization={organization} />
+				))}
 			</ul>
 		</section>
 	);
 }
 
-function EmailPreference({ organization }: { organization: NoticeOrganization }) {
+function EmailPreference({ userId, organization }: { userId: string; organization: NoticeOrganization }) {
 	const queryClient = useQueryClient();
-	const { data: preference } = useQuery(notificationPreferenceQueryOptions(organization.id, true));
+	const { data: preference, error } = useQuery(notificationPreferenceQueryOptions(userId, organization.id, true));
 	const save = useMutation({
 		mutationFn: (email: boolean) => saveNotificationPreference(organization.id, email),
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {
 			if ((errorStatus(error) ?? 500) >= 500) { console.error(error); }
 		},
-		onSuccess: (saved) => queryClient.setQueryData(notificationPreferenceQueryKey(organization.id), saved),
+		onSuccess: (saved) => queryClient.setQueryData(notificationPreferenceQueryKey(userId, organization.id), saved),
 	});
+	if (error) {
+		return (
+			<li>
+				<ServerRefusal title={`Your email choice for ${organization.name} couldn't be loaded`} error={error} />
+			</li>
+		);
+	}
 	// A session the route refuses (an API token) has no preference to show.
 	if (!preference) { return null; }
 	const id = `email-${organization.id}`;

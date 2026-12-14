@@ -84,9 +84,11 @@ describe('NotificationSettingsPage', () => {
 			emails: ['ops@example.com', 'oncall@example.com'],
 			webhookUrl: 'https://hooks.example.com/harper',
 		}]);
-		expect(JSON.stringify(queryClient.getQueryCache().getAll().map((query) => query.state.data))).not.toContain(
-			'whsec_',
-		);
+		const cached = [
+			...queryClient.getQueryCache().getAll().map((query) => query.state.data),
+			...queryClient.getMutationCache().getAll().map((mutation) => mutation.state.data),
+		];
+		expect(JSON.stringify(cached)).not.toContain('whsec_');
 		expect(await screen.findByRole('checkbox', { name: /Replace the signing secret/ })).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -102,7 +104,12 @@ describe('NotificationSettingsPage', () => {
 		const bodies: unknown[] = [];
 		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
 			bodies.push(body);
-			return { ...stored, webhookUrl: 'https://hooks.example.com/harper', webhookSecretSet: true };
+			return {
+				...stored,
+				webhookUrl: 'https://hooks.example.com/harper',
+				webhookSecretSet: true,
+				updatedAt: '2026-12-14T16:00:00.000Z',
+			};
 		});
 		renderPage();
 
