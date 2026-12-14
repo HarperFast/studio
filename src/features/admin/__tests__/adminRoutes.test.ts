@@ -62,3 +62,16 @@ describe('admin section routes', () => {
 		expect(leaf.params).toMatchObject({ workflowId: childId });
 	});
 });
+
+// The Slack usage alert's mute button links to /admin/monitoring?muteCluster=<id>; the id becomes an API path segment.
+describe('monitoring muteCluster search param', () => {
+	it.each([
+		['clu-o33nmk7e1cylnjr0', 'clu-o33nmk7e1cylnjr0'],
+		['%20clu-1%20', 'clu-1'],
+		['..', undefined],
+		['clu-1%2F..', undefined],
+		['', undefined],
+	])('?muteCluster=%s → %s', (value, expected) => {
+		expect(matchLeaf(`/admin/monitoring?muteCluster=${value}`).search).toEqual({ muteCluster: expected });
+	});
+});

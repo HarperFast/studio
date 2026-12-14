@@ -16,31 +16,29 @@ import {
 	mutedClustersQueryOptions,
 	useSetAlertMuteMutation,
 } from '@/features/admin/monitoring/alertMuteApi';
+import { formatTime } from '@/features/admin/monitoring/formatTime';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { ColumnDef } from '@/lib/table';
 import { useQuery } from '@tanstack/react-query';
 import { BellOffIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 
-const formatTime = (value?: string | null) => (value == null ? '—' : new Date(value).toLocaleString());
-
-/**
- * Clusters whose usage alerts are muted in Slack, and the dialog a Slack alert's "Mute alerts for this cluster"
- * button opens (`?muteCluster=`). Payment, invoicing and stop/delete alerts are never muted.
- */
 export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 	muteCluster?: string;
 	onCloseMuteCluster: () => void;
 }) {
-	const { data, isLoading, isError } = useQuery(mutedClustersQueryOptions());
+	const { data, isSuccess, isError } = useQuery(mutedClustersQueryOptions());
 	const canWrite = useStaffPermission('monitoringPolicy:write');
 	const unmute = useSetAlertMuteMutation();
 	// undefined: closed; null: open on the cluster search; an id: open on that cluster.
 	const [picking, setPicking] = useState<string | null | undefined>(undefined);
 	const dialogCluster = muteCluster ?? picking;
 
-	const columns = useMemo(() => buildColumns({ canWrite, unmute }), [canWrite, unmute]);
-	const close = () => (muteCluster ? onCloseMuteCluster() : setPicking(undefined));
+	const columns = buildColumns({ canWrite, unmute });
+	const close = () => {
+		setPicking(undefined);
+		if (muteCluster) { onCloseMuteCluster(); }
+	};
 
 	return (
 		<section className="mt-10" aria-label="Muted usage alerts">
@@ -60,11 +58,11 @@ export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 				)}
 			</div>
 			<div className="mt-4">
-				{isLoading
-					? <Skeleton className="h-24 w-full" />
-					: isError
+				{isError
 					? <p className="text-sm text-destructive">Could not load the muted clusters.</p>
-					: data?.length
+					: !isSuccess
+					? <Skeleton className="h-24 w-full" />
+					: data.length
 					? <DataTable columns={columns} data={data} />
 					: <p className="text-sm text-muted-foreground">No cluster&rsquo;s usage alerts are muted.</p>}
 			</div>
@@ -165,8 +163,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	mutation: ReturnType<typeof useSetAlertMuteMutation>;
 	onClose: () => void;
 }) {
-	const { data, isLoading, isError } = useQuery(clusterAlertMuteQueryOptions(clusterId));
-	const state = mutation.data ?? data;
+	const { data: state, isLoading, isError } = useQuery(clusterAlertMuteQueryOptions(clusterId));
 	const set = (muted: boolean) => mutation.mutate({ clusterId, muted });
 
 	return (

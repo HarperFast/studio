@@ -124,10 +124,8 @@ function causeMeter(cause: OverageCause | null | undefined): string | null {
 	return cause?.metric ? (METRIC_LABEL[cause.metric] ?? null) : null;
 }
 
-/**
- * "8 extra blocks this cycle · latest: Reads ran out Dec 14". The latest cause is the server's, never an older
- * top-up's standing in for an unknown one; a server that predates it gets the count alone.
- */
+// The latest cause is the server's, never an older top-up's standing in for an unknown one.
+
 export function topUpSummary(
 	{ topUpCount, latestOverageCause }: { topUpCount?: number; latestOverageCause?: OverageCause | null },
 	period: string,

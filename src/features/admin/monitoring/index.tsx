@@ -12,6 +12,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { CheckStatus, checkStatus } from '@/features/admin/monitoring/checkStatus';
+import { formatTime } from '@/features/admin/monitoring/formatTime';
 import {
 	ClusterMonitoringPolicyRow,
 	notifyPoliciesQueryOptions,
@@ -25,8 +26,6 @@ import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { HistoryIcon, PencilIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
-
-const formatTime = (value?: string | number | null) => (value == null ? '—' : new Date(value).toLocaleString());
 
 export function MonitoringPolicyAdminIndex() {
 	// dataUpdatedAt is the clock for "stuck": reading it re-renders on every poll, even when the rows are unchanged.

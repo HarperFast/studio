@@ -1,12 +1,10 @@
-// Central manager's staff-only `/Admin/ClusterAlertMute` endpoint (HarperFast/central-manager#1426), hand-typed: the
-// generated SDK does not carry these paths, so URLs are cast as elsewhere. The endpoint enforces every permission.
+// Hand-typed: the generated SDK does not carry /Admin/ClusterAlertMute.
 import { apiClient } from '@/config/apiClient';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
 export interface ClusterAlertMute {
 	clusterId: string;
 	clusterName: string | null;
-	clusterStatus: string | null;
 	organizationId: string | null;
 	organizationName: string | null;
 	muted: boolean;
@@ -37,14 +35,16 @@ export function clusterAlertMuteQueryOptions(clusterId: string) {
 	});
 }
 
-/** Failures toast through the global MutationCache handler; every settle refetches. */
 export function useSetAlertMuteMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
+		// Offline it fails at once rather than pausing with the dialog locked, then firing on reconnect.
+		networkMode: 'always',
 		mutationFn: async (body: { clusterId: string; muted: boolean }) => {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAlertMute;
 		},
+		onSuccess: (state) => queryClient.setQueryData(clusterAlertMuteQueryOptions(state.clusterId).queryKey, state),
 		onSettled: () => queryClient.invalidateQueries({ queryKey: alertMuteQueryKey }),
 	});
 }

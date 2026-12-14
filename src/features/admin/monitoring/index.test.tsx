@@ -52,7 +52,6 @@ const NOTIFY_ROW = {
 const MUTED_ROW = {
 	clusterId: 'clu-9',
 	clusterName: 'backup',
-	clusterStatus: 'RUNNING',
 	organizationId: 'org-9',
 	organizationName: 'Flow',
 	muted: true,
@@ -62,7 +61,6 @@ const MUTED_ROW = {
 const UNMUTED = {
 	clusterId: 'clu-2',
 	clusterName: 'prod-api',
-	clusterStatus: 'RUNNING',
 	organizationId: 'org-1',
 	organizationName: 'Smoke Industries',
 	muted: false,
@@ -316,7 +314,14 @@ describe('MonitoringPolicyAdminIndex — muted usage alerts', () => {
 
 	it("opens on the Slack button's cluster, mutes it, and clears the link on close", async () => {
 		search = { muteCluster: 'clu-2' };
-		post.mockResolvedValue({ data: { ...UNMUTED, muted: true, mutedBy: 'me', mutedAt: '2026-12-14T11:00:00.000Z' } });
+		const muted = { ...UNMUTED, muted: true, mutedBy: 'me', mutedAt: '2026-12-14T11:00:00.000Z' };
+		const listOnly = get.getMockImplementation()!;
+		post.mockImplementation(async () => {
+			get.mockImplementation(async (url: string) =>
+				url === '/Admin/ClusterAlertMute/clu-2' ? { data: muted } : listOnly(url)
+			);
+			return { data: muted };
+		});
 		renderPage();
 		const dialog = await screen.findByRole('dialog');
 		expect(await within(dialog).findByText('Its usage alerts post to Slack.')).toBeTruthy();
@@ -329,6 +334,50 @@ describe('MonitoringPolicyAdminIndex — muted usage alerts', () => {
 			fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }));
 		});
 		expect(navigate).toHaveBeenCalledWith({ to: '.', search: {}, replace: true });
+	});
+
+	it('shows the state the server last reported after a mute, not the mute response', async () => {
+		search = { muteCluster: 'clu-2' };
+		post.mockResolvedValue({ data: { ...UNMUTED, muted: true, mutedBy: 'me', mutedAt: '2026-12-14T11:00:00.000Z' } });
+		renderPage();
+		const dialog = await screen.findByRole('dialog');
+		await within(dialog).findByText('Its usage alerts post to Slack.');
+		// Someone else unmutes it before the refetch that follows the mute.
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Mute usage alerts' }));
+		});
+		await waitFor(() =>
+			expect(get.mock.calls.filter(([url]) => url === '/Admin/ClusterAlertMute/clu-2').length).toBe(2)
+		);
+		expect(await within(dialog).findByText('Its usage alerts post to Slack.')).toBeTruthy();
+		expect(within(dialog).getByRole('button', { name: 'Mute usage alerts' })).toBeTruthy();
+	});
+
+	it("closing the link's dialog does not reopen one opened by hand", async () => {
+		const view = renderPage();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: /Mute a cluster/ }));
+		});
+		search = { muteCluster: 'clu-2' };
+		view.rerender(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<MonitoringPolicyAdminIndex />
+			</QueryClientProvider>,
+		);
+		const dialog = await screen.findByRole('dialog');
+		await within(dialog).findByText('Its usage alerts post to Slack.');
+		navigate.mockImplementation(() => {
+			search = {};
+		});
+		await act(async () => {
+			fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }));
+		});
+		view.rerender(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<MonitoringPolicyAdminIndex />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
 	it('shows read-only staff the state with no way to change it', async () => {
