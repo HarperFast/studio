@@ -240,4 +240,21 @@ describe('NotificationBell with organization notices', () => {
 		expect(await screen.findByText('Nothing new as of the last read.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 	});
+
+	it("does not say all caught up when it read only some of the user's organizations", async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		const extra = Array.from({ length: 11 }, (_, index) => `org-y${String(index).padStart(2, '0')}`);
+		for (const id of extra) {
+			(USER.roles as Record<string, unknown>)[id] = { organizationName: `Extra ${id}`, role: 'member' };
+		}
+		try {
+			renderBell();
+			openMenu();
+
+			expect(await screen.findByText('Nothing new from the 10 organizations shown.')).toBeTruthy();
+			expect(screen.queryByText("You're all caught up.")).toBeNull();
+		} finally {
+			for (const id of extra) { delete (USER.roles as Record<string, unknown>)[id]; }
+		}
+	});
 });

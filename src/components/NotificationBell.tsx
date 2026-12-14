@@ -38,11 +38,17 @@ export function NotificationBell() {
 	const now = useNow();
 
 	const count = active.filter((notice) => !acks.has(notice.ackKey)).length;
+	// The bell reads at most ten organizations; with more, "all caught up" would claim what it never read.
+	const partial = coverage.total > coverage.shown;
 
 	// Placed as it opens; a window resized while it is open places it again.
 	useEffect(() => {
 		if (!open) { return; }
-		const place = () => setPlacement(panelPlacement(trigger.current));
+		// Across the navigation's breakpoint its trigger is hidden, and a panel pinned to nothing closes.
+		const place = () =>
+			trigger.current?.getClientRects().length
+				? setPlacement(panelPlacement(trigger.current))
+				: setOpen(false);
 		window.addEventListener('resize', place);
 		return () => window.removeEventListener('resize', place);
 	}, [open]);
@@ -99,7 +105,7 @@ export function NotificationBell() {
 					<div className="border-t border-border" />
 					<div className="min-h-0 flex-1 overflow-y-auto">
 						{/* An empty list that failed has its own retry below. */}
-						{(stale || (failed && ordered.length > 0)) && (
+						{(ordered.length > 0 ? failed || stale : stale && !failed) && (
 							<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
 						)}
 						{ordered.length > 0
@@ -134,7 +140,11 @@ export function NotificationBell() {
 							: settled
 							? (
 								<p className="px-4 py-8 text-center text-sm text-muted-foreground">
-									{stale ? 'Nothing new as of the last read.' : "You're all caught up."}
+									{stale
+										? 'Nothing new as of the last read.'
+										: partial
+										? `Nothing new from the ${coverage.shown} organizations shown.`
+										: "You're all caught up."}
 								</p>
 							)
 							: (
@@ -143,7 +153,7 @@ export function NotificationBell() {
 								</p>
 							)}
 					</div>
-					{coverage.total > coverage.shown && (
+					{partial && (
 						<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
 							Showing notices from {coverage.shown} of your {coverage.total}{' '}
 							organizations. All notifications lists every one.
