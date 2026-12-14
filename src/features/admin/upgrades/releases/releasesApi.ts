@@ -157,10 +157,12 @@ async function assertReleaseUnchanged(version: string, change: ReleaseChange, op
 	}
 	// Both sides in the shape the page read, so a field the server leaves out compares as the page showed it.
 	const latest = toRelease(data);
-	for (const field of CHECKED_FIELDS) {
-		if (change[field] !== undefined && !same(latest[field], openedWith[field])) {
-			throw new WriteNotSent(`${version} was changed since this dialog opened. Close it and open it again.`);
-		}
+	const pausedMoved = change.paused !== undefined && latest.pausedAt !== openedWith.pausedAt;
+	if (
+		pausedMoved
+		|| CHECKED_FIELDS.some((field) => change[field] !== undefined && !same(latest[field], openedWith[field]))
+	) {
+		throw new WriteNotSent(`${version} was changed since this dialog opened. Close it and open it again.`);
 	}
 }
 

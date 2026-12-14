@@ -252,6 +252,18 @@ describe('ReleasesAdminPage', () => {
 		expect(patch).toHaveBeenCalledWith('/Admin/HarperRelease/5.4.1', { paused: false });
 	});
 
+	it('refuses an unpause when the release was paused again since the dialog opened', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		const dialog = await openFromRow('5.4.1', 'Unpause');
+		current['5.4.1'] = { ...RELEASES[1], pausedAt: '2026-12-14T00:00:00.000Z', pauseReason: 'another stall' };
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Unpause' }));
+		});
+		expect(await within(dialog).findByText(/5.4.1 was changed since this dialog opened/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
 	it('reports a change answered with something else as an unknown outcome', async () => {
 		granted.add('upgradePolicy:manage');
 		patch.mockResolvedValue({ data: '<html></html>' });

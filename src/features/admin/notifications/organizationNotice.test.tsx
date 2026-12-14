@@ -92,7 +92,9 @@ async function fillOrganizationNotice(dialog: HTMLElement) {
 	fireEvent.change(within(dialog).getByLabelText('Message'), {
 		target: { value: 'Your clusters restart on Tuesday.' },
 	});
-	fireEvent.change(within(dialog).getByLabelText('End (local time)'), { target: { value: '2099-01-01T00:00' } });
+	fireEvent.change(within(dialog).getByLabelText('Shown in Studio until (local time)'), {
+		target: { value: '2099-01-01T00:00' },
+	});
 }
 
 describe('the notice form’s audience', () => {
@@ -145,7 +147,9 @@ describe('the notice form’s audience', () => {
 		fireEvent.click(await within(dialog).findByRole('button', { name: /prod-api/ }));
 		fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Restart' } });
 		fireEvent.change(within(dialog).getByLabelText('Message'), { target: { value: 'It restarts.' } });
-		fireEvent.change(within(dialog).getByLabelText('End (local time)'), { target: { value: '2099-01-01T00:00' } });
+		fireEvent.change(within(dialog).getByLabelText('Shown in Studio until (local time)'), {
+			target: { value: '2099-01-01T00:00' },
+		});
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
 		});
@@ -158,14 +162,59 @@ describe('the notice form’s audience', () => {
 	it('needs an end time and an https link, and sends nothing without them', async () => {
 		const dialog = await openDialog();
 		await fillOrganizationNotice(dialog);
-		fireEvent.change(within(dialog).getByLabelText('End (local time)'), { target: { value: '' } });
+		fireEvent.change(within(dialog).getByLabelText('Shown in Studio until (local time)'), { target: { value: '' } });
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
 		expect(await within(dialog).findByText(/Give an end time/)).toBeTruthy();
-		fireEvent.change(within(dialog).getByLabelText('End (local time)'), { target: { value: '2099-01-01T00:00' } });
+		fireEvent.change(within(dialog).getByLabelText('Shown in Studio until (local time)'), {
+			target: { value: '2099-01-01T00:00' },
+		});
 		fireEvent.change(within(dialog).getByLabelText('Link (optional)'), { target: { value: 'http://status' } });
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
 		expect(await within(dialog).findByText('The link must be an https:// address.')).toBeTruthy();
 		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('needs an end in the future when no start is given, since the notice starts when posted', async () => {
+		const dialog = await openDialog();
+		await fillOrganizationNotice(dialog);
+		fireEvent.change(within(dialog).getByLabelText('Shown in Studio until (local time)'), {
+			target: { value: '2001-01-01T00:00' },
+		});
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
+		expect(await within(dialog).findByText('End time must be in the future.')).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('keeps the organization form, with posting off, when the routes stop answering mid-draft', async () => {
+		const { rerender } = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<NotificationsAdminIndex />
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'New notification' }));
+		const dialog = await screen.findByRole('dialog');
+		await fillOrganizationNotice(dialog);
+		served = false;
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<NotificationsAdminIndex />
+			</QueryClientProvider>,
+		);
+		expect(within(dialog).getByText(/not answering the upgrade routes/)).toBeTruthy();
+		expect((within(dialog).getByRole('button', { name: 'Post notice' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe(' Planned maintenance ');
+		expect(within(dialog).queryByRole('button', { name: 'Create' })).toBeNull();
+	});
+
+	it('locks the audience while a notice is posting', async () => {
+		post.mockReturnValue(new Promise(() => undefined));
+		const dialog = await openDialog();
+		await fillOrganizationNotice(dialog);
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Post notice' }));
+		});
+		await within(dialog).findByRole('button', { name: 'Posting…' });
+		expect((within(dialog).getByLabelText('Audience') as HTMLSelectElement).disabled).toBe(true);
 	});
 
 	it('sends the same draft again under the same sourceId, and an edited one under a new one', async () => {

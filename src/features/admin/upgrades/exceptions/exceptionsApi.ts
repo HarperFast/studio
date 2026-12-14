@@ -130,7 +130,7 @@ async function assertExceptionUnchanged(
 	}
 	// A confirmation renews the exception as a whole, so every part of it must be what the operator was shown.
 	const checked = fields === 'all'
-		? (['reason', 'approvedBy', 'version', 'kind', 'clusterId', 'organizationId'] as const)
+		? (['reason', 'approvedBy', 'version', 'kind', 'clusterId', 'organizationId', 'confirmedAt'] as const)
 		: (['reason', 'approvedBy', 'version'] as const).filter((field) => fields[field] !== undefined);
 	const moved = checked.some((field) => latest[field] !== opened[field]);
 	if (moved || latest.endedAt !== opened.endedAt) {

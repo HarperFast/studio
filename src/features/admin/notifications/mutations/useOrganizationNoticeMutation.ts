@@ -24,8 +24,9 @@ export interface OrganizationNoticeDraft {
 /** FNV-1a, enough to tell one draft from another in a `sourceId`; it guards nothing. */
 function draftHash(draft: OrganizationNoticeDraft) {
 	let hash = 0x811c9dc5;
-	for (const char of JSON.stringify(draft)) {
-		hash ^= char.charCodeAt(0);
+	const text = JSON.stringify(draft);
+	for (let index = 0; index < text.length; index++) {
+		hash ^= text.charCodeAt(index);
 		hash = Math.imul(hash, 0x01000193) >>> 0;
 	}
 	return hash.toString(16).padStart(8, '0');
@@ -35,7 +36,7 @@ function draftHash(draft: OrganizationNoticeDraft) {
  * Central manager answers a `create` whose `sourceId` it already used with that notice and writes nothing. So the same
  * draft sent again from one dialog, after an answer that never arrived, is the same notice; an edited draft is a new one.
  */
-export const noticeSourceId = (dialogNonce: string, draft: OrganizationNoticeDraft) =>
+const noticeSourceId = (dialogNonce: string, draft: OrganizationNoticeDraft) =>
 	`studio-${dialogNonce}-${draftHash(draft)}`;
 
 export const organizationNoticeMutationKey = ['fabric-admin', 'organization-notice', 'create'] as const;

@@ -426,6 +426,7 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 									pauseReason: reason.trim(),
 									...(offered && rollbackStages ? { rollbackStages } : {}),
 								},
+								openedWith: release,
 							}),
 							{
 								onSuccess: (answer, { session }) =>
@@ -500,7 +501,9 @@ export function UnpauseReleaseDialog({ release, onClose }: { release: HarperRele
 						disabled={mutation.isPending}
 						onClick={(event) => {
 							event.preventDefault();
-							mutation.mutate(withSession({ version: release.id, change: { paused: false } }), { onSuccess: onClose });
+							mutation.mutate(withSession({ version: release.id, change: { paused: false }, openedWith: release }), {
+								onSuccess: onClose,
+							});
 						}}
 					>
 						{mutation.isPending ? 'Unpausing…' : 'Unpause'}

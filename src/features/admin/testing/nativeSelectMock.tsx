@@ -9,8 +9,9 @@ export const SelectItem = ({ value, children }: { value: string; children?: Reac
 	<option value={value}>{children}</option>
 );
 
-export function Select({ value, onValueChange, children }: {
+export function Select({ value, disabled, onValueChange, children }: {
 	value?: string;
+	disabled?: boolean;
 	onValueChange?: (value: string) => void;
 	children?: ReactNode;
 }) {
@@ -18,7 +19,12 @@ export function Select({ value, onValueChange, children }: {
 	const trigger = parts.find((part) => part.type === SelectTrigger);
 	const content = parts.find((part) => part.type === SelectContent);
 	return (
-		<select id={trigger?.props.id} value={value} onChange={(event) => onValueChange?.(event.target.value)}>
+		<select
+			id={trigger?.props.id}
+			value={value}
+			disabled={disabled}
+			onChange={(event) => onValueChange?.(event.target.value)}
+		>
 			{content}
 		</select>
 	);

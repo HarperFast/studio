@@ -17,7 +17,7 @@ import {
 	WINDOW_INPUT_MAX,
 	WINDOW_INPUT_MIN,
 } from '@/features/admin/notifications/notificationWindowInput';
-import { withSession } from '@/features/admin/upgrades/staffWrite';
+import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeError } from '@/react-query/queryClient';
 import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -36,10 +36,15 @@ const MESSAGE_MAX = 5000;
  * A notice for one organization's members (`POST /Admin/OrganizationNotification/`), optionally about one of its
  * clusters. Studio can neither list nor end these notices, so each needs an end time.
  */
-export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
+export function OrganizationNoticeForm({ dialogNonce, served, onClose }: {
+	/** Kept by the dialog, so switching the audience away and back keeps a resend the same notice. */
+	dialogNonce: string;
+	/** Whether central manager still answers the routes; the draft stays, but nothing is sent while it does not. */
+	served: boolean;
+	onClose: () => void;
+}) {
 	const id = useId();
 	const mutation = useCreateOrganizationNoticeMutation();
-	const [dialogNonce] = useState(() => crypto.randomUUID());
 	const startRef = useRef<HTMLInputElement>(null);
 	const endRef = useRef<HTMLInputElement>(null);
 	const [target, setTarget] = useState<'organization' | 'cluster'>('organization');
@@ -71,8 +76,9 @@ export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
 		const end = parseWindowBound(endAt, 'end', endRef.current?.validity.badInput);
 		if (!end.ok) { return setFormError(end.error); }
 		if (!end.iso) { return setFormError('Give an end time: this page cannot end an organization notice later.'); }
-		if (start.iso && Date.parse(end.iso) <= Date.parse(start.iso)) {
-			return setFormError('End time must be after start time.');
+		// Central manager starts a notice with no start time now, so the end must be after that.
+		if (Date.parse(end.iso) <= (start.iso ? Date.parse(start.iso) : Date.now())) {
+			return setFormError(start.iso ? 'End time must be after start time.' : 'End time must be in the future.');
 		}
 		setFormError(null);
 		const draft: OrganizationNoticeDraft = {
@@ -87,7 +93,8 @@ export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
 			channels: ['studio', ...(email ? ['email'] : []), ...(webhook ? ['webhook'] : [])],
 		};
 		mutation.mutate(withSession({ draft, dialogNonce }), {
-			onSuccess: () => {
+			onSuccess: (_answer, { session }) => {
+				if (sessionChangedSince(session)) { return; }
 				toast.success('Notice posted', { description: `Members of ${organization} see it in Studio.` });
 				onClose();
 			},
@@ -174,7 +181,7 @@ export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
 				</div>
 				<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<div className="flex flex-col gap-2">
-						<Label htmlFor={`${id}-start`}>Start (local time, optional)</Label>
+						<Label htmlFor={`${id}-start`}>Shown in Studio from (local time, optional)</Label>
 						<Input
 							id={`${id}-start`}
 							ref={startRef}
@@ -186,7 +193,7 @@ export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
 						/>
 					</div>
 					<div className="flex flex-col gap-2">
-						<Label htmlFor={`${id}-end`}>End (local time)</Label>
+						<Label htmlFor={`${id}-end`}>Shown in Studio until (local time)</Label>
 						<Input
 							id={`${id}-end`}
 							ref={endRef}
@@ -199,7 +206,10 @@ export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
 					</div>
 				</div>
 				<div className="flex flex-col gap-2">
-					<span className="text-sm font-medium">Also send it by</span>
+					<span className="text-sm font-medium">Also send it now by</span>
+					<p className="text-xs text-muted-foreground">
+						Email and webhook go out when the notice is posted, whatever its start.
+					</p>
 					<div className="flex items-center gap-2">
 						<Switch id={`${id}-email`} checked={email} onCheckedChange={setEmail} />
 						<Label htmlFor={`${id}-email`}>Email</Label>
@@ -209,13 +219,18 @@ export function OrganizationNoticeForm({ onClose }: { onClose: () => void }) {
 						<Label htmlFor={`${id}-webhook`}>Webhook</Label>
 					</div>
 				</div>
+				{!served && (
+					<p role="alert" className="text-sm text-destructive">
+						Central manager is not answering the upgrade routes right now, so nothing can be posted. The draft stays.
+					</p>
+				)}
 				{(formError || mutation.isError) && (
 					<p role="alert" className="text-sm text-destructive">{formError ?? describeError(mutation.error).message}</p>
 				)}
 			</div>
 			<DialogFooter>
 				<Button variant="ghostOutline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
-				<Button variant="submit" onClick={submit} disabled={mutation.isPending}>
+				<Button variant="submit" onClick={submit} disabled={mutation.isPending || !served}>
 					{mutation.isPending ? 'Posting…' : 'Post notice'}
 				</Button>
 			</DialogFooter>

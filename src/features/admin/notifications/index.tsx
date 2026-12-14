@@ -204,8 +204,11 @@ function NotificationFormDialog({
 	const updateMutation = useUpdateNotificationMutation();
 	const { user } = useCloudAuth();
 	// An organization audience posts through a route that arrived with the automatic-upgrade ones.
-	const audiences = useUpgradeRoutesServed(user) && !editing;
+	const served = useUpgradeRoutesServed(user);
 	const [audience, setAudience] = useState<'everyone' | 'organization'>('everyone');
+	const [noticeNonce, setNoticeNonce] = useState(() => crypto.randomUUID());
+	// Once chosen, the organization form stays: a failed refresh must never swap it for the form that posts to everyone.
+	const audiences = !editing && (served || audience === 'organization');
 	const noticePending = useIsMutating({ mutationKey: organizationNoticeMutationKey }) > 0;
 	const isPending = createMutation.isPending || updateMutation.isPending || noticePending;
 
@@ -222,6 +225,7 @@ function NotificationFormDialog({
 	useEffect(() => {
 		if (!open) { return; }
 		setAudience('everyone');
+		setNoticeNonce(crypto.randomUUID());
 		setType(editing?.type ?? 'error');
 		setMessage(editing?.message ?? '');
 		setUrl(editing?.url ?? '');
@@ -289,7 +293,11 @@ function NotificationFormDialog({
 				{audiences && (
 					<div className="flex flex-col gap-2">
 						<Label htmlFor="notification-audience">Audience</Label>
-						<Select value={audience} onValueChange={(value) => setAudience(value as typeof audience)}>
+						<Select
+							value={audience}
+							disabled={isPending}
+							onValueChange={(value) => setAudience(value as typeof audience)}
+						>
 							<SelectTrigger id="notification-audience" className="w-full">
 								<SelectValue />
 							</SelectTrigger>
@@ -302,7 +310,7 @@ function NotificationFormDialog({
 				)}
 
 				{audiences && audience === 'organization'
-					? <OrganizationNoticeForm onClose={() => onOpenChange(false)} />
+					? <OrganizationNoticeForm dialogNonce={noticeNonce} served={served} onClose={() => onOpenChange(false)} />
 					: (
 						<>
 							<div className="flex flex-col gap-4">
