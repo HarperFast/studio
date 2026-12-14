@@ -20,6 +20,8 @@ const { NOTIFICATIONS } = vi.hoisted(() => ({
 	],
 }));
 
+vi.mock('@tanstack/react-router', () => ({ useParams: () => ({}) }));
+
 vi.mock('@/features/notifications/queries', () => ({
 	systemStatusQueryKey: ['system-status'],
 	getSystemStatusQueryOptions: () => ({

@@ -25,19 +25,18 @@ export function NotificationsCenter() {
 	const now = useNow();
 
 	const sorted = useMemo(() =>
-		[...notices].sort((a, b) => {
-			const stateA = STATE_ORDER[getWindowStatus(a, now).state];
-			const stateB = STATE_ORDER[getWindowStatus(b, now).state];
-			if (stateA !== stateB) { return stateA - stateB; }
-			const severityDelta = SEVERITY_ORDER[getSeverityConfig(a.type).severity]
-				- SEVERITY_ORDER[getSeverityConfig(b.type).severity];
-			if (severityDelta !== 0) { return severityDelta; }
-			// Most recently ending first within a group. Use MAX_SAFE_INTEGER (not Infinity) as the
-			// open-ended fallback so two never-ending notices compare as 0, not NaN (unstable sort).
-			const endA = toMs(a.endAt) ?? Number.MAX_SAFE_INTEGER;
-			const endB = toMs(b.endAt) ?? Number.MAX_SAFE_INTEGER;
-			return endB - endA;
-		}), [notices, now]);
+		notices
+			.map((notice) => ({
+				notice,
+				state: STATE_ORDER[getWindowStatus(notice, now).state],
+				severity: SEVERITY_ORDER[getSeverityConfig(notice.type).severity],
+				// Use MAX_SAFE_INTEGER (not Infinity) as the open-ended fallback so two never-ending notices
+				// compare as 0, not NaN (unstable sort).
+				end: toMs(notice.endAt) ?? Number.MAX_SAFE_INTEGER,
+			}))
+			// Most recently ending first within a state and severity.
+			.sort((a, b) => a.state - b.state || a.severity - b.severity || b.end - a.end)
+			.map(({ notice }) => notice), [notices, now]);
 	const hasOrganizationNotices = notices.some((notice) => notice.source === 'organization');
 
 	return (

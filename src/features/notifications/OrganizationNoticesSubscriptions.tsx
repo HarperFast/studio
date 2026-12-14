@@ -25,19 +25,23 @@ export function OrganizationNoticesSubscriptions() {
 
 function OrganizationNoticeSocket({ userId, organizationId }: { userId: string; organizationId: string }) {
 	useEffect(() => {
+		const queryKey = organizationNoticesQueryKey(userId, organizationId);
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		const refetch = () => {
+			// A read in flight may have started before this change; let it land, then read again, rather than cancel
+			// it and risk a busy feed never finishing one.
+			if (queryClient.getQueryState(queryKey)?.fetchStatus === 'fetching') {
+				timer = setTimeout(refetch, REFETCH_DELAY_MS);
+				return;
+			}
+			timer = undefined;
+			void queryClient.invalidateQueries({ queryKey, exact: true });
+		};
 		const close = openLiveSocket(
 			`/OrganizationNotification/?organizationId=${encodeURIComponent(organizationId)}`,
 			() => {
 				// A read already scheduled starts after this message arrived, so it covers it too.
-				if (timer) { return; }
-				timer = setTimeout(() => {
-					timer = undefined;
-					void queryClient.invalidateQueries({
-						queryKey: organizationNoticesQueryKey(userId, organizationId),
-						exact: true,
-					});
-				}, REFETCH_DELAY_MS);
+				if (!timer) { timer = setTimeout(refetch, REFETCH_DELAY_MS); }
 			},
 			'OrganizationNotification',
 		);

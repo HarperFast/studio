@@ -4,10 +4,11 @@ import { isActive } from '@/features/notifications/notificationHelpers';
 import { type OrganizationNotice, organizationNoticesQueryOptions } from '@/features/notifications/organizationNotices';
 import { getSystemStatusQueryOptions } from '@/features/notifications/queries';
 import { getOrganizationTargets } from '@/features/organizations/lib/organizationTargets';
-import { upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
+import { upgradeScheduleQueryOptions, upgradesOnAt } from '@/features/upgrades/queries';
 import { useCloudAuth } from '@/hooks/useAuth';
 import { useNow } from '@/hooks/useNow';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useParams } from '@tanstack/react-router';
 import { useMemo } from 'react';
 
 /** All notifications from the central-manager `SystemStatus` table. */
@@ -21,8 +22,8 @@ export interface NoticeOrganization {
 }
 
 /**
- * The bell, the banner and the live sockets read this many organizations at most, the first by name; the
- * notifications page reads every membership, and a list nothing on screen observes does not poll.
+ * The bell, the banner and the live sockets read this many organizations at most: the one in the URL, then the first
+ * by name. The notifications page reads every membership, and a list nothing on screen observes does not poll.
  */
 export const MAX_NOTICE_ORGANIZATIONS = 10;
 
@@ -40,26 +41,31 @@ export function useNoticeOrganizations(
 	scope: NoticeScope = 'bounded',
 ): { userId: string | null; organizations: NoticeOrganization[] } {
 	const { user } = useCloudAuth();
+	const { organizationId: current } = useParams({ strict: false }) as { organizationId?: string };
 	return useMemo(() => {
 		const userId = user?.id ?? '';
 		if (!userId) { return { userId: null, organizations: [] }; }
 		const organizations = getOrganizationTargets(user)
 			.filter((target) => !target.locked)
 			.map(({ id, name }) => ({ id, name }));
-		return {
-			userId,
-			organizations: scope === 'all' ? organizations : organizations.slice(0, MAX_NOTICE_ORGANIZATIONS),
-		};
-	}, [user, scope]);
+		if (scope === 'all') { return { userId, organizations }; }
+		const inUrl = organizations.find(({ id }) => id === current);
+		const bounded = inUrl
+			? [inUrl, ...organizations.filter((organization) => organization !== inUrl)]
+			: organizations;
+		return { userId, organizations: bounded.slice(0, MAX_NOTICE_ORGANIZATIONS) };
+	}, [user, scope, current]);
 }
 
 const combineLists = (results: UseQueryResult<OrganizationNotice[] | null>[]) => ({
 	lists: results.map((result) => result.data),
-	loading: results.some((result) => result.isPending && result.fetchStatus === 'fetching'),
+	// A read paused offline is still waiting, not an empty answer.
+	loading: results.some((result) => result.isPending && result.fetchStatus !== 'idle'),
 	failed: results.some((result) => result.isError && result.data === undefined),
 });
 
-const dataOf = (results: UseQueryResult<unknown>[]) => results.map((result) => result.data);
+const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>[0]>[]) =>
+	results.map((result) => ({ schedule: result.data, updatedAt: result.dataUpdatedAt }));
 
 /** Each organization's notices: undefined while loading or failed, null where central manager has no notices route. */
 export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded'): {
@@ -102,11 +108,16 @@ export function useNotices(
 	);
 	const schedules = useQueries({
 		queries: gated.map((organizationId) => upgradeScheduleQueryOptions(organizationId)),
-		combine: dataOf,
+		combine: scheduleAnswers,
 	});
+	const now = useNow();
 
 	const notices = useMemo(() => {
-		const upgradesOn = new Set(gated.filter((_organizationId, index) => Boolean(schedules[index])));
+		const upgradesOn = new Set(
+			gated.filter((_organizationId, index) =>
+				upgradesOnAt(schedules[index].schedule, schedules[index].updatedAt, now)
+			),
+		);
 		const fromOrganizations = organizations.flatMap((organization, index) =>
 			(lists[index] ?? []).map((notice) =>
 				fromOrganizationNotice(notice, organization.name, {
@@ -116,7 +127,7 @@ export function useNotices(
 			)
 		);
 		return [...(system ?? []).map(fromSystemStatus), ...fromOrganizations];
-	}, [system, organizations, lists, gated, schedules]);
+	}, [system, organizations, lists, gated, schedules, now]);
 
 	// A list still loading holds the page back only while there is nothing else to show.
 	return { notices, isLoading: (systemLoading || loading) && notices.length === 0, failed };

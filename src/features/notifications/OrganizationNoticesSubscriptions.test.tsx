@@ -9,12 +9,16 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { auth } = vi.hoisted(() => ({ auth: { value: { user: null as unknown, isLoading: false } } }));
+const { auth, route } = vi.hoisted(() => ({
+	auth: { value: { user: null as unknown, isLoading: false } },
+	route: { params: {} as Record<string, string> },
+}));
 
 vi.mock(
 	'@/config/apiClient',
 	async () => ({ apiClient: (await import('@/test/fakeCentralManager')).centralManager.apiClient }),
 );
+vi.mock('@tanstack/react-router', () => ({ useParams: () => route.params }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
 	useCloudAuth: () => auth.value,
@@ -86,6 +90,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.unstubAllEnvs();
 	auth.value = { user: null, isLoading: false };
+	route.params = {};
 });
 
 describe('OrganizationNoticesSubscriptions', () => {
@@ -123,6 +128,17 @@ describe('OrganizationNoticesSubscriptions', () => {
 		vi.useRealTimers();
 
 		await vi.waitFor(() => expect(noticeReads('org-a')).toBe(before + 1));
+	});
+
+	it('gives the organization in the URL one of those places, whatever its name', async () => {
+		route.params = { organizationId: 'org-22' };
+		auth.value = memberOf(...Array.from({ length: MAX_NOTICE_ORGANIZATIONS + 3 }, (_, index) => `org-${index + 10}`));
+		await renderSubscriptions();
+
+		await vi.waitFor(() => expect(StubWebSocket.instances).toHaveLength(MAX_NOTICE_ORGANIZATIONS));
+		expect(noticeReads('org-22')).toBe(1);
+		expect(noticeReads('org-18')).toBe(1);
+		expect(noticeReads('org-19')).toBe(0);
 	});
 
 	it(`reads and subscribes to the first ${MAX_NOTICE_ORGANIZATIONS} organizations by name only`, async () => {

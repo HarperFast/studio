@@ -1,4 +1,5 @@
-import { upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
+import { upgradeScheduleQueryOptions, upgradesOnAt } from '@/features/upgrades/queries';
+import type { UpgradeSchedule } from '@/features/upgrades/types';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,5 +43,16 @@ describe('upgradeScheduleQueryOptions, the gate for every automatic-upgrade scre
 	it('fails on a server error, keeping what the cache already holds', async () => {
 		centralManager.on('get', '/UpgradeSchedule/', () => refuse(503));
 		await expect(fetchSchedule('org-a')).rejects.toThrow();
+	});
+});
+
+describe('upgradesOnAt', () => {
+	const answer = { ...schedule, blackouts: [] } as unknown as UpgradeSchedule;
+
+	it('counts a yes until three refetches have failed in a row, and never a no', () => {
+		expect(upgradesOnAt(answer, 0, 14 * 60_000)).toBe(true);
+		expect(upgradesOnAt(answer, 0, 15 * 60_000)).toBe(false);
+		expect(upgradesOnAt(null, Date.now(), Date.now())).toBe(false);
+		expect(upgradesOnAt(undefined, 0, 0)).toBe(false);
 	});
 });

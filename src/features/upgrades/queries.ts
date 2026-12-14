@@ -6,6 +6,17 @@ import { queryOptions } from '@tanstack/react-query';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const SCHEDULE_REFETCH_MS = 5 * 60_000;
+/**
+ * A yes older than three missed refetches no longer counts: a failing read is not a no, but it stops being a yes.
+ */
+const SCHEDULE_MAX_AGE_MS = 3 * SCHEDULE_REFETCH_MS;
+
+/** Whether a schedule answer read at `updatedAt` still says the organization's automatic upgrades are on. */
+export function upgradesOnAt(schedule: UpgradeSchedule | null | undefined, updatedAt: number, now: number): boolean {
+	return Boolean(schedule) && now - updatedAt < SCHEDULE_MAX_AGE_MS;
+}
+
 /**
  * The gate for every automatic-upgrade screen (docs/automatic-upgrades.md). Central manager answers 404 until a live
  * mode covers the organization's track, and so does one that predates the route; 403 is an inactive account. Both are
@@ -36,7 +47,7 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 		enabled: !!organizationId,
 		staleTime: 60_000,
 		// Central manager can turn the mode off while a page stays open; a 404 then replaces the cached answer.
-		refetchInterval: 5 * 60_000,
+		refetchInterval: SCHEDULE_REFETCH_MS,
 		meta: { quietErrors: true },
 	});
 }
