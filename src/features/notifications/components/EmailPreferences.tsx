@@ -43,7 +43,7 @@ export function EmailPreferences() {
 			</p>
 			<ul className="mt-3 space-y-3">
 				{shown.map((organization) => (
-					<EmailPreference key={organization.id} userId={userId ?? ''} organization={organization} />
+					<EmailPreference key={`${userId}:${organization.id}`} userId={userId ?? ''} organization={organization} />
 				))}
 			</ul>
 		</section>
@@ -61,7 +61,7 @@ function EmailPreference({ userId, organization }: { userId: string; organizatio
 		},
 		onSuccess: (saved) => queryClient.setQueryData(notificationPreferenceQueryKey(userId, organization.id), saved),
 	});
-	if (error) {
+	if (error && !preference) {
 		return (
 			<li>
 				<ServerRefusal title={`Your email choice for ${organization.name} couldn't be loaded`} error={error} />

@@ -124,6 +124,27 @@ describe('NotificationSettingsPage', () => {
 		}]);
 	});
 
+	it('follows the stored settings until edited, then says when they changed elsewhere', async () => {
+		let current = stored;
+		centralManager.on('get', '/NotificationSettings/org-a', () => current);
+		renderPage();
+
+		expect(await screen.findByText('ops@example.com')).toBeTruthy();
+		current = { ...stored, emails: ['ops@example.com', 'sre@example.com'], updatedAt: '2026-12-14T16:00:00.000Z' };
+		await queryClient.refetchQueries({ queryKey: ['notification-settings', 'org-a'] });
+		expect(await screen.findByText('sre@example.com')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Remove ops@example.com' }));
+		current = { ...current, webhookUrl: 'https://hooks.example.com/other', updatedAt: '2026-12-14T17:00:00.000Z' };
+		await queryClient.refetchQueries({ queryKey: ['notification-settings', 'org-a'] });
+
+		expect(await screen.findByText('These settings changed since you opened them')).toBeTruthy();
+		expect(screen.queryByText('ops@example.com')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Load the latest' }));
+		expect(screen.getByText('ops@example.com')).toBeTruthy();
+		expect((screen.getByLabelText('Webhook URL') as HTMLInputElement).value).toBe('https://hooks.example.com/other');
+	});
+
 	it("shows central manager's refusal as it words it", async () => {
 		centralManager.on(
 			'put',

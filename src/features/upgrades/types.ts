@@ -1,7 +1,7 @@
 // The nested parts of central manager's customer upgrade routes, which its OpenAPI document leaves as bare objects.
 // Written from the route doc blocks at central-manager 4b0ee8b1 (src/resources/upgrades/, src/lib/upgrades/customer.js).
 
-export type UpgradeTrack = 'standard' | 'conservative' | 'free';
+type UpgradeTrack = 'standard' | 'conservative' | 'free';
 
 export type CycleStatus =
 	| 'planned'
@@ -13,7 +13,7 @@ export type CycleStatus =
 	| 'skipped'
 	| 'missed';
 
-export type ClusterUpgradeStatus = 'planned' | 'due' | 'running' | 'done' | 'failed' | 'skipped' | 'missed';
+type ClusterUpgradeStatus = 'planned' | 'due' | 'running' | 'done' | 'failed' | 'skipped' | 'missed';
 
 export interface UpgradeSlot {
 	/** 1 to 4: which occurrence of `weekday` in the month. */
@@ -33,12 +33,12 @@ export interface UpgradeHold {
 	minors?: Record<string, string> | null;
 }
 
-export interface MovedDate {
+interface MovedDate {
 	from: string;
 	to: string;
 }
 
-export interface CycleMoves {
+interface CycleMoves {
 	stageAt?: MovedDate;
 	productionAt?: MovedDate;
 	noticeAt?: MovedDate;
@@ -58,7 +58,7 @@ export interface NextCycle {
 	moved: CycleMoves | null;
 }
 
-export interface UpcomingMonth {
+interface UpcomingMonth {
 	/** `YYYY-MM`. */
 	month: string;
 	noticeAt?: string | null;
@@ -67,7 +67,7 @@ export interface UpcomingMonth {
 	skipReason?: string | null;
 }
 
-export interface UpgradeBlackout {
+interface UpgradeBlackout {
 	startsAt: string;
 	endsAt: string;
 }
@@ -89,6 +89,7 @@ export interface UpgradeSchedule {
 export interface ClusterUpgrade {
 	id: string;
 	clusterId: string;
+	organizationId: string;
 	cycleId: string | null;
 	role: 'stage' | 'production' | 'free' | null;
 	source: string;

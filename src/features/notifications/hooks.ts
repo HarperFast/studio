@@ -108,8 +108,9 @@ export function useNotices(
 			organizations
 				.filter((_organization, index) =>
 					lists[index]?.some((notice) =>
-						(isUpgradeNotice(notice) && !notice.url)
-						|| (scope === 'bounded' && notice.source === UPGRADE_CYCLE_SOURCE && isActive(notice, now))
+						// The bell and the banner show only active notices; the notifications page links ended ones too.
+						(scope === 'all' || isActive(notice, now))
+						&& ((isUpgradeNotice(notice) && !notice.url) || notice.source === UPGRADE_CYCLE_SOURCE)
 					)
 				)
 				.map(({ id }) => id),

@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import {
 	describeRole,
 	describeSource,
@@ -13,6 +14,7 @@ import {
 import { useUpgradesAvailable } from '@/features/upgrades/hooks';
 import { clusterUpgradesQueryOptions, upgradeScheduleQueryOptions } from '@/features/upgrades/queries';
 import type { ClusterUpgrade } from '@/features/upgrades/types';
+import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
@@ -32,7 +34,9 @@ const STATUS_VARIANT: Partial<Record<ClusterUpgrade['status'], 'success' | 'dest
 export function UpgradeHistoryPage() {
 	const { organizationId, clusterId } = useParams({ strict: false }) as { organizationId: string; clusterId: string };
 	const gate = useQuery(upgradeScheduleQueryOptions(organizationId));
-	const available = useUpgradesAvailable(organizationId);
+	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId));
+	// Central manager upgrades only the clusters it hosts; the rail hides this page from a self-hosted one too.
+	const available = useUpgradesAvailable(organizationId) && !clusterIsSelfManaged(cluster);
 	const history = useQuery(clusterUpgradesQueryOptions(clusterId, available));
 
 	let content: ReactNode;

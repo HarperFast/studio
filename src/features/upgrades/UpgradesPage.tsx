@@ -1,3 +1,4 @@
+import { ServerRefusal } from '@/components/ServerRefusal';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -92,6 +93,7 @@ function UpgradesOverview(
 							organizationId={organizationId}
 							cycle={schedule.nextCycle}
 							canMove={canManage && schedule.track !== 'free'}
+							offHours={schedule.slot?.offHours === true}
 						/>
 					)
 					: <p className="text-sm text-muted-foreground">No upgrade is planned yet.</p>}
@@ -152,7 +154,12 @@ function ScheduleSummary({ schedule }: { schedule: UpgradeSchedule }) {
 }
 
 function NextCycleDetails(
-	{ organizationId, cycle, canMove }: { organizationId: string; cycle: NextCycle; canMove: boolean },
+	{ organizationId, cycle, canMove, offHours }: {
+		organizationId: string;
+		cycle: NextCycle;
+		canMove: boolean;
+		offHours: boolean;
+	},
 ) {
 	const chosen = cycle.pins ? Object.entries(cycle.pins) : [];
 	return (
@@ -180,10 +187,22 @@ function NextCycleDetails(
 			{canMove && (
 				<div className="space-y-3">
 					{cycle.stageAt && STAGE_MOVABLE.has(cycle.status) && !cycle.pins && (
-						<MoveDateForm organizationId={organizationId} cycle={cycle} field="stageAt" />
+						<MoveDateForm
+							key={`${cycle.id}:stageAt`}
+							organizationId={organizationId}
+							cycle={cycle}
+							field="stageAt"
+							offHours={offHours}
+						/>
 					)}
 					{cycle.productionAt && PRODUCTION_MOVABLE.has(cycle.status) && (
-						<MoveDateForm organizationId={organizationId} cycle={cycle} field="productionAt" />
+						<MoveDateForm
+							key={`${cycle.id}:productionAt`}
+							organizationId={organizationId}
+							cycle={cycle}
+							field="productionAt"
+							offHours={offHours}
+						/>
 					)}
 				</div>
 			)}
@@ -203,10 +222,21 @@ function MovedDate({ cycle, field }: { cycle: NextCycle; field: 'stageAt' | 'pro
 }
 
 function CycleClusters({ organizationId, cycleId }: { organizationId: string; cycleId: string }) {
-	const { data: cycle, isPending } = useQuery(upgradeCycleQueryOptions(cycleId));
+	const { data: cycle, isPending, error } = useQuery(upgradeCycleQueryOptions(cycleId));
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	if (isPending) { return <Skeleton className="h-16 w-full" />; }
-	if (!cycle || cycle.clusters.length === 0) {
+	if (error && !cycle) {
+		return (
+			<ServerRefusal
+				title="The clusters in this upgrade couldn't be loaded"
+				error={error}
+			/>
+		);
+	}
+	// A free-tier round is shared, and central manager answers it for the first of the user's organizations with a row in
+	// it, which need not be this one.
+	const rows = (cycle?.clusters ?? []).filter((upgrade) => upgrade.organizationId === organizationId);
+	if (rows.length === 0) {
 		return <p className="text-muted-foreground">No cluster is in this upgrade yet.</p>;
 	}
 	const nameOf = new Map((organization?.clusters ?? []).map((cluster) => [cluster.id, cluster.name]));
@@ -222,7 +252,7 @@ function CycleClusters({ organizationId, cycleId }: { organizationId: string; cy
 				</TableRow>
 			</TableHeader>
 			<TableBody>
-				{cycle.clusters.map((upgrade) => (
+				{rows.map((upgrade) => (
 					<TableRow key={upgrade.id}>
 						<TableCell>{nameOf.get(upgrade.clusterId) ?? upgrade.clusterId}</TableCell>
 						<TableCell>{describeRole(upgrade.role)}</TableCell>

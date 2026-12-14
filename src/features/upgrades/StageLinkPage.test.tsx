@@ -102,6 +102,13 @@ describe('StageLinkPage', () => {
 		expect(await screen.findByText('Cluster clu-prod already has a stage cluster')).toBeTruthy();
 	});
 
+	it("says stage links aren't available for a self-hosted cluster opened by URL", async () => {
+		centralManager.on('get', '/Cluster/clu-stage', () => ({ id: 'clu-stage', plans: [{ planId: 'self-hosted' }] }));
+		renderPage();
+
+		expect(await screen.findByText("Stage links aren't available for this cluster.")).toBeTruthy();
+	});
+
 	it('shows a member the link read-only, without asking for the candidates', async () => {
 		auth.value = asRole('member');
 		links = { production, stage: null };
@@ -117,6 +124,9 @@ describe('StageLinkPage', () => {
 		renderPage();
 
 		expect(await screen.findByText("Stage links aren't available for this cluster.")).toBeTruthy();
-		await waitFor(() => expect(centralManager.requests.map((request) => request.path)).toEqual(['/UpgradeSchedule/']));
+		await waitFor(() =>
+			expect(centralManager.requests.some((request) => request.path.endsWith('/upgrades/'))).toBe(false)
+		);
+		expect(centralManager.requests.some((request) => /Clusters$/.test(request.path))).toBe(false);
 	});
 });

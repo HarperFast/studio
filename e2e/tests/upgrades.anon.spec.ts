@@ -30,6 +30,7 @@ async function serveCycle(page: Page) {
 					{
 						id: 'cup-1',
 						clusterId: 'clu-stage',
+						organizationId,
 						cycleId: nextCycle.id,
 						role: 'stage',
 						source: 'scheduled',
@@ -44,6 +45,7 @@ async function serveCycle(page: Page) {
 					{
 						id: 'cup-2',
 						clusterId: 'clu-prod',
+						organizationId,
 						cycleId: nextCycle.id,
 						role: 'production',
 						source: 'scheduled',
@@ -153,6 +155,7 @@ test(
 				json: [{
 					id: 'cup-0',
 					clusterId,
+					organizationId,
 					cycleId: 'cyc-fixture-2026-11',
 					role: 'stage',
 					source: 'scheduled',

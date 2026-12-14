@@ -15,9 +15,12 @@ import { type FormEvent, useId, useState } from 'react';
  * until the day before, inside the window, clear of blackouts, a working day apart) and words each refusal, so the
  * form sends what was entered and shows the answer.
  */
-export function MoveDateForm(
-	{ organizationId, cycle, field }: { organizationId: string; cycle: NextCycle; field: 'stageAt' | 'productionAt' },
-) {
+export function MoveDateForm({ organizationId, cycle, field, offHours }: {
+	organizationId: string;
+	cycle: NextCycle;
+	field: 'stageAt' | 'productionAt';
+	offHours: boolean;
+}) {
 	const label = field === 'stageAt' ? 'stage' : 'production';
 	const inputId = useId();
 	const queryClient = useQueryClient();
@@ -76,8 +79,8 @@ export function MoveDateForm(
 				<Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
 			</div>
 			<p className="text-xs text-muted-foreground">
-				This month only, and earlier only: no later than{' '}
-				{formatUtc(slotDate)}. Monday to Thursday, 15:00 to 23:00 UTC, until the day before.
+				This month only, and earlier only: no later than {formatUtc(slotDate)}.
+				{offHours ? ' Monday to Thursday,' : ' Monday to Thursday, 15:00 to 23:00 UTC,'} until the day before.
 			</p>
 			{problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
 			{move.isError && <ServerRefusal title={`The ${label} date wasn't moved`} error={move.error} />}

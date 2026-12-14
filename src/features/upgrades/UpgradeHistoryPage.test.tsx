@@ -92,6 +92,13 @@ describe('UpgradeHistoryPage', () => {
 		expect(centralManager.requests.some((request) => request.path.endsWith('/upgrades'))).toBe(false);
 	});
 
+	it("says the history isn't available for a self-hosted cluster opened by URL", async () => {
+		centralManager.on('get', '/Cluster/clu-stage', () => ({ id: 'clu-stage', plans: [{ planId: 'self-hosted' }] }));
+		renderPage();
+
+		expect(await screen.findByText("Upgrade history isn't available for this cluster.")).toBeTruthy();
+	});
+
 	it("says the history isn't available when its own route answers 404", async () => {
 		centralManager.on('get', '/Cluster/clu-stage/upgrades', () => refuse(404));
 		renderPage();

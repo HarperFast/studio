@@ -68,10 +68,27 @@ const cycle = {
 		{
 			id: 'cup-1',
 			clusterId: 'clu-stage',
+			organizationId: 'org-a',
 			cycleId: nextCycle.id,
 			role: 'stage',
 			source: 'scheduled',
 			fromVersion: '5.6.1',
+			toVersion: null,
+			status: 'planned',
+			scheduledAt: nextCycle.stageAt,
+			startedAt: null,
+			finishedAt: null,
+			reason: null,
+		},
+		// Another of the user's organizations in a shared round: central manager can answer the round for either.
+		{
+			id: 'cup-9',
+			clusterId: 'clu-elsewhere',
+			organizationId: 'org-b',
+			cycleId: nextCycle.id,
+			role: 'free',
+			source: 'free-tier',
+			fromVersion: '5.6.0',
 			toVersion: null,
 			status: 'planned',
 			scheduledAt: nextCycle.stageAt,
@@ -118,6 +135,7 @@ describe('UpgradesPage', () => {
 		const clusters = await within(next).findByRole('table', { name: 'Clusters in this upgrade' });
 		expect(within(clusters).getByText('Staging')).toBeTruthy();
 		expect(within(clusters).getByText('Stage')).toBeTruthy();
+		expect(within(clusters).queryByText('clu-elsewhere')).toBeNull();
 		const months = screen.getByRole('table', { name: 'Upcoming upgrades' });
 		expect(within(months).getByText('January 2027')).toBeTruthy();
 		expect(within(months).getByText('A blackout covers this month.')).toBeTruthy();

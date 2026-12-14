@@ -79,7 +79,8 @@ function NotificationSettingsEditor({ organizationId }: { organizationId: string
 	const [newSecret, setNewSecret] = useState<string | null>(null);
 
 	if (isPending) { return <Skeleton className="h-48 w-full" />; }
-	if (error) { return <ServerRefusal title="The settings couldn't be loaded" error={error} />; }
+	// A failed refetch keeps the form, and any draft in it, on the settings already read.
+	if (error && !settings) { return <ServerRefusal title="The settings couldn't be loaded" error={error} />; }
 	if (!settings) {
 		return (
 			<p className="text-sm text-muted-foreground">Notification settings aren't available for this organization.</p>
@@ -103,11 +104,18 @@ function SettingsForm({
 	onSecret: (secret: string) => void;
 }) {
 	const queryClient = useQueryClient();
+	// The stored settings the fields started from.
+	const [shown, setShown] = useState(settings);
 	const [emails, setEmails] = useState(settings.emails);
 	const [draftEmail, setDraftEmail] = useState('');
 	const [webhookUrl, setWebhookUrl] = useState(settings.webhookUrl ?? '');
 	const [rotate, setRotate] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
+	const showStored = (stored: NotificationSettings) => {
+		setShown(stored);
+		setEmails(stored.emails);
+		setWebhookUrl(stored.webhookUrl ?? '');
+	};
 
 	const save = useMutation({
 		// The one-time signing secret goes straight to the caller's state, never into the mutation's data.
@@ -127,13 +135,20 @@ function SettingsForm({
 			// A refusal is shown inline as central manager words it; anything else is also reported.
 			if ((errorStatus(error) ?? 500) >= 500) { console.error(error); }
 		},
-		onSuccess: (saved) => {
+		onSuccess: async (saved) => {
+			// Again: a read that started while the save was out would answer with what it replaced.
+			await queryClient.cancelQueries({ queryKey: notificationSettingsQueryKey(organizationId) });
 			queryClient.setQueryData(notificationSettingsQueryKey(organizationId), saved);
-			setEmails(saved.emails);
-			setWebhookUrl(saved.webhookUrl ?? '');
+			showStored(saved);
 			setRotate(false);
 		},
 	});
+
+	// A save replaces the whole record, so the fields follow the stored settings until they are edited, and say so when
+	// another change lands after that.
+	const edited = webhookUrl !== (shown.webhookUrl ?? '') || emails.join('\n') !== shown.emails.join('\n');
+	if (settings !== shown && !edited && !save.isPending) { showStored(settings); }
+	const changedElsewhere = edited && settings.updatedAt !== shown.updatedAt;
 
 	const addEmail = () => {
 		const email = draftEmail.trim();
@@ -160,90 +175,103 @@ function SettingsForm({
 	const full = emails.length >= MAX_NOTIFICATION_EMAILS;
 	return (
 		<form onSubmit={onSubmit} className="space-y-6">
-			<SettingsSection title="Email addresses">
-				<p className="text-sm text-muted-foreground">
-					These addresses get every emailed notice, besides the members who choose email. Up to{' '}
-					{MAX_NOTIFICATION_EMAILS}.
-				</p>
-				{emails.length > 0 && (
-					<ul aria-label="Extra email addresses" className="mt-3 divide-y rounded-md border">
-						{emails.map((email) => (
-							<li key={email} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-								<span className="min-w-0 break-all">{email}</span>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label={`Remove ${email}`}
-									onClick={() =>
-										setEmails((current) =>
-											current.filter((existing) => existing !== email)
-										)}
-								>
-									<XIcon />
-								</Button>
-							</li>
-						))}
-					</ul>
-				)}
-				<div className="mt-3 flex gap-2">
-					<Label htmlFor="notification-email" className="sr-only">Email address to add</Label>
-					<Input
-						id="notification-email"
-						type="email"
-						placeholder="ops@example.com"
-						value={draftEmail}
-						disabled={full}
-						onChange={(event) => setDraftEmail(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === 'Enter') {
-								event.preventDefault();
-								addEmail();
-							}
-						}}
-					/>
-					<Button type="button" variant="positiveOutline" disabled={full || !draftEmail.trim()} onClick={addEmail}>
-						<PlusIcon />
-						Add
-					</Button>
-				</div>
-			</SettingsSection>
-
-			<SettingsSection title="Webhook">
-				<div className="space-y-2">
-					<Label htmlFor="notification-webhook">Webhook URL</Label>
-					<Input
-						id="notification-webhook"
-						type="url"
-						placeholder="https://hooks.example.com/harper"
-						value={webhookUrl}
-						onChange={(event) => setWebhookUrl(event.target.value)}
-					/>
+			{changedElsewhere && (
+				<Alert variant="warning">
+					<AlertTitle>These settings changed since you opened them</AlertTitle>
+					<AlertDescription>
+						<p>Saving replaces them with what is shown here.</p>
+						<Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => showStored(settings)}>
+							Load the latest
+						</Button>
+					</AlertDescription>
+				</Alert>
+			)}
+			<fieldset disabled={save.isPending} className="space-y-6">
+				<SettingsSection title="Email addresses">
 					<p className="text-sm text-muted-foreground">
-						Harper posts each notice here as JSON, signed the Standard Webhooks way with the signing secret. Leave it
-						empty for no webhook; that also deletes the secret.
+						These addresses get every emailed notice, besides the members who choose email. Up to{' '}
+						{MAX_NOTIFICATION_EMAILS}.
 					</p>
-				</div>
-				<div className="mt-4 text-sm">
-					{settings.webhookSecretSet
-						? (
-							<label className="flex items-center gap-2">
-								<input
-									type="checkbox"
-									checked={rotate}
-									disabled={!webhookUrl.trim()}
-									onChange={(event) => setRotate(event.target.checked)}
-								/>
-								Replace the signing secret when I save
-							</label>
-						)
-						: (
-							<p className="text-muted-foreground">
-								Saving a webhook URL creates its signing secret, which is shown once.
-							</p>
-						)}
-				</div>
-			</SettingsSection>
+					{emails.length > 0 && (
+						<ul aria-label="Extra email addresses" className="mt-3 divide-y rounded-md border">
+							{emails.map((email) => (
+								<li key={email} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+									<span className="min-w-0 break-all">{email}</span>
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										aria-label={`Remove ${email}`}
+										onClick={() =>
+											setEmails((current) =>
+												current.filter((existing) => existing !== email)
+											)}
+									>
+										<XIcon />
+									</Button>
+								</li>
+							))}
+						</ul>
+					)}
+					<div className="mt-3 flex gap-2">
+						<Label htmlFor="notification-email" className="sr-only">Email address to add</Label>
+						<Input
+							id="notification-email"
+							type="email"
+							placeholder="ops@example.com"
+							value={draftEmail}
+							disabled={full}
+							onChange={(event) => setDraftEmail(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === 'Enter') {
+									event.preventDefault();
+									addEmail();
+								}
+							}}
+						/>
+						<Button type="button" variant="positiveOutline" disabled={full || !draftEmail.trim()} onClick={addEmail}>
+							<PlusIcon />
+							Add
+						</Button>
+					</div>
+				</SettingsSection>
+
+				<SettingsSection title="Webhook">
+					<div className="space-y-2">
+						<Label htmlFor="notification-webhook">Webhook URL</Label>
+						<Input
+							id="notification-webhook"
+							type="url"
+							placeholder="https://hooks.example.com/harper"
+							value={webhookUrl}
+							onChange={(event) => setWebhookUrl(event.target.value)}
+						/>
+						<p className="text-sm text-muted-foreground">
+							Harper posts each notice here as JSON, signed the Standard Webhooks way with the signing secret. Leave it
+							empty for no webhook; that also deletes the secret.
+						</p>
+					</div>
+					<div className="mt-4 text-sm">
+						{settings.webhookSecretSet
+							? (
+								<label className="flex items-center gap-2">
+									<input
+										type="checkbox"
+										checked={rotate}
+										disabled={!webhookUrl.trim()}
+										onChange={(event) => setRotate(event.target.checked)}
+									/>
+									Replace the signing secret when I save
+								</label>
+							)
+							: (
+								<p className="text-muted-foreground">
+									Saving a webhook URL creates its signing secret, which is shown once.
+								</p>
+							)}
+					</div>
+				</SettingsSection>
+			</fieldset>
 
 			{problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
 			{save.isError && <ServerRefusal title="The settings weren't saved" error={save.error} />}

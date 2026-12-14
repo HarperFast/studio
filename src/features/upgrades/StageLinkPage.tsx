@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { canSetStageLinks, useUpgradesAvailable } from '@/features/upgrades/hooks';
 import { setStageLink } from '@/features/upgrades/mutations';
 import {
@@ -13,6 +14,7 @@ import {
 } from '@/features/upgrades/queries';
 import type { ClusterLinks, LinkedCluster } from '@/features/upgrades/types';
 import { useCloudAuth } from '@/hooks/useAuth';
+import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { errorStatus } from '@/lib/errorStatus';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
@@ -27,7 +29,9 @@ export function StageLinkPage() {
 	const { organizationId, clusterId } = useParams({ strict: false }) as { organizationId: string; clusterId: string };
 	const { user } = useCloudAuth();
 	const gate = useQuery(upgradeScheduleQueryOptions(organizationId));
-	const available = useUpgradesAvailable(organizationId);
+	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId));
+	// Central manager upgrades only the clusters it hosts; the rail hides this page from a self-hosted one too.
+	const available = useUpgradesAvailable(organizationId) && !clusterIsSelfManaged(cluster);
 	const canSet = canSetStageLinks(user, organizationId);
 	const links = useQuery(linkedClustersQueryOptions(clusterId, available));
 
@@ -160,10 +164,7 @@ function StageLinkEditor(
 						variant="outline"
 						size="sm"
 						disabled={save.isPending}
-						onClick={() => {
-							setChoice('');
-							save.mutate(null);
-						}}
+						onClick={() => save.mutate(null, { onSuccess: () => setChoice('') })}
 					>
 						Clear the stage link
 					</Button>
