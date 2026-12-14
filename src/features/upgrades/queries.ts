@@ -70,7 +70,8 @@ export function upgradeCyclesQueryOptions(organizationId: string | undefined, cy
 			if (!organizationId) { return null; }
 			try {
 				const { data } = await apiClient.get('/UpgradeCycle/', { params: { organizationId }, signal });
-				if (!Array.isArray(data)) { return null; }
+				// Not a 404, so not "off": an answer the page cannot read.
+				if (!Array.isArray(data)) { throw new Error('The upgrade cycles came back in a form Studio cannot read.'); }
 				return data.filter(isRecord).map((cycle) => ({
 					...(cycle as unknown as UpgradeCycle),
 					clusters: Array.isArray(cycle.clusters)
