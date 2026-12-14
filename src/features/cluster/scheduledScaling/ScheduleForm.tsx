@@ -305,10 +305,13 @@ export function ScheduleForm({
 		const sentAt = Date.now();
 		const cluster = await getClusterInfo(clusterId);
 		const key = getClusterInfoQueryOptions(clusterId).queryKey;
-		const cached = queryClient.getQueryState(key);
-		if (mounted.current && (!cached || Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) < sentAt)) {
+		const newer = () => {
+			const cached = queryClient.getQueryState(key);
+			return !!cached && Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) >= sentAt;
+		};
+		if (mounted.current && !newer()) {
 			await queryClient.cancelQueries({ queryKey: key, exact: true });
-			queryClient.setQueryData(key, cluster);
+			if (mounted.current && !newer()) { queryClient.setQueryData(key, cluster); }
 		}
 		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes ?? []);
 		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));

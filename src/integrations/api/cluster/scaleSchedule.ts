@@ -276,25 +276,39 @@ function parseForecast(value: unknown): AdminScaleSchedule['forecast'] {
 	};
 }
 
-function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
+export interface AdminScaleScheduleList {
+	rows: AdminScaleSchedule[];
+	/** Rows this Studio couldn't read: counted, so one unexpected row neither hides the rest nor goes unnoticed. */
+	unreadable: number;
+}
+
+function parseAdminScaleSchedules(body: unknown): AdminScaleScheduleList {
 	if (!Array.isArray(body)) {
 		throw new ScaleScheduleParseError('the list is missing');
 	}
-	return body.map((entry, index) => {
-		const row = asObject(entry, `row ${index}`);
-		const lastFailure = row.lastFailure && typeof row.lastFailure === 'object' ? row.lastFailure as Wire : null;
-		return {
-			organizationId: asString(row.organizationId, `row ${index} organizationId`),
-			organizationName: asOptionalString(row.organizationName),
-			clusterId: asString(row.clusterId, `row ${index} clusterId`),
-			clusterName: asOptionalString(row.clusterName),
-			schedule: parseSchedule(row.schedule),
-			forecast: parseForecast(row.forecast),
-			lastFailure: lastFailure
-				? { at: asOptionalString(lastFailure.at), message: asOptionalString(lastFailure.message) ?? '' }
-				: null,
-		};
+	const rows: AdminScaleSchedule[] = [];
+	let unreadable = 0;
+	body.forEach((entry, index) => {
+		try {
+			const row = asObject(entry, `row ${index}`);
+			const lastFailure = row.lastFailure && typeof row.lastFailure === 'object' ? row.lastFailure as Wire : null;
+			rows.push({
+				organizationId: asString(row.organizationId, `row ${index} organizationId`),
+				organizationName: asOptionalString(row.organizationName),
+				clusterId: asString(row.clusterId, `row ${index} clusterId`),
+				clusterName: asOptionalString(row.clusterName),
+				schedule: parseSchedule(row.schedule),
+				forecast: parseForecast(row.forecast),
+				lastFailure: lastFailure
+					? { at: asOptionalString(lastFailure.at), message: asOptionalString(lastFailure.message) ?? '' }
+					: null,
+			});
+		} catch (error) {
+			if (!(error instanceof ScaleScheduleParseError)) { throw error; }
+			unreadable += 1;
+		}
 	});
+	return { rows, unreadable };
 }
 
 export async function getScaleSchedule(clusterId: string): Promise<ScaleScheduleRead> {
@@ -336,16 +350,12 @@ export async function changeScaleSchedule(clusterId: string, change: ScaleSchedu
 
 /** `null` when the control plane answers the cancel with no body; the caller reads the schedule again. */
 export async function cancelScaleSchedule(clusterId: string, revision: number): Promise<ScaleScheduleRead | null> {
-	// The revision read goes in the query, where the control plane reads it, and in the body as the contract describes
-	// it. TypedAxios types a DELETE body as `never`.
-	const { data } = await apiClient.delete(schedulePath(clusterId) as never, {
-		params: { revision },
-		data: { revision } as never,
-	});
+	// In the query, where the control plane reads it: a DELETE body can be dropped or refused on the way.
+	const { data } = await apiClient.delete(schedulePath(clusterId) as never, { params: { revision } });
 	return data == null || data === '' ? null : parseWriteAnswer(data);
 }
 
-export async function listAdminScaleSchedules(): Promise<AdminScaleSchedule[]> {
+export async function listAdminScaleSchedules(): Promise<AdminScaleScheduleList> {
 	const { data } = await apiClient.get(ADMIN_LIST_PATH as never);
 	return parseAdminScaleSchedules(data);
 }

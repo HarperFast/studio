@@ -66,7 +66,9 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 	const rootError = form.formState.errors.targets?.root?.message;
 	const rowRefusal = (row: RegionRow) =>
 		refusal?.regionId
-			&& (refusal.regionId === row.currentRegionId || row.tiers.some((tier) => tier.regionId === refusal.regionId))
+			// The region may be named by id or by its label.
+			&& (refusal.regionId === row.currentRegionId || refusal.regionId === row.name
+				|| row.tiers.some((tier) => tier.regionId === refusal.regionId))
 			? refusal
 			: null;
 	const unplacedRefusal = refusal && !rows.some((row) => rowRefusal(row)) ? refusal : null;

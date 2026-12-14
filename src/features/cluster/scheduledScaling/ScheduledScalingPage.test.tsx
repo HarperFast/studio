@@ -352,7 +352,11 @@ describe('refusals', () => {
 		post.mockRejectedValue(
 			axiosFailure('post', {
 				status: 409,
-				data: { code: 'region-shrinks', field: 'regionPlans', regionId: 'us-lower', message: 'us-lower shrinks' },
+				data: {
+					code: 'region-shrinks',
+					detail: { field: 'regionPlans', region: 'US East' },
+					message: 'us-lower shrinks',
+				},
 			}),
 		);
 		await submit();
@@ -720,7 +724,7 @@ describe('the schedule view', () => {
 		expect(within(dialog).getByRole('button', { name: 'Keep schedule' })).toBeTruthy();
 		del.mockImplementation(answers(scheduleRead({ revision: 8, status: 'cancelled' })));
 		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
-		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { params: { revision: 7 }, data: { revision: 7 } });
+		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { params: { revision: 7 } });
 		expect(await screen.findByRole('heading', { name: 'Cancelled' })).toBeTruthy();
 	});
 
@@ -752,7 +756,7 @@ describe('the schedule view', () => {
 		expect(within(dialog).getByText(/Planned scale-down start: .* → Sat, Feb 20, 2027/)).toBeTruthy();
 		del.mockImplementation(answers(scheduleRead({ revision: 9, status: 'cancelled' })));
 		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
-		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { params: { revision: 8 }, data: { revision: 8 } });
+		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { params: { revision: 8 } });
 	});
 
 	it('closes a confirmation once the schedule it showed has been replaced, even under the same id', async () => {

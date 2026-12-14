@@ -91,9 +91,10 @@ function sendScheduleWrite(write: ScheduleWrite): Promise<ScaleScheduleRead | nu
  */
 export function useScaleScheduleWrite() {
 	const queryClient = useQueryClient();
-	return useMutation<ScaleScheduleRead | null, Error, ScheduleWrite>({
+	return useMutation<ScaleScheduleRead | null, Error, ScheduleWrite, { sentAt: number }>({
 		mutationKey: ['scaleScheduleWrite'],
 		mutationFn: sendScheduleWrite,
+		onMutate: () => ({ sentAt: Date.now() }),
 		networkMode: 'always',
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {
@@ -101,15 +102,16 @@ export function useScaleScheduleWrite() {
 				console.error(error);
 			}
 		},
-		onSuccess: async (read, { clusterId }) => {
-			if (read) {
-				// An older poll still in flight must not land on top of what the write returned, nor this on a newer read.
-				await queryClient.cancelQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
-				const cached = queryClient.getQueryData<ScaleScheduleRead>(scaleScheduleQueryKey(clusterId));
-				if (!(cached?.schedule && read.schedule && cached.schedule.revision > read.schedule.revision)) {
-					queryClient.setQueryData(scaleScheduleQueryKey(clusterId), read);
-				}
-			}
+		onSuccess: async (read, { clusterId }, context) => {
+			if (!read) { return; }
+			const key = scaleScheduleQueryKey(clusterId);
+			// An older poll still in flight must not land on top of what the write returned, nor this on anything newer.
+			await queryClient.cancelQueries({ queryKey: key, exact: true });
+			const state = queryClient.getQueryState<ScaleScheduleRead>(key);
+			const cachedRevision = state?.data?.schedule?.revision ?? -1;
+			const newer = !!state && Math.max(state.dataUpdatedAt, state.errorUpdatedAt) >= (context?.sentAt ?? 0)
+				&& (cachedRevision > (read.schedule?.revision ?? -1) || !!state.error);
+			if (!newer) { queryClient.setQueryData(key, read); }
 		},
 		onSettled: (_data, _error, { clusterId }) =>
 			queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true }),
