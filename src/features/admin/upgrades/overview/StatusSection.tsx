@@ -28,11 +28,11 @@ function Organization({ organizationId }: { organizationId?: string | null }) {
 	return organizationId ? <OrganizationRef organizationId={organizationId} /> : <span>—</span>;
 }
 
-function Exceptions({ ids }: { ids?: string[] | null }) {
-	if (!ids?.length) { return <>—</>; }
+function Exceptions({ ids }: { ids?: unknown }) {
+	if (!Array.isArray(ids) || !ids.length) { return <>—</>; }
 	return (
 		<span className="flex flex-col">
-			{ids.slice(0, EXCEPTIONS_SHOWN).map((id) => <ExceptionRef key={id} exceptionId={id} />)}
+			{ids.slice(0, EXCEPTIONS_SHOWN).map((id) => <ExceptionRef key={String(id)} exceptionId={String(id)} />)}
 			{ids.length > EXCEPTIONS_SHOWN && (
 				<span className="text-xs text-muted-foreground">and {ids.length - EXCEPTIONS_SHOWN} more</span>
 			)}

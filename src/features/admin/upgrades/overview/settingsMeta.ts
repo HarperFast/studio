@@ -32,7 +32,7 @@ const seconds = ['second', 'seconds'] as const;
 const upgrades = ['upgrade', 'upgrades'] as const;
 const failures = ['failure', 'failures'] as const;
 
-export const SETTING_GROUPS: readonly SettingGroup[] = [
+const SETTING_GROUPS: readonly SettingGroup[] = [
 	{
 		title: 'Upgrade window',
 		settings: {

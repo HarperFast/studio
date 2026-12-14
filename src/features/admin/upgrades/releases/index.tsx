@@ -38,7 +38,7 @@ type Editing =
 const safety = (value?: boolean | null) => (value === true ? 'safe' : value === false ? 'unsafe' : 'unknown');
 
 /** Whether cycles deliver it, which is the recommendation flag, read with the pause that overrides it. */
-export function Recommendation({ release }: { release: HarperRelease }) {
+function Recommendation({ release }: { release: HarperRelease }) {
 	if (!release.recommended) { return <span className="text-muted-foreground">Not recommended</span>; }
 	return release.pausedAt
 		? <Badge variant="outline" title="Recommended, but no cycle pins it while it is paused">Recommended, paused</Badge>

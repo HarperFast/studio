@@ -33,7 +33,7 @@ export function describeSlot({ week, weekday, startHourUtc }: { week: number; we
 	}`;
 }
 
-export const MODE_LABELS: Record<string, string> = {
+const MODE_LABELS: Record<string, string> = {
 	'off': 'Off',
 	'dry-run': 'Dry run: plan only',
 	'free': 'Free tier only',

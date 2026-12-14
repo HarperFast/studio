@@ -152,13 +152,13 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
  * Central manager has no compare-and-swap, and replaces `rollback` whole, so a change is checked against a fresh read
  * first: a field it sends that someone else changed since the dialog opened is refused here rather than reverted there.
  */
-async function assertReleaseUnchanged(version: string, change: ReleaseChange, openedWith: HarperRelease) {
-	const { data }: { data: unknown } = await apiClient.get(releasePath(version));
-	if (!isRecord(data) || data.id !== version) {
-		throw new WriteNotSent(`Central manager did not answer with ${version}, so nothing was sent.`);
-	}
-	// Both sides in the shape the page read, so a field the server leaves out compares as the page showed it.
-	const latest = toRelease(data);
+function assertReleaseUnchanged(
+	version: string,
+	change: ReleaseChange,
+	openedWith: HarperRelease,
+	latest: HarperRelease | undefined,
+) {
+	if (!latest) { throw new WriteNotSent(`Central manager did not answer with ${version}, so nothing was sent.`); }
 	// A pause and unpause in between leave pausedAt as it was, so the record's own stamp is compared too where both reads
 	// carry it; it moves on any change, which refuses more than it must but never sends over a newer decision.
 	const touched = !!latest.updatedAt && !!openedWith.updatedAt && latest.updatedAt !== openedWith.updatedAt;
@@ -171,8 +171,22 @@ async function assertReleaseUnchanged(version: string, change: ReleaseChange, op
 	}
 }
 
+/** The release as read just now, in the shape the page read, so a field the server leaves out compares as shown. */
+async function readRelease(version: string) {
+	const { data }: { data: unknown } = await apiClient.get(releasePath(version));
+	return isRecord(data) && data.id === version ? toRelease(data) : undefined;
+}
+
+async function readCatalog() {
+	const { data }: { data: unknown } = await apiClient.get('/Admin/HarperRelease/');
+	if (!Array.isArray(data)) {
+		throw new WriteNotSent('Central manager did not answer with the releases, so nothing was sent.');
+	}
+	return data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease);
+}
+
 /** For each label a save gives `version`, the build holding it now: the one the save would take it from. */
-export type LabelHolders = Record<string, string | null>;
+type LabelHolders = Record<string, string | null>;
 
 export const labelHolders = (releases: HarperRelease[], labels: string[], version: string): LabelHolders =>
 	Object.fromEntries(labels.map((label) => [
@@ -181,18 +195,9 @@ export const labelHolders = (releases: HarperRelease[], labels: string[], versio
 	]));
 
 /** A label is taken from whichever build holds it when the write lands, so the one the dialog named must still hold it. */
-async function assertLabelsUnmoved(version: string, shown: LabelHolders) {
+function assertLabelsUnmoved(version: string, shown: LabelHolders, catalog: HarperRelease[]) {
 	const labels = Object.keys(shown);
-	if (!labels.length) { return; }
-	const { data }: { data: unknown } = await apiClient.get('/Admin/HarperRelease/');
-	if (!Array.isArray(data)) {
-		throw new WriteNotSent('Central manager did not answer with the releases, so nothing was sent.');
-	}
-	const now = labelHolders(
-		data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease),
-		labels,
-		version,
-	);
+	const now = labelHolders(catalog, labels, version);
 	const moved = labels.find((label) => now[label] !== shown[label]);
 	if (moved) {
 		throw new WriteNotSent(
@@ -208,8 +213,8 @@ export function useAddReleaseMutation() {
 	return useMutation<ChangedRelease, Error, SessionBound & { release: NewRelease; holders?: LabelHolders }>({
 		mutationFn: async ({ session, release, holders }) => {
 			assertSameSession(session);
-			if (holders) {
-				await assertLabelsUnmoved(release.version, holders);
+			if (holders && Object.keys(holders).length) {
+				assertLabelsUnmoved(release.version, holders, await readCatalog());
 				assertSameSession(session);
 			}
 			const { data } = await apiClient.post('/Admin/HarperRelease/', release);
@@ -231,13 +236,16 @@ export function useChangeReleaseMutation() {
 	>({
 		mutationFn: async ({ session, version, change, openedWith, holders }) => {
 			assertSameSession(session);
+			// One read covers both checks where labels move, so nothing lands between them.
+			const catalog = holders && Object.keys(holders).length ? await readCatalog() : undefined;
 			if (openedWith) {
-				await assertReleaseUnchanged(version, change, openedWith);
+				const latest = catalog ? catalog.find((release) => release.id === version) : await readRelease(version);
 				assertSameSession(session);
+				assertReleaseUnchanged(version, change, openedWith, latest);
 			}
-			if (holders) {
-				await assertLabelsUnmoved(version, holders);
+			if (holders && catalog) {
 				assertSameSession(session);
+				assertLabelsUnmoved(version, holders, catalog);
 			}
 			const { data } = await apiClient.patch(releasePath(version), change);
 			return confirmedRelease(data, version, change.rollbackStages === true);

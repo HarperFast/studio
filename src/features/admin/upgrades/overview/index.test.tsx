@@ -346,7 +346,11 @@ describe('UpgradesOverview', () => {
 
 	it('shows the mode central manager acknowledged at once, so the next change starts from it', async () => {
 		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
-		patch.mockResolvedValue({ data: { ...SETTINGS, mode: 'free', modeSetBy: 'usr-sky' } });
+		const acknowledged = { ...SETTINGS, mode: 'free', modeSetBy: 'usr-sky' };
+		patch.mockImplementation(async () => {
+			settingsAnswer = async () => ({ data: acknowledged });
+			return { data: acknowledged };
+		});
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Change mode' }));
 		const dialog = await screen.findByRole('dialog');

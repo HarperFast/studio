@@ -129,11 +129,11 @@ export function useChangeUpgradeSettingsMutation() {
 			await queryClient.cancelQueries({ queryKey, exact: true });
 			if (sessionChangedSince(session)) { return; }
 			// A read that finished after this write was sent may hold a later change than this answer does.
-			if ((queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) > (context?.sentAt ?? 0)) {
-				void queryClient.invalidateQueries({ queryKey, exact: true });
-			} else {
+			if ((queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) <= (context?.sentAt ?? 0)) {
 				queryClient.setQueryData(queryKey, view);
 			}
+			// A read cancelled above may have held a later change, so a fresh one settles what is shown.
+			void queryClient.invalidateQueries({ queryKey, exact: true });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });
 		},
