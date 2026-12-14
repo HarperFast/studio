@@ -11,11 +11,35 @@ import {
 	ScaleScheduleRead,
 } from '@/integrations/api/cluster/scaleSchedule';
 import { errorStatus } from '@/lib/errorStatus';
+import { nextObservationStamp } from '@/lib/restart/restartTracker';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { QueryClient, queryOptions, QueryState, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { scheduleRefreshInterval } from './refreshPolicy';
 
 export const scaleScheduleQueryKey = (clusterId: string) => ['scaleSchedule', clusterId] as const;
+
+/**
+ * When each read, failure or write answer was asked for, on a stamp that only goes up: two answers landing in one
+ * millisecond, or after the clock stepped back, still order by when they were sent. Kept beside each answer, so what
+ * the cache holds keeps the read's own shape.
+ */
+const askedAt = new WeakMap<object, number>();
+
+function stamp<T>(value: T, at: number): T {
+	if (value && typeof value === 'object') { askedAt.set(value, at); }
+	return value;
+}
+
+const stampOf = (value: unknown) => value && typeof value === 'object' ? askedAt.get(value) ?? -Infinity : -Infinity;
+
+async function readSchedule(clusterId: string): Promise<ScaleScheduleRead> {
+	const at = nextObservationStamp();
+	try {
+		return stamp(await getScaleSchedule(clusterId), at);
+	} catch (error) {
+		throw stamp(error, at);
+	}
+}
 
 /**
  * The cluster's schedule, shared by the page, the overview chip and the cluster editor's line. Only the page polls
@@ -25,7 +49,9 @@ export const scaleScheduleQueryKey = (clusterId: string) => ['scaleSchedule', cl
 export function scaleScheduleQueryOptions(clusterId: string | undefined, enabled = true) {
 	return queryOptions({
 		queryKey: scaleScheduleQueryKey(clusterId ?? ''),
-		queryFn: () => getScaleSchedule(clusterId!),
+		queryFn: () => readSchedule(clusterId!),
+		// Each answer keeps its own stamp: one equal to the last must not be swapped for the older object.
+		structuralSharing: false,
 		enabled: scheduledScalingEnabled && enabled && !!clusterId,
 		retry: (failureCount, error) => {
 			const status = errorStatus(error);
@@ -53,38 +79,41 @@ export function useScaleSchedulePage(clusterId: string) {
  * carry on whenever it returned, and one already in flight may predate the press. The page then shows this read.
  */
 export async function readScheduleNow(queryClient: QueryClient, clusterId: string): Promise<ScaleScheduleRead> {
-	const sentAt = Date.now();
-	const read = await getScaleSchedule(clusterId);
+	const read = await readSchedule(clusterId);
 	const key = scaleScheduleQueryKey(clusterId);
 	const cached = () => queryClient.getQueryState<ScaleScheduleRead>(key);
-	// The newest of this read and what the page holds wins: by revision first (clocks can step back), then by time.
-	let newer = cachedIsNewer(cached(), read, sentAt);
+	let newer = cachedIsNewer(cached(), read);
 	if (!newer) {
 		await queryClient.cancelQueries({ queryKey: key, exact: true });
-		newer = cachedIsNewer(cached(), read, sentAt);
+		newer = cachedIsNewer(cached(), read);
 		if (!newer) { queryClient.setQueryData(key, read); }
 	}
-	if (newer === 'data') { return cached()!.data!; }
-	// A refusal since the press outranks this read; a failed poll doesn't.
-	const status = newer === 'refusal' ? errorStatus(cached()!.error) : undefined;
-	if (status !== undefined && status >= 400 && status < 500) { throw cached()!.error; }
-	return read;
+	if (newer === 'refusal') { throw cached()!.error; }
+	return newer === 'data' ? cached()!.data! : read;
 }
 
+/**
+ * Whether the page holds something newer than `read`. A refusal asked for after it comes first: this person may no
+ * longer see the schedule. Then the higher revision (the control plane's own order), then the later-asked read. A
+ * failed poll that isn't a refusal holds nothing newer.
+ */
 function cachedIsNewer(
 	state: QueryState<ScaleScheduleRead> | undefined,
 	read: ScaleScheduleRead,
-	sentAt: number,
 ): 'data' | 'refusal' | false {
 	if (!state) { return false; }
+	const asked = stampOf(read);
+	if (
+		state.status === 'error' && [401, 403, 404].includes(errorStatus(state.error) ?? 0) && stampOf(state.error) > asked
+	) {
+		return 'refusal';
+	}
 	const cachedRevision = state.data?.schedule?.revision ?? -1;
 	const readRevision = read.schedule?.revision ?? -1;
-	if (
-		state.data && (cachedRevision > readRevision || (state.dataUpdatedAt > sentAt && cachedRevision >= readRevision))
-	) {
-		return 'data';
-	}
-	return state.errorUpdatedAt >= sentAt ? 'refusal' : false;
+	return state.data
+			&& (cachedRevision > readRevision || (cachedRevision === readRevision && stampOf(state.data) > asked))
+		? 'data'
+		: false;
 }
 
 export type ScheduleWrite =
@@ -113,7 +142,7 @@ export function useScaleScheduleWrite() {
 	return useMutation<ScaleScheduleRead | null, Error, ScheduleWrite, { sentAt: number }>({
 		mutationKey: ['scaleScheduleWrite'],
 		mutationFn: sendScheduleWrite,
-		onMutate: () => ({ sentAt: Date.now() }),
+		onMutate: () => ({ sentAt: nextObservationStamp() }),
 		networkMode: 'always',
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {
@@ -123,10 +152,11 @@ export function useScaleScheduleWrite() {
 		},
 		onSuccess: async (read, { clusterId }, context) => {
 			if (!read) { return; }
+			stamp(read, context?.sentAt ?? -Infinity);
 			const key = scaleScheduleQueryKey(clusterId);
 			// An older poll still in flight must not land on top of what the write returned, nor this on anything newer.
 			await queryClient.cancelQueries({ queryKey: key, exact: true });
-			if (!cachedIsNewer(queryClient.getQueryState<ScaleScheduleRead>(key), read, context?.sentAt ?? 0)) {
+			if (!cachedIsNewer(queryClient.getQueryState<ScaleScheduleRead>(key), read)) {
 				queryClient.setQueryData(key, read);
 			}
 		},
