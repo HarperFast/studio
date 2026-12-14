@@ -33,19 +33,21 @@ interface AdminOrganization {
 	upgradeTrack?: string | null;
 }
 
+async function getAdminOrganization(organizationId: string, signal?: AbortSignal): Promise<AdminOrganization> {
+	const { data } = await apiClient.get(
+		`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
+		{ signal },
+	);
+	if (!isRecord(data) || typeof data.id !== 'string') {
+		throw new Error('Central manager answered with something that is not an organization.');
+	}
+	return data as unknown as AdminOrganization;
+}
+
 export function adminOrganizationQueryOptions(organizationId: string) {
 	return queryOptions({
 		queryKey: [...organizationsQueryPrefix, organizationId, 'organization'],
-		queryFn: async ({ signal }) => {
-			const { data } = await apiClient.get(
-				`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
-				{ signal },
-			);
-			if (!isRecord(data) || typeof data.id !== 'string') {
-				throw new Error('Central manager answered with something that is not an organization.');
-			}
-			return data as unknown as AdminOrganization;
-		},
+		queryFn: ({ signal }) => getAdminOrganization(organizationId, signal),
 		meta: { reportsOwnFailure: true },
 	});
 }
@@ -139,6 +141,8 @@ interface SlotChange extends OrganizationWrite {
 	track?: string;
 	/** For a slot edit, the slot the editor opened on (`null`: none), checked against a fresh read first. */
 	openedWith?: UpgradeSlot | null;
+	/** For a plain slot edit, the track whose weeks the editor offered. */
+	openedTrack?: string;
 }
 
 /** An answer that is not the record written leaves the outcome unknown, not a success. */
@@ -172,6 +176,15 @@ async function assertSlotUnchanged(organizationId: string, change: SlotChange, o
 			);
 		}
 	}
+	if (change.week !== undefined && change.openedTrack !== undefined) {
+		const track = (await getAdminOrganization(organizationId)).upgradeTrack || 'standard';
+		assertSameSession(change.session);
+		if (track !== change.openedTrack) {
+			throw new WriteNotSent(
+				`The organization moved to the ${track} track since this editor opened. Close it and open it again.`,
+			);
+		}
+	}
 }
 
 /** A fetch already in flight may predate the write, so it is cancelled rather than joined. */
@@ -186,7 +199,7 @@ export function useChangeUpgradeSlotMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, SlotChange>({
 		mutationFn: async (variables) => {
-			const { session, organizationId, openedWith, ...change } = variables;
+			const { session, organizationId, openedWith, openedTrack: _openedTrack, ...change } = variables;
 			assertSameSession(session);
 			if (openedWith !== undefined) {
 				await assertSlotUnchanged(organizationId, variables, openedWith);
@@ -214,11 +227,12 @@ export function useChangeUnslottedTrackMutation() {
 	return useMutation<unknown, Error, OrganizationWrite & { upgradeTrack: string }>({
 		mutationFn: async ({ session, organizationId, upgradeTrack }) => {
 			assertSameSession(session);
-			const { data } = await apiClient.patch(
+			const { data }: { data: unknown } = await apiClient.patch(
 				`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
 				{ upgradeTrack },
 			);
-			if (!isRecord(data)) {
+			// Central manager answers with the fields it patched.
+			if (!isRecord(data) || data.upgradeTrack !== upgradeTrack) {
 				throw new UnconfirmedWriteError('Central manager answered the track change with something unexpected.');
 			}
 			return data;
@@ -246,14 +260,19 @@ export function useLinkOrganizationMutation() {
 
 export function useUnlinkOrganizationMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<{ stageLinksCleared: number | null }, Error, SessionBound & { id: string }>({
+	return useMutation<{ stageLinksCleared: number }, Error, SessionBound & { id: string }>({
 		mutationFn: async ({ session, id }) => {
 			assertSameSession(session);
 			const { data } = await apiClient.delete(
 				`/OrganizationLink/${encodeURIComponent(id)}` as '/OrganizationLink/{id}',
 			);
 			const removed = confirmed(data, 'unlink', linkId(id.split(':')));
-			return { stageLinksCleared: typeof removed.stageLinksCleared === 'number' ? removed.stageLinksCleared : null };
+			if (typeof removed.stageLinksCleared !== 'number') {
+				throw new UnconfirmedWriteError(
+					'Central manager answered the unlink without saying which stage links it cleared.',
+				);
+			}
+			return { stageLinksCleared: removed.stageLinksCleared };
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,

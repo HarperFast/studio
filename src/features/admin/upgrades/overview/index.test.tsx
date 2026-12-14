@@ -132,7 +132,6 @@ afterEach(() => {
 });
 
 function renderPage() {
-	// The app's own error routing, so a test can tell an inline refusal from a toast.
 	const queryClient = new QueryClient({
 		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),

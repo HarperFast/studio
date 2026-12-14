@@ -8,7 +8,11 @@ import {
 	adminOrganizationQueryOptions,
 	upgradeSlotQueryOptions,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { NotServedNotice, refusedOutright } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	NotServedNotice,
+	RefreshFailedNotice,
+	refusedOutright,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
@@ -21,7 +25,9 @@ export function OrganizationDetailPage() {
 	const canLink = useStaffPermission('org:update');
 	const settings = useQuery(upgradeSettingsQueryOptions());
 	const organization = useQuery(adminOrganizationQueryOptions(organizationId));
-	const { data: slot } = useQuery({ ...upgradeSlotQueryOptions(organizationId), enabled: settings.data != null });
+	const slotQuery = useQuery({ ...upgradeSlotQueryOptions(organizationId), enabled: settings.data != null });
+	const slot = slotQuery.data;
+	const slotRefused = slotQuery.isError && refusedOutright(slotQuery.error);
 	const staffedWindow = {
 		start: settings.data?.settings.windowStartHourUtc,
 		end: settings.data?.settings.windowEndHourUtc,
@@ -44,6 +50,7 @@ export function OrganizationDetailPage() {
 				? <AdminLoadError what="the organization" error={organization.error} permissions={['org:read']} />
 				: organization.data && (
 					<div>
+						{organization.isError && <RefreshFailedNotice what="the organization" />}
 						<h1 className="text-2xl font-light">{organization.data.name || organization.data.id}</h1>
 						<p className="mt-1 font-mono text-xs text-muted-foreground">
 							{organization.data.id}
@@ -59,19 +66,20 @@ export function OrganizationDetailPage() {
 				? <NotServedNotice what="automatic upgrades" />
 				: (
 					<>
+						{settings.isError && <RefreshFailedNotice what="the upgrade settings" />}
 						{organization.data && (
 							<TrackCard
 								organizationId={organizationId}
 								track={organization.data.upgradeTrack || 'standard'}
 								slot={slot}
-								canManage={canManage && served && !organizationRefused}
+								canManage={canManage && served && !organizationRefused && !slotRefused}
 								hours={hours}
 							/>
 						)}
 						<SlotCard
 							organizationId={organizationId}
 							track={organization.data ? organization.data.upgradeTrack || 'standard' : undefined}
-							canManage={canManage && served}
+							canManage={canManage && served && !organizationRefused}
 							hours={hours}
 						/>
 					</>

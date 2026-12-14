@@ -19,7 +19,12 @@ import {
 	useChangeUpgradeSlotMutation,
 	weeksOfTrack,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { orDash, refusedOutright, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	orDash,
+	RefreshFailedNotice,
+	refusedOutright,
+	ReportSection,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeSlot, formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
@@ -66,9 +71,14 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 							upgrades are on.
 						</p>
 					)
-					: slot && <SlotDetails organizationId={organizationId} slot={slot} canManage={canManage} />}
+					: slot && (
+						<>
+							{isError && <RefreshFailedNotice what="the slot" />}
+							<SlotDetails organizationId={organizationId} slot={slot} canManage={canManage} />
+						</>
+					)}
 			</CardContent>
-			{editing && track !== undefined && slot !== undefined && (
+			{editing && canManage && track !== undefined && slot !== undefined && (
 				<SlotDialog
 					organizationId={organizationId}
 					track={track}
@@ -168,7 +178,9 @@ function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 			onClose();
 			return;
 		}
-		mutation.mutate(withSession({ organizationId, openedWith: slot, ...change }), { onSuccess: onClose });
+		mutation.mutate(withSession({ organizationId, openedWith: slot, openedTrack: track, ...change }), {
+			onSuccess: onClose,
+		});
 	};
 
 	return (

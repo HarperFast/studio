@@ -239,7 +239,6 @@ describe('OrganizationDetailPage', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Move to conservative' }));
 		const dialog = await screen.findByRole('dialog');
 		expect(within(dialog).queryByRole('radio')).toBeNull();
-		// The slot the refusal names is assigned meanwhile, and read back once the write settles.
 		answers['/Admin/UpgradeSchedule/org-1'] = async () => ({ data: SLOT });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Move to conservative' }));
@@ -316,5 +315,19 @@ describe('OrganizationDetailPage', () => {
 		});
 		expect(await within(dialog).findByText(/answered the unlink with something unexpected/)).toBeTruthy();
 		expect(toastSuccess).not.toHaveBeenCalled();
+	});
+	it('refuses a week when the organization moved to another track after the editor opened', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		fireEvent.click(screen.getByRole('button', { name: 'Change slot' }));
+		const dialog = await screen.findByRole('dialog');
+		answers['/Admin/Organization/org-1'] = async () => ({ data: { ...ORGANIZATION, upgradeTrack: 'conservative' } });
+		fireEvent.change(within(dialog).getByLabelText('Week of the month'), { target: { value: '3' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save slot' }));
+		});
+		expect(await within(dialog).findByText(/moved to the conservative track since this editor opened/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
 	});
 });

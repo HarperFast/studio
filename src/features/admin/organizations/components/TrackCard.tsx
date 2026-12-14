@@ -55,7 +55,7 @@ export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 					<Button variant="outline" onClick={() => setMoving(true)}>Move to {target}</Button>
 				)}
 			</CardHeader>
-			{moving && slot !== undefined && (
+			{moving && canManage && slot !== undefined && (
 				<TrackDialog
 					organizationId={organizationId}
 					target={target}
@@ -93,7 +93,8 @@ function TrackDialog({ organizationId, target: asked, slot: current, hours, onCl
 
 	const save = () => {
 		if (slot) {
-			move.mutate(withSession({ organizationId, track: target, ...(choice === 'named' ? draft : {}) }), {
+			const named = choice === 'named' ? { ...draft, openedWith: slot } : {};
+			move.mutate(withSession({ organizationId, track: target, ...named }), {
 				onSuccess: onClose,
 			});
 		} else {

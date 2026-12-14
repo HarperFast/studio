@@ -28,7 +28,11 @@ import {
 	useLinkOrganizationMutation,
 	useUnlinkOrganizationMutation,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { refusedOutright, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
+import {
+	RefreshFailedNotice,
+	refusedOutright,
+	ReportSection,
+} from '@/features/admin/upgrades/components/ReportSection';
 import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
@@ -62,34 +66,37 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 					: isError && (!links || refusedOutright(error))
 					? <AdminLoadError what="the organization's links" error={error} permissions={['org:read']} />
 					: links && (
-						<ReportSection
-							title="Links"
-							rows={links}
-							rowKey={(link) => link.id}
-							empty="Not linked to any organization."
-							columns={[
-								{
-									header: 'Organization',
-									cell: (link) => (
-										<Link
-											to="/admin/organizations/$organizationId"
-											params={{ organizationId: link.organizationId }}
-											className="text-primary hover:underline dark:text-white"
-										>
-											{link.organizationName ?? `${link.organizationId} (deleted)`}
-										</Link>
-									),
-								},
-								{ header: 'Linked', cell: (link) => formatUtc(link.createdAt) },
-								{
-									header: '',
-									cell: (link) =>
-										canLink && (
-											<Button variant="destructiveGhost" size="sm" onClick={() => setUnlinking(link)}>Unlink</Button>
+						<>
+							{isError && <RefreshFailedNotice what="the links" />}
+							<ReportSection
+								title="Links"
+								rows={links}
+								rowKey={(link) => link.id}
+								empty="Not linked to any organization."
+								columns={[
+									{
+										header: 'Organization',
+										cell: (link) => (
+											<Link
+												to="/admin/organizations/$organizationId"
+												params={{ organizationId: link.organizationId }}
+												className="text-primary hover:underline dark:text-white"
+											>
+												{link.organizationName ?? `${link.organizationId} (deleted)`}
+											</Link>
 										),
-								},
-							]}
-						/>
+									},
+									{ header: 'Linked', cell: (link) => formatUtc(link.createdAt) },
+									{
+										header: '',
+										cell: (link) =>
+											canLink && (
+												<Button variant="destructiveGhost" size="sm" onClick={() => setUnlinking(link)}>Unlink</Button>
+											),
+									},
+								]}
+							/>
+						</>
 					)}
 			</CardContent>
 			{linking && <LinkDialog organizationId={organizationId} onClose={() => setLinking(false)} />}
@@ -159,9 +166,7 @@ function UnlinkDialog({ link, onClose }: { link: OrganizationLink; onClose: () =
 								onSuccess: ({ stageLinksCleared }, { session }) => {
 									if (sessionChangedSince(session)) { return; }
 									toast.success(`Unlinked ${name}`, {
-										description: stageLinksCleared === null
-											? undefined
-											: `${stageLinksCleared} stage link${stageLinksCleared === 1 ? '' : 's'} cleared.`,
+										description: `${stageLinksCleared} stage link${stageLinksCleared === 1 ? '' : 's'} cleared.`,
 									});
 									onClose();
 								},
