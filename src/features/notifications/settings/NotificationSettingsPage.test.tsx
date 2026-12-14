@@ -29,7 +29,13 @@ const asRole = (role: string) => ({
 	user: { id: 'usr-1', fabricRole: 'least_privileged', roles: { 'org-a': { organizationName: 'Acme', role } } },
 	isLoading: false,
 });
-const stored = {
+const stored: {
+	organizationId: string;
+	emails: string[];
+	webhookUrl: string | null;
+	webhookSecretSet: boolean;
+	updatedAt: string | null;
+} = {
 	organizationId: 'org-a',
 	emails: ['ops@example.com'],
 	webhookUrl: null,

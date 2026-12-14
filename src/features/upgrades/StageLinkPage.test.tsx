@@ -127,6 +127,6 @@ describe('StageLinkPage', () => {
 		await waitFor(() =>
 			expect(centralManager.requests.some((request) => request.path.endsWith('/upgrades/'))).toBe(false)
 		);
-		expect(centralManager.requests.some((request) => /Clusters$/.test(request.path))).toBe(false);
+		expect(centralManager.requests.some((request) => request.path.endsWith('Clusters'))).toBe(false);
 	});
 });
