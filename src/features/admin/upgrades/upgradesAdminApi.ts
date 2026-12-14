@@ -1,5 +1,4 @@
-// Central manager's automatic-upgrade staff reads and the mode and settings write. The generated spec types nested
-// objects as `Record<string, never>`, so the shapes the pages read are named here.
+// The generated spec types nested objects as `Record<string, never>`, so the shapes the pages read are named here.
 import { apiClient } from '@/config/apiClient';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { errorStatus } from '@/lib/errorStatus';
@@ -83,7 +82,6 @@ const signedOutSince = (generation: number) => authStore.getSignOutGeneration(Ov
 const inlineWriteMeta = { skipGlobalErrorToast: true };
 const reportWriteFailure = (error: Error) => console.error(error);
 
-/** Shared by every change, so a card can tell that one is still in flight after its dialog was left behind. */
 export const upgradeSettingsChangeKey = [...upgradesQueryPrefix, 'settings', 'change'] as const;
 
 /**
@@ -127,16 +125,18 @@ export function useChangeUpgradeSettingsMutation() {
 		mutationKey: upgradeSettingsChangeKey,
 		mutationFn: changeUpgradeSettings,
 		meta: inlineWriteMeta,
-		onError: (error) => {
+		onError: (error, { signOutGeneration }) => {
 			reportWriteFailure(error);
+			if (signedOutSince(signOutGeneration)) { return; }
 			// A failed answer can still be a committed write.
-			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix });
+			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }, { cancelRefetch: false });
 		},
 		onSuccess: async (view, { signOutGeneration }) => {
 			if (signedOutSince(signOutGeneration)) { return; }
 			const { queryKey } = upgradeSettingsQueryOptions();
 			// A read already in flight would land after this answer and put the old mode back.
 			await queryClient.cancelQueries({ queryKey, exact: true });
+			if (signedOutSince(signOutGeneration)) { return; }
 			queryClient.setQueryData(queryKey, view);
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });
