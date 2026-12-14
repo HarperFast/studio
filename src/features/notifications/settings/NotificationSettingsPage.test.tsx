@@ -5,7 +5,7 @@ import { NotificationSettingsPage } from '@/features/notifications/settings/Noti
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,10 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
 	useCloudAuth: () => auth.value,
 }));
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: 'org-a' }) }));
+vi.mock('@tanstack/react-router', () => ({
+	useParams: () => ({ organizationId: 'org-a' }),
+	Link: ({ children, to }: { children?: ReactNode; to: string }) => <a href={to}>{children}</a>,
+}));
 vi.mock('@/features/organization/components/OrgPageLayout', () => ({
 	OrgPageLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
@@ -80,7 +83,7 @@ describe('NotificationSettingsPage', () => {
 		renderPage();
 
 		expect(await screen.findByText('ops@example.com')).toBeTruthy();
-		fireEvent.change(screen.getByLabelText('Email address to add'), { target: { value: 'oncall@example.com' } });
+		fireEvent.change(screen.getByLabelText('Add an email address'), { target: { value: 'oncall@example.com' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.example.com/harper' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -97,8 +100,13 @@ describe('NotificationSettingsPage', () => {
 		expect(JSON.stringify(cached)).not.toContain('whsec_');
 		expect(await screen.findByRole('checkbox', { name: /Replace the signing secret/ })).toBeTruthy();
 
+		// Shown once, so it comes into view and takes focus, and closing it uncopied asks first.
+		expect(document.activeElement?.textContent).toContain('whsec_c2VjcmV0');
 		fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-		expect(screen.queryByText('whsec_c2VjcmV0')).toBeNull();
+		const dialog = await screen.findByRole('alertdialog', { name: 'Close without copying the secret?' });
+		expect(screen.getByText('whsec_c2VjcmV0')).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Close it' }));
+		await waitFor(() => expect(screen.queryByText('whsec_c2VjcmV0')).toBeNull());
 	});
 
 	it('asks for a new secret only when told to, and with a webhook', async () => {
@@ -121,6 +129,11 @@ describe('NotificationSettingsPage', () => {
 
 		fireEvent.click(await screen.findByRole('checkbox', { name: /Replace the signing secret/ }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		const dialog = await screen.findByRole('alertdialog', { name: 'Replace the signing secret?' });
+		expect(dialog.textContent).toContain('https://hooks.example.com/harper');
+		expect(dialog.textContent).toContain('stop verifying');
+		expect(bodies).toEqual([]);
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Replace the secret and save' }));
 
 		await screen.findByText('Saved.');
 		expect(bodies).toEqual([{
@@ -146,7 +159,7 @@ describe('NotificationSettingsPage', () => {
 
 		expect(await screen.findByText('These settings changed since you opened them')).toBeTruthy();
 		expect(screen.queryByText('ops@example.com')).toBeNull();
-		fireEvent.click(screen.getByRole('button', { name: 'Load the latest' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Discard edits and load the latest' }));
 		expect(screen.getByText('ops@example.com')).toBeTruthy();
 		expect((screen.getByLabelText('Webhook URL') as HTMLInputElement).value).toBe('https://hooks.example.com/other');
 	});
@@ -213,5 +226,101 @@ describe('NotificationSettingsPage', () => {
 
 		expect(await screen.findByText("Notification settings aren't available for this organization.")).toBeTruthy();
 		expect(settingsReads()).toHaveLength(0);
+	});
+
+	it('asks about an address typed but not added before saving, instead of dropping it', async () => {
+		const bodies: unknown[] = [];
+		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
+			bodies.push(body);
+			return { ...stored, ...(body as object), updatedAt: '2026-12-14T18:00:00.000Z' };
+		});
+		renderPage();
+
+		fireEvent.change(await screen.findByLabelText('Add an email address'), { target: { value: 'sre@example.com' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText("sre@example.com isn't added yet")).toBeTruthy();
+		expect(bodies).toEqual([]);
+		fireEvent.click(screen.getByRole('button', { name: 'Add it and save' }));
+
+		await screen.findByText('Saved.');
+		expect(bodies).toEqual([{ emails: ['ops@example.com', 'sre@example.com'], webhookUrl: null }]);
+	});
+
+	it('saves without a typed address when told to', async () => {
+		const bodies: unknown[] = [];
+		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
+			bodies.push(body);
+			return { ...stored, updatedAt: '2026-12-14T18:00:00.000Z' };
+		});
+		renderPage();
+
+		fireEvent.change(await screen.findByLabelText('Add an email address'), { target: { value: 'sre@example' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Save without it' }));
+
+		await screen.findByText('Saved.');
+		expect(bodies).toEqual([{ emails: ['ops@example.com'], webhookUrl: null }]);
+		expect((screen.getByLabelText('Add an email address') as HTMLInputElement).value).toBe('');
+	});
+
+	it('takes "Saved." away on the next edit, and says why an address was not added', async () => {
+		centralManager.on(
+			'put',
+			'/NotificationSettings/org-a',
+			() => ({ ...stored, updatedAt: '2026-12-14T18:00:00.000Z' }),
+		);
+		renderPage();
+
+		fireEvent.change(await screen.findByLabelText('Webhook URL'), { target: { value: 'https://hooks.example.com/a' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await screen.findByText('Saved.');
+		fireEvent.change(screen.getByLabelText('Add an email address'), { target: { value: 'OPS@example.com' } });
+		expect(screen.queryByText('Saved.')).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		expect(screen.getByRole('alert').textContent).toBe('OPS@example.com is already in the list.');
+		expect(screen.getByText('1 of 10 addresses.')).toBeTruthy();
+	});
+
+	it('asks before removing the webhook, naming it and saying the secret goes with it', async () => {
+		centralManager.on('get', '/NotificationSettings/org-a', () => ({
+			...stored,
+			webhookUrl: 'https://hooks.example.com/harper',
+			webhookSecretSet: true,
+		}));
+		const bodies: unknown[] = [];
+		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
+			bodies.push(body);
+			return { ...stored, updatedAt: '2026-12-14T18:00:00.000Z' };
+		});
+		renderPage();
+
+		fireEvent.change(await screen.findByDisplayValue('https://hooks.example.com/harper'), { target: { value: '' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		const dialog = await screen.findByRole('alertdialog', { name: 'Remove the webhook?' });
+		expect(dialog.textContent).toContain('https://hooks.example.com/harper');
+		expect(dialog.textContent).toContain('deletes its signing secret');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(bodies).toEqual([]);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Remove the webhook and save' }));
+		await screen.findByText('Saved.');
+		expect(bodies).toEqual([{ emails: ['ops@example.com'], webhookUrl: null }]);
+	});
+
+	it('keeps the form when a refresh fails, and says the settings may be out of date', async () => {
+		queryClient.setQueryDefaults(['notification-settings'], { retry: false });
+		renderPage();
+		expect(await screen.findByText('ops@example.com')).toBeTruthy();
+
+		centralManager.on('get', '/NotificationSettings/org-a', () => refuse(502));
+		await act(() => queryClient.refetchQueries({ queryKey: ['notification-settings', 'org-a'] }));
+
+		expect(await screen.findByText(/Couldn't refresh the notification settings/)).toBeTruthy();
+		expect(screen.getByText('ops@example.com')).toBeTruthy();
 	});
 });

@@ -93,13 +93,13 @@ function renderBell() {
 }
 
 const bellButton = () => screen.getByRole('button', { name: /^notifications/i });
-const openMenu = () => fireEvent.pointerDown(bellButton(), { button: 0, ctrlKey: false });
+const openMenu = () => fireEvent.click(bellButton());
 
 describe('NotificationBell with organization notices', () => {
 	it("shows a member organization's notice with its organization and latest step, and counts it", async () => {
 		renderBell();
 
-		await screen.findByRole('button', { name: 'Notifications (1 unread)' });
+		await screen.findByRole('button', { name: 'Notifications (1 not dismissed)' });
 		openMenu();
 		const row = (await screen.findByText('Automatic Harper upgrade')).closest('li') as HTMLElement;
 		expect(within(row).getByText('Acme')).toBeTruthy();
@@ -108,7 +108,7 @@ describe('NotificationBell with organization notices', () => {
 
 	it("reads every unlocked membership, and leaves a locked one's notices unasked", async () => {
 		renderBell();
-		await screen.findByRole('button', { name: 'Notifications (1 unread)' });
+		await screen.findByRole('button', { name: 'Notifications (1 not dismissed)' });
 
 		const asked = centralManager.requests
 			.filter((request) => request.path === '/OrganizationNotification/')
@@ -140,15 +140,14 @@ describe('NotificationBell with organization notices', () => {
 				: refuse(404));
 		renderBell();
 
-		await screen.findByRole('button', { name: 'Notifications (1 unread)' });
+		await screen.findByRole('button', { name: 'Notifications (1 not dismissed)' });
 	});
 
 	it('shows a dismissed notice again once it gains a step', async () => {
 		renderBell();
 		openMenu();
 		await screen.findByText('Automatic Harper upgrade');
-		fireEvent.click(screen.getByRole('button', { name: 'Ignore' }));
-		// The open menu hides the rest of the page from the accessibility tree.
+		fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' }));
 		await screen.findByRole('button', { name: 'Notifications', hidden: true });
 
 		cycleSteps = 3;
@@ -156,8 +155,73 @@ describe('NotificationBell with organization notices', () => {
 			await queryClient.refetchQueries({ queryKey: ['organization-notifications'] });
 		});
 
-		await screen.findByRole('button', { name: 'Notifications (1 unread)', hidden: true });
+		await screen.findByRole('button', { name: 'Notifications (1 not dismissed)', hidden: true });
 		expect(screen.getByText('The stage upgrade failed on staging.')).toBeTruthy();
 		expect(JSON.parse(localStorage.getItem('AckedNotificationIds') ?? '[]')).toEqual(['organization:onot-cycle:1']);
+	});
+
+	it("says it is loading, not that there's nothing, while a read is still out", async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => new Promise(() => {}));
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText('Loading notifications…')).toBeTruthy();
+		expect(screen.queryByText("You're all caught up.")).toBeNull();
+	});
+
+	it("says a failed read failed, with a retry, instead of claiming there's nothing", async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(502, 'Bad gateway'));
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText("Notifications couldn't be loaded.", {}, { timeout: 4000 })).toBeTruthy();
+		expect(screen.queryByText("You're all caught up.")).toBeNull();
+		centralManager.on(
+			'get',
+			'/OrganizationNotification/',
+			({ params }) => (params.organizationId === 'org-a' ? [cycleNotice()] : []),
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(await screen.findByText('Automatic Harper upgrade')).toBeTruthy();
+	});
+
+	it('says when it covers only some organizations, and points to the full list', async () => {
+		const extra = Array.from({ length: 11 }, (_, index) => `org-x${String(index).padStart(2, '0')}`);
+		for (const id of extra) {
+			(USER.roles as Record<string, unknown>)[id] = { organizationName: `Extra ${id}`, role: 'member' };
+		}
+		try {
+			renderBell();
+			openMenu();
+
+			expect(
+				await screen.findByText(
+					/Showing notices from 10 of your 13 organizations\. All notifications lists every one\./,
+				),
+			).toBeTruthy();
+			expect(screen.getByRole('link', { name: 'View all notifications' }).getAttribute('href')).toBe('/notifications');
+		} finally {
+			for (const id of extra) { delete (USER.roles as Record<string, unknown>)[id]; }
+		}
+	});
+
+	it('marks a notice whose latest step is a failed upgrade as a failure', async () => {
+		cycleSteps = 2;
+		centralManager.on('get', '/OrganizationNotification/', ({ params }) =>
+			params.organizationId === 'org-a'
+				? [{
+					...cycleNotice(),
+					timeline: [
+						...cycleNotice().timeline,
+						{ key: 'cluster-failed:clu-1', at: '2026-12-08T15:20:00Z', message: 'staging did not upgrade.' },
+					],
+				}]
+				: refuse(404));
+		renderBell();
+		openMenu();
+
+		const row = (await screen.findByText('Automatic Harper upgrade')).closest('li') as HTMLElement;
+		expect(within(row).getByText('Upgrade failed:')).toBeTruthy();
+		expect(row.querySelector('svg')?.getAttribute('class')).toContain('text-destructive');
 	});
 });

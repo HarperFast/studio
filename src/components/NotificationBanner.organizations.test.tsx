@@ -5,7 +5,7 @@ import { NotificationBanner } from '@/components/NotificationBanner';
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -70,9 +70,72 @@ describe('NotificationBanner with organization notices', () => {
 		expect(region.textContent).toContain('Acme: Database maintenance Work has started.');
 		expect(region.textContent).not.toContain('Work is planned.');
 
-		fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+		fireEvent.click(screen.getByRole('button', { name: /^Dismiss: / }));
 
 		await waitFor(() => expect(screen.queryByRole('region', { name: 'System notifications' })).toBeNull());
 		expect(JSON.parse(localStorage.getItem('AckedNotificationIds') ?? '[]')).toEqual(['organization:onot-1:2']);
+	});
+
+	it('gives a notice whose latest step is a failure the failure severity and says so', async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => [
+			{
+				id: 'onot-cycle',
+				organizationId: 'org-a',
+				type: 'upgrade',
+				title: 'Automatic Harper upgrade',
+				message: 'Stage clusters upgrade on 2026-12-08 15:00 UTC.',
+				url: null,
+				startAt: null,
+				endAt: null,
+				source: 'staff',
+				timeline: [
+					{ key: 'created', at: '2026-12-01T15:00:00Z', message: 'Your clusters upgrade on December 8.' },
+					{ key: 'cluster-failed:clu-1', at: '2026-12-08T15:20:00Z', message: 'staging did not upgrade.' },
+				],
+			},
+		]);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<NotificationBanner />
+			</QueryClientProvider>,
+		);
+
+		const region = await screen.findByRole('region', { name: 'System notifications' });
+		await waitFor(() => expect(region.textContent).toContain('Upgrade failed. staging did not upgrade.'));
+		expect(region.getAttribute('aria-live')).toBe('assertive');
+	});
+
+	it('shows the three most serious notices, counts the rest, and moves focus on after a dismissal', async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		centralManager.on(
+			'get',
+			'/SystemStatus/',
+			() =>
+				['info', 'info', 'critical', 'info', 'warning'].map((type, index) => ({
+					id: `sta-${index}`,
+					type,
+					message: `Notice ${index}`,
+					startAt: null,
+					endAt: null,
+				})),
+		);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<NotificationBanner />
+			</QueryClientProvider>,
+		);
+
+		const region = await screen.findByRole('region', { name: 'System notifications' });
+		await waitFor(() => expect(within(region).getAllByRole('button', { name: /^Dismiss: / })).toHaveLength(3));
+		const dismiss = within(region).getAllByRole('button', { name: /^Dismiss: / });
+		expect(dismiss.map((button) => button.getAttribute('aria-label'))).toEqual([
+			'Dismiss: Notice 2',
+			'Dismiss: Notice 4',
+			'Dismiss: Notice 0',
+		]);
+		expect(region.textContent).toContain('2 more not dismissed.');
+
+		fireEvent.click(dismiss[0]);
+		await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Dismiss: Notice 4'));
 	});
 });

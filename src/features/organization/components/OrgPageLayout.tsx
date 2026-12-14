@@ -49,7 +49,7 @@ export function OrgPageLayout({ children }: { children: ReactNode }) {
 			icon: SettingsIcon,
 			...(showNotificationSettings && {
 				children: [
-					...(canManageOrg ? [{ to: `${base}/settings`, label: 'Authentication', exact: true }] : []),
+					...(canManageOrg ? [{ to: `${base}/settings`, label: 'General', exact: true }] : []),
 					{ to: `${base}/settings/notifications`, label: 'Notifications' },
 				],
 			}),

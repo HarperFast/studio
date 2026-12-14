@@ -78,7 +78,7 @@ describe('OrgPageLayout', () => {
 
 		await waitFor(() =>
 			expect(rail().find((item: { label: string }) => item.label === 'Settings').children).toEqual([
-				{ label: 'Authentication', to: '/org-a/settings', exact: true },
+				{ label: 'General', to: '/org-a/settings', exact: true },
 				{ label: 'Notifications', to: '/org-a/settings/notifications' },
 			])
 		);

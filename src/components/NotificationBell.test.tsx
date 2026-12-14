@@ -60,7 +60,7 @@ function renderBell() {
 	);
 }
 
-// Radix's menu relies on DOM APIs jsdom doesn't implement.
+// Radix relies on DOM APIs jsdom doesn't implement.
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
 	Element.prototype.setPointerCapture ??= () => undefined;
@@ -82,20 +82,20 @@ afterEach(() => {
 });
 
 function openMenu() {
-	fireEvent.pointerDown(screen.getByRole('button', { name: /notifications/i }), { button: 0, ctrlKey: false });
+	fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
 }
 
 describe('NotificationBell', () => {
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {
 		renderBell();
 		// 3 fixtures, but the expired notice is filtered out by the real active-window check → 2 unread.
-		expect(screen.getByRole('button', { name: /notifications \(2 unread\)/i })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /notifications \(2 not dismissed\)/i })).toBeTruthy();
 	});
 
 	it('drops an acknowledged notification from the unread count', () => {
 		localStorage.setItem('AckedNotificationIds', JSON.stringify(['sta-info']));
 		renderBell();
-		expect(screen.getByRole('button', { name: /notifications \(1 unread\)/i })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /notifications \(1 not dismissed\)/i })).toBeTruthy();
 	});
 
 	it('lists active notices, excludes expired, and orders un-acked before acked', () => {

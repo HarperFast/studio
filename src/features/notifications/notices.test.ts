@@ -3,8 +3,10 @@ import {
 	fromSystemStatus,
 	isUpgradeNotice,
 	latestStep,
+	noticeSeverityConfig,
 	organizationAckKey,
 	parseOrganizationAckKey,
+	stepOutcome,
 } from '@/features/notifications/notices';
 import type { OrganizationNotice } from '@/features/notifications/organizationNotices';
 import { describe, expect, it } from 'vitest';
@@ -78,5 +80,29 @@ describe('notice view model', () => {
 		expect(isUpgradeNotice(notice)).toBe(true);
 		expect(isUpgradeNotice({ type: ' Upgrade ' })).toBe(true);
 		expect(isUpgradeNotice({ type: 'info' })).toBe(false);
+	});
+});
+
+describe('step outcomes', () => {
+	it("reads a failed, stuck, missed or skipped upgrade from central manager's step keys", () => {
+		expect(stepOutcome(step('cluster-failed:clu-1'))).toEqual({ label: 'Upgrade failed', severity: 'critical' });
+		expect(stepOutcome(step('stuck:clu-1'))).toEqual({ label: 'Upgrade stuck', severity: 'critical' });
+		expect(stepOutcome(step('missed'))?.label).toBe('Upgrade missed');
+		expect(stepOutcome(step('cluster-missed:clu-1'))?.label).toBe('Upgrade missed');
+		expect(stepOutcome(step('skipped:clu-1'))?.label).toBe('Upgrade skipped');
+		expect(stepOutcome(step('production-held'))?.label).toBe('Upgrade skipped');
+		expect(stepOutcome(step('cluster-done:clu-1'))).toBeNull();
+		expect(stepOutcome(step('created'))).toBeNull();
+	});
+
+	it("raises a notice's severity to its latest step's failure, never lowers it", () => {
+		const failed = { type: 'upgrade', timeline: [step('created'), step('cluster-failed:clu-1')] };
+		expect(noticeSeverityConfig(failed).severity).toBe('critical');
+		// An earlier failure followed by routine progress reads as the notice's own type.
+		expect(noticeSeverityConfig({ ...failed, timeline: [...failed.timeline, step('production')] }).severity).toBe(
+			'warning',
+		);
+		expect(noticeSeverityConfig({ type: 'critical', timeline: [step('skipped')] }).severity).toBe('critical');
+		expect(noticeSeverityConfig({ type: 'info', timeline: [] }).severity).toBe('info');
 	});
 });

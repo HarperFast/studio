@@ -46,7 +46,8 @@ export function fakeCentralManager() {
 		};
 		requests.push(request);
 		const handler = handlers.get(`${method.toUpperCase()} ${path}`);
-		const answer = handler ? handler(request) : refuse(404, 'Not found');
+		// A handler may answer later (a promise), to hold a read in flight.
+		const answer = handler ? await handler(request) : refuse(404, 'Not found');
 		if (answer instanceof Refusal) { throw axiosError(answer.status, answer.message); }
 		return { status: 200, data: answer };
 	}

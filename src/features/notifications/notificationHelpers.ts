@@ -1,3 +1,4 @@
+import { formatUtc } from '@/lib/utcTime';
 import { BellIcon, InfoIcon, type LucideIcon, OctagonAlertIcon, TriangleAlertIcon } from 'lucide-react';
 
 /**
@@ -125,8 +126,9 @@ export interface WindowStatus {
 	label: string;
 }
 
+/** In UTC, zone named, as central manager writes the times inside an upgrade notice. */
 function formatAbsolute(ms: number): string {
-	return new Date(ms).toLocaleString();
+	return formatUtc(ms);
 }
 
 /** Where `now` sits relative to a notification's active window, without the label's date formatting. */

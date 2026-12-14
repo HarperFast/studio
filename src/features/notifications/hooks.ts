@@ -44,21 +44,22 @@ type NoticeScope = 'bounded' | 'all';
  */
 export function useNoticeOrganizations(
 	scope: NoticeScope = 'bounded',
-): { userId: string | null; organizations: NoticeOrganization[] } {
+): { userId: string | null; organizations: NoticeOrganization[]; total: number } {
 	const { user } = useCloudAuth();
 	const { organizationId: current } = useParams({ strict: false }) as { organizationId?: string };
 	return useMemo(() => {
 		const userId = user?.id ?? '';
-		if (!userId) { return { userId: null, organizations: [] }; }
+		if (!userId) { return { userId: null, organizations: [], total: 0 }; }
 		const organizations = getOrganizationTargets(user)
 			.filter((target) => !target.locked)
 			.map(({ id, name }) => ({ id, name }));
-		if (scope === 'all') { return { userId, organizations }; }
+		const total = organizations.length;
+		if (scope === 'all') { return { userId, organizations, total }; }
 		const inUrl = organizations.find(({ id }) => id === current);
 		const bounded = inUrl
 			? [inUrl, ...organizations.filter((organization) => organization !== inUrl)]
 			: organizations;
-		return { userId, organizations: bounded.slice(0, MAX_NOTICE_ORGANIZATIONS) };
+		return { userId, organizations: bounded.slice(0, MAX_NOTICE_ORGANIZATIONS), total };
 	}, [user, scope, current]);
 }
 
@@ -66,27 +67,45 @@ const combineLists = (results: UseQueryResult<OrganizationNotice[] | null>[]) =>
 	lists: results.map((result) => result.data),
 	// A read paused offline is still waiting, not an empty answer.
 	loading: results.some((result) => result.isPending && result.fetchStatus !== 'idle'),
+	unanswered: results.some((result) => result.data === undefined && !result.isError),
 	failed: results.some((result) => result.isError && result.data === undefined),
+	stale: results.some((result) => result.isError && result.data !== undefined),
+	fetching: results.some((result) => result.isFetching),
+	retry: () => {
+		for (const result of results) {
+			if (result.isError) { void result.refetch(); }
+		}
+	},
 });
 
 const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>[0]>[]) =>
 	results.map((result) => ({ schedule: result.data, updatedAt: result.dataUpdatedAt }));
 
 /** Each organization's notices: undefined while loading or failed, null where central manager has no notices route. */
-export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded'): {
-	userId: string | null;
-	organizations: NoticeOrganization[];
-	lists: (OrganizationNotice[] | null | undefined)[];
-	loading: boolean;
-	/** Some organization's list failed and has nothing to show yet; its poll keeps trying. */
-	failed: boolean;
-} {
-	const { userId, organizations } = useNoticeOrganizations(scope);
-	const { lists, loading, failed } = useQueries({
+export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded') {
+	const { userId, organizations, total } = useNoticeOrganizations(scope);
+	const lists = useQueries({
 		queries: organizations.map((organization) => organizationNoticesQueryOptions(userId ?? '', organization.id)),
 		combine: combineLists,
 	});
-	return { userId, organizations, lists, loading, failed };
+	return { userId, organizations, total, ...lists };
+}
+
+/** What a surface may say about the notices it shows, besides the notices themselves. */
+export interface NoticesState {
+	notices: Notice[];
+	/** Nothing to show yet, and a first read is still out. */
+	isLoading: boolean;
+	/** Some source (global notices or an organization's) failed with nothing read from it yet. */
+	failed: boolean;
+	/** Some source failed to refresh and shows what it read before. */
+	stale: boolean;
+	/** Every source answered and none failed: an empty list is the truth. */
+	settled: boolean;
+	/** The organizations read, of all the user's memberships whose notices they may read. */
+	coverage: { shown: number; total: number };
+	retry: () => void;
+	retrying: boolean;
 }
 
 /**
@@ -94,11 +113,10 @@ export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded'): {
  * them. A monthly-cycle notice is dormant while its organization's automatic upgrades are off or not yet known, as
  * central manager stops delivering it then: the notifications page keeps it, the bell and the banner do not.
  */
-export function useNotices(
-	scope: NoticeScope = 'bounded',
-): { notices: Notice[]; isLoading: boolean; failed: boolean } {
-	const { data: system, isLoading: systemLoading } = useNotifications();
-	const { organizations, lists, loading, failed } = useOrganizationNoticeLists(scope);
+export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
+	const system = useNotifications();
+	const { organizations, total, lists, loading, unanswered, failed, stale, fetching, retry } =
+		useOrganizationNoticeLists(scope);
 
 	const now = useNow();
 	// The schedule is read for an organization whose upgrade notice needs the Upgrades link, and, for the bell and the
@@ -136,18 +154,35 @@ export function useNotices(
 				})
 			)
 		);
-		return [...(system ?? []).map(fromSystemStatus), ...fromOrganizations];
-	}, [scope, system, organizations, lists, gated, schedules, now]);
+		return [...(system.data ?? []).map(fromSystemStatus), ...fromOrganizations];
+	}, [scope, system.data, organizations, lists, gated, schedules, now]);
 
-	// A list still loading holds the page back only while there is nothing else to show.
-	return { notices, isLoading: (systemLoading || loading) && notices.length === 0, failed };
+	const systemFailed = system.isError && system.data === undefined;
+	return {
+		notices,
+		// A list still loading holds the page back only while there is nothing else to show.
+		isLoading: (system.isLoading || loading) && notices.length === 0,
+		failed: failed || systemFailed,
+		stale: stale || (system.isError && system.data !== undefined),
+		settled: !unanswered && !failed && system.data !== undefined && !systemFailed,
+		coverage: { shown: organizations.length, total },
+		retry: () => {
+			if (system.isError) { void system.refetch(); }
+			retry();
+		},
+		retrying: system.isFetching || fetching,
+	};
 }
 
-/** Notices whose active window currently contains "now", dormant ones left out. */
-export function useActiveNotices(): Notice[] {
-	const { notices } = useNotices();
+/** The notices whose active window contains "now", dormant ones left out, with what may be said about them. */
+export function useActiveNotices(): NoticesState & { active: Notice[] } {
+	const state = useNotices();
 	const now = useNow();
-	return useMemo(() => notices.filter((notice) => !notice.dormant && isActive(notice, now)), [notices, now]);
+	const active = useMemo(
+		() => state.notices.filter((notice) => !notice.dormant && isActive(notice, now)),
+		[state.notices, now],
+	);
+	return { ...state, active };
 }
 
 /**
@@ -155,7 +190,7 @@ export function useActiveNotices(): Notice[] {
  * banner ("hey, look at me" surfaces).
  */
 export function useUnackedActiveNotices(): Notice[] {
-	const active = useActiveNotices();
+	const { active } = useActiveNotices();
 	const acks = useNotificationAcks();
 	return useMemo(() => active.filter((notice) => !acks.has(notice.ackKey)), [active, acks]);
 }

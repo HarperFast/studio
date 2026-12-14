@@ -1,5 +1,7 @@
 import { ServerRefusal } from '@/components/ServerRefusal';
+import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { type NoticeOrganization, useNoticeOrganizations } from '@/features/notifications/hooks';
 import {
@@ -7,10 +9,13 @@ import {
 	notificationPreferenceQueryOptions,
 	saveNotificationPreference,
 } from '@/features/notifications/settings/notificationSettings';
+import { canManageNotificationSettings } from '@/features/upgrades/hooks';
 import { upgradeScheduleQueryOptions, upgradesOnAt } from '@/features/upgrades/queries';
+import { useCloudAuth } from '@/hooks/useAuth';
 import { useNow } from '@/hooks/useNow';
 import { errorStatus } from '@/lib/errorStatus';
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 
 const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>[0]>[]) =>
 	results.map((result) => ({ schedule: result.data, updatedAt: result.dataUpdatedAt }));
@@ -38,8 +43,9 @@ export function EmailPreferences() {
 		>
 			<h2 id="email-preferences" className="text-sm font-medium">Email</h2>
 			<p className="mt-1 text-sm text-muted-foreground">
-				Organization admins get each organization's notices by email unless they turn it off; other members only if they
-				turn it on.
+				Your own choice, per organization. Organization admins get each organization's notices by email unless they turn
+				it off; other members only if they turn it on. Where else an organization's notices go is in its Settings, under
+				Notifications.
 			</p>
 			<ul className="mt-3 space-y-3">
 				{shown.map((organization) => (
@@ -52,7 +58,10 @@ export function EmailPreferences() {
 
 function EmailPreference({ userId, organization }: { userId: string; organization: NoticeOrganization }) {
 	const queryClient = useQueryClient();
-	const { data: preference, error } = useQuery(notificationPreferenceQueryOptions(userId, organization.id, true));
+	const { user } = useCloudAuth();
+	const preferenceQuery = useQuery(notificationPreferenceQueryOptions(userId, organization.id, true));
+	const { data: preference, error, isPending, isFetching } = preferenceQuery;
+	const retry = () => void preferenceQuery.refetch();
 	const save = useMutation({
 		mutationFn: (email: boolean) => saveNotificationPreference(organization.id, email),
 		meta: { skipGlobalErrorToast: true },
@@ -64,10 +73,23 @@ function EmailPreference({ userId, organization }: { userId: string; organizatio
 		onSettled: () =>
 			queryClient.invalidateQueries({ queryKey: notificationPreferenceQueryKey(userId, organization.id) }),
 	});
+	if (isPending && isFetching) {
+		return (
+			<li className="flex items-center gap-3">
+				<Skeleton role="status" aria-label={`Loading your email choice for ${organization.name}`} className="h-5 w-9" />
+				<span className="text-sm text-muted-foreground">{organization.name}</span>
+			</li>
+		);
+	}
 	if (error && !preference) {
 		return (
 			<li>
-				<ServerRefusal title={`Your email choice for ${organization.name} couldn't be loaded`} error={error} />
+				<ServerRefusal
+					title={`Your email choice for ${organization.name} couldn't be loaded`}
+					error={error}
+					onRetry={retry}
+					retrying={isFetching}
+				/>
 			</li>
 		);
 	}
@@ -83,12 +105,25 @@ function EmailPreference({ userId, organization }: { userId: string; organizatio
 					disabled={save.isPending}
 					onCheckedChange={(checked) => save.mutate(checked)}
 				/>
-				<Label htmlFor={id}>Email me {organization.name}'s notices</Label>
+				<Label htmlFor={id} className="break-words">Email me {organization.name}'s notices</Label>
+				{canManageNotificationSettings(user, organization.id) && (
+					<Link
+						to="/$organizationId/settings/notifications"
+						params={{ organizationId: organization.id }}
+						className="ml-auto shrink-0 text-xs text-primary underline underline-offset-2 dark:text-white"
+						aria-label={`Delivery settings for ${organization.name}`}
+					>
+						Delivery settings
+					</Link>
+				)}
 			</div>
 			{error && !save.isPending && (
-				<p className="mt-1 text-xs text-muted-foreground">
-					Your choice couldn't be read back just now; this is the last one read.
-				</p>
+				<div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+					<span>Your choice couldn't be read back just now; this is the last one read.</span>
+					<Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={retry}>
+						{isFetching ? 'Retrying…' : 'Retry'}
+					</Button>
+				</div>
 			)}
 			{save.isError && (
 				<div className="mt-2">

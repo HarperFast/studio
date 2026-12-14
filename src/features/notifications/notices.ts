@@ -1,3 +1,10 @@
+import {
+	getSeverity,
+	type Severity,
+	SEVERITY_CONFIG,
+	SEVERITY_ORDER,
+	type SeverityConfig,
+} from '@/features/notifications/notificationHelpers';
 import type { NoticeStep, OrganizationNotice } from '@/features/notifications/organizationNotices';
 import type { SystemStatusNotification } from '@/integrations/api/api.patch';
 
@@ -96,4 +103,36 @@ export function fromOrganizationNotice(
 /** The step that changed the notice last, which the bell and the banner show under its title. */
 export function latestStep(notice: Pick<Notice, 'timeline'>): NoticeStep | null {
 	return notice.timeline.at(-1) ?? null;
+}
+
+export interface StepOutcome {
+	label: string;
+	severity: Severity;
+}
+
+/**
+ * The step keys central manager's upgrade producers write when an upgrade failed, stuck, was missed or was skipped
+ * (central-manager src/lib/upgrades/results.js, starts.js and scheduler.js). A step carries no severity of its own,
+ * so its key is what tells a failure from routine progress.
+ */
+const STEP_OUTCOMES: [RegExp, StepOutcome][] = [
+	[/^cluster-failed:/, { label: 'Upgrade failed', severity: 'critical' }],
+	[/^stuck:/, { label: 'Upgrade stuck', severity: 'critical' }],
+	[/^(missed$|cluster-missed:)/, { label: 'Upgrade missed', severity: 'warning' }],
+	[/^(skipped$|skipped:|production-held$)/, { label: 'Upgrade skipped', severity: 'warning' }],
+];
+
+/** What a step reports, when it is a failure or a change that did not happen; null for routine progress. */
+export function stepOutcome(step: Pick<NoticeStep, 'key'> | null): StepOutcome | null {
+	if (!step) { return null; }
+	return STEP_OUTCOMES.find(([pattern]) => pattern.test(step.key))?.[1] ?? null;
+}
+
+/** A notice's severity: its type's, raised by a latest step that reports a failure. */
+export function noticeSeverityConfig(notice: Pick<Notice, 'type' | 'timeline'>): SeverityConfig {
+	const ofType = getSeverity(notice.type);
+	const outcome = stepOutcome(latestStep(notice));
+	return SEVERITY_CONFIG[
+		outcome && SEVERITY_ORDER[outcome.severity] < SEVERITY_ORDER[ofType] ? outcome.severity : ofType
+	];
 }
