@@ -224,4 +224,20 @@ describe('NotificationBell with organization notices', () => {
 		expect(within(row).getByText('Upgrade failed:')).toBeTruthy();
 		expect(row.querySelector('svg')?.getAttribute('class')).toContain('text-destructive');
 	});
+
+	it('keeps a retry when an empty list fails to refresh, and does not call it current', async () => {
+		queryClient.setQueryDefaults(['organization-notifications'], { retry: false });
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		renderBell();
+		openMenu();
+		expect(await screen.findByText("You're all caught up.")).toBeTruthy();
+
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(502));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['organization-notifications'] });
+		});
+
+		expect(await screen.findByText('Nothing new as of the last read.')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+	});
 });

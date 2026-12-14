@@ -9,7 +9,7 @@ import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Link } from '@tanstack/react-router';
-import { type CSSProperties, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Under the bell's trigger, as wide as 24rem or the screen allows, and never past either edge of the screen. */
 function panelPlacement(trigger: HTMLElement | null): CSSProperties {
@@ -38,6 +38,14 @@ export function NotificationBell() {
 	const now = useNow();
 
 	const count = active.filter((notice) => !acks.has(notice.ackKey)).length;
+
+	// Placed as it opens; a window resized while it is open places it again.
+	useEffect(() => {
+		if (!open) { return; }
+		const place = () => setPlacement(panelPlacement(trigger.current));
+		window.addEventListener('resize', place);
+		return () => window.removeEventListener('resize', place);
+	}, [open]);
 
 	// Not dismissed first, then by severity (most serious first).
 	const ordered = useMemo(() => {
@@ -90,7 +98,8 @@ export function NotificationBell() {
 					</div>
 					<div className="border-t border-border" />
 					<div className="min-h-0 flex-1 overflow-y-auto">
-						{(failed || stale) && ordered.length > 0 && (
+						{/* An empty list that failed has its own retry below. */}
+						{(stale || (failed && ordered.length > 0)) && (
 							<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
 						)}
 						{ordered.length > 0

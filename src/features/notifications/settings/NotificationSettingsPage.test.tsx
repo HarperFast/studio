@@ -323,4 +323,41 @@ describe('NotificationSettingsPage', () => {
 		expect(await screen.findByText(/Couldn't refresh the notification settings/)).toBeTruthy();
 		expect(screen.getByText('ops@example.com')).toBeTruthy();
 	});
+
+	it('sends nothing when the webhook it was asked to remove changed since the page read it', async () => {
+		let current = { ...stored, webhookUrl: 'https://hooks.example.com/a', webhookSecretSet: true };
+		const bodies: unknown[] = [];
+		centralManager.on('get', '/NotificationSettings/org-a', () => current);
+		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
+			bodies.push(body);
+			return { ...stored, updatedAt: '2026-12-14T18:00:00.000Z' };
+		});
+		renderPage();
+
+		fireEvent.change(await screen.findByDisplayValue('https://hooks.example.com/a'), { target: { value: '' } });
+		current = { ...current, webhookUrl: 'https://hooks.example.com/b', updatedAt: '2026-12-14T17:00:00.000Z' };
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Remove the webhook and save' }));
+
+		expect(await screen.findByText(/The webhook URL changed since you opened this page, so nothing was saved/))
+			.toBeTruthy();
+		expect(bodies).toEqual([]);
+	});
+
+	it("sends nothing when the latest settings can't be read just before saving", async () => {
+		queryClient.setQueryDefaults(['notification-settings'], { retry: false });
+		const bodies: unknown[] = [];
+		centralManager.on('put', '/NotificationSettings/org-a', ({ body }) => {
+			bodies.push(body);
+			return stored;
+		});
+		renderPage();
+
+		fireEvent.change(await screen.findByLabelText('Webhook URL'), { target: { value: 'https://hooks.example.com/a' } });
+		centralManager.on('get', '/NotificationSettings/org-a', () => refuse(502));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText(/The latest settings couldn't be read, so nothing was saved/)).toBeTruthy();
+		expect(bodies).toEqual([]);
+	});
 });

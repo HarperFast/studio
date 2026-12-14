@@ -31,6 +31,7 @@ import {
 } from '@/features/upgrades/queries';
 import type { NextCycle, UpgradeCycle, UpgradeSchedule } from '@/features/upgrades/types';
 import { useCloudAuth } from '@/hooks/useAuth';
+import { toInstant } from '@/lib/utcTime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { type ReactNode, useEffect } from 'react';
@@ -425,8 +426,7 @@ function ClusterName(
 
 /** The month a cycle belongs to: its stage date's, or its production's when it has no stage. */
 function cycleMonth(cycle: NextCycle | null): string | null {
-	const at = cycle?.stageAt ?? cycle?.productionAt;
-	return at ? new Date(at).toISOString().slice(0, 7) : null;
+	return toInstant(cycle?.stageAt ?? cycle?.productionAt)?.toISOString().slice(0, 7) ?? null;
 }
 
 function LaterMonths({ schedule }: { schedule: UpgradeSchedule }) {

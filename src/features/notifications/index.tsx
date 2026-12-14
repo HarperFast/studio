@@ -78,7 +78,7 @@ export function NotificationsCenter() {
 								{failed
 									? "Notifications couldn't be loaded."
 									: settled
-									? 'No notifications right now.'
+									? (stale ? 'No notifications as of the last read.' : 'No notifications right now.')
 									: 'Waiting to load notifications.'}
 							</p>
 						)

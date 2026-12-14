@@ -29,14 +29,17 @@ const BANNER_STRIPS = 3;
 export function NotificationBanner() {
 	const unacked = useUnackedActiveNotices();
 	// The dismissed strip leaves the page: once it has, focus goes on to the strip now in its place, else to the bell.
-	const focusAfter = useRef<{ key: string; index: number } | null>(null);
+	const focusAfter = useRef<{ ackKey: string; index: number } | null>(null);
 	useEffect(() => {
 		const pending = focusAfter.current;
-		if (!pending || unacked.some((notice) => notice.key === pending.key)) { return; }
+		if (!pending || unacked.some((notice) => notice.ackKey === pending.ackKey)) { return; }
 		focusAfter.current = null;
 		const buttons = document.querySelectorAll<HTMLButtonElement>('[data-notification-banner] button[data-dismiss]');
-		(buttons[Math.min(pending.index, buttons.length - 1)]
-			?? document.querySelector<HTMLButtonElement>('[data-notification-bell]'))?.focus();
+		// The desktop and the mobile navigation each have a bell; one of them is hidden.
+		const bell = [...document.querySelectorAll<HTMLButtonElement>('[data-notification-bell]')].find((button) =>
+			button.getClientRects().length > 0
+		);
+		(buttons[Math.min(pending.index, buttons.length - 1)] ?? bell)?.focus();
 	});
 	if (unacked.length === 0) { return null; }
 
@@ -49,7 +52,7 @@ export function NotificationBanner() {
 	const hasCritical = shown.some((notification) => noticeSeverityConfig(notification).severity === 'critical');
 
 	const dismiss = (notification: Notice, index: number) => {
-		focusAfter.current = { key: notification.key, index };
+		focusAfter.current = { ackKey: notification.ackKey, index };
 		ackNotification(notification.ackKey);
 	};
 

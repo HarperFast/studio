@@ -20,13 +20,6 @@ const COMPACT = new Intl.DateTimeFormat('en-US', {
 	hourCycle: 'h23',
 });
 
-const CLOCK = new Intl.DateTimeFormat('en-US', {
-	timeZone: 'UTC',
-	hour: '2-digit',
-	minute: '2-digit',
-	hourCycle: 'h23',
-});
-
 /** An instant from an ISO string, epoch milliseconds or a Date; null when absent or unreadable. */
 export function toInstant(value: string | number | Date | null | undefined): Date | null {
 	if (value === null || value === undefined || value === '') { return null; }
@@ -44,10 +37,4 @@ export function formatUtc(value: string | number | Date | null | undefined): str
 export function formatUtcCompact(value: string | number | Date | null | undefined): string {
 	const date = toInstant(value);
 	return date ? COMPACT.format(date) : '—';
-}
-
-/** "15:04 UTC": when something was last read, the same day. */
-export function formatUtcClock(value: string | number | Date | null | undefined): string {
-	const date = toInstant(value);
-	return date ? `${CLOCK.format(date)} UTC` : '—';
 }

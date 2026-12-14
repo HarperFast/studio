@@ -110,7 +110,8 @@ function NotificationSettingsEditor({ organizationId }: { organizationId: string
 	}
 	return (
 		<>
-			{newSecret && <SecretReveal secret={newSecret} onDone={() => setNewSecret(null)} />}
+			{/* Keyed by the secret, so a replacement never inherits the previous one's "Copied". */}
+			{newSecret && <SecretReveal key={newSecret} secret={newSecret} onDone={() => setNewSecret(null)} />}
 			{/* A failed refetch keeps the form, and any draft in it, on the settings already read. */}
 			{isStale(settingsQuery) && (
 				<StaleNotice
@@ -126,6 +127,9 @@ function NotificationSettingsEditor({ organizationId }: { organizationId: string
 }
 
 type Confirming = 'remove' | 'rotate' | null;
+
+/** A save Studio stopped before sending, for a reason the admin can act on. */
+class SaveStopped extends Error {}
 
 function SettingsForm({
 	organizationId,
@@ -159,18 +163,30 @@ function SettingsForm({
 		// The one-time signing secret goes straight to the caller's state, never into the mutation's data.
 		mutationFn: async (savedEmails: string[]) => {
 			// CM's PUT replaces both fields, so a field the admin left alone goes as CM holds it now, read just before the
-			// save, not as first shown: another admin's change to it since then survives this save.
+			// save, not as first shown: another admin's change to it since then survives this save. Without that read
+			// (failed, or cancelled by a sign-out) nothing is sent.
 			const latest = await queryClient
 				.fetchQuery({ ...notificationSettingsQueryOptions(organizationId, true), staleTime: 0 })
-				.catch(() => null) ?? shown;
+				.catch((error: unknown) => {
+					throw new SaveStopped("The latest settings couldn't be read, so nothing was saved. Try again.", {
+						cause: error,
+					});
+				});
+			if (!latest) { throw new SaveStopped("Notification settings aren't available any more, so nothing was saved."); }
 			const emailsEdited = savedEmails.join('\n') !== shown.emails.join('\n');
 			const urlEdited = webhookUrl !== (shown.webhookUrl ?? '');
 			const url = (urlEdited ? webhookUrl.trim() : latest.webhookUrl) || null;
+			// A removal or a new secret was confirmed for the URL the admin saw; another admin's URL is not theirs to change.
+			const removing = urlEdited && !url;
+			if ((removing || (rotate && !urlEdited)) && latest.webhookUrl !== shown.webhookUrl) {
+				throw new SaveStopped(
+					'The webhook URL changed since you opened this page, so nothing was saved. Load the latest settings and try again.',
+				);
+			}
 			const { settings: saved, webhookSecret } = await saveNotificationSettings(organizationId, {
 				emails: emailsEdited ? savedEmails : latest.emails,
 				webhookUrl: url,
-				// Only for the URL the admin was looking at when they asked for it.
-				...(rotate && url && url === (webhookUrl.trim() || null) ? { rotateWebhookSecret: true } : {}),
+				...(rotate && url ? { rotateWebhookSecret: true } : {}),
 			});
 			if (webhookSecret) { onSecret(webhookSecret); }
 			return saved;
@@ -180,7 +196,7 @@ function SettingsForm({
 		onMutate: () => queryClient.cancelQueries({ queryKey: notificationSettingsQueryKey(organizationId) }),
 		onError: (error) => {
 			// A refusal is shown inline as central manager words it; anything else is also reported.
-			if ((errorStatus(error) ?? 500) >= 500) { console.error(error); }
+			if (!(error instanceof SaveStopped) && (errorStatus(error) ?? 500) >= 500) { console.error(error); }
 		},
 		onSuccess: async (saved) => {
 			// Again: a read that started while the save was out would answer with what it replaced.
