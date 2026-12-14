@@ -122,10 +122,10 @@ function ScheduledScaling({ cluster, organizationId, canUpdate }: {
 	const { data: read, error, isLoading, isRefetchError, dataUpdatedAt, refetch } = useScaleSchedulePage(cluster.id);
 	const { lookup, planTypes, failed: sourcesFailed } = useRegionSources(organizationId, organization);
 	const announcement = useStatusAnnouncement(read ? read.schedule?.status ?? '' : undefined);
-	const regionRows = useMemo(() => (lookup ? buildRegionRows(cluster.plans ?? [], lookup) : undefined), [
-		cluster.plans,
-		lookup,
-	]);
+	const regionRows = useMemo(
+		() => (lookup && planTypes ? buildRegionRows(cluster.plans ?? [], lookup, planTypes) : undefined),
+		[cluster.plans, lookup, planTypes],
+	);
 	const showRates = !onContractedTerms(organization, cluster.id);
 
 	const zoneLine = <ZoneLine timeZone={timeZone} showUtc={showUtc} onShowUtcChange={setShowUtc} />;
@@ -210,6 +210,7 @@ function ScheduledScaling({ cluster, organizationId, canUpdate }: {
 						planned: formatRate(monthlyRate(read.schedule.regionPlans, planTypes, lookup)),
 					}
 					: null}
+				canPlan={canPlan}
 				onEdit={() => openForm('edit')}
 				onReplan={() => openForm('replan')}
 				onCreate={() => openForm('create')}

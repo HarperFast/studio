@@ -1,4 +1,5 @@
 import { regionCohortKey, RegionLookup, ResolvedRegion } from '@/features/clusters/upsert/lib/regionLookup';
+import { SchemaPlan } from '@/integrations/api/api.gen';
 import { RegionPlan } from '@/integrations/api/api.patch';
 import { ScheduledRegionPlan } from '@/integrations/api/cluster/scaleSchedule';
 
@@ -37,6 +38,7 @@ function tierLabel(region: ResolvedRegion): string {
 export function buildRegionRows(
 	plans: readonly RegionPlan[],
 	lookup: RegionLookup,
+	planTypes: readonly Pick<SchemaPlan, 'id' | 'allowedRegionIds'>[] = [],
 ): { rows: RegionRow[]; unresolvedRegionIds: string[] } {
 	const rows: RegionRow[] = [];
 	const unresolvedRegionIds: string[] = [];
@@ -61,9 +63,13 @@ export function buildRegionRows(
 			});
 			continue;
 		}
+		// A plan that names its regions allows only those tiers, as the cluster editor's latency picker does.
+		const allowed = planTypes.find((planType) => planType.id === plan.planId)?.allowedRegionIds;
 		const family = [...lookup.values()].filter((candidate) =>
 			candidate.kind === 'catalog' && candidate.name === region.name
-			&& (candidate.id === region.id || candidate.instanceCount > region.instanceCount)
+			&& (candidate.id === region.id
+				|| (candidate.instanceCount > region.instanceCount
+					&& (!allowed?.length || allowed.includes(candidate.id))))
 		);
 		rows.push({
 			key: regionCohortKey(region),
