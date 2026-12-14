@@ -191,6 +191,16 @@ const exceptionsRoute = createRoute({
 	),
 });
 
+const staffPermissionsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'staff-permissions',
+	head: () => ({ meta: [{ title: 'Staff Permissions — Harper Fabric' }] }),
+	component: lazyRouteComponent(
+		async () => import('@/features/admin/staffPermissions/index'),
+		'StaffPermissionsAdminPage',
+	),
+});
+
 const organizationsRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'organizations',
@@ -234,4 +244,5 @@ export const adminRoutes = [
 	exceptionsRoute,
 	organizationsRoute,
 	organizationDetailRoute,
+	staffPermissionsRoute,
 ];

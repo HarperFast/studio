@@ -15,6 +15,7 @@ import {
 	LayersIcon,
 	ReceiptTextIcon,
 	ServerIcon,
+	ShieldCheckIcon,
 	SirenIcon,
 	SlidersHorizontalIcon,
 	TicketIcon,
@@ -74,6 +75,16 @@ const items: Array<
 	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
 	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
+	// Picking the account to grant reads the user table.
+	{
+		to: '/admin/staff-permissions',
+		label: 'Staff Permissions',
+		icon: ShieldCheckIcon,
+		permission: 'staffGrant:manage',
+		alsoNeeds: ['user:read'],
+		needsPermissionsField: true,
+		needsUpgradeRoutes: true,
+	},
 	{
 		to: '/admin/upgrades',
 		label: 'Upgrades',

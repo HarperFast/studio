@@ -20,7 +20,15 @@ const settings = {
 	invalidSettings: null,
 };
 
-const release = (id: string, extra: Record<string, unknown> = {}) => ({
+interface Release {
+	id: string;
+	names: string[];
+	pausedAt: string | null;
+	pauseReason: string | null;
+	[field: string]: unknown;
+}
+
+const release = (id: string, extra: Partial<Release> = {}): Release => ({
 	id,
 	recommended: true,
 	minimum: false,

@@ -44,6 +44,7 @@ describe('admin section routes', () => {
 		['/admin/upgrades/blackouts', '/upgrades/blackouts'],
 		['/admin/upgrades/exceptions', '/upgrades/exceptions'],
 		['/admin/organizations', '/organizations'],
+		['/admin/staff-permissions', '/staff-permissions'],
 		['/admin/organizations/org-1', '/organizations/$organizationId'],
 	])('%s resolves to its own route', (path, expectedId) => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
