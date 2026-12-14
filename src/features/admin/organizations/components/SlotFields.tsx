@@ -1,0 +1,49 @@
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { formatHourUtc, WEEKDAYS } from '@/features/admin/upgrades/upgradeFormat';
+import { useId } from 'react';
+
+export interface SlotDraft {
+	week: number;
+	weekday: number;
+	startHourUtc: number;
+}
+
+/**
+ * The hours a slot may start at: the window's from the settings in force. Central manager checks again on save, so a
+ * window changed meanwhile is refused there and shown as sent; an hour already set outside it stays choosable.
+ */
+export function slotHours(window: { start?: unknown; end?: unknown }, current?: number): number[] {
+	const start = typeof window.start === 'number' ? window.start : 0;
+	const end = typeof window.end === 'number' ? window.end : 24;
+	const hours = Array.from({ length: Math.max(0, end - start) }, (_, index) => start + index);
+	return current === undefined || hours.includes(current) ? hours : [...hours, current].sort((a, b) => a - b);
+}
+
+export function SlotFields({ draft, onChange, hours }: {
+	draft: SlotDraft;
+	onChange: (draft: SlotDraft) => void;
+	hours: number[];
+}) {
+	const id = useId();
+	const field = (name: keyof SlotDraft, label: string, options: Array<[number, string]>) => (
+		<div className="flex flex-col gap-2">
+			<Label htmlFor={`${id}-${name}`}>{label}</Label>
+			<Select value={String(draft[name])} onValueChange={(value) => onChange({ ...draft, [name]: Number(value) })}>
+				<SelectTrigger id={`${id}-${name}`} className="w-full">
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					{options.map(([value, text]) => <SelectItem key={value} value={String(value)}>{text}</SelectItem>)}
+				</SelectContent>
+			</Select>
+		</div>
+	);
+	return (
+		<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+			{field('week', 'Week of the month', [1, 2, 3, 4].map((week) => [week, String(week)]))}
+			{field('weekday', 'Stage day', [1, 2, 3, 4].map((weekday) => [weekday, WEEKDAYS[weekday]]))}
+			{field('startHourUtc', 'Start hour', hours.map((hour) => [hour, formatHourUtc(hour)]))}
+		</div>
+	);
+}

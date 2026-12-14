@@ -167,6 +167,23 @@ const upgradesOverviewRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/overview/index'), 'UpgradesOverview'),
 });
 
+const organizationsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'organizations',
+	head: () => ({ meta: [{ title: 'Organizations — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/organizations/index'), 'OrganizationsAdminIndex'),
+});
+
+const organizationDetailRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'organizations/$organizationId',
+	head: () => ({ meta: [{ title: 'Organization — Harper Fabric' }] }),
+	component: lazyRouteComponent(
+		async () => import('@/features/admin/organizations/OrganizationDetail'),
+		'OrganizationDetailPage',
+	),
+});
+
 // Parent: adminLayoutRoute (keep in lockstep with rootRouteTree's addChildren).
 export const adminRoutes = [
 	adminIndexRoute,
@@ -186,4 +203,6 @@ export const adminRoutes = [
 	agentRoute,
 	agentRunRoute,
 	upgradesOverviewRoute,
+	organizationsRoute,
+	organizationDetailRoute,
 ];

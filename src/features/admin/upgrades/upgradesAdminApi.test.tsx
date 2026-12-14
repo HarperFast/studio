@@ -12,13 +12,13 @@ vi.mock('@/features/auth/store/authStore', () => ({
 	authStore: { getSignOutGeneration: () => session.generation },
 }));
 
+import { withSession } from './staffWrite';
 import {
 	currentUtcMonth,
 	upgradePlanQueryOptions,
 	upgradeSettingsQueryOptions,
 	upgradeStatusQueryOptions,
 	useChangeUpgradeSettingsMutation,
-	withSession,
 } from './upgradesAdminApi';
 
 function httpError(status: number) {

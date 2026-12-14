@@ -1,0 +1,278 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { ReactNode } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { get, patch, post, del, toastError, toastSuccess } = vi.hoisted(() => ({
+	get: vi.fn(),
+	patch: vi.fn(),
+	post: vi.fn(),
+	del: vi.fn(),
+	toastError: vi.fn(),
+	toastSuccess: vi.fn(),
+}));
+let granted = new Set<string>();
+
+vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch, post, delete: del } }));
+vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: (permission: string) => granted.has(permission) }));
+vi.mock('@/hooks/useDebounce', () => ({ useDebounce: <T,>(value: T) => value }));
+vi.mock('sonner', () => ({ toast: { error: toastError, success: toastSuccess, dismiss: vi.fn() } }));
+vi.mock('@/components/ui/select', () => import('@/features/admin/testing/nativeSelectMock'));
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ children, to, params }: { children: ReactNode; to: string; params?: Record<string, string> }) => (
+		<a href={to.replace('$organizationId', params?.organizationId ?? '')}>{children}</a>
+	),
+	useParams: () => ({ organizationId: 'org-1' }),
+}));
+
+import { OrganizationDetailPage } from './OrganizationDetail';
+
+function refusal(status: number, title: string) {
+	return new AxiosError(`Request failed with status code ${status}`, String(status), undefined, undefined, {
+		status,
+		statusText: '',
+		headers: {},
+		config: { headers: new AxiosHeaders() },
+		data: { code: 'ClientError', title },
+	});
+}
+
+const SETTINGS = {
+	mode: 'dry-run',
+	settings: { windowStartHourUtc: 15, windowEndHourUtc: 23 },
+	refusedMode: null,
+	invalidSettings: null,
+};
+const ORGANIZATION = { id: 'org-1', name: 'Acme', type: 'SELF_SERVICE' };
+const SLOT = {
+	id: 'org-1',
+	week: 2,
+	weekday: 2,
+	startHourUtc: 16,
+	offHours: false,
+	assignedBy: 'system',
+	assignedAt: '2026-11-20T00:00:00.000Z',
+	upcoming: [
+		{ month: '2026-12', noticeAt: '2026-12-02T16:00:00.000Z', stageAt: '2026-12-08T16:00:00.000Z' },
+		{ month: '2027-01', skipReason: 'blackout bl-1 covers the month' },
+	],
+};
+const LINKS = [{
+	id: 'org-1:org-2',
+	organizationId: 'org-2',
+	organizationName: 'Acme EU',
+	createdAt: '2026-11-01T00:00:00Z',
+}];
+
+let answers: Record<string, () => Promise<unknown>>;
+
+beforeAll(() => {
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.setPointerCapture ??= () => undefined;
+	Element.prototype.releasePointerCapture ??= () => undefined;
+	Element.prototype.scrollIntoView ??= () => undefined;
+});
+
+beforeEach(() => {
+	granted = new Set(['upgrade:read', 'org:read']);
+	for (const mock of [get, patch, post, del, toastError, toastSuccess]) { mock.mockReset(); }
+	answers = {
+		'/Admin/UpgradeSettings/': async () => ({ data: SETTINGS }),
+		'/Admin/Organization/org-1/': async () => ({ data: ORGANIZATION }),
+		'/Admin/UpgradeSchedule/org-1': async () => ({ data: SLOT }),
+		'/OrganizationLink/?organizationId=org-1': async () => ({ data: LINKS }),
+	};
+	get.mockImplementation((url: string) => {
+		if (answers[url]) { return answers[url](); }
+		if (url.startsWith('/Admin/Organization/?')) {
+			return Promise.resolve({ data: [{ id: 'org-3', name: 'Other Co' }] });
+		}
+		return Promise.reject(new Error(`unexpected GET ${url}`));
+	});
+	vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
+
+function renderPage() {
+	const queryClient = new QueryClient({
+		queryCache: new QueryCache({ onError: queryErrorHandler }),
+		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+		defaultOptions: { queries: { retry: false } },
+	});
+	render(
+		<QueryClientProvider client={queryClient}>
+			<OrganizationDetailPage />
+		</QueryClientProvider>,
+	);
+}
+
+const card = async (title: string) => {
+	const heading = await screen.findByText(title, { selector: '[data-slot="card-title"], [data-slot="card-title"] *' });
+	return heading.closest('[data-slot="card"]') as HTMLElement;
+};
+
+describe('OrganizationDetailPage', () => {
+	it('says so where central manager does not serve the routes', async () => {
+		answers['/Admin/UpgradeSettings/'] = () => Promise.reject(refusal(404, 'Not found'));
+		renderPage();
+		expect(await screen.findByText(/does not serve automatic upgrades yet/)).toBeTruthy();
+		expect(screen.queryByText('Upgrade slot')).toBeNull();
+		expect(get).not.toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', expect.anything());
+	});
+
+	it('shows the track, the slot with its next cycles, and the linked organizations', async () => {
+		renderPage();
+		expect(await screen.findByRole('heading', { name: 'Acme' })).toBeTruthy();
+		const slot = await card('Upgrade slot');
+		expect(await within(slot).findByText('2nd Tuesday of the month, 16:00 UTC')).toBeTruthy();
+		expect(within(slot).getByText('blackout bl-1 covers the month')).toBeTruthy();
+		expect(within(await card('Upgrade track')).getByText('standard')).toBeTruthy();
+		expect(await screen.findByRole('link', { name: 'Acme EU' })).toBeTruthy();
+	});
+
+	it('offers no change without upgradePolicy:manage or org:update', async () => {
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		expect(screen.queryByRole('button', { name: 'Change slot' })).toBeNull();
+		expect(screen.queryByRole('button', { name: /Move to/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Link an organization' })).toBeNull();
+		expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('sends only the slot field that changed', async () => {
+		granted.add('upgradePolicy:manage');
+		patch.mockResolvedValue({ data: SLOT });
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Change slot' }));
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.change(within(dialog).getByLabelText('Stage day'), { target: { value: '4' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save slot' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', { weekday: 4 });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it('offers only the window hours, and shows a slot refused as outside the window as sent', async () => {
+		granted.add('upgradePolicy:manage');
+		answers['/Admin/UpgradeSchedule/org-1'] = () =>
+			Promise.reject(refusal(404, 'The organization has no upgrade slot'));
+		patch.mockRejectedValue(refusal(400, '"startHourUtc" must be less than or equal to 21'));
+		renderPage();
+		expect(await screen.findByText(/No slot yet/)).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Set slot' }));
+		const dialog = await screen.findByRole('dialog');
+		const hours = within(dialog).getByLabelText('Start hour') as HTMLSelectElement;
+		expect([...hours.options].map((option) => option.value)).toEqual(['15', '16', '17', '18', '19', '20', '21', '22']);
+		fireEvent.change(hours, { target: { value: '22' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save slot' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', { week: 1, weekday: 1, startHourUtc: 22 });
+		expect(await within(dialog).findByText('"startHourUtc" must be less than or equal to 21')).toBeTruthy();
+		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	it('turns the off-hours option on', async () => {
+		granted.add('upgradePolicy:manage');
+		patch.mockResolvedValue({ data: { ...SLOT, offHours: true } });
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		await act(async () => {
+			fireEvent.click(screen.getByRole('switch'));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', { offHours: true });
+	});
+
+	it('moves a slotted organization to another track with its slot, and shows a week the track refuses', async () => {
+		granted.add('upgradePolicy:manage');
+		patch.mockRejectedValue(refusal(400, 'The conservative track upgrades in week 4 of the month'));
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		fireEvent.click(screen.getByRole('button', { name: 'Move to conservative' }));
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.click(within(dialog).getByRole('radio', { name: 'Name the slot' }));
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Move to conservative' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', {
+			track: 'conservative',
+			week: 2,
+			weekday: 2,
+			startHourUtc: 16,
+		});
+		expect(await within(dialog).findByText('The conservative track upgrades in week 4 of the month')).toBeTruthy();
+		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	it('lets central manager choose the slot for a move unless one is named', async () => {
+		granted.add('upgradePolicy:manage');
+		patch.mockResolvedValue({ data: { ...SLOT, week: 4, track: 'conservative' } });
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		fireEvent.click(screen.getByRole('button', { name: 'Move to conservative' }));
+		const dialog = await screen.findByRole('dialog');
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Move to conservative' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSchedule/org-1', { track: 'conservative' });
+	});
+
+	it('changes only the track of an organization with no slot, and shows a 409 when a slot appeared', async () => {
+		granted.add('upgradePolicy:manage');
+		answers['/Admin/UpgradeSchedule/org-1'] = () =>
+			Promise.reject(refusal(404, 'The organization has no upgrade slot'));
+		patch.mockRejectedValue(
+			refusal(409, 'This organization has an upgrade slot; move its track with PATCH /Admin/UpgradeSchedule/org-1'),
+		);
+		renderPage();
+		await screen.findByText(/No slot yet/);
+		fireEvent.click(screen.getByRole('button', { name: 'Move to conservative' }));
+		const dialog = await screen.findByRole('dialog');
+		expect(within(dialog).queryByRole('radio')).toBeNull();
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Move to conservative' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/Organization/org-1', { upgradeTrack: 'conservative' });
+		expect(await within(dialog).findByText(/This organization has an upgrade slot/)).toBeTruthy();
+	});
+
+	it('links another organization, and shows a refusal as sent', async () => {
+		granted.add('org:update');
+		post.mockRejectedValue(refusal(409, 'The organizations are already linked'));
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Link an organization' }));
+		const dialog = await screen.findByRole('dialog');
+		const picker = within(dialog).getByRole('combobox');
+		fireEvent.focus(picker);
+		fireEvent.click(await within(dialog).findByRole('option', { name: /Other Co/ }));
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }));
+		});
+		expect(post).toHaveBeenCalledWith('/OrganizationLink/', { organizationIds: ['org-1', 'org-3'] });
+		expect(await within(dialog).findByText('The organizations are already linked')).toBeTruthy();
+	});
+
+	it('unlinks an organization and says how many stage links went with it', async () => {
+		granted.add('org:update');
+		del.mockResolvedValue({ data: { id: 'org-1:org-2', stageLinksCleared: 2 } });
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }));
+		});
+		expect(del).toHaveBeenCalledWith('/OrganizationLink/org-1%3Aorg-2');
+		await waitFor(() =>
+			expect(toastSuccess).toHaveBeenCalledWith('Unlinked Acme EU', { description: '2 stage links cleared.' })
+		);
+	});
+});

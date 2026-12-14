@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc, MODE_DESCRIPTIONS } from '@/features/admin/upgrades/upgradeFormat';
 import {
 	LIVE_UPGRADE_MODES,
@@ -19,7 +20,6 @@ import {
 	upgradeSettingsChangeKey,
 	UpgradeSettingsView,
 	useChangeUpgradeSettingsMutation,
-	withSession,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { describeError } from '@/react-query/queryClient';
 import { useIsMutating } from '@tanstack/react-query';
@@ -60,7 +60,8 @@ export function ModeCard({ view, canManage }: { view: UpgradeSettingsView; canMa
 	);
 }
 
-// Setting the mode in force again is allowed while a stored mode is refused: the write replaces that stored value.
+// Sending the mode in force again is allowed while a stored mode is refused (the write replaces it), and for a mode
+// that starts nothing, so a cached mode behind the real one never blocks stopping the scheduler.
 function ModeDialog({ current, refused, onClose }: { current: string; refused: boolean; onClose: () => void }) {
 	const [mode, setMode] = useState(current);
 	const mutation = useChangeUpgradeSettingsMutation();
@@ -102,7 +103,7 @@ function ModeDialog({ current, refused, onClose }: { current: string; refused: b
 					<Button variant="ghostOutline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
 					<Button
 						variant="submit"
-						disabled={mutation.isPending || (mode === current && !refused)}
+						disabled={mutation.isPending || (mode === current && !refused && LIVE_UPGRADE_MODES.includes(mode))}
 						onClick={() => mutation.mutate(withSession({ mode }), { onSuccess: onClose })}
 					>
 						{mutation.isPending ? 'Saving…' : `Set to ${mode}`}

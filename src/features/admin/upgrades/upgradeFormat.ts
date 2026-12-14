@@ -16,6 +16,15 @@ export const WEEKDAYS: Record<number, string> = { 1: 'Monday', 2: 'Tuesday', 3: 
 
 export const formatHourUtc = (hour: number) => `${String(hour).padStart(2, '0')}:00 UTC`;
 
+const ORDINALS: Record<number, string> = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
+
+/** The stage day is the `week`-th `weekday` of the month, at `startHourUtc`. */
+export function describeSlot({ week, weekday, startHourUtc }: { week: number; weekday: number; startHourUtc: number }) {
+	return `${ORDINALS[week] ?? `week ${week}`} ${WEEKDAYS[weekday] ?? `weekday ${weekday}`} of the month, ${
+		formatHourUtc(startHourUtc)
+	}`;
+}
+
 export const MODE_DESCRIPTIONS: Record<string, string> = {
 	'off': 'Nothing automatic runs. Upgrades already started finish and their results are recorded.',
 	'dry-run': 'Every cycle is planned and reported. Nothing is sent and nothing is started.',

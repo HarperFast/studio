@@ -40,6 +40,8 @@ describe('admin section routes', () => {
 		['/admin/workflows', '/workflows'],
 		['/admin/workflows/wf-1', '/workflows/$workflowId'],
 		['/admin/upgrades', '/upgrades'],
+		['/admin/organizations', '/organizations'],
+		['/admin/organizations/org-1', '/organizations/$organizationId'],
 	])('%s resolves to its own route', (path, expectedId) => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
 	});

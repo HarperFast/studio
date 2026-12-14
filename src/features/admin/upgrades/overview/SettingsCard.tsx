@@ -18,12 +18,12 @@ import {
 	settingsChanges,
 	toDraft,
 } from '@/features/admin/upgrades/overview/settingsDraft';
+import { withSession } from '@/features/admin/upgrades/staffWrite';
 import {
 	upgradeSettingsChangeKey,
 	UpgradeSettingsView,
 	UpgradeSettingValue,
 	useChangeUpgradeSettingsMutation,
-	withSession,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { describeError } from '@/react-query/queryClient';
 import { useIsMutating } from '@tanstack/react-query';

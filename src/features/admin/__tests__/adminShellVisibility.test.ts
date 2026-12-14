@@ -144,18 +144,20 @@ describe('automatic-upgrade pages', () => {
 		expect(labels(admin)).toEqual(['Billing', 'Notifications', 'Regions']);
 	});
 
-	it('shows Upgrades to the accounts holding upgrade:read once the routes answer', () => {
-		expect(labels(readonlyStaff, true)).toEqual(['Billing', 'Regions', 'Upgrades']);
-		expect(labels(admin, true)).toEqual(['Billing', 'Notifications', 'Regions', 'Upgrades']);
+	it('shows each page to the accounts holding its permissions once the routes answer', () => {
+		expect(labels(readonlyStaff, true)).toEqual(['Billing', 'Organizations', 'Regions', 'Upgrades']);
+		expect(labels(admin, true)).toEqual(['Billing', 'Notifications', 'Organizations', 'Regions', 'Upgrades']);
 	});
 
-	it('hides it from an account without the permission, served or not', () => {
+	it('hides them from an account without the permissions, served or not', () => {
 		expect(labels(user('fabric_readonly', ['region:read', 'org:read']), true)).toEqual(['Billing', 'Regions']);
+		// Organizations also lists organizations, which needs org:read.
+		expect(labels(user('fabric_readonly', ['region:read', 'upgrade:read']), true)).toEqual(['Regions', 'Upgrades']);
 	});
 
-	it('never shows it on a central manager that predates staffPermissions', () => {
+	it('never shows them on a central manager that predates staffPermissions', () => {
 		expect(labels(user('fabric_admin'), true)).not.toContain('Upgrades');
-		expect(labels(user('super_user'), true)).not.toContain('Upgrades');
+		expect(labels(user('super_user'), true)).not.toContain('Organizations');
 	});
 
 	it('keeps a permitted page open before central manager has answered, and never redirects onto one', () => {
@@ -187,7 +189,7 @@ describe('admin rail order', () => {
 			]),
 			true,
 		).map((item) => item.label);
-		expect(rail).toHaveLength(11);
+		expect(rail).toHaveLength(12);
 		expect(rail).toEqual([...rail].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
 	});
 });

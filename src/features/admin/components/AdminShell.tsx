@@ -7,6 +7,7 @@ import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
 	BotIcon,
+	Building2Icon,
 	CircleArrowUpIcon,
 	CreditCardIcon,
 	GlobeIcon,
@@ -63,6 +64,16 @@ const items: Array<
 	{ to: '/admin/hosts', label: 'Hosts', icon: ServerIcon, permission: 'host:read' },
 	{ to: '/admin/monitoring', label: 'Monitoring', icon: SirenIcon, permission: 'cluster:read' },
 	{ to: '/admin/notifications', label: 'Notifications', icon: BellIcon, permission: 'systemStatus:write' },
+	// Lists organizations through the admin organization search, which needs org:read.
+	{
+		to: '/admin/organizations',
+		label: 'Organizations',
+		icon: Building2Icon,
+		permission: 'upgrade:read',
+		alsoNeeds: ['org:read'],
+		needsPermissionsField: true,
+		needsUpgradeRoutes: true,
+	},
 	{ to: '/admin/plans', label: 'Plans', icon: LayersIcon, permission: 'plan:read' },
 	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
 	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },

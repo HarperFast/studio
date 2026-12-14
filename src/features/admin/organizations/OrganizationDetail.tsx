@@ -1,0 +1,75 @@
+import { Skeleton } from '@/components/ui/skeleton';
+import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
+import { LinksCard } from '@/features/admin/organizations/components/LinksCard';
+import { SlotCard } from '@/features/admin/organizations/components/SlotCard';
+import { slotHours } from '@/features/admin/organizations/components/SlotFields';
+import { TrackCard } from '@/features/admin/organizations/components/TrackCard';
+import {
+	adminOrganizationQueryOptions,
+	upgradeSlotQueryOptions,
+} from '@/features/admin/organizations/organizationsAdminApi';
+import { NotServedNotice } from '@/features/admin/upgrades/components/ReportSection';
+import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
+import { useStaffPermission } from '@/hooks/useAuth';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useParams } from '@tanstack/react-router';
+import { ChevronLeftIcon } from 'lucide-react';
+
+export function OrganizationDetailPage() {
+	const { organizationId } = useParams({ strict: false }) as { organizationId: string };
+	const canManage = useStaffPermission('upgradePolicy:manage');
+	const canLink = useStaffPermission('org:update');
+	const settings = useQuery(upgradeSettingsQueryOptions());
+	const organization = useQuery(adminOrganizationQueryOptions(organizationId));
+	const { data: slot } = useQuery({ ...upgradeSlotQueryOptions(organizationId), enabled: settings.data != null });
+	const staffedWindow = {
+		start: settings.data?.settings.windowStartHourUtc,
+		end: settings.data?.settings.windowEndHourUtc,
+	};
+	const hours = (current?: number) => slotHours(staffedWindow, current);
+
+	return (
+		<div className="max-w-5xl space-y-6">
+			<Link
+				to="/admin/organizations"
+				className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+			>
+				<ChevronLeftIcon className="size-4" /> Organizations
+			</Link>
+			{organization.isLoading
+				? <Skeleton className="h-10 w-1/2" />
+				: organization.isError
+				? <AdminLoadError what="the organization" error={organization.error} permissions={['org:read']} />
+				: organization.data && (
+					<div>
+						<h1 className="text-2xl font-light">{organization.data.name || organization.data.id}</h1>
+						<p className="mt-1 font-mono text-xs text-muted-foreground">
+							{organization.data.id}
+							{organization.data.type ? ` · ${organization.data.type}` : ''}
+						</p>
+					</div>
+				)}
+			{settings.isLoading
+				? <Skeleton className="h-40 w-full" />
+				: settings.data === null
+				? <NotServedNotice what="automatic upgrades" />
+				: settings.isError && !settings.data
+				? <AdminLoadError what="the upgrade settings" error={settings.error} permissions={['upgrade:read']} />
+				: (
+					<>
+						{organization.data && (
+							<TrackCard
+								organizationId={organizationId}
+								track={organization.data.upgradeTrack || 'standard'}
+								slot={slot}
+								canManage={canManage}
+								hours={hours}
+							/>
+						)}
+						<SlotCard organizationId={organizationId} canManage={canManage} hours={hours} />
+					</>
+				)}
+			{settings.data !== null && <LinksCard organizationId={organizationId} canLink={canLink} />}
+		</div>
+	);
+}

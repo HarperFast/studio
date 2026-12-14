@@ -1,6 +1,14 @@
 // The generated spec types nested objects as `Record<string, never>`, so the shapes the pages read are named here.
 import { apiClient } from '@/config/apiClient';
-import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
+import {
+	assertSameSession,
+	inlineWriteMeta,
+	reportWriteFailure,
+	SessionBound,
+	signedOutSince,
+	wasNotApplied,
+	WriteNotSent,
+} from '@/features/admin/upgrades/staffWrite';
 import { errorStatus } from '@/lib/errorStatus';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -37,11 +45,8 @@ function toSettingsView(data: unknown): UpgradeSettingsView | null {
 	};
 }
 
-/**
- * GET /Admin/UpgradeSettings/ (upgrade:read). Also the answer to whether this central manager serves the automatic-
- * upgrade staff routes at all: every one of them arrived with this route, so `null`, a 404 or a body that is not the
- * settings, hides the pages.
- */
+// Also whether this central manager serves the automatic-upgrade staff routes at all: every one of them arrived with
+// this route, so `null`, a 404 or a body that is not the settings, hides the pages.
 async function getUpgradeSettings(signal?: AbortSignal): Promise<UpgradeSettingsView | null> {
 	try {
 		const { data } = await apiClient.get('/Admin/UpgradeSettings/', { signal });
@@ -62,25 +67,11 @@ export function upgradeSettingsQueryOptions() {
 	});
 }
 
-interface UpgradeSettingsChange {
+interface UpgradeSettingsChange extends SessionBound {
 	mode?: string;
 	settings?: Record<string, UpgradeSettingValue>;
-	/** The settings the editor opened on, for the check that nobody changed one of these since. */
 	openedWith?: Record<string, UpgradeSettingValue>;
-	/** Read when the person asks for the change, so a sign-out before it is sent stops it. */
-	signOutGeneration: number;
 }
-
-export const withSession = <T>(change: T) => ({
-	...change,
-	signOutGeneration: authStore.getSignOutGeneration(OverallAppSignIn),
-});
-
-const signedOutSince = (generation: number) => authStore.getSignOutGeneration(OverallAppSignIn) !== generation;
-
-// Each write shows its failure in its own dialog, so the global toast stays out; the RUM report stays in.
-const inlineWriteMeta = { skipGlobalErrorToast: true };
-const reportWriteFailure = (error: Error) => console.error(error);
 
 export const upgradeSettingsChangeKey = [...upgradesQueryPrefix, 'settings', 'change'] as const;
 
@@ -92,18 +83,15 @@ export const upgradeSettingsChangeKey = [...upgradesQueryPrefix, 'settings', 'ch
 async function changeUpgradeSettings(
 	{ openedWith, signOutGeneration, ...change }: UpgradeSettingsChange,
 ): Promise<UpgradeSettingsView> {
-	const assertSession = () => {
-		if (signedOutSince(signOutGeneration)) { throw new Error('The session ended before the change was sent.'); }
-	};
-	assertSession();
+	assertSameSession(signOutGeneration);
 	if (change.settings && openedWith) {
 		const latest = await getUpgradeSettings();
-		if (!latest) { throw new Error('Central manager did not answer with the settings, so nothing was sent.'); }
-		assertSession();
+		if (!latest) { throw new WriteNotSent('Central manager did not answer with the settings, so nothing was sent.'); }
+		assertSameSession(signOutGeneration);
 		for (const key of Object.keys(change.settings)) {
 			const now = latest.settings[key];
 			if (now !== openedWith[key]) {
-				throw new Error(
+				throw new WriteNotSent(
 					`${key} was changed to ${
 						String(now)
 					} since this editor opened. Close it and open it again to edit the current value.`,
@@ -128,8 +116,8 @@ export function useChangeUpgradeSettingsMutation() {
 		onError: (error, { signOutGeneration }) => {
 			reportWriteFailure(error);
 			if (signedOutSince(signOutGeneration)) { return; }
-			// A failed answer can still be a committed write.
-			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }, { cancelRefetch: false });
+			// A failed answer can still be a committed write, so a read started before it must not stand for it.
+			void queryClient.invalidateQueries({ queryKey: upgradesQueryPrefix }, { cancelRefetch: !wasNotApplied(error) });
 		},
 		onSuccess: async (view, { signOutGeneration }) => {
 			if (signedOutSince(signOutGeneration)) { return; }
