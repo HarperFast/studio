@@ -34,7 +34,8 @@ import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 export const versions = (from?: string | null, to?: string | null) => `${orDash(from)} → ${orDash(to)}`;
 
 const ROLE_LABELS: Record<string, string> = { stage: 'Stage', production: 'Production', free: 'Free tier' };
-export const roleLabel = (role?: string | null) => (role ? ROLE_LABELS[role] ?? role : '—');
+export const roleLabel = (role?: string | null) =>
+	role ? (Object.hasOwn(ROLE_LABELS, role) ? ROLE_LABELS[role] : role) : '—';
 
 const STATUS_LABELS: Record<string, string> = {
 	'planned': 'Planned',
@@ -51,7 +52,8 @@ const STATUS_LABELS: Record<string, string> = {
 	'no-changes': 'Nothing to change',
 	'up-to-date': 'Already current',
 };
-export const statusLabel = (status?: string | null) => (status ? STATUS_LABELS[status] ?? status : '—');
+export const statusLabel = (status?: string | null) =>
+	status ? (Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : status) : '—';
 
 const FINISHED_CYCLES = new Set(['done', 'skipped', 'missed']);
 

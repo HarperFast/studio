@@ -36,7 +36,11 @@ export function ModeCard({ view, canManage }: { view: UpgradeSettingsView; canMa
 				<CardTitle className="flex flex-wrap items-center gap-2">
 					Mode <Badge variant={live ? 'warning' : 'outline'}>{modeLabel(view.mode)}</Badge>
 				</CardTitle>
-				<CardDescription>{MODE_DESCRIPTIONS[view.mode] ?? 'Central manager treats this mode as off.'}</CardDescription>
+				<CardDescription>
+					{Object.hasOwn(MODE_DESCRIPTIONS, view.mode)
+						? MODE_DESCRIPTIONS[view.mode]
+						: 'Central manager treats this mode as off.'}
+				</CardDescription>
 			</CardHeader>
 			<CardContent className="flex flex-wrap items-center justify-between gap-3">
 				<p className="text-sm text-muted-foreground">
