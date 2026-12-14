@@ -1,8 +1,8 @@
 import { ackNotification } from '@/features/notifications/acks';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
-import { useUnackedActiveNotifications } from '@/features/notifications/hooks';
+import { useUnackedActiveNotices } from '@/features/notifications/hooks';
+import { latestStep, type Notice } from '@/features/notifications/notices';
 import { getSeverity, getSeverityConfig } from '@/features/notifications/notificationHelpers';
-import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
 import { publishHeightAs } from '@/lib/publishHeightAs';
 import { XIcon } from 'lucide-react';
@@ -12,7 +12,7 @@ const publishBannerHeight = publishHeightAs(BANNER_HEIGHT_VAR);
 
 /**
  * Full-width banner for active, un-acknowledged notifications — the "hey, look at me" surface for
- * system-wide notices (#1259). Dismissing a strip acknowledges it (localStorage), so it drops from
+ * system-wide notices (#1259) and the user's organizations' notices, each with its latest step. Dismissing a strip acknowledges it (localStorage), so it drops from
  * the banner and the bell badge but stays visible in the notification center.
  *
  * Anchored to the bottom of the viewport: Studio's chrome hardcodes the top band (fixed header at
@@ -22,7 +22,7 @@ const publishBannerHeight = publishHeightAs(BANNER_HEIGHT_VAR);
  * Opaque under the severity tint, which is translucent and would let the page's text show through.
  */
 export function NotificationBanner() {
-	const unacked = useUnackedActiveNotifications();
+	const unacked = useUnackedActiveNotices();
 	if (unacked.length === 0) { return null; }
 
 	// Interrupt the screen reader for a critical notice (outage), but stay polite for info/maintenance.
@@ -39,20 +39,30 @@ export function NotificationBanner() {
 				aria-live={hasCritical ? 'assertive' : 'polite'}
 				className="fixed inset-x-0 bottom-0 z-50 flex flex-col bg-background shadow-[0_-2px_12px_rgba(0,0,0,0.12)]"
 			>
-				{unacked.map((notification) => <BannerStrip key={notification.id} notification={notification} />)}
+				{unacked.map((notification) => <BannerStrip key={notification.key} notification={notification} />)}
 			</div>
 		</>
 	);
 }
 
-function BannerStrip({ notification }: { notification: SystemStatusNotification }) {
+function BannerStrip({ notification }: { notification: Notice }) {
 	const { Icon, iconClass, bannerClass } = getSeverityConfig(notification.type);
+	const step = latestStep(notification);
 
 	return (
 		<div className={cn('flex items-start gap-3 border-t px-4 py-3 md:px-12', bannerClass)}>
 			<Icon className={cn('mt-0.5 size-5 shrink-0', iconClass)} />
 			<div className="min-w-0 flex-1 text-sm text-foreground">
-				<span className="break-words">{notification.message}</span>
+				{notification.organization
+					? (
+						<span className="break-words">
+							<span className="font-medium">
+								{notification.organization.name}: {notification.title ?? notification.message}
+							</span>
+							{step && <span>{` ${step.message}`}</span>}
+						</span>
+					)
+					: <span className="break-words">{notification.message}</span>}
 				<NotificationLink
 					url={notification.url}
 					className="ml-2 font-medium whitespace-nowrap underline underline-offset-2"
@@ -61,7 +71,7 @@ function BannerStrip({ notification }: { notification: SystemStatusNotification 
 			<button
 				type="button"
 				aria-label="Dismiss notification"
-				onClick={() => ackNotification(notification.id)}
+				onClick={() => ackNotification(notification.ackKey)}
 				className="-my-1 shrink-0 rounded p-1.5 hover:bg-foreground/10"
 			>
 				<XIcon className="size-4" />

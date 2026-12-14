@@ -2,8 +2,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ackNotification, unackNotification, useNotificationAcks } from '@/features/notifications/acks';
+import { NoticeTimeline } from '@/features/notifications/components/NoticeTimeline';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
-import { useNotifications } from '@/features/notifications/hooks';
+import { useNotices } from '@/features/notifications/hooks';
+import type { Notice } from '@/features/notifications/notices';
 import {
 	getSeverityConfig,
 	getWindowStatus,
@@ -12,19 +14,18 @@ import {
 	type WindowState,
 } from '@/features/notifications/notificationHelpers';
 import { useNow } from '@/hooks/useNow';
-import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
 import { useMemo } from 'react';
 
 const STATE_ORDER: Record<WindowState, number> = { active: 0, upcoming: 1, expired: 2 };
 
 export function NotificationsCenter() {
-	const { data, isLoading } = useNotifications();
+	const { notices, isLoading } = useNotices();
 	const acks = useNotificationAcks();
 	const now = useNow();
 
 	const sorted = useMemo(() =>
-		[...(data ?? [])].sort((a, b) => {
+		[...notices].sort((a, b) => {
 			const stateA = STATE_ORDER[getWindowStatus(a, now).state];
 			const stateB = STATE_ORDER[getWindowStatus(b, now).state];
 			if (stateA !== stateB) { return stateA - stateB; }
@@ -36,14 +37,17 @@ export function NotificationsCenter() {
 			const endA = toMs(a.endAt) ?? Number.MAX_SAFE_INTEGER;
 			const endB = toMs(b.endAt) ?? Number.MAX_SAFE_INTEGER;
 			return endB - endA;
-		}), [data, now]);
+		}), [notices, now]);
+	const hasOrganizationNotices = notices.some((notice) => notice.source === 'organization');
 
 	return (
 		<div className="mt-32 px-4 pt-4 md:px-12 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">
 			<div className="max-w-3xl">
 				<h1 className="text-2xl font-light">Notifications</h1>
 				<p className="mt-2 text-sm text-muted-foreground">
-					System-wide notices, including maintenance windows and downstream provider incidents.
+					{hasOrganizationNotices
+						? 'System-wide notices, and notices about your organizations and their clusters, such as automatic upgrades.'
+						: 'System-wide notices, including maintenance windows and downstream provider incidents.'}
 				</p>
 
 				<div className="mt-6 flex flex-col gap-3">
@@ -57,9 +61,9 @@ export function NotificationsCenter() {
 						)
 						: sorted.map((notification) => (
 							<NotificationCard
-								key={notification.id}
+								key={notification.key}
 								notification={notification}
-								acked={acks.has(notification.id)}
+								acked={acks.has(notification.ackKey)}
 								nowMs={now}
 							/>
 						))}
@@ -74,7 +78,7 @@ function NotificationCard({
 	acked,
 	nowMs,
 }: {
-	notification: SystemStatusNotification;
+	notification: Notice;
 	acked: boolean;
 	nowMs: number;
 }) {
@@ -93,10 +97,24 @@ function NotificationCard({
 			<div className="min-w-0 flex-1">
 				<div className="flex flex-wrap items-center gap-2">
 					<Badge variant={badgeVariant}>{label}</Badge>
+					{notification.organization && <Badge variant="outline">{notification.organization.name}</Badge>}
 					{window.state !== 'active' && <Badge variant="outline" className="capitalize">{window.state}</Badge>}
 					<span className="text-xs text-muted-foreground">{window.label}</span>
 				</div>
-				<p className="mt-2 text-sm break-words text-foreground">{notification.message}</p>
+				{notification.title && (
+					<h2 className="mt-2 text-sm font-medium break-words text-foreground">{notification.title}</h2>
+				)}
+				{/* Central manager writes an organization notice's message as lines. */}
+				<p
+					className={cn(
+						'text-sm break-words text-foreground',
+						notification.source === 'organization' && 'whitespace-pre-line',
+						notification.title ? 'mt-1' : 'mt-2',
+					)}
+				>
+					{notification.message}
+				</p>
+				{notification.timeline.length > 0 && <NoticeTimeline steps={notification.timeline} />}
 				<div className="mt-2 flex items-center gap-4 text-sm">
 					<NotificationLink
 						url={notification.url}
@@ -108,7 +126,7 @@ function NotificationCard({
 				variant="ghost"
 				size="sm"
 				className="shrink-0 text-muted-foreground"
-				onClick={() => (acked ? unackNotification(notification.id) : ackNotification(notification.id))}
+				onClick={() => (acked ? unackNotification(notification.ackKey) : ackNotification(notification.ackKey))}
 			>
 				{acked ? 'Undo' : 'Ignore'}
 			</Button>

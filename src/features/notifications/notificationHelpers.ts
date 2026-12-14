@@ -1,4 +1,3 @@
-import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { BellIcon, InfoIcon, type LucideIcon, OctagonAlertIcon, TriangleAlertIcon } from 'lucide-react';
 
 /**
@@ -48,7 +47,8 @@ export const SEVERITY_CONFIG: Record<Severity, SeverityConfig> = {
 };
 
 const CRITICAL_TYPES = new Set(['critical', 'error', 'outage', 'incident', 'down', 'danger']);
-const WARNING_TYPES = new Set(['warning', 'warn', 'maintenance', 'degraded', 'notice']);
+// `upgrade` is central manager's automatic-upgrade notice: planned maintenance, announced ahead.
+const WARNING_TYPES = new Set(['warning', 'warn', 'maintenance', 'degraded', 'notice', 'upgrade']);
 const INFO_TYPES = new Set(['info', 'information', 'informational', 'success', 'ok']);
 
 /** Map a raw `SystemStatus.type` to a severity. Unknown types are treated as serious (`critical`). */
@@ -75,6 +75,12 @@ export { BellIcon };
  * value we can't trust, rather than treating it as an open bound (which reads as "never expires").
  */
 type ParsedInstant = { kind: 'absent' } | { kind: 'valid'; ms: number } | { kind: 'invalid' };
+
+/** The active window a global or an organization notice carries. */
+export interface NoticeWindow {
+	startAt?: string | number | null;
+	endAt?: string | number | null;
+}
 
 function parseInstant(value: string | number | null | undefined): ParsedInstant {
 	if (value === null || value === undefined) { return { kind: 'absent' }; }
@@ -103,7 +109,7 @@ export function toMs(value: string | number | null | undefined): number | null {
  * Fails **closed**: an unreadable bound makes the window untrustworthy, so we treat the notice as not
  * active rather than as "no bound" — otherwise a bad `endAt` would pin a stale notice on-screen forever.
  */
-export function isActive(notification: SystemStatusNotification, nowMs: number): boolean {
+export function isActive(notification: NoticeWindow, nowMs: number): boolean {
 	const start = parseInstant(notification.startAt);
 	const end = parseInstant(notification.endAt);
 	if (start.kind === 'invalid' || end.kind === 'invalid') { return false; }
@@ -124,7 +130,7 @@ function formatAbsolute(ms: number): string {
 }
 
 /** Human label describing where `now` sits relative to a notification's active window. */
-export function getWindowStatus(notification: SystemStatusNotification, nowMs: number): WindowStatus {
+export function getWindowStatus(notification: NoticeWindow, nowMs: number): WindowStatus {
 	const start = parseInstant(notification.startAt);
 	const end = parseInstant(notification.endAt);
 	// Mirror isActive's fail-closed stance: never advertise an unreadable schedule as "Active".

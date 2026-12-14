@@ -1,0 +1,131 @@
+import { apiClient } from '@/config/apiClient';
+import type { ClusterLinks, ClusterUpgrade, UpgradeCycle, UpgradeSchedule } from '@/features/upgrades/types';
+import { errorStatus } from '@/lib/errorStatus';
+import { queryOptions } from '@tanstack/react-query';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The gate for every automatic-upgrade screen (docs/automatic-upgrades.md). Central manager answers 404 until a live
+ * mode covers the organization's track, and so does one that predates the route; 403 is an inactive account. Both are
+ * the "off" answer, so they resolve to null rather than failing: nothing is toasted and nothing retries.
+ */
+export function upgradeScheduleQueryOptions(organizationId: string | undefined) {
+	return queryOptions({
+		queryKey: ['upgrade-schedule', organizationId ?? ''],
+		queryFn: async (): Promise<UpgradeSchedule | null> => {
+			if (!organizationId) { return null; }
+			try {
+				const { data } = await apiClient.get('/UpgradeSchedule/', { params: { organizationId } });
+				// Anything but the schedule's shape (a proxy's page, an empty body) is not a positive answer.
+				if (!isRecord(data) || typeof data.track !== 'string' || !Array.isArray(data.upcoming)) { return null; }
+				return {
+					...(data as unknown as UpgradeSchedule),
+					blackouts: Array.isArray(data.blackouts) ? (data.blackouts as unknown as UpgradeSchedule['blackouts']) : [],
+				};
+			} catch (error) {
+				const status = errorStatus(error);
+				if (status === 404 || status === 403) { return null; }
+				throw error;
+			}
+		},
+		enabled: !!organizationId,
+		staleTime: 60_000,
+		meta: { quietErrors: true },
+	});
+}
+
+export function upgradeCycleQueryOptions(cycleId: string | undefined) {
+	return queryOptions({
+		queryKey: ['upgrade-cycle', cycleId ?? ''],
+		queryFn: async (): Promise<UpgradeCycle | null> => {
+			if (!cycleId) { return null; }
+			try {
+				const { data } = await apiClient.get(`/UpgradeCycle/${encodeURIComponent(cycleId)}` as '/UpgradeCycle/{id}');
+				if (!isRecord(data)) { return null; }
+				return {
+					...(data as unknown as UpgradeCycle),
+					clusters: Array.isArray(data.clusters) ? (data.clusters as ClusterUpgrade[]) : [],
+				};
+			} catch (error) {
+				if (errorStatus(error) === 404) { return null; }
+				throw error;
+			}
+		},
+		enabled: !!cycleId,
+		staleTime: 30_000,
+		meta: { quietErrors: true },
+	});
+}
+
+/** A cluster's upgrades, newest first; null while central manager answers 404 (upgrades off for its organization). */
+export function clusterUpgradesQueryOptions(clusterId: string | undefined, enabled: boolean) {
+	return queryOptions({
+		queryKey: ['cluster-upgrades', clusterId ?? ''],
+		queryFn: async (): Promise<ClusterUpgrade[] | null> => {
+			if (!clusterId) { return null; }
+			try {
+				const { data } = await apiClient.get(
+					`/Cluster/${encodeURIComponent(clusterId)}/upgrades` as '/Cluster/{id}/upgrades',
+				);
+				return Array.isArray(data) ? (data as ClusterUpgrade[]) : [];
+			} catch (error) {
+				if (errorStatus(error) === 404) { return null; }
+				throw error;
+			}
+		},
+		enabled: !!clusterId && enabled,
+		meta: { keptOnEntitySignOut: true },
+	});
+}
+
+export function linkedClustersQueryOptions(clusterId: string | undefined, enabled: boolean) {
+	return queryOptions({
+		queryKey: ['cluster-links', clusterId ?? ''],
+		queryFn: async (): Promise<ClusterLinks> => {
+			const { data } = await apiClient.get(
+				`/Cluster/${encodeURIComponent(clusterId ?? '')}/linkedClusters` as '/Cluster/{id}/linkedClusters',
+			);
+			const links = isRecord(data) ? data : {};
+			return {
+				production: isRecord(links.production) ? (links.production as unknown as ClusterLinks['production']) : null,
+				stage: isRecord(links.stage) ? (links.stage as unknown as ClusterLinks['stage']) : null,
+			};
+		},
+		enabled: !!clusterId && enabled,
+		meta: { keptOnEntitySignOut: true },
+	});
+}
+
+export type LinkableCluster = NonNullable<
+	Awaited<ReturnType<typeof fetchLinkableClusters>>
+>[number];
+
+async function fetchLinkableClusters(clusterId: string) {
+	const { data } = await apiClient.get(
+		`/Cluster/${encodeURIComponent(clusterId)}/linkableClusters` as '/Cluster/{id}/linkableClusters',
+	);
+	return Array.isArray(data) ? data.filter((cluster) => typeof cluster?.id === 'string') : [];
+}
+
+export function linkableClustersQueryOptions(clusterId: string | undefined, enabled: boolean) {
+	return queryOptions({
+		queryKey: ['cluster-linkable', clusterId ?? ''],
+		queryFn: () => fetchLinkableClusters(clusterId ?? ''),
+		enabled: !!clusterId && enabled,
+		meta: { keptOnEntitySignOut: true },
+	});
+}
+
+export function organizationLinksQueryOptions(organizationId: string | undefined, enabled: boolean) {
+	return queryOptions({
+		queryKey: ['organization-links', organizationId ?? ''],
+		queryFn: async () => {
+			const { data } = await apiClient.get('/OrganizationLink/', { params: { organizationId } });
+			return Array.isArray(data) ? data.filter((link) => typeof link?.organizationId === 'string') : [];
+		},
+		enabled: !!organizationId && enabled,
+		meta: { quietErrors: true },
+	});
+}

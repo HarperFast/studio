@@ -98,6 +98,9 @@
 					],
 					"search": [
 						"GlobalSearch"
+					],
+					"upgrades": [
+						"queries"
 					]
 				}
 			}

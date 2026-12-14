@@ -1,5 +1,6 @@
 import { NotificationBanner } from '@/components/NotificationBanner';
 import { NotificationsSubscriptionManager } from '@/features/notifications/NotificationsSubscriptionManager';
+import { OrganizationNoticesSubscriptions } from '@/features/notifications/OrganizationNoticesSubscriptions';
 import { useOnRouteLoadTracker } from '@/integrations/datadog/datadog';
 import { HeadContent, Outlet } from '@tanstack/react-router';
 
@@ -16,6 +17,8 @@ export function StudioCloud() {
 				 */
 			}
 			<NotificationsSubscriptionManager />
+			{/* Signed-in only: each member organization's notices, over the user's CM session. */}
+			<OrganizationNoticesSubscriptions />
 			<Outlet />
 			<NotificationBanner />
 		</>

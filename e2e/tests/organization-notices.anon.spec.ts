@@ -1,0 +1,99 @@
+import { expect, test, type WebSocketRoute } from '@playwright/test';
+import { organizationId, signedInCentralManager, upgradesOn } from './automaticUpgradesFixture';
+
+const steps = [
+	{ key: 'created', at: '2026-12-01T15:00:00Z', message: 'Your clusters upgrade to 5.6.2 on December 8.' },
+	{
+		key: 'stage-failed',
+		at: '2026-12-08T15:20:00Z',
+		message: 'The stage upgrade of Staging failed; Harper staff are looking at it.',
+	},
+];
+
+const cycleNotice = (stepCount: number) => ({
+	id: 'onot-cycle',
+	organizationId,
+	clusterId: null,
+	type: 'upgrade',
+	title: 'Automatic Harper upgrade',
+	message:
+		'Stage clusters upgrade on 2026-12-08 15:00 UTC.\nProduction clusters upgrade on 2026-12-10 15:00 UTC, one at a time.',
+	url: null,
+	startAt: '2026-12-01T15:00:00Z',
+	endAt: null,
+	source: 'upgrade-cycle',
+	timeline: steps.slice(0, stepCount),
+	createdAt: '2026-12-01T15:00:00Z',
+	updatedAt: steps[stepCount - 1].at,
+});
+
+test(
+	'an organization notice reaches the bell, updates live, and shows again when it gains a step',
+	async ({ page }, testInfo) => {
+		let stepCount = 1;
+		const sockets: WebSocketRoute[] = [];
+		await signedInCentralManager(page, 'member');
+		await upgradesOn(page);
+		await page.route(
+			(url) => url.pathname === '/OrganizationNotification/',
+			(route) => route.fulfill({ json: [cycleNotice(stepCount)] }),
+		);
+		await page.routeWebSocket(
+			(url) =>
+				url.pathname === '/OrganizationNotification/' && url.searchParams.get('organizationId') === organizationId,
+			(socket) => {
+				sockets.push(socket);
+			},
+		);
+
+		await page.goto('/#/');
+		const bell = page.getByRole('button', { name: 'Notifications (1 unread)' });
+		await expect(bell).toBeVisible();
+		await expect(page.getByRole('region', { name: 'System notifications' })).toContainText(
+			'Fixture: Automatic Harper upgrade Your clusters upgrade to 5.6.2 on December 8.',
+		);
+
+		await bell.click();
+		const menu = page.getByRole('menu');
+		await expect(menu).toContainText('Automatic Harper upgrade');
+		await expect(menu.getByRole('link', { name: 'View details' })).toBeVisible();
+		await page.screenshot({ path: testInfo.outputPath('bell-organization-notice.png') });
+		await menu.getByRole('button', { name: 'Ignore' }).click();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
+		await expect(page.getByRole('region', { name: 'System notifications' })).toHaveCount(0);
+
+		// The cycle gains a failed step: central manager sends the change over the socket. (A dev build mounts effects
+		// twice, so the live socket is the last one opened.)
+		expect(sockets.length).toBeGreaterThan(0);
+		stepCount = 2;
+		sockets.at(-1)!.send(JSON.stringify({ type: 'put', id: 'onot-cycle', value: cycleNotice(2) }));
+
+		await expect(page.getByRole('button', { name: 'Notifications (1 unread)' })).toBeVisible();
+		await expect(page.getByRole('region', { name: 'System notifications' })).toContainText(
+			'The stage upgrade of Staging failed',
+		);
+		await page.screenshot({ path: testInfo.outputPath('bell-new-step.png'), fullPage: true });
+	},
+);
+
+test(
+	'the notifications page shows the cycle as one notice with its timeline, linked to Upgrades',
+	async ({ page }, testInfo) => {
+		await signedInCentralManager(page, 'member');
+		await upgradesOn(page);
+		await page.route(
+			(url) => url.pathname === '/OrganizationNotification/',
+			(route) => route.fulfill({ json: [cycleNotice(2)] }),
+		);
+
+		await page.goto('/#/notifications');
+		const timeline = page.getByRole('list', { name: 'Timeline' });
+		await expect(timeline.getByRole('listitem')).toHaveCount(2);
+		await expect(timeline).toContainText('The stage upgrade of Staging failed');
+		await page.screenshot({ path: testInfo.outputPath('notifications-timeline.png'), fullPage: true });
+
+		await page.getByRole('main').or(page.locator('body')).getByRole('link', { name: 'View details' }).last().click();
+		await expect(page).toHaveURL(new RegExp(`#/${organizationId}/upgrades$`));
+	},
+);

@@ -4,7 +4,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/compon
 import { ScrollArea } from '@/components/ui/scrollArea';
 import { ackNotification, unackNotification, useNotificationAcks } from '@/features/notifications/acks';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
-import { useActiveNotifications, useUnackedActiveNotifications } from '@/features/notifications/hooks';
+import { useActiveNotices, useUnackedActiveNotices } from '@/features/notifications/hooks';
+import { latestStep, type Notice } from '@/features/notifications/notices';
 import {
 	BellIcon,
 	getSeverityConfig,
@@ -12,15 +13,14 @@ import {
 	SEVERITY_ORDER,
 } from '@/features/notifications/notificationHelpers';
 import { useNow } from '@/hooks/useNow';
-import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
 import { Link } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
 export function NotificationBell() {
 	const [open, setOpen] = useState(false);
-	const active = useActiveNotifications();
-	const unacked = useUnackedActiveNotifications();
+	const active = useActiveNotices();
+	const unacked = useUnackedActiveNotices();
 	const acks = useNotificationAcks();
 	const now = useNow();
 
@@ -29,8 +29,8 @@ export function NotificationBell() {
 	// Unacknowledged first, then by severity (most serious first).
 	const ordered = useMemo(() => {
 		return [...active].sort((a, b) => {
-			const ackedA = acks.has(a.id) ? 1 : 0;
-			const ackedB = acks.has(b.id) ? 1 : 0;
+			const ackedA = acks.has(a.ackKey) ? 1 : 0;
+			const ackedB = acks.has(b.ackKey) ? 1 : 0;
 			if (ackedA !== ackedB) { return ackedA - ackedB; }
 			return SEVERITY_ORDER[getSeverityConfig(a.type).severity] - SEVERITY_ORDER[getSeverityConfig(b.type).severity];
 		});
@@ -73,9 +73,9 @@ export function NotificationBell() {
 							<ul className="divide-y divide-border">
 								{ordered.map((notification) => (
 									<NotificationRow
-										key={notification.id}
+										key={notification.key}
 										notification={notification}
-										acked={acks.has(notification.id)}
+										acked={acks.has(notification.ackKey)}
 										nowMs={now}
 										onNavigate={() => setOpen(false)}
 									/>
@@ -102,19 +102,24 @@ function NotificationRow({
 	nowMs,
 	onNavigate,
 }: {
-	notification: SystemStatusNotification;
+	notification: Notice;
 	acked: boolean;
 	nowMs: number;
 	onNavigate: () => void;
 }) {
 	const { Icon, iconClass } = getSeverityConfig(notification.type);
 	const window = getWindowStatus(notification, nowMs);
+	const step = latestStep(notification);
 
 	return (
 		<li className={cn('flex gap-3 px-4 py-3', acked && 'opacity-55')}>
 			<Icon className={cn('mt-0.5 size-4 shrink-0', iconClass)} />
 			<div className="min-w-0 flex-1">
-				<p className="text-sm text-foreground break-words">{notification.message}</p>
+				{notification.organization && (
+					<p className="text-xs text-muted-foreground break-words">{notification.organization.name}</p>
+				)}
+				<p className="text-sm text-foreground break-words">{notification.title ?? notification.message}</p>
+				{step && <p className="mt-0.5 text-xs text-foreground/80 break-words">{step.message}</p>}
 				<p className="mt-1 text-xs text-muted-foreground">{window.label}</p>
 				<div className="mt-1 flex items-center gap-3 text-xs">
 					<NotificationLink
@@ -125,7 +130,7 @@ function NotificationRow({
 					<button
 						type="button"
 						className="text-muted-foreground hover:text-foreground"
-						onClick={() => (acked ? unackNotification(notification.id) : ackNotification(notification.id))}
+						onClick={() => (acked ? unackNotification(notification.ackKey) : ackNotification(notification.ackKey))}
 					>
 						{acked ? 'Undo' : 'Ignore'}
 					</button>
