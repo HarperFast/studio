@@ -37,10 +37,10 @@ branch, so a deployed CM serves them before upgrades start:
 | `GET /OrganizationLink/?organizationId=`                      | 200                           | yes                       |
 | `GET /OrganizationNotification/?organizationId=` + its socket | 200 (an empty list)           | no, see below             |
 
-**Organization notices are the one exception.** The bell, the banner and the notifications page show an
-organization's notices whenever CM returns them, mode or not. Staff can post a notice to one organization
-independently of upgrades (#2094), and an empty list shows nothing new. A 404 (an older CM) stops Studio asking for
-that organization's notices.
+**Organization notices are the one exception.** Studio reads an organization's notices whatever the gate says: staff
+can post one to an organization independently of upgrades (#2094), and an empty list shows nothing new. A 404 (an
+older CM) stops Studio asking for that organization's notices. Only monthly-cycle notices follow the gate in the bell
+and the banner (below).
 
 A page opened by URL while the gate is off shows a plain "not available" message instead of its content.
 
@@ -88,13 +88,18 @@ notice email links to `/#/notifications`, which names none.
 - **Live updates.** Each organization whose list answered gets an authenticated WebSocket to
   `/OrganizationNotification/?organizationId=<org>` (CM refuses API tokens there; Studio uses the session). A message
   only tells Studio to read the list again; the REST list stays the one source of truth, since the socket never
-  reports deletions. The 60-second poll stays as a backstop, as for `SystemStatus`. Ten organizations at most get a
-  socket; the rest rely on the poll.
+  reports deletions. The 60-second poll stays as a backstop, as for `SystemStatus`.
+- **How many organizations.** The bell, the banner and the sockets cover the first ten memberships by name. The
+  notifications page reads every membership while it is open.
 - **An upgrade cycle is one notice.** CM updates it at each step and appends to its `timeline`. The notifications page
   shows the whole timeline; the bell and the banner show the latest step. Upgrade notices (`type: 'upgrade'`) show as
   warnings, like maintenance, and link to the organization's Upgrades page when they carry no `url` of their own and
   the gate is on. CM's notice email links to the notifications page, and its text sends readers on to the Upgrades
   page.
+- **Cycle notices follow the mode.** CM stops delivering a monthly-cycle notice (`source: 'upgrade-cycle'`) when the
+  mode stops covering its cycle. Studio does the same in the bell and the banner: such a notice shows there only while
+  its organization's gate is on. The notifications page keeps it as history. Notices of other producers (staff, an
+  urgent fix, a rollback) are not gated.
 - **Dismissing a notice that grows (decision).** A dismissal is stored on the device (`AckedNotificationIds`), as for
   global notices. For an organization notice it records the notice and its number of steps, so the notice shows
   again when it gains a step: a later failed step must not hide behind a dismissed "scheduled" one. Every change CM

@@ -56,6 +56,7 @@ export function useNoticeOrganizations(
 const combineLists = (results: UseQueryResult<OrganizationNotice[] | null>[]) => ({
 	lists: results.map((result) => result.data),
 	loading: results.some((result) => result.isPending && result.fetchStatus === 'fetching'),
+	failed: results.some((result) => result.isError && result.data === undefined),
 });
 
 const dataOf = (results: UseQueryResult<unknown>[]) => results.map((result) => result.data);
@@ -66,13 +67,15 @@ export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded'): {
 	organizations: NoticeOrganization[];
 	lists: (OrganizationNotice[] | null | undefined)[];
 	loading: boolean;
+	/** Some organization's list failed and has nothing to show yet; its poll keeps trying. */
+	failed: boolean;
 } {
 	const { userId, organizations } = useNoticeOrganizations(scope);
-	const { lists, loading } = useQueries({
+	const { lists, loading, failed } = useQueries({
 		queries: organizations.map((organization) => organizationNoticesQueryOptions(userId ?? '', organization.id)),
 		combine: combineLists,
 	});
-	return { userId, organizations, lists, loading };
+	return { userId, organizations, lists, loading, failed };
 }
 
 /**
@@ -80,19 +83,22 @@ export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded'): {
  * them. A monthly-cycle notice is dormant while its organization's automatic upgrades are off or not yet known, as
  * central manager stops delivering it then: the notifications page keeps it, the bell and the banner do not.
  */
-export function useNotices(scope: NoticeScope = 'bounded'): { notices: Notice[]; isLoading: boolean } {
+export function useNotices(
+	scope: NoticeScope = 'bounded',
+): { notices: Notice[]; isLoading: boolean; failed: boolean } {
 	const { data: system, isLoading: systemLoading } = useNotifications();
-	const { organizations, lists, loading } = useOrganizationNoticeLists(scope);
+	const { organizations, lists, loading, failed } = useOrganizationNoticeLists(scope);
 
+	// Dormancy only decides the bell and the banner, which read the bounded scope.
 	const gated = useMemo(
 		() =>
-			organizations
+			scope === 'all' ? [] : organizations
 				.filter((_organization, index) =>
 					// Only an open notice can be in the bell; an ended one needs no schedule read.
 					lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE && notice.endAt === null)
 				)
 				.map(({ id }) => id),
-		[organizations, lists],
+		[scope, organizations, lists],
 	);
 	const schedules = useQueries({
 		queries: gated.map((organizationId) => upgradeScheduleQueryOptions(organizationId)),
@@ -112,7 +118,8 @@ export function useNotices(scope: NoticeScope = 'bounded'): { notices: Notice[];
 		return [...(system ?? []).map(fromSystemStatus), ...fromOrganizations];
 	}, [system, organizations, lists, gated, schedules]);
 
-	return { notices, isLoading: systemLoading || loading };
+	// A list still loading holds the page back only while there is nothing else to show.
+	return { notices, isLoading: (systemLoading || loading) && notices.length === 0, failed };
 }
 
 /** Notices whose active window currently contains "now", dormant ones left out. */

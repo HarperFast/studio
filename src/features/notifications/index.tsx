@@ -20,7 +20,7 @@ import { useMemo } from 'react';
 const STATE_ORDER: Record<WindowState, number> = { active: 0, upcoming: 1, expired: 2 };
 
 export function NotificationsCenter() {
-	const { notices, isLoading } = useNotices('all');
+	const { notices, isLoading, failed } = useNotices('all');
 	const acks = useNotificationAcks();
 	const now = useNow();
 
@@ -50,6 +50,11 @@ export function NotificationsCenter() {
 						: 'System-wide notices, including maintenance windows and downstream provider incidents.'}
 				</p>
 
+				{failed && (
+					<p className="mt-4 text-sm text-muted-foreground">
+						Some of your organizations' notices could not be loaded. Studio keeps trying.
+					</p>
+				)}
 				<div className="mt-6 flex flex-col gap-3">
 					{isLoading
 						? <Skeleton className="h-24 w-full" />

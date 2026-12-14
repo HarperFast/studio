@@ -19,7 +19,10 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 			try {
 				const { data } = await apiClient.get('/UpgradeSchedule/', { params: { organizationId } });
 				// Anything but the schedule's shape (a proxy's page, an empty body) is not a positive answer.
-				if (!isRecord(data) || typeof data.track !== 'string' || !Array.isArray(data.upcoming)) { return null; }
+				if (
+					!isRecord(data) || data.organizationId !== organizationId || typeof data.track !== 'string'
+					|| !Array.isArray(data.upcoming)
+				) { return null; }
 				return {
 					...(data as unknown as UpgradeSchedule),
 					blackouts: Array.isArray(data.blackouts) ? (data.blackouts as unknown as UpgradeSchedule['blackouts']) : [],

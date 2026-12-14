@@ -114,6 +114,14 @@ describe('NotificationsCenter', () => {
 		);
 	});
 
+	it("says so when an organization's notices could not be read, and still shows the rest", async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(503));
+		renderCenter();
+
+		await screen.findByText('New feature shipped');
+		expect(await screen.findByText(/could not be loaded/, undefined, { timeout: 4_000 })).toBeTruthy();
+	});
+
 	it('reads as before when no organization has notices', async () => {
 		centralManager.on('get', '/OrganizationNotification/', () => refuse(404));
 		renderCenter();

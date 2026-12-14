@@ -83,6 +83,8 @@ export function organizationNoticesQueryOptions(userId: string, organizationId: 
 		},
 		// Live updates arrive over OrganizationNoticesSubscriptions; this is the backstop, as for SystemStatus.
 		refetchInterval: (query) => (query.state.data === null ? false : 60_000),
+		// The poll is the retry; one quick retry covers a blip on the first read.
+		retry: 1,
 		staleTime: 30_000,
 		meta: { quietErrors: true },
 	});
