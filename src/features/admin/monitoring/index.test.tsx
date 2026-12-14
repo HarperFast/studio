@@ -399,6 +399,45 @@ describe('MonitoringPolicyAdminIndex — muted usage alerts', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
+	it("leaving the link's dialog by Back does not reveal one opened by hand", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = () => (
+			<QueryClientProvider client={client}>
+				<MonitoringPolicyAdminIndex />
+			</QueryClientProvider>
+		);
+		const view = render(page());
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: /Mute a cluster/ }));
+		});
+		search = { muteCluster: 'clu-2' };
+		view.rerender(page());
+		await within(await screen.findByRole('dialog')).findByText('Its usage alerts post to Slack.');
+		search = {};
+		view.rerender(page());
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it('keeps the loaded list on screen when a refresh fails', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<MonitoringPolicyAdminIndex />
+			</QueryClientProvider>,
+		);
+		await within(section()).findByText('backup');
+		const listOnly = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) => {
+			if (url === '/Admin/ClusterAlertMute/') { throw new Error('502'); }
+			return listOnly(url);
+		});
+		await act(async () => {
+			await client.refetchQueries({ queryKey: ['fabric-admin', 'alert-mute', 'muted'] });
+		});
+		expect(await within(section()).findByText(/Could not refresh/)).toBeTruthy();
+		expect(within(section()).getByText('backup')).toBeTruthy();
+	});
+
 	it('shows read-only staff the state with no way to change it', async () => {
 		granted = new Set(['cluster:read']);
 		search = { muteCluster: 'clu-2' };

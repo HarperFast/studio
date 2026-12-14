@@ -30,7 +30,6 @@ export function clusterAlertMuteQueryOptions(clusterId: string) {
 	return queryOptions({
 		queryKey: [...alertMuteQueryKey, 'cluster', clusterId],
 		retry: false,
-		// The form shows the failure inline.
 		meta: { reportsOwnFailure: true },
 		queryFn: async () => {
 			const { data } = await apiClient.get(`${BASE}${encodeURIComponent(clusterId)}` as '/Cluster/{id}');

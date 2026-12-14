@@ -65,7 +65,6 @@ describe('admin section routes', () => {
 });
 
 describe('monitoring muteCluster search param', () => {
-	// The app router's own parser (useNewRouter.ts), which keeps the link's id verbatim.
 	const searchAt = (path: string) => {
 		const router = createRouter({
 			routeTree: rootRouteTree,

@@ -21,17 +21,21 @@ import { useStaffPermission } from '@/hooks/useAuth';
 import { ColumnDef } from '@/lib/table';
 import { useQuery } from '@tanstack/react-query';
 import { BellOffIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 	muteCluster?: string;
 	onCloseMuteCluster: () => void;
 }) {
-	const { data, isSuccess, isError } = useQuery(mutedClustersQueryOptions());
+	const { data, isError } = useQuery(mutedClustersQueryOptions());
 	const canWrite = useStaffPermission('monitoringPolicy:write');
 	const unmute = useSetAlertMuteMutation();
 	const [picking, setPicking] = useState<string | null | undefined>(undefined);
 	const dialogCluster = muteCluster ?? picking;
+	// A link opening the dialog supersedes one opened by hand, however the link is later left (Close or Back).
+	useEffect(() => {
+		if (muteCluster) { setPicking(undefined); }
+	}, [muteCluster]);
 
 	const { isPending: unmuting, mutate: setMute } = unmute;
 	const columns = useMemo(
@@ -66,13 +70,20 @@ export function MutedAlerts({ muteCluster, onCloseMuteCluster }: {
 				)}
 			</div>
 			<div className="mt-4">
-				{isError
+				{data
+					? (
+						<>
+							{isError && (
+								<p className="mb-2 text-sm text-destructive">Could not refresh; this is the last list loaded.</p>
+							)}
+							{data.length
+								? <DataTable columns={columns} data={data} />
+								: <p className="text-sm text-muted-foreground">No cluster&rsquo;s usage alerts are muted.</p>}
+						</>
+					)
+					: isError
 					? <p className="text-sm text-destructive">Could not load the muted clusters.</p>
-					: !isSuccess
-					? <Skeleton className="h-24 w-full" />
-					: data.length
-					? <DataTable columns={columns} data={data} />
-					: <p className="text-sm text-muted-foreground">No cluster&rsquo;s usage alerts are muted.</p>}
+					: <Skeleton className="h-24 w-full" />}
 			</div>
 			{dialogCluster !== undefined && (
 				<MuteDialog
