@@ -56,7 +56,6 @@ test(
 		await bell.click();
 		const menu = page.getByRole('menu');
 		await expect(menu).toContainText('Automatic Harper upgrade');
-		await expect(menu.getByRole('link', { name: 'View details' })).toBeVisible();
 		await page.screenshot({ path: testInfo.outputPath('bell-organization-notice.png') });
 		await menu.getByRole('button', { name: 'Ignore' }).click();
 		await page.keyboard.press('Escape');
@@ -77,23 +76,30 @@ test(
 	},
 );
 
-test(
-	'the notifications page shows the cycle as one notice with its timeline, linked to Upgrades',
-	async ({ page }, testInfo) => {
-		await signedInCentralManager(page, 'member');
-		await upgradesOn(page);
-		await page.route(
-			(url) => url.pathname === '/OrganizationNotification/',
-			(route) => route.fulfill({ json: [cycleNotice(2)] }),
-		);
+test('the notifications page shows the cycle as one notice with its timeline', async ({ page }, testInfo) => {
+	await signedInCentralManager(page, 'member');
+	await upgradesOn(page);
+	await page.route(
+		(url) => url.pathname === '/OrganizationNotification/',
+		(route) => route.fulfill({ json: [cycleNotice(2)] }),
+	);
 
-		await page.goto('/#/notifications');
-		const timeline = page.getByRole('list', { name: 'Timeline' });
-		await expect(timeline.getByRole('listitem')).toHaveCount(2);
-		await expect(timeline).toContainText('The stage upgrade of Staging failed');
-		await page.screenshot({ path: testInfo.outputPath('notifications-timeline.png'), fullPage: true });
+	await page.goto('/#/notifications');
+	const timeline = page.getByRole('list', { name: 'Timeline' });
+	await expect(timeline.getByRole('listitem')).toHaveCount(2);
+	await expect(timeline).toContainText('The stage upgrade of Staging failed');
+	await page.screenshot({ path: testInfo.outputPath('notifications-timeline.png'), fullPage: true });
+});
 
-		await page.getByRole('main').or(page.locator('body')).getByRole('link', { name: 'View details' }).last().click();
-		await expect(page).toHaveURL(new RegExp(`#/${organizationId}/upgrades$`));
-	},
-);
+test("a cycle notice stays out of the bell and the banner while the organization's upgrades are off", async ({ page }) => {
+	await signedInCentralManager(page, 'member');
+	await page.route(
+		(url) => url.pathname === '/OrganizationNotification/',
+		(route) => route.fulfill({ json: [cycleNotice(2)] }),
+	);
+
+	await page.goto('/#/notifications');
+	await expect(page.getByRole('list', { name: 'Timeline' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'System notifications' })).toHaveCount(0);
+});

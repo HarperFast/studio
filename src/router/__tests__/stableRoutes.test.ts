@@ -15,6 +15,7 @@ import { UpsertCluster } from '@/features/clusters/upsert';
 import { ApplicationsEditor, ApplicationsIndex } from '@/features/instance/applications/ApplicationsIndex';
 import { ConfigDeploymentsIndex } from '@/features/instance/config/deployments';
 import { Logs } from '@/features/instance/log';
+import { NotificationsCenterPage } from '@/features/notifications/routes';
 import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
 import { OrganizationsIndex } from '@/features/organizations';
 import { NewOrg } from '@/features/organizations/NewOrg';
@@ -56,6 +57,7 @@ const pages = {
 	'/check-oauth': CheckOAuth,
 	'/verify-email': VerifyEmail,
 	'/reset-password': ResetPassword,
+	'/notifications': NotificationsCenterPage,
 } satisfies Record<StableExternalRoute, ComponentType>;
 
 const placeholder = /\{(\w+)\}/g;

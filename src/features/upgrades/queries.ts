@@ -32,6 +32,8 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 		},
 		enabled: !!organizationId,
 		staleTime: 60_000,
+		// Central manager can turn the mode off while a page stays open; a 404 then replaces the cached answer.
+		refetchInterval: 5 * 60_000,
 		meta: { quietErrors: true },
 	});
 }

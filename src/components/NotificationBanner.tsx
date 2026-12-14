@@ -37,7 +37,7 @@ export function NotificationBanner() {
 				role="region"
 				aria-label="System notifications"
 				aria-live={hasCritical ? 'assertive' : 'polite'}
-				className="fixed inset-x-0 bottom-0 z-50 flex flex-col bg-background shadow-[0_-2px_12px_rgba(0,0,0,0.12)]"
+				className="fixed inset-x-0 bottom-0 z-50 flex max-h-[50vh] flex-col overflow-y-auto bg-background shadow-[0_-2px_12px_rgba(0,0,0,0.12)]"
 			>
 				{unacked.map((notification) => <BannerStrip key={notification.key} notification={notification} />)}
 			</div>

@@ -18,6 +18,8 @@ export interface Notice {
 	organization: { id: string; name: string } | null;
 	/** Oldest first; empty for a global notice. */
 	timeline: NoticeStep[];
+	/** Kept on the notifications page but out of the bell and the banner (see `useNotices`). */
+	dormant: boolean;
 }
 
 const ORGANIZATION_ACK_PREFIX = 'organization:';
@@ -31,10 +33,15 @@ export function organizationAckKey(notice: Pick<OrganizationNotice, 'id' | 'time
 	return `${ORGANIZATION_ACK_PREFIX}${notice.id}:${notice.timeline.length}`;
 }
 
-/** The part of an organization ack key every step count of that notice shares; null for a global notice's id. */
-export function ackKeyNoticePrefix(ackKey: string): string | null {
+/**
+ * An organization ack key's notice part (shared by every step count of that notice) and its step count; null for a
+ * global notice's id.
+ */
+export function parseOrganizationAckKey(ackKey: string): { notice: string; steps: number } | null {
 	if (!ackKey.startsWith(ORGANIZATION_ACK_PREFIX)) { return null; }
-	return ackKey.slice(0, ackKey.lastIndexOf(':') + 1);
+	const split = ackKey.lastIndexOf(':') + 1;
+	const steps = Number(ackKey.slice(split));
+	return Number.isSafeInteger(steps) ? { notice: ackKey.slice(0, split), steps } : null;
 }
 
 export function isUpgradeNotice(notice: Pick<Notice, 'type'>): boolean {
@@ -55,17 +62,19 @@ export function fromSystemStatus(notification: SystemStatusNotification): Notice
 		endAt: notification.endAt,
 		organization: null,
 		timeline: [],
+		dormant: false,
 	};
 }
 
 /**
  * `upgradesPath` is the organization's Upgrades page while its upgrades are on: an upgrade notice carries no link of
- * its own, and the email central manager sends with it names that page.
+ * its own, and the email central manager sends with it links to the notifications page and sends readers on to that
+ * page.
  */
 export function fromOrganizationNotice(
 	notice: OrganizationNotice,
 	organizationName: string,
-	upgradesPath: string | null,
+	{ dormant, upgradesPath }: { dormant: boolean; upgradesPath: string | null },
 ): Notice {
 	const fallback = isUpgradeNotice(notice) ? upgradesPath : null;
 	return {
@@ -80,6 +89,7 @@ export function fromOrganizationNotice(
 		endAt: notice.endAt,
 		organization: { id: notice.organizationId, name: organizationName },
 		timeline: notice.timeline,
+		dormant,
 	};
 }
 

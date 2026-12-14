@@ -13,7 +13,12 @@ export interface FakeRequest {
 export type FakeHandler = (request: FakeRequest) => unknown;
 
 class Refusal {
-	constructor(readonly status: number, readonly message: string) {}
+	readonly status: number;
+	readonly message: string;
+	constructor(status: number, message: string) {
+		this.status = status;
+		this.message = message;
+	}
 }
 
 export function refuse(status: number, message = `Request failed with status code ${status}`): Refusal {

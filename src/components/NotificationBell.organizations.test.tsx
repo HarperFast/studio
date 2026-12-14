@@ -116,24 +116,30 @@ describe('NotificationBell with organization notices', () => {
 		expect(asked).toEqual(['org-a', 'org-old']);
 	});
 
-	it('links an upgrade notice to its Upgrades page while upgrades are on for the organization', async () => {
-		renderBell();
-		openMenu();
-		const row = (await screen.findByText('Automatic Harper upgrade')).closest('li') as HTMLElement;
-		expect((await within(row).findByRole('link', { name: 'View details' })).getAttribute('href')).toBe(
-			'/org-a/upgrades',
-		);
-	});
-
-	it('offers no Upgrades link while the schedule answers 404', async () => {
+	it("keeps a monthly-cycle notice out of the bell while the organization's automatic upgrades are off", async () => {
 		centralManager.on('get', '/UpgradeSchedule/', () => refuse(404));
 		renderBell();
-		openMenu();
-		const row = (await screen.findByText('Automatic Harper upgrade')).closest('li') as HTMLElement;
+
+		await vi.waitFor(() =>
+			expect(centralManager.requests.some((request) => request.path === '/UpgradeSchedule/')).toBe(true)
+		);
 		await act(async () => {
 			await queryClient.refetchQueries();
 		});
-		expect(within(row).queryByRole('link')).toBeNull();
+		expect(bellButton().getAttribute('aria-label')).toBe('Notifications');
+		openMenu();
+		expect(await screen.findByText("You're all caught up.")).toBeTruthy();
+	});
+
+	it('shows a notice from another producer whatever the schedule answers', async () => {
+		centralManager.on('get', '/UpgradeSchedule/', () => refuse(404));
+		centralManager.on('get', '/OrganizationNotification/', ({ params }) =>
+			params.organizationId === 'org-a'
+				? [{ ...cycleNotice(), id: 'onot-emergency', source: 'emergency-upgrade', title: 'Urgent Harper upgrade' }]
+				: refuse(404));
+		renderBell();
+
+		await screen.findByRole('button', { name: 'Notifications (1 unread)' });
 	});
 
 	it('shows a dismissed notice again once it gains a step', async () => {

@@ -93,7 +93,8 @@ notice email links to `/#/notifications`, which names none.
 - **An upgrade cycle is one notice.** CM updates it at each step and appends to its `timeline`. The notifications page
   shows the whole timeline; the bell and the banner show the latest step. Upgrade notices (`type: 'upgrade'`) show as
   warnings, like maintenance, and link to the organization's Upgrades page when they carry no `url` of their own and
-  the gate is on. CM's notice email names that page.
+  the gate is on. CM's notice email links to the notifications page, and its text sends readers on to the Upgrades
+  page.
 - **Dismissing a notice that grows (decision).** A dismissal is stored on the device (`AckedNotificationIds`), as for
   global notices. For an organization notice it records the notice and its number of steps, so the notice shows
   again when it gains a step: a later failed step must not hide behind a dismissed "scheduled" one. Every change CM

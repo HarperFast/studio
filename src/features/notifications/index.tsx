@@ -20,7 +20,7 @@ import { useMemo } from 'react';
 const STATE_ORDER: Record<WindowState, number> = { active: 0, upcoming: 1, expired: 2 };
 
 export function NotificationsCenter() {
-	const { notices, isLoading } = useNotices();
+	const { notices, isLoading } = useNotices('all');
 	const acks = useNotificationAcks();
 	const now = useNow();
 

@@ -1,10 +1,5 @@
 import { useNotificationAcks } from '@/features/notifications/acks';
-import {
-	fromOrganizationNotice,
-	fromSystemStatus,
-	isUpgradeNotice,
-	type Notice,
-} from '@/features/notifications/notices';
+import { fromOrganizationNotice, fromSystemStatus, type Notice } from '@/features/notifications/notices';
 import { isActive } from '@/features/notifications/notificationHelpers';
 import { type OrganizationNotice, organizationNoticesQueryOptions } from '@/features/notifications/organizationNotices';
 import { getSystemStatusQueryOptions } from '@/features/notifications/queries';
@@ -26,11 +21,24 @@ export interface NoticeOrganization {
 }
 
 /**
+ * The bell, the banner and the live sockets read this many organizations at most, the first by name; the
+ * notifications page reads every membership, and a list nothing on screen observes does not poll.
+ */
+export const MAX_NOTICE_ORGANIZATIONS = 10;
+
+/** Central manager's producer of monthly-cycle notices, which it delivers only while the mode covers the cycle. */
+const UPGRADE_CYCLE_SOURCE = 'upgrade-cycle';
+
+export type NoticeScope = 'bounded' | 'all';
+
+/**
  * The organizations whose notices the signed-in user reads: every membership, not only the organization in the URL,
  * since central manager's notice email links to `/#/notifications`, which names none. A membership that needs an
  * OAuth sign-in first is left out: central manager refuses its reads until then.
  */
-export function useNoticeOrganizations(): { userId: string | null; organizations: NoticeOrganization[] } {
+export function useNoticeOrganizations(
+	scope: NoticeScope = 'bounded',
+): { userId: string | null; organizations: NoticeOrganization[] } {
 	const { user } = useCloudAuth();
 	return useMemo(() => {
 		const userId = user?.id ?? '';
@@ -38,69 +46,77 @@ export function useNoticeOrganizations(): { userId: string | null; organizations
 		const organizations = getOrganizationTargets(user)
 			.filter((target) => !target.locked)
 			.map(({ id, name }) => ({ id, name }));
-		return { userId, organizations };
-	}, [user]);
+		return {
+			userId,
+			organizations: scope === 'all' ? organizations : organizations.slice(0, MAX_NOTICE_ORGANIZATIONS),
+		};
+	}, [user, scope]);
 }
 
-const dataOf = <T>(results: UseQueryResult<T>[]) => results.map((result) => result.data);
+const combineLists = (results: UseQueryResult<OrganizationNotice[] | null>[]) => ({
+	lists: results.map((result) => result.data),
+	loading: results.some((result) => result.isPending && result.fetchStatus === 'fetching'),
+});
+
+const dataOf = (results: UseQueryResult<unknown>[]) => results.map((result) => result.data);
 
 /** Each organization's notices: undefined while loading or failed, null where central manager has no notices route. */
-export function useOrganizationNoticeLists(): {
+export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded'): {
 	userId: string | null;
 	organizations: NoticeOrganization[];
 	lists: (OrganizationNotice[] | null | undefined)[];
+	loading: boolean;
 } {
-	const { userId, organizations } = useNoticeOrganizations();
-	const lists = useQueries({
+	const { userId, organizations } = useNoticeOrganizations(scope);
+	const { lists, loading } = useQueries({
 		queries: organizations.map((organization) => organizationNoticesQueryOptions(userId ?? '', organization.id)),
-		combine: dataOf<OrganizationNotice[] | null>,
+		combine: combineLists,
 	});
-	return { userId, organizations, lists };
+	return { userId, organizations, lists, loading };
 }
 
 /**
- * Global notices and every member organization's, as the bell, the banner and the notifications page show them. An
- * upgrade notice links to its organization's Upgrades page only while that page is on.
+ * Global notices and the member organizations' (`scope`), as the bell, the banner and the notifications page show
+ * them. A monthly-cycle notice is dormant while its organization's automatic upgrades are off or not yet known, as
+ * central manager stops delivering it then: the notifications page keeps it, the bell and the banner do not.
  */
-export function useNotices(): { notices: Notice[]; isLoading: boolean } {
-	const { data: system, isLoading } = useNotifications();
-	const { organizations, lists } = useOrganizationNoticeLists();
+export function useNotices(scope: NoticeScope = 'bounded'): { notices: Notice[]; isLoading: boolean } {
+	const { data: system, isLoading: systemLoading } = useNotifications();
+	const { organizations, lists, loading } = useOrganizationNoticeLists(scope);
 
-	const needUpgradesLink = useMemo(
+	const gated = useMemo(
 		() =>
 			organizations
-				.filter((_organization, index) => lists[index]?.some((notice) => !notice.url && isUpgradeNotice(notice)))
+				.filter((_organization, index) => lists[index]?.some((notice) => notice.source === UPGRADE_CYCLE_SOURCE))
 				.map(({ id }) => id),
 		[organizations, lists],
 	);
-	const upgradesOn = useQueries({
-		queries: needUpgradesLink.map((organizationId) => upgradeScheduleQueryOptions(organizationId)),
+	const schedules = useQueries({
+		queries: gated.map((organizationId) => upgradeScheduleQueryOptions(organizationId)),
 		combine: dataOf,
 	});
 
 	const notices = useMemo(() => {
-		const upgradesPathOf = new Map(
-			needUpgradesLink.map((organizationId, index) => [
-				organizationId,
-				upgradesOn[index] ? `/${organizationId}/upgrades` : null,
-			]),
-		);
+		const upgradesOn = new Set(gated.filter((_organizationId, index) => Boolean(schedules[index])));
 		const fromOrganizations = organizations.flatMap((organization, index) =>
 			(lists[index] ?? []).map((notice) =>
-				fromOrganizationNotice(notice, organization.name, upgradesPathOf.get(organization.id) ?? null)
+				fromOrganizationNotice(notice, organization.name, {
+					dormant: notice.source === UPGRADE_CYCLE_SOURCE && !upgradesOn.has(organization.id),
+					upgradesPath: null,
+				})
 			)
 		);
 		return [...(system ?? []).map(fromSystemStatus), ...fromOrganizations];
-	}, [system, organizations, lists, needUpgradesLink, upgradesOn]);
+	}, [system, organizations, lists, gated, schedules]);
 
-	return { notices, isLoading };
+	return { notices, isLoading: systemLoading || loading };
 }
 
-/** Notices whose active window currently contains "now". */
+/** Notices whose active window currently contains "now", dormant ones left out. */
 export function useActiveNotices(): Notice[] {
 	const { notices } = useNotices();
 	const now = useNow();
-	return useMemo(() => notices.filter((notice) => isActive(notice, now)), [notices, now]);
+	return useMemo(() => notices.filter((notice) => !notice.dormant && isActive(notice, now)), [notices, now]);
 }
 
 /**

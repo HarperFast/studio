@@ -9,18 +9,17 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { auth } = vi.hoisted(() => ({
-	auth: {
-		value: {
-			user: {
-				id: 'usr-1',
-				fabricRole: 'least_privileged',
-				roles: { 'org-a': { organizationName: 'Acme', role: 'member' } },
-			} as unknown,
-			isLoading: false,
-		},
-	},
-}));
+const { auth, member } = vi.hoisted(() => {
+	const member = {
+		user: {
+			id: 'usr-1',
+			fabricRole: 'least_privileged',
+			roles: { 'org-a': { organizationName: 'Acme', role: 'member' } },
+		} as unknown,
+		isLoading: false,
+	};
+	return { auth: { value: member }, member };
+});
 
 vi.mock(
 	'@/config/apiClient',
@@ -43,6 +42,7 @@ const cycle = {
 	url: null,
 	startAt: '2026-12-01T15:00:00Z',
 	endAt: null,
+	source: 'upgrade-cycle',
 	timeline: [
 		{ key: 'created', at: '2026-12-01T15:00:00Z', message: 'Your clusters upgrade on December 8.' },
 		{ key: 'stage-done', at: '2026-12-08T15:40:00Z', message: 'staging is on 5.6.2.' },
@@ -58,6 +58,7 @@ function renderCenter() {
 }
 
 beforeEach(() => {
+	auth.value = member;
 	queryClient.clear();
 	localStorage.clear();
 	centralManager.reset();
@@ -68,7 +69,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('NotificationsCenter', () => {
-	it("shows an upgrade cycle as one notice with its timeline of steps, linked to the organization's Upgrades page", async () => {
+	it('shows an upgrade cycle as one notice with its timeline of steps', async () => {
 		renderCenter();
 
 		const heading = await screen.findByRole('heading', { name: 'Automatic Harper upgrade' });
@@ -79,11 +80,38 @@ describe('NotificationsCenter', () => {
 			expect.stringContaining('Your clusters upgrade on December 8.'),
 			expect.stringContaining('staging is on 5.6.2.'),
 		]);
-		expect((await within(card).findByRole('link', { name: 'View details' })).getAttribute('href')).toBe(
-			'/org-a/upgrades',
-		);
 		expect(screen.getByText('New feature shipped')).toBeTruthy();
 		expect(screen.getByText(/notices about your organizations/)).toBeTruthy();
+	});
+
+	it("keeps a cycle notice on the page while the organization's automatic upgrades are off", async () => {
+		centralManager.on('get', '/UpgradeSchedule/', () => refuse(404));
+		renderCenter();
+
+		expect(await screen.findByRole('heading', { name: 'Automatic Harper upgrade' })).toBeTruthy();
+	});
+
+	it("reads every membership, past the bell's limit", async () => {
+		auth.value = {
+			user: {
+				id: 'usr-1',
+				fabricRole: 'least_privileged',
+				roles: Object.fromEntries(
+					Array.from(
+						{ length: 12 },
+						(_, index) => [`org-${index + 10}`, { organizationName: `Org ${index + 10}`, role: 'member' }],
+					),
+				),
+			},
+			isLoading: false,
+		};
+		renderCenter();
+
+		await vi.waitFor(() =>
+			expect(centralManager.requests.filter((request) => request.path === '/OrganizationNotification/')).toHaveLength(
+				12,
+			)
+		);
 	});
 
 	it('reads as before when no organization has notices', async () => {

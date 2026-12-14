@@ -1,10 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import {
-	MAX_LIVE_ORGANIZATIONS,
-	OrganizationNoticesSubscriptions,
-} from '@/features/notifications/OrganizationNoticesSubscriptions';
+import { MAX_NOTICE_ORGANIZATIONS } from '@/features/notifications/hooks';
+import { OrganizationNoticesSubscriptions } from '@/features/notifications/OrganizationNoticesSubscriptions';
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -29,7 +27,9 @@ class StubWebSocket {
 	onerror: (() => void) | null = null;
 	onclose: (() => void) | null = null;
 	closed = false;
-	constructor(public url: string) {
+	url: string;
+	constructor(url: string) {
+		this.url = url;
 		StubWebSocket.instances.push(this);
 	}
 	close() {
@@ -125,12 +125,13 @@ describe('OrganizationNoticesSubscriptions', () => {
 		await vi.waitFor(() => expect(noticeReads('org-a')).toBe(before + 1));
 	});
 
-	it(`keeps at most ${MAX_LIVE_ORGANIZATIONS} sockets open`, async () => {
-		auth.value = memberOf(...Array.from({ length: MAX_LIVE_ORGANIZATIONS + 3 }, (_, index) => `org-${index + 10}`));
+	it(`reads and subscribes to the first ${MAX_NOTICE_ORGANIZATIONS} organizations by name only`, async () => {
+		auth.value = memberOf(...Array.from({ length: MAX_NOTICE_ORGANIZATIONS + 3 }, (_, index) => `org-${index + 10}`));
 		await renderSubscriptions();
 
-		await vi.waitFor(() => expect(noticeReads('org-22')).toBe(1));
-		await vi.waitFor(() => expect(StubWebSocket.instances).toHaveLength(MAX_LIVE_ORGANIZATIONS));
+		await vi.waitFor(() => expect(StubWebSocket.instances).toHaveLength(MAX_NOTICE_ORGANIZATIONS));
+		expect(noticeReads('org-19')).toBe(1);
+		expect(noticeReads('org-20')).toBe(0);
 	});
 
 	it('closes the sockets when the user signs out', async () => {

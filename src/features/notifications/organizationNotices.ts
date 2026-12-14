@@ -61,8 +61,9 @@ export const organizationNoticesQueryKey = (userId: string, organizationId: stri
 	['organization-notifications', userId, organizationId] as const;
 
 /**
- * The organization's most recently changed notices (central manager sends 50). Null when it answers 404 or 403: a
- * central manager without the route, or a membership that ended, so the poll stops rather than repeating the refusal.
+ * The organization's most recently changed notices (central manager sends 50). Null when it answers 404 or 403, or
+ * with something other than a list: a central manager without the route, or a membership that ended, so the poll
+ * stops rather than repeating the refusal.
  * Keyed by the user too, so nothing read for one account can answer for the next.
  */
 export function organizationNoticesQueryOptions(userId: string, organizationId: string) {
@@ -71,9 +72,9 @@ export function organizationNoticesQueryOptions(userId: string, organizationId: 
 		queryFn: async (): Promise<OrganizationNotice[] | null> => {
 			try {
 				const { data } = await apiClient.get('/OrganizationNotification/', { params: { organizationId } });
-				return Array.isArray(data)
-					? data.map((notice) => asNotice(notice, organizationId)).filter((notice) => notice !== null)
-					: [];
+				// A 200 that is not a list did not come from the notices route.
+				if (!Array.isArray(data)) { return null; }
+				return data.map((notice) => asNotice(notice, organizationId)).filter((notice) => notice !== null);
 			} catch (error) {
 				const status = errorStatus(error);
 				if (status === 404 || status === 403) { return null; }

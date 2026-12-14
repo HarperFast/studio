@@ -1,14 +1,15 @@
 import {
-	ackKeyNoticePrefix,
 	fromOrganizationNotice,
 	fromSystemStatus,
 	isUpgradeNotice,
 	latestStep,
 	organizationAckKey,
+	parseOrganizationAckKey,
 } from '@/features/notifications/notices';
 import type { OrganizationNotice } from '@/features/notifications/organizationNotices';
 import { describe, expect, it } from 'vitest';
 
+const live = (upgradesPath: string | null) => ({ dormant: false, upgradesPath });
 const step = (key: string, message = key) => ({ key, at: '2026-12-01T15:00:00.000Z', message });
 
 const cycleNotice: OrganizationNotice = {
@@ -33,9 +34,13 @@ describe('organization notice ack keys', () => {
 			.toBe('organization:onot-cycle:3');
 	});
 
-	it('shares one prefix across step counts, and none for a global notice id', () => {
-		expect(ackKeyNoticePrefix('organization:onot-cycle:2')).toBe('organization:onot-cycle:');
-		expect(ackKeyNoticePrefix('sta-1')).toBeNull();
+	it('parses the notice part and step count, and nothing from a global notice id', () => {
+		expect(parseOrganizationAckKey('organization:onot-cycle:2')).toEqual({
+			notice: 'organization:onot-cycle:',
+			steps: 2,
+		});
+		expect(parseOrganizationAckKey('sta-1')).toBeNull();
+		expect(parseOrganizationAckKey('organization:onot-cycle:x')).toBeNull();
 	});
 });
 
@@ -46,23 +51,28 @@ describe('notice view model', () => {
 	});
 
 	it('links an upgrade notice without a url to the Upgrades page only when one is given', () => {
-		expect(fromOrganizationNotice(cycleNotice, 'Acme', '/org-a/upgrades').url).toBe('/org-a/upgrades');
-		expect(fromOrganizationNotice(cycleNotice, 'Acme', null).url).toBeNull();
+		expect(fromOrganizationNotice(cycleNotice, 'Acme', live('/org-a/upgrades')).url).toBe('/org-a/upgrades');
+		expect(fromOrganizationNotice(cycleNotice, 'Acme', live(null)).url).toBeNull();
 	});
 
 	it("keeps a notice's own url, and gives other notice types no Upgrades link", () => {
-		expect(fromOrganizationNotice({ ...cycleNotice, url: 'https://status.harper.fast' }, 'Acme', '/org-a/upgrades').url)
+		expect(
+			fromOrganizationNotice({ ...cycleNotice, url: 'https://status.harper.fast' }, 'Acme', live('/org-a/upgrades'))
+				.url,
+		)
 			.toBe('https://status.harper.fast');
-		expect(fromOrganizationNotice({ ...cycleNotice, type: 'maintenance' }, 'Acme', '/org-a/upgrades').url).toBeNull();
+		expect(fromOrganizationNotice({ ...cycleNotice, type: 'maintenance' }, 'Acme', live('/org-a/upgrades')).url)
+			.toBeNull();
 	});
 
 	it('carries the organization, the title and the timeline, latest step last', () => {
-		const notice = fromOrganizationNotice(cycleNotice, 'Acme', null);
+		const notice = fromOrganizationNotice(cycleNotice, 'Acme', { dormant: true, upgradesPath: null });
 		expect(notice).toMatchObject({
 			source: 'organization',
 			organization: { id: 'org-a', name: 'Acme' },
 			title: 'Automatic Harper upgrade',
 			ackKey: 'organization:onot-cycle:2',
+			dormant: true,
 		});
 		expect(latestStep(notice)?.message).toBe('Stage upgrade started');
 		expect(isUpgradeNotice(notice)).toBe(true);
