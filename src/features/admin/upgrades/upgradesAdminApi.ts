@@ -226,7 +226,15 @@ function toPlan(data: unknown, month: string): UpgradePlan {
 		mode: typeof data.mode === 'string' ? data.mode : 'off',
 		refusedMode: stringOrNull(data.refusedMode),
 		month,
-		cycles: arrayOf<UpgradeCycle>(data.cycles).map((cycle) => ({ ...cycle, upgrades: arrayOf(cycle.upgrades) })),
+		// A cycle or row without the id it is keyed by is left out rather than allowed to break the page.
+		cycles: arrayOf<unknown>(data.cycles)
+			.filter((cycle): cycle is UpgradeCycle => isRecord(cycle) && typeof cycle.id === 'string')
+			.map((cycle) => ({
+				...cycle,
+				upgrades: arrayOf<unknown>(cycle.upgrades).filter((upgrade): upgrade is PlannedUpgrade =>
+					isRecord(upgrade) && typeof upgrade.clusterId === 'string'
+				),
+			})),
 		spread: arrayOf(data.spread),
 		builds: isRecord(data.builds) ? (data.builds as Record<string, number>) : {},
 		skipped: arrayOf(data.skipped),
