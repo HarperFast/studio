@@ -52,7 +52,6 @@ export function RefusalText({ id, refusal }: { id: string; refusal: DescribedRef
 	return <p id={id} className="text-destructive text-sm">{refusal.message}</p>;
 }
 
-/** Asks which of a repeated wall time's two instants is meant; renders nothing for any other wall time. */
 function OccurrenceChoice({ name, wall, timeZone }: {
 	name: 'capacityOccurrence' | 'scaleDownOccurrence';
 	wall: WallTime;

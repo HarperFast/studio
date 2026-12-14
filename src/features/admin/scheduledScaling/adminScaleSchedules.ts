@@ -36,7 +36,6 @@ export function willAddHosts(row: AdminScaleSchedule): boolean {
 	return !isScheduleOver(row.schedule.status) && forecastKind(row) === 'adds-hosts';
 }
 
-/** Earliest scale-up start first. */
 export function byPlannedStart(a: AdminScaleSchedule, b: AdminScaleSchedule): number {
 	return Date.parse(a.schedule.scaleUpStartsAt) - Date.parse(b.schedule.scaleUpStartsAt);
 }

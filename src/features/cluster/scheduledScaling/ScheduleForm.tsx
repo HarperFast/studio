@@ -369,6 +369,8 @@ export function ScheduleForm({
 				return;
 			}
 			if (moved) {
+				// The private read saw it; the page's cluster must too, or a new draft opens on the old capacity.
+				void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey, exact: true });
 				setOutcome({ kind: 'capacity-moved' });
 				failSubmit();
 				return;

@@ -24,7 +24,6 @@ function usePendingScaleUp(cluster: Cluster | undefined) {
 
 const schedulePage = (cluster: Cluster) => `/${cluster.organizationId}/${cluster.id}/scheduled-scaling`;
 
-/** The cluster overview's chip while a scale-up is waiting to start. */
 export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 	const schedule = usePendingScaleUp(cluster);
 	if (!schedule) { return null; }
@@ -39,10 +38,6 @@ export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 	);
 }
 
-/**
- * The cluster editor's line beside its save control while a scale-up is waiting to start: a manual change is allowed,
- * and the schedule then needs a new plan.
- */
 export function ScheduledScaleUpEditorNotice({ cluster }: { cluster: Cluster | undefined }) {
 	const schedule = usePendingScaleUp(cluster);
 	if (!schedule || !cluster) { return null; }

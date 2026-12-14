@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { Cluster } from '@/integrations/api/api.patch';
 import { ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -30,6 +31,7 @@ vi.mock('@/features/cluster/components/ClusterContentWithSubNavMenu', () => ({
 	ClusterContentWithSubNavMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { ScheduledScalingPage } from './ScheduledScalingPage';
 import { billingRule, KEEP_CAPACITY_TEXT, SCHEDULED_SCALING_BILLING, TARGET_PASSED_TEXT } from './scheduleText';
@@ -369,6 +371,25 @@ describe('refusals', () => {
 		expect(screen.queryByText('us-lower shrinks')).toBeNull();
 	});
 
+	it('shows a refusal naming a region by id on that row only, when another region is labelled with that id', async () => {
+		const reads = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) =>
+			url.startsWith('/OrganizationRegion/') ? { data: [{ ...organizationRegions[0], name: 'us-lower' }] } : reads(url)
+		);
+		await openCreateForm();
+		await fillCreateForm();
+		post.mockRejectedValue(
+			axiosFailure('post', {
+				status: 409,
+				data: { code: 'region-shrinks', detail: { field: 'regionPlans', regionId: 'us-lower' } },
+			}),
+		);
+		await submit();
+		const shrinks = "A scale-up can't lower a region's capacity. Keep every region at least at its current capacity.";
+		expect(within(screen.getByRole('group', { name: 'US East' })).getByText(shrinks)).toBeTruthy();
+		expect(within(screen.getByRole('group', { name: 'us-lower' })).queryByText(shrinks)).toBeNull();
+	});
+
 	it('links a refusal of the capacity time to its input', async () => {
 		await openCreateForm();
 		await fillCreateForm();
@@ -583,6 +604,12 @@ describe('editing', () => {
 		).toBeTruthy();
 		expect(patch).not.toHaveBeenCalled();
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save schedule' }).disabled).toBe(true);
+		// The page's cluster follows, so a new draft opens on the capacity the check saw.
+		await waitFor(() =>
+			expect(queryClient.getQueryData<Cluster>(getClusterInfoQueryOptions('clu-1').queryKey)?.plans).toEqual(
+				api.cluster.plans,
+			)
+		);
 	});
 
 	it('does not open an edit over a planned region it cannot show', async () => {
