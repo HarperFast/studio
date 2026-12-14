@@ -69,6 +69,7 @@ test("central manager's refusal is shown as it words it", async ({ page }) => {
 
 test('a member cannot open the settings, and sets only their own email choice', async ({ page }, testInfo) => {
 	const preferences: unknown[] = [];
+	let chosen: boolean | null = null;
 	await signedInCentralManager(page, 'member');
 	await upgradesOn(page);
 	await page.route(
@@ -76,9 +77,10 @@ test('a member cannot open the settings, and sets only their own email choice', 
 		(route) => {
 			if (route.request().method() === 'PUT') {
 				preferences.push(route.request().postDataJSON());
-				return route.fulfill({ json: { organizationId, email: true, emailEnabled: true } });
+				chosen = (route.request().postDataJSON() as { email: boolean }).email;
+				return route.fulfill({ json: { organizationId, email: chosen, emailEnabled: chosen } });
 			}
-			return route.fulfill({ json: { organizationId, email: null, emailEnabled: false } });
+			return route.fulfill({ json: { organizationId, email: chosen, emailEnabled: chosen === true } });
 		},
 	);
 	let settingsRead = false;
