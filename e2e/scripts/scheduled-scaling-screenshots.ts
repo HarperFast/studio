@@ -323,6 +323,9 @@ async function startDevServer(): Promise<{ server: ChildProcess; origin: string 
 			stdio: ['ignore', 'pipe', 'pipe'],
 		},
 	);
+	// The address is read from stdout alone, so stderr landing between two chunks can't complete a cut-off line;
+	// `output` keeps both, for the error message.
+	let stdout = '';
 	let output = '';
 	try {
 		const origin = await new Promise<string>((resolve, reject) => {
@@ -330,9 +333,10 @@ async function startDevServer(): Promise<{ server: ChildProcess; origin: string 
 				reject(new Error(`The dev server didn't start within two minutes:\n${output}`));
 			}, 120_000);
 			server.stdout?.on('data', (chunk) => {
+				stdout += chunk;
 				output += chunk;
 				// A whole line, so a chunk that ends inside the port number isn't read as a shorter one.
-				const local = stripVTControlCharacters(output).match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)\/?\r?\n/);
+				const local = stripVTControlCharacters(stdout).match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)\/?\r?\n/);
 				if (local) {
 					clearTimeout(timer);
 					resolve(local[1]);
@@ -474,7 +478,7 @@ async function takeScreenshots(appOrigin: string) {
 		await view({ status: 'scaling-up', actions: nothingAllowed }, AT.capacityLate);
 		await shot('25-banner-capacity-late-running', top(420));
 
-		// The cancel confirmation, before the scale-up is applied and after it, with a scale-down and without one.
+		// The cancel confirmation's three sentences.
 		const cancelDialogs: Array<[string, Schedule, string]> = [
 			['26-cancel-dialog-not-applied', {}, NOW],
 			['27-cancel-dialog-applied', {

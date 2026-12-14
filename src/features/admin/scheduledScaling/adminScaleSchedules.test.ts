@@ -60,6 +60,7 @@ describe('needsAttention and willAddHosts', () => {
 		expect(needsAttention(blocked)).toBe(true);
 		expect(willAddHosts(blocked)).toBe(false);
 		expect(needsAttention(row({ schedule: schedule({ status: 'scaling-up' }) }, { problem }))).toBe(false);
+		expect(forecastKind(row({}, { outcome: 'fits', stale: true, problem }))).toBe('problem');
 	});
 });
 
