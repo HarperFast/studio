@@ -2,14 +2,14 @@ import { apiClient } from '@/config/apiClient';
 import {
 	assertSameSession,
 	inlineWriteMeta,
+	readAgain,
 	reportWriteFailure,
 	SessionBound,
-	sessionChangedSince,
 	WriteNotSent,
 } from '@/features/admin/upgrades/staffWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { errorStatus } from '@/lib/errorStatus';
-import { QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
 const releasesQueryKey = ['fabric-admin', 'upgrades', 'releases'] as const;
 
@@ -164,14 +164,6 @@ async function assertReleaseUnchanged(version: string, change: ReleaseChange, op
 	}
 }
 
-function readAgain(queryClient: QueryClient, session: SessionBound['session']) {
-	if (sessionChangedSince(session)) { return; }
-	// A pause or a new stable build changes the plan and the paused builds in the status report too.
-	void queryClient.cancelQueries({ queryKey: ['fabric-admin', 'upgrades'] }).then(() =>
-		sessionChangedSince(session) ? undefined : queryClient.invalidateQueries({ queryKey: ['fabric-admin', 'upgrades'] })
-	);
-}
-
 export function useAddReleaseMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<ChangedRelease, Error, SessionBound & { release: NewRelease }>({
@@ -182,7 +174,8 @@ export function useAddReleaseMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { session }) => readAgain(queryClient, session),
+		// A pause or a new stable build changes the plan and the paused builds in the status report too.
+		onSettled: (_data, _error, { session }) => readAgain(queryClient, ['fabric-admin', 'upgrades'], session),
 	});
 }
 
@@ -204,6 +197,7 @@ export function useChangeReleaseMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { session }) => readAgain(queryClient, session),
+		// A pause or a new stable build changes the plan and the paused builds in the status report too.
+		onSettled: (_data, _error, { session }) => readAgain(queryClient, ['fabric-admin', 'upgrades'], session),
 	});
 }

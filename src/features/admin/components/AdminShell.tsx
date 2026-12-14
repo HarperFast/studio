@@ -84,6 +84,8 @@ const items: Array<
 		children: [
 			{ to: '/admin/upgrades', label: 'Overview', exact: true },
 			{ to: '/admin/upgrades/releases', label: 'Releases' },
+			{ to: '/admin/upgrades/blackouts', label: 'Blackouts' },
+			{ to: '/admin/upgrades/exceptions', label: 'Exceptions' },
 		],
 	},
 	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.

@@ -41,6 +41,8 @@ describe('admin section routes', () => {
 		['/admin/workflows/wf-1', '/workflows/$workflowId'],
 		['/admin/upgrades', '/upgrades'],
 		['/admin/upgrades/releases', '/upgrades/releases'],
+		['/admin/upgrades/blackouts', '/upgrades/blackouts'],
+		['/admin/upgrades/exceptions', '/upgrades/exceptions'],
 		['/admin/organizations', '/organizations'],
 		['/admin/organizations/org-1', '/organizations/$organizationId'],
 	])('%s resolves to its own route', (path, expectedId) => {

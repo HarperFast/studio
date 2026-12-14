@@ -1,5 +1,6 @@
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { errorStatus } from '@/lib/errorStatus';
+import type { QueryClient } from '@tanstack/react-query';
 
 /** A write refused before anything was sent, so nothing can have changed. */
 export class WriteNotSent extends Error {}
@@ -42,3 +43,14 @@ export const inlineWriteMeta = { skipGlobalErrorToast: true };
 export const reportWriteFailure = (error: Error) => {
 	if (!wasNotApplied(error)) { console.error(error); }
 };
+
+/**
+ * Reads `queryKey` again after a write, for the session that made it only. A fetch already in flight may predate the
+ * write, so it is cancelled rather than joined.
+ */
+export function readAgain(queryClient: QueryClient, queryKey: readonly unknown[], session: Session) {
+	if (sessionChangedSince(session)) { return; }
+	void queryClient.cancelQueries({ queryKey }).then(() =>
+		sessionChangedSince(session) ? undefined : queryClient.invalidateQueries({ queryKey })
+	);
+}

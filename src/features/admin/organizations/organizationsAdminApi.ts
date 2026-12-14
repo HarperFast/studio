@@ -2,14 +2,14 @@ import { apiClient } from '@/config/apiClient';
 import {
 	assertSameSession,
 	inlineWriteMeta,
+	readAgain,
 	reportWriteFailure,
 	SessionBound,
-	sessionChangedSince,
 	WriteNotSent,
 } from '@/features/admin/upgrades/staffWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { errorStatus } from '@/lib/errorStatus';
-import { QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
 const organizationsQueryPrefix = ['fabric-admin', 'organization-upgrades'] as const;
 
@@ -189,14 +189,6 @@ async function assertSlotUnchanged(organizationId: string, change: SlotChange, o
 			);
 		}
 	}
-}
-
-/** A fetch already in flight may predate the write, so it is cancelled rather than joined. */
-function readAgain(queryClient: QueryClient, queryKey: readonly unknown[], session: SessionBound['session']) {
-	if (sessionChangedSince(session)) { return; }
-	void queryClient.cancelQueries({ queryKey }).then(() =>
-		sessionChangedSince(session) ? undefined : queryClient.invalidateQueries({ queryKey })
-	);
 }
 
 export function useChangeUpgradeSlotMutation() {

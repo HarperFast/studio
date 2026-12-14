@@ -174,6 +174,23 @@ const releasesRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/releases/index'), 'ReleasesAdminPage'),
 });
 
+const blackoutsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades/blackouts',
+	head: () => ({ meta: [{ title: 'Blackouts — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/blackouts/index'), 'BlackoutsAdminPage'),
+});
+
+const exceptionsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades/exceptions',
+	head: () => ({ meta: [{ title: 'Exceptions — Harper Fabric' }] }),
+	component: lazyRouteComponent(
+		async () => import('@/features/admin/upgrades/exceptions/index'),
+		'ExceptionsAdminPage',
+	),
+});
+
 const organizationsRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'organizations',
@@ -213,6 +230,8 @@ export const adminRoutes = [
 	agentRunRoute,
 	upgradesOverviewRoute,
 	releasesRoute,
+	blackoutsRoute,
+	exceptionsRoute,
 	organizationsRoute,
 	organizationDetailRoute,
 ];
