@@ -19,13 +19,17 @@ export function PaddedTable({ className, ...props }: ComponentProps<'table'>) {
 
 export interface ColumnLayout {
 	align?: 'start' | 'end';
-	/** Only prose wraps; dates, versions and ids stay on one line. */
-	wrap?: 'none' | 'words';
+	/** Only prose and names wrap, a name in a narrower column; dates, versions and ids stay on one line. */
+	wrap?: 'none' | 'words' | 'name';
 }
 
 export const columnClass = ({ align, wrap }: ColumnLayout) =>
-	cn(align === 'end' && 'text-right', wrap === 'words' ? 'whitespace-normal' : 'whitespace-nowrap');
+	cn(align === 'end' && 'text-right', wrap === 'words' || wrap === 'name' ? 'whitespace-normal' : 'whitespace-nowrap');
 
-export function WrappedText({ children }: { children: ReactNode }) {
-	return <div className="max-w-md min-w-48 whitespace-normal break-words">{children}</div>;
+export function WrappedText({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
+	return (
+		<div className={cn('whitespace-normal break-words', narrow ? 'max-w-64 min-w-32' : 'max-w-md min-w-48')}>
+			{children}
+		</div>
+	);
 }

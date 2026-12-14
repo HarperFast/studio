@@ -155,7 +155,7 @@ export function ReleasesAdminPage() {
 										<TableHeader>
 											<TableRow>
 												<TableHead>Version</TableHead>
-												<TableHead>Recommended for automatic upgrades</TableHead>
+												<TableHead className="max-w-36 whitespace-normal">Recommended for automatic upgrades</TableHead>
 												<TableHead>Labels</TableHead>
 												<TableHead>Released</TableHead>
 												<TableHead>Rollback</TableHead>

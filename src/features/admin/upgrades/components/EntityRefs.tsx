@@ -39,7 +39,8 @@ function useOrganizationNamesQuery(organizationId: string | null | undefined, { 
 const useOrganizationNames = (organizationId: string | null | undefined) =>
 	useOrganizationNamesQuery(organizationId).organization;
 
-export function OrganizationRef({ organizationId }: { organizationId: string }) {
+/** `showId: false` where the row already shows an id that contains this one. */
+export function OrganizationRef({ organizationId, showId = true }: { organizationId: string; showId?: boolean }) {
 	const organization = useOrganizationNames(organizationId);
 	if (organization === undefined) {
 		return <span className="font-mono text-xs whitespace-nowrap">{organizationId}</span>;
@@ -57,7 +58,7 @@ export function OrganizationRef({ organizationId }: { organizationId: string }) 
 			<Link to="/admin/organizations/$organizationId" params={{ organizationId }} className={linkClass}>
 				{organization.name ?? organizationId}
 			</Link>
-			<IdLine id={organizationId} />
+			{showId && <IdLine id={organizationId} />}
 		</span>
 	);
 }

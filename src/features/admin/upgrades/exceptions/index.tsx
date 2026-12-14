@@ -255,8 +255,10 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 			<TableBody>
 				{exceptions.map((exception) => (
 					<TableRow key={exception.id} aria-label={exception.id}>
-						<TableCell className={columnClass({})}>
-							<Covers exception={exception} />
+						<TableCell className={columnClass({ wrap: 'name' })}>
+							<WrappedText narrow>
+								<Covers exception={exception} />
+							</WrappedText>
 						</TableCell>
 						<TableCell className={columnClass({})}>
 							<span className="block">{describeKind(exception)}</span>
@@ -265,8 +267,8 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 						<TableCell className={columnClass({ wrap: 'words' })}>
 							<WrappedText>{exception.reason}</WrappedText>
 						</TableCell>
-						<TableCell className={columnClass({ wrap: 'words' })}>
-							<WrappedText>{exception.approvedBy}</WrappedText>
+						<TableCell className={columnClass({ wrap: 'name' })}>
+							<WrappedText narrow>{exception.approvedBy}</WrappedText>
 						</TableCell>
 						<TableCell className={columnClass({})}>
 							<span className="block">{formatUtc(exception.reviewDueAt)}</span>
@@ -299,7 +301,7 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 						{editable && (
 							<TableCell className={columnClass({ align: 'end' })}>
 								{!exception.endedAt && (
-									<div className="flex justify-end gap-1">
+									<div className="flex flex-col items-end gap-1">
 										<Button
 											variant="ghost"
 											size="sm"

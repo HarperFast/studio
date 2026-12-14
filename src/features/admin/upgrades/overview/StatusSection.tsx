@@ -96,7 +96,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 									header: 'Cluster',
 									cell: (row) => <ClusterRef organizationId={row.organizationId} clusterId={row.clusterId} />,
 								},
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Plan', cell: (row) => (row.kind === 'free' ? 'Free' : row.kind === 'paid' ? 'Paid' : '—') },
 								{ header: 'Current version', cell: (row) => orDash(row.version) },
 								{ header: 'Minimum', cell: (row) => orDash(row.minimum) },
@@ -125,7 +129,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 									header: 'Cluster',
 									cell: (row) => <ClusterRef organizationId={row.organizationId} clusterId={row.clusterId} />,
 								},
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Versions', cell: (row) => versions(row.fromVersion, row.toVersion) },
 								{
 									header: 'Failure',
@@ -154,7 +162,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 									header: 'Cluster',
 									cell: (row) => <ClusterRef organizationId={row.organizationId} clusterId={row.clusterId} />,
 								},
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Versions', cell: (row) => versions(row.fromVersion, row.toVersion) },
 								{ header: 'Started', cell: (row) => formatUtc(row.startedAt) },
 								{
@@ -175,7 +187,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 									header: 'Cluster',
 									cell: (row) => <ClusterRef organizationId={row.organizationId} clusterId={row.clusterId} />,
 								},
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Role', cell: (row) => roleLabel(row.role) },
 								{ header: 'Target version', cell: (row) => orDash(row.meantFor) },
 								{ header: 'Reason', wrap: 'words', cell: (row) => orDash(row.reason) },
@@ -194,7 +210,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 									header: 'Cluster',
 									cell: (row) => <ClusterRef organizationId={row.organizationId} clusterId={row.clusterId} />,
 								},
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Scheduled', cell: (row) => formatUtc(row.scheduledAt) },
 								{ header: 'Waiting on', wrap: 'words', cell: (row) => orDash(row.waitReason) },
 							]}
@@ -211,7 +231,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 									header: 'Cluster',
 									cell: (row) => <ClusterRef organizationId={row.organizationId} clusterId={row.clusterId} />,
 								},
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Scheduled', cell: (row) => formatUtc(row.scheduledAt) },
 								{ header: 'Reason', wrap: 'words', cell: (row) => orDash(row.reason) },
 							]}
@@ -224,7 +248,11 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 							rowKey={(row) => row.id}
 							empty="Every upgrade notice was delivered or is still being tried."
 							columns={[
-								{ header: 'Organization', cell: (row) => <Organization organizationId={row.organizationId} /> },
+								{
+									header: 'Organization',
+									wrap: 'name',
+									cell: (row) => <Organization organizationId={row.organizationId} />,
+								},
 								{ header: 'Channel', cell: (row) => orDash(row.channel) },
 								{ header: 'Event', cell: (row) => orDash(row.event) },
 								{ header: 'Last error', wrap: 'words', cell: (row) => orDash(row.lastError) },

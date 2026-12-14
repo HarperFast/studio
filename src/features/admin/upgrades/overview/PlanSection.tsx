@@ -76,6 +76,7 @@ function SkippedTarget({ entry }: { entry: SkippedEntry }) {
 const skippedColumns = [
 	{
 		header: 'Organization',
+		wrap: 'name' as const,
 		cell: (entry: SkippedEntry) => <CycleOwner organizationId={entry.organizationId} cycleId={entry.cycleId} />,
 	},
 	{ header: 'Cluster', cell: (entry: SkippedEntry) => <SkippedTarget entry={entry} /> },
@@ -203,6 +204,7 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 								},
 								{
 									header: 'Organization',
+									wrap: 'name',
 									cell: ({ upgrade, cycle }) => (
 										<CycleOwner organizationId={upgrade.organizationId ?? cycle.organizationId} cycleId={cycle.id} />
 									),
@@ -288,6 +290,22 @@ const cycleDates = (cycle: UpgradeCycle) =>
 /** The next of a cycle's dates still ahead, for ordering what is in flight; the last one once all have passed. */
 const nextMilestone = (dates: number[], now: number) => dates.find((value) => value >= now) ?? dates.at(-1) ?? Infinity;
 
+/** Notice, stage and production stacked in one column, so the three dates never run together. */
+function CycleDates({ cycle }: { cycle: UpgradeCycle }) {
+	return (
+		<dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5">
+			{([['Notice', cycle.noticeAt], ['Stage', cycle.stageAt], ['Production', cycle.productionAt]] as const).map((
+				[label, value],
+			) => (
+				<Fragment key={label}>
+					<dt className="text-muted-foreground">{label}</dt>
+					<dd>{formatUtc(value)}</dd>
+				</Fragment>
+			))}
+		</dl>
+	);
+}
+
 const OFF_CYCLE_SHOWN = 3;
 
 /** An emergency, catch-up or rollback, read without expanding: its clusters, their target and what came of each. */
@@ -368,9 +386,7 @@ function CyclesTable({ cycles, window, month, now }: {
 								<TableRow>
 									<TableHead>Cycle</TableHead>
 									<TableHead>Status</TableHead>
-									<TableHead>Notice</TableHead>
-									<TableHead>Stage</TableHead>
-									<TableHead>Production</TableHead>
+									<TableHead>Dates</TableHead>
 									<TableHead>Selected builds</TableHead>
 									<TableHead>Cluster upgrades</TableHead>
 								</TableRow>
@@ -381,9 +397,13 @@ function CyclesTable({ cycles, window, month, now }: {
 									return (
 										<Fragment key={cycle.id}>
 											<TableRow>
-												<TableCell className={columnClass({})}>
-													<CycleOwner organizationId={cycle.organizationId} cycleId={cycle.id} />
-													{cycle.organizationId && <IdLine id={cycle.id} />}
+												<TableCell className={columnClass({ wrap: 'name' })}>
+													<WrappedText narrow>
+														{cycle.organizationId
+															? <OrganizationRef organizationId={cycle.organizationId} showId={false} />
+															: <span className="block">Free tier</span>}
+														<IdLine id={cycle.id} />
+													</WrappedText>
 												</TableCell>
 												<TableCell className={columnClass({})}>
 													<span className="flex flex-wrap gap-1">
@@ -398,9 +418,9 @@ function CyclesTable({ cycles, window, month, now }: {
 													)}
 													{cycle.kind && <OffCycleSummary cycle={cycle} />}
 												</TableCell>
-												<TableCell className={columnClass({})}>{formatUtc(cycle.noticeAt)}</TableCell>
-												<TableCell className={columnClass({})}>{formatUtc(cycle.stageAt)}</TableCell>
-												<TableCell className={columnClass({})}>{formatUtc(cycle.productionAt)}</TableCell>
+												<TableCell className={columnClass({})}>
+													<CycleDates cycle={cycle} />
+												</TableCell>
 												<TableCell className={columnClass({})}>
 													{Object.entries(cycle.pins ?? {}).sort(([a], [b]) => Number(a) - Number(b)).map((
 														[major, pin],
@@ -433,7 +453,7 @@ function CyclesTable({ cycles, window, month, now }: {
 											</TableRow>
 											{open === cycle.id && (
 												<TableRow id={detailId}>
-													<TableCell colSpan={7} className="whitespace-normal">
+													<TableCell colSpan={5} className="whitespace-normal">
 														<CycleDetail cycle={cycle} />
 													</TableCell>
 												</TableRow>

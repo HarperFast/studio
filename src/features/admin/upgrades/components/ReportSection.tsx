@@ -37,7 +37,9 @@ export function ReportTable<T>({ labelledBy, rows, columns, rowKey, offset = 0 }
 					<TableRow key={rowKey(row, offset + index)}>
 						{columns.map((column) => (
 							<TableCell key={column.header} className={columnClass(column)}>
-								{column.wrap === 'words' ? <WrappedText>{column.cell(row)}</WrappedText> : column.cell(row)}
+								{column.wrap === 'words' || column.wrap === 'name'
+									? <WrappedText narrow={column.wrap === 'name'}>{column.cell(row)}</WrappedText>
+									: column.cell(row)}
 							</TableCell>
 						))}
 					</TableRow>
