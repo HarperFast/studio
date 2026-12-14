@@ -25,6 +25,7 @@ This file collects architecture and design notes for studio that aren't otherwis
 - [`src/features/instance/config/waf/DESIGN.md`](src/features/instance/config/waf/DESIGN.md) — who may manage the firewall and why a cluster super user is enough, why its mode can be set but not shown, and what a rule edit must carry over that the form can't show.
 - [`src/router/DESIGN.md`](src/router/DESIGN.md) — why a failed route load is reported and shown only by its route, why a preload still toasts, and which routes other systems link to and so must never move without a redirect.
 
+- [`docs/automatic-upgrades.md`](docs/automatic-upgrades.md) — the customer and staff screens for Central Manager's automatic upgrades: where each sits, the routes it calls, who may act, and the one `GET /UpgradeSchedule` answer that keeps them hidden until the mode covers an organization. Read before touching organization notices, notification settings, the Upgrades page, upgrade history or stage links.
 - [`docs/status-redesign.md`](docs/status-redesign.md) — port of analytics-viz visualizations + spec system into the instance Status tab. Covers: 8-tab IA, the data-path adapter (no SQL — `get_analytics` only), the Jobs tab's own poll and permission gate, bucket-by-window clamps, chart-surface CSS tokens, feature-flag rollback, testing strategy. Read before touching `src/features/instance/status/**`.
 
 ## API explorer (the instance/cluster "APIs" tab)
