@@ -325,7 +325,9 @@ function SettingsForm({
 								id="notification-email"
 								type="email"
 								placeholder="ops@example.com"
-								aria-describedby="notification-email-help"
+								aria-describedby={emailProblem
+									? 'notification-email-help notification-email-problem'
+									: 'notification-email-help'}
 								aria-invalid={emailProblem ? true : undefined}
 								value={draftEmail}
 								disabled={full}
@@ -355,7 +357,9 @@ function SettingsForm({
 							{emails.length} of {MAX_NOTIFICATION_EMAILS} addresses
 							{full && '. The list is full: remove an address to add another'}.
 						</p>
-						{emailProblem && <p role="alert" className="text-sm text-destructive">{emailProblem}</p>}
+						{emailProblem && (
+							<p id="notification-email-problem" role="alert" className="text-sm text-destructive">{emailProblem}</p>
+						)}
 					</div>
 				</SettingsSection>
 
@@ -366,7 +370,9 @@ function SettingsForm({
 							id="notification-webhook"
 							type="url"
 							placeholder="https://hooks.example.com/harper"
-							aria-describedby="notification-webhook-help"
+							aria-describedby={urlProblem
+								? 'notification-webhook-help notification-webhook-problem'
+								: 'notification-webhook-help'}
 							aria-invalid={urlProblem ? true : undefined}
 							value={webhookUrl}
 							onChange={(event) => {
@@ -379,7 +385,9 @@ function SettingsForm({
 							Harper posts each notice here as JSON, signed using Standard Webhooks with the signing secret. Leave it
 							empty for no webhook; that also deletes the secret.
 						</p>
-						{urlProblem && <p role="alert" className="text-sm text-destructive">{urlProblem}</p>}
+						{urlProblem && (
+							<p id="notification-webhook-problem" role="alert" className="text-sm text-destructive">{urlProblem}</p>
+						)}
 					</div>
 					<div className="mt-4 text-sm">
 						{settings.webhookSecretSet

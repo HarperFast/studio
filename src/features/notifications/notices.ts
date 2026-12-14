@@ -76,14 +76,19 @@ export function fromSystemStatus(notification: SystemStatusNotification): Notice
 /**
  * `upgradesPath` is the organization's Upgrades page while its upgrades are on: an upgrade notice carries no link of
  * its own, and the email central manager sends with it links to the notifications page and sends readers on to that
- * page.
+ * page. A notice about one cluster links to that cluster instead (its upgrade history, for an upgrade notice).
  */
 export function fromOrganizationNotice(
 	notice: OrganizationNotice,
 	organizationName: string,
 	{ dormant, upgradesPath }: { dormant: boolean; upgradesPath: string | null },
 ): Notice {
-	const fallback = isUpgradeNotice(notice) ? upgradesPath : null;
+	const clusterPath = notice.clusterId
+		? `/${encodeURIComponent(notice.organizationId)}/${encodeURIComponent(notice.clusterId)}`
+		: null;
+	const fallback = isUpgradeNotice(notice)
+		? (upgradesPath && clusterPath ? `${clusterPath}/upgrades` : upgradesPath)
+		: clusterPath;
 	return {
 		key: `organization:${notice.organizationId}:${notice.id}`,
 		ackKey: organizationAckKey(notice),

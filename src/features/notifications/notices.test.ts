@@ -106,3 +106,15 @@ describe('step outcomes', () => {
 		expect(noticeSeverityConfig({ type: 'info', timeline: [] }).severity).toBe('info');
 	});
 });
+
+describe('a notice about one cluster', () => {
+	const aboutCluster = { ...cycleNotice, clusterId: 'clu-1' };
+
+	it("links to the cluster's upgrade history while upgrades are on, else to the cluster", () => {
+		expect(fromOrganizationNotice(aboutCluster, 'Acme', live('/org-a/upgrades')).url).toBe('/org-a/clu-1/upgrades');
+		expect(fromOrganizationNotice(aboutCluster, 'Acme', live(null)).url).toBeNull();
+		expect(fromOrganizationNotice({ ...aboutCluster, type: 'maintenance' }, 'Acme', live(null)).url).toBe(
+			'/org-a/clu-1',
+		);
+	});
+});

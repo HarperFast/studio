@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn';
 import { publishHeightAs } from '@/lib/publishHeightAs';
 import { Link } from '@tanstack/react-router';
 import { XIcon } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 
 export const BANNER_HEIGHT_VAR = '--notification-banner-height';
 const publishBannerHeight = publishHeightAs(BANNER_HEIGHT_VAR);
@@ -27,6 +28,16 @@ const BANNER_STRIPS = 3;
  */
 export function NotificationBanner() {
 	const unacked = useUnackedActiveNotices();
+	// The dismissed strip leaves the page: once it has, focus goes on to the strip now in its place, else to the bell.
+	const focusAfter = useRef<{ key: string; index: number } | null>(null);
+	useEffect(() => {
+		const pending = focusAfter.current;
+		if (!pending || unacked.some((notice) => notice.key === pending.key)) { return; }
+		focusAfter.current = null;
+		const buttons = document.querySelectorAll<HTMLButtonElement>('[data-notification-banner] button[data-dismiss]');
+		(buttons[Math.min(pending.index, buttons.length - 1)]
+			?? document.querySelector<HTMLButtonElement>('[data-notification-bell]'))?.focus();
+	});
 	if (unacked.length === 0) { return null; }
 
 	const ordered = [...unacked].sort((a, b) =>
@@ -37,14 +48,9 @@ export function NotificationBanner() {
 	// Interrupt the screen reader for a critical notice (outage, failed upgrade), but stay polite otherwise.
 	const hasCritical = shown.some((notification) => noticeSeverityConfig(notification).severity === 'critical');
 
-	// The dismissed strip leaves the page: focus goes on to the next strip's dismiss button, else to the bell.
 	const dismiss = (notification: Notice, index: number) => {
+		focusAfter.current = { key: notification.key, index };
 		ackNotification(notification.ackKey);
-		requestAnimationFrame(() => {
-			const buttons = document.querySelectorAll<HTMLButtonElement>('[data-notification-banner] button[data-dismiss]');
-			const next = buttons[Math.min(index, buttons.length - 1)];
-			(next ?? document.querySelector<HTMLButtonElement>('[data-notification-bell]'))?.focus();
-		});
 	};
 
 	return (

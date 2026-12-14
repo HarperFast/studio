@@ -25,6 +25,7 @@ export function MoveDateForm({ organizationId, cycle, field }: {
 	const label = field === 'stageAt' ? 'stage' : 'production';
 	const inputId = useId();
 	const hintId = useId();
+	const problemId = useId();
 	const queryClient = useQueryClient();
 	const opener = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState(false);
@@ -41,6 +42,7 @@ export function MoveDateForm({ organizationId, cycle, field }: {
 		onSuccess: async (_result, to) => {
 			setOpen(false);
 			setMoved(to);
+			requestAnimationFrame(() => opener.current?.focus());
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: upgradeScheduleQueryOptions(organizationId).queryKey }),
 				queryClient.invalidateQueries({ queryKey: ['upgrade-cycles', organizationId] }),
@@ -102,7 +104,7 @@ export function MoveDateForm({ organizationId, cycle, field }: {
 					id={inputId}
 					type="datetime-local"
 					className="w-auto"
-					aria-describedby={hintId}
+					aria-describedby={problem ? `${hintId} ${problemId}` : hintId}
 					aria-invalid={problem ? true : undefined}
 					value={value}
 					disabled={move.isPending}
@@ -122,7 +124,7 @@ export function MoveDateForm({ organizationId, cycle, field }: {
 				{formatUtc(slotDate)}. Harper checks the rest (its upgrade hours, working days, periods without upgrades) and
 				says if a time can't be used.
 			</p>
-			{problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+			{problem && <p id={problemId} role="alert" className="text-sm text-destructive">{problem}</p>}
 			{move.isError && <ServerRefusal title={`The ${label} date wasn't moved`} error={move.error} />}
 			<ConfirmDialog
 				open={proposed !== null}

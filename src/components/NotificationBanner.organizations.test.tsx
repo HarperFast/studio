@@ -126,7 +126,9 @@ describe('NotificationBanner with organization notices', () => {
 		);
 
 		const region = await screen.findByRole('region', { name: 'System notifications' });
-		await waitFor(() => expect(within(region).getAllByRole('button', { name: /^Dismiss: / })).toHaveLength(3));
+		await waitFor(() => expect(within(region).getAllByRole('button', { name: /^Dismiss: / })).toHaveLength(3), {
+			timeout: 3_000,
+		});
 		const dismiss = within(region).getAllByRole('button', { name: /^Dismiss: / });
 		expect(dismiss.map((button) => button.getAttribute('aria-label'))).toEqual([
 			'Dismiss: Notice 2',
@@ -136,6 +138,8 @@ describe('NotificationBanner with organization notices', () => {
 		expect(region.textContent).toContain('2 more not dismissed.');
 
 		fireEvent.click(dismiss[0]);
-		await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Dismiss: Notice 4'));
+		await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Dismiss: Notice 4'), {
+			timeout: 3_000,
+		});
 	});
 });

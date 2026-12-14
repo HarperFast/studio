@@ -405,7 +405,11 @@ function ClusterName(
 	const name = names?.get(clusterId);
 	if (name) {
 		return (
-			<Link to="/$organizationId/$clusterId" params={{ organizationId, clusterId }} className="hover:underline">
+			<Link
+				to="/$organizationId/$clusterId"
+				params={{ organizationId, clusterId }}
+				className="underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
+			>
 				{name}
 			</Link>
 		);
@@ -543,7 +547,7 @@ function LinkedOrganizations({ organizationId }: { organizationId: string }) {
 										<Link
 											to="/$organizationId"
 											params={{ organizationId: link.organizationId }}
-											className="hover:underline"
+											className="underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
 										>
 											{link.organizationName}
 										</Link>

@@ -11,14 +11,16 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Link } from '@tanstack/react-router';
 import { type CSSProperties, useMemo, useRef, useState } from 'react';
 
-/** Where the bell's trigger sits, so the panel opens under it and never past either edge of a narrow screen. */
+/** Under the bell's trigger, as wide as 24rem or the screen allows, and never past either edge of the screen. */
 function panelPlacement(trigger: HTMLElement | null): CSSProperties {
 	const rect = trigger?.getBoundingClientRect();
-	const right = rect ? Math.max(8, window.innerWidth - rect.right) : 8;
+	const margin = 8;
+	const width = Math.min(384, window.innerWidth - 2 * margin);
+	const alignedRight = rect ? window.innerWidth - rect.right : margin;
 	return {
-		top: rect ? rect.bottom + 8 : 72,
-		right,
-		width: `min(24rem, calc(100vw - ${right}px - 0.5rem))`,
+		top: rect ? rect.bottom + margin : 72,
+		right: Math.max(margin, Math.min(alignedRight, window.innerWidth - width - margin)),
+		width,
 	};
 }
 

@@ -91,11 +91,17 @@ notice email links to `/#/notifications`, which names none.
   only tells Studio to read the list again; the REST list stays the one source of truth, since the socket never
   reports deletions. The 60-second poll stays as a backstop, as for `SystemStatus`.
 - **How many organizations.** The bell, the banner and the sockets cover ten memberships: the organization in the URL, then the first by name. The
-  notifications page reads every membership while it is open.
+  notifications page reads every membership while it is open. The bell says when it covers only some of them and
+  points to the notifications page.
+- **Saying there is nothing.** The bell and the notifications page say "all caught up" or "no notifications" only
+  once every read answered empty. Until then they say they are loading; a failed read says so with a retry, and a
+  failed refresh keeps what was read before and says that too.
 - **An upgrade cycle is one notice.** CM updates it at each step and appends to its `timeline`. The notifications page
   shows the whole timeline; the bell and the banner show the latest step. Upgrade notices (`type: 'upgrade'`) show as
-  warnings, like maintenance, and link to the organization's Upgrades page when they carry no `url` of their own and
-  the gate is on. CM's notice email links to the notifications page, and its text sends readers on to the Upgrades
+  warnings, like maintenance, and link to the organization's Upgrades page (a cluster's upgrade history, for a notice
+  about one cluster) when they carry no `url` of their own and the gate is on. A step carries no severity, so Studio
+  reads its key: a latest step CM keys `cluster-failed:` or `stuck:` shows the notice as critical, and failed, stuck,
+  missed and skipped steps are labelled as such. CM's notice email links to the notifications page, and its text sends readers on to the Upgrades
   page.
 - **Cycle notices follow the mode.** CM stops delivering a monthly-cycle notice (`source: 'upgrade-cycle'`) when the
   mode stops covering its cycle. Studio does the same in the bell and the banner: such a notice shows there only while
@@ -111,7 +117,7 @@ notice email links to `/#/notifications`, which names none.
 The settings page holds what CM sends beyond Studio: up to ten extra email addresses, and one webhook URL with its
 signing secret. CM returns the secret only in the response that created it (the first URL, or a rotation), so Studio
 shows it once and never stores it. Saving sends the whole form, since CM's `PUT` replaces both lists; the last save
-wins.
+wins. Removing the webhook (which deletes its secret) or replacing the secret asks first, naming the URL.
 
 Each member chooses for themself whether the organization's notices reach them by email. Admins get them unless they
 turn them off; other members only if they turn them on. The switch sits on the notifications page, which is where the
@@ -125,11 +131,18 @@ hold as the cycle applied it), each cluster's upgrade in that cycle (role, versi
 months' dates with blackouts and skipped months, and the linked organizations. An organization with only free
 clusters has no slot: it shows its next round instead.
 
+The schedule states the notice lead and the stage-to-production gap only from CM's `noticeLeadBusinessDays` and
+`productionGapDays` (added in [`108f3095`](https://github.com/HarperFast/central-manager/commit/108f309519b4107605f28b43df31cf91ad630175));
+a CM without them gets no statement of either, and no upgrade hours are stated. A skipped, missed or failed row shows
+its target and the version it stayed on, never a version arrow, and a skip reason a CM before `108f3095` stored in
+staff wording is shown in CM's customer wording.
+
 - **Each cluster's part** comes from the organization's cycle list, not the cycle by id: a free-tier round is one
   cycle shared by many organizations, and CM answers the by-id read for whichever of the user's organizations it tries
   first. The list gives each cycle with only that organization's clusters.
 - **Move a date earlier.** For the stage or the production date of this cycle only, never later than the slot, until
-  the day before it. Times are entered and shown in UTC, as CM's window is defined.
+  the day before it. Times are entered and shown in UTC, as CM's window is defined. The move is confirmed with the
+  current and the proposed time; setting, replacing or clearing a stage link is confirmed the same way.
 - **The conservative hold.** On the conservative track only. CM keeps the standing hold on the schedule
   (`PATCH /UpgradeSchedule/:org`), and each cycle applies it as it stands when it chooses its build, at its stage
   upgrade. So the hold never refuses a change once a cycle has started: the cycle keeps the build it chose, and the

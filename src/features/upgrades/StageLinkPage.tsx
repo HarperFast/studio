@@ -127,7 +127,7 @@ function ClusterReference(
 			<Link
 				to="/$organizationId/$clusterId"
 				params={{ organizationId: cluster.organizationId, clusterId: cluster.id }}
-				className="font-medium hover:underline"
+				className="font-medium underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
 			>
 				{cluster.name}
 			</Link>
