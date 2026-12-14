@@ -2,6 +2,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ackNotification, unackNotification, useNotificationAcks } from '@/features/notifications/acks';
+import { EmailPreferences } from '@/features/notifications/components/EmailPreferences';
 import { NoticeTimeline } from '@/features/notifications/components/NoticeTimeline';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useNotices } from '@/features/notifications/hooks';
@@ -49,6 +50,7 @@ export function NotificationsCenter() {
 						: 'System-wide notices, including maintenance windows and downstream provider incidents.'}
 				</p>
 
+				<EmailPreferences />
 				{failed && (
 					<p className="mt-4 text-sm text-muted-foreground">
 						Some of your organizations' notices could not be loaded. Studio keeps trying.

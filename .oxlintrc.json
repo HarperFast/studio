@@ -87,7 +87,8 @@
 						"mutations/validateDomainInOrganization",
 						"queries/getOrganizationDomains",
 						"queries/getOrganizationQuery",
-						"routes"
+						"routes",
+						"settings/SettingsSection"
 					],
 					"organizations": [
 						"lib/organizationTargets",
@@ -100,6 +101,7 @@
 						"GlobalSearch"
 					],
 					"upgrades": [
+						"hooks",
 						"queries"
 					]
 				}

@@ -1,5 +1,7 @@
 import { SectionRail } from '@/components/SectionRail';
 import type { SubNavItem } from '@/components/SubNavRail';
+import { canManageNotificationSettings, useUpgradesAvailable } from '@/features/upgrades/hooks';
+import { useCloudAuth } from '@/hooks/useAuth';
 import {
 	useOrganizationBillingPermissions,
 	useOrganizationPermissions,
@@ -20,7 +22,11 @@ export function OrgPageLayout({ children }: { children: ReactNode }) {
 	const { view: canViewUsersAndRoles } = useOrganizationRolePermissions(organizationId);
 	const { update: canManageOrg } = useOrganizationPermissions(organizationId);
 	const { view: canViewBilling } = useOrganizationBillingPermissions(organizationId);
+	const { user } = useCloudAuth();
+	const upgradesOn = useUpgradesAvailable(organizationId);
 	const base = `/${organizationId}`;
+	// Notification settings join Settings only while automatic upgrades are on: their routes answer either way.
+	const showNotificationSettings = upgradesOn && canManageNotificationSettings(user, organizationId);
 
 	const items = [
 		{ to: base, label: 'Clusters', icon: ServerIcon, exact: true },
@@ -36,7 +42,17 @@ export function OrgPageLayout({ children }: { children: ReactNode }) {
 				{ to: `${base}/billing/promo-codes`, label: 'Promo Codes' },
 			],
 		},
-		canManageOrg && { to: `${base}/settings`, label: 'Settings', icon: SettingsIcon },
+		(canManageOrg || showNotificationSettings) && {
+			to: canManageOrg ? `${base}/settings` : `${base}/settings/notifications`,
+			label: 'Settings',
+			icon: SettingsIcon,
+			...(showNotificationSettings && {
+				children: [
+					...(canManageOrg ? [{ to: `${base}/settings`, label: 'Authentication', exact: true }] : []),
+					{ to: `${base}/settings/notifications`, label: 'Notifications' },
+				],
+			}),
+		},
 	].filter(Boolean) as SubNavItem[];
 
 	return (

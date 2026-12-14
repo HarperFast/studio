@@ -1,3 +1,4 @@
+import { orgLayoutRoute } from '@/features/organization/routes';
 import { dashboardLayout } from '@/router/dashboardRoute';
 import { createRoute, lazyRouteComponent } from '@tanstack/react-router';
 
@@ -15,3 +16,16 @@ const notificationsRoute = createRoute({
 
 // Parent: dashboardLayout (keep in lockstep with rootRouteTree's addChildren).
 export const notificationsRoutes = [notificationsRoute];
+
+const notificationSettingsRoute = createRoute({
+	getParentRoute: () => orgLayoutRoute,
+	path: '/settings/notifications',
+	head: () => ({ meta: [{ title: 'Notification Settings — Harper Fabric' }] }),
+	component: lazyRouteComponent(
+		async () => import('@/features/notifications/settings/NotificationSettingsPage'),
+		'NotificationSettingsPage',
+	),
+});
+
+// Parent: orgLayoutRoute (keep in lockstep with rootRouteTree's addChildren).
+export const organizationNotificationRoutes = [notificationSettingsRoute];
