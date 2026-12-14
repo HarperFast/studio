@@ -28,6 +28,7 @@ export function OrganizationDetailPage() {
 	};
 	const hours = (current?: number) => slotHours(staffedWindow, current);
 	const served = settings.data != null && !(settings.isError && refusedOutright(settings.error));
+	const organizationRefused = organization.isError && refusedOutright(organization.error);
 
 	return (
 		<div className="max-w-5xl space-y-6">
@@ -63,7 +64,7 @@ export function OrganizationDetailPage() {
 								organizationId={organizationId}
 								track={organization.data.upgradeTrack || 'standard'}
 								slot={slot}
-								canManage={canManage && served}
+								canManage={canManage && served && !organizationRefused}
 								hours={hours}
 							/>
 						)}

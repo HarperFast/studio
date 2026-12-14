@@ -155,7 +155,7 @@ function UnlinkDialog({ link, onClose }: { link: OrganizationLink; onClose: () =
 						disabled={mutation.isPending}
 						onClick={(event) => {
 							event.preventDefault();
-							mutation.mutate(withSession({ linkId: link.id }), {
+							mutation.mutate(withSession({ id: link.id }), {
 								onSuccess: ({ stageLinksCleared }, { session }) => {
 									if (sessionChangedSince(session)) { return; }
 									toast.success(`Unlinked ${name}`, {

@@ -46,7 +46,9 @@ export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 						Upgrade track <Badge variant="outline">{track}</Badge>
 					</CardTitle>
 					<CardDescription>
-						{TRACK_DESCRIPTIONS[track] ?? 'Central manager treats this track as standard.'}
+						{Object.hasOwn(TRACK_DESCRIPTIONS, track)
+							? TRACK_DESCRIPTIONS[track]
+							: 'Central manager treats this track as standard.'}
 					</CardDescription>
 				</div>
 				{canManage && slot !== undefined && (

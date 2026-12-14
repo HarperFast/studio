@@ -38,7 +38,7 @@ export function adminOrganizationQueryOptions(organizationId: string) {
 		queryKey: [...organizationsQueryPrefix, organizationId, 'organization'],
 		queryFn: async ({ signal }) => {
 			const { data } = await apiClient.get(
-				`/Admin/Organization/${encodeURIComponent(organizationId)}/` as '/Admin/Organization/{id}/',
+				`/Admin/Organization/${encodeURIComponent(organizationId)}` as '/Admin/Organization/{id}',
 				{ signal },
 			);
 			if (!isRecord(data) || typeof data.id !== 'string') {
@@ -70,8 +70,10 @@ export interface UpgradeSlot {
 	upcoming: UpcomingCycle[];
 }
 
-function toSlot(data: unknown): UpgradeSlot | null {
-	if (!isRecord(data) || typeof data.week !== 'number' || typeof data.weekday !== 'number') { return null; }
+function toSlot(data: unknown): UpgradeSlot {
+	if (!isRecord(data) || typeof data.week !== 'number' || typeof data.weekday !== 'number') {
+		throw new Error('Central manager answered the slot with something that is not one.');
+	}
 	return { ...(data as unknown as UpgradeSlot), upcoming: Array.isArray(data.upcoming) ? data.upcoming : [] };
 }
 
@@ -140,12 +142,14 @@ interface SlotChange extends OrganizationWrite {
 }
 
 /** An answer that is not the record written leaves the outcome unknown, not a success. */
-function confirmed(data: unknown, what: string) {
-	if (!isRecord(data) || typeof data.id !== 'string') {
+function confirmed(data: unknown, what: string, id: string) {
+	if (!isRecord(data) || data.id !== id) {
 		throw new UnconfirmedWriteError(`Central manager answered the ${what} with something unexpected.`);
 	}
 	return data;
 }
+
+const linkId = (organizationIds: string[]) => [...organizationIds].sort().join(':');
 
 /**
  * Central manager has no compare-and-swap, so a slot edit first reads the slot again: one assigned, or a field this edit
@@ -171,30 +175,33 @@ async function assertSlotUnchanged(organizationId: string, change: SlotChange, o
 }
 
 /** A fetch already in flight may predate the write, so it is cancelled rather than joined. */
-function readAgain(queryClient: QueryClient, queryKey: readonly unknown[]) {
-	void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+function readAgain(queryClient: QueryClient, queryKey: readonly unknown[], session: SessionBound['session']) {
+	if (sessionChangedSince(session)) { return; }
+	void queryClient.cancelQueries({ queryKey }).then(() =>
+		sessionChangedSince(session) ? undefined : queryClient.invalidateQueries({ queryKey })
+	);
 }
 
-// The slot, the off-hours option, or (with `track`) a move to another track that moves the slot with it.
 export function useChangeUpgradeSlotMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<unknown, Error, SlotChange>({
 		mutationFn: async (variables) => {
 			const { session, organizationId, openedWith, ...change } = variables;
 			assertSameSession(session);
-			if (openedWith !== undefined) { await assertSlotUnchanged(organizationId, variables, openedWith); }
+			if (openedWith !== undefined) {
+				await assertSlotUnchanged(organizationId, variables, openedWith);
+				assertSameSession(session);
+			}
 			const { data } = await apiClient.patch(
 				`/Admin/UpgradeSchedule/${encodeURIComponent(organizationId)}` as '/Admin/UpgradeSchedule/{organizationId}',
 				change,
 			);
-			return confirmed(data, 'slot change');
+			return confirmed(data, 'slot change', organizationId);
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { session, organizationId }) => {
-			if (sessionChangedSince(session)) { return; }
-			readAgain(queryClient, [...organizationsQueryPrefix, organizationId]);
-		},
+		onSettled: (_data, _error, { session, organizationId }) =>
+			readAgain(queryClient, [...organizationsQueryPrefix, organizationId], session),
 	});
 }
 
@@ -218,10 +225,8 @@ export function useChangeUnslottedTrackMutation() {
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { session, organizationId }) => {
-			if (sessionChangedSince(session)) { return; }
-			readAgain(queryClient, [...organizationsQueryPrefix, organizationId]);
-		},
+		onSettled: (_data, _error, { session, organizationId }) =>
+			readAgain(queryClient, [...organizationsQueryPrefix, organizationId], session),
 	});
 }
 
@@ -231,35 +236,28 @@ export function useLinkOrganizationMutation() {
 		mutationFn: async ({ session, organizationId, otherId }) => {
 			assertSameSession(session);
 			const { data } = await apiClient.post('/OrganizationLink/', { organizationIds: [organizationId, otherId] });
-			return confirmed(data, 'link');
+			return confirmed(data, 'link', linkId([organizationId, otherId]));
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { session }) => {
-			if (sessionChangedSince(session)) { return; }
-			readAgain(queryClient, organizationsQueryPrefix);
-		},
+		onSettled: (_data, _error, { session }) => readAgain(queryClient, organizationsQueryPrefix, session),
 	});
 }
 
-// Every stage link between the two organizations' clusters goes with the link.
 export function useUnlinkOrganizationMutation() {
 	const queryClient = useQueryClient();
-	return useMutation<{ stageLinksCleared: number | null }, Error, SessionBound & { linkId: string }>({
-		mutationFn: async ({ session, linkId }) => {
+	return useMutation<{ stageLinksCleared: number | null }, Error, SessionBound & { id: string }>({
+		mutationFn: async ({ session, id }) => {
 			assertSameSession(session);
 			const { data } = await apiClient.delete(
-				`/OrganizationLink/${encodeURIComponent(linkId)}` as '/OrganizationLink/{id}',
+				`/OrganizationLink/${encodeURIComponent(id)}` as '/OrganizationLink/{id}',
 			);
-			const removed = confirmed(data, 'unlink');
+			const removed = confirmed(data, 'unlink', linkId(id.split(':')));
 			return { stageLinksCleared: typeof removed.stageLinksCleared === 'number' ? removed.stageLinksCleared : null };
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
-		onSettled: (_data, _error, { session }) => {
-			if (sessionChangedSince(session)) { return; }
-			// The other organization's links changed too.
-			readAgain(queryClient, organizationsQueryPrefix);
-		},
+		// The other organization's links changed too.
+		onSettled: (_data, _error, { session }) => readAgain(queryClient, organizationsQueryPrefix, session),
 	});
 }

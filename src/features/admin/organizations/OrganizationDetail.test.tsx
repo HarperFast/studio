@@ -83,7 +83,7 @@ beforeEach(() => {
 	for (const mock of [get, patch, post, del, toastError, toastSuccess]) { mock.mockReset(); }
 	answers = {
 		'/Admin/UpgradeSettings/': async () => ({ data: SETTINGS }),
-		'/Admin/Organization/org-1/': async () => ({ data: ORGANIZATION }),
+		'/Admin/Organization/org-1': async () => ({ data: ORGANIZATION }),
 		'/Admin/UpgradeSchedule/org-1': async () => ({ data: SLOT }),
 		'/OrganizationLink/?organizationId=org-1': async () => ({ data: LINKS }),
 	};
@@ -281,7 +281,7 @@ describe('OrganizationDetailPage', () => {
 	});
 	it('offers a conservative organization only the weeks of its track, keeping a week it already has', async () => {
 		granted.add('upgradePolicy:manage');
-		answers['/Admin/Organization/org-1/'] = async () => ({ data: { ...ORGANIZATION, upgradeTrack: 'conservative' } });
+		answers['/Admin/Organization/org-1'] = async () => ({ data: { ...ORGANIZATION, upgradeTrack: 'conservative' } });
 		renderPage();
 		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
 		fireEvent.click(screen.getByRole('button', { name: 'Change slot' }));

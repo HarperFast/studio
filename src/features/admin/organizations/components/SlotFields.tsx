@@ -14,8 +14,10 @@ export interface SlotDraft {
  * window changed meanwhile is refused there and shown as sent; an hour already set outside it stays choosable.
  */
 export function slotHours(window: { start?: unknown; end?: unknown }, current?: number): number[] {
-	const start = typeof window.start === 'number' ? window.start : 0;
-	const end = typeof window.end === 'number' ? window.end : 24;
+	const hour = (value: unknown, fallback: number) =>
+		typeof value === 'number' && Number.isInteger(value) ? Math.min(24, Math.max(0, value)) : fallback;
+	const start = hour(window.start, 0);
+	const end = hour(window.end, 24);
 	const hours = Array.from({ length: Math.max(0, end - start) }, (_, index) => start + index);
 	return current === undefined || hours.includes(current) ? hours : [...hours, current].sort((a, b) => a - b);
 }
