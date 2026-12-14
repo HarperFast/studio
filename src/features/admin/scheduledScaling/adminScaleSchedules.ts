@@ -5,19 +5,21 @@ import { errorStatus } from '@/lib/errorStatus';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
-type ForecastKind = 'adds-hosts' | 'unknown-or-stale';
+type ForecastKind = 'problem' | 'adds-hosts' | 'unknown-or-stale';
 
-export const FORECAST_KIND_LABELS: Record<ForecastKind, string> = {
+export const FORECAST_KIND_LABELS: Record<Exclude<ForecastKind, 'problem'>, string> = {
 	'adds-hosts': 'Will add hosts',
 	'unknown-or-stale': 'Forecast unknown or stale',
 };
 
 /**
- * What the control plane forecasts for a scale-up that hasn't started: hosts it will add, or no forecast to trust.
- * `null` when it fits on the hosts there are, or once the scale-up has started, finished or been called off.
+ * What the control plane forecasts for a scale-up that hasn't started: a problem that will make it fail at its start
+ * (ahead of everything else), hosts it will add, or no forecast to trust. `null` when it fits on the hosts there are,
+ * or once the scale-up has started, finished or been called off.
  */
 export function forecastKind(row: AdminScaleSchedule): ForecastKind | null {
 	if (!isScaleUpPending(row.schedule.status)) { return null; }
+	if (row.forecast.problem) { return 'problem'; }
 	if (!row.forecast.stale && row.forecast.outcome === 'fits') { return null; }
 	return !row.forecast.stale && row.forecast.outcome === 'adds-hosts' ? 'adds-hosts' : 'unknown-or-stale';
 }
@@ -28,7 +30,8 @@ export function scheduleFailed(row: AdminScaleSchedule): boolean {
 
 export function needsAttention(row: AdminScaleSchedule): boolean {
 	if (isScheduleOver(row.schedule.status)) { return false; }
-	return scheduleFailed(row) || forecastKind(row) === 'unknown-or-stale'
+	const kind = forecastKind(row);
+	return scheduleFailed(row) || kind === 'problem' || kind === 'unknown-or-stale'
 		|| row.schedule.attention?.kind === 'needs-replan';
 }
 

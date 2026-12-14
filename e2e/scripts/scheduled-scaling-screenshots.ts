@@ -211,6 +211,24 @@ const adminRows = [
 		lastFailure: null,
 	},
 	{
+		organizationId: 'org-example-b',
+		organizationName: 'Example Org B',
+		clusterId: 'clu-example-queue',
+		clusterName: 'queue',
+		schedule: schedule({
+			id: 'clu-example-queue',
+			scaleUpStartsAt: '2027-02-13T09:00:00.000Z',
+			capacityNeededBy: '2027-02-14T09:00:00.000Z',
+		}),
+		forecast: {
+			outcome: 'adds-hosts',
+			checkedAt: '2027-02-10T11:30:00.000Z',
+			hostsByRegion: [{ regionId: 'us-low', region: 'US East', hosts: 1 }],
+			problem: 'No allowed host type in US East.',
+		},
+		lastFailure: null,
+	},
+	{
 		organizationId: 'org-example-d',
 		organizationName: 'Example Org D',
 		clusterId: 'clu-example-search',
