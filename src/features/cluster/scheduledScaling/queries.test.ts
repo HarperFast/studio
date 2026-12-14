@@ -51,18 +51,37 @@ describe('readScheduleNow', () => {
 		expect((await readScheduleNow(queryClient, 'clu-1')).schedule?.revision).toBe(9);
 	});
 
-	it('stands by a refusal the page recorded since it was asked, but not by a failed poll', async () => {
-		for (const [status, refuses] of [[403, true], [503, false]] as const) {
+	it('stands by a refusal asked for after it, but not by a poll that merely failed', async () => {
+		for (const [status, refuses] of [[403, true], [429, false]] as const) {
 			const queryClient = new QueryClient();
 			let answer!: (value: unknown) => void;
-			get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-			const now = readScheduleNow(queryClient, 'clu-1').catch((error: unknown) => error);
 			const error = Object.assign(new Error('failed'), { status });
-			const query = queryClient.getQueryCache().build(queryClient, { queryKey: scaleScheduleQueryKey('clu-1') });
-			query.setState({ ...query.state, status: 'error', error, errorUpdatedAt: Date.now() });
+			get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve))).mockRejectedValueOnce(error);
+			const now = readScheduleNow(queryClient, 'clu-1').catch((thrown: unknown) => thrown);
+			await queryClient.fetchQuery(scaleScheduleQueryOptions('clu-1')).catch(() => {});
 			answer({ data: scheduleRead({ revision: 8 }) });
 			const result = await now;
 			expect(result === error).toBe(refuses);
+		}
+	});
+
+	it('orders two reads that land in one millisecond by when they were asked', async () => {
+		vi.useFakeTimers({ now: Date.parse('2027-02-10T12:00:00Z'), toFake: ['Date'] });
+		try {
+			const queryClient = new QueryClient();
+			let answer!: (value: unknown) => void;
+			get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+				.mockResolvedValueOnce({ data: scheduleRead({ revision: 8, scaleUpStartsAt: '2027-02-14T14:00:00.000Z' }) });
+			const now = readScheduleNow(queryClient, 'clu-1');
+			await queryClient.fetchQuery(scaleScheduleQueryOptions('clu-1'));
+			answer({ data: scheduleRead({ revision: 8 }) });
+			expect((await now).schedule?.scaleUpStartsAt).toBe('2027-02-14T14:00:00.000Z');
+			expect(
+				queryClient.getQueryData<{ schedule: { scaleUpStartsAt: string } }>(scaleScheduleQueryKey('clu-1'))?.schedule
+					.scaleUpStartsAt,
+			).toBe('2027-02-14T14:00:00.000Z');
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 });

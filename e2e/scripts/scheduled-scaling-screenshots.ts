@@ -286,7 +286,8 @@ async function startDevServer(): Promise<{ server: ChildProcess; origin: string 
 			}, 120_000);
 			server.stdout?.on('data', (chunk) => {
 				output += chunk;
-				const local = stripVTControlCharacters(output).match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/);
+				// A whole line, so a chunk that ends inside the port number isn't read as a shorter one.
+				const local = stripVTControlCharacters(output).match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)\/?\r?\n/);
 				if (local) {
 					clearTimeout(timer);
 					resolve(local[1]);
