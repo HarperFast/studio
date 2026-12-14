@@ -257,4 +257,24 @@ describe('NotificationBell with organization notices', () => {
 			for (const id of extra) { delete (USER.roles as Record<string, unknown>)[id]; }
 		}
 	});
+
+	it("waits for the schedule that decides whether a cycle notice shows before saying there's nothing", async () => {
+		centralManager.on('get', '/UpgradeSchedule/', () => new Promise(() => {}));
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText('Loading notifications…')).toBeTruthy();
+		expect(screen.queryByText("You're all caught up.")).toBeNull();
+	});
+
+	it('says the global notices failed when their answer is not a list', async () => {
+		queryClient.setQueryDefaults(['system-status'], { retry: false });
+		centralManager.on('get', '/SystemStatus/', () => '<!doctype html><title>Proxy</title>');
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText("Notifications couldn't be loaded.")).toBeTruthy();
+		expect(screen.queryByText("You're all caught up.")).toBeNull();
+	});
 });

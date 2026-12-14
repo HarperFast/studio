@@ -53,6 +53,11 @@ describe('organizationNoticesQueryOptions', () => {
 		await expect(fetchNotices()).rejects.toThrow();
 	});
 
+	it('fails on an answer that is not a list, rather than reading it as no notices', async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => '<!doctype html><title>Proxy</title>');
+		await expect(fetchNotices()).rejects.toThrow("The organization's notices answer wasn't a list.");
+	});
+
 	it('stops polling once the route answered "no notices here", and polls every minute otherwise', () => {
 		const { refetchInterval } = organizationNoticesQueryOptions('usr-1', 'org-a');
 		const intervalFor = (data: unknown) =>

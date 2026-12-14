@@ -70,16 +70,27 @@ const combineLists = (results: UseQueryResult<OrganizationNotice[] | null>[]) =>
 	unanswered: results.some((result) => result.data === undefined && !result.isError),
 	failed: results.some((result) => result.isError && result.data === undefined),
 	stale: results.some((result) => result.isError && result.data !== undefined),
-	fetching: results.some((result) => result.isFetching),
-	retry: () => {
-		for (const result of results) {
-			if (result.isError) { void result.refetch(); }
-		}
-	},
+	retrying: results.some((result) => result.isError && result.isFetching),
+	retry: () => retryFailed(results),
 });
 
-const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>[0]>[]) =>
-	results.map((result) => ({ schedule: result.data, updatedAt: result.dataUpdatedAt }));
+/** Reads the failed queries again, joining any read of them already out. */
+function retryFailed(results: Pick<UseQueryResult, 'isError' | 'refetch'>[]) {
+	for (const result of results) {
+		if (result.isError) { void result.refetch({ cancelRefetch: false }); }
+	}
+}
+
+const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>[0]>[]) => ({
+	answers: results.map((result) => ({
+		schedule: result.data,
+		updatedAt: result.dataUpdatedAt,
+		pending: result.data === undefined && !result.isError,
+		failed: result.data === undefined && result.isError,
+	})),
+	retrying: results.some((result) => result.isError && result.isFetching),
+	retry: () => retryFailed(results),
+});
 
 /** Each organization's notices: undefined while loading or failed, null where central manager has no notices route. */
 export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded') {
@@ -96,6 +107,8 @@ export interface NoticesState {
 	notices: Notice[];
 	/** Nothing to show yet, and a first read is still out. */
 	isLoading: boolean;
+	/** A first read is still out, whatever is already shown. */
+	loading: boolean;
 	/** Some source (global notices or an organization's) failed with nothing read from it yet. */
 	failed: boolean;
 	/** Some source failed to refresh and shows what it read before. */
@@ -115,7 +128,7 @@ export interface NoticesState {
  */
 export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 	const system = useNotifications();
-	const { organizations, total, lists, loading, unanswered, failed, stale, fetching, retry } =
+	const { organizations, total, lists, loading, unanswered, failed, stale, retrying, retry } =
 		useOrganizationNoticeLists(scope);
 
 	const now = useNow();
@@ -134,10 +147,25 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 				.map(({ id }) => id),
 		[scope, organizations, lists, now],
 	);
-	const schedules = useQueries({
+	const { answers: schedules, retrying: rereadingSchedules, retry: rereadSchedules } = useQueries({
 		queries: gated.map((organizationId) => upgradeScheduleQueryOptions(organizationId)),
 		combine: scheduleAnswers,
 	});
+	// A cycle notice hides while its organization's schedule is unanswered, so until it answers, an empty bell is not
+	// known to be empty.
+	const cycleGates = useMemo(
+		() =>
+			scope === 'bounded'
+				? gated.map((organizationId, index) => ({ organizationId, index })).filter(({ organizationId }) =>
+					lists[organizations.findIndex(({ id }) => id === organizationId)]?.some((notice) =>
+						notice.source === UPGRADE_CYCLE_SOURCE && isActive(notice, now)
+					)
+				)
+				: [],
+		[scope, gated, lists, organizations, now],
+	);
+	const gatePending = cycleGates.some(({ index }) => schedules[index]?.pending);
+	const gateFailed = cycleGates.some(({ index }) => schedules[index]?.failed);
 
 	const notices = useMemo(() => {
 		const upgradesOn = new Set(
@@ -162,15 +190,17 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 		notices,
 		// A list still loading holds the page back only while there is nothing else to show.
 		isLoading: (system.isLoading || loading) && notices.length === 0,
-		failed: failed || systemFailed,
+		loading: system.isLoading || loading || gatePending,
+		failed: failed || systemFailed || gateFailed,
 		stale: stale || (system.isError && system.data !== undefined),
-		settled: !unanswered && !failed && system.data !== undefined && !systemFailed,
+		settled: !unanswered && !failed && system.data !== undefined && !systemFailed && !gatePending && !gateFailed,
 		coverage: { shown: organizations.length, total },
 		retry: () => {
-			if (system.isError) { void system.refetch(); }
+			retryFailed([system]);
 			retry();
+			rereadSchedules();
 		},
-		retrying: system.isFetching || fetching,
+		retrying: (system.isError && system.isFetching) || retrying || rereadingSchedules,
 	};
 }
 

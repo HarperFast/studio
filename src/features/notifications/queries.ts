@@ -8,7 +8,12 @@ export const systemStatusQueryKey = ['system-status'] as const;
 
 export async function fetchSystemStatus(): Promise<SystemStatusNotification[]> {
 	const { data } = await apiClient.get('/SystemStatus/' as '/Cluster/');
-	return (Array.isArray(data) ? data : []) as unknown as SystemStatusNotification[];
+	// Not a list (a proxy's page) is a failed read, not "no notices"; an entry with no id or message is skipped.
+	if (!Array.isArray(data)) { throw new Error("The notifications answer wasn't a list."); }
+	return (data as unknown[]).filter((notice): notice is SystemStatusNotification =>
+		typeof notice === 'object' && notice !== null && typeof (notice as { id?: unknown }).id === 'string'
+		&& typeof (notice as { message?: unknown }).message === 'string'
+	);
 }
 
 export function getSystemStatusQueryOptions() {

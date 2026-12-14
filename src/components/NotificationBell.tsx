@@ -7,9 +7,11 @@ import { latestStep, type Notice, noticeSeverityConfig, stepOutcome } from '@/fe
 import { BellIcon, getWindowStatus, SEVERITY_ORDER } from '@/features/notifications/notificationHelpers';
 import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Link } from '@tanstack/react-router';
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from 'react';
+
+/** Browsers without it (and jsdom) get a panel the button shows and hides, with no light dismiss. */
+const POPOVER_API = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
 
 /** Under the bell's trigger, as wide as 24rem or the screen allows, and never past either edge of the screen. */
 function panelPlacement(trigger: HTMLElement | null): CSSProperties {
@@ -18,6 +20,8 @@ function panelPlacement(trigger: HTMLElement | null): CSSProperties {
 	const width = Math.min(384, window.innerWidth - 2 * margin);
 	const alignedRight = rect ? window.innerWidth - rect.right : margin;
 	return {
+		inset: 'auto',
+		margin: 0,
 		top: rect ? rect.bottom + margin : 72,
 		right: Math.max(margin, Math.min(alignedRight, window.innerWidth - width - margin)),
 		width,
@@ -25,33 +29,37 @@ function panelPlacement(trigger: HTMLElement | null): CSSProperties {
 }
 
 /**
- * The bell: a count of active notices not dismissed, and a panel of them in ordinary tab order (not a menu: its rows
- * hold links and buttons). It says it is still loading, that a read failed, or that it covers only some of the user's
+ * The bell: a count of active notices not dismissed, and a panel of them. The panel is a popover right after the
+ * button, so it sits in ordinary tab order between the bell and the rest of the page (not a menu: its rows hold links
+ * and buttons). It says it is still loading, that a read failed, or that it covers only some of the user's
  * organizations, and claims "all caught up" only once every read answered with nothing.
  */
 export function NotificationBell() {
-	const [open, setOpen] = useState(false);
+	const panelId = useId();
+	const panel = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
+	const [open, setOpen] = useState(false);
 	const [placement, setPlacement] = useState<CSSProperties>({});
-	const { active, isLoading, failed, stale, settled, coverage, retry, retrying } = useActiveNotices();
+	const { active, loading, failed, stale, settled, coverage, retry, retrying } = useActiveNotices();
 	const acks = useNotificationAcks();
 	const now = useNow();
 
 	const count = active.filter((notice) => !acks.has(notice.ackKey)).length;
 	// The bell reads at most ten organizations; with more, "all caught up" would claim what it never read.
 	const partial = coverage.total > coverage.shown;
+	const close = () => {
+		if (POPOVER_API) { panel.current?.hidePopover(); }
+		setOpen(false);
+	};
 
-	// Placed as it opens; a window resized while it is open places it again.
 	useEffect(() => {
 		if (!open) { return; }
-		// Across the navigation's breakpoint its trigger is hidden, and a panel pinned to nothing closes.
+		// Across the navigation's breakpoint the trigger is hidden, and a panel pinned to nothing closes.
 		const place = () =>
-			trigger.current?.getClientRects().length
-				? setPlacement(panelPlacement(trigger.current))
-				: setOpen(false);
+			trigger.current?.getClientRects().length ? setPlacement(panelPlacement(trigger.current)) : close();
 		window.addEventListener('resize', place);
 		return () => window.removeEventListener('resize', place);
-	}, [open]);
+	});
 
 	// Not dismissed first, then by severity (most serious first).
 	const ordered = useMemo(() => {
@@ -64,112 +72,124 @@ export function NotificationBell() {
 	}, [active, acks]);
 
 	return (
-		<DialogPrimitive.Root
-			open={open}
-			modal={false}
-			onOpenChange={(next) => {
-				if (next) { setPlacement(panelPlacement(trigger.current)); }
-				setOpen(next);
-			}}
-		>
-			<DialogPrimitive.Trigger asChild>
-				<Button
-					ref={trigger}
-					variant="ghost"
-					size="icon"
-					className="relative"
-					data-notification-bell=""
-					aria-label={count > 0 ? `Notifications (${count} not dismissed)` : 'Notifications'}
-				>
-					<BellIcon />
-					{count > 0 && (
-						<Badge
-							variant="destructive"
-							className="absolute -top-1 -right-1 h-4 min-w-4 justify-center rounded-full px-1 text-[10px] leading-none"
-						>
-							{count > 9 ? '9+' : count}
-						</Badge>
-					)}
-				</Button>
-			</DialogPrimitive.Trigger>
-			<DialogPrimitive.Portal>
-				<DialogPrimitive.Content
-					aria-describedby={undefined}
-					style={placement}
-					className="fixed z-50 flex max-h-[calc(100vh-6rem-var(--notification-banner-height,0px))] flex-col rounded-md border bg-popover text-popover-foreground shadow-md focus:outline-none"
-				>
-					<div className="flex items-center justify-between gap-3 px-4 py-3">
-						<DialogPrimitive.Title className="text-sm font-semibold">Notifications</DialogPrimitive.Title>
-						{count > 0 && <span className="text-xs text-muted-foreground">{count} not dismissed</span>}
-					</div>
-					<div className="border-t border-border" />
-					<div className="min-h-0 flex-1 overflow-y-auto">
-						{/* An empty list that failed has its own retry below. */}
-						{(ordered.length > 0 ? failed || stale : stale && !failed) && (
-							<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
-						)}
-						{ordered.length > 0
-							? (
-								<ul className="divide-y divide-border">
-									{ordered.map((notification) => (
-										<NotificationRow
-											key={notification.key}
-											notification={notification}
-											acked={acks.has(notification.ackKey)}
-											nowMs={now}
-											onNavigate={() => setOpen(false)}
-										/>
-									))}
-								</ul>
-							)
-							: isLoading
-							? (
-								<p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
-									Loading notifications…
-								</p>
-							)
-							: failed
-							? (
-								<div className="space-y-3 px-4 py-6 text-center text-sm">
-									<p>Notifications couldn't be loaded.</p>
-									<Button type="button" size="sm" variant="outline" disabled={retrying} onClick={retry}>
-										{retrying ? 'Retrying…' : 'Retry'}
-									</Button>
-								</div>
-							)
-							: settled
-							? (
-								<p className="px-4 py-8 text-center text-sm text-muted-foreground">
-									{stale
-										? 'Nothing new as of the last read.'
-										: partial
-										? `Nothing new from the ${coverage.shown} organizations shown.`
-										: "You're all caught up."}
-								</p>
-							)
-							: (
-								<p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
-									Waiting to load notifications.
-								</p>
-							)}
-					</div>
-					{partial && (
-						<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-							Showing notices from {coverage.shown} of your {coverage.total}{' '}
-							organizations. All notifications lists every one.
-						</p>
-					)}
-					<div className="border-t border-border" />
-					<Link
-						to="/notifications"
-						onClick={() => setOpen(false)}
-						className="block px-4 py-3 text-center text-sm font-medium text-primary hover:underline dark:text-white"
+		<>
+			<Button
+				ref={trigger}
+				variant="ghost"
+				size="icon"
+				className="relative"
+				data-notification-bell=""
+				popoverTarget={panelId}
+				aria-expanded={open}
+				aria-controls={panelId}
+				aria-label={count > 0 ? `Notifications (${count} not dismissed)` : 'Notifications'}
+				onClick={POPOVER_API ? undefined : () => {
+					setPlacement(panelPlacement(trigger.current));
+					setOpen((current) => !current);
+				}}
+			>
+				<BellIcon />
+				{count > 0 && (
+					<Badge
+						variant="destructive"
+						className="absolute -top-1 -right-1 h-4 min-w-4 justify-center rounded-full px-1 text-[10px] leading-none"
 					>
-						View all notifications
-					</Link>
-				</DialogPrimitive.Content>
-			</DialogPrimitive.Portal>
-		</DialogPrimitive.Root>
+						{count > 9 ? '9+' : count}
+					</Badge>
+				)}
+			</Button>
+			<div
+				id={panelId}
+				ref={panel}
+				popover="auto"
+				role="dialog"
+				aria-label="Notifications"
+				// Without the API the panel is an ordinary fixed box, shown while open.
+				style={POPOVER_API ? placement : { ...placement, display: open ? 'flex' : 'none' }}
+				onBeforeToggle={(event) => {
+					if (event.newState === 'open') {
+						setPlacement(panelPlacement(trigger.current));
+						setOpen(true);
+					}
+				}}
+				onToggle={(event) => setOpen(event.newState === 'open')}
+				className="fixed z-50 max-h-[calc(100vh-6rem-var(--notification-banner-height,0px))] flex-col overflow-hidden rounded-md border bg-popover p-0 text-popover-foreground shadow-md [&:popover-open]:flex"
+			>
+				{open && (
+					<>
+						<div className="flex items-center justify-between gap-3 px-4 py-3">
+							<h2 className="text-sm font-semibold">Notifications</h2>
+							{count > 0 && <span className="text-xs text-muted-foreground">{count} not dismissed</span>}
+						</div>
+						<div className="border-t border-border" />
+						<div className="min-h-0 flex-1 overflow-y-auto">
+							{/* An empty list that failed has its own retry below. */}
+							{(ordered.length > 0 ? failed || stale : stale && !failed) && (
+								<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
+							)}
+							{ordered.length > 0
+								? (
+									<ul className="divide-y divide-border">
+										{ordered.map((notification) => (
+											<NotificationRow
+												key={notification.key}
+												notification={notification}
+												acked={acks.has(notification.ackKey)}
+												nowMs={now}
+												onNavigate={close}
+											/>
+										))}
+									</ul>
+								)
+								: loading
+								? (
+									<p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
+										Loading notifications…
+									</p>
+								)
+								: failed
+								? (
+									<div className="space-y-3 px-4 py-6 text-center text-sm">
+										<p>Notifications couldn't be loaded.</p>
+										<Button type="button" size="sm" variant="outline" disabled={retrying} onClick={retry}>
+											{retrying ? 'Retrying…' : 'Retry'}
+										</Button>
+									</div>
+								)
+								: settled
+								? (
+									<p className="px-4 py-8 text-center text-sm text-muted-foreground">
+										{stale
+											? 'Nothing new as of the last read.'
+											: partial
+											? `Nothing new from the ${coverage.shown} organizations shown.`
+											: "You're all caught up."}
+									</p>
+								)
+								: (
+									<p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">
+										Waiting to load notifications.
+									</p>
+								)}
+						</div>
+						{partial && (
+							<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+								Showing notices from {coverage.shown} of your {coverage.total}{' '}
+								organizations. All notifications lists every one.
+							</p>
+						)}
+						<div className="border-t border-border" />
+						<Link
+							to="/notifications"
+							onClick={close}
+							className="block px-4 py-3 text-center text-sm font-medium text-primary hover:underline dark:text-white"
+						>
+							View all notifications
+						</Link>
+					</>
+				)}
+			</div>
+		</>
 	);
 }
 

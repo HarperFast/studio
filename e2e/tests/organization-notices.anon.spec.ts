@@ -109,3 +109,36 @@ test("a cycle notice stays out of the bell and the banner while the organization
 	await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'System notifications' })).toHaveCount(0);
 });
+
+test('the bell opens by keyboard, tabs through its panel and on to the page, and Escape returns to it', async ({ page }) => {
+	await signedInCentralManager(page, 'member');
+	await upgradesOn(page);
+	await page.route(
+		(url) => url.pathname === '/OrganizationNotification/',
+		(route) => route.fulfill({ json: [cycleNotice(2)] }),
+	);
+
+	await page.goto('/#/');
+	const bell = page.getByRole('button', { name: 'Notifications (1 not dismissed)' });
+	await bell.focus();
+	await page.keyboard.press('Enter');
+	const panel = page.getByRole('dialog', { name: 'Notifications' });
+	await expect(panel.getByRole('link', { name: 'View all notifications' })).toBeVisible();
+
+	// In order after the bell: the notice's link, its Dismiss, then "View all notifications".
+	await page.keyboard.press('Tab');
+	await expect(panel.getByRole('link', { name: 'View details: Automatic Harper upgrade' })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(panel.getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(panel.getByRole('link', { name: 'View all notifications' })).toBeFocused();
+	// The next Tab leaves the panel for the page instead of wrapping back into it.
+	await page.keyboard.press('Tab');
+	await expect.poll(() => panel.evaluate((element) => element.contains(document.activeElement))).toBe(false);
+	await page.keyboard.press('Shift+Tab');
+	await expect(panel.getByRole('link', { name: 'View all notifications' })).toBeFocused();
+
+	await page.keyboard.press('Escape');
+	await expect(panel).toBeHidden();
+	await expect(bell).toBeFocused();
+});
