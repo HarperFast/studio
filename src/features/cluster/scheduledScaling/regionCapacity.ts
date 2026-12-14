@@ -1,0 +1,154 @@
+import { regionCohortKey, RegionLookup, ResolvedRegion } from '@/features/clusters/upsert/lib/regionLookup';
+import { RegionPlan } from '@/integrations/api/api.patch';
+import { ScheduledRegionPlan } from '@/integrations/api/cluster/scaleSchedule';
+
+/** A region the cluster runs in. A schedule can grow it but never add, remove or swap it. */
+export interface RegionRow {
+	/** The region family (catalog) or the organization region: the identity a target is matched by. */
+	key: string;
+	name: string;
+	kind: 'catalog' | 'organization';
+	planId: string;
+	currentRegionId: string;
+	/** Units of an organization region; absent for a catalog tier. */
+	currentQuantity?: number;
+	currentInstances: number;
+	/** Organization region: instances per unit. */
+	instancesPerUnit: number;
+	/** Catalog: the current tier and every larger tier of the same family, smallest first. */
+	tiers: Array<{ regionId: string; label: string; instances: number }>;
+}
+
+/** The capacity a row is set to after the scale-up. */
+export interface RegionTarget {
+	key: string;
+	regionId: string;
+	quantity?: number;
+}
+
+export function tierLabel(region: ResolvedRegion): string {
+	return region.kind === 'catalog' ? region.latencyDescription : region.name;
+}
+
+/**
+ * The cluster's regions as schedule rows, or the ids of plans the lookup cannot resolve: the form refuses to open
+ * then, as the cluster editor does, since sending the full plan set without them would remove them.
+ */
+export function buildRegionRows(
+	plans: readonly RegionPlan[],
+	lookup: RegionLookup,
+): { rows: RegionRow[]; unresolvedRegionIds: string[] } {
+	const rows: RegionRow[] = [];
+	const unresolvedRegionIds: string[] = [];
+	for (const plan of plans) {
+		const region = plan.regionId ? lookup.get(plan.regionId) : undefined;
+		if (!region || !plan.regionId) {
+			unresolvedRegionIds.push(plan.regionId ?? plan.planId);
+			continue;
+		}
+		if (region.kind === 'organization') {
+			const quantity = plan.quantity ?? 1;
+			rows.push({
+				key: regionCohortKey(region),
+				name: region.name,
+				kind: 'organization',
+				planId: plan.planId,
+				currentRegionId: region.id,
+				currentQuantity: quantity,
+				currentInstances: region.instanceCount * quantity,
+				instancesPerUnit: region.instanceCount,
+				tiers: [],
+			});
+			continue;
+		}
+		const family = [...lookup.values()].filter((candidate) =>
+			candidate.kind === 'catalog' && candidate.name === region.name
+			&& (candidate.id === region.id || candidate.instanceCount > region.instanceCount)
+		);
+		rows.push({
+			key: regionCohortKey(region),
+			name: region.name,
+			kind: 'catalog',
+			planId: plan.planId,
+			currentRegionId: region.id,
+			currentInstances: region.instanceCount,
+			instancesPerUnit: region.instanceCount,
+			tiers: family
+				.sort((a, b) => a.instanceCount - b.instanceCount || a.id.localeCompare(b.id))
+				.map((tier) => ({ regionId: tier.id, label: tierLabel(tier), instances: tier.instanceCount })),
+		});
+	}
+	return { rows, unresolvedRegionIds };
+}
+
+export function currentTarget(row: RegionRow): RegionTarget {
+	return row.kind === 'organization'
+		? { key: row.key, regionId: row.currentRegionId, quantity: row.currentQuantity }
+		: { key: row.key, regionId: row.currentRegionId };
+}
+
+/** Instances a row would run at `target`; `undefined` for a tier that isn't one of the row's. */
+export function targetInstances(row: RegionRow, target: RegionTarget | undefined): number | undefined {
+	if (!target) { return undefined; }
+	if (row.kind === 'organization') {
+		return typeof target.quantity === 'number' ? row.instancesPerUnit * target.quantity : undefined;
+	}
+	return row.tiers.find((tier) => tier.regionId === target.regionId)?.instances;
+}
+
+export function targetChanged(row: RegionRow, target: RegionTarget | undefined): boolean {
+	if (!target) { return false; }
+	return row.kind === 'organization'
+		? target.quantity !== row.currentQuantity
+		: target.regionId !== row.currentRegionId;
+}
+
+/** A schedule's planned target for each row, matched by region family; rows it doesn't name stay as they are. */
+export function targetsFromPlans(
+	rows: readonly RegionRow[],
+	plans: readonly ScheduledRegionPlan[],
+	lookup: RegionLookup,
+): RegionTarget[] {
+	return rows.map((row) => {
+		const planned = plans.find((plan) => {
+			const region = lookup.get(plan.regionId);
+			return region && regionCohortKey(region) === row.key;
+		});
+		if (!planned) { return currentTarget(row); }
+		if (row.kind === 'organization') {
+			return { key: row.key, regionId: row.currentRegionId, quantity: planned.quantity ?? 1 };
+		}
+		return row.tiers.some((tier) => tier.regionId === planned.regionId)
+			? { key: row.key, regionId: planned.regionId }
+			: currentTarget(row);
+	});
+}
+
+/** For a re-plan: the planned target, or the current capacity where the cluster has since grown past it. */
+export function atLeastCurrent(rows: readonly RegionRow[], targets: readonly RegionTarget[]): RegionTarget[] {
+	return rows.map((row, index) => {
+		const target = targets[index];
+		const planned = targetInstances(row, target);
+		return planned === undefined || planned < row.currentInstances ? currentTarget(row) : target;
+	});
+}
+
+/** Rows whose target differs from their current capacity first, otherwise in the cluster's order. */
+export function changedFirst<T extends { changed: boolean }>(entries: readonly T[]): T[] {
+	return [...entries.filter((entry) => entry.changed), ...entries.filter((entry) => !entry.changed)];
+}
+
+/** The cluster's full region plans after the scale-up: every region, an unchanged one as it is. */
+export function regionPlansFor(rows: readonly RegionRow[], targets: readonly RegionTarget[]): ScheduledRegionPlan[] {
+	return rows.map((row) => {
+		const target = targets.find((candidate) => candidate.key === row.key) ?? currentTarget(row);
+		return row.kind === 'organization'
+			? { planId: row.planId, regionId: row.currentRegionId, quantity: target.quantity ?? row.currentQuantity }
+			: { planId: row.planId, regionId: target.regionId };
+	});
+}
+
+/** The plans as written for the cluster's current capacity, in the same shape the schedule sends. */
+export function currentRegionPlans(rows: readonly RegionRow[]): ScheduledRegionPlan[] {
+	return regionPlansFor(rows, rows.map(currentTarget));
+}

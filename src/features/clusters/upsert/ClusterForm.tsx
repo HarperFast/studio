@@ -31,14 +31,13 @@ import { pluralize } from '@/lib/pluralize';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
 import { stringsShareAPrefix } from '@/lib/string/stringsShareAPrefix';
 import { toKebabCase } from '@/lib/string/to-kebab-case';
-import { isPositive } from '@/lib/types/isPositive';
 import { invalidateEntityQueries } from '@/react-query/invalidateEntityQueries';
 import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { Server } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -46,17 +45,12 @@ import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
+import { clusterTotalPrice, monthlyPrice, planTermMonths } from './lib/clusterPrice';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
-import {
-	buildRegionLookup,
-	isOrganizationRegionId,
-	MIN_CLUSTER_INSTANCES,
-	planBlocks,
-	regionCohortKey,
-} from './lib/regionLookup';
+import { buildRegionLookup, isOrganizationRegionId, MIN_CLUSTER_INSTANCES, regionCohortKey } from './lib/regionLookup';
 import { PriceDisplay } from './PriceDisplay';
 import { specifiedAbbreviatedName, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
@@ -106,6 +100,8 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
+	/** Beside the save control: what saving does to a scheduled scale-up. */
+	scheduleNotice?: ReactNode;
 }
 
 export function ClusterForm({
@@ -138,6 +134,7 @@ export function ClusterForm({
 	startOffOnBilling,
 	keepPlanRequested = false,
 	currentInstances = [],
+	scheduleNotice,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -789,22 +786,14 @@ export function ClusterForm({
 		}
 	}, [form, regionLookup]);
 
-	const totalPrice = !selectedPlan?.priceUsd
-		? 0
-		: selectedDeploymentType === 'self-hosted'
-		? selectedInstances.length * selectedPlan.priceUsd
-		: selectedRegionPlans.reduce((total, entry) => {
-			const region = regionLookup.get(entry.regionId);
-			if (!region) {
-				return total;
-			}
-			return total + (region.kind === 'organization'
-				? selectedPlan.priceUsd * planBlocks(region, entry.quantity)
-				: selectedPlan.priceUsd * region.instanceCount / 2);
-		}, 0);
-
-	const expirationMonths = selectedPlan?.planLimits?.expirationMonths;
-	const termMonths = isPositive(expirationMonths) && expirationMonths < 1000 ? expirationMonths : undefined;
+	const totalPrice = clusterTotalPrice(
+		selectedPlan,
+		selectedDeploymentType === 'self-hosted',
+		selectedInstances.length,
+		selectedRegionPlans,
+		regionLookup,
+	);
+	const termMonths = planTermMonths(selectedPlan);
 	// central-manager keeps a plan only for the exact instance set the cluster already runs.
 	const instanceKey = (instance: UpsertClusterSchemaType['instances'][number]) =>
 		`${instance.fqdn}:${instance.port || defaultOperationsApiPort}:${instance.secure}`;
@@ -824,7 +813,7 @@ export function ClusterForm({
 	);
 	const coveredByGrant = coveredByComp && !keepPlanFrom;
 	const paidPlanStarts = paidPlanStartsAt(currentGrant);
-	const monthlyPrice = termMonths ? totalPrice / termMonths : totalPrice;
+	const monthlyPriceOfPlan = monthlyPrice(totalPrice, termMonths);
 
 	const onStartSaving = useCallback(({
 		creating,
@@ -1106,7 +1095,7 @@ export function ClusterForm({
 							: totalPrice > 0
 							? (
 								<span className="inline-flex items-baseline gap-1 tabular-nums">
-									<PriceDisplay price={monthlyPrice} />
+									<PriceDisplay price={monthlyPriceOfPlan} />
 									{!!termMonths && (
 										<span className="text-base font-normal text-muted-foreground">
 											/mo
@@ -1224,6 +1213,7 @@ export function ClusterForm({
 									totalPrice={totalPrice}
 									isEnterprise={isEnterprise}
 									cloudProvider={cloudProvider}
+									scheduleNotice={scheduleNotice}
 								/>
 							</form>
 						</>

@@ -1,0 +1,406 @@
+import { MAX_REGION_PLAN_QUANTITY, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
+import {
+	ScaleSchedule,
+	ScaleScheduleLimits,
+	ScaleScheduleRead,
+	ScheduledRegionPlan,
+} from '@/integrations/api/cluster/scaleSchedule';
+import { pluralize } from '@/lib/pluralize';
+import { formatZonedDateTime, hoursToMs, resolveWallTime, WallTime, zonedWallTime } from '@/lib/zonedTime';
+import { z } from 'zod';
+import {
+	atLeastCurrent,
+	currentTarget,
+	regionPlansFor,
+	RegionRow,
+	RegionTarget,
+	targetChanged,
+	targetInstances,
+	targetsFromPlans,
+} from './regionCapacity';
+import { statusHeader } from './scheduleText';
+
+export type ScheduleFormMode = 'create' | 'edit' | 'replan';
+
+export const ScheduleFormSchema = z.object({
+	capacityNeededBy: z.string(),
+	capacityOccurrence: z.enum(['', 'first', 'second']),
+	afterBusyPeriod: z.enum(['', 'scale-down', 'keep']),
+	scaleDownAt: z.string(),
+	scaleDownOccurrence: z.enum(['', 'first', 'second']),
+	targets: z.array(z.object({ key: z.string(), regionId: z.string(), quantity: z.number().optional() })),
+	acknowledged: z.boolean(),
+});
+
+export type ScheduleFormValues = z.infer<typeof ScheduleFormSchema>;
+export type Occurrence = ScheduleFormValues['capacityOccurrence'];
+
+export interface ScheduleTimes {
+	capacityNeededBy: string;
+	scaleDownAt: string | null;
+}
+
+export interface ScheduleWriteBody extends ScheduleTimes {
+	regionPlans: ScheduledRegionPlan[];
+}
+
+/** The instant a wall time names in the zone, once a repeated one has its occurrence picked; else `undefined`. */
+export function chosenInstant(wall: WallTime, occurrence: Occurrence, timeZone: string): number | undefined {
+	const resolved = resolveWallTime(wall, timeZone);
+	if (resolved.kind === 'exact') { return resolved.instant; }
+	if (resolved.kind === 'repeated' && occurrence) {
+		return occurrence === 'first' ? resolved.first : resolved.second;
+	}
+	return undefined;
+}
+
+/** A saved instant as the form shows it: its wall time in the zone and, for a repeated one, which occurrence it is. */
+export function wallTimeFields(instant: string | null, timeZone: string): { wall: WallTime; occurrence: Occurrence } {
+	const at = instant ? Date.parse(instant) : Number.NaN;
+	if (!Number.isFinite(at)) { return { wall: '', occurrence: '' }; }
+	const wall = zonedWallTime(at, timeZone);
+	const resolved = resolveWallTime(wall, timeZone);
+	if (resolved.kind !== 'repeated') { return { wall, occurrence: '' }; }
+	return { wall, occurrence: Math.abs(at - resolved.first) <= Math.abs(at - resolved.second) ? 'first' : 'second' };
+}
+
+export interface DraftSources {
+	rows: readonly RegionRow[];
+	lookup: RegionLookup;
+	timeZone: string;
+}
+
+export function draftDefaults(
+	mode: ScheduleFormMode,
+	schedule: ScaleSchedule | null,
+	{ rows, lookup, timeZone }: DraftSources,
+): ScheduleFormValues {
+	if (mode === 'create' || !schedule) {
+		return {
+			capacityNeededBy: '',
+			capacityOccurrence: '',
+			afterBusyPeriod: '',
+			scaleDownAt: '',
+			scaleDownOccurrence: '',
+			targets: rows.map(currentTarget),
+			acknowledged: false,
+		};
+	}
+	const capacity = wallTimeFields(schedule.capacityNeededBy, timeZone);
+	const scaleDown = wallTimeFields(schedule.scaleDownAt, timeZone);
+	const planned = targetsFromPlans(rows, schedule.regionPlans, lookup);
+	return {
+		capacityNeededBy: capacity.wall,
+		capacityOccurrence: capacity.occurrence,
+		afterBusyPeriod: schedule.scaleDownAt ? 'scale-down' : 'keep',
+		scaleDownAt: scaleDown.wall,
+		scaleDownOccurrence: scaleDown.occurrence,
+		targets: mode === 'replan' ? atLeastCurrent(rows, planned) : planned,
+		acknowledged: false,
+	};
+}
+
+export interface DraftRules {
+	timeZone: string;
+	limits: ScaleScheduleLimits;
+	now: number;
+	rows: readonly RegionRow[];
+	/** The saved schedule being edited: a capacity time left as it was is not held to the notice again. */
+	saved: ScheduleTimes | null;
+}
+
+export function checkWallTime(
+	ctx: z.RefinementCtx,
+	wall: WallTime,
+	occurrence: Occurrence,
+	field: 'capacityNeededBy' | 'scaleDownAt',
+	occurrenceField: 'capacityOccurrence' | 'scaleDownOccurrence',
+	{ timeZone }: { timeZone: string },
+	missing: string,
+): number | undefined {
+	if (!wall) {
+		ctx.addIssue({ code: 'custom', path: [field], message: missing });
+		return undefined;
+	}
+	const resolved = resolveWallTime(wall, timeZone);
+	if (resolved.kind === 'invalid') {
+		ctx.addIssue({ code: 'custom', path: [field], message: 'Enter a complete date and time.' });
+		return undefined;
+	}
+	if (resolved.kind === 'gap') {
+		ctx.addIssue({
+			code: 'custom',
+			path: [field],
+			message: `This time doesn't exist in ${timeZone}: the clocks go forward over it. Choose another time.`,
+		});
+		return undefined;
+	}
+	if (resolved.kind === 'repeated' && !occurrence) {
+		ctx.addIssue({
+			code: 'custom',
+			path: [occurrenceField],
+			message: `This time happens twice in ${timeZone}: the clocks go back over it. Choose which one you mean.`,
+		});
+		return undefined;
+	}
+	return chosenInstant(wall, occurrence, timeZone);
+}
+
+/** The form's own checks. The control plane enforces the same rules when it saves; these say so before sending. */
+export function refineScheduleDraft(values: ScheduleFormValues, ctx: z.RefinementCtx, rules: DraftRules): void {
+	const { limits, now, rows, saved } = rules;
+	const capacity = checkWallTime(
+		ctx,
+		values.capacityNeededBy,
+		values.capacityOccurrence,
+		'capacityNeededBy',
+		'capacityOccurrence',
+		rules,
+		'Choose when you need the extra capacity.',
+	);
+	const unchanged = capacity !== undefined && saved && Date.parse(saved.capacityNeededBy) === capacity;
+	if (capacity !== undefined && !unchanged && capacity < now + hoursToMs(limits.minNoticeHours)) {
+		ctx.addIssue({
+			code: 'custom',
+			path: ['capacityNeededBy'],
+			message: `Choose a time at least ${pluralize(limits.minNoticeHours, 'hour', 'hours')} from now.`,
+		});
+	}
+	if (!values.afterBusyPeriod) {
+		ctx.addIssue({ code: 'custom', path: ['afterBusyPeriod'], message: 'Choose what happens after the busy period.' });
+	} else if (values.afterBusyPeriod === 'scale-down') {
+		const scaleDown = checkWallTime(
+			ctx,
+			values.scaleDownAt,
+			values.scaleDownOccurrence,
+			'scaleDownAt',
+			'scaleDownOccurrence',
+			rules,
+			'Choose when to start scaling down.',
+		);
+		if (
+			scaleDown !== undefined && capacity !== undefined
+			&& scaleDown < capacity + hoursToMs(limits.minScaleDownGapHours)
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['scaleDownAt'],
+				message: `Start scaling down at least ${
+					pluralize(limits.minScaleDownGapHours, 'hour', 'hours')
+				} after the capacity is needed.`,
+			});
+		}
+	}
+	let grows = false;
+	rows.forEach((row, index) => {
+		const target = values.targets[index];
+		if (row.kind === 'organization') {
+			const quantity = target?.quantity;
+			const message = typeof quantity !== 'number' || !Number.isInteger(quantity)
+				? 'Enter a whole number of units.'
+				: quantity < (row.currentQuantity ?? 1)
+				? `At least ${row.currentQuantity}, the units it has now.`
+				: quantity > MAX_REGION_PLAN_QUANTITY
+				? `At most ${MAX_REGION_PLAN_QUANTITY}.`
+				: undefined;
+			if (message) {
+				ctx.addIssue({ code: 'custom', path: ['targets', index, 'quantity'], message });
+				return;
+			}
+		} else if (targetInstances(row, target) === undefined) {
+			ctx.addIssue({ code: 'custom', path: ['targets', index, 'regionId'], message: 'Choose a tier.' });
+			return;
+		}
+		if ((targetInstances(row, target) ?? 0) > row.currentInstances) {
+			grows = true;
+		}
+	});
+	if (!grows && rows.length) {
+		ctx.addIssue({
+			code: 'custom',
+			path: ['targets', 'root'],
+			message: 'Increase the capacity of at least one region.',
+		});
+	}
+	if (!values.acknowledged) {
+		ctx.addIssue({
+			code: 'custom',
+			path: ['acknowledged'],
+			message: 'Confirm that you understand how the scale-up is billed.',
+		});
+	}
+}
+
+export const ScaleDownFormSchema = ScheduleFormSchema.pick({ scaleDownAt: true, scaleDownOccurrence: true });
+export type ScaleDownFormValues = z.infer<typeof ScaleDownFormSchema>;
+
+/** The scale-down dialog's checks: one time, at least the gap after the saved capacity time. */
+export function refineScaleDownDraft(
+	values: ScaleDownFormValues,
+	ctx: z.RefinementCtx,
+	{ timeZone, limits, capacityNeededBy }: { timeZone: string; limits: ScaleScheduleLimits; capacityNeededBy: string },
+): void {
+	const scaleDown = checkWallTime(
+		ctx,
+		values.scaleDownAt,
+		values.scaleDownOccurrence,
+		'scaleDownAt',
+		'scaleDownOccurrence',
+		{ timeZone },
+		'Choose when to start scaling down.',
+	);
+	if (scaleDown !== undefined && scaleDown < Date.parse(capacityNeededBy) + hoursToMs(limits.minScaleDownGapHours)) {
+		ctx.addIssue({
+			code: 'custom',
+			path: ['scaleDownAt'],
+			message: `Start scaling down at least ${
+				pluralize(limits.minScaleDownGapHours, 'hour', 'hours')
+			} after the capacity is needed.`,
+		});
+	}
+}
+
+/**
+ * What the form sends: UTC instants and the full region plans. A time left as it was sends the saved instant itself,
+ * so an edit to capacity alone never moves it (a minute-precision input would drop its seconds).
+ */
+export function buildScheduleWrite(
+	values: ScheduleFormValues,
+	{ timeZone, rows, saved, savedFields }: {
+		timeZone: string;
+		rows: readonly RegionRow[];
+		saved: ScheduleTimes | null;
+		savedFields: ScheduleFormValues | null;
+	},
+): ScheduleWriteBody {
+	const instant = (
+		wall: WallTime,
+		occurrence: Occurrence,
+		savedWall: WallTime | undefined,
+		savedOccurrence: Occurrence | undefined,
+		savedInstant: string | null | undefined,
+	) => {
+		if (savedInstant && wall === savedWall && occurrence === savedOccurrence) { return savedInstant; }
+		const at = chosenInstant(wall, occurrence, timeZone);
+		if (at === undefined) { throw new Error('The schedule draft has a time that names no single instant.'); }
+		return new Date(at).toISOString();
+	};
+	return {
+		capacityNeededBy: instant(
+			values.capacityNeededBy,
+			values.capacityOccurrence,
+			savedFields?.capacityNeededBy,
+			savedFields?.capacityOccurrence,
+			saved?.capacityNeededBy,
+		),
+		scaleDownAt: values.afterBusyPeriod === 'scale-down'
+			? instant(
+				values.scaleDownAt,
+				values.scaleDownOccurrence,
+				savedFields?.scaleDownAt,
+				savedFields?.scaleDownOccurrence,
+				saved?.scaleDownAt,
+			)
+			: null,
+		regionPlans: regionPlansFor(rows, values.targets),
+	};
+}
+
+export function sameInstant(a: string | null, b: string | null): boolean {
+	if (!a || !b) { return !a && !b; }
+	return Date.parse(a) === Date.parse(b);
+}
+
+function planKey(plan: ScheduledRegionPlan): string {
+	return `${plan.regionId}\u0000${plan.planId}\u0000${plan.quantity ?? ''}`;
+}
+
+export function samePlans(a: readonly ScheduledRegionPlan[], b: readonly ScheduledRegionPlan[]): boolean {
+	const left = a.map(planKey).sort();
+	const right = b.map(planKey).sort();
+	return left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+/** Whether a schedule read back holds exactly what a write sent: the only proof an unanswered write landed. */
+export function scheduleHolds(schedule: ScaleSchedule | null, sent: ScheduleWriteBody): boolean {
+	return !!schedule
+		&& sameInstant(schedule.capacityNeededBy, sent.capacityNeededBy)
+		&& sameInstant(schedule.scaleDownAt, sent.scaleDownAt)
+		&& samePlans(schedule.regionPlans, sent.regionPlans);
+}
+
+/** Whether a read still shows the schedule a write was made against, untouched. */
+export function stillAt(read: ScaleScheduleRead, base: ScaleSchedule | null): boolean {
+	if (!base) { return read.schedule === null; }
+	return read.schedule?.id === base.id && read.schedule.revision === base.revision;
+}
+
+/** What changed between two reads of a schedule, as lines a person can check. */
+export function describeScheduleChanges(
+	before: ScaleSchedule | null,
+	after: ScaleSchedule | null,
+	timeZone: string,
+): string[] {
+	if (!after) { return ['The schedule was cancelled or removed.']; }
+	if (!before || before.id !== after.id) { return ['This cluster now has a different scaling schedule.']; }
+	const time = (value: string | null) => (value ? formatZonedDateTime(value, timeZone) : 'none');
+	const changes: string[] = [];
+	if (before.status !== after.status) {
+		changes.push(`Status: ${statusHeader(before.status)} → ${statusHeader(after.status)}`);
+	}
+	if (!sameInstant(before.capacityNeededBy, after.capacityNeededBy)) {
+		changes.push(`Capacity needed by: ${time(before.capacityNeededBy)} → ${time(after.capacityNeededBy)}`);
+	}
+	if (!sameInstant(before.scaleDownAt, after.scaleDownAt)) {
+		changes.push(`Planned scale-down start: ${time(before.scaleDownAt)} → ${time(after.scaleDownAt)}`);
+	}
+	for (const region of after.regions) {
+		const previous = before.regions.find((candidate) => candidate.regionId === region.regionId);
+		if (previous && previous.target !== region.target) {
+			changes.push(
+				`Capacity after scale-up in ${region.region}: ${pluralize(previous.target, 'instance', 'instances')} → ${
+					pluralize(region.target, 'instance', 'instances')
+				}`,
+			);
+		}
+	}
+	if (!changes.length && !samePlans(before.regionPlans, after.regionPlans)) {
+		changes.push('The planned capacity changed.');
+	}
+	return changes.length ? changes : ['Its details were saved again.'];
+}
+
+function sameTarget(a: RegionTarget | undefined, b: RegionTarget | undefined): boolean {
+	return a?.regionId === b?.regionId && a?.quantity === b?.quantity;
+}
+
+/**
+ * The draft moved onto a newer read: what the person changed stays theirs, and everything they left as it was takes
+ * the newer value, so saving can't silently undo someone else's change. The acknowledgement starts over.
+ */
+export function rebaseDraft(
+	draft: ScheduleFormValues,
+	oldDefaults: ScheduleFormValues,
+	newDefaults: ScheduleFormValues,
+): ScheduleFormValues {
+	const capacityUntouched = draft.capacityNeededBy === oldDefaults.capacityNeededBy
+		&& draft.capacityOccurrence === oldDefaults.capacityOccurrence;
+	const scaleDownUntouched = draft.afterBusyPeriod === oldDefaults.afterBusyPeriod
+		&& draft.scaleDownAt === oldDefaults.scaleDownAt
+		&& draft.scaleDownOccurrence === oldDefaults.scaleDownOccurrence;
+	return {
+		capacityNeededBy: capacityUntouched ? newDefaults.capacityNeededBy : draft.capacityNeededBy,
+		capacityOccurrence: capacityUntouched ? newDefaults.capacityOccurrence : draft.capacityOccurrence,
+		afterBusyPeriod: scaleDownUntouched ? newDefaults.afterBusyPeriod : draft.afterBusyPeriod,
+		scaleDownAt: scaleDownUntouched ? newDefaults.scaleDownAt : draft.scaleDownAt,
+		scaleDownOccurrence: scaleDownUntouched ? newDefaults.scaleDownOccurrence : draft.scaleDownOccurrence,
+		targets: draft.targets.map((target, index) =>
+			sameTarget(target, oldDefaults.targets[index]) ? newDefaults.targets[index] ?? target : target
+		),
+		acknowledged: false,
+	};
+}
+
+export function anyTargetChanged(rows: readonly RegionRow[], targets: readonly RegionTarget[]): boolean {
+	return rows.some((row, index) => targetChanged(row, targets[index]));
+}

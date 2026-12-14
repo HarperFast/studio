@@ -9,6 +9,7 @@ import { getOrganizationRegionsQueryOptions } from '@/features/admin/organizatio
 import { ClusterPageLayout } from '@/features/cluster/components/ClusterPageLayout';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { getPlanTypesOptions } from '@/features/cluster/queries/getPlanTypesQuery';
+import { ScheduledScaleUpEditorNotice } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { describeGrantExpiry, HOBBYIST_UPGRADE, KEEP_PLAN_UPGRADE } from '@/features/clusters/lib/grantExpiry';
 import { getHarperVersionsOptions, HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { getRegionLocationsOptions } from '@/features/clusters/queries/getRegionLocationsQuery';
@@ -476,6 +477,7 @@ export function UpsertCluster() {
 				currentInstances={instanceRows(cluster?.instances)}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
+				scheduleNotice={clusterId && mode !== 'version' && <ScheduledScaleUpEditorNotice cluster={currentCluster} />}
 			/>
 		</UpsertClusterLayout>
 	);

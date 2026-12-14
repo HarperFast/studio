@@ -1,0 +1,383 @@
+// The control plane's scheduled-scaling routes (HarperFast/studio#2248). They are not released and not in the
+// generated API description, so this file writes them out from the issue's working contract. Every route path and
+// wire field name lives here, and only here: the rest of Studio reads the parsed model below, so renaming a route or
+// a field is an edit to this file alone.
+import { apiClient } from '@/config/apiClient';
+import { errorText } from '@/lib/errorText';
+import { isAxiosError } from 'axios';
+
+const schedulePath = (clusterId: string) => `/ClusterScaleSchedule/${encodeURIComponent(clusterId)}`;
+const ADMIN_LIST_PATH = '/Admin/ScaleSchedule';
+
+export const SCALE_SCHEDULE_STATUSES = [
+	'scheduled',
+	'scale-up-due',
+	'scaling-up',
+	'scaled-up',
+	'scale-down-due',
+	'scaling-down',
+	'done',
+	'failed',
+	'cancelled',
+] as const;
+export type ScaleScheduleStatus = (typeof SCALE_SCHEDULE_STATUSES)[number];
+
+export const SCALE_SCHEDULE_ATTENTION_KINDS = ['needs-replan', 'may-not-complete', 'failed'] as const;
+export type ScaleScheduleAttentionKind = (typeof SCALE_SCHEDULE_ATTENTION_KINDS)[number];
+
+export const SCALE_SCHEDULE_ACTIONS = [
+	'edit',
+	'cancel',
+	'changeScaleDown',
+	'removeScaleDown',
+	'scheduleScaleDown',
+] as const;
+export type ScaleScheduleActionName = (typeof SCALE_SCHEDULE_ACTIONS)[number];
+
+export interface ScaleScheduleLimits {
+	minNoticeHours: number;
+	leadHours: number;
+	minScaleDownGapHours: number;
+}
+
+export interface ScaleScheduleAction {
+	allowed: boolean;
+	reason: string | null;
+}
+
+/** A region plan as the cluster stores it; `quantity` only ever on an organization region. */
+export interface ScheduledRegionPlan {
+	planId: string;
+	regionId: string;
+	quantity?: number;
+}
+
+/** One region's size, in instances, before the scale-up, after it, and after the scale-down. */
+export interface ScaleScheduleRegion {
+	regionId: string;
+	region: string;
+	before: number;
+	target: number;
+	after: number;
+}
+
+export interface ScaleScheduleAttention {
+	/** One of {@link SCALE_SCHEDULE_ATTENTION_KINDS}, or a kind this Studio doesn't know yet. */
+	kind: string;
+	/** Which phase failed: `scale-up` or `scale-down`. */
+	phase: string | null;
+	message: string;
+}
+
+export interface ScaleSchedule {
+	id: string;
+	revision: number;
+	/** One of {@link SCALE_SCHEDULE_STATUSES}, or a status this Studio doesn't know yet. */
+	status: string;
+	capacityNeededBy: string;
+	scaleUpStartsAt: string;
+	scaleDownAt: string | null;
+	scaleUpAppliedAt: string | null;
+	scaleDownAppliedAt: string | null;
+	cancelledAt: string | null;
+	/** The cluster's full region plans after the scale-up. */
+	regionPlans: ScheduledRegionPlan[];
+	/** The region plans the scale-down returns to. */
+	basePlans: ScheduledRegionPlan[];
+	regions: ScaleScheduleRegion[];
+	attention: ScaleScheduleAttention | null;
+	actions: Record<ScaleScheduleActionName, ScaleScheduleAction>;
+}
+
+export interface ScaleScheduleRead {
+	limits: ScaleScheduleLimits;
+	/** `null` when the cluster has no schedule. */
+	schedule: ScaleSchedule | null;
+}
+
+export interface ScaleScheduleCreate {
+	capacityNeededBy: string;
+	/** `null` keeps the added capacity: no scale-down is sent. */
+	scaleDownAt: string | null;
+	regionPlans: ScheduledRegionPlan[];
+}
+
+export interface ScaleScheduleChange {
+	revision: number;
+	capacityNeededBy?: string;
+	/** `null` removes the scale-down. */
+	scaleDownAt?: string | null;
+	regionPlans?: ScheduledRegionPlan[];
+}
+
+export const SCALE_SCHEDULE_FIT_STATUSES = ['fits', 'insufficient', 'needs-scale-down', 'unknown'] as const;
+
+export interface AdminScaleSchedule {
+	organizationId: string;
+	organizationName: string | null;
+	clusterId: string;
+	clusterName: string | null;
+	schedule: ScaleSchedule;
+	fit: {
+		/** One of {@link SCALE_SCHEDULE_FIT_STATUSES}, or one this Studio doesn't know yet. */
+		status: string;
+		checkedAt: string | null;
+		/** The control plane's own judgement that the last check is too old to trust. */
+		stale: boolean;
+		regionId: string | null;
+		region: string | null;
+		/** Other clusters whose scheduled scale-downs this fit counts on. */
+		reliesOn: Array<{ clusterId: string; organizationId: string | null; clusterName: string | null }>;
+	};
+	lastFailure: { at: string | null; message: string } | null;
+}
+
+/** The control plane answered with something this Studio can't read as a schedule. */
+export class ScaleScheduleParseError extends Error {
+	constructor(message: string) {
+		super(`The control plane's schedule couldn't be read: ${message}`);
+		this.name = 'ScaleScheduleParseError';
+	}
+}
+
+type Wire = Record<string, unknown>;
+
+function asObject(value: unknown, what: string): Wire {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) {
+		throw new ScaleScheduleParseError(`${what} is missing`);
+	}
+	return value as Wire;
+}
+
+function asString(value: unknown, what: string): string {
+	if (typeof value !== 'string' || !value) {
+		throw new ScaleScheduleParseError(`${what} is missing`);
+	}
+	return value;
+}
+
+function asOptionalString(value: unknown): string | null {
+	return typeof value === 'string' && value ? value : null;
+}
+
+function asNumber(value: unknown, what: string): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		throw new ScaleScheduleParseError(`${what} is not a number`);
+	}
+	return value;
+}
+
+function asInstant(value: unknown, what: string): string {
+	const text = asString(value, what);
+	if (Number.isNaN(Date.parse(text))) {
+		throw new ScaleScheduleParseError(`${what} is not a time`);
+	}
+	return text;
+}
+
+function asOptionalInstant(value: unknown, what: string): string | null {
+	return value == null ? null : asInstant(value, what);
+}
+
+function parseRegionPlans(value: unknown, what: string): ScheduledRegionPlan[] {
+	if (!Array.isArray(value)) { return []; }
+	return value.map((entry, index) => {
+		const plan = asObject(entry, `${what}[${index}]`);
+		const quantity = plan.quantity;
+		return {
+			planId: asString(plan.planId, `${what}[${index}].planId`),
+			regionId: asString(plan.regionId, `${what}[${index}].regionId`),
+			...(typeof quantity === 'number' ? { quantity } : {}),
+		};
+	});
+}
+
+function parseActions(value: unknown): Record<ScaleScheduleActionName, ScaleScheduleAction> {
+	const actions = value && typeof value === 'object' ? value as Wire : {};
+	const parsed = {} as Record<ScaleScheduleActionName, ScaleScheduleAction>;
+	for (const name of SCALE_SCHEDULE_ACTIONS) {
+		const action = actions[name] && typeof actions[name] === 'object' ? actions[name] as Wire : {};
+		// Fails closed: an action the read doesn't grant in so many words is not offered.
+		parsed[name] = { allowed: action.allowed === true, reason: asOptionalString(action.reason) };
+	}
+	return parsed;
+}
+
+function parseSchedule(value: unknown): ScaleSchedule {
+	const schedule = asObject(value, 'the schedule');
+	const attention = schedule.attention == null ? null : asObject(schedule.attention, 'attention');
+	return {
+		id: asString(schedule.id, 'id'),
+		revision: asNumber(schedule.revision, 'revision'),
+		status: asString(schedule.status, 'status'),
+		capacityNeededBy: asInstant(schedule.capacityNeededBy, 'capacityNeededBy'),
+		scaleUpStartsAt: asInstant(schedule.scaleUpStartsAt, 'scaleUpStartsAt'),
+		scaleDownAt: asOptionalInstant(schedule.scaleDownAt, 'scaleDownAt'),
+		scaleUpAppliedAt: asOptionalInstant(schedule.scaleUpAppliedAt, 'scaleUpAppliedAt'),
+		scaleDownAppliedAt: asOptionalInstant(schedule.scaleDownAppliedAt, 'scaleDownAppliedAt'),
+		cancelledAt: asOptionalInstant(schedule.cancelledAt, 'cancelledAt'),
+		regionPlans: parseRegionPlans(schedule.regionPlans, 'regionPlans'),
+		basePlans: parseRegionPlans(schedule.basePlans, 'basePlans'),
+		regions: (Array.isArray(schedule.regions) ? schedule.regions : []).map((entry, index) => {
+			const region = asObject(entry, `regions[${index}]`);
+			return {
+				regionId: asString(region.regionId, `regions[${index}].regionId`),
+				region: asOptionalString(region.region) ?? asString(region.regionId, `regions[${index}].regionId`),
+				before: asNumber(region.before, `regions[${index}].before`),
+				target: asNumber(region.target, `regions[${index}].target`),
+				after: asNumber(region.after, `regions[${index}].after`),
+			};
+		}),
+		attention: attention && {
+			kind: asString(attention.kind, 'attention.kind'),
+			phase: asOptionalString(attention.phase),
+			message: asOptionalString(attention.message) ?? '',
+		},
+		actions: parseActions(schedule.actions),
+	};
+}
+
+export function parseScaleScheduleRead(body: unknown): ScaleScheduleRead {
+	const read = asObject(body, 'the response');
+	const limits = asObject(read.limits, 'limits');
+	return {
+		limits: {
+			minNoticeHours: asNumber(limits.minNoticeHours, 'limits.minNoticeHours'),
+			leadHours: asNumber(limits.leadHours, 'limits.leadHours'),
+			minScaleDownGapHours: asNumber(limits.minScaleDownGapHours, 'limits.minScaleDownGapHours'),
+		},
+		schedule: read.schedule == null ? null : parseSchedule(read.schedule),
+	};
+}
+
+export function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
+	if (!Array.isArray(body)) {
+		throw new ScaleScheduleParseError('the list is missing');
+	}
+	return body.map((entry, index) => {
+		const row = asObject(entry, `row ${index}`);
+		const fit = row.fit && typeof row.fit === 'object' ? row.fit as Wire : {};
+		const lastFailure = row.lastFailure && typeof row.lastFailure === 'object' ? row.lastFailure as Wire : null;
+		return {
+			organizationId: asString(row.organizationId, `row ${index} organizationId`),
+			organizationName: asOptionalString(row.organizationName),
+			clusterId: asString(row.clusterId, `row ${index} clusterId`),
+			clusterName: asOptionalString(row.clusterName),
+			schedule: parseSchedule(row.schedule),
+			fit: {
+				status: asOptionalString(fit.status) ?? 'unknown',
+				checkedAt: asOptionalString(fit.checkedAt),
+				stale: fit.stale === true,
+				regionId: asOptionalString(fit.regionId),
+				region: asOptionalString(fit.region),
+				reliesOn: (Array.isArray(fit.reliesOn) ? fit.reliesOn : []).flatMap((other) => {
+					const cluster = other && typeof other === 'object' ? other as Wire : {};
+					const clusterId = asOptionalString(cluster.clusterId);
+					return clusterId
+						? [{
+							clusterId,
+							organizationId: asOptionalString(cluster.organizationId),
+							clusterName: asOptionalString(cluster.clusterName),
+						}]
+						: [];
+				}),
+			},
+			lastFailure: lastFailure
+				? { at: asOptionalString(lastFailure.at), message: asOptionalString(lastFailure.message) ?? '' }
+				: null,
+		};
+	});
+}
+
+export async function getScaleSchedule(clusterId: string): Promise<ScaleScheduleRead> {
+	const { data } = await apiClient.get(schedulePath(clusterId) as never);
+	return parseScaleScheduleRead(data);
+}
+
+export async function createScaleSchedule(clusterId: string, create: ScaleScheduleCreate): Promise<ScaleScheduleRead> {
+	const body = {
+		capacityNeededBy: create.capacityNeededBy,
+		...(create.scaleDownAt ? { scaleDownAt: create.scaleDownAt } : {}),
+		regionPlans: create.regionPlans,
+	};
+	const { data } = await apiClient.post(schedulePath(clusterId) as never, body);
+	return parseScaleScheduleRead(data);
+}
+
+export async function changeScaleSchedule(clusterId: string, change: ScaleScheduleChange): Promise<ScaleScheduleRead> {
+	const body = {
+		revision: change.revision,
+		...(change.capacityNeededBy !== undefined ? { capacityNeededBy: change.capacityNeededBy } : {}),
+		...(change.scaleDownAt !== undefined ? { scaleDownAt: change.scaleDownAt } : {}),
+		...(change.regionPlans !== undefined ? { regionPlans: change.regionPlans } : {}),
+	};
+	const { data } = await apiClient.patch(schedulePath(clusterId) as never, body);
+	return parseScaleScheduleRead(data);
+}
+
+/** `null` when the control plane answers the cancel with no body; the caller reads the schedule again. */
+export async function cancelScaleSchedule(clusterId: string, revision: number): Promise<ScaleScheduleRead | null> {
+	// TypedAxios types a DELETE body as `never`; the contract sends the revision read in one.
+	const { data } = await apiClient.delete(schedulePath(clusterId) as never, { data: { revision } as never });
+	return data == null || data === '' ? null : parseScaleScheduleRead(data);
+}
+
+export async function listAdminScaleSchedules(): Promise<AdminScaleSchedule[]> {
+	const { data } = await apiClient.get(ADMIN_LIST_PATH as never);
+	return parseAdminScaleSchedules(data);
+}
+
+export const SCALE_SCHEDULE_REFUSAL_CODES = [
+	'notice-too-short',
+	'scale-down-gap-too-short',
+	'nothing-grows',
+	'region-shrinks',
+	'does-not-fit',
+	'schedule-exists',
+	'stale-revision',
+	'cluster-busy',
+	'cluster-not-schedulable',
+] as const;
+export type ScaleScheduleRefusalCode = (typeof SCALE_SCHEDULE_REFUSAL_CODES)[number];
+
+/** The parts of a write the refusal can concern. */
+export type ScaleScheduleField = 'capacityNeededBy' | 'scaleDownAt' | 'regionPlans' | 'revision';
+
+const REFUSAL_FIELDS: Record<string, ScaleScheduleField> = {
+	capacityNeededBy: 'capacityNeededBy',
+	scaleDownAt: 'scaleDownAt',
+	regionPlans: 'regionPlans',
+	revision: 'revision',
+};
+
+export interface ScaleScheduleRefusal {
+	/** A {@link ScaleScheduleRefusalCode}, or a code this Studio doesn't know (then `message` is what to show). */
+	code: string | null;
+	field: ScaleScheduleField | null;
+	/** The region a region-specific refusal names. */
+	regionId: string | null;
+	/** The limit the write crossed, where the refusal gives one. */
+	bound: number | string | null;
+	/** The control plane's own sentence. */
+	message: string | null;
+}
+
+/** The control plane's refusal of a schedule write, or `null` for a failure that isn't one (a 5xx, no answer). */
+export function readScaleScheduleRefusal(error: unknown): ScaleScheduleRefusal | null {
+	if (!isAxiosError(error)) { return null; }
+	const status = error.response?.status;
+	if (typeof status !== 'number' || status < 400 || status >= 500) { return null; }
+	const data = error.response?.data;
+	const body = data && typeof data === 'object' ? data as Wire : {};
+	const field = typeof body.field === 'string' ? body.field.split('.')[0] : undefined;
+	const bound = typeof body.bound === 'number' || typeof body.bound === 'string' ? body.bound : null;
+	return {
+		code: asOptionalString(body.code),
+		field: field ? REFUSAL_FIELDS[field] ?? null : null,
+		regionId: asOptionalString(body.regionId),
+		bound,
+		message: typeof data === 'string'
+			? data || null
+			: errorText(body.title) ?? errorText(body.message) ?? errorText(body.error) ?? null,
+	};
+}
