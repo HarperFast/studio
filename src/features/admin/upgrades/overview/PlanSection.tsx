@@ -400,10 +400,15 @@ function CyclesTable({ cycles, window, month, now }: {
 												<TableCell className={columnClass({ wrap: 'name' })}>
 													<WrappedText narrow>
 														{cycle.organizationId
-															? <OrganizationRef organizationId={cycle.organizationId} showId={false} />
+															? (
+																<OrganizationRef
+																	organizationId={cycle.organizationId}
+																	showId={!cycle.id.includes(cycle.organizationId)}
+																/>
+															)
 															: <span className="block">Free tier</span>}
-														<IdLine id={cycle.id} />
 													</WrappedText>
+													<IdLine id={cycle.id} />
 												</TableCell>
 												<TableCell className={columnClass({})}>
 													<span className="flex flex-wrap gap-1">

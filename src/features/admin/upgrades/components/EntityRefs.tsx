@@ -39,7 +39,7 @@ function useOrganizationNamesQuery(organizationId: string | null | undefined, { 
 const useOrganizationNames = (organizationId: string | null | undefined) =>
 	useOrganizationNamesQuery(organizationId).organization;
 
-/** `showId: false` where the row already shows an id that contains this one. */
+/** `showId: false` where the row already shows an id containing this one. */
 export function OrganizationRef({ organizationId, showId = true }: { organizationId: string; showId?: boolean }) {
 	const organization = useOrganizationNames(organizationId);
 	if (organization === undefined) {
