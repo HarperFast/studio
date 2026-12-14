@@ -12,7 +12,6 @@ export interface LevelMapping {
 
 export interface ClusterAlertPolicy {
 	holdMinutes: number;
-	/** The statuses the cluster's code reports with `logger.status()`. */
 	application: LevelMapping;
 	healthChecks: LevelMapping;
 	/** What every serving instance's availability reading Unavailable raises. */

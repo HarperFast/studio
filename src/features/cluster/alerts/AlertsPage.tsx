@@ -133,7 +133,8 @@ function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 		setSeen(policy);
 		if (!dirty && differs(policy, draft.base)) { setDraft(draftOf(policy)); }
 	}
-	const changedElsewhere = differs(policy, draft.base) && !samePolicy(next, policy);
+	// A save of one's own still waiting behind an earlier one is not someone else's change.
+	const changedElsewhere = !isPending && differs(policy, draft.base) && !samePolicy(next, policy);
 	const disabled = !canUpdate || isPending;
 	const edit = (policyEdit: Partial<ClusterAlertPolicy>) =>
 		setDraft({ ...draft, policy: { ...draft.policy, ...policyEdit } });

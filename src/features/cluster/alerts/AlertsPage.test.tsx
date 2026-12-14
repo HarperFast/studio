@@ -234,7 +234,6 @@ describe('AlertsPage', () => {
 	it('sends a save only once the one before it answered, so an older answer cannot land last', async () => {
 		let answerFirst: ((value: { data: ClusterAlertPolicyView }) => void) | undefined;
 		put.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)));
-		put.mockResolvedValueOnce({ data: customized({ holdMinutes: 20 }, 'T2') });
 		const client = renderPage();
 		await screen.findByText('Defaults');
 		fireEvent.change(holdInput(), { target: { value: '10' } });
@@ -251,8 +250,12 @@ describe('AlertsPage', () => {
 		fireEvent.click(saveButton());
 		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 		expect(put).toHaveBeenCalledTimes(1);
+		let answerSecond: ((value: { data: ClusterAlertPolicyView }) => void) | undefined;
+		put.mockImplementationOnce(() => new Promise((resolve) => (answerSecond = resolve)));
 		await act(async () => answerFirst?.({ data: customized({ holdMinutes: 10 }, 'T1') }));
 		await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+		expect(screen.queryByText('Someone else changed these settings')).toBeNull();
+		await act(async () => answerSecond?.({ data: customized({ holdMinutes: 20 }, 'T2') }));
 		await waitFor(() => expect(client.getQueryData<ClusterAlertPolicyView>(POLICY_KEY)?.holdMinutes).toBe(20));
 		expect(holdInput().value).toBe('20');
 	});
