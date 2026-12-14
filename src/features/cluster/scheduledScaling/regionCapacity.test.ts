@@ -8,6 +8,7 @@ import {
 	targetChanged,
 	targetInstances,
 	targetsFromPlans,
+	unplacedPlans,
 } from './regionCapacity';
 import { clusterPlans, lookup } from './testFixtures';
 
@@ -86,6 +87,14 @@ describe('targets', () => {
 			{ key: 'US East', regionId: 'us-lowest' },
 			{ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 4 },
 		]);
+	});
+
+	it('names planned regions a draft could not carry', () => {
+		expect(unplacedPlans(rows, [
+			{ planId: 'p', regionId: 'us-lower' },
+			{ planId: 'p', regionId: 'retired' },
+			{ planId: 'p', regionId: 'eu-low' },
+		], lookup)).toEqual(['retired', 'eu-low']);
 	});
 
 	it('sends every region, a catalog plan without units', () => {

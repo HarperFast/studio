@@ -4,7 +4,7 @@ import {
 	ScaleScheduleRead,
 	ScaleScheduleRefusal,
 } from '@/integrations/api/cluster/scaleSchedule';
-import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
 import { describeError } from '@/react-query/queryClient';
 import { stillAt } from './scheduleDraft';
 
@@ -48,7 +48,7 @@ export async function settleScheduleWrite(
 		if (refusal) {
 			return { kind: 'refused', refusal };
 		}
-		if (!isUnansweredWrite(error)) {
+		if (!isUnknownWriteOutcome(error)) {
 			return { kind: 'failed', message: describeError(error).message };
 		}
 		let read: ScaleScheduleRead;

@@ -6,6 +6,7 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormMessage } from '@/components/ui/form/FormMessage';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { regionCohortKey, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { ScaleScheduleLimits, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
@@ -22,6 +23,7 @@ import { DescribedRefusal, describeScheduleRefusal } from './describeScheduleRef
 import { scaleScheduleQueryOptions, useScaleScheduleWrite } from './queries';
 import { formatRate, monthlyRate } from './rates';
 import {
+	buildRegionRows,
 	changedFirst,
 	currentRegionPlans,
 	regionPlansFor,
@@ -34,10 +36,12 @@ import {
 	buildScheduleWrite,
 	chosenInstant,
 	describeScheduleChanges,
+	draftConflicts,
 	draftDefaults,
 	DraftRules,
 	rebaseDraft,
 	refineScheduleDraft,
+	samePlans,
 	ScheduleFormMode,
 	ScheduleFormSchema,
 	ScheduleFormValues,
@@ -61,7 +65,9 @@ const SUBMIT_LABELS: Record<ScheduleFormMode, string> = {
 };
 
 type Outcome =
-	| { kind: 'stale'; changes: string[]; unanswered: boolean }
+	| { kind: 'stale'; changes: string[]; conflicts: string[]; unanswered: boolean }
+	/** The cluster's own capacity moved under the draft, whose full region plans would undo or miss it. */
+	| { kind: 'capacity-moved' }
 	/** The schedule this draft edits is gone or was replaced: it can't be saved over. */
 	| { kind: 'gone'; changes: string[]; unanswered: boolean }
 	| { kind: 'unconfirmed' }
@@ -158,10 +164,9 @@ function ReviewBlock({ rows, order, values, limits, timeZone, displayZone, rates
 }
 
 /**
- * The schedule form, one page top to bottom: timing, regional changes, then the review, the billing rule and the
- * acknowledgement directly above the button. It is opened from a read and never reset by a later one: a poll can't
- * undo a draft. Before sending it reads the schedule again, so the limits are current and a schedule that moved is
- * reviewed first.
+ * Opened from a read and never reset by a later one, so a poll can't undo a draft. Before sending it reads the
+ * schedule and the cluster again: the limits are then current, and a schedule or capacity that moved is reviewed
+ * rather than written over.
  */
 export function ScheduleForm({
 	mode,
@@ -249,6 +254,14 @@ export function ScheduleForm({
 	const [focusRequest, setFocusRequest] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const inFlight = useRef(false);
+	// A send that outlives the page is a billable change nobody is looking at.
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
 	const values = useWatch({ control: form.control }) as ScheduleFormValues;
 	const capacityInstant = chosenInstant(values.capacityNeededBy, values.capacityOccurrence, timeZone);
@@ -280,7 +293,18 @@ export function ScheduleForm({
 		setFocusRequest((request) => request + 1);
 	};
 
-	const reload = () => queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0 });
+	// `networkMode: 'always'`: offline, the check fails now rather than pausing and sending whenever the network returns.
+	const reload = () =>
+		queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0, networkMode: 'always' });
+	const capacityMoved = async () => {
+		const cluster = await queryClient.fetchQuery({
+			...getClusterInfoQueryOptions(clusterId),
+			staleTime: 0,
+			networkMode: 'always',
+		});
+		const live = buildRegionRows(cluster.plans ?? [], lookup);
+		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
+	};
 
 	const rebase = (fresh: ScaleScheduleRead, unanswered: boolean) => {
 		const changes = describeScheduleChanges(base, fresh.schedule, displayZone);
@@ -290,10 +314,12 @@ export function ScheduleForm({
 			return;
 		}
 		const nextDefaults = draftDefaults(mode, fresh.schedule, sources);
-		form.reset(rebaseDraft(form.getValues(), baseDefaults.current, nextDefaults));
+		const draft = form.getValues();
+		const conflicts = draftConflicts(draft, baseDefaults.current, nextDefaults, rows);
+		form.reset(rebaseDraft(draft, baseDefaults.current, nextDefaults));
 		baseDefaults.current = nextDefaults;
 		setBase(fresh.schedule);
-		setOutcome({ kind: 'stale', changes, unanswered });
+		setOutcome({ kind: 'stale', changes, conflicts, unanswered });
 	};
 
 	const submit = async () => {
@@ -304,9 +330,11 @@ export function ScheduleForm({
 		setOutcome(null);
 		try {
 			let fresh: ScaleScheduleRead;
+			let moved: boolean;
 			try {
-				fresh = await reload();
+				[fresh, moved] = await Promise.all([reload(), capacityMoved()]);
 			} catch (error) {
+				if (!mounted.current) { return; }
 				setOutcome({
 					kind: 'failed',
 					message: `The schedule couldn't be checked before saving: ${describeError(error).message}`,
@@ -314,14 +342,20 @@ export function ScheduleForm({
 				failSubmit();
 				return;
 			}
+			if (!mounted.current) { return; }
 			rules.current = { ...rules.current, limits: fresh.limits };
 			if (mode === 'create' ? fresh.schedule && !isScheduleOver(fresh.schedule.status) : !stillAt(fresh, base)) {
 				rebase(fresh, false);
 				failSubmit();
 				return;
 			}
-			if (!(await form.trigger())) {
+			if (moved) {
+				setOutcome({ kind: 'capacity-moved' });
 				failSubmit();
+				return;
+			}
+			if (!(await form.trigger()) || !mounted.current) {
+				if (mounted.current) { failSubmit(); }
 				return;
 			}
 			const body = buildScheduleWrite(form.getValues(), {
@@ -341,9 +375,15 @@ export function ScheduleForm({
 				{
 					reload,
 					base: against,
-					landed: (read) => scheduleHolds(read.schedule, body) && (mode === 'create' || read.schedule?.id === base?.id),
+					// A create is ours only as a new schedule: a finished one with the same values is the one it replaces.
+					landed: (read) =>
+						scheduleHolds(read.schedule, body)
+						&& (mode === 'create'
+							? read.schedule!.id !== against?.id && !isScheduleOver(read.schedule!.status)
+							: read.schedule!.id === base?.id),
 				},
 			);
+			if (!mounted.current) { return; }
 			switch (result.kind) {
 				case 'saved':
 					onSaved();
@@ -381,7 +421,9 @@ export function ScheduleForm({
 				: undefined,
 		});
 	}
-	if (showSummary && outcome && outcome.kind !== 'stale' && outcome.kind !== 'gone') {
+	if (
+		showSummary && outcome && outcome.kind !== 'stale' && outcome.kind !== 'gone' && outcome.kind !== 'capacity-moved'
+	) {
 		items.push({
 			message: outcome.kind === 'unconfirmed'
 				? "The control plane didn't confirm the save, and the schedule hasn't changed. Try again."
@@ -431,7 +473,25 @@ export function ScheduleForm({
 							<ul className="list-disc pl-5">
 								{outcome.changes.map((change) => <li key={change}>{change}</li>)}
 							</ul>
+							{outcome.kind === 'stale' && outcome.conflicts.length > 0 && (
+								<p>
+									You both changed{' '}
+									{outcome.conflicts.join(', ')}. Your version is kept: check it against the change above.
+								</p>
+							)}
 							{outcome.kind === 'gone' && <p>Discard this draft to see the schedule as it is now.</p>}
+						</AlertDescription>
+					</Alert>
+				)}
+
+				{outcome?.kind === 'capacity-moved' && (
+					<Alert variant="warning">
+						<TriangleAlertIcon />
+						<AlertTitle className="line-clamp-none">
+							The cluster's capacity changed while this draft was open, so it can no longer be saved.
+						</AlertTitle>
+						<AlertDescription>
+							<p>Discard this draft and start again from the capacity the cluster has now.</p>
 						</AlertDescription>
 					</Alert>
 				)}
@@ -586,7 +646,7 @@ export function ScheduleForm({
 					<div className="flex flex-wrap items-center gap-3">
 						<Button
 							type="submit"
-							disabled={sending || outcome?.kind === 'gone'}
+							disabled={sending || outcome?.kind === 'gone' || outcome?.kind === 'capacity-moved'}
 							aria-describedby={submitRefusal ? submitRefusalId : undefined}
 						>
 							{sending ? 'Saving…' : outcome?.kind === 'unconfirmed' ? 'Try again' : SUBMIT_LABELS[mode]}

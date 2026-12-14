@@ -38,7 +38,6 @@ export function scaleScheduleQueryOptions(clusterId: string | undefined, enabled
 	});
 }
 
-/** The schedule page's read: polled at the pace {@link scheduleRefreshInterval} sets. */
 export function useScaleSchedulePage(clusterId: string) {
 	return useQuery({
 		...scaleScheduleQueryOptions(clusterId),

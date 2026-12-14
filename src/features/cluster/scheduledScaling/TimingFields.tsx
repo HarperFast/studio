@@ -23,6 +23,7 @@ import { useId } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { DescribedRefusal } from './describeScheduleRefusal';
 import { ScheduleFormValues } from './scheduleDraft';
+import { CAPACITY_NEEDED_BY_HELP } from './scheduleText';
 
 type ScaleDownValues = Pick<ScheduleFormValues, 'scaleDownAt' | 'scaleDownOccurrence'>;
 
@@ -112,7 +113,7 @@ export function CapacityNeededByField({ timeZone, refusal }: { timeZone: string;
 						<FormControl aria-describedby={refusal ? refusalId : undefined}>
 							<Input type="datetime-local" min={WALL_TIME_MIN} max={WALL_TIME_MAX} className="w-fit" {...field} />
 						</FormControl>
-						<FormDescription>Choose when you need the extra capacity. This is the target time.</FormDescription>
+						<FormDescription>{CAPACITY_NEEDED_BY_HELP}</FormDescription>
 						<FormMessage />
 						<RefusalText id={refusalId} refusal={refusal} />
 					</FormItem>
@@ -122,6 +123,8 @@ export function CapacityNeededByField({ timeZone, refusal }: { timeZone: string;
 		</>
 	);
 }
+
+const MINUTE_MS = 60_000;
 
 const QUICK_PICKS = [
 	{ label: '+1 day', hours: 24 },
@@ -147,12 +150,16 @@ export function ScaleDownFields({ capacityInstant, limits, timeZone, displayZone
 		? undefined
 		: capacityInstant + hoursToMs(limits.minScaleDownGapHours);
 	const pick = (instant: number) => {
-		const picked = zonedWallTime(instant, timeZone);
+		// Up to the next whole minute: the input holds minutes, and rounding down could land inside the gap.
+		const at = Math.ceil(instant / MINUTE_MS) * MINUTE_MS;
+		const picked = zonedWallTime(at, timeZone);
 		const resolved = resolveWallTime(picked, timeZone);
 		form.setValue('scaleDownAt', picked, { shouldDirty: true, shouldValidate: true });
 		form.setValue(
 			'scaleDownOccurrence',
-			resolved.kind === 'repeated' ? (instant === resolved.first ? 'first' : 'second') : '',
+			resolved.kind === 'repeated'
+				? (Math.abs(at - resolved.first) <= Math.abs(at - resolved.second) ? 'first' : 'second')
+				: '',
 			{ shouldDirty: true },
 		);
 	};

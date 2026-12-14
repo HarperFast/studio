@@ -15,6 +15,7 @@ import { Cluster, Organization } from '@/integrations/api/api.patch';
 import { ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { onContractedTerms } from '@/integrations/api/orgType';
+import { errorStatus } from '@/lib/errorStatus';
 import { deviceTimeZone, formatZonedDateTime } from '@/lib/zonedTime';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
@@ -23,7 +24,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useScaleSchedulePage } from './queries';
 import { formatRate, monthlyRate } from './rates';
-import { buildRegionRows, currentRegionPlans, RegionRow } from './regionCapacity';
+import { buildRegionRows, currentRegionPlans, RegionRow, unplacedPlans } from './regionCapacity';
 import { ScheduleFormMode } from './scheduleDraft';
 import { ScheduleForm } from './ScheduleForm';
 import { EMPTY_STATE_TEXT, statusHeader } from './scheduleText';
@@ -129,15 +130,31 @@ function ScheduledScaling({ cluster, organizationId, canUpdate }: {
 
 	const zoneLine = <ZoneLine timeZone={timeZone} showUtc={showUtc} onShowUtcChange={setShowUtc} />;
 	const canPlan = !!regionRows && regionRows.unresolvedRegionIds.length === 0;
+	const [unplaced, setUnplaced] = useState<string[]>([]);
 	const openForm = (mode: ScheduleFormMode) => {
-		if (!read || !regionRows || !canPlan) { return; }
+		if (!read || !regionRows || !lookup || !canPlan) { return; }
+		const missing = mode === 'create' || !read.schedule
+			? []
+			: unplacedPlans(regionRows.rows, read.schedule.regionPlans, lookup);
+		setUnplaced(missing);
+		if (missing.length) { return; }
 		setSavedNote('');
 		setDraft({ mode, opened: read, rows: regionRows.rows });
 	};
+	// A refusal now means this person may no longer see the schedule: what was read before is not theirs to act on.
+	const refused = isRefetchError && [401, 403, 404].includes(errorStatus(error) ?? 0);
 
 	let body;
 	if (isLoading) {
 		body = <TextLoadingSkeleton />;
+	} else if (refused) {
+		body = (
+			<Alert variant="destructive">
+				<TriangleAlertIcon />
+				<AlertTitle className="line-clamp-none">This cluster's schedule can't be read any more.</AlertTitle>
+				<AlertDescription>{describeError(error).message}</AlertDescription>
+			</Alert>
+		);
 	} else if (!read) {
 		body = (
 			<Alert variant="destructive">
@@ -211,7 +228,7 @@ function ScheduledScaling({ cluster, organizationId, canUpdate }: {
 	return (
 		<div className="grid gap-6">
 			<div role="status" aria-live="polite" className="sr-only">{announcement}</div>
-			{isRefetchError && read && (
+			{isRefetchError && read && !refused && (
 				<p className="text-sm text-muted-foreground">
 					Couldn't refresh. Showing details from {formatZonedDateTime(dataUpdatedAt, displayZone)}.
 				</p>
@@ -223,6 +240,20 @@ function ScheduledScaling({ cluster, organizationId, canUpdate }: {
 					<AlertTitle className="line-clamp-none">
 						The cluster's regions couldn't be loaded, so its scaling can't be planned right now.
 					</AlertTitle>
+				</Alert>
+			)}
+			{unplaced.length > 0 && (
+				<Alert variant="warning">
+					<TriangleAlertIcon />
+					<AlertTitle className="line-clamp-none">
+						This schedule plans capacity in a region this page can't show ({unplaced.join(', ')}), so it can't be
+						changed here.
+					</AlertTitle>
+					<AlertDescription>
+						<p>
+							<ContactUs /> to change it.
+						</p>
+					</AlertDescription>
 				</Alert>
 			)}
 			{cannotPlan && (

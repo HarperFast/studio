@@ -3,6 +3,7 @@
 // wire field name lives here, and only here: the rest of Studio reads the parsed model below, so renaming a route or
 // a field is an edit to this file alone.
 import { apiClient } from '@/config/apiClient';
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { errorText } from '@/lib/errorText';
 import { isAxiosError } from 'axios';
 
@@ -22,8 +23,7 @@ export const SCALE_SCHEDULE_STATUSES = [
 ] as const;
 export type ScaleScheduleStatus = (typeof SCALE_SCHEDULE_STATUSES)[number];
 
-export const SCALE_SCHEDULE_ATTENTION_KINDS = ['needs-replan', 'may-not-complete', 'failed'] as const;
-export type ScaleScheduleAttentionKind = (typeof SCALE_SCHEDULE_ATTENTION_KINDS)[number];
+export const SCALE_SCHEDULE_ATTENTION_KINDS: readonly string[] = ['needs-replan', 'may-not-complete', 'failed'];
 
 export const SCALE_SCHEDULE_ACTIONS = [
 	'edit',
@@ -110,8 +110,6 @@ export interface ScaleScheduleChange {
 	regionPlans?: ScheduledRegionPlan[];
 }
 
-export const SCALE_SCHEDULE_FIT_STATUSES = ['fits', 'insufficient', 'needs-scale-down', 'unknown'] as const;
-
 export interface AdminScaleSchedule {
 	organizationId: string;
 	organizationName: string | null;
@@ -119,7 +117,7 @@ export interface AdminScaleSchedule {
 	clusterName: string | null;
 	schedule: ScaleSchedule;
 	fit: {
-		/** One of {@link SCALE_SCHEDULE_FIT_STATUSES}, or one this Studio doesn't know yet. */
+		/** `fits`, `insufficient`, `needs-scale-down` or `unknown`, or one this Studio doesn't know yet. */
 		status: string;
 		checkedAt: string | null;
 		/** The control plane's own judgement that the last check is too old to trust. */
@@ -239,6 +237,10 @@ function parseSchedule(value: unknown): ScaleSchedule {
 
 export function parseScaleScheduleRead(body: unknown): ScaleScheduleRead {
 	const read = asObject(body, 'the response');
+	// Absent is not "no schedule": a renamed field must not offer to create one over a schedule that exists.
+	if (!('schedule' in read)) {
+		throw new ScaleScheduleParseError('schedule is missing');
+	}
 	const limits = asObject(read.limits, 'limits');
 	return {
 		limits: {
@@ -246,11 +248,11 @@ export function parseScaleScheduleRead(body: unknown): ScaleScheduleRead {
 			leadHours: asNumber(limits.leadHours, 'limits.leadHours'),
 			minScaleDownGapHours: asNumber(limits.minScaleDownGapHours, 'limits.minScaleDownGapHours'),
 		},
-		schedule: read.schedule == null ? null : parseSchedule(read.schedule),
+		schedule: read.schedule === null ? null : parseSchedule(read.schedule),
 	};
 }
 
-export function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
+function parseAdminScaleSchedules(body: unknown): AdminScaleSchedule[] {
 	if (!Array.isArray(body)) {
 		throw new ScaleScheduleParseError('the list is missing');
 	}
@@ -294,6 +296,17 @@ export async function getScaleSchedule(clusterId: string): Promise<ScaleSchedule
 	return parseScaleScheduleRead(data);
 }
 
+/** A write the control plane answered with a body this Studio can't read went through, or may have: never a plain failure. */
+function parseWriteAnswer(data: unknown): ScaleScheduleRead {
+	try {
+		return parseScaleScheduleRead(data);
+	} catch (error) {
+		throw new UnconfirmedWriteError('The control plane answered the change with a schedule Studio could not read.', {
+			cause: error,
+		});
+	}
+}
+
 export async function createScaleSchedule(clusterId: string, create: ScaleScheduleCreate): Promise<ScaleScheduleRead> {
 	const body = {
 		capacityNeededBy: create.capacityNeededBy,
@@ -301,7 +314,7 @@ export async function createScaleSchedule(clusterId: string, create: ScaleSchedu
 		regionPlans: create.regionPlans,
 	};
 	const { data } = await apiClient.post(schedulePath(clusterId) as never, body);
-	return parseScaleScheduleRead(data);
+	return parseWriteAnswer(data);
 }
 
 export async function changeScaleSchedule(clusterId: string, change: ScaleScheduleChange): Promise<ScaleScheduleRead> {
@@ -312,14 +325,14 @@ export async function changeScaleSchedule(clusterId: string, change: ScaleSchedu
 		...(change.regionPlans !== undefined ? { regionPlans: change.regionPlans } : {}),
 	};
 	const { data } = await apiClient.patch(schedulePath(clusterId) as never, body);
-	return parseScaleScheduleRead(data);
+	return parseWriteAnswer(data);
 }
 
 /** `null` when the control plane answers the cancel with no body; the caller reads the schedule again. */
 export async function cancelScaleSchedule(clusterId: string, revision: number): Promise<ScaleScheduleRead | null> {
 	// TypedAxios types a DELETE body as `never`; the contract sends the revision read in one.
 	const { data } = await apiClient.delete(schedulePath(clusterId) as never, { data: { revision } as never });
-	return data == null || data === '' ? null : parseScaleScheduleRead(data);
+	return data == null || data === '' ? null : parseWriteAnswer(data);
 }
 
 export async function listAdminScaleSchedules(): Promise<AdminScaleSchedule[]> {

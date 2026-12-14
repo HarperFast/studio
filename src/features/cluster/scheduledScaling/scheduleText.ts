@@ -1,9 +1,6 @@
 import { ScaleScheduleStatus } from '@/integrations/api/cluster/scaleSchedule';
 
-/**
- * The billing rule and the acknowledgement, in one place: their wording is still to be confirmed by Pricing
- * (HarperFast/studio#2248, Q1), and the form and the schedule view both show them.
- */
+/** The billing rule and the acknowledgement, in one place: their wording is still to be confirmed. */
 export const SCHEDULED_SCALING_BILLING = {
 	rule: "When scaling up begins, you'll pay full price for the added capacity for a full billing period, and your "
 		+ 'billing cycle will restart. Scaling down gives no credit for the current billing period. The monthly rates '
@@ -25,7 +22,7 @@ const STATUS_HEADERS: Record<ScaleScheduleStatus, string> = {
 
 /** The header for a status; a status this Studio doesn't know yet is shown as the control plane names it. */
 export function statusHeader(status: string): string {
-	return STATUS_HEADERS[status as ScaleScheduleStatus] ?? status;
+	return Object.hasOwn(STATUS_HEADERS, status) ? STATUS_HEADERS[status as ScaleScheduleStatus] : status;
 }
 
 /** A scale-up that hasn't started: the overview chip and the cluster editor's line name it as scheduled. */

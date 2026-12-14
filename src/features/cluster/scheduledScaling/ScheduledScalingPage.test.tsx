@@ -428,6 +428,29 @@ describe('a write that went unanswered', () => {
 	});
 });
 
+describe('a new schedule after a finished one', () => {
+	it('never takes the finished schedule for the new one when the create goes unanswered', async () => {
+		api.read = scheduleRead({
+			status: 'cancelled',
+			cancelledAt: '2027-02-09T00:00:00.000Z',
+			capacityNeededBy: '2027-02-16T14:00:00.000Z',
+			scaleDownAt: '2027-02-18T14:00:00.000Z',
+		});
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Schedule a scale-up' }));
+		await fillCreateForm();
+		post.mockRejectedValueOnce(axiosFailure('post'));
+		await submit();
+		expect(
+			(await screen.findAllByText(
+				"The control plane didn't confirm the save, and the schedule hasn't changed. Try again.",
+			))
+				.length,
+		).toBeGreaterThan(0);
+		expect(screen.getByRole('heading', { name: 'Schedule a scale-up' })).toBeTruthy();
+	});
+});
+
 describe('editing', () => {
 	it('sends the change with the revision read', async () => {
 		api.read = scheduleRead();
@@ -476,6 +499,55 @@ describe('editing', () => {
 			capacityNeededBy: '2027-02-16T16:00:00.000Z',
 			scaleDownAt: '2027-02-19T14:00:00.000Z',
 		});
+	});
+
+	it('names what both people changed when a stale revision comes back', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		await type('Capacity needed by', '2027-02-16T11:00');
+		await click(acknowledgement());
+		patch.mockImplementationOnce(async () => {
+			api.read = scheduleRead({ revision: 8, capacityNeededBy: '2027-02-16T15:00:00.000Z' });
+			throw axiosFailure('patch', { status: 409, data: { code: 'stale-revision' } });
+		});
+		await submit('Save schedule');
+		expect(
+			await screen.findByText(
+				'You both changed the capacity time. Your version is kept: check it against the change above.',
+			),
+		).toBeTruthy();
+		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T11:00');
+	});
+
+	it('refuses to save over capacity that changed while the draft was open', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		await type('Capacity needed by', '2027-02-16T11:00');
+		await click(acknowledgement());
+		api.cluster = {
+			...api.cluster,
+			plans: [clusterPlans[0], { planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 }],
+		};
+		await submit('Save schedule');
+		expect(
+			await screen.findByText(
+				"The cluster's capacity changed while this draft was open, so it can no longer be saved.",
+			),
+		).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save schedule' }).disabled).toBe(true);
+	});
+
+	it('does not open an edit over a planned region it cannot show', async () => {
+		api.read = scheduleRead({
+			regionPlans: [...schedule().regionPlans, { planId: 'plan-standard', regionId: 'gone' }],
+		});
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		expect(screen.getByText(/plans capacity in a region this page can't show \(gone\)/)).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: 'Edit schedule' })).toBeNull();
 	});
 
 	it('re-plans from the cluster’s capacity now, showing the saved and the new return sizes', async () => {
@@ -621,6 +693,55 @@ describe('the schedule view', () => {
 				'This cluster is busy with another change. Try again once it finishes.',
 			),
 		).toBeTruthy();
+	});
+
+	it('acts on the schedule a confirmation showed, not one a later read brought', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Cancel schedule' }));
+		api.read = scheduleRead({ revision: 8, scaleDownAt: '2027-02-20T14:00:00.000Z' });
+		await readAgain();
+		const dialog = screen.getByRole('alertdialog');
+		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
+		expect(del).not.toHaveBeenCalled();
+		expect(
+			within(dialog).getByText('This schedule changed while this was open. Check the changes, then try again.'),
+		).toBeTruthy();
+		expect(within(dialog).getByText(/Planned scale-down start: .* → Sat, Feb 20, 2027/)).toBeTruthy();
+		del.mockImplementation(answers(scheduleRead({ revision: 9, status: 'cancelled' })));
+		await click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
+		expect(del).toHaveBeenCalledWith(SCHEDULE_URL, { data: { revision: 8 } });
+	});
+
+	it('picks the occurrence a quick pick really lands on, from a saved time with seconds', async () => {
+		// New York falls back at 2:00 AM on 2027-11-07; a day after 1:30:30 AM EDT is the first 1:31 AM.
+		api.read = scheduleRead({ capacityNeededBy: '2027-11-06T05:30:30.000Z', scaleDownAt: '2027-11-09T05:30:00.000Z' });
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Change scale-down' }));
+		await click(screen.getByRole('button', { name: '+1 day' }));
+		expect(
+			screen.getByRole<HTMLButtonElement>('radio', { name: 'First 1:31 AM (UTC\u221204:00)' }).getAttribute(
+				'aria-checked',
+			),
+		)
+			.toBe('true');
+		patch.mockImplementation(answers(scheduleRead({ revision: 8 })));
+		await click(screen.getByRole('button', { name: 'Save scale-down' }));
+		expect(patch).toHaveBeenCalledWith(SCHEDULE_URL, { revision: 7, scaleDownAt: '2027-11-07T05:31:00.000Z' });
+	});
+
+	it('takes the schedule away once a read is refused', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		get.mockImplementation(async (url: string) => {
+			if (url === SCHEDULE_URL) {
+				throw axiosFailure('get', { status: 403, data: { error: 'Forbidden' } });
+			}
+			return { data: api.cluster };
+		});
+		await readAgain();
+		expect(await screen.findByText("This cluster's schedule can't be read any more.")).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Cancel schedule' })).toBeNull();
 	});
 
 	it('moves the scale-down', async () => {

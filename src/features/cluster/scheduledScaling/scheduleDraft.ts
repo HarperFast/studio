@@ -14,7 +14,6 @@ import {
 	regionPlansFor,
 	RegionRow,
 	RegionTarget,
-	targetChanged,
 	targetInstances,
 	targetsFromPlans,
 } from './regionCapacity';
@@ -109,7 +108,7 @@ export interface DraftRules {
 	saved: ScheduleTimes | null;
 }
 
-export function checkWallTime(
+function checkWallTime(
 	ctx: z.RefinementCtx,
 	wall: WallTime,
 	occurrence: Occurrence,
@@ -370,6 +369,33 @@ export function describeScheduleChanges(
 	return changes.length ? changes : ['Its details were saved again.'];
 }
 
+/** What both the person and the newer read changed, each its own way: kept as the person's, and named for review. */
+export function draftConflicts(
+	draft: ScheduleFormValues,
+	oldDefaults: ScheduleFormValues,
+	newDefaults: ScheduleFormValues,
+	rows: readonly RegionRow[],
+): string[] {
+	const differs = (a: unknown[], b: unknown[]) => a.some((value, index) => value !== b[index]);
+	const capacity = (values: ScheduleFormValues) => [values.capacityNeededBy, values.capacityOccurrence];
+	const scaleDown = (values: ScheduleFormValues) => [
+		values.afterBusyPeriod,
+		values.scaleDownAt,
+		values.scaleDownOccurrence,
+	];
+	const both = (pick: (values: ScheduleFormValues) => unknown[]) =>
+		differs(pick(draft), pick(oldDefaults)) && differs(pick(newDefaults), pick(oldDefaults))
+		&& differs(pick(draft), pick(newDefaults));
+	const conflicts: string[] = [];
+	if (both(capacity)) { conflicts.push('the capacity time'); }
+	if (both(scaleDown)) { conflicts.push('the scale-down'); }
+	rows.forEach((row, index) => {
+		const target = (values: ScheduleFormValues) => [values.targets[index]?.regionId, values.targets[index]?.quantity];
+		if (both(target)) { conflicts.push(`the capacity in ${row.name}`); }
+	});
+	return conflicts;
+}
+
 function sameTarget(a: RegionTarget | undefined, b: RegionTarget | undefined): boolean {
 	return a?.regionId === b?.regionId && a?.quantity === b?.quantity;
 }
@@ -399,8 +425,4 @@ export function rebaseDraft(
 		),
 		acknowledged: false,
 	};
-}
-
-export function anyTargetChanged(rows: readonly RegionRow[], targets: readonly RegionTarget[]): boolean {
-	return rows.some((row, index) => targetChanged(row, targets[index]));
 }

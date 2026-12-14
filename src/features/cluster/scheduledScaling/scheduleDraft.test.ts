@@ -3,6 +3,7 @@ import { buildRegionRows } from './regionCapacity';
 import {
 	buildScheduleWrite,
 	describeScheduleChanges,
+	draftConflicts,
 	draftDefaults,
 	rebaseDraft,
 	refineScheduleDraft,
@@ -193,6 +194,18 @@ describe('rebaseDraft', () => {
 			capacityNeededBy: '2027-02-16T10:00',
 			acknowledged: false,
 		});
+	});
+});
+
+describe('draftConflicts', () => {
+	it('names what both the person and the newer read changed, each its own way', () => {
+		const oldDefaults = draftDefaults('edit', schedule(), sources);
+		const newDefaults = draftDefaults('edit', schedule({ capacityNeededBy: '2027-02-16T15:00:00.000Z' }), sources);
+		expect(draftConflicts({ ...oldDefaults, capacityNeededBy: '2027-02-16T11:00' }, oldDefaults, newDefaults, rows))
+			.toEqual(['the capacity time']);
+		expect(draftConflicts({ ...oldDefaults, capacityNeededBy: '2027-02-16T10:00' }, oldDefaults, newDefaults, rows))
+			.toEqual([]);
+		expect(draftConflicts(oldDefaults, oldDefaults, newDefaults, rows)).toEqual([]);
 	});
 });
 

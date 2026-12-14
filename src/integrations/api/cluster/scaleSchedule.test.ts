@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { get, post, patch, del } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, post, patch, delete: del } }));
 
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import {
 	cancelScaleSchedule,
 	changeScaleSchedule,
@@ -88,6 +89,7 @@ describe('parseScaleScheduleRead', () => {
 
 	it.each([
 		['no limits', { schedule: null }],
+		['no schedule field, which is not the same as no schedule', { limits: wire.limits }],
 		['a revision that is not a number', { ...wire, schedule: { ...wireSchedule, revision: '7' } }],
 		['a time that is not a time', { ...wire, schedule: { ...wireSchedule, capacityNeededBy: 'soon' } }],
 		['a region plan without a region', { ...wire, schedule: { ...wireSchedule, regionPlans: [{ planId: 'p' }] } }],
@@ -120,6 +122,13 @@ describe('the routes', () => {
 		patch.mockResolvedValue({ data: wire });
 		await changeScaleSchedule('clu-1', { revision: 7, scaleDownAt: null });
 		expect(patch).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', { revision: 7, scaleDownAt: null });
+	});
+
+	it('reads a write answered with a body it cannot read as an unknown outcome, never a failure', async () => {
+		patch.mockResolvedValue({ data: { ok: true } });
+		await expect(changeScaleSchedule('clu-1', { revision: 7, scaleDownAt: null })).rejects.toBeInstanceOf(
+			UnconfirmedWriteError,
+		);
 	});
 
 	it('cancels with the revision read, and tolerates an empty answer', async () => {

@@ -21,6 +21,7 @@ import { Form } from '@/components/ui/form/Form';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useNow } from '@/hooks/useNow';
 import {
+	SCALE_SCHEDULE_ATTENTION_KINDS,
 	ScaleSchedule,
 	ScaleScheduleActionName,
 	ScaleScheduleLimits,
@@ -80,24 +81,26 @@ function useScheduleAction(clusterId: string, limits: ScaleScheduleLimits, displ
 	const { mutateAsync } = useScaleScheduleWrite();
 	const [state, setState] = useState<ActionState>(IDLE);
 	const inFlight = useRef(false);
+	/** Done, or not; `latest` is the newer schedule a stale write was refused over, for the dialog to show next. */
 	const run = async (
 		write: ScheduleWrite,
 		base: ScaleSchedule,
 		landed: (read: ScaleScheduleRead) => boolean,
-	): Promise<boolean> => {
-		if (inFlight.current) { return false; }
+	): Promise<{ done: boolean; latest?: ScaleSchedule | null }> => {
+		if (inFlight.current) { return { done: false }; }
 		inFlight.current = true;
 		setState({ ...IDLE, sending: true });
 		let next: ActionState = IDLE;
 		try {
 			const result = await settleScheduleWrite(() => mutateAsync(write), {
-				reload: () => queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0 }),
+				reload: () =>
+					queryClient.fetchQuery({ ...scaleScheduleQueryOptions(clusterId), staleTime: 0, networkMode: 'always' }),
 				base,
 				landed,
 			});
 			switch (result.kind) {
 				case 'saved':
-					return true;
+					return { done: true };
 				case 'refused':
 					next = {
 						...IDLE,
@@ -112,7 +115,7 @@ function useScheduleAction(clusterId: string, limits: ScaleScheduleLimits, displ
 							: 'This schedule changed since you opened it. Check the changes, then try again.',
 						changes: describeScheduleChanges(base, result.read.schedule, displayZone),
 					};
-					break;
+					return { done: false, latest: result.read.schedule };
 				case 'unconfirmed':
 					next = {
 						...IDLE,
@@ -129,13 +132,41 @@ function useScheduleAction(clusterId: string, limits: ScaleScheduleLimits, displ
 					next = { ...IDLE, message: result.message };
 					break;
 			}
-			return false;
+			return { done: false };
 		} finally {
 			inFlight.current = false;
 			setState(next);
 		}
 	};
-	return { ...state, run, reset: () => setState(IDLE) };
+	const review = (before: ScaleSchedule, after: ScaleSchedule | null) =>
+		setState({
+			...IDLE,
+			message: 'This schedule changed while this was open. Check the changes, then try again.',
+			changes: describeScheduleChanges(before, after, displayZone),
+		});
+	return { ...state, run, review };
+}
+
+/**
+ * A confirmation acts on the schedule it showed. When the read moves on while it is open, the first press shows what
+ * changed and takes the newer schedule as the one shown; only a press after that sends.
+ */
+function useConfirmedSnapshot(schedule: ScaleSchedule, action: ReturnType<typeof useScheduleAction>) {
+	const [shown, setShown] = useState(schedule);
+	const send = async (
+		write: (shown: ScaleSchedule) => ScheduleWrite,
+		landed: (shown: ScaleSchedule) => (read: ScaleScheduleRead) => boolean,
+	): Promise<boolean> => {
+		if (schedule.id !== shown.id || schedule.revision !== shown.revision) {
+			action.review(shown, schedule);
+			setShown(schedule);
+			return false;
+		}
+		const { done, latest } = await action.run(write(shown), shown, landed(shown));
+		if (latest) { setShown(latest); }
+		return done;
+	};
+	return send;
 }
 
 function ActionMessage({ message, changes }: { message: string | null; changes: string[] }) {
@@ -152,30 +183,27 @@ function ActionMessage({ message, changes }: { message: string | null; changes: 
 	);
 }
 
-function CancelScheduleDialog({ open, onOpenChange, clusterId, schedule, limits, displayZone }: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
+function CancelScheduleDialog({ onClose, clusterId, schedule, limits, displayZone }: {
+	onClose: () => void;
 	clusterId: string;
 	schedule: ScaleSchedule;
 	limits: ScaleScheduleLimits;
 	displayZone: string;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
+	const send = useConfirmedSnapshot(schedule, action);
 	const confirm = async () => {
-		const done = await action.run(
-			{ kind: 'cancel', clusterId, revision: schedule.revision },
-			schedule,
-			(read) => !read.schedule || (read.schedule.id === schedule.id && read.schedule.status === 'cancelled'),
+		const done = await send(
+			(shown) => ({ kind: 'cancel', clusterId, revision: shown.revision }),
+			(shown) => (read) => !read.schedule || (read.schedule.id === shown.id && read.schedule.status === 'cancelled'),
 		);
-		if (done) { onOpenChange(false); }
+		if (done) { onClose(); }
 	};
 	return (
 		<AlertDialog
-			open={open}
-			onOpenChange={(next) => {
-				if (action.sending) { return; }
-				action.reset();
-				onOpenChange(next);
+			open
+			onOpenChange={(open) => {
+				if (!open && !action.sending) { onClose(); }
 			}}
 		>
 			<AlertDialogContent aria-describedby={undefined}>
@@ -194,30 +222,27 @@ function CancelScheduleDialog({ open, onOpenChange, clusterId, schedule, limits,
 	);
 }
 
-function RemoveScaleDownDialog({ open, onOpenChange, clusterId, schedule, limits, displayZone }: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
+function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZone }: {
+	onClose: () => void;
 	clusterId: string;
 	schedule: ScaleSchedule;
 	limits: ScaleScheduleLimits;
 	displayZone: string;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
+	const send = useConfirmedSnapshot(schedule, action);
 	const confirm = async () => {
-		const done = await action.run(
-			{ kind: 'change', clusterId, body: { revision: schedule.revision, scaleDownAt: null } },
-			schedule,
-			(read) => read.schedule?.id === schedule.id && read.schedule.scaleDownAt === null,
+		const done = await send(
+			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: null } }),
+			(shown) => (read) => read.schedule?.id === shown.id && read.schedule.scaleDownAt === null,
 		);
-		if (done) { onOpenChange(false); }
+		if (done) { onClose(); }
 	};
 	return (
 		<AlertDialog
-			open={open}
-			onOpenChange={(next) => {
-				if (action.sending) { return; }
-				action.reset();
-				onOpenChange(next);
+			open
+			onOpenChange={(open) => {
+				if (!open && !action.sending) { onClose(); }
 			}}
 		>
 			<AlertDialogContent>
@@ -249,6 +274,7 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 	zoneLine: ReactNode;
 }) {
 	const action = useScheduleAction(clusterId, limits, displayZone);
+	const send = useConfirmedSnapshot(schedule, action);
 	const rules = useRef({ timeZone, limits, capacityNeededBy: schedule.capacityNeededBy });
 	rules.current = { timeZone, limits, capacityNeededBy: schedule.capacityNeededBy };
 	const [resolver] = useState(() =>
@@ -265,10 +291,9 @@ function ScaleDownDialog({ adding, onClose, clusterId, schedule, limits, timeZon
 		const at = unchanged
 			? schedule.scaleDownAt!
 			: new Date(chosenInstant(values.scaleDownAt, values.scaleDownOccurrence, timeZone)!).toISOString();
-		const done = await action.run(
-			{ kind: 'change', clusterId, body: { revision: schedule.revision, scaleDownAt: at } },
-			schedule,
-			(read) => read.schedule?.id === schedule.id && sameInstant(read.schedule.scaleDownAt, at),
+		const done = await send(
+			(shown) => ({ kind: 'change', clusterId, body: { revision: shown.revision, scaleDownAt: at } }),
+			(shown) => (read) => read.schedule?.id === shown.id && sameInstant(read.schedule.scaleDownAt, at),
 		);
 		if (done) { onClose(); }
 	};
@@ -430,7 +455,7 @@ export function ScheduleView({
 					</AlertDescription>
 				</Alert>
 			)}
-			{attention && !['needs-replan', 'may-not-complete', 'failed'].includes(attention.kind) && (
+			{attention && !SCALE_SCHEDULE_ATTENTION_KINDS.includes(attention.kind) && (
 				<Alert variant="warning">
 					<TriangleAlertIcon />
 					<AlertTitle className="line-clamp-none">{attention.message || 'This schedule needs attention.'}</AlertTitle>
@@ -514,22 +539,24 @@ export function ScheduleView({
 				<p className="max-w-3xl">{SCHEDULED_SCALING_BILLING.rule}</p>
 			</section>
 
-			<CancelScheduleDialog
-				open={dialog === 'cancel'}
-				onOpenChange={(open) => setDialog(open ? 'cancel' : null)}
-				clusterId={clusterId}
-				schedule={schedule}
-				limits={limits}
-				displayZone={displayZone}
-			/>
-			<RemoveScaleDownDialog
-				open={dialog === 'remove'}
-				onOpenChange={(open) => setDialog(open ? 'remove' : null)}
-				clusterId={clusterId}
-				schedule={schedule}
-				limits={limits}
-				displayZone={displayZone}
-			/>
+			{dialog === 'cancel' && (
+				<CancelScheduleDialog
+					onClose={() => setDialog(null)}
+					clusterId={clusterId}
+					schedule={schedule}
+					limits={limits}
+					displayZone={displayZone}
+				/>
+			)}
+			{dialog === 'remove' && (
+				<RemoveScaleDownDialog
+					onClose={() => setDialog(null)}
+					clusterId={clusterId}
+					schedule={schedule}
+					limits={limits}
+					displayZone={displayZone}
+				/>
+			)}
 			{(dialog === 'add' || dialog === 'change') && (
 				<ScaleDownDialog
 					adding={dialog === 'add'}
