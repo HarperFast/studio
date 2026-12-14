@@ -360,3 +360,26 @@ wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchS
 offers only values that should pass; central manager decides again when the update starts. **Change both together.**
 At 1 Studio sends no `batchSize` ([`batchSizeField`](updateBatchSize.ts)), so a central manager that predates the
 field, which strips it, runs the same update it was asked for.
+
+## Scheduled scaling: the read decides, and a lost answer is confirmed only by what was sent
+
+Everything under [`scheduledScaling/`](scheduledScaling/) is behind `scheduledScalingEnabled` and talks to unreleased
+control plane routes whose paths and field names live only in
+[`scaleSchedule.ts`](../../integrations/api/cluster/scaleSchedule.ts), which parses the wire body into the model the
+rest of Studio reads and fails closed on a body it can't read (an error state, never "no schedule").
+
+- **The read decides.** Status, problems (`attention`) and which buttons exist (`actions`) are rendered as read: a
+  button shows only when the read allows it and the user may update the cluster. Studio computes display times, with
+  the lead, notice and gap taken only from `limits`, plan rates from `clusterTotalPrice` (the cluster editor's own calculation),
+  and one banner the spec asks for, "The ready-by target passed.", which `ScheduleView` limits to `scheduled` and
+  `scale-up-due` so a running or finished scale-up never shows it.
+- **A wall time names one instant, or none.** The draft's zone is the device's, fixed when the page opens.
+  `resolveWallTime` keeps only candidates that read back as the same wall time, so a skipped time is rejected and a
+  repeated one asks which occurrence (`OccurrenceChoice`) rather than shifting. An edit that leaves a time alone sends
+  the saved instant itself (`buildScheduleWrite`).
+- **A write that lost its answer is confirmed only by a read holding exactly what it sent** (`settleScheduleWrite`,
+  `scheduleHolds`), never by a moved revision or a schedule merely existing: those may be someone else's save. A read
+  still at the base offers a retry, which is safe because every write is conditional (`revision` on PATCH and DELETE,
+  one schedule per cluster on POST), so a late first attempt turns the retry into a refusal, not a second write.
+- **A read never resets a draft.** The form takes its defaults once; a stale revision re-bases only the fields the
+  person left untouched (`rebaseDraft`), lists what changed, and unticks the acknowledgement.
