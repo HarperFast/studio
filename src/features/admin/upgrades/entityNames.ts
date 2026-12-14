@@ -4,9 +4,9 @@ import { queryOptions } from '@tanstack/react-query';
 export interface NamedCluster {
 	id: string;
 	name: string | null;
-	/** The stage upgraded before this cluster, as the cluster records it; a link is in effect only both ways. */
+	/** On a stage: the production cluster it upgrades before. A link counts only while both clusters name each other. */
 	upgradeBeforeClusterId: string | null;
-	/** The production cluster this one is the stage for, as the cluster records it. */
+	/** On a production cluster: its stage, which upgrades first. */
 	upgradeAfterClusterId: string | null;
 }
 

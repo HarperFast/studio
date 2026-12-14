@@ -73,7 +73,7 @@ const NAMES: Record<string, unknown> = {
 	'org-1': {
 		id: 'org-1',
 		name: 'Acme',
-		clusters: [{ id: 'clu-prod', name: 'acme-prod', upgradeBeforeClusterId: 'clu-eu-stage' }, {
+		clusters: [{ id: 'clu-prod', name: 'acme-prod', upgradeAfterClusterId: 'clu-eu-stage' }, {
 			id: 'clu-x',
 			name: 'x',
 		}],
@@ -81,7 +81,7 @@ const NAMES: Record<string, unknown> = {
 	'org-2': {
 		id: 'org-2',
 		name: 'Acme EU',
-		clusters: [{ id: 'clu-eu-stage', name: 'acme-eu-stage', upgradeAfterClusterId: 'clu-prod' }],
+		clusters: [{ id: 'clu-eu-stage', name: 'acme-eu-stage', upgradeBeforeClusterId: 'clu-prod' }],
 	},
 };
 

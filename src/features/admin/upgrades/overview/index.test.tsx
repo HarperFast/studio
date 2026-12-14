@@ -448,7 +448,7 @@ describe('UpgradesOverview', () => {
 		expect(screen.queryByText('usr-sky')).toBeNull();
 	});
 
-	it('says why a due row has not started: not due yet, or its stage cluster goes first', async () => {
+	it('says why a due row has not started, and names a production row’s stage cluster beside it', async () => {
 		granted = new Set(['upgrade:read', 'org:read', 'cluster:read']);
 		planAnswer = async (url) => ({
 			data: {
@@ -485,8 +485,8 @@ describe('UpgradesOverview', () => {
 						id: 'org-1',
 						name: 'Acme Corp',
 						clusters: [
-							{ id: 'clu-s', name: 'acme-stage', upgradeAfterClusterId: 'clu-p' },
-							{ id: 'clu-p', name: 'acme-prod', upgradeBeforeClusterId: 'clu-s' },
+							{ id: 'clu-s', name: 'acme-stage', upgradeBeforeClusterId: 'clu-p' },
+							{ id: 'clu-p', name: 'acme-prod', upgradeAfterClusterId: 'clu-s' },
 						],
 					}],
 				})
@@ -495,10 +495,12 @@ describe('UpgradesOverview', () => {
 		const due = await screen.findByRole('region', { name: /^Due/ });
 		expect(within(due).getByText(/Only clusters whose cycle has reached its stage step/)).toBeTruthy();
 		expect(await within(due).findByText('Not due yet: scheduled for 2099-01-02 15:00 UTC.')).toBeTruthy();
-		const production = within(due).getAllByRole('row')[2];
-		expect(await within(production).findByText(/Its stage cluster, as linked now, upgrades first/)).toBeTruthy();
+		const [, stage, production] = within(due).getAllByRole('row');
+		expect(await within(production).findByText(/Its stage cluster, as configured now/)).toBeTruthy();
+		expect(within(production).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
 		expect(within(production).getAllByRole('link', { name: 'acme-stage' })).toHaveLength(1);
 		expect(within(production).getByRole('link', { name: 'acme-prod' })).toBeTruthy();
+		expect(within(stage).queryByText(/Its stage cluster/)).toBeNull();
 	});
 
 	it('pages a long report and keeps ids off the primary line once names are known', async () => {
@@ -614,7 +616,7 @@ describe('UpgradesOverview', () => {
 		expect(await screen.findByText(/Couldn't check for exceptions past their review date/)).toBeTruthy();
 	});
 
-	it('does not say a row waits for a stage cluster that already finished', async () => {
+	it('keeps the stage cluster beside the timing, never as the reason, whatever its own row says', async () => {
 		granted = new Set(['upgrade:read', 'org:read']);
 		planAnswer = async (url) => ({
 			data: {
@@ -644,8 +646,8 @@ describe('UpgradesOverview', () => {
 						id: 'org-1',
 						name: 'Acme Corp',
 						clusters: [
-							{ id: 'clu-s', name: 'acme-stage', upgradeAfterClusterId: 'clu-p' },
-							{ id: 'clu-p', name: 'acme-prod', upgradeBeforeClusterId: 'clu-s' },
+							{ id: 'clu-s', name: 'acme-stage', upgradeBeforeClusterId: 'clu-p' },
+							{ id: 'clu-p', name: 'acme-prod', upgradeAfterClusterId: 'clu-s' },
 						],
 					}],
 				})
@@ -654,7 +656,8 @@ describe('UpgradesOverview', () => {
 		const due = await screen.findByRole('region', { name: /^Due/ });
 		expect(await within(due).findByText('acme-prod')).toBeTruthy();
 		expect(within(due).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
-		expect(within(due).queryByText(/Its stage cluster, as linked now, upgrades first/)).toBeNull();
+		expect(await within(due).findByText(/Its stage cluster, as configured now/)).toBeTruthy();
+		expect(within(due).queryByText(/upgrades first/)).toBeNull();
 	});
 
 	it('shows a skip reason central manager sent as something other than text, instead of failing the page', async () => {

@@ -229,17 +229,19 @@ interface StageLink {
 	production: { organizationId: string; cluster: NamedCluster };
 }
 
-/** Stage links in effect between the two organizations' clusters: each cluster names the other. */
+/** Stage links between the two organizations' clusters: each stage names its production, and the production it. */
 function stageLinksBetween(a: NamedOrganization, b: NamedOrganization): StageLink[] | null {
 	if (!a.clusters || !b.clusters) { return null; }
 	const links: StageLink[] = [];
-	for (const [production, stages] of [[a, b], [b, a]] as const) {
-		for (const cluster of production.clusters?.values() ?? []) {
-			const stage = cluster.upgradeBeforeClusterId ? stages.clusters?.get(cluster.upgradeBeforeClusterId) : undefined;
-			if (stage?.upgradeAfterClusterId === cluster.id) {
+	for (const [stages, productions] of [[a, b], [b, a]] as const) {
+		for (const cluster of stages.clusters?.values() ?? []) {
+			const production = cluster.upgradeBeforeClusterId
+				? productions.clusters?.get(cluster.upgradeBeforeClusterId)
+				: undefined;
+			if (production?.upgradeAfterClusterId === cluster.id) {
 				links.push({
-					stage: { organizationId: stages.id, cluster: stage },
-					production: { organizationId: production.id, cluster },
+					stage: { organizationId: stages.id, cluster },
+					production: { organizationId: productions.id, cluster: production },
 				});
 			}
 		}

@@ -94,36 +94,37 @@ export const skippedColumns = [
 ];
 
 /**
- * Why a due upgrade has not started. Central manager writes a wait reason only once a start was tried and declined,
- * so an untried row says when it is due instead; one whose stage cluster upgrades first in the same cycle says so.
+ * Why a due upgrade has not started. Central manager writes a wait reason only once a start was tried and declined, so
+ * an untried row says when it is due. The plan does not say which stage a row waits for, so a production cluster's
+ * stage is shown as configured now, beside that, not as the reason.
  */
-function WaitingOn({ upgrade, cycle, now }: { upgrade: PlannedUpgrade; cycle: UpgradeCycle; now: number }) {
-	const own = useNamedOrganization(upgrade.organizationId)?.clusters?.get(upgrade.clusterId);
-	const stageRow = own?.upgradeBeforeClusterId
-		? cycle.upgrades.find((row) => row.clusterId === own.upgradeBeforeClusterId && row.role === 'stage')
-		: undefined;
-	const stageCluster = useNamedOrganization(stageRow?.organizationId ?? cycle.organizationId)?.clusters?.get(
-		stageRow?.clusterId ?? '',
-	);
-	// A link is in effect only while each cluster names the other, and only a stage still to finish holds this one.
-	const stage = stageRow && stageCluster?.upgradeAfterClusterId === upgrade.clusterId
-			&& !['done', 'skipped', 'missed', 'failed'].includes(stageRow.status)
-		? stageRow
-		: undefined;
-	if (upgrade.waitReason) { return <>{upgrade.waitReason}</>; }
-	if (stage && upgrade.role !== 'stage') {
-		return (
-			<span className="block">
-				Its stage cluster, as linked now, upgrades first:{' '}
-				<ClusterRef organizationId={stage.organizationId ?? cycle.organizationId} clusterId={stage.clusterId} />
-			</span>
-		);
-	}
+function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
+	const organization = useNamedOrganization(upgrade.organizationId);
+	const stageId = upgrade.role === 'stage'
+		? null
+		: organization?.clusters?.get(upgrade.clusterId)?.upgradeAfterClusterId ?? null;
 	const scheduled = upgrade.scheduledAt ? Date.parse(upgrade.scheduledAt) : NaN;
-	if (Number.isNaN(scheduled)) { return <>Not tried yet.</>; }
-	return scheduled > now
-		? <>Not due yet: scheduled for {formatUtc(upgrade.scheduledAt)}.</>
-		: <>Due now; not started yet.</>;
+	const reason = typeof upgrade.waitReason === 'string' && upgrade.waitReason
+		? upgrade.waitReason
+		: Number.isNaN(scheduled)
+		? 'Not tried yet.'
+		: scheduled > now
+		? `Not due yet: scheduled for ${formatUtc(upgrade.scheduledAt)}.`
+		: 'Due now; not started yet.';
+	return (
+		<span className="block">
+			<span className="block">{reason}</span>
+			{stageId && (
+				<span className="mt-1 block text-muted-foreground">
+					Its stage cluster, as configured now:{' '}
+					<ClusterRef
+						organizationId={organization?.clusters?.has(stageId) ? upgrade.organizationId : null}
+						clusterId={stageId}
+					/>
+				</span>
+			)}
+		</span>
+	);
 }
 
 export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
@@ -215,7 +216,7 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 								{
 									header: 'Waiting on',
 									wrap: 'words',
-									cell: ({ upgrade, cycle }) => <WaitingOn upgrade={upgrade} cycle={cycle} now={now} />,
+									cell: ({ upgrade }) => <WaitingOn upgrade={upgrade} now={now} />,
 								},
 							]}
 						/>

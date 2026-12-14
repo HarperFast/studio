@@ -145,4 +145,10 @@ export function RefreshFailedNotice({ what, query }: { what: string; query: Refr
 
 export const refusedOutright = (error: unknown) => errorStatus(error) === 403;
 
-export const orDash = (value?: string | number | null) => (value == null || value === '' ? '—' : value);
+/** A report field as text; the reports are cast, not checked, so a field that is not text is shown, not rendered. */
+export const orDash = (value?: unknown): string | number =>
+	value == null || value === ''
+		? '—'
+		: typeof value === 'string' || typeof value === 'number'
+		? value
+		: JSON.stringify(value);
