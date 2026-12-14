@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,25 +40,44 @@ const DEFAULTS: ClusterAlertPolicyView = {
 	updatedBy: null,
 	updatedAt: null,
 };
+const customized = (changes: Partial<ClusterAlertPolicyView>, updatedAt = '2026-12-14T00:00:00Z') => ({
+	...DEFAULTS,
+	isDefault: false,
+	updatedAt,
+	...changes,
+});
+const POLICY_KEY = ['clusterAlertPolicy', 'clu-1'];
+
+let cluster: object;
+let policyRead: () => Promise<{ data: ClusterAlertPolicyView }>;
 
 function renderPage() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(
+	render(
 		<QueryClientProvider client={client}>
 			<AlertsPage />
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 const holdInput = () => screen.getByLabelText('Hold time, in minutes') as HTMLInputElement;
 const saveButton = () => screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+const select = (name: string) => screen.getByRole('combobox', { name });
 
+let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
+	consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 	permissions.update = true;
-	get.mockResolvedValue({ data: DEFAULTS });
+	cluster = { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', instances: [], plans: [{ planId: 'pro' }] };
+	policyRead = async () => ({ data: DEFAULTS });
+	get.mockImplementation((path: string) =>
+		path.startsWith('/ClusterAlertPolicy/') ? policyRead() : Promise.resolve({ data: cluster })
+	);
 });
 afterEach(() => {
 	cleanup();
+	consoleError.mockRestore();
 	vi.resetAllMocks();
 });
 
@@ -67,17 +87,13 @@ describe('AlertsPage', () => {
 		expect(await screen.findByText('Defaults')).toBeTruthy();
 		expect(get).toHaveBeenCalledWith('/ClusterAlertPolicy/clu-1');
 		expect(holdInput().value).toBe('5');
-		expect(screen.getByRole('combobox', { name: "Your applications' statuses: error" }).textContent).toContain(
-			'Critical alert',
-		);
+		expect(select("Your applications' statuses: error").textContent).toContain('Critical alert');
 		expect(screen.queryByRole('button', { name: 'Use the defaults' })).toBeNull();
 		expect(saveButton().disabled).toBe(true);
 	});
 
 	it('saves the whole policy, and only once something changed and the hold is valid', async () => {
-		put.mockResolvedValue({
-			data: { ...DEFAULTS, holdMinutes: 10, isDefault: false, updatedAt: '2026-12-14T00:00:00Z' },
-		});
+		put.mockResolvedValue({ data: customized({ holdMinutes: 10 }) });
 		renderPage();
 		await screen.findByText('Defaults');
 		fireEvent.change(holdInput(), { target: { value: '61' } });
@@ -94,17 +110,62 @@ describe('AlertsPage', () => {
 			drained: 'critical',
 		});
 		expect(await screen.findByText('Customized')).toBeTruthy();
+		expect(holdInput().value).toBe('10');
+		expect(saveButton().disabled).toBe(true);
+	});
+
+	it('keeps the saved policy when a read sent before the save answers after it', async () => {
+		put.mockResolvedValue({ data: customized({ holdMinutes: 10 }) });
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		let answerOldRead: ((value: { data: ClusterAlertPolicyView }) => void) | undefined;
+		policyRead = () => new Promise((resolve) => (answerOldRead = resolve));
+		void client.refetchQueries({ queryKey: POLICY_KEY });
+		await waitFor(() => expect(answerOldRead).toBeTypeOf('function'));
+		fireEvent.change(holdInput(), { target: { value: '10' } });
+		fireEvent.click(saveButton());
+		expect(await screen.findByText('Customized')).toBeTruthy();
+		await act(async () => answerOldRead?.({ data: DEFAULTS }));
+		await waitFor(() => expect(client.getQueryState(POLICY_KEY)?.fetchStatus).toBe('idle'));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(client.getQueryData<ClusterAlertPolicyView>(POLICY_KEY)?.holdMinutes).toBe(10);
+		expect(screen.getByText('Customized')).toBeTruthy();
+		expect(holdInput().value).toBe('10');
+	});
+
+	it("follows a teammate's save, but keeps unsaved edits and says it was changed", async () => {
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		act(() => client.setQueryData(POLICY_KEY, customized({ drained: 'off' }, 'T1')));
+		await waitFor(() => expect(select('Every instance taken out of rotation').textContent).toContain('Nothing'));
+		expect(screen.queryByText('Someone else changed these settings')).toBeNull();
+
+		fireEvent.change(holdInput(), { target: { value: '12' } });
+		act(() => client.setQueryData(POLICY_KEY, customized({ drained: 'warning' }, 'T2')));
+		expect(await screen.findByText('Someone else changed these settings')).toBeTruthy();
+		expect(holdInput().value).toBe('12');
+		fireEvent.click(screen.getByRole('button', { name: 'Show their settings' }));
+		expect(holdInput().value).toBe('5');
+		expect(select('Every instance taken out of rotation').textContent).toContain('Warning alert');
+	});
+
+	it('shows a refused save on the card', async () => {
+		put.mockRejectedValue(new Error('You can view this cluster but not change its alert settings'));
+		renderPage();
+		await screen.findByText('Defaults');
+		fireEvent.change(holdInput(), { target: { value: '10' } });
+		fireEvent.click(saveButton());
+		expect(await screen.findByText(/not change its alert settings/)).toBeTruthy();
 	});
 
 	it('puts a customized cluster back on the defaults', async () => {
-		get.mockResolvedValue({
-			data: { ...DEFAULTS, drained: 'off', isDefault: false, updatedAt: '2026-12-14T00:00:00Z' },
-		});
+		policyRead = async () => ({ data: customized({ drained: 'off' }) });
 		del.mockResolvedValue({ data: DEFAULTS });
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Use the defaults' }));
 		await waitFor(() => expect(del).toHaveBeenCalledWith('/ClusterAlertPolicy/clu-1'));
 		expect(await screen.findByText('Defaults')).toBeTruthy();
+		expect(select('Every instance taken out of rotation').textContent).toContain('Critical alert');
 	});
 
 	it('shows a viewer what pages without letting them change it', async () => {
@@ -116,9 +177,30 @@ describe('AlertsPage', () => {
 		expect(screen.getByText(/Only someone who can update this cluster/)).toBeTruthy();
 	});
 
-	it('says so when the policy cannot be read', async () => {
-		get.mockRejectedValue(new Error('Cluster not found'));
+	it('reads no policy for a self-hosted cluster, opened by its address', async () => {
+		cluster = { ...cluster, plans: [{ planId: 'self-hosted' }] };
 		renderPage();
+		expect(await screen.findByText('Not available for self-hosted clusters')).toBeTruthy();
+		expect(get).not.toHaveBeenCalledWith('/ClusterAlertPolicy/clu-1');
+	});
+
+	it('says so at once when the policy cannot be read, without asking again', async () => {
+		const notFound = new AxiosError('Cluster not found', AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+			status: 404,
+			statusText: 'Not Found',
+			data: { message: 'Cluster not found' },
+			headers: {},
+			config: { headers: new AxiosHeaders() },
+		});
+		policyRead = () => Promise.reject(notFound);
+		// The page's own retry rule, not the test client's `retry: false`.
+		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<AlertsPage />
+			</QueryClientProvider>,
+		);
 		expect(await screen.findByText("The alert settings couldn't be loaded")).toBeTruthy();
+		expect(get.mock.calls.filter(([path]) => path === '/ClusterAlertPolicy/clu-1')).toHaveLength(1);
 	});
 });

@@ -5,12 +5,15 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessage';
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
+import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { BellIcon, TriangleAlertIcon } from 'lucide-react';
+import { BellIcon, InfoIcon, TriangleAlertIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -18,8 +21,10 @@ import {
 	clusterAlertPolicyQueryOptions,
 	ClusterAlertPolicyView,
 	HOLD_MINUTES,
+	LevelMapping,
 	PageType,
 	policyBody,
+	samePolicy,
 	useSaveClusterAlertPolicy,
 } from './clusterAlertPolicy';
 
@@ -35,7 +40,13 @@ export function AlertsPage() {
 		clusterId: string;
 	};
 	const { update } = useOrganizationClusterPermissions(organizationId, clusterId);
-	const { data: policy, isLoading, error } = useQuery(clusterAlertPolicyQueryOptions(clusterId));
+	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId));
+	// The rail offers this page only for clusters Fabric hosts; an address typed in still reaches it.
+	const selfManaged = cluster ? clusterIsSelfManaged(cluster) : false;
+	const { data: policy, isLoading, error } = useQuery({
+		...clusterAlertPolicyQueryOptions(clusterId),
+		enabled: !!cluster && !selfManaged,
+	});
 
 	return (
 		<ClusterContentWithSubNavMenu className="max-w-4xl pb-20">
@@ -48,7 +59,15 @@ export function AlertsPage() {
 						alerts, and each person chooses whether they reach their phone.
 					</p>
 				</header>
-				{isLoading
+				{selfManaged
+					? (
+						<Alert>
+							<InfoIcon />
+							<AlertTitle>Not available for self-hosted clusters</AlertTitle>
+							<AlertDescription>Fabric raises these alerts only for the clusters it hosts.</AlertDescription>
+						</Alert>
+					)
+					: isLoading || !cluster
 					? <TextLoadingSkeleton />
 					: !policy
 					? (
@@ -58,42 +77,55 @@ export function AlertsPage() {
 							<AlertDescription>{error ? describeError(error).message : 'Please try again.'}</AlertDescription>
 						</Alert>
 					)
-					: (
-						// Keyed: a save or another cluster replaces the policy the form started from.
-						<AlertPolicyForm
-							key={`${clusterId}:${policy.updatedAt ?? 'default'}`}
-							clusterId={clusterId}
-							policy={policy}
-							canUpdate={update}
-						/>
-					)}
+					: <AlertPolicyForm key={clusterId} clusterId={clusterId} policy={policy} canUpdate={update} />}
 			</div>
 		</ClusterContentWithSubNavMenu>
 	);
 }
 
-const samePolicy = (a: ClusterAlertPolicy, b: ClusterAlertPolicy) =>
-	JSON.stringify(policyBody(a)) === JSON.stringify(policyBody(b));
+interface Draft {
+	/** The stored policy the edits started from. */
+	base: ClusterAlertPolicyView;
+	policy: ClusterAlertPolicy;
+	holdText: string;
+}
 
-export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
+const draftOf = (policy: ClusterAlertPolicyView): Draft => ({
+	base: policy,
+	policy: policyBody(policy),
+	holdText: String(policy.holdMinutes),
+});
+
+function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 	clusterId: string;
 	policy: ClusterAlertPolicyView;
 	canUpdate: boolean;
 }) {
 	const holdId = useId();
-	const [draft, setDraft] = useState<ClusterAlertPolicy>(() => policyBody(policy));
-	const [holdText, setHoldText] = useState(String(policy.holdMinutes));
-	const { mutate, isPending } = useSaveClusterAlertPolicy(clusterId);
-	const hold = Number(holdText);
+	const [draft, setDraft] = useState(() => draftOf(policy));
+	const { mutate, isPending, error, reset } = useSaveClusterAlertPolicy(clusterId);
+	const hold = Number(draft.holdText);
 	const holdValid = Number.isInteger(hold) && hold >= HOLD_MINUTES.min && hold <= HOLD_MINUTES.max;
-	const next = { ...draft, holdMinutes: holdValid ? hold : draft.holdMinutes };
-	const changed = holdValid && !samePolicy(next, policy);
+	const next = { ...draft.policy, holdMinutes: holdValid ? hold : draft.policy.holdMinutes };
+	const dirty = !holdValid || !samePolicy(next, draft.base);
+	// Someone else saved since this form read the policy: follow them unless there are edits to keep.
+	const changedElsewhere = policy.updatedAt !== draft.base.updatedAt;
+	if (changedElsewhere && !dirty) {
+		setDraft(draftOf(policy));
+	}
 	const disabled = !canUpdate || isPending;
+	const edit = (policyEdit: Partial<ClusterAlertPolicy>) =>
+		setDraft({ ...draft, policy: { ...draft.policy, ...policyEdit } });
 
-	const save = (value: ClusterAlertPolicy | null) =>
+	const save = (value: ClusterAlertPolicy | null) => {
+		reset();
 		mutate(value, {
-			onSuccess: () => toast.success(value ? 'Alert settings saved' : 'Alert settings back on the defaults'),
+			onSuccess: (saved) => {
+				setDraft(draftOf(saved));
+				toast.success(value ? 'Alert settings saved' : 'Alert settings back on the defaults');
+			},
 		});
+	};
 
 	return (
 		<Card className="gap-0 py-0">
@@ -108,19 +140,31 @@ export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 				<Badge variant="secondary">{policy.isDefault ? 'Defaults' : 'Customized'}</Badge>
 			</CardHeader>
 			<CardContent className="space-y-6 py-5">
+				{changedElsewhere && dirty && (
+					<Alert>
+						<InfoIcon />
+						<AlertTitle>Someone else changed these settings</AlertTitle>
+						<AlertDescription>
+							Saving replaces their change with yours.
+							<Button type="button" variant="link" className="h-auto p-0" onClick={() => setDraft(draftOf(policy))}>
+								Show their settings
+							</Button>
+						</AlertDescription>
+					</Alert>
+				)}
 				<MappingRow
 					title="Your applications' statuses"
 					description="What your code reports with logger.status()."
-					value={draft.application}
+					value={draft.policy.application}
 					disabled={disabled}
-					onChange={(application) => setDraft({ ...draft, application })}
+					onChange={(application) => edit({ application })}
 				/>
 				<MappingRow
 					title="Harper's health checks"
 					description="Disk, memory and CPU against the instance's own limits."
-					value={draft.healthChecks}
+					value={draft.policy.healthChecks}
 					disabled={disabled}
-					onChange={(healthChecks) => setDraft({ ...draft, healthChecks })}
+					onChange={(healthChecks) => edit({ healthChecks })}
 				/>
 				<div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
 					<div>
@@ -131,9 +175,9 @@ export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 					</div>
 					<PageTypeSelect
 						label="Every instance taken out of rotation"
-						value={draft.drained}
+						value={draft.policy.drained}
 						disabled={disabled}
-						onChange={(drained) => setDraft({ ...draft, drained })}
+						onChange={(drained) => edit({ drained })}
 					/>
 				</div>
 				<div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -151,10 +195,10 @@ export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 						max={HOLD_MINUTES.max}
 						step={1}
 						className="w-24"
-						value={holdText}
+						value={draft.holdText}
 						disabled={disabled}
 						aria-invalid={!holdValid}
-						onChange={(event) => setHoldText(event.target.value)}
+						onChange={(event) => setDraft({ ...draft, holdText: event.target.value })}
 					/>
 				</div>
 				{!holdValid && (
@@ -162,6 +206,7 @@ export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 						Choose a whole number of minutes from {HOLD_MINUTES.min} to {HOLD_MINUTES.max}.
 					</p>
 				)}
+				<SubmitErrorMessage message={error ? describeError(error).message : undefined} />
 				{canUpdate
 					? (
 						<div className="flex flex-wrap justify-end gap-3 border-t pt-5">
@@ -175,7 +220,11 @@ export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 									Use the defaults
 								</Button>
 							)}
-							<Button type="button" disabled={isPending || !changed} onClick={() => save(next)}>
+							<Button
+								type="button"
+								disabled={isPending || !holdValid || samePolicy(next, policy)}
+								onClick={() => save(next)}
+							>
 								Save
 							</Button>
 						</div>
@@ -193,9 +242,9 @@ export function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 function MappingRow({ title, description, value, disabled, onChange }: {
 	title: string;
 	description: string;
-	value: ClusterAlertPolicy['application'];
+	value: LevelMapping;
 	disabled: boolean;
-	onChange: (value: ClusterAlertPolicy['application']) => void;
+	onChange: (value: LevelMapping) => void;
 }) {
 	return (
 		<div className="space-y-3">

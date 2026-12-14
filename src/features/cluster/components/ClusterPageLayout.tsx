@@ -60,7 +60,7 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 		update && live && !selfManaged && { to: `${base}/edit/version`, label: 'Version', icon: TagIcon, exact: true },
 		update && live && !selfManaged && { to: `${base}/domains`, label: 'Domains', icon: GlobeIcon },
 		update && live && !selfManaged && { to: `${base}/record-locks`, label: 'Record Locks', icon: LockIcon },
-		// Viewers read what pages; changing it needs update, which the page itself enforces.
+		// Unlike the sections above, viewers get it too: it shows them what pages them.
 		view && live && !selfManaged && { to: `${base}/alerts`, label: 'Alerts', icon: BellIcon },
 		view && live && { to: `${base}/instances`, label: 'Instances', icon: ServerIcon },
 	].filter(Boolean) as SubNavItem[];
