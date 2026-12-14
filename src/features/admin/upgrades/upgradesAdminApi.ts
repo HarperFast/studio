@@ -64,7 +64,8 @@ export function upgradeSettingsQueryOptions() {
 		queryFn: ({ signal }) => getUpgradeSettings(signal),
 		retry: false,
 		staleTime: 60_000,
-		meta: { reportsOwnFailure: true },
+		// The rail asks on every admin page and hides what it gates on a failure; the pages show theirs.
+		meta: { quietErrors: true },
 	});
 }
 

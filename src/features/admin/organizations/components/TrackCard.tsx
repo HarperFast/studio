@@ -13,11 +13,11 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
 import { SlotDraft, SlotFields } from '@/features/admin/organizations/components/SlotFields';
 import {
-	TRACK_WEEKS,
 	UPGRADE_TRACKS,
 	UpgradeSlot,
 	useChangeUnslottedTrackMutation,
 	useChangeUpgradeSlotMutation,
+	weeksOfTrack,
 } from '@/features/admin/organizations/organizationsAdminApi';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeError } from '@/react-query/queryClient';
@@ -66,7 +66,7 @@ export function TrackCard({ organizationId, track, slot, canManage, hours }: {
 	);
 }
 
-function TrackDialog({ organizationId, target, slot: current, hours, onClose }: {
+function TrackDialog({ organizationId, target: asked, slot: current, hours, onClose }: {
 	organizationId: string;
 	target: string;
 	slot: UpgradeSlot | null;
@@ -75,9 +75,11 @@ function TrackDialog({ organizationId, target, slot: current, hours, onClose }: 
 }) {
 	// Whether it had a slot when the dialog opened decides the write; a slot assigned meanwhile is that write's 409.
 	const [slot] = useState(current);
+	// So is the destination: a refresh showing another operator's move must not turn this one around.
+	const [target] = useState(asked);
 	const id = useId();
 	const [choice, setChoice] = useState<'automatic' | 'named'>('automatic');
-	const weeks = TRACK_WEEKS[target] ?? TRACK_WEEKS.standard;
+	const weeks = weeksOfTrack(target);
 	const [draft, setDraft] = useState<SlotDraft>(() => ({
 		week: slot && weeks.includes(slot.week) ? slot.week : weeks[0],
 		weekday: slot?.weekday ?? 1,

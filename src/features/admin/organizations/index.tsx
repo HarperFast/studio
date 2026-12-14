@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
-import { NotServedNotice } from '@/features/admin/upgrades/components/ReportSection';
+import { NotServedNotice, refusedOutright } from '@/features/admin/upgrades/components/ReportSection';
 import { upgradeSettingsQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { getAllOrganizationsQueryOptions } from '@/features/organizations/queries/getAllOrganizations';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -52,7 +52,7 @@ export function OrganizationsAdminIndex() {
 			/>
 			{isLoading || settings.isLoading
 				? <Skeleton className="h-40 w-full" />
-				: settings.isError && !settings.data
+				: settings.isError && (!settings.data || refusedOutright(settings.error))
 				? <AdminLoadError what="the upgrade settings" error={settings.error} permissions={['upgrade:read']} />
 				: isError && !data
 				? <AdminLoadError what="organizations" error={error} permissions={['org:read']} />

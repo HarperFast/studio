@@ -29,7 +29,7 @@ import {
 	useUnlinkOrganizationMutation,
 } from '@/features/admin/organizations/organizationsAdminApi';
 import { refusedOutright, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
-import { withSession } from '@/features/admin/upgrades/staffWrite';
+import { sessionChangedSince, withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
@@ -52,7 +52,9 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 						round. Only staff link organizations.
 					</CardDescription>
 				</div>
-				{canLink && <Button variant="outline" onClick={() => setLinking(true)}>Link an organization</Button>}
+				{canLink && !(isError && refusedOutright(error)) && (
+					<Button variant="outline" onClick={() => setLinking(true)}>Link an organization</Button>
+				)}
 			</CardHeader>
 			<CardContent>
 				{isLoading
@@ -154,7 +156,8 @@ function UnlinkDialog({ link, onClose }: { link: OrganizationLink; onClose: () =
 						onClick={(event) => {
 							event.preventDefault();
 							mutation.mutate(withSession({ linkId: link.id }), {
-								onSuccess: ({ stageLinksCleared }) => {
+								onSuccess: ({ stageLinksCleared }, { session }) => {
+									if (sessionChangedSince(session)) { return; }
 									toast.success(`Unlinked ${name}`, {
 										description: stageLinksCleared === null
 											? undefined

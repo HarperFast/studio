@@ -289,4 +289,32 @@ describe('OrganizationDetailPage', () => {
 		const weeks = within(dialog).getByLabelText('Week of the month') as HTMLSelectElement;
 		expect([...weeks.options].map((option) => option.value)).toEqual(['2', '4']);
 	});
+	it('refuses a new slot when one was assigned after the dialog opened', async () => {
+		granted.add('upgradePolicy:manage');
+		answers['/Admin/UpgradeSchedule/org-1'] = () =>
+			Promise.reject(refusal(404, 'The organization has no upgrade slot'));
+		renderPage();
+		await screen.findByText(/No slot yet/);
+		fireEvent.click(screen.getByRole('button', { name: 'Set slot' }));
+		const dialog = await screen.findByRole('dialog');
+		answers['/Admin/UpgradeSchedule/org-1'] = async () => ({ data: SLOT });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save slot' }));
+		});
+		expect(await within(dialog).findByText(/The slot changed since this editor opened/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('reports an unlink answered with something else as an unknown outcome, not as done', async () => {
+		granted.add('org:update');
+		del.mockResolvedValue({ data: '<html></html>' });
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }));
+		});
+		expect(await within(dialog).findByText(/answered the unlink with something unexpected/)).toBeTruthy();
+		expect(toastSuccess).not.toHaveBeenCalled();
+	});
 });

@@ -14,10 +14,10 @@ import { Switch } from '@/components/ui/switch';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { SlotDraft, SlotFields } from '@/features/admin/organizations/components/SlotFields';
 import {
-	TRACK_WEEKS,
 	UpgradeSlot,
 	upgradeSlotQueryOptions,
 	useChangeUpgradeSlotMutation,
+	weeksOfTrack,
 } from '@/features/admin/organizations/organizationsAdminApi';
 import { orDash, refusedOutright, ReportSection } from '@/features/admin/upgrades/components/ReportSection';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
@@ -28,7 +28,8 @@ import { useId, useState } from 'react';
 
 export function SlotCard({ organizationId, track, canManage, hours }: {
 	organizationId: string;
-	track: string;
+	/** `undefined` until the organization is read: no edit before its track's weeks are known. */
+	track: string | undefined;
 	canManage: boolean;
 	hours: (current?: number) => number[];
 }) {
@@ -44,8 +45,13 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 						The organization's stage clusters upgrade in this slot each month, and its production clusters after them.
 					</CardDescription>
 				</div>
-				{canManage && slot !== undefined && (
-					<Button variant="outline" onClick={() => setEditing(true)}>{slot ? 'Change slot' : 'Set slot'}</Button>
+				{canManage && track !== undefined && slot !== undefined && !(isError && refusedOutright(error)) && (
+					<Button
+						variant="outline"
+						onClick={() => setEditing(true)}
+					>
+						{slot ? 'Change slot' : 'Set slot'}
+					</Button>
 				)}
 			</CardHeader>
 			<CardContent className="space-y-4">
@@ -62,7 +68,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 					)
 					: slot && <SlotDetails organizationId={organizationId} slot={slot} canManage={canManage} />}
 			</CardContent>
-			{editing && slot !== undefined && (
+			{editing && track !== undefined && slot !== undefined && (
 				<SlotDialog
 					organizationId={organizationId}
 					track={track}
@@ -141,7 +147,7 @@ function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 	// The slot as the dialog opened on: a refresh while it is open must not turn another operator's move into one
 	// this save reverts.
 	const [slot] = useState(current);
-	const trackWeeks = TRACK_WEEKS[track] ?? TRACK_WEEKS.standard;
+	const trackWeeks = weeksOfTrack(track);
 	const weeks = slot && !trackWeeks.includes(slot.week) ? [...trackWeeks, slot.week].sort() : trackWeeks;
 	const [draft, setDraft] = useState<SlotDraft>(() => ({
 		week: slot?.week ?? weeks[0],
@@ -151,7 +157,6 @@ function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 	const mutation = useChangeUpgradeSlotMutation();
 
 	const save = () => {
-		// A slot that exists takes only what changed; a new one needs all three.
 		const change = slot
 			? Object.fromEntries(
 				(['week', 'weekday', 'startHourUtc'] as const)
@@ -163,7 +168,7 @@ function SlotDialog({ organizationId, track, slot: current, hours, onClose }: {
 			onClose();
 			return;
 		}
-		mutation.mutate(withSession({ organizationId, ...change }), { onSuccess: onClose });
+		mutation.mutate(withSession({ organizationId, openedWith: slot, ...change }), { onSuccess: onClose });
 	};
 
 	return (

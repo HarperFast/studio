@@ -27,6 +27,7 @@ export function OrganizationDetailPage() {
 		end: settings.data?.settings.windowEndHourUtc,
 	};
 	const hours = (current?: number) => slotHours(staffedWindow, current);
+	const served = settings.data != null && !(settings.isError && refusedOutright(settings.error));
 
 	return (
 		<div className="max-w-5xl space-y-6">
@@ -62,19 +63,19 @@ export function OrganizationDetailPage() {
 								organizationId={organizationId}
 								track={organization.data.upgradeTrack || 'standard'}
 								slot={slot}
-								canManage={canManage}
+								canManage={canManage && served}
 								hours={hours}
 							/>
 						)}
 						<SlotCard
 							organizationId={organizationId}
-							track={organization.data?.upgradeTrack || 'standard'}
-							canManage={canManage}
+							track={organization.data ? organization.data.upgradeTrack || 'standard' : undefined}
+							canManage={canManage && served}
 							hours={hours}
 						/>
 					</>
 				)}
-			{settings.data !== null && <LinksCard organizationId={organizationId} canLink={canLink} />}
+			{served && <LinksCard organizationId={organizationId} canLink={canLink} />}
 		</div>
 	);
 }

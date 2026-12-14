@@ -18,7 +18,6 @@ export const formatHourUtc = (hour: number) => `${String(hour).padStart(2, '0')}
 
 const ORDINALS: Record<number, string> = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
 
-/** The stage day is the `week`-th `weekday` of the month, at `startHourUtc`. */
 export function describeSlot({ week, weekday, startHourUtc }: { week: number; weekday: number; startHourUtc: number }) {
 	return `${ORDINALS[week] ?? `week ${week}`} ${WEEKDAYS[weekday] ?? `weekday ${weekday}`} of the month, ${
 		formatHourUtc(startHourUtc)
