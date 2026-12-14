@@ -1,5 +1,10 @@
 import { METRIC_LABEL } from '@/features/cluster/components/UsageMeter';
-import { type ClusterUsageRegion, formatCycleDate } from '@/integrations/api/cluster/getClusterUsage';
+import {
+	type ClusterUsageRegion,
+	formatCycleDate,
+	type OverageCause,
+	type TopUp,
+} from '@/integrations/api/cluster/getClusterUsage';
 import type { PastCycleRegion } from '@/integrations/api/cluster/getClusterUsageHistory';
 import { toUSD } from '@/lib/toUSD';
 
@@ -57,8 +62,6 @@ function OverageExplained({ region }: { region: ClusterUsageRegion }) {
 	);
 }
 
-type TopUp = { createdAt: string | null; usedShare: number; chargeUsd: number };
-
 function TopUpList({ topUps }: { topUps: TopUp[] }) {
 	if (topUps.length === 0) { return null; }
 	return (
@@ -66,8 +69,8 @@ function TopUpList({ topUps }: { topUps: TopUp[] }) {
 			{topUps.map((topUp, index) => (
 				<li key={`${topUp.createdAt}-${index}`} className="flex items-baseline justify-between gap-3">
 					<span>
-						{topUp.createdAt ? `${formatCycleDate(topUp.createdAt)} · ` : ''}extra capacity,{' '}
-						{shareUsed(topUp.usedShare)}
+						{topUp.createdAt ? `${formatCycleDate(topUp.createdAt)} · ` : ''}extra capacity
+						{causeMeter(topUp.cause) ? ` after ${causeMeter(topUp.cause)} ran out` : ''}, {shareUsed(topUp.usedShare)}
 					</span>
 					<span className="tabular-nums">{toUSD(topUp.chargeUsd)}</span>
 				</li>
@@ -115,6 +118,27 @@ export function PastRegionCost({ region }: { region: PastCycleRegion }) {
 			{region.uninvoicedBlockCount > 0 && <p className="mt-2 text-xs text-muted-foreground">Not on an invoice yet.</p>}
 		</dl>
 	);
+}
+
+function causeMeter(cause: OverageCause | null | undefined): string | null {
+	return cause?.metric ? (METRIC_LABEL[cause.metric] ?? null) : null;
+}
+
+/**
+ * "8 extra blocks this cycle · latest: Reads ran out Dec 14". The latest cause is the server's, never an older
+ * top-up's standing in for an unknown one; a server that predates it gets the count alone.
+ */
+export function topUpSummary(
+	{ topUpCount, latestOverageCause }: { topUpCount?: number; latestOverageCause?: OverageCause | null },
+	period: string,
+): string | null {
+	const count = topUpCount ?? 0;
+	if (count === 0) { return null; }
+	const blocks = `${count} extra ${count === 1 ? 'block' : 'blocks'} ${period}`;
+	const meter = causeMeter(latestOverageCause);
+	if (!meter) { return blocks; }
+	const at = latestOverageCause?.ranOutAt ? ` ${formatCycleDate(latestOverageCause.ranOutAt)}` : '';
+	return `${blocks} · latest: ${meter} ran out${at}`;
 }
 
 function shareUsed(share: number): string {

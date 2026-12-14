@@ -81,6 +81,12 @@ const monitoringRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'monitoring',
 	head: () => ({ meta: [{ title: 'Monitoring — Harper Fabric' }] }),
+	// A Slack usage alert's mute button opens the page on its cluster.
+	validateSearch: (search: Record<string, unknown>): { muteCluster?: string } => ({
+		muteCluster: typeof search.muteCluster === 'string' && search.muteCluster.trim()
+			? search.muteCluster.trim()
+			: undefined,
+	}),
 	component: lazyRouteComponent(async () => import('@/features/admin/monitoring/index'), 'MonitoringPolicyAdminIndex'),
 });
 

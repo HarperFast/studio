@@ -17,10 +17,12 @@ import {
 	notifyPoliciesQueryOptions,
 	setMonitoringPolicyMutationKey,
 } from '@/features/admin/monitoring/monitoringPolicyApi';
+import { MutedAlerts } from '@/features/admin/monitoring/MutedAlerts';
 import { PolicyBadge, PolicyTarget, SetPolicyDialog } from '@/features/admin/monitoring/SetPolicyDialog';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { ColumnDef } from '@/lib/table';
 import { useIsMutating, useQuery } from '@tanstack/react-query';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { HistoryIcon, PencilIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -34,6 +36,8 @@ export function MonitoringPolicyAdminIndex() {
 	// undefined: closed; null: open on the cluster search; a target: open on that cluster.
 	const [editing, setEditing] = useState<PolicyTarget | null | undefined>(undefined);
 	const [historyOf, setHistoryOf] = useState<ClusterMonitoringPolicyRow | null>(null);
+	const { muteCluster } = useSearch({ strict: false }) as { muteCluster?: string };
+	const navigate = useNavigate();
 
 	const columns = useMemo(
 		() => buildColumns({ canWrite, saving, now: dataUpdatedAt, onChange: setEditing, onHistory: setHistoryOf }),
@@ -83,6 +87,10 @@ export function MonitoringPolicyAdminIndex() {
 				/>
 			)}
 			<PolicyHistoryDialog row={historyOf} onClose={() => setHistoryOf(null)} />
+			<MutedAlerts
+				muteCluster={muteCluster}
+				onCloseMuteCluster={() => void navigate({ to: '.', search: {}, replace: true })}
+			/>
 		</div>
 	);
 }

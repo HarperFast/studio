@@ -5,12 +5,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, patch } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }));
+const { get, patch, post, navigate } = vi.hoisted(() => ({
+	get: vi.fn(),
+	patch: vi.fn(),
+	post: vi.fn(),
+	navigate: vi.fn(),
+}));
 let granted = new Set<string>();
+let search: { muteCluster?: string } = {};
 let canRestart = false;
 const restartChecks: Array<string | undefined> = [];
 
-vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch } }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get, patch, post } }));
+vi.mock('@tanstack/react-router', () => ({ useSearch: () => search, useNavigate: () => navigate }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: (permission: string) => granted.has(permission) }));
 vi.mock('@/hooks/usePermissions', () => ({
 	useContainerOpsPermission: (organizationId?: string) => {
@@ -42,6 +49,26 @@ const NOTIFY_ROW = {
 	],
 	checkProjection: { setAt: null, finishedAt: '2026-10-20T14:15:25.896Z', errors: [], skipped: 'local' },
 };
+const MUTED_ROW = {
+	clusterId: 'clu-9',
+	clusterName: 'backup',
+	clusterStatus: 'RUNNING',
+	organizationId: 'org-9',
+	organizationName: 'Flow',
+	muted: true,
+	mutedBy: 'quiet-staff',
+	mutedAt: '2026-12-14T10:00:00.000Z',
+};
+const UNMUTED = {
+	clusterId: 'clu-2',
+	clusterName: 'prod-api',
+	clusterStatus: 'RUNNING',
+	organizationId: 'org-1',
+	organizationName: 'Smoke Industries',
+	muted: false,
+	mutedBy: null,
+	mutedAt: null,
+};
 const SEARCH_MATCH = {
 	clusterId: 'clu-2',
 	clusterName: 'prod-api',
@@ -71,10 +98,15 @@ beforeEach(() => {
 	granted = new Set(['cluster:read', 'monitoringPolicy:write']);
 	canRestart = false;
 	restartChecks.length = 0;
+	search = {};
 	get.mockReset();
 	patch.mockReset();
+	post.mockReset();
+	navigate.mockReset();
 	get.mockImplementation(async (url: string) => {
 		if (url.includes('monitoringPolicy=notify')) { return { data: [NOTIFY_ROW] }; }
+		if (url === '/Admin/ClusterAlertMute/') { return { data: [MUTED_ROW] }; }
+		if (url === '/Admin/ClusterAlertMute/clu-2') { return { data: UNMUTED } as const; }
 		if (url.includes('search=')) { return { data: [SEARCH_MATCH] }; }
 		throw new Error(`unexpected GET ${url}`);
 	});
@@ -264,5 +296,48 @@ describe('MonitoringPolicyAdminIndex', () => {
 		});
 		expect(await screen.findByText('Rolling restart started.')).toBeTruthy();
 		expect(screen.getByText(/instance:ins-2 \(failed\)/)).toBeTruthy();
+	});
+});
+
+describe('MonitoringPolicyAdminIndex — muted usage alerts', () => {
+	// hidden: an open dialog marks the page behind it aria-hidden.
+	const section = () => screen.getByRole('region', { name: 'Muted usage alerts', hidden: true });
+
+	it('lists the muted clusters with who muted them, and unmutes one', async () => {
+		post.mockResolvedValue({ data: { ...MUTED_ROW, muted: false, mutedBy: null, mutedAt: null } });
+		renderPage();
+		await within(section()).findByText('backup');
+		expect(within(section()).getByText('quiet-staff')).toBeTruthy();
+		await act(async () => {
+			fireEvent.click(within(section()).getByRole('button', { name: 'Unmute' }));
+		});
+		expect(post).toHaveBeenCalledWith('/Admin/ClusterAlertMute/', { clusterId: 'clu-9', muted: false });
+	});
+
+	it("opens on the Slack button's cluster, mutes it, and clears the link on close", async () => {
+		search = { muteCluster: 'clu-2' };
+		post.mockResolvedValue({ data: { ...UNMUTED, muted: true, mutedBy: 'me', mutedAt: '2026-12-14T11:00:00.000Z' } });
+		renderPage();
+		const dialog = await screen.findByRole('dialog');
+		expect(await within(dialog).findByText('Its usage alerts post to Slack.')).toBeTruthy();
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Mute usage alerts' }));
+		});
+		expect(post).toHaveBeenCalledWith('/Admin/ClusterAlertMute/', { clusterId: 'clu-2', muted: true });
+		expect(await within(dialog).findByText(/^Muted by me on /)).toBeTruthy();
+		await act(async () => {
+			fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }));
+		});
+		expect(navigate).toHaveBeenCalledWith({ to: '.', search: {}, replace: true });
+	});
+
+	it('shows read-only staff the state with no way to change it', async () => {
+		granted = new Set(['cluster:read']);
+		search = { muteCluster: 'clu-2' };
+		renderPage();
+		const dialog = await screen.findByRole('dialog');
+		await within(dialog).findByText('Its usage alerts post to Slack.');
+		expect(within(dialog).queryByRole('button', { name: 'Mute usage alerts' })).toBeNull();
+		expect(within(section()).queryByRole('button', { name: /Mute a cluster/, hidden: true })).toBeNull();
 	});
 });
