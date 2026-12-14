@@ -36,7 +36,10 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 				) { return null; }
 				return {
 					...(data as unknown as UpgradeSchedule),
-					blackouts: Array.isArray(data.blackouts) ? (data.blackouts as unknown as UpgradeSchedule['blackouts']) : [],
+					upcoming: (data.upcoming as unknown[]).filter(isRecord) as unknown as UpgradeSchedule['upcoming'],
+					blackouts: Array.isArray(data.blackouts)
+						? (data.blackouts as unknown[]).filter(isRecord) as unknown as UpgradeSchedule['blackouts']
+						: [],
 				};
 			} catch (error) {
 				const status = errorStatus(error);

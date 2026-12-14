@@ -59,7 +59,10 @@ function EmailPreference({ userId, organization }: { userId: string; organizatio
 		onError: (error) => {
 			if ((errorStatus(error) ?? 500) >= 500) { console.error(error); }
 		},
-		onSuccess: (saved) => queryClient.setQueryData(notificationPreferenceQueryKey(userId, organization.id), saved),
+		// Read the choice back rather than trust this answer's arrival order: a read or an earlier save can land after it.
+		onMutate: () => queryClient.cancelQueries({ queryKey: notificationPreferenceQueryKey(userId, organization.id) }),
+		onSettled: () =>
+			queryClient.invalidateQueries({ queryKey: notificationPreferenceQueryKey(userId, organization.id) }),
 	});
 	if (error && !preference) {
 		return (
@@ -76,7 +79,7 @@ function EmailPreference({ userId, organization }: { userId: string; organizatio
 			<div className="flex items-center gap-3">
 				<Switch
 					id={id}
-					checked={preference.emailEnabled}
+					checked={save.isPending ? save.variables : preference.emailEnabled}
 					disabled={save.isPending}
 					onCheckedChange={(checked) => save.mutate(checked)}
 				/>

@@ -29,6 +29,8 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 }));
 vi.mock('@tanstack/react-router', () => ({ useParams: () => ({}) }));
 
+let stored: boolean | null = null;
+
 function renderPreferences() {
 	return render(
 		<QueryClientProvider client={queryClient}>
@@ -38,6 +40,7 @@ function renderPreferences() {
 }
 
 beforeEach(() => {
+	stored = null;
 	queryClient.clear();
 	centralManager.reset();
 	centralManager.on('get', '/UpgradeSchedule/', ({ params }) =>
@@ -47,7 +50,7 @@ beforeEach(() => {
 	centralManager.on(
 		'get',
 		'/NotificationPreference/org-a',
-		() => ({ organizationId: 'org-a', email: null, emailEnabled: false }),
+		() => ({ organizationId: 'org-a', email: stored, emailEnabled: stored === true }),
 	);
 });
 afterEach(() => cleanup());
@@ -57,7 +60,8 @@ describe('EmailPreferences', () => {
 		const bodies: unknown[] = [];
 		centralManager.on('put', '/NotificationPreference/org-a', ({ body }) => {
 			bodies.push(body);
-			return { organizationId: 'org-a', email: true, emailEnabled: true };
+			stored = (body as { email: boolean }).email;
+			return { organizationId: 'org-a', email: stored, emailEnabled: stored };
 		});
 		renderPreferences();
 

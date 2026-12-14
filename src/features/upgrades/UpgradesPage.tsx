@@ -41,13 +41,15 @@ const PRODUCTION_MOVABLE = new Set(['planned', 'notified', 'stage']);
 export function UpgradesPage() {
 	const { organizationId } = useParams({ strict: false }) as { organizationId: string };
 	const { user } = useCloudAuth();
-	const { data: schedule, isPending } = useQuery(upgradeScheduleQueryOptions(organizationId));
+	const { data: schedule, isPending, error } = useQuery(upgradeScheduleQueryOptions(organizationId));
 	const available = useUpgradesAvailable(organizationId);
 	const canManage = canManageUpgrades(user, organizationId);
 
 	let content: ReactNode;
 	if (isPending) {
 		content = <Skeleton className="h-64 w-full" />;
+	} else if (error && schedule === undefined) {
+		content = <ServerRefusal title="The upgrade schedule couldn't be loaded" error={error} />;
 	} else if (!available || !schedule) {
 		content = <p className="text-sm text-muted-foreground">Automatic upgrades aren't on for this organization yet.</p>;
 	} else {
@@ -234,6 +236,9 @@ function CycleClusters({ organizationId, cycleId }: { organizationId: string; cy
 			/>
 		);
 	}
+	if (cycles === null) {
+		return <p className="text-muted-foreground">Automatic upgrades aren't on for this organization.</p>;
+	}
 	// Central manager already lists only this organization's rows; the check keeps any other out of the table regardless.
 	const rows = (cycle?.clusters ?? []).filter((upgrade) => upgrade.organizationId === organizationId);
 	if (rows.length === 0) {
@@ -319,7 +324,7 @@ function UpcomingMonths({ schedule }: { schedule: UpgradeSchedule }) {
 }
 
 function LinkedOrganizations({ organizationId }: { organizationId: string }) {
-	const { data: links, isPending, isError } = useQuery(organizationLinksQueryOptions(organizationId, true));
+	const { data: links, isPending, error } = useQuery(organizationLinksQueryOptions(organizationId, true));
 	if (isPending) { return <Skeleton className="h-8 w-full" />; }
 	return (
 		<>
@@ -327,8 +332,8 @@ function LinkedOrganizations({ organizationId }: { organizationId: string }) {
 				A cluster in a linked organization can upgrade before one of yours as its stage cluster, and the other way
 				round. Harper staff link organizations; contact support to add a link.
 			</p>
-			{isError
-				? <p className="text-muted-foreground">The linked organizations couldn't be loaded.</p>
+			{error && !links
+				? <ServerRefusal title="The linked organizations couldn't be loaded" error={error} />
 				: !links || links.length === 0
 				? <p>This organization isn't linked to any other.</p>
 				: (

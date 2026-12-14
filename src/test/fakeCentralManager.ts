@@ -3,14 +3,14 @@
  * axios does (`error.response.status`) for a `refuse(...)` answer or a path no handler serves, which is a 404 as on a
  * central manager that predates the route.
  */
-export interface FakeRequest {
+interface FakeRequest {
 	method: 'get' | 'put' | 'patch' | 'post' | 'delete';
 	path: string;
 	params: Record<string, string>;
 	body: unknown;
 }
 
-export type FakeHandler = (request: FakeRequest) => unknown;
+type FakeHandler = (request: FakeRequest) => unknown;
 
 class Refusal {
 	readonly status: number;

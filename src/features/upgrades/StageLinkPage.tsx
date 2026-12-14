@@ -34,7 +34,7 @@ export function StageLinkPage() {
 	const gateOrganizationId = cluster?.organizationId ?? organizationId;
 	const gate = useQuery(upgradeScheduleQueryOptions(gateOrganizationId));
 	const available = useUpgradesAvailable(gateOrganizationId) && !clusterIsSelfManaged(cluster);
-	const canSet = canSetStageLinks(user, organizationId);
+	const canSet = canSetStageLinks(user, gateOrganizationId);
 	const links = useQuery(linkedClustersQueryOptions(clusterId, available));
 
 	let content: ReactNode;
@@ -112,8 +112,9 @@ function StageLinkEditor(
 		onError: (error) => {
 			if ((errorStatus(error) ?? 500) >= 500) { console.error(error); }
 		},
-		// Both ends of an old or new link read it, and central manager answers with only part of the cluster.
-		onSuccess: (_result, productionClusterId) =>
+		// Both ends of an old or new link read it, and central manager answers with only part of the cluster. After any
+		// outcome: a change that got no answer may have landed.
+		onSettled: (_result, _error, productionClusterId) =>
 			Promise.all(
 				[clusterId, links.production?.id, productionClusterId].filter((id): id is string => !!id).flatMap((id) => [
 					queryClient.invalidateQueries({ queryKey: linkedClustersQueryOptions(id, true).queryKey }),

@@ -115,6 +115,7 @@ function SettingsForm({
 		setShown(stored);
 		setEmails(stored.emails);
 		setWebhookUrl(stored.webhookUrl ?? '');
+		setRotate(false);
 	};
 
 	const save = useMutation({
@@ -146,7 +147,7 @@ function SettingsForm({
 
 	// A save replaces the whole record, so the fields follow the stored settings until they are edited, and say so when
 	// another change lands after that.
-	const edited = webhookUrl !== (shown.webhookUrl ?? '') || emails.join('\n') !== shown.emails.join('\n');
+	const edited = rotate || webhookUrl !== (shown.webhookUrl ?? '') || emails.join('\n') !== shown.emails.join('\n');
 	if (settings !== shown && !edited && !save.isPending) { showStored(settings); }
 	const changedElsewhere = edited && settings.updatedAt !== shown.updatedAt;
 
@@ -180,7 +181,14 @@ function SettingsForm({
 					<AlertTitle>These settings changed since you opened them</AlertTitle>
 					<AlertDescription>
 						<p>Saving replaces them with what is shown here.</p>
-						<Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => showStored(settings)}>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							className="mt-2"
+							disabled={save.isPending}
+							onClick={() => showStored(settings)}
+						>
 							Load the latest
 						</Button>
 					</AlertDescription>
