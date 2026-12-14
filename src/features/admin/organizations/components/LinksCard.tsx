@@ -29,7 +29,7 @@ import {
 	useLinkOrganizationMutation,
 	useUnlinkOrganizationMutation,
 } from '@/features/admin/organizations/organizationsAdminApi';
-import { ClusterRef, IdLine, useNamedOrganization } from '@/features/admin/upgrades/components/EntityRefs';
+import { ClusterRef, IdLine, useFreshOrganizationNames } from '@/features/admin/upgrades/components/EntityRefs';
 import { LIST_PAGE_SIZE, Pager, usePaged } from '@/features/admin/upgrades/components/Pager';
 import {
 	ACTIONS_HEADER,
@@ -256,9 +256,13 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 	const mutation = useUnlinkOrganizationMutation();
 	const name = link.organizationName ?? link.organizationId;
 	const thisName = organizationName ?? organizationId;
-	const own = useNamedOrganization(organizationId, { fresh: true });
-	const other = useNamedOrganization(link.organizationId, { fresh: true });
-	const stageLinks = own && other ? stageLinksBetween(own, other) : null;
+	const own = useFreshOrganizationNames(organizationId);
+	const other = useFreshOrganizationNames(link.organizationId);
+	const stageLinks = own.organization && other.organization
+		? stageLinksBetween(own.organization, other.organization)
+		: null;
+	const reading = own.isFetching || other.isFetching;
+	const unread = own.isError || other.isError;
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<AlertDialogContent>
@@ -270,6 +274,9 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 								Neither organization can then make one of its clusters the stage of a cluster in the other. Every stage
 								link between their clusters is cleared with it.
 							</p>
+							{reading
+								? <p>Reading the stage links between them…</p>
+								: unread && <p>Couldn't read the stage links between them; Central Manager clears every one.</p>}
 							{stageLinks === null
 								? null
 								: stageLinks.length === 0

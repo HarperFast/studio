@@ -536,8 +536,9 @@ function useStageCandidates(version: string, enabled: boolean) {
 		}
 		return byCluster;
 	}, [plan, version]);
+	const listed = useMemo(() => [...candidates.values()].slice(0, LISTED_CLUSTERS), [candidates]);
 	// A read not answered yet, paused offline say, is no evidence that nothing is eligible.
-	return { candidates, isLoading: enabled && !plan && !isError, isError };
+	return { candidates, listed, isLoading: enabled && !plan && !isError, isError };
 }
 
 export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose }: {
@@ -637,7 +638,7 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 						: stages.candidates.size === 0
 						? (
 							<p>
-								<strong>None eligible:</strong> this month's plan shows no stage cluster finished on {release.id}.
+								<strong>None in this month's plan:</strong> it shows no stage cluster finished on {release.id}.
 							</p>
 						)
 						: (
@@ -647,7 +648,7 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 									that finished on it; Central Manager decides each again at the pause.
 								</p>
 								<ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="Stage clusters in scope">
-									{[...stages.candidates.values()].slice(0, LISTED_CLUSTERS).map((candidate) => (
+									{stages.listed.map((candidate) => (
 										<li key={candidate.clusterId}>
 											<ClusterRef organizationId={candidate.organizationId} clusterId={candidate.clusterId} />
 										</li>

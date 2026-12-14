@@ -82,7 +82,6 @@ export function BlackoutsAdminPage() {
 	const past = (blackouts ?? []).filter((blackout) => statusOf(blackout, now).past);
 	const shown = (blackouts ?? [])
 		.filter((blackout) => view === 'all' || (view === 'history') === statusOf(blackout, now).past)
-		// History reads most recent first; what is ahead, soonest first.
 		.sort((a, b) => view === 'history' ? b.startsAt.localeCompare(a.startsAt) : a.startsAt.localeCompare(b.startsAt));
 	const paged = usePaged(shown, LIST_PAGE_SIZE, view);
 

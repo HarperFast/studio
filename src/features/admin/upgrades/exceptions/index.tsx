@@ -127,7 +127,6 @@ export function ExceptionsAdminPage() {
 					? !exception.endedAt
 					: !!exception.endedAt)
 		)
-		// What needs a decision first: the soonest review among those in force, then the latest ended.
 		.sort((a, b) =>
 			Number(!!a.endedAt) - Number(!!b.endedAt)
 			|| (a.endedAt && b.endedAt

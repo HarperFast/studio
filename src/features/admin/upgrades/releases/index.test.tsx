@@ -356,7 +356,8 @@ describe('ReleasesAdminPage', () => {
 		});
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
-		expect(await within(dialog).findByText(/this month's plan shows no stage cluster finished on 5.4.2/)).toBeTruthy();
+		expect(await within(dialog).findByText("None in this month's plan:")).toBeTruthy();
+		expect(within(dialog).getByText(/it shows no stage cluster finished on 5.4.2/)).toBeTruthy();
 		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Pause and start stage rollbacks' }));

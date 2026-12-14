@@ -25,15 +25,19 @@ function Unavailable({ label, id }: { label: string; id: string }) {
  * Names only while the account may read organizations: one that loses org:read, or is refused a refresh, falls back to
  * ids. `fresh` reads again when it mounts, for a confirmation that lists what a write would change.
  */
-function useOrganizationNames(organizationId: string | null | undefined, { fresh = false } = {}) {
+function useOrganizationNamesQuery(organizationId: string | null | undefined, { fresh = false } = {}) {
 	const canRead = useStaffPermission('org:read');
-	const { data, error } = useQuery({
+	const { data, error, isFetching, isError } = useQuery({
 		...organizationNamesQueryOptions(organizationId ?? ''),
 		enabled: canRead && !!organizationId,
 		...(fresh ? { refetchOnMount: 'always' as const } : {}),
 	});
-	return canRead && organizationId && errorStatus(error) !== 403 ? data : undefined;
+	const organization = canRead && organizationId && errorStatus(error) !== 403 ? data : undefined;
+	return { organization, isFetching, isError };
 }
+
+const useOrganizationNames = (organizationId: string | null | undefined) =>
+	useOrganizationNamesQuery(organizationId).organization;
 
 export function OrganizationRef({ organizationId }: { organizationId: string }) {
 	const organization = useOrganizationNames(organizationId);
@@ -85,9 +89,13 @@ export function ClusterRef({ organizationId, clusterId }: { organizationId?: str
 	);
 }
 
-export function useNamedOrganization(organizationId: string | null | undefined, options?: { fresh?: boolean }) {
-	return useOrganizationNames(organizationId, options);
+export function useNamedOrganization(organizationId: string | null | undefined) {
+	return useOrganizationNames(organizationId);
 }
+
+/** With whether the read is still running or failed, for a confirmation that lists what a write would change. */
+export const useFreshOrganizationNames = (organizationId: string) =>
+	useOrganizationNamesQuery(organizationId, { fresh: true });
 
 /** Who did something, by name or address. Central manager records the user id, or `system` for automatic assignment. */
 export function StaffRef({ userId }: { userId: string }) {

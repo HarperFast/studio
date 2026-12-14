@@ -387,4 +387,18 @@ describe('OrganizationDetailPage', () => {
 		expect(await within(dialog).findByText(/The conservative track does not upgrade in week 3/)).toBeTruthy();
 		expect(patch).not.toHaveBeenCalled();
 	});
+
+	it('says when it could not read the stage links an unlink clears', async () => {
+		granted.add('org:update');
+		get.mockImplementation((url: string) => {
+			if (answers[url]) { return answers[url](); }
+			if (url.startsWith('/Admin/Organization/?id=org-1&')) { return Promise.resolve({ data: [NAMES['org-1']] }); }
+			return Promise.reject(new Error(`unexpected GET ${url}`));
+		});
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Unlink Acme EU' }));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(await within(dialog).findByText(/Couldn't read the stage links between them/)).toBeTruthy();
+		expect(within(dialog).queryByRole('list', { name: 'Stage links cleared' })).toBeNull();
+	});
 });
