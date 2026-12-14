@@ -23,7 +23,8 @@ const STATE_ORDER: Record<WindowState, number> = { active: 0, upcoming: 1, expir
 const NOTICES_STEP = 20;
 
 export function NotificationsCenter() {
-	const { notices, isLoading, failed, stale, settled, retry, retrying } = useNotices('all');
+	const { notices, isLoading, failed, stale, settled, coverage, retry, retrying } = useNotices('all');
+	const unreadable = coverage.total - coverage.shown;
 	const [shown, showMore] = useShownCount(NOTICES_STEP);
 	const acks = useNotificationAcks();
 	const now = useNow();
@@ -69,6 +70,13 @@ export function NotificationsCenter() {
 						</Button>
 					</div>
 				)}
+				{unreadable > 0 && (
+					<p className="mt-4 text-sm text-muted-foreground">
+						{unreadable === 1 ? "One of your organizations' notices" : `${unreadable} of your organizations' notices`}
+						{' '}
+						can't be read with this sign-in, such as an organization that needs its single sign-on first.
+					</p>
+				)}
 				<div className="mt-6 flex flex-col gap-3">
 					{isLoading
 						? <Skeleton role="status" aria-label="Loading notifications" className="h-24 w-full" />
@@ -78,7 +86,11 @@ export function NotificationsCenter() {
 								{failed
 									? "Notifications couldn't be loaded."
 									: settled
-									? (stale ? 'No notifications as of the last read.' : 'No notifications right now.')
+									? (stale
+										? 'No notifications as of the last read.'
+										: unreadable > 0
+										? 'No notifications from the organizations read.'
+										: 'No notifications right now.')
 									: 'Waiting to load notifications.'}
 							</p>
 						)

@@ -129,7 +129,8 @@ describe('NotificationBell with organization notices', () => {
 		});
 		expect(bellButton().getAttribute('aria-label')).toBe('Notifications');
 		openMenu();
-		expect(await screen.findByText("You're all caught up.")).toBeTruthy();
+		// The fixture's SSO-locked membership is never read, so the bell doesn't say everything is caught up.
+		expect(await screen.findByText('Nothing new from the 2 organizations read.')).toBeTruthy();
 	});
 
 	it('shows a notice from another producer whatever the schedule answers', async () => {
@@ -196,7 +197,7 @@ describe('NotificationBell with organization notices', () => {
 
 			expect(
 				await screen.findByText(
-					/Showing notices from 10 of your 13 organizations\. All notifications lists every one\./,
+					/Showing notices from 10 of your 14 organizations\. All notifications reads more of them\./,
 				),
 			).toBeTruthy();
 			expect(screen.getByRole('link', { name: 'View all notifications' }).getAttribute('href')).toBe('/notifications');
@@ -230,7 +231,7 @@ describe('NotificationBell with organization notices', () => {
 		centralManager.on('get', '/OrganizationNotification/', () => []);
 		renderBell();
 		openMenu();
-		expect(await screen.findByText("You're all caught up.")).toBeTruthy();
+		expect(await screen.findByText('Nothing new from the 2 organizations read.')).toBeTruthy();
 
 		centralManager.on('get', '/OrganizationNotification/', () => refuse(502));
 		await act(async () => {
@@ -251,7 +252,7 @@ describe('NotificationBell with organization notices', () => {
 			renderBell();
 			openMenu();
 
-			expect(await screen.findByText('Nothing new from the 10 organizations shown.')).toBeTruthy();
+			expect(await screen.findByText('Nothing new from the 10 organizations read.')).toBeTruthy();
 			expect(screen.queryByText("You're all caught up.")).toBeNull();
 		} finally {
 			for (const id of extra) { delete (USER.roles as Record<string, unknown>)[id]; }
@@ -276,5 +277,32 @@ describe('NotificationBell with organization notices', () => {
 
 		expect(await screen.findByText("Notifications couldn't be loaded.")).toBeTruthy();
 		expect(screen.queryByText("You're all caught up.")).toBeNull();
+	});
+
+	it('says all caught up once it read every organization the user belongs to and found nothing', async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		const locked = (USER.roles as Record<string, unknown>)['org-locked'];
+		delete (USER.roles as Record<string, unknown>)['org-locked'];
+		try {
+			renderBell();
+			openMenu();
+
+			expect(await screen.findByText("You're all caught up.")).toBeTruthy();
+		} finally {
+			(USER.roles as Record<string, unknown>)['org-locked'] = locked;
+		}
+	});
+
+	it("counts an organization that refuses this sign-in's read as not read", async () => {
+		centralManager.on(
+			'get',
+			'/OrganizationNotification/',
+			({ params }) => (params.organizationId === 'org-a' ? refuse(403, 'Forbidden') : []),
+		);
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText('Nothing new from the 1 organization read.')).toBeTruthy();
+		expect(screen.getByText(/Showing notices from 1 of your 3 organizations\./)).toBeTruthy();
 	});
 });

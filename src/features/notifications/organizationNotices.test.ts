@@ -1,4 +1,4 @@
-import { organizationNoticesQueryOptions } from '@/features/notifications/organizationNotices';
+import { NOTICES_REFUSED, organizationNoticesQueryOptions } from '@/features/notifications/organizationNotices';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,9 +43,14 @@ describe('organizationNoticesQueryOptions', () => {
 		]);
 	});
 
-	it.each([404, 403])('reads a %i as "no notices here" rather than failing', async (status) => {
-		centralManager.on('get', '/OrganizationNotification/', () => refuse(status));
+	it('reads a 404 as "no notices here" rather than failing', async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(404));
 		await expect(fetchNotices()).resolves.toBeNull();
+	});
+
+	it('reads a 403 as refused, which is neither notices nor a failure', async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(403));
+		await expect(fetchNotices()).resolves.toBe(NOTICES_REFUSED);
 	});
 
 	it('fails on a server error, so the poll tries again', async () => {
@@ -63,6 +68,7 @@ describe('organizationNoticesQueryOptions', () => {
 		const intervalFor = (data: unknown) =>
 			(refetchInterval as (query: { state: { data: unknown } }) => number | false)({ state: { data } });
 		expect(intervalFor(null)).toBe(false);
+		expect(intervalFor(NOTICES_REFUSED)).toBe(false);
 		expect(intervalFor([])).toBe(60_000);
 		expect(intervalFor(undefined)).toBe(60_000);
 	});

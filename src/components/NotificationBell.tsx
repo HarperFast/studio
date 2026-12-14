@@ -45,7 +45,7 @@ export function NotificationBell() {
 	const now = useNow();
 
 	const count = active.filter((notice) => !acks.has(notice.ackKey)).length;
-	// The bell reads at most ten organizations; with more, "all caught up" would claim what it never read.
+	// With an organization it didn't read, "all caught up" would claim what it never saw.
 	const partial = coverage.total > coverage.shown;
 	const close = () => {
 		if (POPOVER_API) { panel.current?.hidePopover(); }
@@ -124,7 +124,7 @@ export function NotificationBell() {
 						<div className="border-t border-border" />
 						<div className="min-h-0 flex-1 overflow-y-auto">
 							{/* An empty list that failed has its own retry below. */}
-							{(ordered.length > 0 ? failed || stale : stale && !failed) && (
+							{(ordered.length > 0 ? failed || stale : (stale && !failed) || (failed && loading)) && (
 								<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
 							)}
 							{ordered.length > 0
@@ -162,7 +162,9 @@ export function NotificationBell() {
 										{stale
 											? 'Nothing new as of the last read.'
 											: partial
-											? `Nothing new from the ${coverage.shown} organizations shown.`
+											? `Nothing new from the ${coverage.shown} ${
+												coverage.shown === 1 ? 'organization' : 'organizations'
+											} read.`
 											: "You're all caught up."}
 									</p>
 								)
@@ -174,8 +176,8 @@ export function NotificationBell() {
 						</div>
 						{partial && (
 							<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-								Showing notices from {coverage.shown} of your {coverage.total}{' '}
-								organizations. All notifications lists every one.
+								Showing notices from {coverage.shown} of your {coverage.total} organizations.
+								{coverage.beyond > 0 && ' All notifications reads more of them.'}
 							</p>
 						)}
 						<div className="border-t border-border" />

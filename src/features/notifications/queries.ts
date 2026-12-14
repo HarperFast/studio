@@ -8,12 +8,13 @@ export const systemStatusQueryKey = ['system-status'] as const;
 
 export async function fetchSystemStatus(): Promise<SystemStatusNotification[]> {
 	const { data } = await apiClient.get('/SystemStatus/' as '/Cluster/');
-	// Not a list (a proxy's page) is a failed read, not "no notices"; an entry with no id or message is skipped.
+	// Not a list (a proxy's page) is a failed read, not "no notices"; an entry Studio can't show is skipped.
 	if (!Array.isArray(data)) { throw new Error("The notifications answer wasn't a list."); }
-	return (data as unknown[]).filter((notice): notice is SystemStatusNotification =>
-		typeof notice === 'object' && notice !== null && typeof (notice as { id?: unknown }).id === 'string'
-		&& typeof (notice as { message?: unknown }).message === 'string'
-	);
+	return (data as unknown[]).filter((notice): notice is SystemStatusNotification => {
+		if (typeof notice !== 'object' || notice === null) { return false; }
+		const { id, message, type } = notice as Record<string, unknown>;
+		return typeof id === 'string' && typeof message === 'string' && (type == null || typeof type === 'string');
+	});
 }
 
 export function getSystemStatusQueryOptions() {

@@ -207,4 +207,25 @@ describe('NotificationsCenter', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Show 5 more' }));
 		expect(screen.getAllByRole('button', { name: /^Dismiss: / })).toHaveLength(25);
 	});
+
+	it("says when some organizations' notices can't be read with this sign-in, and claims no empty list for them", async () => {
+		auth.value = {
+			user: {
+				id: 'usr-1',
+				fabricRole: 'least_privileged',
+				roles: {
+					'org-a': { organizationName: 'Acme', role: 'member' },
+					'org-sso': { organizationName: 'Locked', oauthProviders: [{ name: 'okta', oauthConfigId: 'oac-1' }] },
+				},
+			},
+			isLoading: false,
+		};
+		centralManager.on('get', '/SystemStatus/', () => []);
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		renderCenter();
+
+		expect(await screen.findByText(/One of your organizations' notices can't be read with this sign-in/)).toBeTruthy();
+		expect(await screen.findByText('No notifications from the organizations read.')).toBeTruthy();
+		expect(screen.queryByText('No notifications right now.')).toBeNull();
+	});
 });

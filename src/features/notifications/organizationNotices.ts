@@ -60,28 +60,33 @@ function asNotice(value: unknown, organizationId: string): OrganizationNotice | 
 export const organizationNoticesQueryKey = (userId: string, organizationId: string) =>
 	['organization-notifications', userId, organizationId] as const;
 
+/** Central manager refused the read (403): this sign-in may not read the organization's notices, whatever they are. */
+export const NOTICES_REFUSED = 'refused';
+
 /**
- * The organization's most recently changed notices (central manager sends 50). Null when it answers 404 or 403: a
- * central manager without the route, or a membership that ended, so the poll stops rather than repeating the refusal.
- * An answer that is not a list is a failed read, which the poll tries again.
+ * The organization's most recently changed notices (central manager sends 50). Null when it answers 404 (a central
+ * manager without the route), `NOTICES_REFUSED` when it answers 403 (a membership that ended, or one that needs its
+ * single sign-on first); either way the poll stops rather than repeating the answer, and any rows already read go. An
+ * answer that is not a list is a failed read, which the poll tries again.
  * Keyed by the user too, so nothing read for one account can answer for the next.
  */
 export function organizationNoticesQueryOptions(userId: string, organizationId: string) {
 	return queryOptions({
 		queryKey: organizationNoticesQueryKey(userId, organizationId),
-		queryFn: async ({ signal }): Promise<OrganizationNotice[] | null> => {
+		queryFn: async ({ signal }): Promise<OrganizationNotice[] | null | typeof NOTICES_REFUSED> => {
 			try {
 				const { data } = await apiClient.get('/OrganizationNotification/', { params: { organizationId }, signal });
 				if (!Array.isArray(data)) { throw new Error("The organization's notices answer wasn't a list."); }
 				return data.map((notice) => asNotice(notice, organizationId)).filter((notice) => notice !== null);
 			} catch (error) {
 				const status = errorStatus(error);
-				if (status === 404 || status === 403) { return null; }
+				if (status === 404) { return null; }
+				if (status === 403) { return NOTICES_REFUSED; }
 				throw error;
 			}
 		},
 		// Live updates arrive over OrganizationNoticesSubscriptions; this is the backstop, as for SystemStatus.
-		refetchInterval: (query) => (query.state.data === null ? false : 60_000),
+		refetchInterval: (query) => (Array.isArray(query.state.data) || query.state.data === undefined ? 60_000 : false),
 		// The poll is the retry; one quick retry covers a blip on the first read.
 		retry: 1,
 		staleTime: 30_000,

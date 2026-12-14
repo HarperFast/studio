@@ -6,7 +6,11 @@ import {
 	type Notice,
 } from '@/features/notifications/notices';
 import { isActive } from '@/features/notifications/notificationHelpers';
-import { type OrganizationNotice, organizationNoticesQueryOptions } from '@/features/notifications/organizationNotices';
+import {
+	NOTICES_REFUSED,
+	type OrganizationNotice,
+	organizationNoticesQueryOptions,
+} from '@/features/notifications/organizationNotices';
 import { getSystemStatusQueryOptions } from '@/features/notifications/queries';
 import { getOrganizationTargets } from '@/features/organizations/lib/organizationTargets';
 import { upgradeScheduleQueryOptions, upgradesOnAt } from '@/features/upgrades/queries';
@@ -44,27 +48,28 @@ type NoticeScope = 'bounded' | 'all';
  */
 export function useNoticeOrganizations(
 	scope: NoticeScope = 'bounded',
-): { userId: string | null; organizations: NoticeOrganization[]; total: number } {
+): { userId: string | null; organizations: NoticeOrganization[]; total: number; locked: number } {
 	const { user } = useCloudAuth();
 	const { organizationId: current } = useParams({ strict: false }) as { organizationId?: string };
 	return useMemo(() => {
 		const userId = user?.id ?? '';
-		if (!userId) { return { userId: null, organizations: [], total: 0 }; }
-		const organizations = getOrganizationTargets(user)
-			.filter((target) => !target.locked)
-			.map(({ id, name }) => ({ id, name }));
+		if (!userId) { return { userId: null, organizations: [], total: 0, locked: 0 }; }
+		const targets = getOrganizationTargets(user);
+		const organizations = targets.filter((target) => !target.locked).map(({ id, name }) => ({ id, name }));
 		const total = organizations.length;
-		if (scope === 'all') { return { userId, organizations, total }; }
+		const locked = targets.length - total;
+		if (scope === 'all') { return { userId, organizations, total, locked }; }
 		const inUrl = organizations.find(({ id }) => id === current);
 		const bounded = inUrl
 			? [inUrl, ...organizations.filter((organization) => organization !== inUrl)]
 			: organizations;
-		return { userId, organizations: bounded.slice(0, MAX_NOTICE_ORGANIZATIONS), total };
+		return { userId, organizations: bounded.slice(0, MAX_NOTICE_ORGANIZATIONS), total, locked };
 	}, [user, scope, current]);
 }
 
-const combineLists = (results: UseQueryResult<OrganizationNotice[] | null>[]) => ({
-	lists: results.map((result) => result.data),
+const combineLists = (results: UseQueryResult<OrganizationNotice[] | null | typeof NOTICES_REFUSED>[]) => ({
+	lists: results.map((result) => (result.data === NOTICES_REFUSED ? null : result.data)),
+	refused: results.filter((result) => result.data === NOTICES_REFUSED).length,
 	// A read paused offline is still waiting, not an empty answer.
 	loading: results.some((result) => result.isPending && result.fetchStatus !== 'idle'),
 	unanswered: results.some((result) => result.data === undefined && !result.isError),
@@ -86,7 +91,7 @@ const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>
 		schedule: result.data,
 		updatedAt: result.dataUpdatedAt,
 		pending: result.data === undefined && !result.isError,
-		failed: result.data === undefined && result.isError,
+		failed: result.isError,
 	})),
 	retrying: results.some((result) => result.isError && result.isFetching),
 	retry: () => retryFailed(results),
@@ -94,12 +99,12 @@ const scheduleAnswers = (results: UseQueryResult<Parameters<typeof upgradesOnAt>
 
 /** Each organization's notices: undefined while loading or failed, null where central manager has no notices route. */
 export function useOrganizationNoticeLists(scope: NoticeScope = 'bounded') {
-	const { userId, organizations, total } = useNoticeOrganizations(scope);
+	const { userId, organizations, total, locked } = useNoticeOrganizations(scope);
 	const lists = useQueries({
 		queries: organizations.map((organization) => organizationNoticesQueryOptions(userId ?? '', organization.id)),
 		combine: combineLists,
 	});
-	return { userId, organizations, total, ...lists };
+	return { userId, organizations, total, locked, ...lists };
 }
 
 /** What a surface may say about the notices it shows, besides the notices themselves. */
@@ -115,8 +120,11 @@ export interface NoticesState {
 	stale: boolean;
 	/** Every source answered and none failed: an empty list is the truth. */
 	settled: boolean;
-	/** The organizations read, of all the user's memberships whose notices they may read. */
-	coverage: { shown: number; total: number };
+	/**
+	 * The organizations read, of all the user's memberships. Not read: those past the bell's bound (`beyond`), and those
+	 * this sign-in may not read (one that needs its single sign-on first, or one central manager refused).
+	 */
+	coverage: { shown: number; total: number; beyond: number };
 	retry: () => void;
 	retrying: boolean;
 }
@@ -128,7 +136,7 @@ export interface NoticesState {
  */
 export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 	const system = useNotifications();
-	const { organizations, total, lists, loading, unanswered, failed, stale, retrying, retry } =
+	const { organizations, total, locked, lists, refused, loading, unanswered, failed, stale, retrying, retry } =
 		useOrganizationNoticeLists(scope);
 
 	const now = useNow();
@@ -164,8 +172,13 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 				: [],
 		[scope, gated, lists, organizations, now],
 	);
-	const gatePending = cycleGates.some(({ index }) => schedules[index]?.pending);
-	const gateFailed = cycleGates.some(({ index }) => schedules[index]?.failed);
+	// A schedule that says yes shows the notice whatever its last refresh did; one that has not, and has not answered
+	// no, leaves it hidden for a reason nobody knows yet.
+	const unknownGates = cycleGates.filter(({ index }) =>
+		!upgradesOnAt(schedules[index]?.schedule, schedules[index]?.updatedAt ?? 0, now)
+	);
+	const gatePending = unknownGates.some(({ index }) => schedules[index]?.pending);
+	const gateFailed = unknownGates.some(({ index }) => schedules[index]?.failed);
 
 	const notices = useMemo(() => {
 		const upgradesOn = new Set(
@@ -194,7 +207,7 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 		failed: failed || systemFailed || gateFailed,
 		stale: stale || (system.isError && system.data !== undefined),
 		settled: !unanswered && !failed && system.data !== undefined && !systemFailed && !gatePending && !gateFailed,
-		coverage: { shown: organizations.length, total },
+		coverage: { shown: organizations.length - refused, total: total + locked, beyond: total - organizations.length },
 		retry: () => {
 			retryFailed([system]);
 			retry();
