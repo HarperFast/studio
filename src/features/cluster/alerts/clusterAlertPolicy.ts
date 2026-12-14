@@ -47,7 +47,6 @@ export const clusterAlertPolicyQueryOptions = (clusterId: string) =>
 			const status = errorStatus(error);
 			return !(status !== undefined && status >= 400 && status < 500) && failures < 3;
 		},
-		// The page shows a failed read in place of the form.
 		meta: { reportsOwnFailure: true },
 	});
 
@@ -71,7 +70,7 @@ export const samePolicy = (a: ClusterAlertPolicy, b: ClusterAlertPolicy) =>
 	&& a.healthChecks.error === b.healthChecks.error
 	&& a.drained === b.drained;
 
-/** Sets the cluster's policy, or with `null` puts it back on the defaults; the cache takes the answer. */
+/** Sets the cluster's policy, or with `null` puts it back on the defaults. */
 export function useSaveClusterAlertPolicy(clusterId: string) {
 	const queryClient = useQueryClient();
 	return useMutation<ClusterAlertPolicyView, Error, ClusterAlertPolicy | null>({
@@ -81,7 +80,6 @@ export function useSaveClusterAlertPolicy(clusterId: string) {
 				: await apiClient.delete(policyPath(clusterId) as any);
 			return data as ClusterAlertPolicyView;
 		},
-		// The card shows the refusal beside the form.
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => console.error(error),
 		onSuccess: async (saved) => {

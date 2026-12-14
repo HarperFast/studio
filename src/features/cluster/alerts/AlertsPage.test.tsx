@@ -47,6 +47,14 @@ const customized = (changes: Partial<ClusterAlertPolicyView>, updatedAt = '2026-
 	...changes,
 });
 const POLICY_KEY = ['clusterAlertPolicy', 'clu-1'];
+const refused = (status: number, message: string) =>
+	new AxiosError(message, AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+		status,
+		statusText: message,
+		data: { message },
+		headers: {},
+		config: { headers: new AxiosHeaders() },
+	});
 
 let cluster: object;
 let policyRead: () => Promise<{ data: ClusterAlertPolicyView }>;
@@ -185,13 +193,7 @@ describe('AlertsPage', () => {
 	});
 
 	it('says so at once when the policy cannot be read, without asking again', async () => {
-		const notFound = new AxiosError('Cluster not found', AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
-			status: 404,
-			statusText: 'Not Found',
-			data: { message: 'Cluster not found' },
-			headers: {},
-			config: { headers: new AxiosHeaders() },
-		});
+		const notFound = refused(404, 'Cluster not found');
 		policyRead = () => Promise.reject(notFound);
 		// The page's own retry rule, not the test client's `retry: false`.
 		const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -202,5 +204,43 @@ describe('AlertsPage', () => {
 		);
 		expect(await screen.findByText("The alert settings couldn't be loaded")).toBeTruthy();
 		expect(get.mock.calls.filter(([path]) => path === '/ClusterAlertPolicy/clu-1')).toHaveLength(1);
+	});
+
+	it("keeps an edit undone back to the old value while a teammate's save waits", async () => {
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		fireEvent.change(holdInput(), { target: { value: '50' } });
+		act(() => client.setQueryData(POLICY_KEY, customized({ drained: 'off' }, 'T1')));
+		expect(await screen.findByText('Someone else changed these settings')).toBeTruthy();
+		fireEvent.change(holdInput(), { target: { value: '5' } });
+		expect(holdInput().value).toBe('5');
+		expect(select('Every instance taken out of rotation').textContent).toContain('Critical alert');
+		expect(screen.getByText('Someone else changed these settings')).toBeTruthy();
+	});
+
+	it('follows a change to the defaults, which carries no updatedAt', async () => {
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		act(() => client.setQueryData(POLICY_KEY, { ...DEFAULTS, holdMinutes: 7 }));
+		await waitFor(() => expect(holdInput().value).toBe('7'));
+		expect(saveButton().disabled).toBe(true);
+	});
+
+	it('says so when a refresh fails, and keeps the form it has', async () => {
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		// A refusal is not asked again, so the test need not wait out the read's retries.
+		policyRead = () => Promise.reject(refused(403, 'You can no longer view this cluster'));
+		await act(async () => {
+			await client.refetchQueries({ queryKey: POLICY_KEY }).catch(() => {});
+		});
+		expect(await screen.findByText("The alert settings couldn't be refreshed")).toBeTruthy();
+		expect(holdInput().value).toBe('5');
+	});
+
+	it('says so when the cluster cannot be read, rather than loading for good', async () => {
+		get.mockImplementation(() => Promise.reject(new Error('Cluster not found')));
+		renderPage();
+		expect(await screen.findByText("The alert settings couldn't be loaded")).toBeTruthy();
 	});
 });

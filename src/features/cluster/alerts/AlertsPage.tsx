@@ -40,13 +40,14 @@ export function AlertsPage() {
 		clusterId: string;
 	};
 	const { update } = useOrganizationClusterPermissions(organizationId, clusterId);
-	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId));
+	const { data: cluster, error: clusterError } = useQuery(getClusterInfoQueryOptions(clusterId));
 	// The rail offers this page only for clusters Fabric hosts; an address typed in still reaches it.
 	const selfManaged = cluster ? clusterIsSelfManaged(cluster) : false;
-	const { data: policy, isLoading, error } = useQuery({
+	const { data: policy, error: policyError } = useQuery({
 		...clusterAlertPolicyQueryOptions(clusterId),
 		enabled: !!cluster && !selfManaged,
 	});
+	const error = policyError ?? (cluster ? null : clusterError);
 
 	return (
 		<ClusterContentWithSubNavMenu className="max-w-4xl pb-20">
@@ -67,28 +68,44 @@ export function AlertsPage() {
 							<AlertDescription>Fabric raises these alerts only for the clusters it hosts.</AlertDescription>
 						</Alert>
 					)
-					: isLoading || !cluster
-					? <TextLoadingSkeleton />
-					: !policy
+					: policy
+					? (
+						<>
+							{error && (
+								<Alert variant="destructive">
+									<TriangleAlertIcon />
+									<AlertTitle>The alert settings couldn't be refreshed</AlertTitle>
+									<AlertDescription>
+										These may not be the latest. {describeError(error).message}
+									</AlertDescription>
+								</Alert>
+							)}
+							<AlertPolicyForm key={clusterId} clusterId={clusterId} policy={policy} canUpdate={update} />
+						</>
+					)
+					: error
 					? (
 						<Alert variant="destructive">
 							<TriangleAlertIcon />
 							<AlertTitle>The alert settings couldn't be loaded</AlertTitle>
-							<AlertDescription>{error ? describeError(error).message : 'Please try again.'}</AlertDescription>
+							<AlertDescription>{describeError(error).message}</AlertDescription>
 						</Alert>
 					)
-					: <AlertPolicyForm key={clusterId} clusterId={clusterId} policy={policy} canUpdate={update} />}
+					: <TextLoadingSkeleton />}
 			</div>
 		</ClusterContentWithSubNavMenu>
 	);
 }
 
 interface Draft {
-	/** The stored policy the edits started from. */
 	base: ClusterAlertPolicyView;
 	policy: ClusterAlertPolicy;
 	holdText: string;
 }
+
+// Defaults carry no `updatedAt`, so a change to Fabric's defaults shows only in the fields.
+const differs = (a: ClusterAlertPolicyView, b: ClusterAlertPolicyView) =>
+	a.updatedAt !== b.updatedAt || a.isDefault !== b.isDefault || !samePolicy(a, b);
 
 const draftOf = (policy: ClusterAlertPolicyView): Draft => ({
 	base: policy,
@@ -103,16 +120,19 @@ function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 }) {
 	const holdId = useId();
 	const [draft, setDraft] = useState(() => draftOf(policy));
+	const [seen, setSeen] = useState(policy);
 	const { mutate, isPending, error, reset } = useSaveClusterAlertPolicy(clusterId);
 	const hold = Number(draft.holdText);
 	const holdValid = Number.isInteger(hold) && hold >= HOLD_MINUTES.min && hold <= HOLD_MINUTES.max;
 	const next = { ...draft.policy, holdMinutes: holdValid ? hold : draft.policy.holdMinutes };
 	const dirty = !holdValid || !samePolicy(next, draft.base);
-	// Someone else saved since this form read the policy: follow them unless there are edits to keep.
-	const changedElsewhere = policy.updatedAt !== draft.base.updatedAt;
-	if (changedElsewhere && !dirty) {
-		setDraft(draftOf(policy));
+	// Follow a newer policy when it arrives, unless there are edits to keep; not on every render, or undoing an edit
+	// back to the old value would swap in someone else's settings mid-keystroke.
+	if (seen !== policy) {
+		setSeen(policy);
+		if (!dirty && differs(policy, draft.base)) { setDraft(draftOf(policy)); }
 	}
+	const changedElsewhere = differs(policy, draft.base) && !samePolicy(next, policy);
 	const disabled = !canUpdate || isPending;
 	const edit = (policyEdit: Partial<ClusterAlertPolicy>) =>
 		setDraft({ ...draft, policy: { ...draft.policy, ...policyEdit } });
@@ -140,7 +160,7 @@ function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 				<Badge variant="secondary">{policy.isDefault ? 'Defaults' : 'Customized'}</Badge>
 			</CardHeader>
 			<CardContent className="space-y-6 py-5">
-				{changedElsewhere && dirty && (
+				{changedElsewhere && (
 					<Alert>
 						<InfoIcon />
 						<AlertTitle>Someone else changed these settings</AlertTitle>
