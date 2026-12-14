@@ -119,7 +119,10 @@ function confirmedException(data: unknown, opened?: UpgradeException, action?: '
  * Central manager has no compare-and-swap, so a change is checked against a fresh read first: a field it sends that
  * someone else changed since the dialog opened is refused here rather than overwritten there.
  */
-async function assertExceptionUnchanged(fields: ExceptionFields | 'all', opened: UpgradeException) {
+async function assertExceptionUnchanged(
+	fields: ExceptionFields | 'all',
+	opened: UpgradeException,
+): Promise<UpgradeException> {
 	const { data }: { data: unknown } = await apiClient.get(exceptionPath(opened.id));
 	const latest = toException(data);
 	if (!latest || latest.id !== opened.id) {
@@ -133,6 +136,7 @@ async function assertExceptionUnchanged(fields: ExceptionFields | 'all', opened:
 	if (moved || latest.endedAt !== opened.endedAt) {
 		throw new WriteNotSent('The exception was changed since this dialog opened. Close it and open it again.');
 	}
+	return latest;
 }
 
 // An exception changes what each cycle does to the clusters it covers, so the plan is read again with the list.
@@ -162,12 +166,11 @@ export function useChangeExceptionMutation() {
 	>({
 		mutationFn: async ({ session, opened, fields, action }) => {
 			assertSameSession(session);
-			if (fields || action === 'confirm') {
-				await assertExceptionUnchanged(fields ?? 'all', opened);
-				assertSameSession(session);
-			}
+			// The answer is judged against the record as last read, so a confirmation made meanwhile is not taken for this one.
+			const latest = fields || action === 'confirm' ? await assertExceptionUnchanged(fields ?? 'all', opened) : opened;
+			assertSameSession(session);
 			const { data } = await apiClient.patch(exceptionPath(opened.id), action ? { [action]: true } : fields);
-			return confirmedException(data, opened, action);
+			return confirmedException(data, latest, action);
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,
