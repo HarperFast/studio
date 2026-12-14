@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	formatOffset,
 	formatZonedDate,
@@ -114,6 +114,24 @@ describe('formatting', () => {
 			'1:30 AM (UTC−05:00)',
 		]);
 		expect(formatZonedDateTimeLines('not a date', NEW_YORK)).toEqual(['—', '']);
+	});
+
+	it('keeps the date in a locale that puts the time first', async () => {
+		const RealDateTimeFormat = Intl.DateTimeFormat;
+		vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(
+			function(locale?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+				return new RealDateTimeFormat(locale ?? 'vi-VN', options);
+			} as typeof Intl.DateTimeFormat,
+		);
+		try {
+			vi.resetModules();
+			const { formatZonedDateTimeLines: lines } = await import('./zonedTime');
+			const [date, time] = lines('2027-02-16T14:00:00Z', NEW_YORK);
+			expect(date).toMatch(/16.*2027/);
+			expect(time).toContain('(UTC−05:00)');
+		} finally {
+			vi.restoreAllMocks();
+		}
 	});
 
 	it('tells the two occurrences of a repeated time apart by offset', () => {

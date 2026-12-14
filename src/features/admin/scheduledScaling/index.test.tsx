@@ -98,11 +98,11 @@ describe('the staff list', () => {
 		expect(screen.getByRole('button', { name: 'Needs attention' }).getAttribute('aria-pressed')).toBe('true');
 		expect(clusterColumn()).toEqual(['clu-f-nameclu-f', 'clu-e-nameclu-e', 'clu-c-nameclu-c', 'clu-a-nameclu-a']);
 		expect(screen.getByText('Failed')).toBeTruthy();
-		// The problem a forecast found reads with the same warning as no forecast to trust.
 		expect(screen.getByText('No allowed host type in US East.').className).toMatch(/bg-yellow/);
 		expect(screen.getByText('Forecast unknown or stale').className).toMatch(/bg-yellow/);
-		const failure = screen.getByText('Last failure: Instance ins-3 did not start.');
+		const failure = screen.getByText('Last failure: Instance ins-3 did not start.').closest('td')!;
 		expect(failure.getAttribute('colspan')).toBe('10');
+		expect(failure.textContent).toBe('clu-a-name: Last failure: Instance ins-3 did not start.');
 		expect(within(failure.closest('tr')!.previousElementSibling as HTMLElement).getByText('clu-a-name')).toBeTruthy();
 		expect(screen.getByText('Forecast unknown or stale')).toBeTruthy();
 		expect(screen.getByText('Needs a re-plan')).toBeTruthy();

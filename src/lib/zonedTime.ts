@@ -105,7 +105,7 @@ export function formatOffset(minutes: number): string {
 
 const displayFormatters = new Map<string, Intl.DateTimeFormat>();
 
-function displayFormatter(kind: 'dateTime' | 'time' | 'date', timeZone: string) {
+function displayFormatter(kind: 'dateTime' | 'time' | 'date' | 'day', timeZone: string) {
 	const key = `${kind}\u0000${timeZone}`;
 	let formatter = displayFormatters.get(key);
 	if (!formatter) {
@@ -123,6 +123,8 @@ function displayFormatter(kind: 'dateTime' | 'time' | 'date', timeZone: string) 
 				}
 				: kind === 'time'
 				? { timeZone, hour: 'numeric', minute: '2-digit' }
+				: kind === 'day'
+				? { timeZone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }
 				: { timeZone, month: 'short', day: 'numeric', year: 'numeric' },
 		);
 		displayFormatters.set(key, formatter);
@@ -144,19 +146,13 @@ export function formatZonedDateTime(value: number | string | Date, timeZone: str
 }
 
 /**
- * `formatZonedDateTime` split where its date ends, `['Tue, Feb 16, 2027', '9:00 AM (UTC−05:00)']`, for a narrow cell
- * that shows it on two lines.
+ * `formatZonedDateTime` as two lines, `['Tue, Feb 16, 2027', '9:00 AM (UTC−05:00)']`, for a narrow cell. Each is
+ * formatted on its own, so a locale that puts the time first still gets both.
  */
 export function formatZonedDateTimeLines(value: number | string | Date, timeZone: string): [string, string] {
 	const instant = toInstant(value);
 	if (!Number.isFinite(instant)) { return ['—', '']; }
-	const parts = displayFormatter('dateTime', timeZone).formatToParts(instant);
-	const timeStart = parts.findIndex((part) => part.type === 'hour' || part.type === 'dayPeriod');
-	if (timeStart < 0) { return [formatZonedDateTime(instant, timeZone), '']; }
-	let dateEnd = timeStart;
-	while (dateEnd > 0 && parts[dateEnd - 1].type === 'literal') { dateEnd--; }
-	// The time of day from `format`, as everywhere else: `formatToParts` keeps the narrow space V8's `format` drops.
-	return [parts.slice(0, dateEnd).map((part) => part.value).join(''), formatZonedTimeOfDay(instant, timeZone)];
+	return [displayFormatter('day', timeZone).format(instant), formatZonedTimeOfDay(instant, timeZone)];
 }
 
 /** `1:30 AM (UTC−04:00)`, for telling apart the two occurrences of a repeated wall time. */

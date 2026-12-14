@@ -79,7 +79,8 @@ function Forecast({ row }: { row: AdminScaleSchedule }) {
 	}
 	if (kind === 'problem') {
 		return (
-			<div className="grid min-w-42">
+			<div className="grid min-w-42 gap-1">
+				{row.forecast.stale && <Badge variant="warning">{FORECAST_KIND_LABELS['unknown-or-stale']}</Badge>}
 				<Badge variant="warning" className="whitespace-normal text-left">{row.forecast.problem}</Badge>
 			</div>
 		);
@@ -323,7 +324,8 @@ export function ScheduledScalingAdminIndex() {
 												{row.lastFailure && (
 													<TableRow>
 														<TableCell colSpan={10} className="pt-0! text-destructive">
-															Last failure: {row.lastFailure.message || 'no reason given'}
+															<span className="sr-only">{row.clusterName ?? row.clusterId}:</span>{' '}
+															<span>Last failure: {row.lastFailure.message || 'no reason given'}</span>
 														</TableCell>
 													</TableRow>
 												)}
