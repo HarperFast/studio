@@ -38,13 +38,21 @@ import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 
 export function LinksCard({ organizationId, canLink }: { organizationId: string; canLink: boolean }) {
 	const { data: links, isLoading, isError, error } = useQuery(organizationLinksQueryOptions(organizationId));
 	const [linking, setLinking] = useState(false);
 	const [unlinking, setUnlinking] = useState<OrganizationLink | null>(null);
+	const refused = isError && refusedOutright(error);
+	// A refused account's dialog is closed for good, not hidden until the refusal clears.
+	useEffect(() => {
+		if (refused) {
+			setLinking(false);
+			setUnlinking(null);
+		}
+	}, [refused]);
 
 	return (
 		<Card>
@@ -56,8 +64,10 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 						round. Only staff link organizations.
 					</CardDescription>
 				</div>
-				{canLink && !(isError && refusedOutright(error)) && (
-					<Button variant="outline" onClick={() => setLinking(true)}>Link an organization</Button>
+				{canLink && !refused && (
+					<Button variant="outline" onClick={() => setLinking(true)}>
+						Link an organization
+					</Button>
 				)}
 			</CardHeader>
 			<CardContent>
@@ -99,7 +109,7 @@ export function LinksCard({ organizationId, canLink }: { organizationId: string;
 						</>
 					)}
 			</CardContent>
-			{canLink && !(isError && refusedOutright(error)) && (
+			{canLink && !refused && (
 				<>
 					{linking && <LinkDialog organizationId={organizationId} onClose={() => setLinking(false)} />}
 					{unlinking && <UnlinkDialog link={unlinking} onClose={() => setUnlinking(null)} />}

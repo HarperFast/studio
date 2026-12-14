@@ -29,7 +29,7 @@ import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { describeSlot, formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 export function SlotCard({ organizationId, track, canManage, hours }: {
 	organizationId: string;
@@ -40,6 +40,11 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 }) {
 	const { data: slot, isLoading, isError, error } = useQuery(upgradeSlotQueryOptions(organizationId));
 	const [editing, setEditing] = useState(false);
+	const refused = isError && refusedOutright(error);
+	// A refused account's dialog is closed for good, not hidden until the refusal clears.
+	useEffect(() => {
+		if (refused || !canManage) { setEditing(false); }
+	}, [refused, canManage]);
 
 	return (
 		<Card>
@@ -50,7 +55,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 						The organization's stage clusters upgrade in this slot each month, and its production clusters after them.
 					</CardDescription>
 				</div>
-				{canManage && track !== undefined && slot !== undefined && !(isError && refusedOutright(error)) && (
+				{canManage && track !== undefined && slot !== undefined && !refused && (
 					<Button
 						variant="outline"
 						onClick={() => setEditing(true)}
@@ -78,7 +83,7 @@ export function SlotCard({ organizationId, track, canManage, hours }: {
 						</>
 					)}
 			</CardContent>
-			{editing && canManage && !(isError && refusedOutright(error)) && track !== undefined && slot !== undefined && (
+			{editing && canManage && !refused && track !== undefined && slot !== undefined && (
 				<SlotDialog
 					organizationId={organizationId}
 					track={track}
