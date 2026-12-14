@@ -81,7 +81,10 @@ const items: Array<
 		permission: 'upgrade:read',
 		needsPermissionsField: true,
 		needsUpgradeRoutes: true,
-		children: [{ to: '/admin/upgrades', label: 'Overview', exact: true }],
+		children: [
+			{ to: '/admin/upgrades', label: 'Overview', exact: true },
+			{ to: '/admin/upgrades/releases', label: 'Releases' },
+		],
 	},
 	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
 	{

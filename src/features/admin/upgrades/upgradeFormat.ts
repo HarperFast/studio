@@ -31,3 +31,23 @@ export const MODE_DESCRIPTIONS: Record<string, string> = {
 	'standard': 'The free tier and the standard track run live. The conservative track is planned as a dry run.',
 	'all': 'The free tier and both tracks run live.',
 };
+
+/** The value a `datetime-local` input shows for `value`, in UTC like every other upgrade time. */
+export function toUtcInput(value?: string | null): string {
+	if (!value) { return ''; }
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 16);
+}
+
+/**
+ * The time a `datetime-local` input holds, read as UTC. `badInput` is the input's `validity.badInput`: a half-typed
+ * control reports an empty value, which must not read as "no time".
+ */
+export function fromUtcInput(value: string, badInput = false): { ok: true; iso: string | null } | { ok: false } {
+	if (badInput) { return { ok: false }; }
+	if (!value) { return { ok: true, iso: null }; }
+	const ms = Date.parse(`${value.length === 16 ? `${value}:00` : value}Z`);
+	return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) && !Number.isNaN(ms)
+		? { ok: true, iso: new Date(ms).toISOString() }
+		: { ok: false };
+}

@@ -167,6 +167,13 @@ const upgradesOverviewRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/overview/index'), 'UpgradesOverview'),
 });
 
+const releasesRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades/releases',
+	head: () => ({ meta: [{ title: 'Releases — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/releases/index'), 'ReleasesAdminPage'),
+});
+
 const organizationsRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'organizations',
@@ -205,6 +212,7 @@ export const adminRoutes = [
 	agentRoute,
 	agentRunRoute,
 	upgradesOverviewRoute,
+	releasesRoute,
 	organizationsRoute,
 	organizationDetailRoute,
 ];
