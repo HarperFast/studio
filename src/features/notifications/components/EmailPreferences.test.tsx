@@ -61,7 +61,8 @@ describe('EmailPreferences', () => {
 		centralManager.on('put', '/NotificationPreference/org-a', ({ body }) => {
 			bodies.push(body);
 			stored = (body as { email: boolean }).email;
-			return { organizationId: 'org-a', email: stored, emailEnabled: stored };
+			// An answer that disagrees with what is stored: the switch must end on the read-back, not on this.
+			return { organizationId: 'org-a', email: !stored, emailEnabled: !stored };
 		});
 		renderPreferences();
 

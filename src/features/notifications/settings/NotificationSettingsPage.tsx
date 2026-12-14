@@ -133,7 +133,8 @@ function SettingsForm({
 			const { settings: saved, webhookSecret } = await saveNotificationSettings(organizationId, {
 				emails: emailsEdited ? emails : latest.emails,
 				webhookUrl: url,
-				...(rotate && url ? { rotateWebhookSecret: true } : {}),
+				// Only for the URL the admin was looking at when they asked for it.
+				...(rotate && url && url === (webhookUrl.trim() || null) ? { rotateWebhookSecret: true } : {}),
 			});
 			if (webhookSecret) { onSecret(webhookSecret); }
 			return saved;

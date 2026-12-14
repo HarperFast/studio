@@ -24,9 +24,9 @@ import {
 } from '@/features/upgrades/queries';
 import type { NextCycle, UpgradeSchedule } from '@/features/upgrades/types';
 import { useCloudAuth } from '@/hooks/useAuth';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 
 /** A stage date can move while the cycle has not chosen its build; a production date until production starts. */
 const STAGE_MOVABLE = new Set(['planned', 'notified']);
@@ -41,12 +41,13 @@ const PRODUCTION_MOVABLE = new Set(['planned', 'notified', 'stage']);
 export function UpgradesPage() {
 	const { organizationId } = useParams({ strict: false }) as { organizationId: string };
 	const { user } = useCloudAuth();
-	const { data: schedule, isPending, error } = useQuery(upgradeScheduleQueryOptions(organizationId));
+	const { data: schedule, isPending, isFetching, error } = useQuery(upgradeScheduleQueryOptions(organizationId));
 	const available = useUpgradesAvailable(organizationId);
 	const canManage = canManageUpgrades(user, organizationId);
 
 	let content: ReactNode;
-	if (isPending) {
+	// An aged-out yes being read again is not yet a no.
+	if (isPending || (!available && schedule && isFetching)) {
 		content = <Skeleton className="h-64 w-full" />;
 	} else if (!available && error) {
 		content = <ServerRefusal title="The upgrade schedule couldn't be loaded" error={error} />;
@@ -224,7 +225,15 @@ function MovedDate({ cycle, field }: { cycle: NextCycle; field: 'stageAt' | 'pro
 }
 
 function CycleClusters({ organizationId, cycleId }: { organizationId: string; cycleId: string }) {
+	const queryClient = useQueryClient();
 	const { data: cycles, isPending, error } = useQuery(upgradeCyclesQueryOptions(organizationId, cycleId));
+	// The list answering 404 means the mode went off after the schedule said yes: read the schedule again, so the
+	// page and its controls follow.
+	useEffect(() => {
+		if (cycles === null) {
+			void queryClient.invalidateQueries({ queryKey: upgradeScheduleQueryOptions(organizationId).queryKey });
+		}
+	}, [cycles, organizationId, queryClient]);
 	const cycle = cycles?.find(({ id }) => id === cycleId);
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	if (isPending) { return <Skeleton className="h-16 w-full" />; }

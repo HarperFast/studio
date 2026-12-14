@@ -7,6 +7,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const SCHEDULE_REFETCH_MS = 5 * 60_000;
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 /**
  * A yes older than three missed refetches no longer counts: a failing read is not a no, but it stops being a yes.
  */
@@ -37,7 +38,7 @@ export function upgradeScheduleQueryOptions(organizationId: string | undefined) 
 				return {
 					...(data as unknown as UpgradeSchedule),
 					upcoming: (data.upcoming as unknown[]).filter((month) =>
-						isRecord(month) && typeof month.month === 'string'
+						isRecord(month) && typeof month.month === 'string' && MONTH.test(month.month)
 					) as unknown as UpgradeSchedule['upcoming'],
 					blackouts: Array.isArray(data.blackouts)
 						? (data.blackouts as unknown[]).filter(isRecord) as unknown as UpgradeSchedule['blackouts']
@@ -85,6 +86,8 @@ export function upgradeCyclesQueryOptions(organizationId: string | undefined, cy
 		},
 		enabled: !!organizationId,
 		staleTime: 30_000,
+		// A shared round can list this organization's rows only after the schedule names it.
+		refetchInterval: 60_000,
 		meta: { quietErrors: true },
 	});
 }

@@ -85,6 +85,11 @@ function EmailPreference({ userId, organization }: { userId: string; organizatio
 				/>
 				<Label htmlFor={id}>Email me {organization.name}'s notices</Label>
 			</div>
+			{error && !save.isPending && (
+				<p className="mt-1 text-xs text-muted-foreground">
+					Your choice couldn't be read back just now; this is the last one read.
+				</p>
+			)}
 			{save.isError && (
 				<div className="mt-2">
 					<ServerRefusal title="Your choice wasn't saved" error={save.error} />
