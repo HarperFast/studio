@@ -264,7 +264,9 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 		? stageLinksBetween(own.organization, other.organization)
 		: null;
 	const reading = own.isFetching || other.isFetching;
-	const unread = !reading && (stageLinks === null || own.isError || other.isError);
+	const failed = own.isError || other.isError;
+	const gone = !reading && !failed && (own.organization === null || other.organization === null);
+	const unread = !reading && !gone && (stageLinks === null || failed);
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<AlertDialogContent>
@@ -278,6 +280,12 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 							</p>
 							{reading
 								? <p>Reading the stage links between them…</p>
+								: gone
+								? (
+									<p>
+										One of them no longer exists, so its stage links cannot be read; Central Manager clears every one.
+									</p>
+								)
 								: unread && <p>Couldn't read the stage links between them; Central Manager clears every one.</p>}
 							{stageLinks === null
 								? null

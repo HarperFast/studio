@@ -93,10 +93,7 @@ export const skippedColumns = [
 	},
 ];
 
-/**
- * Why a due upgrade has not started. The plan does not say which stage a row waits for, so the stage shown here is the
- * link as last read, never the reason.
- */
+/** The plan does not say which stage a row waits for, so the stage shown here is the link as last read, never the reason. */
 function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 	const organization = useNamedOrganization(upgrade.organizationId);
 	const pointer = upgrade.role === 'stage'
