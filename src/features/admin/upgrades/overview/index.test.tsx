@@ -602,4 +602,66 @@ describe('UpgradesOverview', () => {
 		);
 		expect(screen.queryByRole('region', { name: /Exceptions past their review date/ })).toBeNull();
 	});
+
+	it('says when it could not check for overdue exceptions, rather than showing nothing', async () => {
+		exceptionsAnswer = () => Promise.reject(refusal(503, 'Service unavailable'));
+		renderPage();
+		expect(await screen.findByText(/Couldn't check for exceptions past their review date/)).toBeTruthy();
+	});
+
+	it('does not say a row waits for a stage cluster that already finished', async () => {
+		granted = new Set(['upgrade:read', 'org:read']);
+		planAnswer = async (url) => ({
+			data: {
+				...PLAN,
+				month: new URL(url, 'http://cm').searchParams.get('month'),
+				cycles: [{
+					id: 'free:r12',
+					organizationId: null,
+					status: 'production',
+					upgrades: [
+						{ clusterId: 'clu-s', organizationId: 'org-1', role: 'stage', status: 'done' },
+						{
+							clusterId: 'clu-p',
+							organizationId: 'org-1',
+							role: 'free',
+							status: 'due',
+							scheduledAt: '2099-01-05T15:00:00.000Z',
+						},
+					],
+				}],
+			},
+		});
+		otherAnswer = (url) =>
+			url.startsWith('/Admin/Organization/?id=org-1&')
+				? Promise.resolve({
+					data: [{
+						id: 'org-1',
+						name: 'Acme Corp',
+						clusters: [
+							{ id: 'clu-s', name: 'acme-stage', upgradeAfterClusterId: 'clu-p' },
+							{ id: 'clu-p', name: 'acme-prod', upgradeBeforeClusterId: 'clu-s' },
+						],
+					}],
+				})
+				: Promise.reject(new Error(`unexpected GET ${url}`));
+		renderPage();
+		const due = await screen.findByRole('region', { name: /^Due/ });
+		expect(await within(due).findByText('acme-prod')).toBeTruthy();
+		expect(within(due).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
+		expect(within(due).queryByText(/Its stage cluster upgrades first/)).toBeNull();
+	});
+
+	it('shows a skip reason central manager sent as something other than text, instead of failing the page', async () => {
+		planAnswer = async (url) => ({
+			data: {
+				...PLAN,
+				month: new URL(url, 'http://cm').searchParams.get('month'),
+				skipped: [{ ...PLAN.skipped[0], reason: 503 }],
+			},
+		});
+		renderPage();
+		const skipped = await screen.findByRole('region', { name: /^Skipped ·/ });
+		expect(within(skipped).getByText('503')).toBeTruthy();
+	});
 });

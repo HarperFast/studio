@@ -56,6 +56,11 @@ export function ReleasesAdminPage() {
 	const canRun = useStaffPermission('upgrade:run');
 	const [editing, setEditing] = useState<Editing>(null);
 	const [view, setView] = useState<ReleaseView>(state ?? 'all');
+	const [linked, setLinked] = useState(state);
+	if (linked !== state) {
+		setLinked(state);
+		setView(state ?? 'all');
+	}
 	const [term, setTerm] = useState('');
 	const headingId = useId();
 	const refused = isError && refusedOutright(error);

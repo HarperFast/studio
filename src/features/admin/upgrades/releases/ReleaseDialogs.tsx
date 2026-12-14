@@ -364,7 +364,8 @@ export function EditReleaseDialog({ release: opened, releases, onClose }: {
 	const [formError, setFormError] = useState<string | null>(null);
 
 	const commaLabel = (release.names ?? []).some((name) => name.includes(','));
-	const namesChanged = labels !== openedLabels;
+	const namesChanged = labels !== openedLabels
+		&& JSON.stringify(parseLabels(labels)) !== JSON.stringify(release.names ?? []);
 	const minimumChanged = minimum !== (release.minimum === true);
 	const unchanged = !namesChanged && !minimumChanged && recommended === (release.recommended === true)
 		&& releasedAt === toUtcInput(release.releasedAt) && !badTime;
@@ -500,6 +501,13 @@ export function RollbackSafetyDialog({ release: opened, onClose }: { release: Ha
 	);
 }
 
+/** How many clusters a pause dialog names before it counts the rest. */
+const LISTED_CLUSTERS = 20;
+
+function MoreLine({ count }: { count: number }) {
+	return count > 0 ? <li className="text-muted-foreground">and {count} more</li> : null;
+}
+
 interface StageCandidate {
 	clusterId: string;
 	organizationId: string | null;
@@ -630,13 +638,17 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 						)
 						: (
 							<>
-								<p>In scope now ({stages.candidates.length}):</p>
+								<p>
+									This month's plan shows {stages.candidates.length}{' '}
+									that finished on it; Central Manager decides each again at the pause.
+								</p>
 								<ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="Stage clusters in scope">
-									{stages.candidates.map((candidate) => (
+									{stages.candidates.slice(0, LISTED_CLUSTERS).map((candidate) => (
 										<li key={candidate.clusterId}>
 											<ClusterRef organizationId={candidate.organizationId} clusterId={candidate.clusterId} />
 										</li>
 									))}
+									<MoreLine count={stages.candidates.length - LISTED_CLUSTERS} />
 								</ul>
 							</>
 						)}
@@ -671,11 +683,12 @@ function StageRollbackResult({ version, rollback, organizationOf, onClose }: {
 					<section className="space-y-1 text-sm">
 						<h3 className="font-medium">Rollback started ({rollback.rolledBack.length})</h3>
 						<ul aria-label="Rollback started" className="space-y-1">
-							{started.map((entry) => (
+							{started.slice(0, LISTED_CLUSTERS).map((entry) => (
 								<li key={entry.clusterId}>
 									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
 								</li>
 							))}
+							<MoreLine count={started.length - LISTED_CLUSTERS} />
 							{unnamed > 0 && <li className="text-muted-foreground">{unnamed} more, unnamed in the answer</li>}
 						</ul>
 					</section>
@@ -684,12 +697,13 @@ function StageRollbackResult({ version, rollback, organizationOf, onClose }: {
 					<section className="space-y-1 text-sm">
 						<h3 className="font-medium">No rollback started ({rollback.notRolledBack.length})</h3>
 						<ul aria-label="No rollback started" className="space-y-2">
-							{rollback.notRolledBack.map((entry) => (
+							{rollback.notRolledBack.slice(0, LISTED_CLUSTERS).map((entry) => (
 								<li key={entry.clusterId}>
 									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
 									<span className="block text-muted-foreground">{entry.reason ?? 'No reason given.'}</span>
 								</li>
 							))}
+							<MoreLine count={rollback.notRolledBack.length - LISTED_CLUSTERS} />
 						</ul>
 					</section>
 				)}

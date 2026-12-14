@@ -239,9 +239,10 @@ describe('ReleasesAdminPage', () => {
 		);
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Labels and flags');
-		expect((within(dialog).getByRole('button', { name: 'No changes to save' }) as HTMLButtonElement).disabled).toBe(
-			true,
-		);
+		const unchanged = () => within(dialog).queryByRole('button', { name: 'No changes to save' }) as HTMLButtonElement;
+		expect(unchanged().disabled).toBe(true);
+		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: ' stable ,' } });
+		expect(unchanged().disabled).toBe(true);
 		fireEvent.change(within(dialog).getByLabelText(/Labels/), { target: { value: 'previous' } });
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));

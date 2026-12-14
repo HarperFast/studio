@@ -127,6 +127,9 @@ function SlotDetails({ organizationId, organizationName, slot, canManage, staffe
 	const offHoursId = useId();
 	const [confirming, setConfirming] = useState<boolean | null>(null);
 	const offHours = useChangeUpgradeSlotMutation();
+	useEffect(() => {
+		if (!canManage) { setConfirming(null); }
+	}, [canManage]);
 	const name = organizationName ?? organizationId;
 	return (
 		<>

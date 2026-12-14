@@ -34,11 +34,6 @@ const TYPES = [
 const TITLE_MAX = 200;
 const MESSAGE_MAX = 5000;
 
-/**
- * A notice for one organization's members (`POST /Admin/OrganizationNotification/`), optionally about one of its
- * clusters. Studio can neither list nor end these notices, so each needs an end time.
- */
-/** Who receives the notice, by name, before it is posted. */
 function Recipients({ organizationId, email, webhook }: { organizationId: string; email: boolean; webhook: boolean }) {
 	const organization = useNamedOrganization(organizationId);
 	const name = organization?.name ?? organizationId;
@@ -51,6 +46,10 @@ function Recipients({ organizationId, email, webhook }: { organizationId: string
 	);
 }
 
+/**
+ * A notice for one organization's members (`POST /Admin/OrganizationNotification/`), optionally about one of its
+ * clusters. Studio can neither list nor end these notices, so each needs an end time.
+ */
 export function OrganizationNoticeForm({ sourceIds, served, clusterSearch, onClose }: {
 	/** Kept by the dialog, which stays mounted, so a resend from a reopened dialog is still the same notice. */
 	sourceIds: NoticeSourceIds;

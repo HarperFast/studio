@@ -52,14 +52,17 @@ const MAX_IN_FLIGHT = 6;
 let inFlight = 0;
 const waiting: Array<() => void> = [];
 
-async function limited<T>(read: () => Promise<T>): Promise<T> {
+async function limited<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+	// A freed slot passes straight to the next waiter, so a caller arriving meanwhile cannot take it as a seventh.
 	if (inFlight >= MAX_IN_FLIGHT) { await new Promise<void>((resolve) => waiting.push(resolve)); }
-	inFlight++;
+	else { inFlight++; }
 	try {
+		signal?.throwIfAborted();
 		return await read();
 	} finally {
-		inFlight--;
-		waiting.shift()?.();
+		const next = waiting.shift();
+		if (next) { next(); }
+		else { inFlight--; }
 	}
 }
 
@@ -79,7 +82,7 @@ export function organizationNamesQueryOptions(organizationId: string) {
 				// Trailing slash required to get the records array rather than the collection descriptor.
 				const { data } = await apiClient.get(`/Admin/Organization/?${query}` as '/Admin/Organization/', { signal });
 				return toNamedOrganization(data, organizationId);
-			}),
+			}, signal),
 		staleTime: 5 * 60_000,
 		retry: false,
 		// A name that cannot be read leaves its id showing; that is not worth a toast.

@@ -33,7 +33,8 @@ export function OrganizationPicker({ value, onChange, placeholder, exclude, ...i
 	// While a choice stands, its label is in the box; search the default list rather than that label.
 	const term = useDebounce(value ? '' : text, SEARCH_DEBOUNCE_MS);
 	const { data, isFetching } = useQuery(getAllOrganizationsQueryOptions(0, term));
-	const organizations = (data?.organizations ?? []).filter((org) => !exclude?.includes(org.id));
+	const listed = data?.organizations ?? [];
+	const organizations = exclude?.length ? listed.filter((org) => !exclude.includes(org.id)) : listed;
 
 	const choose = (index: number) => {
 		const org = organizations[index];

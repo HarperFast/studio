@@ -99,8 +99,16 @@ export const skippedColumns = [
  */
 function WaitingOn({ upgrade, cycle, now }: { upgrade: PlannedUpgrade; cycle: UpgradeCycle; now: number }) {
 	const own = useNamedOrganization(upgrade.organizationId)?.clusters?.get(upgrade.clusterId);
-	const stage = own?.upgradeBeforeClusterId
+	const stageRow = own?.upgradeBeforeClusterId
 		? cycle.upgrades.find((row) => row.clusterId === own.upgradeBeforeClusterId && row.role === 'stage')
+		: undefined;
+	const stageCluster = useNamedOrganization(stageRow?.organizationId ?? cycle.organizationId)?.clusters?.get(
+		stageRow?.clusterId ?? '',
+	);
+	// A link is in effect only while each cluster names the other, and only a stage still to finish holds this one.
+	const stage = stageRow && stageCluster?.upgradeAfterClusterId === upgrade.clusterId
+			&& !['done', 'skipped', 'missed', 'failed'].includes(stageRow.status)
+		? stageRow
 		: undefined;
 	if (upgrade.waitReason) { return <>{upgrade.waitReason}</>; }
 	if (stage && upgrade.role !== 'stage') {
@@ -135,12 +143,12 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 	const label = formatMonth(month);
 
 	useEffect(() => {
-		if (!focusSkipped || plan?.month !== focusSkipped) { return; }
-		const section = document.getElementById('plan-skipped');
-		section?.focus();
-		section?.scrollIntoView?.({ block: 'start' });
+		const section = focusSkipped && plan?.month === focusSkipped ? document.getElementById('plan-skipped') : null;
+		if (!section) { return; }
+		section.focus();
+		section.scrollIntoView?.({ block: 'start' });
 		onFocused();
-	}, [focusSkipped, plan?.month, onFocused]);
+	});
 
 	return (
 		<section aria-labelledby="upgrade-plan-heading" className="space-y-6">

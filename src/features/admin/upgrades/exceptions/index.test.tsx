@@ -179,6 +179,31 @@ describe('ExceptionsAdminPage', () => {
 		expect(await screen.findByRole('row', { name: 'uex-p0' })).toBeTruthy();
 		expect(screen.getByText('1–25 of 30')).toBeTruthy();
 		expect(screen.queryByRole('row', { name: 'uex-p29' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		expect(await screen.findByRole('row', { name: 'uex-p29' })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Ended (0)' }));
+		fireEvent.click(screen.getByRole('button', { name: 'In force (30)' }));
+		expect(await screen.findByRole('row', { name: 'uex-p0' })).toBeTruthy();
+		expect(screen.getByText('1–25 of 30')).toBeTruthy();
+	});
+
+	it('follows a link to another exception while the page is open', async () => {
+		routerSearch.current = { exception: 'uex-3' };
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = render(
+			<QueryClientProvider client={queryClient}>
+				<ExceptionsAdminPage />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByRole('row', { name: 'uex-3' })).toBeTruthy();
+		routerSearch.current = { exception: 'uex-2' };
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<ExceptionsAdminPage />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByRole('row', { name: 'uex-2' })).toBeTruthy();
+		expect(screen.queryByRole('row', { name: 'uex-3' })).toBeNull();
 	});
 
 	it('confirms an overdue exception', async () => {

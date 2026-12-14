@@ -95,6 +95,13 @@ export function ExceptionsAdminPage() {
 	const [editing, setEditing] = useState<Editing>(null);
 	const [view, setView] = useState<ExceptionView>(search.show ?? (search.exception ? 'all' : 'active'));
 	const [only, setOnly] = useState(search.exception ?? null);
+	// A link followed while the page is open (Back, or another exception's link) replaces what it shows.
+	const [linked, setLinked] = useState({ show: search.show, exception: search.exception });
+	if (linked.show !== search.show || linked.exception !== search.exception) {
+		setLinked({ show: search.show, exception: search.exception });
+		setView(search.show ?? (search.exception ? 'all' : 'active'));
+		setOnly(search.exception ?? null);
+	}
 	const headingId = useId();
 	const refused = isError && refusedOutright(error);
 	const editable = canManage && !refused && exceptions != null;
@@ -530,7 +537,8 @@ function ChangeExceptionDialog({ exception: opened, onClose }: { exception: Upgr
 /** When a confirmation made now would be due again: the review period in force, or `null` if it is not known. */
 function nextReview(now: number, settings: Record<string, unknown> | undefined) {
 	const days = settings?.exceptionReviewDays;
-	return typeof days === 'number' && days > 0 ? new Date(now + days * 86_400_000).toISOString() : null;
+	const due = typeof days === 'number' && days > 0 ? new Date(now + days * 86_400_000) : null;
+	return due && Number.isFinite(due.getTime()) ? due.toISOString() : null;
 }
 
 function ExceptionActionDialog({ action, exception, onClose }: {

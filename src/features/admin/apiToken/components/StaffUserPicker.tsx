@@ -16,7 +16,6 @@ interface StaffUserPickerProps {
 	self: StaffUserSummary;
 	id?: string;
 	disabled?: boolean;
-	/** The accessible name of the button that clears the choice. */
 	clearLabel?: string;
 }
 

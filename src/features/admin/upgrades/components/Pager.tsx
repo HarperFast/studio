@@ -4,14 +4,12 @@ import { useState } from 'react';
 export const LIST_PAGE_SIZE = 25;
 export const REPORT_PAGE_SIZE = 10;
 
-/**
- * One page of `rows`, which central manager answers whole and unpaged. A change of `view` (a filter, a search) goes back to
- * the first page; rows that shrink under the page shown leave it on their last page.
- */
+/** Central manager answers these lists whole, so they page here. A new `view` (filter or search) starts at page one. */
 export function usePaged<T>(rows: T[], pageSize: number, view = '') {
 	const [state, setState] = useState({ view, page: 0 });
 	const pages = Math.max(1, Math.ceil(rows.length / pageSize));
 	const page = state.view === view ? Math.min(state.page, pages - 1) : 0;
+	if (state.view !== view || state.page !== page) { setState({ view, page }); }
 	return {
 		page,
 		pages,

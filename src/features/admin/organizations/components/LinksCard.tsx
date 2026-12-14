@@ -256,8 +256,8 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 	const mutation = useUnlinkOrganizationMutation();
 	const name = link.organizationName ?? link.organizationId;
 	const thisName = organizationName ?? organizationId;
-	const own = useNamedOrganization(organizationId);
-	const other = useNamedOrganization(link.organizationId);
+	const own = useNamedOrganization(organizationId, { fresh: true });
+	const other = useNamedOrganization(link.organizationId, { fresh: true });
 	const stageLinks = own && other ? stageLinksBetween(own, other) : null;
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
@@ -276,7 +276,10 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 								? <p>No stage link joins their clusters now.</p>
 								: (
 									<>
-										<p>Stage links this clears now ({stageLinks.length}):</p>
+										<p>
+											Stage links between them as last read ({stageLinks.length}); Central Manager clears every one,
+											including any added since:
+										</p>
 										<ul className="space-y-2 text-foreground" aria-label="Stage links cleared">
 											{stageLinks.map(({ stage, production }) => (
 												<li key={`${stage.cluster.id}>${production.cluster.id}`} className="flex flex-wrap gap-x-2">

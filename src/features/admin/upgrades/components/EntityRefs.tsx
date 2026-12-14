@@ -1,6 +1,7 @@
 import { getStaffUserQueryOptions } from '@/features/admin/apiToken/queries/staffUsers';
 import { organizationNamesQueryOptions } from '@/features/admin/upgrades/entityNames';
 import { useStaffPermission } from '@/hooks/useAuth';
+import { errorStatus } from '@/lib/errorStatus';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ReactNode } from 'react';
@@ -20,20 +21,25 @@ function Unavailable({ label, id }: { label: string; id: string }) {
 	);
 }
 
-/** Names only while the account may read organizations: one that loses org:read falls back to ids. */
-function useOrganizationNames(organizationId: string | null | undefined) {
+/**
+ * Names only while the account may read organizations: one that loses org:read, or is refused a refresh, falls back to
+ * ids. `fresh` reads again when it mounts, for a confirmation that lists what a write would change.
+ */
+function useOrganizationNames(organizationId: string | null | undefined, { fresh = false } = {}) {
 	const canRead = useStaffPermission('org:read');
-	const { data } = useQuery({
+	const { data, error } = useQuery({
 		...organizationNamesQueryOptions(organizationId ?? ''),
 		enabled: canRead && !!organizationId,
+		...(fresh ? { refetchOnMount: 'always' as const } : {}),
 	});
-	return canRead && organizationId ? data : undefined;
+	return canRead && organizationId && errorStatus(error) !== 403 ? data : undefined;
 }
 
 export function OrganizationRef({ organizationId }: { organizationId: string }) {
 	const organization = useOrganizationNames(organizationId);
-	if (organization === undefined) { return <span className="font-mono text-xs whitespace-nowrap">{organizationId}
-		</span>; }
+	if (organization === undefined) {
+		return <span className="font-mono text-xs whitespace-nowrap">{organizationId}</span>;
+	}
 	if (organization === null || organization.deleted) {
 		return (
 			<Unavailable
@@ -79,13 +85,8 @@ export function ClusterRef({ organizationId, clusterId }: { organizationId?: str
 	);
 }
 
-/** The name of the cluster `clusterId`, or `undefined` until it is known. */
-export function useClusterName(organizationId: string | null | undefined, clusterId: string) {
-	return useOrganizationNames(organizationId)?.clusters?.get(clusterId)?.name ?? undefined;
-}
-
-export function useNamedOrganization(organizationId: string | null | undefined) {
-	return useOrganizationNames(organizationId);
+export function useNamedOrganization(organizationId: string | null | undefined, options?: { fresh?: boolean }) {
+	return useOrganizationNames(organizationId, options);
 }
 
 /** Who did something, by name or address. Central manager records the user id, or `system` for automatic assignment. */
@@ -114,7 +115,8 @@ export function ExceptionRef({ exceptionId, children }: { exceptionId: string; c
 const EXCEPTION_ID = /\buex-[A-Za-z0-9]+/g;
 
 /** A skip reason with each exception id in it linked: central manager names the exception only in the prose. */
-export function ReasonWithExceptions({ reason }: { reason: string }) {
+export function ReasonWithExceptions({ reason }: { reason: unknown }) {
+	if (typeof reason !== 'string') { return <>{reason == null ? '—' : JSON.stringify(reason)}</>; }
 	const parts: ReactNode[] = [];
 	let last = 0;
 	for (const match of reason.matchAll(EXCEPTION_ID)) {
