@@ -125,9 +125,10 @@ function AlertPolicyForm({ clusterId, policy, canUpdate }: {
 	const hold = Number(draft.holdText);
 	const holdValid = Number.isInteger(hold) && hold >= HOLD_MINUTES.min && hold <= HOLD_MINUTES.max;
 	const next = { ...draft.policy, holdMinutes: holdValid ? hold : draft.policy.holdMinutes };
-	const dirty = !holdValid || !samePolicy(next, draft.base);
-	// Follow a newer policy when it arrives, unless there are edits to keep; not on every render, or undoing an edit
-	// back to the old value would swap in someone else's settings mid-keystroke.
+	// Typed text that reads as the saved hold (`05`) is still an edit, and so is any draft kept over a newer policy.
+	const dirty = !holdValid || draft.holdText !== String(draft.base.holdMinutes) || !samePolicy(next, draft.base)
+		|| differs(seen, draft.base);
+	// Not on every render: undoing an edit back to the old value would swap in someone else's settings mid-keystroke.
 	if (seen !== policy) {
 		setSeen(policy);
 		if (!dirty && differs(policy, draft.base)) { setDraft(draftOf(policy)); }

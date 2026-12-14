@@ -216,6 +216,45 @@ describe('AlertsPage', () => {
 		expect(holdInput().value).toBe('5');
 		expect(select('Every instance taken out of rotation').textContent).toContain('Critical alert');
 		expect(screen.getByText('Someone else changed these settings')).toBeTruthy();
+		act(() => client.setQueryData(POLICY_KEY, customized({ drained: 'warning' }, 'T2')));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(select('Every instance taken out of rotation').textContent).toContain('Critical alert');
+		expect(screen.getByText('Someone else changed these settings')).toBeTruthy();
+	});
+
+	it('keeps typed text that reads as the saved hold when a teammate saves', async () => {
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		fireEvent.change(holdInput(), { target: { value: '05' } });
+		act(() => client.setQueryData(POLICY_KEY, customized({ holdMinutes: 9 }, 'T1')));
+		expect(await screen.findByText('Someone else changed these settings')).toBeTruthy();
+		expect(holdInput().value).toBe('05');
+	});
+
+	it('sends a save only once the one before it answered, so an older answer cannot land last', async () => {
+		let answerFirst: ((value: { data: ClusterAlertPolicyView }) => void) | undefined;
+		put.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)));
+		put.mockResolvedValueOnce({ data: customized({ holdMinutes: 20 }, 'T2') });
+		const client = renderPage();
+		await screen.findByText('Defaults');
+		fireEvent.change(holdInput(), { target: { value: '10' } });
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+		cleanup();
+		render(
+			<QueryClientProvider client={client}>
+				<AlertsPage />
+			</QueryClientProvider>,
+		);
+		await screen.findByText('Defaults');
+		fireEvent.change(holdInput(), { target: { value: '20' } });
+		fireEvent.click(saveButton());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(put).toHaveBeenCalledTimes(1);
+		await act(async () => answerFirst?.({ data: customized({ holdMinutes: 10 }, 'T1') }));
+		await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(client.getQueryData<ClusterAlertPolicyView>(POLICY_KEY)?.holdMinutes).toBe(20));
+		expect(holdInput().value).toBe('20');
 	});
 
 	it('follows a change to the defaults, which carries no updatedAt', async () => {

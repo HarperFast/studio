@@ -10,7 +10,6 @@ export interface LevelMapping {
 	error: PageType;
 }
 
-/** What a cluster's own reported status pages (central manager `/ClusterAlertPolicy/:clusterId`). */
 export interface ClusterAlertPolicy {
 	holdMinutes: number;
 	/** The statuses the cluster's code reports with `logger.status()`. */
@@ -80,6 +79,8 @@ export function useSaveClusterAlertPolicy(clusterId: string) {
 				: await apiClient.delete(policyPath(clusterId) as any);
 			return data as ClusterAlertPolicyView;
 		},
+		// One at a time per cluster, so an older save's answer cannot land after a newer one's.
+		scope: { id: `clusterAlertPolicy:${clusterId}` },
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => console.error(error),
 		onSuccess: async (saved) => {
