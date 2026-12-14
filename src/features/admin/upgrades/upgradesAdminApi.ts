@@ -133,7 +133,7 @@ export function useChangeUpgradeSettingsMutation() {
 				queryClient.setQueryData(queryKey, view);
 			}
 			// A read cancelled above may have held a later change, so a fresh one settles what is shown.
-			void queryClient.invalidateQueries({ queryKey, exact: true });
+			void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'all' });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'plan'] });
 			void queryClient.invalidateQueries({ queryKey: [...upgradesQueryPrefix, 'status'] });
 		},
@@ -356,7 +356,11 @@ function toStatus(data: unknown): UpgradeStatus {
 		deadDeliveries: rows(data.deadDeliveries, 'id'),
 		paused: rows(data.paused, 'version'),
 		autoPausedLines: isRecord(data.autoPausedLines)
-			? (data.autoPausedLines as UpgradeStatus['autoPausedLines'])
+			? Object.fromEntries(
+				Object.entries(data.autoPausedLines).filter(([, entry]) => isRecord(entry)),
+			) as UpgradeStatus[
+				'autoPausedLines'
+			]
 			: {},
 	};
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-/** The time, again every `intervalMs`, so a status read against it changes on an open page. */
+/** So a status read against the clock changes on a page left open. */
 export function useNow(intervalMs = 60_000) {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {

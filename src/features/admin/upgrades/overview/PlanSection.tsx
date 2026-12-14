@@ -56,7 +56,7 @@ export const statusLabel = (status?: string | null) => (status ? STATUS_LABELS[s
 const FINISHED_CYCLES = new Set(['done', 'skipped', 'missed']);
 
 /** A free-tier round belongs to no organization. */
-export function CycleOwner({ organizationId, cycleId }: { organizationId?: string | null; cycleId: string }) {
+function CycleOwner({ organizationId, cycleId }: { organizationId?: string | null; cycleId: string }) {
 	return (
 		<span className="block">
 			{organizationId ? <OrganizationRef organizationId={organizationId} /> : <span className="block">Free tier</span>}
@@ -71,7 +71,7 @@ function SkippedTarget({ entry }: { entry: SkippedEntry }) {
 	return <span>Whole cycle</span>;
 }
 
-export const skippedColumns = [
+const skippedColumns = [
 	{
 		header: 'Organization',
 		cell: (entry: SkippedEntry) => <CycleOwner organizationId={entry.organizationId} cycleId={entry.cycleId} />,

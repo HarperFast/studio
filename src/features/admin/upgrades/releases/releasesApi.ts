@@ -286,15 +286,17 @@ export function useChangeReleaseMutation() {
 			assertSameSession(session);
 			// One read covers every check where a save reaches other rows, so nothing lands between them.
 			const catalog = (holders && Object.keys(holders).length) || floor ? await readCatalog() : undefined;
+			const latest = openedWith && !catalog ? await readRelease(version) : undefined;
+			assertSameSession(session);
 			if (openedWith) {
-				const latest = catalog ? catalog.find((release) => release.id === version) : await readRelease(version);
-				assertSameSession(session);
-				assertReleaseUnchanged(version, change, openedWith, latest);
+				assertReleaseUnchanged(
+					version,
+					change,
+					openedWith,
+					catalog?.find((release) => release.id === version) ?? latest,
+				);
 			}
-			if (holders && catalog) {
-				assertSameSession(session);
-				assertLabelsUnmoved(version, holders, catalog);
-			}
+			if (holders && catalog) { assertLabelsUnmoved(version, holders, catalog); }
 			if (floor && catalog) { assertFloorAsShown(version, floor, catalog); }
 			const { data } = await apiClient.patch(releasePath(version), change);
 			return confirmedRelease(data, version, change.rollbackStages === true);
