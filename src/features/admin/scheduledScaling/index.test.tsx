@@ -114,8 +114,21 @@ describe('the staff list', () => {
 	it('says how many schedules it could not read, and lists the rest', async () => {
 		get.mockResolvedValue({ data: [...rows, { id: 'flat', organizationId: 'org-1' }] });
 		await renderPage();
-		expect(screen.getByText("1 schedule couldn't be read and are not listed.")).toBeTruthy();
+		expect(screen.getByText("1 schedule couldn't be read and isn't listed.")).toBeTruthy();
 		expect(clusterColumn()).toHaveLength(3);
+	});
+
+	it('still says so when no row could be read at all', async () => {
+		get.mockResolvedValue({
+			data: [{ id: 'flat-1', organizationId: 'org-1' }, { id: 'flat-2', organizationId: 'org-1' }],
+		});
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<ScheduledScalingAdminIndex />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByText("2 schedules couldn't be read and aren't listed.")).toBeTruthy();
+		expect(screen.getByText('No schedules need attention.')).toBeTruthy();
 	});
 
 	it('lists every schedule on request', async () => {

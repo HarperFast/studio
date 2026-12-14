@@ -183,6 +183,14 @@ export function ScheduledScalingAdminIndex() {
 
 			<div className="mt-4">
 				{rows && !!error && !refused && <RefreshFailed error={error} />}
+				{/* Above every empty or filtered state: an empty list must never hide schedules it couldn't read. */}
+				{!refused && !!list?.unreadable && (
+					<p className="mb-2 text-sm text-destructive">
+						{list.unreadable === 1
+							? "1 schedule couldn't be read and isn't listed."
+							: `${list.unreadable} schedules couldn't be read and aren't listed.`}
+					</p>
+				)}
 				{refused
 					? (
 						<p className="text-sm text-destructive">
@@ -211,11 +219,6 @@ export function ScheduledScalingAdminIndex() {
 					)
 					: (
 						<>
-							{!!list?.unreadable && (
-								<p className="mb-2 text-xs text-destructive">
-									{pluralize(list.unreadable, 'schedule', 'schedules')} couldn't be read and are not listed.
-								</p>
-							)}
 							<p className="mb-2 text-xs text-muted-foreground">
 								{visible.length === rows.length
 									? pluralize(visible.length, 'schedule', 'schedules')
