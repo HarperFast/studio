@@ -19,6 +19,7 @@ import { NotificationsCenterPage } from '@/features/notifications/routes';
 import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
 import { OrganizationsIndex } from '@/features/organizations';
 import { NewOrg } from '@/features/organizations/NewOrg';
+import { UpgradeHistoryRoutePage, UpgradesRoutePage } from '@/features/upgrades/routes';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { type StableExternalRoute, stableExternalRoutes } from '@/router/stableRoutes';
 import { QueryClient } from '@tanstack/react-query';
@@ -58,6 +59,8 @@ const pages = {
 	'/verify-email': VerifyEmail,
 	'/reset-password': ResetPassword,
 	'/notifications': NotificationsCenterPage,
+	'/{organizationId}/upgrades': UpgradesRoutePage,
+	'/{organizationId}/{clusterId}/upgrades': UpgradeHistoryRoutePage,
 } satisfies Record<StableExternalRoute, ComponentType>;
 
 const placeholder = /\{(\w+)\}/g;

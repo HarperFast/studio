@@ -3,11 +3,21 @@ import { redirectAwayFromDeletedCluster } from '@/features/cluster/redirectAwayF
 import { orgLayoutRoute } from '@/features/organization/routes';
 import { createRoute, lazyRouteComponent } from '@tanstack/react-router';
 
+/** The pages central manager's upgrade emails link to (stableRoutes.ts), as their routes mount them. */
+export const UpgradesRoutePage = lazyRouteComponent(
+	async () => import('@/features/upgrades/UpgradesPage'),
+	'UpgradesPage',
+);
+export const UpgradeHistoryRoutePage = lazyRouteComponent(
+	async () => import('@/features/upgrades/UpgradeHistoryPage'),
+	'UpgradeHistoryPage',
+);
+
 const upgradesRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/upgrades',
 	head: () => ({ meta: [{ title: 'Upgrades — Harper Fabric' }] }),
-	component: lazyRouteComponent(async () => import('@/features/upgrades/UpgradesPage'), 'UpgradesPage'),
+	component: UpgradesRoutePage,
 });
 
 const clusterUpgradeHistoryRoute = createRoute({
@@ -15,7 +25,7 @@ const clusterUpgradeHistoryRoute = createRoute({
 	path: 'upgrades',
 	head: () => ({ meta: [{ title: 'Upgrade History — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
-	component: lazyRouteComponent(async () => import('@/features/upgrades/UpgradeHistoryPage'), 'UpgradeHistoryPage'),
+	component: UpgradeHistoryRoutePage,
 });
 
 const stageLinkRoute = createRoute({
