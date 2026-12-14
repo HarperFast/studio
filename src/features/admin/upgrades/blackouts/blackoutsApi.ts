@@ -74,9 +74,9 @@ export interface BlackoutFields {
 const blackoutPath = (id: string) =>
 	`/Admin/UpgradeBlackout/${encodeURIComponent(id)}` as '/Admin/UpgradeBlackout/{id}';
 
-function confirmedBlackout(data: unknown, id?: string): UpgradeBlackout {
+function confirmedBlackout(data: unknown, id?: string, ended = false): UpgradeBlackout {
 	const blackout = toBlackout(data);
-	if (!blackout || (id !== undefined && blackout.id !== id)) {
+	if (!blackout || (id !== undefined && blackout.id !== id) || (ended && !blackout.endedAt)) {
 		throw new UnconfirmedWriteError('Central manager answered the blackout change with something unexpected.');
 	}
 	return blackout;
@@ -130,7 +130,7 @@ export function useChangeBlackoutMutation() {
 				assertSameSession(session);
 			}
 			const { data } = await apiClient.patch(blackoutPath(opened.id), end ? { end } : fields);
-			return confirmedBlackout(data, opened.id);
+			return confirmedBlackout(data, opened.id, end === true);
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,

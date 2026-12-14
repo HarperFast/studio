@@ -80,7 +80,7 @@ export function exceptionsQueryOptions() {
 	});
 }
 
-export interface NewException {
+interface NewException {
 	organizationId: string;
 	clusterId?: string;
 	kind: 'exclude' | 'stay';
@@ -98,9 +98,12 @@ export interface ExceptionFields {
 const exceptionPath = (id: string) =>
 	`/Admin/UpgradeException/${encodeURIComponent(id)}` as '/Admin/UpgradeException/{id}';
 
-function confirmedException(data: unknown, id?: string): UpgradeException {
+function confirmedException(data: unknown, id?: string, action?: 'confirm' | 'end'): UpgradeException {
 	const exception = toException(data);
-	if (!exception || (id !== undefined && exception.id !== id)) {
+	if (
+		!exception || (id !== undefined && exception.id !== id)
+		|| (action === 'end' && !exception.endedAt) || (action === 'confirm' && !exception.confirmedAt)
+	) {
 		throw new UnconfirmedWriteError('Central manager answered the exception change with something unexpected.');
 	}
 	return exception;
@@ -110,15 +113,17 @@ function confirmedException(data: unknown, id?: string): UpgradeException {
  * Central manager has no compare-and-swap, so a change is checked against a fresh read first: a field it sends that
  * someone else changed since the dialog opened is refused here rather than overwritten there.
  */
-async function assertExceptionUnchanged(fields: ExceptionFields, opened: UpgradeException) {
+async function assertExceptionUnchanged(fields: ExceptionFields | 'all', opened: UpgradeException) {
 	const { data }: { data: unknown } = await apiClient.get(exceptionPath(opened.id));
 	const latest = toException(data);
 	if (!latest || latest.id !== opened.id) {
 		throw new WriteNotSent('Central manager did not answer with the exception, so nothing was sent.');
 	}
-	const moved = (['reason', 'approvedBy', 'version'] as const).some((field) =>
-		fields[field] !== undefined && latest[field] !== opened[field]
-	);
+	// A confirmation renews the exception as a whole, so every part of it must be what the operator was shown.
+	const checked = fields === 'all'
+		? (['reason', 'approvedBy', 'version', 'kind', 'clusterId', 'organizationId'] as const)
+		: (['reason', 'approvedBy', 'version'] as const).filter((field) => fields[field] !== undefined);
+	const moved = checked.some((field) => latest[field] !== opened[field]);
 	if (moved || latest.endedAt !== opened.endedAt) {
 		throw new WriteNotSent('The exception was changed since this dialog opened. Close it and open it again.');
 	}
@@ -151,12 +156,12 @@ export function useChangeExceptionMutation() {
 	>({
 		mutationFn: async ({ session, opened, fields, action }) => {
 			assertSameSession(session);
-			if (fields) {
-				await assertExceptionUnchanged(fields, opened);
+			if (fields || action === 'confirm') {
+				await assertExceptionUnchanged(fields ?? 'all', opened);
 				assertSameSession(session);
 			}
 			const { data } = await apiClient.patch(exceptionPath(opened.id), action ? { [action]: true } : fields);
-			return confirmedException(data, opened.id);
+			return confirmedException(data, opened.id, action);
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,

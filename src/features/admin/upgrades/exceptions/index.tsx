@@ -43,12 +43,18 @@ import {
 } from '@/features/admin/upgrades/exceptions/exceptionsApi';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
+import { useNow } from '@/features/admin/upgrades/useNow';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { PlusIcon } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
+
+/** Central manager applies a stay within the version's own major only. */
+function describeStay(version: string | null) {
+	return version ? `stay at or below ${version} (within ${version.split('.')[0]}.x)` : 'stay';
+}
 
 type Editing =
 	| { kind: 'add' }
@@ -67,7 +73,9 @@ export function ExceptionsAdminPage() {
 		if (!editable) { setEditing(null); }
 	}, [editable]);
 	const close = () => setEditing(null);
-	const overdue = exceptions?.filter((exception) => exception.overdue && !exception.endedAt) ?? [];
+	const now = useNow();
+	const isOverdue = (exception: UpgradeException) => !exception.endedAt && Date.parse(exception.reviewDueAt) <= now;
+	const overdue = exceptions?.filter(isOverdue) ?? [];
 	const listed = exceptions?.filter((exception) => showEnded || !exception.endedAt) ?? [];
 
 	return (
@@ -102,7 +110,14 @@ export function ExceptionsAdminPage() {
 							</h2>
 							{overdue.length === 0
 								? <p className="text-sm text-muted-foreground">Every exception in force has been confirmed in time.</p>
-								: <ExceptionsTable exceptions={overdue} editable={editable} onAction={setEditing} />}
+								: (
+									<ExceptionsTable
+										exceptions={overdue}
+										isOverdue={isOverdue}
+										editable={editable}
+										onAction={setEditing}
+									/>
+								)}
 						</section>
 						<section aria-labelledby="all-exceptions-heading" className="space-y-2">
 							<div className="flex flex-wrap items-center justify-between gap-3">
@@ -116,7 +131,14 @@ export function ExceptionsAdminPage() {
 							</div>
 							{listed.length === 0
 								? <p className="text-sm text-muted-foreground">No exception is in force.</p>
-								: <ExceptionsTable exceptions={listed} editable={editable} onAction={setEditing} />}
+								: (
+									<ExceptionsTable
+										exceptions={listed}
+										isOverdue={isOverdue}
+										editable={editable}
+										onAction={setEditing}
+									/>
+								)}
 						</section>
 					</>
 				)}
@@ -134,8 +156,9 @@ export function ExceptionsAdminPage() {
 	);
 }
 
-function ExceptionsTable({ exceptions, editable, onAction }: {
+function ExceptionsTable({ exceptions, isOverdue, editable, onAction }: {
 	exceptions: UpgradeException[];
+	isOverdue: (exception: UpgradeException) => boolean;
 	editable: boolean;
 	onAction: (editing: Editing) => void;
 }) {
@@ -168,7 +191,7 @@ function ExceptionsTable({ exceptions, editable, onAction }: {
 								</span>
 							</TableCell>
 							<TableCell className="align-top">
-								{exception.kind === 'stay' ? `stay at or below ${exception.version ?? '—'}` : exception.kind}
+								{exception.kind === 'stay' ? describeStay(exception.version) : exception.kind}
 							</TableCell>
 							<TableCell className="align-top whitespace-normal break-words">{exception.reason}</TableCell>
 							<TableCell className="align-top">{exception.approvedBy}</TableCell>
@@ -181,7 +204,7 @@ function ExceptionsTable({ exceptions, editable, onAction }: {
 											{exception.endedBy ? ` by ${exception.endedBy}` : ''}
 										</Badge>
 									)
-									: exception.overdue && <Badge variant="warning">past review date</Badge>}
+									: isOverdue(exception) && <Badge variant="warning">past review date</Badge>}
 							</TableCell>
 							{editable && (
 								<TableCell className="align-top">
@@ -302,7 +325,7 @@ function NewExceptionDialog({ onClose }: { onClose: () => void }) {
 							</SelectTrigger>
 							<SelectContent>
 								<SelectItem value="exclude">Exclude: leave it out of automatic upgrades</SelectItem>
-								<SelectItem value="stay">Stay: keep it at or below a version</SelectItem>
+								<SelectItem value="stay">Stay: keep it at or below a version of the same major</SelectItem>
 							</SelectContent>
 						</Select>
 					</div>
@@ -315,6 +338,9 @@ function NewExceptionDialog({ onClose }: { onClose: () => void }) {
 								placeholder="5.3.4"
 								onChange={(event) => setVersion(event.target.value)}
 							/>
+							<p className="text-xs text-muted-foreground">
+								It caps clusters of that major only: a stay at 5.3.4 leaves 6.x clusters to upgrade as usual.
+							</p>
 						</div>
 					)}
 					<div className="flex flex-col gap-2">

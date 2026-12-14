@@ -38,6 +38,7 @@ import {
 } from '@/features/admin/upgrades/components/ReportSection';
 import { withSession } from '@/features/admin/upgrades/staffWrite';
 import { formatUtc, fromUtcInput, toUtcInput } from '@/features/admin/upgrades/upgradeFormat';
+import { useNow } from '@/features/admin/upgrades/useNow';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
@@ -54,7 +55,8 @@ function statusOf(blackout: UpgradeBlackout, now: number) {
 }
 
 export function BlackoutsAdminPage() {
-	const { data: blackouts, isLoading, isError, error, dataUpdatedAt } = useQuery(blackoutsQueryOptions());
+	const { data: blackouts, isLoading, isError, error } = useQuery(blackoutsQueryOptions());
+	const now = useNow();
 	const canManage = useStaffPermission('upgradePolicy:manage');
 	const [editing, setEditing] = useState<Editing>(null);
 	const refused = isError && refusedOutright(error);
@@ -107,7 +109,7 @@ export function BlackoutsAdminPage() {
 										</TableHeader>
 										<TableBody>
 											{blackouts.map((blackout) => {
-												const status = statusOf(blackout, dataUpdatedAt);
+												const status = statusOf(blackout, now);
 												return (
 													<TableRow key={blackout.id} aria-label={blackout.reason || blackout.id}>
 														<TableCell className="align-top">{formatUtc(blackout.startsAt)}</TableCell>
@@ -178,7 +180,10 @@ function BlackoutDialog({ blackout: opened, onClose }: { blackout?: UpgradeBlack
 		const start = fromUtcInput(startsAt, startRef.current?.validity.badInput);
 		const end = fromUtcInput(endsAt, endRef.current?.validity.badInput);
 		if (!start.ok || !start.iso || !end.ok || !end.iso) { return setFormError('Give a complete start and end.'); }
-		if (Date.parse(end.iso) <= Date.parse(start.iso)) { return setFormError('The end must be after the start.'); }
+		// A time left as it was keeps its stored value, which the minute-wide input may have rounded.
+		const startsAtSent = blackout && startsAt === toUtcInput(blackout.startsAt) ? blackout.startsAt : start.iso;
+		const endsAtSent = blackout && endsAt === toUtcInput(blackout.endsAt) ? blackout.endsAt : end.iso;
+		if (Date.parse(endsAtSent) <= Date.parse(startsAtSent)) { return setFormError('The end must be after the start.'); }
 		if (!reason.trim()) { return setFormError('Say why: staff and the plan report read it.'); }
 		setFormError(null);
 		if (!blackout) {

@@ -123,7 +123,7 @@ describe('ExceptionsAdminPage', () => {
 		expect(within(overdue).getByText('past review date')).toBeTruthy();
 		expect(within(overdue).queryByText('Pinned for a plugin')).toBeNull();
 		const all = screen.getByRole('region', { name: /All exceptions/ });
-		expect(within(all).getByText('stay at or below 5.3.4')).toBeTruthy();
+		expect(within(all).getByText('stay at or below 5.3.4 (within 5.x)')).toBeTruthy();
 		expect(within(all).getByText('cluster clu-9')).toBeTruthy();
 		expect(within(all).queryByText('Old exception')).toBeNull();
 		fireEvent.click(within(all).getByRole('switch'));
@@ -133,7 +133,14 @@ describe('ExceptionsAdminPage', () => {
 
 	it('confirms an overdue exception', async () => {
 		granted.add('upgradePolicy:manage');
-		patch.mockResolvedValue({ data: { ...OVERDUE, overdue: false, reviewDueAt: '2027-01-13T00:00:00.000Z' } });
+		patch.mockResolvedValue({
+			data: {
+				...OVERDUE,
+				overdue: false,
+				reviewDueAt: '2027-01-13T00:00:00.000Z',
+				confirmedAt: '2026-12-14T00:00:00Z',
+			},
+		});
 		renderPage();
 		const overdue = await screen.findByRole('region', { name: /Past their review date/ });
 		fireEvent.click(within(overdue).getByRole('button', { name: 'Confirm' }));
@@ -141,6 +148,7 @@ describe('ExceptionsAdminPage', () => {
 		await act(async () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
 		});
+		expect(get).toHaveBeenCalledWith('/Admin/UpgradeException/uex-1');
 		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeException/uex-1', { confirm: true });
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 	});
@@ -223,5 +231,18 @@ describe('ExceptionsAdminPage', () => {
 			approvedBy: 'vp@example.com',
 		});
 		expect(await within(dialog).findByText('"version" must be a semver version')).toBeTruthy();
+	});
+	it('refuses to confirm an exception someone changed since the dialog opened', async () => {
+		granted.add('upgradePolicy:manage');
+		renderPage();
+		const overdue = await screen.findByRole('region', { name: /Past their review date/ });
+		fireEvent.click(within(overdue).getByRole('button', { name: 'Confirm' }));
+		const dialog = await screen.findByRole('alertdialog');
+		current['uex-1'] = { ...OVERDUE, approvedBy: 'someone-else@example.com' };
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+		});
+		expect(await within(dialog).findByText(/changed since this dialog opened/)).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
 	});
 });
