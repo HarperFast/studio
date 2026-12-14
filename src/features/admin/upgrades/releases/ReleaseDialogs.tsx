@@ -647,7 +647,7 @@ export function PauseReleaseDialog({ release: opened, canRollBackStages, onClose
 									This month's plan shows {stages.candidates.size}{' '}
 									that finished on it; Central Manager decides each again at the pause.
 								</p>
-								<ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="Stage clusters in scope">
+								<ul className="max-h-48 space-y-1 overflow-y-auto" aria-label="Stage clusters in this month's plan">
 									{stages.listed.map((candidate) => (
 										<li key={candidate.clusterId}>
 											<ClusterRef organizationId={candidate.organizationId} clusterId={candidate.clusterId} />

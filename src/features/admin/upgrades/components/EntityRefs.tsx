@@ -93,7 +93,6 @@ export function useNamedOrganization(organizationId: string | null | undefined) 
 	return useOrganizationNames(organizationId);
 }
 
-/** With whether the read is still running or failed, for a confirmation that lists what a write would change. */
 export const useFreshOrganizationNames = (organizationId: string) =>
 	useOrganizationNamesQuery(organizationId, { fresh: true });
 

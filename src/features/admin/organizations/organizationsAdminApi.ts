@@ -56,6 +56,7 @@ export function adminOrganizationQueryOptions(organizationId: string) {
 	return queryOptions({
 		queryKey: [...organizationsQueryPrefix, organizationId, 'organization'],
 		queryFn: ({ signal }) => getAdminOrganization(organizationId, signal),
+		retry: false,
 		meta: { reportsOwnFailure: true },
 	});
 }

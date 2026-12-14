@@ -96,13 +96,16 @@ export const skippedColumns = [
 /**
  * Why a due upgrade has not started. Central manager writes a wait reason only once a start was tried and declined, so
  * an untried row says when it is due. The plan does not say which stage a row waits for, so a production cluster's
- * stage is shown as configured now, beside that, not as the reason.
+ * stage is shown as its link was last read, beside that, not as the reason.
  */
 function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 	const organization = useNamedOrganization(upgrade.organizationId);
-	const stageId = upgrade.role === 'stage'
+	const pointer = upgrade.role === 'stage'
 		? null
 		: organization?.clusters?.get(upgrade.clusterId)?.upgradeAfterClusterId ?? null;
+	// A stage in the same organization must name this cluster back; one elsewhere is shown as this cluster names it.
+	const sameOrganization = pointer ? organization?.clusters?.get(pointer) : undefined;
+	const stageId = sameOrganization && sameOrganization.upgradeBeforeClusterId !== upgrade.clusterId ? null : pointer;
 	const scheduled = upgrade.scheduledAt ? Date.parse(upgrade.scheduledAt) : NaN;
 	const reason = typeof upgrade.waitReason === 'string' && upgrade.waitReason
 		? upgrade.waitReason
@@ -116,11 +119,8 @@ function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 			<span className="block">{reason}</span>
 			{stageId && (
 				<span className="mt-1 block text-muted-foreground">
-					Its stage cluster, as configured now:{' '}
-					<ClusterRef
-						organizationId={organization?.clusters?.has(stageId) ? upgrade.organizationId : null}
-						clusterId={stageId}
-					/>
+					Its stage cluster, as last read:{' '}
+					<ClusterRef organizationId={sameOrganization ? upgrade.organizationId : null} clusterId={stageId} />
 				</span>
 			)}
 		</span>

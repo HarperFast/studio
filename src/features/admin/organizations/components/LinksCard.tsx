@@ -229,7 +229,7 @@ interface StageLink {
 	production: { organizationId: string; cluster: NamedCluster };
 }
 
-/** Stage links between the two organizations' clusters: each stage names its production, and the production it. */
+/** A stage link counts only while the stage names its production and the production names it back. */
 function stageLinksBetween(a: NamedOrganization, b: NamedOrganization): StageLink[] | null {
 	if (!a.clusters || !b.clusters) { return null; }
 	const links: StageLink[] = [];
@@ -264,7 +264,7 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 		? stageLinksBetween(own.organization, other.organization)
 		: null;
 	const reading = own.isFetching || other.isFetching;
-	const unread = own.isError || other.isError;
+	const unread = !reading && stageLinks === null;
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
 			<AlertDialogContent>

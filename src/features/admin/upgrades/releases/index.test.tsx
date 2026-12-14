@@ -309,7 +309,7 @@ describe('ReleasesAdminPage', () => {
 		});
 		renderPage();
 		const dialog = await openFromRow('5.4.2', 'Pause');
-		const scope = await within(dialog).findByRole('list', { name: 'Stage clusters in scope' });
+		const scope = await within(dialog).findByRole('list', { name: "Stage clusters in this month's plan" });
 		expect(within(scope).getByText('clu-a')).toBeTruthy();
 		expect(within(scope).getByText('clu-b')).toBeTruthy();
 		expect(within(scope).queryByText('clu-dry')).toBeNull();

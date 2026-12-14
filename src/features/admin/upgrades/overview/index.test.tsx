@@ -496,7 +496,7 @@ describe('UpgradesOverview', () => {
 		expect(within(due).getByText(/Only clusters whose cycle has reached its stage step/)).toBeTruthy();
 		expect(await within(due).findByText('Not due yet: scheduled for 2099-01-02 15:00 UTC.')).toBeTruthy();
 		const [, stage, production] = within(due).getAllByRole('row');
-		expect(await within(production).findByText(/Its stage cluster, as configured now/)).toBeTruthy();
+		expect(await within(production).findByText(/Its stage cluster, as last read/)).toBeTruthy();
 		expect(within(production).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
 		expect(within(production).getAllByRole('link', { name: 'acme-stage' })).toHaveLength(1);
 		expect(within(production).getByRole('link', { name: 'acme-prod' })).toBeTruthy();
@@ -656,7 +656,7 @@ describe('UpgradesOverview', () => {
 		const due = await screen.findByRole('region', { name: /^Due/ });
 		expect(await within(due).findByText('acme-prod')).toBeTruthy();
 		expect(within(due).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
-		expect(await within(due).findByText(/Its stage cluster, as configured now/)).toBeTruthy();
+		expect(await within(due).findByText(/Its stage cluster, as last read/)).toBeTruthy();
 		expect(within(due).queryByText(/upgrades first/)).toBeNull();
 	});
 
@@ -671,5 +671,19 @@ describe('UpgradesOverview', () => {
 		renderPage();
 		const skipped = await screen.findByRole('region', { name: /^Skipped ·/ });
 		expect(within(skipped).getByText('503')).toBeTruthy();
+	});
+
+	it('keeps the overdue count through a failed refresh, and says it is from the last read', async () => {
+		exceptionsAnswer = async () => ({
+			data: [{ id: 'uex-1', organizationId: 'org-1', kind: 'exclude', reviewDueAt: '2020-01-01T00:00:00.000Z' }],
+		});
+		const queryClient = renderPage();
+		expect(await screen.findByText('1 exception is past their review date')).toBeTruthy();
+		exceptionsAnswer = () => Promise.reject(refusal(503, 'Service unavailable'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'exceptions'] });
+		});
+		expect(await screen.findByText(/This count is from the last read; refreshing it failed/)).toBeTruthy();
+		expect(screen.getByText('1 exception is past their review date')).toBeTruthy();
 	});
 });

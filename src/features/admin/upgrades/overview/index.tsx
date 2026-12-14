@@ -20,11 +20,11 @@ import { useCallback, useState } from 'react';
 
 /** Exceptions past their review date, counted here and listed on Exceptions, so the list lives in one place. */
 function OverdueExceptions() {
-	const { data: exceptions, isError } = useQuery(exceptionsQueryOptions());
+	const { data: exceptions, isError, error } = useQuery(exceptionsQueryOptions());
 	const now = useNow();
 	const overdue = exceptions?.filter((exception) => !exception.endedAt && Date.parse(exception.reviewDueAt) <= now)
 		?? [];
-	if (isError) {
+	if (isError && (!exceptions || refusedOutright(error))) {
 		return (
 			<p className="text-sm text-destructive">
 				Couldn't check for exceptions past their review date. See{' '}
@@ -49,6 +49,7 @@ function OverdueExceptions() {
 						Exceptions
 					</Link>
 					. Staff are reminded until someone does.
+					{isError && ' This count is from the last read; refreshing it failed.'}
 				</span>
 			</AlertDescription>
 		</Alert>
