@@ -196,6 +196,14 @@ describe('the routes', () => {
 		expect(list.rows.map((row) => row.clusterId)).toEqual(['clu-1']);
 	});
 
+	it('needs only what the staff list shows of a schedule, not what an edit would', async () => {
+		const { revision: _revision, regionPlans: _plans, basePlans: _base, actions: _actions, ...shown } = wireSchedule;
+		get.mockResolvedValue({ data: [{ organizationId: 'org-1', clusterId: 'clu-1', schedule: shown }] });
+		const list = await listAdminScaleSchedules();
+		expect(list.unreadable).toBe(0);
+		expect(list.rows[0].schedule).toMatchObject({ id: 'sch-1', status: 'scheduled' });
+	});
+
 	it('reads a row without a forecast as no forecast', async () => {
 		get.mockResolvedValue({ data: [{ organizationId: 'org-1', clusterId: 'clu-1', schedule: wireSchedule }] });
 		const { rows: [row] } = await listAdminScaleSchedules();
