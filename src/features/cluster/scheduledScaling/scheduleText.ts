@@ -1,18 +1,22 @@
 import { ScaleScheduleStatus } from '@/integrations/api/cluster/scaleSchedule';
 
+const RATES_SENTENCE = 'The monthly rates above describe the capacity shown.';
+
 /** The billing rule and the acknowledgement, in one place, so their wording changes in one edit. */
 export const SCHEDULED_SCALING_BILLING = {
-	rule: "When scaling up begins, you'll pay full price for the added capacity for a full billing period, and your "
-		+ 'billing cycle will restart. Scaling down gives no credit for the current billing period. The monthly rates '
-		+ 'above describe the capacity shown. Your invoice will show the exact charge.',
-	ratesSentence: ' The monthly rates above describe the capacity shown.',
+	rule: [
+		"When scaling up begins, you'll pay full price for the added capacity for a full billing period, and your "
+		+ 'billing cycle will restart.',
+		'Scaling down gives no credit for the current billing period.',
+		RATES_SENTENCE,
+		'Your invoice will show the exact charge.',
+	],
 	acknowledgement: 'I understand that even a short scale-up is billed for a full billing period.',
 } as const;
 
+/** The billing rule, without the sentence about rates where none are shown. */
 export function billingRule(showsRates: boolean): string {
-	return showsRates
-		? SCHEDULED_SCALING_BILLING.rule
-		: SCHEDULED_SCALING_BILLING.rule.replace(SCHEDULED_SCALING_BILLING.ratesSentence, '');
+	return SCHEDULED_SCALING_BILLING.rule.filter((sentence) => showsRates || sentence !== RATES_SENTENCE).join(' ');
 }
 
 const STATUS_HEADERS: Record<ScaleScheduleStatus, string> = {

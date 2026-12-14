@@ -224,6 +224,14 @@ describe('writeLanded', () => {
 		expect(writeLanded('replan', schedule({ ...needsReplan, revision: 8, status: 'scale-up-due' }), sameValues, base))
 			.toBe(false);
 		expect(writeLanded('replan', schedule({ revision: 8 }), sameValues, base)).toBe(true);
+		expect(
+			writeLanded(
+				'replan',
+				schedule({ revision: 8, status: 'failed', attention: { kind: 'failed', phase: 'scale-up', message: '' } }),
+				sameValues,
+				base,
+			),
+		).toBe(false);
 	});
 
 	it('confirms a create only as a new schedule still to run', () => {

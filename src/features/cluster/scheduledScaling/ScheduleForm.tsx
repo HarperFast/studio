@@ -301,8 +301,13 @@ export function ScheduleForm({
 
 	const reload = () => readScheduleNow(queryClient, clusterId);
 	const capacityMoved = async () => {
+		const sentAt = Date.now();
 		const cluster = await getClusterInfo(clusterId);
-		queryClient.setQueryData(getClusterInfoQueryOptions(clusterId).queryKey, cluster);
+		const key = getClusterInfoQueryOptions(clusterId).queryKey;
+		const cached = queryClient.getQueryState(key);
+		if (mounted.current && (!cached || Math.max(cached.dataUpdatedAt, cached.errorUpdatedAt) < sentAt)) {
+			queryClient.setQueryData(key, cluster);
+		}
 		const live = buildRegionRows(cluster.plans ?? [], lookup, planTypes ?? []);
 		return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 	};
@@ -336,7 +341,9 @@ export function ScheduleForm({
 			let fresh: ScaleScheduleRead;
 			let moved: boolean;
 			try {
-				[fresh, moved] = await Promise.all([reload(), capacityMoved()]);
+				// The cluster after the schedule, so a resize landing between them is still seen.
+				fresh = await reload();
+				moved = await capacityMoved();
 			} catch (error) {
 				if (!mounted.current) { return; }
 				setOutcome({
@@ -661,7 +668,7 @@ export function ScheduleForm({
 						>
 							{sending ? 'Saving…' : outcome?.kind === 'unconfirmed' ? 'Try again' : SUBMIT_LABELS[mode]}
 						</Button>
-						<Button type="button" variant="ghost" onClick={onDiscard} disabled={sending}>
+						<Button type="button" variant="ghost" onClick={onDiscard} disabled={isPending}>
 							Discard draft
 						</Button>
 					</div>
