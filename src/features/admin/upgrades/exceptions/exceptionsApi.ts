@@ -98,11 +98,17 @@ export interface ExceptionFields {
 const exceptionPath = (id: string) =>
 	`/Admin/UpgradeException/${encodeURIComponent(id)}` as '/Admin/UpgradeException/{id}';
 
-function confirmedException(data: unknown, id?: string, action?: 'confirm' | 'end'): UpgradeException {
+const isTime = (value: string | null) => value !== null && Number.isFinite(Date.parse(value));
+
+/** The answer must be the exception written, and show the end or a confirmation newer than the one it had. */
+function confirmedException(data: unknown, opened?: UpgradeException, action?: 'confirm' | 'end'): UpgradeException {
 	const exception = toException(data);
+	const reconfirmed = exception && isTime(exception.confirmedAt)
+		&& (!isTime(opened?.confirmedAt ?? null)
+			|| Date.parse(exception.confirmedAt!) > Date.parse(opened!.confirmedAt!));
 	if (
-		!exception || (id !== undefined && exception.id !== id)
-		|| (action === 'end' && !exception.endedAt) || (action === 'confirm' && !exception.confirmedAt)
+		!exception || (opened !== undefined && exception.id !== opened.id)
+		|| (action === 'end' && !isTime(exception.endedAt)) || (action === 'confirm' && !reconfirmed)
 	) {
 		throw new UnconfirmedWriteError('Central manager answered the exception change with something unexpected.');
 	}
@@ -161,7 +167,7 @@ export function useChangeExceptionMutation() {
 				assertSameSession(session);
 			}
 			const { data } = await apiClient.patch(exceptionPath(opened.id), action ? { [action]: true } : fields);
-			return confirmedException(data, opened.id, action);
+			return confirmedException(data, opened, action);
 		},
 		meta: inlineWriteMeta,
 		onError: reportWriteFailure,

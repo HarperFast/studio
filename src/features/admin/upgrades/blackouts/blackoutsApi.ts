@@ -76,7 +76,8 @@ const blackoutPath = (id: string) =>
 
 function confirmedBlackout(data: unknown, id?: string, ended = false): UpgradeBlackout {
 	const blackout = toBlackout(data);
-	if (!blackout || (id !== undefined && blackout.id !== id) || (ended && !blackout.endedAt)) {
+	const endedTime = blackout?.endedAt ? Date.parse(blackout.endedAt) : Number.NaN;
+	if (!blackout || (id !== undefined && blackout.id !== id) || (ended && !Number.isFinite(endedTime))) {
 		throw new UnconfirmedWriteError('Central manager answered the blackout change with something unexpected.');
 	}
 	return blackout;

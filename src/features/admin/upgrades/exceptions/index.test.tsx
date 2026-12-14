@@ -58,7 +58,7 @@ const STAY = {
 	kind: 'stay',
 	version: '5.3.4',
 	reason: 'Pinned for a plugin',
-	reviewDueAt: '2027-01-10T00:00:00.000Z',
+	reviewDueAt: '2099-01-10T00:00:00.000Z',
 	overdue: false,
 };
 const ENDED = { ...OVERDUE, id: 'uex-3', reason: 'Old exception', overdue: false, endedAt: '2026-10-01T00:00:00.000Z' };

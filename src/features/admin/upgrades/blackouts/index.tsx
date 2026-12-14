@@ -177,13 +177,15 @@ function BlackoutDialog({ blackout: opened, onClose }: { blackout?: UpgradeBlack
 	const [formError, setFormError] = useState<string | null>(null);
 
 	const save = () => {
-		const start = fromUtcInput(startsAt, startRef.current?.validity.badInput);
-		const end = fromUtcInput(endsAt, endRef.current?.validity.badInput);
+		// A time left as it was keeps its stored value, which the minute-wide input may have rounded or failed to show.
+		const read = (value: string, stored: string | undefined, badInput?: boolean) =>
+			stored !== undefined && value === toUtcInput(stored) && !badInput
+				? { ok: true as const, iso: stored }
+				: fromUtcInput(value, badInput);
+		const start = read(startsAt, blackout?.startsAt, startRef.current?.validity.badInput);
+		const end = read(endsAt, blackout?.endsAt, endRef.current?.validity.badInput);
 		if (!start.ok || !start.iso || !end.ok || !end.iso) { return setFormError('Give a complete start and end.'); }
-		// A time left as it was keeps its stored value, which the minute-wide input may have rounded.
-		const startsAtSent = blackout && startsAt === toUtcInput(blackout.startsAt) ? blackout.startsAt : start.iso;
-		const endsAtSent = blackout && endsAt === toUtcInput(blackout.endsAt) ? blackout.endsAt : end.iso;
-		if (Date.parse(endsAtSent) <= Date.parse(startsAtSent)) { return setFormError('The end must be after the start.'); }
+		if (Date.parse(end.iso) <= Date.parse(start.iso)) { return setFormError('The end must be after the start.'); }
 		if (!reason.trim()) { return setFormError('Say why: staff and the plan report read it.'); }
 		setFormError(null);
 		if (!blackout) {
