@@ -90,13 +90,30 @@ describe('getRawAnalytics coarser fetches', () => {
 		expect(rows).toHaveLength(MAX_ROWS / 2);
 	});
 
-	it('stops when a coarser bucket gains nothing, as for series that fill few buckets', async () => {
+	it('steps past a coarser bucket that gains nothing, as for series reporting every 2 minutes', async () => {
+		const sizes: Record<number, number> = { [MIN]: MAX_ROWS + 10, [2 * MIN]: MAX_ROWS + 10, [10 * MIN]: MAX_ROWS / 5 };
+		const { post, params } = client((body) => bucketed(sizes[body.bucket_ms!], body.bucket_ms!));
+		const rows = await fetch(params, MIN);
+
+		expect(buckets(post)).toEqual([MIN, 2 * MIN, 10 * MIN]);
+		expect(rows).toHaveLength(MAX_ROWS / 5);
+	});
+
+	it('gives up after three coarser fetches and keeps whole buckets of the first response', async () => {
 		const { post, params } = client((body) => bucketed(MAX_ROWS + 10, body.bucket_ms!));
 		const rows = await fetch(params, MIN);
 
-		expect(buckets(post)).toEqual([MIN, 2 * MIN]);
+		expect(buckets(post)).toEqual([MIN, 2 * MIN, 10 * MIN, 30 * MIN]);
 		expect(rows).toHaveLength(MAX_ROWS);
 		expect(rows[1].id).toBe((rows[0].id as number) + MIN);
+	});
+
+	it('ignores an empty or malformed coarser response', async () => {
+		for (const bad of [[], null]) {
+			const { params } = client((body) => (body.bucket_ms === MIN ? bucketed(MAX_ROWS + 10, MIN) : bad as never));
+			const rows = await fetch(params, MIN);
+			expect(rows).toHaveLength(MAX_ROWS);
+		}
 	});
 
 	it('keeps the first response when the coarser fetch fails', async () => {

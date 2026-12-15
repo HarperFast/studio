@@ -17,6 +17,8 @@ export interface UseAnalyticsRecordsArgs {
 	/** Sent to Harper as `bucket_ms`; Harper before 5.5 ignores it. */
 	bucketMs?: number;
 	enabled?: boolean;
+	/** A failure the caller already falls back from: no toast, no RUM error. */
+	optional?: boolean;
 }
 
 export interface UseAnalyticsRecordsResult {
@@ -36,6 +38,7 @@ export interface UseAnalyticsRecordsResult {
 	 *  pair `data` with the requested window (CSV export filenames,
 	 *  previous-vs-current deltas) must gate on this. */
 	isPlaceholderData: boolean;
+	isSuccess: boolean;
 	refetch: () => void;
 }
 
@@ -66,6 +69,7 @@ export function useAnalyticsRecords({
 	requiredFields,
 	bucketMs,
 	enabled = true,
+	optional = false,
 }: UseAnalyticsRecordsArgs): UseAnalyticsRecordsResult {
 	const queryOpts = getRawAnalyticsQueryOptions({
 		metric,
@@ -79,6 +83,7 @@ export function useAnalyticsRecords({
 	const query = useQuery({
 		...queryOpts,
 		enabled,
+		...(optional ? { meta: { quietErrors: true } } : {}),
 		// A fixed window's data is effectively immutable (Harper may still be
 		// aggregating the newest bucket, but the next window slide re-fetches
 		// it anyway), so never treat a cached window as stale — remounts and
@@ -142,6 +147,7 @@ export function useAnalyticsRecords({
 		fieldKeys,
 		missingFields,
 		isPlaceholderData: query.isPlaceholderData,
+		isSuccess: query.isSuccess,
 		refetch: query.refetch,
 	};
 }

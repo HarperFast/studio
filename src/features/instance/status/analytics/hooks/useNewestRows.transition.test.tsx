@@ -28,13 +28,13 @@ interface Props {
 }
 
 function setup(initial: Props) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const post = vi.fn(async () => ({ data: NEWEST }));
 	const instanceParams: InstanceClientIdConfig & InstanceTypeConfig = {
 		instanceClient: { post } as never,
 		entityId: 'inst-A' as never,
 		entityType: 'instance',
 	};
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -42,7 +42,7 @@ function setup(initial: Props) {
 		wrapper,
 		initialProps: initial,
 	});
-	return { post, ...hook };
+	return { post, client, ...hook };
 }
 
 const sevenDays: Props = {
@@ -133,5 +133,23 @@ describe('useNewestRows across a change of resolution', () => {
 
 		resolve(LATER);
 		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
+	});
+
+	it('loads, rather than show the newest bucket, when a refresh first finds folded rows', async () => {
+		const { post, result, rerender } = setup({ ...sevenDays, windowRows: RAW });
+		expect(result.current).toMatchObject({ rows: null, isLoading: false });
+
+		const resolve = deferPost(post);
+		rerender({ ...slid, windowRowsSettled: true });
+		expect(result.current).toMatchObject({ rows: null, isLoading: true });
+		resolve(LATER);
+		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
+	});
+
+	it('marks the raw read optional, so its failure neither toasts nor reports', async () => {
+		const { client, result } = setup(sevenDays);
+		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
+		const raw = client.getQueryCache().getAll().filter((query) => query.queryKey[5] === null);
+		expect(raw.map((query) => query.meta)).toEqual([{ quietErrors: true }]);
 	});
 });

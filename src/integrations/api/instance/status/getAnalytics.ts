@@ -2,6 +2,7 @@ import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instan
 import { BUCKET_SIZES } from '@/features/instance/status/analytics/context/timePresets';
 import type { AnalyticsDataPoint } from '@/features/instance/status/analytics/types/analytics';
 import { queryOptions } from '@tanstack/react-query';
+import { AxiosError } from 'axios';
 
 // Analytics query feeding the spec-driven pipeline. Returns rows as Harper sent
 // them, except that a row Harper bucketed moves to its bucket's start
@@ -84,8 +85,9 @@ export function isBucketedRow(row: AnalyticsDataPoint, bucketMs: number): boolea
 /** Stored rows that `row` stands for: `bucketRows` when Harper bucketed it,
  *  otherwise 1. A bucketed row is the mean of those rows, so its per-period
  *  `count` or `total` times this is the bucket's total: the weight a
- *  count-weighted mean, an error ratio or a confidence gate needs. A rate,
- *  the mean over `period`, needs no weight. */
+ *  count-weighted mean, an error ratio or a confidence gate needs. Rates still
+ *  divide the mean by `period`, which reads high for a series idle in part of
+ *  the bucket (HarperFast/studio#2278). */
 export function foldedRowCount(row: AnalyticsDataPoint): number {
 	const rows = row.bucketRows;
 	return typeof rows === 'number' && Number.isFinite(rows) && rows > 0 ? rows : 1;
@@ -155,30 +157,37 @@ export async function getRawAnalytics({
 	let bucket = bucketMs && bucketMs > 0 ? bucketMs : undefined;
 	let rows = await post(bucket);
 	// A series shrinks with the bucket count only where it fills its buckets, so
-	// a sparse response can need several steps, or gain nothing from one.
-	for (let attempt = 0; attempt < MAX_COARSER_FETCHES && bucket && rows.length > MAX_ROWS; attempt++) {
-		const fetched = bucket;
-		if (!rows.some((row) => isBucketedRow(row, fetched))) { break; }
-		signal?.throwIfAborted();
-		const coarser = coarserBucketMs(fetched, rows.length);
-		console.warn('[analytics] response exceeded row cap; fetching a coarser bucket', {
-			metric,
-			rows: rows.length,
-			cap: MAX_ROWS,
-			bucketMs: fetched,
-			coarserBucketMs: coarser,
-		});
-		let coarserRows: AnalyticsDataPoint[];
-		try {
-			coarserRows = await post(coarser);
-		} catch (error) {
-			if (signal?.aborted) { throw error; }
-			console.warn('[analytics] coarser fetch failed; keeping the response already read', { metric, error });
-			break;
+	// a sparse response can need several steps, and one may gain nothing.
+	const firstBucket = bucket;
+	if (firstBucket && rows.length > MAX_ROWS && rows.some((row) => isBucketedRow(row, firstBucket))) {
+		let tried = firstBucket;
+		for (let attempt = 0; attempt < MAX_COARSER_FETCHES && rows.length > MAX_ROWS; attempt++) {
+			signal?.throwIfAborted();
+			tried = coarserBucketMs(tried, rows.length);
+			console.warn('[analytics] response exceeded row cap; fetching a coarser bucket', {
+				metric,
+				rows: rows.length,
+				cap: MAX_ROWS,
+				bucketMs: bucket,
+				coarserBucketMs: tried,
+			});
+			let coarserRows: unknown;
+			try {
+				coarserRows = await post(tried);
+			} catch (error) {
+				if (signal?.aborted) { throw error; }
+				console.warn('[analytics] coarser fetch failed; keeping the response already read', {
+					metric,
+					status: error instanceof AxiosError ? error.response?.status : undefined,
+					code: error instanceof AxiosError ? error.code : undefined,
+				});
+				break;
+			}
+			if (Array.isArray(coarserRows) && coarserRows.length > 0 && coarserRows.length < rows.length) {
+				bucket = tried;
+				rows = coarserRows;
+			}
 		}
-		if (coarserRows.length >= rows.length) { break; }
-		bucket = coarser;
-		rows = coarserRows;
 	}
 	if (rows.length > MAX_ROWS) {
 		console.warn('[analytics] response exceeded row cap; truncating oldest', {
@@ -188,5 +197,6 @@ export async function getRawAnalytics({
 		});
 		rows = keepNewestRows(rows, MAX_ROWS);
 	}
+	signal?.throwIfAborted();
 	return bucket ? placeBucketedRows(rows, bucket) : rows;
 }

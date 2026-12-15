@@ -51,6 +51,7 @@ function result(data: unknown[], isLoading = false) {
 		fieldKeys: new Set<string>(),
 		missingFields: [],
 		isPlaceholderData: false,
+		isSuccess: !isLoading,
 		refetch: vi.fn(),
 	};
 }

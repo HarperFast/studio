@@ -161,8 +161,8 @@ describe('snapping to the reporting period', () => {
 });
 
 // A bucketed row's value is a mean over its rows, so summing a raw value over
-// time would read a whole bucket as one period. A rate needs no correction: the
-// mean over the period is the rate.
+// time would read a whole bucket as one period. A rate divides that mean by the
+// period instead (still high for a series idle in part of the bucket: #2278).
 describe('specs that sum over time', () => {
 	const fieldsOf = (spec: MetricSpec): FieldSpec[] =>
 		spec.series.kind === 'field' ? spec.series.fields : [spec.series.field];

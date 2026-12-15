@@ -57,9 +57,10 @@ interface NewestRows {
  *  Both reads keep the previous window's rows while the next one loads. Those
  *  rows decide nothing for another instance or bucket size (rows bucketed at
  *  1 hour still show folding while the 1 minute window is on its way). While
- *  either read is a placeholder this returns its last result for the same
- *  instance and bucket size, as keepPreviousData does for every panel, and
- *  loads for a new one. */
+ *  either read is a placeholder this returns its last result: for the same
+ *  instance and bucket size, as keepPreviousData does for every panel; for a
+ *  new one, until its window settles, since the caller still draws the old
+ *  window. Then a new one loads. */
 export function useNewestRows({
 	metric,
 	window,
@@ -92,6 +93,7 @@ export function useNewestRows({
 		endTime: span.endTime,
 		instanceParams,
 		enabled: needed,
+		optional: true,
 	});
 	const last = useRef<{ scope: string; result: NewestRows } | null>(null);
 	const idle: NewestRows = { rows: null, isLoading: false, span };
@@ -100,7 +102,8 @@ export function useNewestRows({
 	if (!needed || newest.isError) {
 		result = idle;
 	} else if (!windowRowsSettled || newest.isLoading || newest.isPlaceholderData) {
-		if (last.current?.scope === scope) { return last.current.result; }
+		const held = last.current?.scope === scope ? last.current.result : null;
+		if (held && (held.rows !== null || held.isLoading)) { return held; }
 		result = { rows: null, isLoading: true, span };
 	} else {
 		result = { rows: newest.data, isLoading: false, span };
