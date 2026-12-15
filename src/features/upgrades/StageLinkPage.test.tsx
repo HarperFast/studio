@@ -4,7 +4,7 @@
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StageLinkPage } from './StageLinkPage';
@@ -143,6 +143,48 @@ describe('StageLinkPage', () => {
 		expect(screen.getByRole('status').textContent).toBe('Saved.');
 		await waitFor(() => expect(document.activeElement?.textContent).toBe('Saved.'));
 		expect(select().value).toBe('');
+	});
+
+	it('withdraws a confirmation when the link it asked about changes meanwhile', async () => {
+		links = { production, stage: null };
+		const bodies: unknown[] = [];
+		centralManager.on('put', '/Cluster/clu-stage', ({ body }) => {
+			bodies.push(body);
+			return { id: 'clu-stage' };
+		});
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Clear the stage link' }));
+		await screen.findByRole('alertdialog', { name: 'Clear the stage link?' });
+
+		// Another admin links the cluster elsewhere, and a refresh reads it.
+		links = { production: ownProduction, stage: null };
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['cluster-links'] });
+		});
+
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(bodies).toEqual([]);
+	});
+
+	it('leaves focus where the reader moved it while a save ran', async () => {
+		links = { production: ownProduction, stage: null };
+		let answer: (value: unknown) => void = () => {};
+		centralManager.on('put', '/Cluster/clu-stage', () => new Promise((resolve) => (answer = resolve)));
+		renderPage();
+		await screen.findByRole('option', { name: 'Production' });
+		fireEvent.change(select(), { target: { value: 'clu-prod' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Save the stage link' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const live = screen.getByRole('link', { name: 'Live' });
+		live.focus();
+
+		answer(refuse(409, 'Cluster clu-prod already has a stage cluster'));
+
+		expect(await screen.findByText('Cluster clu-prod already has a stage cluster')).toBeTruthy();
+		await new Promise((resolve) => requestAnimationFrame(resolve));
+		expect(document.activeElement).toBe(live);
 	});
 
 	it("shows central manager's refusal as it words it", async () => {

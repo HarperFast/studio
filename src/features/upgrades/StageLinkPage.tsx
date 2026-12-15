@@ -187,13 +187,15 @@ function StageLinkEditor(
 	const candidates = useQuery(linkableClustersQueryOptions(clusterId, true));
 	const linked = links.production?.id ?? '';
 	const [choice, setChoice] = useState(linked);
-	// The choice starts again from the link as read back after any change, answered or not.
+	const [confirming, setConfirming] = useState<Change | null>(null);
+	// The choice starts again from the link as read back after any change, answered or not, and a confirmation asked
+	// about the link before it (another admin's change, read meanwhile) is withdrawn rather than applied to this one.
 	const [readBack, setReadBack] = useState(linked);
 	if (readBack !== linked) {
 		setReadBack(linked);
 		setChoice(linked);
+		setConfirming(null);
 	}
-	const [confirming, setConfirming] = useState<Change | null>(null);
 	const save = useMutation({
 		mutationFn: (productionClusterId: string | null) => setStageLink(clusterId, productionClusterId),
 		meta: { skipGlobalErrorToast: true },
@@ -257,7 +259,7 @@ function StageLinkEditor(
 			onConfirm={() => {
 				if (confirming) {
 					save.mutate(confirming.kind === 'clear' ? null : confirming.to.id, {
-						onSettled: () => requestAnimationFrame(() => result.current?.focus()),
+						onSettled: () => requestAnimationFrame(() => focusResult(result.current)),
 					});
 				}
 				setConfirming(null);
@@ -365,6 +367,15 @@ function StageLinkEditor(
 			{dialog}
 		</section>
 	);
+}
+
+/**
+ * Moves focus to a save's result, unless the reader went on to another control while it ran: the dialog's button leaves
+ * focus on the page, or in the editor on a button the save disabled.
+ */
+function focusResult(result: HTMLElement | null) {
+	const active = document.activeElement;
+	if (!active || active === document.body || result?.closest('section')?.contains(active)) { result?.focus(); }
 }
 
 function describeCandidate(cluster: LinkableCluster, organizationId: string): string {
