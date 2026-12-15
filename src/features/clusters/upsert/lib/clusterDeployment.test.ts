@@ -1,7 +1,13 @@
 import type { SchemaPlan } from '@/integrations/api/api.gen';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { describe, expect, it } from 'vitest';
-import { clusterDeployment, deploymentTypeOf, movesDeployment, selectablePlansOfType } from './clusterDeployment';
+import {
+	clusterDeployment,
+	deploymentTypeOf,
+	isSmallerPlan,
+	refusedDeploymentMove,
+	selectablePlansOfType,
+} from './clusterDeployment';
 
 const catalogue = (plans: Partial<SchemaPlan>[]) =>
 	groupThenKeyBy(plans as SchemaPlan[], 'deploymentDescription', 'id');
@@ -70,21 +76,51 @@ describe(clusterDeployment, () => {
 	});
 });
 
-describe(movesDeployment, () => {
+describe(refusedDeploymentMove, () => {
 	const CATALOGUE = {
 		Dedicated: { High: { deploymentType: 'dedicated' } },
 		'Dedicated High-Mem': { High: { deploymentType: 'dedicated' } },
 		Shared: { Low: { deploymentType: 'colocated' } },
+		'On your servers': { Basic: { deploymentType: 'self-hosted' } },
 	};
 
-	it('compares deployment types, not labels', () => {
-		expect(movesDeployment(DEDICATED, 'Dedicated High-Mem', CATALOGUE)).toBe(false);
-		expect(movesDeployment(DEDICATED, 'Shared', CATALOGUE)).toBe(true);
+	it('lets a hosted cluster move between shared and dedicated, and between labels of one type', () => {
+		expect(refusedDeploymentMove(DEDICATED, 'Dedicated High-Mem', CATALOGUE)).toBe(false);
+		expect(refusedDeploymentMove(DEDICATED, 'Shared', CATALOGUE)).toBe(false);
+		expect(refusedDeploymentMove(SHARED, 'Dedicated', CATALOGUE)).toBe(false);
 	});
 
-	it('treats a label the catalogue lacks as a move, and an unknown deployment as none', () => {
-		expect(movesDeployment(DEDICATED, 'Retired', CATALOGUE)).toBe(true);
-		expect(movesDeployment(null, 'Shared', CATALOGUE)).toBe(false);
+	it('refuses a move to or from self-hosted', () => {
+		expect(refusedDeploymentMove(SHARED, 'On your servers', CATALOGUE)).toBe(true);
+		expect(refusedDeploymentMove(ON_YOUR_SERVERS, 'Dedicated', CATALOGUE)).toBe(true);
+		expect(refusedDeploymentMove(ON_YOUR_SERVERS, 'On your servers', CATALOGUE)).toBe(false);
+	});
+
+	it('refuses a label the catalogue lacks, and nothing for an unknown deployment', () => {
+		expect(refusedDeploymentMove(DEDICATED, 'Retired', CATALOGUE)).toBe(true);
+		expect(refusedDeploymentMove(null, 'Shared', CATALOGUE)).toBe(false);
+	});
+});
+
+describe(isSmallerPlan, () => {
+	const colocated = (planLevel: number, priceUsd: number) => ({ deploymentType: 'colocated', planLevel, priceUsd });
+	const dedicated = (planLevel: number, priceUsd: number) => ({ deploymentType: 'dedicated', planLevel, priceUsd });
+
+	it('compares levels within one hosting type', () => {
+		expect(isSmallerPlan([colocated(2, 300)], colocated(1, 85))).toBe(true);
+		expect(isSmallerPlan([colocated(1, 85)], colocated(2, 300))).toBe(false);
+		expect(isSmallerPlan([colocated(1, 85)], colocated(1, 85))).toBe(false);
+	});
+
+	it('compares prices across hosting types, whatever the levels', () => {
+		expect(isSmallerPlan([dedicated(1, 1500)], colocated(3, 600))).toBe(true);
+		expect(isSmallerPlan([colocated(3, 600)], dedicated(1, 1500))).toBe(false);
+	});
+
+	it('is smaller when below any plan the cluster runs, and never without one to compare', () => {
+		expect(isSmallerPlan([colocated(1, 85), colocated(3, 600)], colocated(2, 300))).toBe(true);
+		expect(isSmallerPlan([], colocated(0, 0))).toBe(false);
+		expect(isSmallerPlan([colocated(1, 85)], undefined)).toBe(false);
 	});
 });
 

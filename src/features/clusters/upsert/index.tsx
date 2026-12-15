@@ -34,7 +34,6 @@ import {
 	calculateDefaultDeploymentPerformanceAndRegionPlans,
 } from './lib/calculateDefaultDeploymentPerformanceAndRegionPlans';
 import { clusterDeployment, deploymentTypeOf, selectablePlansOfType } from './lib/clusterDeployment';
-import { regionCohortsOfPlans } from './lib/describeRegionSwap';
 import { detectPartialUpgrade } from './lib/detectPartialUpgrade';
 import { organizationUsesFreePlan } from './lib/organizationUsesFreePlan';
 import { buildRegionLookup, isOrganizationRegionId } from './lib/regionLookup';
@@ -103,12 +102,12 @@ export function UpsertCluster() {
 	);
 
 	const { data: planTypes } = useQuery(getPlanTypesOptions(organizationId));
-	// central-manager refuses a lower planLevel in any region the cluster already runs (self-hosted
-	// updates skip that check), so the picker greys out what would be refused.
-	const currentPlans = cluster?.plans?.map(clusterPlan => planTypes?.find(p => p.id === clusterPlan.planId));
-	const planLevelFloor = !currentPlans?.length || currentPlans.some(p => !p || p.deploymentType === 'self-hosted')
-		? undefined
-		: Math.max(...currentPlans.map(p => p!.planLevel));
+	const currentPlans = useMemo(
+		() =>
+			(cluster?.plans ?? []).flatMap((clusterPlan) => planTypes?.find((plan) => plan.id === clusterPlan.planId) ?? [])
+				.filter((plan) => plan.deploymentType !== 'self-hosted'),
+		[cluster?.plans, planTypes],
+	);
 	const { data: regionLocationsColocated } = useQuery(getRegionLocationsOptions({
 		availableHosts: true,
 		organizationId,
@@ -163,21 +162,6 @@ export function UpsertCluster() {
 	const alreadyUsingFree = useMemo(
 		() => organizationUsesFreePlan(organization?.clusters, planTypes, cluster?.id),
 		[cluster?.id, organization?.clusters, planTypes],
-	);
-
-	const currentRegions = useMemo(
-		() =>
-			clusterId
-				? regionCohortsOfPlans(
-					cluster?.plans ?? [],
-					buildRegionLookup(
-						[...(regionLocationsColocated ?? []), ...(regionLocationsDedicated ?? [])],
-						organizationRegions,
-						cloudProvider,
-					),
-				)
-				: [],
-		[cloudProvider, cluster, clusterId, organizationRegions, regionLocationsColocated, regionLocationsDedicated],
 	);
 
 	const deploymentToPerformanceToPlan = useMemo<Record<string, Record<string, SchemaPlan>>>(
@@ -447,7 +431,6 @@ export function UpsertCluster() {
 			<ClusterForm
 				alreadyUsingFree={alreadyUsingFree}
 				clusterId={clusterId}
-				currentRegions={currentRegions}
 				defaultValues={defaultValues}
 				deploymentToPerformanceToPlan={deploymentToPerformanceToPlan}
 				harperVersions={harperVersions}
@@ -466,7 +449,7 @@ export function UpsertCluster() {
 				regionSetFrozen={regionSetFrozen}
 				regionDefaultedByForm={defaultsResult?.regionDefaultedByForm}
 				currentPlanId={cluster?.plans?.[0]?.planId}
-				planLevelFloor={planLevelFloor}
+				currentPlans={currentPlans}
 				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
 				planEnded={planEnded}
 				currentDeployment={currentDeployment}

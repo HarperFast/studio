@@ -5,8 +5,10 @@ import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { sortByField } from '@/lib/arrays/sort/byField';
 import { selectablePlansByTier } from './selectablePlans';
 
+const HOSTED_TYPES = ['colocated', 'dedicated'];
+
 export interface ClusterDeployment {
-	/** What central manager compares: it refuses a move to another type. */
+	/** What central manager compares: a cluster moves between the hosted types, and never to or from self-hosted. */
 	deploymentType: string;
 	/** The catalogue label the picker groups plans by; one type may carry several. */
 	deploymentDescription: string;
@@ -40,13 +42,33 @@ export function clusterDeployment(
 	return regionFrozenPlanIds.includes(planId) ? ofType('colocated') : null;
 }
 
-export function movesDeployment(
+/** A cluster whose plan freezes its regions stays on its type: the other hosted type has regions of its own. */
+export function reachableDeploymentTypes(deploymentType: string, regionSetFrozen = false): string[] {
+	return HOSTED_TYPES.includes(deploymentType) && !regionSetFrozen ? HOSTED_TYPES : [deploymentType];
+}
+
+/** Central manager refuses a move to or from self-hosted; a label the catalogue lacks names no plan to move to. */
+export function refusedDeploymentMove(
 	current: ClusterDeployment | null,
 	deploymentDescription: string,
 	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
+	regionSetFrozen = false,
 ): boolean {
 	if (!current) { return false; }
-	return deploymentTypeOf(deploymentDescription, deploymentToPerformanceToPlan) !== current.deploymentType;
+	const target = deploymentTypeOf(deploymentDescription, deploymentToPerformanceToPlan);
+	return !target || !reachableDeploymentTypes(current.deploymentType, regionSetFrozen).includes(target);
+}
+
+export function isSmallerPlan(
+	currentPlans: readonly Pick<SchemaPlan, 'deploymentType' | 'planLevel' | 'priceUsd'>[] | undefined,
+	plan: Pick<SchemaPlan, 'deploymentType' | 'planLevel' | 'priceUsd'> | undefined,
+): boolean {
+	if (!plan || !currentPlans?.length) { return false; }
+	return currentPlans.some((current) =>
+		current.deploymentType === plan.deploymentType
+			? plan.planLevel < current.planLevel
+			: (plan.priceUsd ?? 0) < (current.priceUsd ?? 0)
+	);
 }
 
 export function deploymentTypeOf(

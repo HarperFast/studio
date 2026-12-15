@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { heldClusterWorkflowQueryOptions } from '@/features/admin/workflows/workflowAdminApi';
 import {
 	batchProgress,
@@ -8,18 +9,44 @@ import {
 } from '@/features/admin/workflows/workflowProgress';
 import { ClusterWorkflow, latestClusterWorkflowQueryOptions } from '@/features/cluster/queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { useSetDomainIdsOnCluster } from '@/features/clusters/mutations/setDomainIdsOnCluster';
 import { getHarperVersionsOptions } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { detectPartialUpgrade, PartialUpgrade } from '@/features/clusters/upsert/lib/detectPartialUpgrade';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
+import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from '@tanstack/react-router';
 import { LoaderCircleIcon, PauseCircleIcon, TriangleAlertIcon } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 const CLUSTER_POLL_MS = 10_000;
 /** Ended upgrades worth offering again: central manager rolled back what hadn't finished. */
 const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
+const ENDED = ['SUCCEEDED', ...ENDED_UNFINISHED];
+const NONE: string[] = [];
+const dismissedKey = (clusterId: string | undefined) => `studio.dismissedClusterUpdate.${clusterId ?? ''}`;
+
+const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
+	SCALE_CLUSTER: {
+		title: 'Cluster update in progress',
+		detail:
+			'Plans and billing change once the new setup is serving. Other changes to this cluster wait until it finishes.',
+	},
+	UPDATE_DOMAINS: {
+		title: 'Domain change in progress',
+		detail:
+			'Instances restart one at a time with the new domains. Other changes to this cluster wait until it finishes.',
+	},
+};
+
+function readDismissed(clusterId: string | undefined): string | null {
+	try {
+		return window.localStorage.getItem(dismissedKey(clusterId));
+	} catch {
+		return null;
+	}
+}
 
 /**
  * Why central manager refuses changes to a held cluster, and, once an upgrade has left it on mixed versions, how to
@@ -29,10 +56,28 @@ export function ClusterWorkflowNotice(
 	{ clusterId, workflowId, className }: { clusterId?: string; workflowId?: string | null; className?: string },
 ) {
 	const held = !!workflowId;
+	const canReadWorkflows = useStaffPermission('workflow:read');
+	const { data: latest } = useQuery({
+		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
+		enabled: !!clusterId && (!held || !canReadWorkflows),
+	});
+	const missedIds = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
+		? latest.failedInstanceIds
+		: NONE;
+	// Polled too while an instance a domain change missed is still failed, or the notice would outlive its repair.
+	const [watchingRepair, setWatchingRepair] = useState(false);
 	const { data: cluster } = useQuery({
-		...getClusterInfoQueryOptions(clusterId, held ? CLUSTER_POLL_MS : false),
+		...getClusterInfoQueryOptions(clusterId, held || watchingRepair ? CLUSTER_POLL_MS : false),
 		enabled: !!clusterId,
 	});
+	const stillFailed = useMemo(
+		() =>
+			missedIds.filter((id) =>
+				cluster?.instances?.some((instance) => instance?.id === id && instance.status === 'FAILED')
+			),
+		[missedIds, cluster?.instances],
+	);
+	useEffect(() => setWatchingRepair(stillFailed.length > 0), [stillFailed.length]);
 	const { organizationId } = useParams({ strict: false }) as { organizationId?: string };
 	const lagging = !held && !!cluster && !!detectPartialUpgrade(cluster.instances ?? []);
 	// Versions pinned to the organization decide whether the lagging instances have a known target, as on the Version
@@ -49,23 +94,60 @@ export function ClusterWorkflowNotice(
 		);
 		return found && !versions.data ? { ...found, ambiguous: true } : found;
 	}, [lagging, cluster, versions.isPending, versions.data]);
-	const canReadWorkflows = useStaffPermission('workflow:read');
 	const { data: row } = useQuery({
 		...heldClusterWorkflowQueryOptions(clusterId, workflowId),
 		enabled: !!clusterId && held && canReadWorkflows,
 	});
-	const { data: latest } = useQuery({
-		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
-		// Staff read a held workflow from Admin; nobody reads it for a uniform cluster with nothing holding it.
-		enabled: !!clusterId && (held ? !canReadWorkflows : !!partial),
-	});
+	const onScalingPage = useLocation({ select: (location) => location.pathname.endsWith('/scaling') });
+	const [dismissedHere, setDismissedHere] = useState<Record<string, string>>({});
+	const dismissed = clusterId ? dismissedHere[clusterId] ?? readDismissed(clusterId) : null;
 	const instanceName = (id: string) => cluster?.instances?.find((instance) => instance?.id === id)?.name ?? id;
 
 	if (!clusterId) {
 		return null;
 	}
 	if (!held) {
-		if (!partial || !latest || latest.type !== 'UPDATE_HARPER_VERSION' || !ENDED_UNFINISHED.includes(latest.status)) {
+		if (latest && stillFailed.length) {
+			return (
+				<div className={className}>
+					<DomainsBehindNotice
+						key={clusterId}
+						clusterId={clusterId}
+						organizationId={organizationId}
+						workflow={{ ...latest, failedInstanceIds: stillFailed }}
+						instanceName={instanceName}
+					/>
+				</div>
+			);
+		}
+		// Only UNDONE: staff can abandon a scale after its plans applied, and the read doesn't say which.
+		if (latest?.type === 'SCALE_CLUSTER' && latest.status === 'UNDONE' && !onScalingPage && dismissed !== latest.id) {
+			const dismiss = () => {
+				try {
+					window.localStorage.setItem(dismissedKey(clusterId), latest.id);
+				} catch {
+					// Storage is unavailable, so the dismissal lasts for this visit.
+				}
+				setDismissedHere((prior) => ({ ...prior, [clusterId]: latest.id }));
+			};
+			return (
+				<div className={className}>
+					<Alert variant="warning" role="status">
+						<TriangleAlertIcon />
+						<AlertTitle>The last cluster update didn’t complete</AlertTitle>
+						<AlertDescription>
+							<p>
+								{failureFacts(latest, instanceName) ?? 'It stopped before the change was applied.'}{' '}
+								The cluster is on the plans it had, and nothing was charged. You can send the change again.
+							</p>
+							<Button type="button" variant="outline" size="sm" onClick={dismiss}>Dismiss</Button>
+						</AlertDescription>
+					</Alert>
+				</div>
+			);
+		}
+		const endedUpgrade = latest?.type === 'UPDATE_HARPER_VERSION' && ENDED_UNFINISHED.includes(latest.status);
+		if (!partial || !latest || !endedUpgrade || onScalingPage) {
 			return null;
 		}
 		return (
@@ -121,14 +203,16 @@ export function ClusterWorkflowNotice(
 			</div>
 		);
 	}
+	const copy = (!canReadWorkflows && latest?.id === workflowId && RUNNING_COPY[latest.type]) || {
+		title: 'Update in progress',
+		detail: 'A change to this cluster is in progress. Other changes to it wait until it finishes.',
+	};
 	return (
 		<div className={className}>
 			<Alert variant="warning" role="status" aria-live="polite">
 				<LoaderCircleIcon className="animate-spin" />
-				<AlertTitle>Update in progress</AlertTitle>
-				<AlertDescription>
-					A change to this cluster is in progress. Other changes to it wait until it finishes.
-				</AlertDescription>
+				<AlertTitle>{copy.title}</AlertTitle>
+				<AlertDescription>{copy.detail}</AlertDescription>
 			</Alert>
 		</div>
 	);
@@ -193,6 +277,44 @@ function EndedUpgradeNotice({ clusterId, organizationId, workflow, partial, inst
 						</Link>
 					)
 					: <p>Someone with permission to change this cluster can run it again from Version.</p>)}
+			</AlertDescription>
+		</Alert>
+	);
+}
+
+/** Central manager repairs the instances a domain change failed on when the same list is sent again. */
+function DomainsBehindNotice({ clusterId, organizationId, workflow, instanceName }: {
+	clusterId: string;
+	organizationId?: string;
+	workflow: ClusterWorkflow;
+	instanceName: (id: string) => string;
+}) {
+	const { update: canUpdate } = useOrganizationClusterPermissions(organizationId, clusterId);
+	const resend = useSetDomainIdsOnCluster();
+	return (
+		<Alert variant="destructive" role="status">
+			<TriangleAlertIcon />
+			<AlertTitle>The last domain change didn’t reach every instance</AlertTitle>
+			<AlertDescription>
+				<p>
+					{failureFacts(workflow, instanceName)}{' '}
+					The cluster keeps the new domain list, and sending it again retries the instances it missed.
+				</p>
+				{resend.error && <p>{describeError(resend.error).message}</p>}
+				{canUpdate && organizationId
+					? (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={resend.isPending}
+							onClick={() =>
+								resend.mutate({ clusterId, organizationId, repairInstanceIds: workflow.failedInstanceIds })}
+						>
+							Send the domain change again
+						</Button>
+					)
+					: <p>Someone with permission to change this cluster can send it again.</p>}
 			</AlertDescription>
 		</Alert>
 	);

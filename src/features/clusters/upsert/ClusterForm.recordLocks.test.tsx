@@ -117,7 +117,6 @@ function renderForm(
 			<ClusterForm
 				alreadyUsingFree={false}
 				clusterId={clusterId}
-				currentRegions={[]}
 				defaultValues={values}
 				deploymentToPerformanceToPlan={groupThenKeyBy(plans, 'deploymentDescription', 'performanceDescription')}
 				harperVersions={harperVersions}
