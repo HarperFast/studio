@@ -389,9 +389,12 @@ export function scheduleHolds(schedule: ScaleSchedule | null, sent: ScheduleWrit
 		&& samePlans(schedule.regionPlans, sent.regionPlans);
 }
 
-/** The same schedule: the id may carry over to a replacement, so its creation time tells them apart. */
+/**
+ * The same schedule: the id is the cluster's, so a replacement keeps it, and the creation time tells them apart. A
+ * read without one can only be told apart by id.
+ */
 export function sameSchedule(a: ScaleSchedule | null | undefined, b: ScaleSchedule | null | undefined): boolean {
-	return !!a && !!b && a.id === b.id && a.createdAt === b.createdAt;
+	return !!a && !!b && a.id === b.id && sameInstant(a.createdAt, b.createdAt);
 }
 
 /**

@@ -69,7 +69,10 @@ export interface ScaleScheduleAttention {
 
 export interface ScaleSchedule {
 	id: string;
-	/** With `id`, which may stay the same across a replacement, it tells one schedule from the next. */
+	/**
+	 * With `id`, which is the cluster's and so stays the same across a replacement, it tells one schedule from the next.
+	 * Always written as `toISOString` writes it, so equal instants compare equal as text; `null` when the read has none.
+	 */
 	createdAt: string | null;
 	revision: number;
 	/** One of {@link SCALE_SCHEDULE_STATUSES}, or a status this Studio doesn't know yet. */
@@ -113,7 +116,7 @@ export interface ScaleScheduleChange {
 /** What the staff list shows of a schedule: a read-only projection, with none of the fields an edit needs. */
 export type AdminScheduleSummary = Pick<
 	ScaleSchedule,
-	'id' | 'status' | 'attention' | 'regions' | 'scaleUpStartsAt' | 'capacityNeededBy' | 'scaleDownAt'
+	'id' | 'createdAt' | 'status' | 'attention' | 'regions' | 'scaleUpStartsAt' | 'capacityNeededBy' | 'scaleDownAt'
 >;
 
 export interface AdminScaleSchedule {
@@ -183,6 +186,11 @@ function asOptionalInstant(value: unknown, what: string): string | null {
 	return value == null ? null : asInstant(value, what);
 }
 
+function asOptionalIdentityInstant(value: unknown, what: string): string | null {
+	const text = asOptionalInstant(value, what);
+	return text && new Date(text).toISOString();
+}
+
 function asArray(value: unknown, what: string): unknown[] {
 	if (!Array.isArray(value)) {
 		throw new ScaleScheduleParseError(`${what} is missing`);
@@ -240,6 +248,7 @@ function parseScheduleSummary(value: unknown): AdminScheduleSummary {
 	const schedule = asObject(value, 'the schedule');
 	return {
 		id: asString(schedule.id, 'id'),
+		createdAt: asOptionalIdentityInstant(schedule.createdAt, 'createdAt'),
 		status: asString(schedule.status, 'status'),
 		capacityNeededBy: asInstant(schedule.capacityNeededBy, 'capacityNeededBy'),
 		scaleUpStartsAt: asInstant(schedule.scaleUpStartsAt, 'scaleUpStartsAt'),
@@ -253,7 +262,7 @@ function parseSchedule(value: unknown): ScaleSchedule {
 	const schedule = asObject(value, 'the schedule');
 	return {
 		id: asString(schedule.id, 'id'),
-		createdAt: asOptionalString(schedule.createdAt),
+		createdAt: asOptionalIdentityInstant(schedule.createdAt, 'createdAt'),
 		revision: asNumber(schedule.revision, 'revision'),
 		status: asString(schedule.status, 'status'),
 		capacityNeededBy: asInstant(schedule.capacityNeededBy, 'capacityNeededBy'),
