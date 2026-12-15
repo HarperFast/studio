@@ -1,4 +1,5 @@
 import { adminRedirectFor, AdminShell } from '@/features/admin/components/AdminShell';
+import { validateExceptionsSearch, validateReleasesSearch } from '@/features/admin/upgrades/searchParams';
 import { dashboardLayout } from '@/router/dashboardRoute';
 import { guardedAppSignIn } from '@/router/guardedAppSignIn';
 import { createRoute, lazyRouteComponent, redirect } from '@tanstack/react-router';
@@ -160,6 +161,68 @@ const agentRunRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/agent/RunDetail'), 'RunDetailPage'),
 });
 
+const upgradesOverviewRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades',
+	head: () => ({ meta: [{ title: 'Upgrades — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/overview/index'), 'UpgradesOverview'),
+});
+
+const releasesRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades/releases',
+	head: () => ({ meta: [{ title: 'Releases — Harper Fabric' }] }),
+	validateSearch: validateReleasesSearch,
+	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/releases/index'), 'ReleasesAdminPage'),
+});
+
+const blackoutsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades/blackouts',
+	head: () => ({ meta: [{ title: 'Blackouts — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/upgrades/blackouts/index'), 'BlackoutsAdminPage'),
+});
+
+const exceptionsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'upgrades/exceptions',
+	head: () => ({ meta: [{ title: 'Exceptions — Harper Fabric' }] }),
+	validateSearch: validateExceptionsSearch,
+	component: lazyRouteComponent(
+		async () => import('@/features/admin/upgrades/exceptions/index'),
+		'ExceptionsAdminPage',
+	),
+});
+
+const staffPermissionsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'staff-permissions',
+	head: () => ({ meta: [{ title: 'Staff Permissions — Harper Fabric' }] }),
+	component: lazyRouteComponent(
+		async () => import('@/features/admin/staffPermissions/index'),
+		'StaffPermissionsAdminPage',
+	),
+});
+
+const organizationsRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'organizations',
+	head: () => ({ meta: [{ title: 'Organizations — Harper Fabric' }] }),
+	component: lazyRouteComponent(async () => import('@/features/admin/organizations/index'), 'OrganizationsAdminIndex'),
+});
+
+const organizationDetailRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'organizations/$organizationId',
+	head: () => ({ meta: [{ title: 'Organization — Harper Fabric' }] }),
+	// Another organization's page is a fresh page: a dialog left open must not carry its choice over to it.
+	remountDeps: ({ params }) => params,
+	component: lazyRouteComponent(
+		async () => import('@/features/admin/organizations/OrganizationDetail'),
+		'OrganizationDetailPage',
+	),
+});
+
 // Parent: adminLayoutRoute (keep in lockstep with rootRouteTree's addChildren).
 export const adminRoutes = [
 	adminIndexRoute,
@@ -178,4 +241,11 @@ export const adminRoutes = [
 	workflowDetailRoute,
 	agentRoute,
 	agentRunRoute,
+	upgradesOverviewRoute,
+	releasesRoute,
+	blackoutsRoute,
+	exceptionsRoute,
+	organizationsRoute,
+	organizationDetailRoute,
+	staffPermissionsRoute,
 ];

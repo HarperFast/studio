@@ -16,8 +16,13 @@ const SEARCH_DEBOUNCE_MS = 250;
  * one stands (by label when it was chosen here, by id otherwise) and typing clears it, so the box
  * never shows one org while the form holds another.
  */
-export function OrganizationPicker({ value, onChange, placeholder, ...inputProps }:
-	& { value: string; onChange: (organizationId: string) => void }
+export function OrganizationPicker({ value, onChange, placeholder, exclude, ...inputProps }:
+	& {
+		value: string;
+		onChange: (organizationId: string) => void;
+		/** Organizations not to offer, such as those a choice would be pointless for. */
+		exclude?: readonly string[];
+	}
 	& Omit<ComponentProps<'input'>, 'value' | 'onChange'>)
 {
 	const listId = useId();
@@ -28,7 +33,8 @@ export function OrganizationPicker({ value, onChange, placeholder, ...inputProps
 	// While a choice stands, its label is in the box; search the default list rather than that label.
 	const term = useDebounce(value ? '' : text, SEARCH_DEBOUNCE_MS);
 	const { data, isFetching } = useQuery(getAllOrganizationsQueryOptions(0, term));
-	const organizations = data?.organizations ?? [];
+	const listed = data?.organizations ?? [];
+	const organizations = exclude?.length ? listed.filter((org) => !exclude.includes(org.id)) : listed;
 
 	const choose = (index: number) => {
 		const org = organizations[index];

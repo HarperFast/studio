@@ -39,8 +39,22 @@ describe('admin section routes', () => {
 		['/admin/api-token', '/api-token'],
 		['/admin/workflows', '/workflows'],
 		['/admin/workflows/wf-1', '/workflows/$workflowId'],
+		['/admin/upgrades', '/upgrades'],
+		['/admin/upgrades/releases', '/upgrades/releases'],
+		['/admin/upgrades/blackouts', '/upgrades/blackouts'],
+		['/admin/upgrades/exceptions', '/upgrades/exceptions'],
+		['/admin/organizations', '/organizations'],
+		['/admin/staff-permissions', '/staff-permissions'],
+		['/admin/organizations/org-1', '/organizations/$organizationId'],
 	])('%s resolves to its own route', (path, expectedId) => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
+	});
+
+	it('remounts an organization page when the organization changes', () => {
+		const router = routerAt('/admin');
+		const leaf = matchLeaf('/admin/organizations/org-1');
+		const remountDeps = router.routesById[leaf.routeId as keyof typeof router.routesById].options.remountDeps;
+		expect(remountDeps?.({ params: { organizationId: 'org-2' } } as never)).toEqual({ organizationId: 'org-2' });
 	});
 
 	it('/admin no longer claims a section route', () => {

@@ -1,13 +1,14 @@
 /** @vitest-environment jsdom */
 // jsdom: AdminShell imports useAuth, whose authStore touches localStorage at module load.
-import { canSeeAdminSection, visibleAdminItems } from '@/features/admin/components/AdminShell';
+import { adminRedirectFor, canSeeAdminSection, visibleAdminItems } from '@/features/admin/components/AdminShell';
 import type { User } from '@/integrations/api/api.patch';
 import { describe, expect, it } from 'vitest';
 
 const user = (fabricRole: User['fabricRole'], staffPermissions?: string[]) =>
 	({ fabricRole, staffPermissions }) as User;
 
-const labels = (u: User | null) => visibleAdminItems(u).map((item) => item.label);
+const labels = (u: User | null, upgradeRoutesServed = false) =>
+	visibleAdminItems(u, upgradeRoutesServed).map((item) => item.label);
 
 describe('admin section visibility', () => {
 	it('shows every page to a holder of every page permission', () => {
@@ -127,22 +128,86 @@ describe('admin section visibility', () => {
 	});
 });
 
+describe('automatic-upgrade pages', () => {
+	const readonlyStaff = user('fabric_readonly', ['org:read', 'region:read', 'upgrade:read']);
+	const admin = user('fabric_admin', [
+		'org:read',
+		'region:read',
+		'staffGrant:manage',
+		'systemStatus:write',
+		'upgrade:read',
+		'upgradePolicy:manage',
+		'upgrade:run',
+		'user:read',
+	]);
+
+	it('shows nothing new while central manager does not serve the routes, whatever the permissions', () => {
+		expect(labels(readonlyStaff)).toEqual(['Billing', 'Regions']);
+		expect(labels(admin)).toEqual(['Billing', 'Notifications', 'Regions']);
+	});
+
+	it('shows each page to the accounts holding its permissions once the routes answer', () => {
+		expect(labels(readonlyStaff, true)).toEqual(['Billing', 'Organizations', 'Regions', 'Upgrades']);
+		expect(labels(admin, true)).toEqual([
+			'Billing',
+			'Notifications',
+			'Organizations',
+			'Regions',
+			'Staff Permissions',
+			'Upgrades',
+		]);
+	});
+
+	it('hides them from an account without the permissions, served or not', () => {
+		expect(labels(user('fabric_readonly', ['region:read', 'org:read']), true)).toEqual(['Billing', 'Regions']);
+		expect(labels(user('fabric_readonly', ['region:read', 'upgrade:read']), true)).toEqual(['Regions', 'Upgrades']);
+		expect(labels(user('fabric_admin', ['staffGrant:manage']), true)).toEqual([]);
+	});
+
+	it('reads permissions from the list alone, so a granted one counts without a role change', () => {
+		expect(labels(user('fabric_staff', ['upgrade:read', 'staffGrant:manage', 'user:read']), true)).toEqual([
+			'Staff Permissions',
+			'Upgrades',
+		]);
+	});
+
+	it('never shows them on a central manager that predates staffPermissions', () => {
+		expect(labels(user('fabric_admin'), true)).not.toContain('Upgrades');
+		expect(labels(user('super_user'), true)).not.toContain('Organizations');
+	});
+
+	it('keeps a permitted page open before central manager has answered, and never redirects onto one', () => {
+		expect(adminRedirectFor(readonlyStaff, '/admin/upgrades')).toBeNull();
+		expect(adminRedirectFor(readonlyStaff, '/admin/upgrades/releases')).toBeNull();
+		expect(adminRedirectFor(readonlyStaff, '/admin/notifications')).toBe('/admin/billing');
+		expect(adminRedirectFor(readonlyStaff, '/admin/staff-permissions')).toBe('/admin/billing');
+		expect(adminRedirectFor(user('fabric_readonly', ['upgrade:read']), '/admin/notifications')).toBe('/');
+		expect(adminRedirectFor(user('fabric_readonly', ['upgrade:read']), '/admin/upgrades')).toBeNull();
+	});
+});
+
 describe('admin rail order', () => {
 	// Sorted so a new page has one obvious place; /admin's landing page is chosen in routes.ts, not by this order.
 	it('lists the pages alphabetically by label', () => {
-		const rail = visibleAdminItems(user('fabric_admin', [
-			'agent:read',
-			'apiToken:self',
-			'cluster:read',
-			'config:write',
-			'host:read',
-			'region:read',
-			'systemStatus:write',
-			'user:read',
-			'user:status',
-			'workflow:read',
-		])).map((item) => item.label);
-		expect(rail).toHaveLength(9);
+		const rail = visibleAdminItems(
+			user('fabric_admin', [
+				'agent:read',
+				'apiToken:self',
+				'cluster:read',
+				'config:write',
+				'host:read',
+				'org:read',
+				'region:read',
+				'staffGrant:manage',
+				'systemStatus:write',
+				'upgrade:read',
+				'user:read',
+				'user:status',
+				'workflow:read',
+			]),
+			true,
+		).map((item) => item.label);
+		expect(rail).toHaveLength(13);
 		expect(rail).toEqual([...rail].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
 	});
 });
