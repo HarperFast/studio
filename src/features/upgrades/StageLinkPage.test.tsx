@@ -115,6 +115,36 @@ describe('StageLinkPage', () => {
 		expect(bodies).toEqual([{ upgradeBeforeClusterId: null }]);
 	});
 
+	it('keeps "Saved." on screen once the new link reads back, and moves focus to it', async () => {
+		centralManager.on('put', '/Cluster/clu-stage', ({ body }) => {
+			const { upgradeBeforeClusterId } = body as { upgradeBeforeClusterId: string | null };
+			links = { production: upgradeBeforeClusterId ? production : null, stage: null };
+			return { id: 'clu-stage' };
+		});
+		renderPage();
+		await screen.findByRole('option', { name: 'Production' });
+		fireEvent.change(select(), { target: { value: 'clu-prod' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Save the stage link' }));
+
+		const current = await screen.findByRole('region', { name: 'Current stage link' });
+		await waitFor(() => expect(current.textContent).toBe('Staging upgrades before Production in Acme Labs.'));
+		expect(screen.getByRole('status').textContent).toBe('Saved.');
+		await waitFor(() => expect(document.activeElement?.textContent).toBe('Saved.'));
+		expect(select().value).toBe('clu-prod');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Clear the stage link' }));
+		fireEvent.click(
+			within(await screen.findByRole('alertdialog', { name: 'Clear the stage link?' })).getByRole('button', {
+				name: 'Clear the stage link',
+			}),
+		);
+		await waitFor(() => expect(current.textContent).toBe("Staging isn't a stage cluster."));
+		expect(screen.getByRole('status').textContent).toBe('Saved.');
+		await waitFor(() => expect(document.activeElement?.textContent).toBe('Saved.'));
+		expect(select().value).toBe('');
+	});
+
 	it("shows central manager's refusal as it words it", async () => {
 		centralManager.on('put', '/Cluster/clu-stage', () => refuse(409, 'Cluster clu-prod already has a stage cluster'));
 		renderPage();

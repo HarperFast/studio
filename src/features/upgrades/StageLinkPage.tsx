@@ -21,7 +21,7 @@ import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { errorStatus } from '@/lib/errorStatus';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 
 const NO_LINKS: ClusterLinks = { production: null, stage: null };
 
@@ -90,8 +90,8 @@ export function StageLinkPage() {
 					? null
 					: (
 						<StageLinkEditor
-							// The choice starts again from the link as read back after any change, answered or not.
-							key={`${clusterId}:${links.data.production?.id ?? ''}`}
+							// One editor per cluster: a saved link reads back as a new one, and a remount would drop the result.
+							key={clusterId}
 							clusterId={clusterId}
 							thisCluster={thisCluster}
 							organizationId={gateOrganizationId}
@@ -183,8 +183,16 @@ function StageLinkEditor(
 ) {
 	const selectId = useId();
 	const queryClient = useQueryClient();
+	const result = useRef<HTMLDivElement>(null);
 	const candidates = useQuery(linkableClustersQueryOptions(clusterId, true));
-	const [choice, setChoice] = useState(links.production?.id ?? '');
+	const linked = links.production?.id ?? '';
+	const [choice, setChoice] = useState(linked);
+	// The choice starts again from the link as read back after any change, answered or not.
+	const [readBack, setReadBack] = useState(linked);
+	if (readBack !== linked) {
+		setReadBack(linked);
+		setChoice(linked);
+	}
 	const [confirming, setConfirming] = useState<Change | null>(null);
 	const save = useMutation({
 		mutationFn: (productionClusterId: string | null) => setStageLink(clusterId, productionClusterId),
@@ -228,11 +236,12 @@ function StageLinkEditor(
 			Clear the stage link
 		</Button>
 	);
+	// The button that asked can be gone or disabled once the link reads back, so focus goes to what happened.
 	const status = (
-		<>
+		<div ref={result} tabIndex={-1} className="focus:outline-none">
 			{save.isSuccess && <p role="status" className="text-sm text-muted-foreground">Saved.</p>}
 			{save.isError && <ServerRefusal title="The stage link wasn't changed" error={save.error} />}
-		</>
+		</div>
 	);
 	const dialog = (
 		<ConfirmDialog
@@ -246,7 +255,11 @@ function StageLinkEditor(
 			confirmLabel={confirming?.kind === 'clear' ? 'Clear the stage link' : 'Save the stage link'}
 			destructive={confirming?.kind === 'clear'}
 			onConfirm={() => {
-				if (confirming) { save.mutate(confirming.kind === 'clear' ? null : confirming.to.id); }
+				if (confirming) {
+					save.mutate(confirming.kind === 'clear' ? null : confirming.to.id, {
+						onSettled: () => requestAnimationFrame(() => result.current?.focus()),
+					});
+				}
 				setConfirming(null);
 			}}
 		>
@@ -300,6 +313,7 @@ function StageLinkEditor(
 						? 'There is no other cluster in this organization or its linked organizations to link to.'
 						: 'No cluster can be linked right now: each other cluster is already a stage cluster or has one.'}
 				</p>
+				{status}
 			</section>
 		);
 	}
