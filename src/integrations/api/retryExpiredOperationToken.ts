@@ -110,7 +110,7 @@ function presentedToken(config: { headers?: unknown }): string | undefined {
 }
 
 /** The `username` claim Harper signs into an operation token. Read, not verified: it only picks what to retry. */
-function operationTokenUsername(token: string | undefined): string | undefined {
+export function operationTokenUsername(token: string | undefined): string | undefined {
 	const payload = token?.split('.')[1];
 	if (!payload) {
 		return undefined;
