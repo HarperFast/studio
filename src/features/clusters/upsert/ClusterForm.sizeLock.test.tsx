@@ -1,0 +1,221 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The capacity editor while the cluster's scheduled scale-up holds its size: capacity controls are read-only and one
+ * line says why, a save that leaves the size alone still goes, and the control plane's own refusal reads the same.
+ */
+import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
+import { ClusterGrant, Organization, RegionPlan } from '@/integrations/api/api.patch';
+import { TestProvider } from '@/lib/test/TestProvider';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { put } = vi.hoisted(() => ({ put: vi.fn() }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get: vi.fn(async () => ({ data: [] })), put, post: vi.fn() } }));
+vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	getOrganizationQueryOptions: (organizationId: string) => ({
+		queryKey: ['test-org', organizationId],
+		queryFn: async () => ({ id: organizationId, type: 'SELF_SERVICE', billing: { paymentMethod: { status: 'pass' } } }),
+	}),
+}));
+vi.mock('@/features/clusters/queries/getRegionLocationsQuery', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	getRegionLocationsOptions: (params: { organizationId?: string; availableHosts?: boolean; planId?: string } = {}) => ({
+		queryKey: [params.organizationId, 'regionLocations', params.availableHosts, params.planId],
+		queryFn: async () => REGIONS,
+	}),
+}));
+vi.mock('sonner', () => ({
+	toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn(() => 'saving'), dismiss: vi.fn() },
+}));
+vi.mock('@/hooks/useAuth', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	useStaffPermission: () => false,
+}));
+
+import { SIZE_LOCK_TEXT } from '@/features/cluster/scheduledScaling/scheduleText';
+import { toast } from 'sonner';
+import { ClusterForm } from './ClusterForm';
+import { UpsertClusterSchemaType } from './upsertClusterSchema';
+
+const plan = (id: string, priceUsd: number, performance: string): SchemaPlan =>
+	({
+		id,
+		priceUsd,
+		planLevel: 0,
+		performanceDescription: performance,
+		deploymentDescription: 'Colocated',
+		deploymentType: 'colocated',
+	}) as SchemaPlan;
+const TRIAL = plan('fabric-block-trial', 0, '30-day trial (1K read/min)');
+const HOBBYIST = plan('fabric-block-hobbyist', 20, 'Hobbyist (1K read/min)');
+const PLANS = [TRIAL, HOBBYIST];
+const CATALOGUE = { Colocated: Object.fromEntries(PLANS.map((p) => [p.performanceDescription!, p])) };
+const region = (id: string, name: string): SchemaRegion =>
+	({ id, region: name, latencyDescription: 'narrow', instanceCount: 2 }) as SchemaRegion;
+const REGIONS = [region('south-america-1', 'South America'), region('us-1', 'US')];
+const RUNS_NOW: RegionPlan[] = [{ planId: HOBBYIST.id, regionId: 'south-america-1', region: 'South America' }];
+/** A cluster on the trial, while the editor holds the paid plan, as a saved draft or an upgrade link opens it. */
+const ON_TRIAL = {
+	currentPlanId: TRIAL.id,
+	currentPlans: [{ planId: TRIAL.id, regionId: 'south-america-1' }],
+};
+
+beforeEach(() => {
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+	vi.mocked(toast.error).mockReset();
+	put.mockReset();
+});
+
+async function mountEditor({
+	locked,
+	values = {},
+	currentPlanId = HOBBYIST.id,
+	currentPlans = RUNS_NOW,
+	...props
+}: {
+	locked: boolean;
+	values?: Partial<UpsertClusterSchemaType>;
+	currentPlanId?: string;
+	currentPlans?: RegionPlan[];
+} & Partial<Parameters<typeof ClusterForm>[0]>) {
+	render(
+		<TestProvider>
+			<ClusterForm
+				currentRegions={[{ key: 'South America', name: 'South America' }]}
+				alreadyUsingFree={false}
+				clusterId="clu-1"
+				currentPlanId={currentPlanId}
+				defaultValues={{
+					clusterName: 'Shop',
+					abbreviatedName: 'shop',
+					version: '4.6.0',
+					deploymentDescription: 'Colocated',
+					performanceDescription: HOBBYIST.performanceDescription!,
+					fqdn: '',
+					instances: [],
+					regionPlans: [{ regionId: 'south-america-1' }],
+					...values,
+				} as UpsertClusterSchemaType}
+				deploymentToPerformanceToPlan={CATALOGUE}
+				harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+				mode={undefined}
+				organization={{ id: 'org-1', type: 'SELF_SERVICE' } as unknown as Organization}
+				organizationId="org-1"
+				organizationRegions={[]}
+				canUseCustomRegions={false}
+				canDefineCustomRegions={false}
+				lockedOrganizationRegionIds={[]}
+				partialUpgrade={null}
+				planTypes={PLANS}
+				regionLocationsColocated={REGIONS}
+				regionLocationsDedicated={[]}
+				setSavedClusterState={() => {}}
+				startOffOnBilling={false}
+				sizeLock={{ locked, currentPlans }}
+				{...props}
+			/>
+		</TestProvider>,
+	);
+	await act(() => null);
+	await act(() => null);
+}
+
+/** The select trigger inside the form item whose label matches. */
+function selectFor(labelText: RegExp): HTMLButtonElement {
+	const label = screen.getAllByText(labelText).find((node) => node.closest('[data-slot="form-item"]'));
+	const trigger = label?.closest('[data-slot="form-item"]')?.querySelector('[data-slot="select-trigger"]');
+	if (!trigger) { throw new Error(`no select found for label ${String(labelText)}`); }
+	return trigger as HTMLButtonElement;
+}
+
+const lockLine = () => screen.queryByText((_text, node) => node?.textContent === `${SIZE_LOCK_TEXT} View schedule`);
+
+function refusedForSchedule() {
+	const config = { headers: new AxiosHeaders() };
+	return new AxiosError('refused', 'ERR_BAD_REQUEST', config, undefined, {
+		status: 409,
+		statusText: '',
+		headers: {},
+		config,
+		data: { code: 'scale-schedule-active', title: 'The cluster has an active scaling schedule.' },
+	});
+}
+
+describe('ClusterForm — a scheduled scale-up holds the size', () => {
+	it('makes deployment, plan and regions read-only, says why beside the save, and offers nothing to save', async () => {
+		await mountEditor({ locked: true });
+		expect(selectFor(/Harper Deployment/).disabled).toBe(true);
+		expect(selectFor(/Performance & Usage/).disabled).toBe(true);
+		expect(selectFor(/^Region/).disabled).toBe(true);
+		expect(screen.queryByRole('button', { name: /Add Additional Region/ })).toBeNull();
+		expect(screen.queryByText(/Your region stays as it is while you change plans/)).toBeNull();
+		expect(lockLine()).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'View schedule' }).getAttribute('href')).toContain(
+			'/org-1/clu-1/scheduled-scaling',
+		);
+		expect((screen.getByRole('button', { name: /Confirm Payment Details|Edit Cluster/ }) as HTMLButtonElement).disabled)
+			.toBe(true);
+	});
+
+	it('leaves the editor as it was while nothing holds the size', async () => {
+		await mountEditor({ locked: false });
+		expect(selectFor(/Performance & Usage/).disabled).toBe(false);
+		expect(selectFor(/^Region/).disabled).toBe(false);
+		expect(lockLine()).toBeNull();
+	});
+
+	it('still saves keeping the plan, which leaves the size as it is', async () => {
+		const endingComp = {
+			id: 'cgr-c',
+			source: 'comped',
+			status: 'ACTIVE',
+			isActive: true,
+			endsAt: '2027-03-15T12:00:00.000Z',
+			continueAsPaid: null,
+			shape: [{ planId: HOBBYIST.id, regionId: 'south-america-1' }],
+		} as unknown as ClusterGrant;
+		put.mockResolvedValue({ data: { id: 'clu-1' } });
+		await mountEditor({ locked: true, currentGrant: endingComp, keepPlanRequested: true });
+		const next = screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement;
+		expect(next.disabled).toBe(false);
+		await act(async () => fireEvent.click(next));
+		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Keep this plan/ })));
+		await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+		expect(put.mock.calls[0][1]).toEqual({
+			regionPlans: [{ planId: HOBBYIST.id, regionId: 'south-america-1' }],
+			continueAsPaid: true,
+		});
+	});
+
+	it('sends no other size, not even from the billing step a saved draft reopens on', async () => {
+		await mountEditor({ locked: true, ...ON_TRIAL, startOffOnBilling: true });
+		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Edit Cluster/ })));
+		expect(put).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(await screen.findByRole('heading', { name: 'Cluster Configuration' })).toBeTruthy();
+		expect(lockLine()).toBeTruthy();
+	});
+
+	it('explains a save the control plane refused for a schedule it had not shown, keeping what was chosen', async () => {
+		put.mockRejectedValue(refusedForSchedule());
+		await mountEditor({ locked: false, ...ON_TRIAL });
+		await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
+		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Edit Cluster/ })));
+
+		// Back on the details, where the line sits beside the save and the controls it holds.
+		expect((await screen.findByRole('alert')).textContent).toBe(`${SIZE_LOCK_TEXT} View schedule`);
+		expect(put).toHaveBeenCalledTimes(1);
+		expect(screen.queryByText('The cluster has an active scaling schedule.')).toBeNull();
+		expect(selectFor(/Performance & Usage/).textContent).toContain('Hobbyist');
+		expect(selectFor(/^Region/).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement).disabled).toBe(true);
+	});
+});
