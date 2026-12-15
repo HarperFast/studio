@@ -1,6 +1,6 @@
 import { ScaleSchedule, ScaleScheduleRead } from './scaleSchedule';
 
-/** Test data in the contract's shape: a cluster growing US East from the Low tier to Lower, with custom units kept. */
+/** Test data in the contract's shape: a cluster growing US East from 2 instances to 4, with custom units kept. */
 export const limits = { minNoticeHours: 24, leadHours: 24, minScaleDownGapHours: 24 };
 
 const allowed = { allowed: true, reason: null };

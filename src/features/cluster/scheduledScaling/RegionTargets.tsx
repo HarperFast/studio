@@ -107,12 +107,17 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 									{row.kind === 'organization' && <Badge variant="secondary">Custom</Badge>}
 								</span>
 							</Cell>
+							{/* A tier reads as its size, with the latency the cluster editor names it by underneath. */}
 							<Cell label="Current capacity">
 								<span className="text-sm">
 									{row.kind === 'organization'
 										? pluralize(row.currentQuantity ?? 1, 'unit', 'units')
-										: row.tiers.find((tier) => tier.regionId === row.currentRegionId)?.label}
-									<span className="block text-muted-foreground">{instances(row.currentInstances)}</span>
+										: instances(row.currentInstances)}
+									<span className="block text-muted-foreground">
+										{row.kind === 'organization'
+											? instances(row.currentInstances)
+											: row.tiers.find((tier) => tier.regionId === row.currentRegionId)?.label}
+									</span>
 								</span>
 							</Cell>
 							<Cell label="Capacity after scale-up">
@@ -149,13 +154,15 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 																className="w-full"
 																aria-label={`Capacity after scale-up in ${row.name}`}
 															>
-																<SelectValue />
+																{/* The size alone: an option's latency would not fit a closed select. */}
+																<SelectValue>{instances(planned)}</SelectValue>
 															</SelectTrigger>
 														</FormControl>
 														<SelectContent>
 															{row.tiers.map((tier) => (
 																<SelectItem key={tier.regionId} value={tier.regionId}>
-																	{tier.label} · {instances(tier.instances)}
+																	{instances(tier.instances)}{' '}
+																	<span className="text-muted-foreground">{tier.label}</span>
 																</SelectItem>
 															))}
 														</SelectContent>
