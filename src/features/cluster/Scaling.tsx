@@ -68,10 +68,10 @@ export function Scaling() {
 			: (query) => (query.state.data && !ENDED.includes(query.state.data.status) ? WORKFLOW_POLL_MS : false),
 	});
 	const workflow = latest && (!startedWorkflowId || latest.id === startedWorkflowId) ? latest : undefined;
-	const outcomeUnknown = !readingWorkflow && (workflowUnread || (!!startedWorkflowId && !workflow));
 	// A cached outcome may be an earlier update's, so the first read since this page opened is waited for.
-	const awaitingWorkflow = !!heldBy || (readingWorkflow && !workflowFresh)
-		|| (!!workflow && !ENDED.includes(workflow.status));
+	const firstRead = readingWorkflow && !workflowFresh;
+	const outcomeUnknown = !firstRead && (workflowUnread || (!!startedWorkflowId && !workflow));
+	const awaitingWorkflow = !!heldBy || firstRead || (!!workflow && !ENDED.includes(workflow.status));
 	// Not RUNNING alone: a trial->paid conversion reaches RUNNING before the server applies the plan,
 	// and a scale-up reaches it while new members are still cloning.
 	const updateIsDone = useMemo(
