@@ -158,6 +158,12 @@ export function NotificationBell() {
 							{(ordered.length > 0 ? failed || stale : (stale && !failed) || (failed && loading)) && (
 								<ReadProblem stale={!failed} onRetry={retry} retrying={retrying} />
 							)}
+							{/* A read still out, or an upgrade cycle's notice waiting on its organization's schedule, can add a row. */}
+							{ordered.length > 0 && loading && (
+								<p role="status" className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
+									Still loading some notifications…
+								</p>
+							)}
 							{ordered.length > 0
 								? (
 									<ul className="divide-y divide-border">

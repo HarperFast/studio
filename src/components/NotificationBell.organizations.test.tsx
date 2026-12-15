@@ -322,6 +322,19 @@ describe('NotificationBell with organization notices', () => {
 		expect(screen.queryByText("You're all caught up.")).toBeNull();
 	});
 
+	it('says it is still loading while a cycle notice waits on its schedule and other rows already show', async () => {
+		centralManager.on('get', '/SystemStatus/', () => [
+			{ id: 'sta-1', type: 'info', message: 'New feature shipped', startAt: null, endAt: null },
+		]);
+		centralManager.on('get', '/UpgradeSchedule/', () => new Promise(() => {}));
+		renderBell();
+		openMenu();
+
+		expect(await screen.findByText('New feature shipped')).toBeTruthy();
+		expect(await screen.findByText('Still loading some notifications…')).toBeTruthy();
+		expect(screen.queryByText('Automatic Harper upgrade')).toBeNull();
+	});
+
 	it('says the global notices failed when their answer is not a list', async () => {
 		queryClient.setQueryDefaults(['system-status'], { retry: false });
 		centralManager.on('get', '/SystemStatus/', () => '<!doctype html><title>Proxy</title>');
