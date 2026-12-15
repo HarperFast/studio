@@ -9,7 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClockIcon } from 'lucide-react';
 import { scaleScheduleQueryOptions } from './queries';
-import { isScaleUpPending, isScheduleOver, SIZE_LOCK_TEXT } from './scheduleText';
+import { isScaleUpPending, SIZE_LOCK_TEXT, SizeLock, sizeLockOf } from './scheduleText';
 
 function schedulable(cluster: Cluster | undefined): cluster is Cluster {
 	return scheduledScalingEnabled && !!cluster && !isDeletedCluster(cluster) && !clusterIsSelfManaged(cluster);
@@ -43,20 +43,20 @@ export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 	);
 }
 
-function useSizeLockFromRead(cluster: Cluster | undefined): boolean {
+function useSizeLockFromRead(cluster: Cluster | undefined): SizeLock | null {
 	const schedule = useVisibleSchedule(cluster);
-	return !!schedule && !isScheduleOver(schedule.status);
+	return schedule ? sizeLockOf(schedule) : null;
 }
 
 /**
- * Whether the cluster editor must leave the cluster's size alone: its schedule is anything but finished or cancelled.
- * A read that has shown no schedule (failed, or refused) locks nothing, since the control plane refuses the change
- * itself (`scale-schedule-active`).
- * Chosen once from the build's flag, so with it off the editor runs no query for it at all.
+ * Whether, and why, the cluster editor must leave the cluster's size alone: its schedule is anything but finished or
+ * cancelled. A read that has shown no schedule (failed, or refused) locks nothing, since the control plane refuses the
+ * change itself (`scale-schedule-active`). Chosen once from the build's flag, so with it off the editor runs no query
+ * for it at all.
  */
-export const useScheduleSizeLock: (cluster: Cluster | undefined) => boolean = scheduledScalingEnabled
+export const useScheduleSizeLock: (cluster: Cluster | undefined) => SizeLock | null = scheduledScalingEnabled
 	? useSizeLockFromRead
-	: () => false;
+	: () => null;
 
 /** The control plane refused a capacity change because the cluster has an unfinished schedule. */
 export function isScheduleSizeLockRefusal(error: unknown): boolean {
@@ -64,14 +64,15 @@ export function isScheduleSizeLockRefusal(error: unknown): boolean {
 }
 
 /** Beside the cluster editor's save; `alert` when it answers a save the control plane just refused. */
-export function ScheduleSizeLockNotice({ organizationId, clusterId, alert = false }: {
+export function ScheduleSizeLockNotice({ organizationId, clusterId, lock, alert = false }: {
 	organizationId: string;
 	clusterId: string;
+	lock: SizeLock;
 	alert?: boolean;
 }) {
 	return (
 		<p role={alert ? 'alert' : undefined} className="text-sm text-muted-foreground sm:mr-auto">
-			{SIZE_LOCK_TEXT}{' '}
+			{SIZE_LOCK_TEXT[lock]}{' '}
 			<Link to={schedulePage(organizationId, clusterId)} className="font-medium text-foreground underline">
 				View schedule
 			</Link>

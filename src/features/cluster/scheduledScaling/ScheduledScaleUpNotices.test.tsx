@@ -88,6 +88,10 @@ function LockProbe({ cluster }: { cluster: Cluster | undefined }) {
 	return <p>{useScheduleSizeLock(cluster) ? 'locked' : 'free'}</p>;
 }
 
+function KindProbe({ cluster }: { cluster: Cluster }) {
+	return <p data-testid="lock">{useScheduleSizeLock(cluster) ?? 'none'}</p>;
+}
+
 async function lockAfterRead(probed: Cluster | undefined = cluster) {
 	renderWith(<LockProbe cluster={probed} />);
 	await new Promise((resolve) => setTimeout(resolve, 20));
@@ -104,6 +108,16 @@ function refusal(status: number, data: unknown) {
 		data,
 	});
 }
+
+const allowed = { allowed: true, reason: null };
+const refused = { allowed: false, reason: null };
+const nothingAllowed = {
+	edit: refused,
+	cancel: refused,
+	changeScaleDown: refused,
+	removeScaleDown: refused,
+	scheduleScaleDown: refused,
+};
 
 describe('useScheduleSizeLock', () => {
 	it.each([
@@ -122,6 +136,26 @@ describe('useScheduleSizeLock', () => {
 			expect(await lockAfterRead()).toBe('locked');
 		},
 	);
+
+	it('says what the schedule still lets the person change, from its actions', async () => {
+		const lockFor = async (overrides: Parameters<typeof scheduleRead>[0]) => {
+			cleanup();
+			get.mockResolvedValue({ data: scheduleRead(overrides) });
+			renderWith(<KindProbe cluster={cluster} />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			return screen.getByTestId('lock').textContent;
+		};
+		expect(await lockFor({ status: 'scheduled' })).toBe('scale-up');
+		expect(
+			await lockFor({
+				status: 'scaled-up',
+				scaleUpAppliedAt: '2027-02-15T14:20:00.000Z',
+				actions: { ...nothingAllowed, changeScaleDown: allowed, removeScaleDown: allowed },
+			}),
+		).toBe('scale-down');
+		expect(await lockFor({ status: 'scaling-down', actions: nothingAllowed })).toBe('running');
+		expect(await lockFor({ status: 'failed', actions: nothingAllowed })).toBe('held');
+	});
 
 	it.each(['done', 'cancelled'])('lets go once the schedule is %s', async (status) => {
 		get.mockResolvedValue({ data: scheduleRead({ status }) });
@@ -148,8 +182,8 @@ describe('useScheduleSizeLock', () => {
 
 describe('ScheduleSizeLockNotice', () => {
 	it('says why the size is held, and links the schedule', () => {
-		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" />);
-		expect(screen.getByText(/scheduled scale-up/).textContent).toBe(`${SIZE_LOCK_TEXT} View schedule`);
+		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" lock="scale-up" />);
+		expect(screen.getByText(/scheduled scale-up/).textContent).toBe(`${SIZE_LOCK_TEXT['scale-up']} View schedule`);
 		expect(screen.getByRole('link', { name: 'View schedule' }).getAttribute('href')).toBe(
 			'/org-1/clu-1/scheduled-scaling',
 		);
@@ -157,8 +191,15 @@ describe('ScheduleSizeLockNotice', () => {
 	});
 
 	it('is an alert when it answers a refused save', () => {
-		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" alert />);
-		expect(screen.getByRole('alert').textContent).toBe(`${SIZE_LOCK_TEXT} View schedule`);
+		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" lock="scale-up" alert />);
+		expect(screen.getByRole('alert').textContent).toBe(`${SIZE_LOCK_TEXT['scale-up']} View schedule`);
+	});
+
+	it('names the scale-down once the scale-up is in place', () => {
+		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" lock="scale-down" />);
+		expect(screen.getByText(/scheduled scale-down/).textContent).toBe(
+			'This cluster has a scheduled scale-down. To change its size, change or remove the scale-down. View schedule',
+		);
 	});
 });
 

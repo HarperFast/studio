@@ -57,9 +57,9 @@ import {
 	capacityLateText,
 	isScaleUpPending,
 	isScheduleOver,
-	KEEP_CAPACITY_TEXT,
 	needsReplanText,
 	phaseFailedText,
+	removeScaleDownText,
 	statusHeader,
 } from './scheduleText';
 import { settleScheduleWrite } from './scheduleWrites';
@@ -270,7 +270,7 @@ function RemoveScaleDownDialog({ onClose, clusterId, schedule, limits, displayZo
 			<AlertDialogContent>
 				<AlertDialogHeader>
 					<AlertDialogTitle>Remove the scale-down?</AlertDialogTitle>
-					<AlertDialogDescription>{KEEP_CAPACITY_TEXT}</AlertDialogDescription>
+					<AlertDialogDescription>{removeScaleDownText(schedule)}</AlertDialogDescription>
 				</AlertDialogHeader>
 				<ActionMessage message={action.message} changes={action.changes} />
 				<AlertDialogFooter>

@@ -1059,6 +1059,28 @@ describe('the schedule view', () => {
 		expect(patch).toHaveBeenCalledWith(SCHEDULE_URL, { revision: 7, scaleDownAt: null });
 	});
 
+	it('says removing the scale-down once the scale-up is in place ends the schedule at the size it has', async () => {
+		vi.setSystemTime(Date.parse('2027-02-16T15:00:00Z'));
+		const refused = { allowed: false, reason: null };
+		api.read = scheduleRead({
+			status: 'scaled-up',
+			scaleUpAppliedAt: '2027-02-15T14:20:00.000Z',
+			actions: {
+				edit: refused,
+				cancel: refused,
+				changeScaleDown: { allowed: true, reason: null },
+				removeScaleDown: { allowed: true, reason: null },
+				scheduleScaleDown: refused,
+			},
+		});
+		await renderPage();
+		expect(screen.queryByRole('button', { name: 'Cancel schedule' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Change scale-down' })).toBeTruthy();
+		await click(screen.getByRole('button', { name: 'Remove scale-down' }));
+		const dialog = screen.getByRole('alertdialog', { name: 'Remove the scale-down?' });
+		expect(within(dialog).getByText('The cluster keeps its current size, and the schedule ends.')).toBeTruthy();
+	});
+
 	it('keeps the last details when a refresh fails, and says from when', async () => {
 		api.read = scheduleRead();
 		await renderPage();
