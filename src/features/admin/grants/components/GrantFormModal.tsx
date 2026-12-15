@@ -48,6 +48,8 @@ interface GrantFormModalProps {
 	/** Whether the viewer holds billing:write, which switching to paid needs because it charges the card. */
 	canBill?: boolean;
 	onReplaceWithComp?: (grant: AdminClusterGrant, reason: string) => void;
+	/** Moves a comped or trial cluster to a different plan under a new comp. */
+	onMovePlan?: (grant: AdminClusterGrant, reason: string) => void;
 }
 
 /** `<input type="datetime-local">` wants `YYYY-MM-DDTHH:mm` in local time, not an ISO instant. */
@@ -100,7 +102,7 @@ function toFormValues(grant: AdminClusterGrant | null): GrantFormValues {
  * be undone.
  */
 export function GrantFormModal(
-	{ open, onOpenChange, grant, canBill = false, onReplaceWithComp }: GrantFormModalProps,
+	{ open, onOpenChange, grant, canBill = false, onReplaceWithComp, onMovePlan }: GrantFormModalProps,
 ) {
 	const queryClient = useQueryClient();
 	const { mutate: update, isPending: updating } = useUpdateGrantMutation();
@@ -169,6 +171,8 @@ export function GrantFormModal(
 	const switchable = bound && grant?.isActive !== false;
 	// It charges a card, so it is offered only with billing:write.
 	const canSwitchToPaid = switchable && canBill && grant?.source !== 'purchased';
+	// A paid or contracted cluster changes plan through the customer's own update, or a switchover.
+	const canMovePlan = switchable && (isComped || isTrial) && !!onMovePlan;
 
 	// A bound grant's scope may only widen (409 otherwise). GrantScopeFields says which field and
 	// why; the button is held so the save can't be attempted from here either.
@@ -223,6 +227,11 @@ export function GrantFormModal(
 	const onReplace = () => {
 		if (inFlight.current) { return; }
 		if (grant && onReplaceWithComp) { onReplaceWithComp(grant, form.getValues('reason').trim()); }
+	};
+
+	const onMove = () => {
+		if (inFlight.current) { return; }
+		if (grant && onMovePlan) { onMovePlan(grant, form.getValues('reason').trim()); }
 	};
 
 	const onSwitchToPaid = async () => {
@@ -379,7 +388,7 @@ export function GrantFormModal(
 									enabled={open}
 									disabled={boundComp}
 									disabledNote={boundComp
-										? `This comp is bound to ${grant?.clusterId}, and its shape is that cluster. Replace it with a new comp to change it.`
+										? `This comp is bound to ${grant?.clusterId}, and its shape is that cluster. Move it to a different plan to change it.`
 										: undefined}
 								/>
 							)
@@ -402,7 +411,7 @@ export function GrantFormModal(
 							)}
 						/>
 
-						{switchable && (onReplaceWithComp || canSwitchToPaid) && (
+						{switchable && (onReplaceWithComp || canSwitchToPaid || canMovePlan) && (
 							<div className="flex flex-col gap-2 rounded-md border border-border/60 p-3">
 								<p className="text-sm font-medium">Change terms without stopping the cluster</p>
 								<p className="text-xs text-muted-foreground">
@@ -413,6 +422,11 @@ export function GrantFormModal(
 									{onReplaceWithComp && (
 										<Button type="button" variant="outline" disabled={isPending} onClick={onReplace}>
 											Replace with comp
+										</Button>
+									)}
+									{canMovePlan && (
+										<Button type="button" variant="outline" disabled={isPending} onClick={onMove}>
+											Move to a different plan
 										</Button>
 									)}
 									{canSwitchToPaid && (
