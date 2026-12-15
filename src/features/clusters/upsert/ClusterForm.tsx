@@ -9,6 +9,12 @@ import {
 	RECORD_LOCKS_MIN_VERSION,
 	supportsRecordLocks,
 } from '@/features/cluster/recordLocks/recordLocksState';
+import { scaleScheduleQueryKey } from '@/features/cluster/scheduledScaling/queries';
+import {
+	isScheduleSizeLockRefusal,
+	ScheduleSizeLockNotice,
+} from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
+import { SizeLock } from '@/features/cluster/scheduledScaling/scheduleText';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
 import { canKeepCompedPlan, onDate, paidPlanStartsAt } from '@/features/clusters/lib/grantExpiry';
@@ -23,15 +29,21 @@ import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingSte
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { useIsOrganizationAdmin } from '@/hooks/usePermissions';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant, ClusterUpsertRegionPlan, Organization, OrganizationRegion } from '@/integrations/api/api.patch';
+import {
+	ClusterGrant,
+	ClusterUpsertRegionPlan,
+	Organization,
+	OrganizationRegion,
+	RegionPlan,
+} from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
+import { nextObservationStamp } from '@/lib/restart/restartTracker';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
 import { stringsShareAPrefix } from '@/lib/string/stringsShareAPrefix';
 import { toKebabCase } from '@/lib/string/to-kebab-case';
-import { isPositive } from '@/lib/types/isPositive';
 import { invalidateEntityQueries } from '@/react-query/invalidateEntityQueries';
 import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -46,17 +58,13 @@ import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
+import { clusterTotalPrice, monthlyPrice, planTermMonths } from './lib/clusterPrice';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
-import {
-	buildRegionLookup,
-	isOrganizationRegionId,
-	MIN_CLUSTER_INSTANCES,
-	planBlocks,
-	regionCohortKey,
-} from './lib/regionLookup';
+import { buildRegionLookup, isOrganizationRegionId, MIN_CLUSTER_INSTANCES, regionCohortKey } from './lib/regionLookup';
+import { sameCapacity } from './lib/sameCapacity';
 import { PriceDisplay } from './PriceDisplay';
 import { specifiedAbbreviatedName, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
@@ -106,6 +114,11 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
+	/**
+	 * Scheduled scaling on, editing an existing cluster's capacity: whether, and why, its schedule holds its size, and
+	 * the plans it runs now, which a save may send again but not change.
+	 */
+	sizeLock?: { held: SizeLock | null; answeredAt: number; currentPlans: readonly RegionPlan[] };
 }
 
 export function ClusterForm({
@@ -138,6 +151,7 @@ export function ClusterForm({
 	startOffOnBilling,
 	keepPlanRequested = false,
 	currentInstances = [],
+	sizeLock,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -148,8 +162,26 @@ export function ClusterForm({
 
 	const queryClient = useQueryClient();
 	const { mutate: submitNewClusterData, isPending: isCreatePending } = useCreateNewClusterMutation();
-	const { mutate: submitEditClusterData, isPending: isEditPending, error: editError } = useEditClusterMutation();
-	const editFailure = editError ? describeError(editError).message : undefined;
+	const {
+		mutate: submitEditClusterData,
+		isPending: isEditPending,
+		error: editError,
+		reset: forgetEditFailure,
+	} = useEditClusterMutation();
+	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until the read
+	// answers a request made after the refusal (which asks for one), and from then on the read decides.
+	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
+	const sizeLocked = !!sizeLock && (!!sizeLock.held || sizeLockRefused);
+	const sizeLockApplies = !!sizeLock;
+	const scheduleAnsweredAt = sizeLock?.answeredAt ?? 0;
+	const sizeLockRefusedAt = useRef(Infinity);
+	useEffect(() => {
+		if (sizeLockRefused && scheduleAnsweredAt > sizeLockRefusedAt.current) { forgetEditFailure(); }
+	}, [forgetEditFailure, scheduleAnsweredAt, sizeLockRefused]);
+	const editFailure = editError && !sizeLockRefused ? describeError(editError).message : undefined;
+	// Read after the save's own validation awaits, so a lock that arrived meanwhile still holds; billing sends too.
+	const heldPlans = useRef<readonly RegionPlan[] | null>(null);
+	heldPlans.current = sizeLocked ? sizeLock!.currentPlans : null;
 	// The button disables on isPending, but that flips a tick after the click; a second submit in
 	// that tick would send the same create or plan change twice, and the server admits both.
 	const submitInFlight = useRef(false);
@@ -655,8 +687,9 @@ export function ClusterForm({
 		}
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
-		// underneath, and the mutated set was what got submitted, which the server then refused.
-		if (regionSetFrozen || lockedByGrant) { return; }
+		// underneath, and the mutated set was what got submitted, which the server then refused. A size a schedule holds
+		// is the same.
+		if (regionSetFrozen || lockedByGrant || sizeLocked) { return; }
 		// A choice made before the first answer would never be revisited: it is already allowed by then.
 		if (planRoomPending) {
 			return;
@@ -720,6 +753,7 @@ export function ClusterForm({
 		regionLocations,
 		regionSetFrozen,
 		lockedByGrant,
+		sizeLocked,
 		planRoom,
 		planRoomPending,
 	]);
@@ -729,7 +763,7 @@ export function ClusterForm({
 		// Blanking a frozen region leaves the form unsatisfiable: the control is disabled, so nothing
 		// can put a value back, and the schema requires one. The cluster is running in that region
 		// whether or not it currently accepts new placements.
-		if (regionSetFrozen || lockedByGrant) { return; }
+		if (regionSetFrozen || lockedByGrant || sizeLocked) { return; }
 		if (
 			!selectedDeploymentType || selectedDeploymentType === 'self-hosted' || !regionLookup.size
 			|| !selectedRegionPlans.length
@@ -780,6 +814,7 @@ export function ClusterForm({
 		regionSetFrozen,
 		selectedDeploymentType,
 		selectedRegionPlans,
+		sizeLocked,
 	]);
 
 	useEffect(function revalidateCustomRegionsWhenLookupChanges() {
@@ -789,22 +824,14 @@ export function ClusterForm({
 		}
 	}, [form, regionLookup]);
 
-	const totalPrice = !selectedPlan?.priceUsd
-		? 0
-		: selectedDeploymentType === 'self-hosted'
-		? selectedInstances.length * selectedPlan.priceUsd
-		: selectedRegionPlans.reduce((total, entry) => {
-			const region = regionLookup.get(entry.regionId);
-			if (!region) {
-				return total;
-			}
-			return total + (region.kind === 'organization'
-				? selectedPlan.priceUsd * planBlocks(region, entry.quantity)
-				: selectedPlan.priceUsd * region.instanceCount / 2);
-		}, 0);
-
-	const expirationMonths = selectedPlan?.planLimits?.expirationMonths;
-	const termMonths = isPositive(expirationMonths) && expirationMonths < 1000 ? expirationMonths : undefined;
+	const totalPrice = clusterTotalPrice(
+		selectedPlan,
+		selectedDeploymentType === 'self-hosted',
+		selectedInstances.length,
+		selectedRegionPlans,
+		regionLookup,
+	);
+	const termMonths = planTermMonths(selectedPlan);
 	// central-manager keeps a plan only for the exact instance set the cluster already runs.
 	const instanceKey = (instance: UpsertClusterSchemaType['instances'][number]) =>
 		`${instance.fqdn}:${instance.port || defaultOperationsApiPort}:${instance.secure}`;
@@ -824,7 +851,7 @@ export function ClusterForm({
 	);
 	const coveredByGrant = coveredByComp && !keepPlanFrom;
 	const paidPlanStarts = paidPlanStartsAt(currentGrant);
-	const monthlyPrice = termMonths ? totalPrice / termMonths : totalPrice;
+	const monthlyPriceOfPlan = monthlyPrice(totalPrice, termMonths);
 
 	const onStartSaving = useCallback(({
 		creating,
@@ -981,6 +1008,12 @@ export function ClusterForm({
 				});
 			}
 		}
+		if (heldPlans.current && !sameCapacity(plans, heldPlans.current)) {
+			submitInFlight.current = false;
+			// Back on the details, where the line beside the save says why; nothing chosen is lost.
+			setConfirmingPaymentDetails(false);
+			return;
+		}
 		setSavedClusterState(null);
 		const toastId = onStartSaving({ creating: !clusterId, dedicated: deploymentType === 'dedicated' });
 		const clearToast = () => toast.dismiss(toastId);
@@ -1006,7 +1039,20 @@ export function ClusterForm({
 							paidFrom: keepPlanFrom,
 							paidStarted: data.continueAsPaid?.converted,
 						}),
-					onError: clearToast,
+					onError: (error) => {
+						clearToast();
+						// Explained beside the details' save, with the capacity controls it holds.
+						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
+							const scheduleKey = scaleScheduleQueryKey(clusterId);
+							sizeLockRefusedAt.current = nextObservationStamp();
+							setConfirmingPaymentDetails(false);
+							// A read already on its way may have left before the refusal, and with nothing cached a refetch
+							// would join it: it is dropped, so the answer that releases the hold was asked for after.
+							void queryClient.cancelQueries({ queryKey: scheduleKey, exact: true }).then(() =>
+								queryClient.invalidateQueries({ queryKey: scheduleKey, exact: true })
+							);
+						}
+					},
 					onSettled: release,
 				},
 			);
@@ -1061,8 +1107,10 @@ export function ClusterForm({
 		onClusterSavedCallback,
 		onStartSaving,
 		organizationId,
+		queryClient,
 		regionLookup,
 		setSavedClusterState,
+		sizeLockApplies,
 		submitEditClusterData,
 		submitNewClusterData,
 	]);
@@ -1090,6 +1138,27 @@ export function ClusterForm({
 			? currentGrant
 			: null);
 	const grantLabel = labelledGrant && (labelledGrant.source === 'trial' ? 'Trial' : 'Complimentary');
+	const capacityLock = sizeLocked && clusterId
+		? {
+			notice: (
+				<ScheduleSizeLockNotice
+					organizationId={organizationId}
+					clusterId={clusterId}
+					// Refused before the read showed it: a schedule that new has not scaled up yet.
+					lock={sizeLock!.held ?? 'scale-up'}
+					alert={sizeLockRefused}
+				/>
+			),
+			savable: sameCapacity(
+				selectedRegionPlans.map((entry) => ({
+					planId: selectedPlan?.id,
+					regionId: entry.regionId,
+					quantity: entry.quantity,
+				})),
+				sizeLock!.currentPlans,
+			),
+		}
+		: null;
 	const priceSummary = !isEnterprise && mode !== 'version'
 		? (
 			<aside
@@ -1106,7 +1175,7 @@ export function ClusterForm({
 							: totalPrice > 0
 							? (
 								<span className="inline-flex items-baseline gap-1 tabular-nums">
-									<PriceDisplay price={monthlyPrice} />
+									<PriceDisplay price={monthlyPriceOfPlan} />
 									{!!termMonths && (
 										<span className="text-base font-normal text-muted-foreground">
 											/mo
@@ -1224,6 +1293,7 @@ export function ClusterForm({
 									totalPrice={totalPrice}
 									isEnterprise={isEnterprise}
 									cloudProvider={cloudProvider}
+									capacityLock={capacityLock}
 								/>
 							</form>
 						</>

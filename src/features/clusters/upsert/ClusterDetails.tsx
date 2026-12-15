@@ -83,6 +83,11 @@ interface ClusterDetailsProps {
 	selectedPlan: SchemaPlan | undefined;
 	submitError?: string;
 	totalPrice: number;
+	/**
+	 * The cluster's schedule holds its size: deployment, plan and regions are read-only, `notice` says why beside the
+	 * save, and the save is allowed only while it would leave the size as it is (`savable`).
+	 */
+	capacityLock?: { notice: ReactNode; savable: boolean } | null;
 }
 
 export function ClusterDetails({
@@ -127,8 +132,10 @@ export function ClusterDetails({
 	selectedPlan,
 	submitError,
 	totalPrice,
+	capacityLock,
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
+	const capacityLocked = !!capacityLock;
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
 	const deploymentMoved = !!clusterId
 		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
@@ -223,6 +230,7 @@ export function ClusterDetails({
 	);
 
 	useEffect(function autoSelectFirstAvailablePerformanceDescription() {
+		if (capacityLocked) { return; }
 		const selectable = availablePerformanceDescriptions?.filter(sp => !sp.disabledReason) ?? [];
 		if (selectable.length && !selectable.find(sp => sp.performanceTier === selectedPerformance)) {
 			form.setValue('performanceDescription', selectable[0].performanceTier);
@@ -233,7 +241,7 @@ export function ClusterDetails({
 			form.setValue('performanceDescription', '');
 			void form.trigger();
 		}
-	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form]);
+	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form, capacityLocked]);
 
 	const isSelfManaged = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan) === 'self-hosted';
 	const selectedVersion = form.watch('version');
@@ -270,6 +278,7 @@ export function ClusterDetails({
 	const footer = (
 		<DialogFooter className="mt-6 mb-8 border-t border-border/60 pt-6 sm:items-center">
 			<SubmitErrorMessage message={submitError} />
+			{mode !== 'version' && capacityLock?.notice}
 			<SubmitPendingNote
 				isPending={isPending}
 				dedicated={mode !== 'version' && selectedPlan?.deploymentType === 'dedicated'}
@@ -281,6 +290,7 @@ export function ClusterDetails({
 				disabled={isPending
 					|| redeemingPromoCode
 					|| (clusterId && !isDirty && !allowVersionResubmit && !allowUpgradeResubmit)
+					|| (capacityLock && !capacityLock.savable)
 					|| !isValid}
 			>
 				{needsBillingStep({ mode, totalPrice, grantId: form.watch('grantId'), coveredByGrant })
@@ -431,22 +441,24 @@ export function ClusterDetails({
 							<ClusterDeploymentDescription
 								form={form}
 								availableDeploymentTypes={availableDeploymentTypes}
-								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant}
+								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant || capacityLocked}
 							/>
 
 							<ClusterPerformanceDescription
 								availablePerformanceDescriptions={availablePerformanceDescriptions}
 								form={form}
 								isSelfManaged={isSelfManaged}
-								disabled={lockedByGrant}
+								disabled={lockedByGrant || capacityLocked}
 							/>
 
 							{isSelfManaged
 								? <ClusterInstances form={form} countSetByGrant={lockedByGrant} />
 								: (
 									<ClusterRegions
-										disabled={regionSetFrozen || lockedByGrant}
-										disabledReason={lockedByGrant
+										disabled={regionSetFrozen || lockedByGrant || capacityLocked}
+										disabledReason={capacityLocked
+											? null
+											: lockedByGrant
 											? 'Set by the grant chosen above. Choose None there to pick your own regions.'
 											: undefined}
 										form={form}

@@ -18,8 +18,8 @@ import { RegionPlanEntry, UpsertClusterSchemaType } from './upsertClusterSchema'
 interface ClusterRegionsProps {
 	/** Lock the region set: the plan prescribes it, so changing it can only be refused. */
 	disabled?: boolean;
-	/** Why the rows are locked; the plan-change wording is the default. */
-	disabledReason?: string;
+	/** Why the rows are locked; the plan-change wording is the default, and `null` says nothing here. */
+	disabledReason?: string | null;
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	regionLocations: SchemaRegion[] | undefined;
 	/** Regions a row may pick; the rest are shown but cannot be chosen or added. */
@@ -197,7 +197,7 @@ export function ClusterRegions({
 				/>
 			))}
 
-			{disabled && (
+			{disabled && disabledReason !== null && (
 				<p className="md:col-span-6 col-span-3 text-xs font-light text-muted-foreground">
 					{disabledReason
 						?? 'Your region stays as it is while you change plans. Once the new plan is active you can add or move regions.'}
