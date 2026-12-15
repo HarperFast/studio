@@ -393,4 +393,5 @@ rest of Studio reads and fails closed on a body it can't read (an error state, n
 - **An unfinished schedule holds the cluster's size, and the control plane is the guard.** The cluster editor
   (`useScheduleSizeLock`) makes capacity read-only and refuses to send plans other than the ones the cluster runs
   (`sameCapacity`), checked where every save sends, since the billing step sends too. A `scale-schedule-active`
-  refusal reads the same. A failed schedule read locks nothing: the control plane still refuses.
+  refusal reads the same, until the read moves on. A read that has shown no schedule (failed, or refused with a
+  401/403/404) locks nothing: the control plane still refuses.

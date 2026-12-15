@@ -6,13 +6,24 @@
  */
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterGrant, Organization, RegionPlan } from '@/integrations/api/api.patch';
-import { TestProvider } from '@/lib/test/TestProvider';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
-import { act } from 'react';
+import { act, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { put } = vi.hoisted(() => ({ put: vi.fn() }));
+vi.mock('@tanstack/react-router', () => {
+	const router = { invalidate: vi.fn() };
+	const navigate = vi.fn();
+	return {
+		Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
+			<a href={to} className={className}>{children}</a>
+		),
+		useNavigate: () => navigate,
+		useRouter: () => router,
+	};
+});
 vi.mock('@/config/apiClient', () => ({ apiClient: { get: vi.fn(async () => ({ data: [] })), put, post: vi.fn() } }));
 vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -86,8 +97,9 @@ async function mountEditor({
 	currentPlanId?: string;
 	currentPlans?: RegionPlan[];
 } & Partial<Parameters<typeof ClusterForm>[0]>) {
-	render(
-		<TestProvider>
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const editor = (held: boolean) => (
+		<QueryClientProvider client={queryClient}>
 			<ClusterForm
 				currentRegions={[{ key: 'South America', name: 'South America' }]}
 				alreadyUsingFree={false}
@@ -119,13 +131,19 @@ async function mountEditor({
 				regionLocationsDedicated={[]}
 				setSavedClusterState={() => {}}
 				startOffOnBilling={false}
-				sizeLock={{ locked, currentPlans }}
+				sizeLock={{ locked: held, currentPlans }}
 				{...props}
 			/>
-		</TestProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(editor(locked));
 	await act(() => null);
 	await act(() => null);
+	/** The schedule read moved on: it now shows, or no longer shows, an unfinished schedule. */
+	return async (held: boolean) => {
+		rerender(editor(held));
+		await act(() => null);
+	};
 }
 
 /** The select trigger inside the form item whose label matches. */
@@ -217,5 +235,20 @@ describe('ClusterForm — a scheduled scale-up holds the size', () => {
 		expect(selectFor(/Performance & Usage/).textContent).toContain('Hobbyist');
 		expect(selectFor(/^Region/).disabled).toBe(true);
 		expect((screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('lets the read decide once it moves on from the refusal, so a schedule that ends frees the size', async () => {
+		put.mockRejectedValue(refusedForSchedule());
+		const readMovesOn = await mountEditor({ locked: false, ...ON_TRIAL });
+		await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
+		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Edit Cluster/ })));
+		await screen.findByRole('alert');
+
+		await readMovesOn(true);
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		expect(lockLine()).toBeTruthy();
+		await readMovesOn(false);
+		await waitFor(() => expect(lockLine()).toBeNull());
+		expect(selectFor(/^Region/).disabled).toBe(false);
 	});
 });
