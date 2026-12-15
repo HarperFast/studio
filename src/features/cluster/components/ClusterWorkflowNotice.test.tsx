@@ -432,7 +432,6 @@ describe('ClusterWorkflowNotice', () => {
 			expect(container.textContent).toBe('');
 		});
 
-		// Staff can abandon an update after its plans applied, and the read doesn't say which.
 		it.each(['ABANDONED', 'SUCCEEDED'])('says nothing for one that ended %s', async (status) => {
 			customerSees({ ...undone, status }, { heldBy: null, clusterInstances: running });
 			const { container } = renderNotice(null);
@@ -457,7 +456,11 @@ describe('ClusterWorkflowNotice', () => {
 			expect(await screen.findByText('The last domain change didn’t reach every instance')).toBeTruthy();
 			expect(screen.getByText(/Instance eu-1.dc.example.dev didn’t finish updating/)).toBeTruthy();
 			fireEvent.click(screen.getByRole('button', { name: 'Send the domain change again' }));
-			expect(resend.mutate).toHaveBeenCalledWith({ clusterId: 'clu-1', organizationId: 'org-1' });
+			expect(resend.mutate).toHaveBeenCalledWith({
+				clusterId: 'clu-1',
+				organizationId: 'org-1',
+				repairInstanceIds: ['ins-2'],
+			});
 		});
 
 		it('tells a user who can’t change the cluster who can', async () => {

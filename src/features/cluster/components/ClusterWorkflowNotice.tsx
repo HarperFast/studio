@@ -59,7 +59,6 @@ export function ClusterWorkflowNotice(
 	const canReadWorkflows = useStaffPermission('workflow:read');
 	const { data: latest } = useQuery({
 		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
-		// Staff read a held workflow from Admin. With nothing holding the cluster, the last one says how it ended.
 		enabled: !!clusterId && (!held || !canReadWorkflows),
 	});
 	const missedIds = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
@@ -100,8 +99,8 @@ export function ClusterWorkflowNotice(
 		enabled: !!clusterId && held && canReadWorkflows,
 	});
 	const onScalingPage = useLocation({ select: (location) => location.pathname.endsWith('/scaling') });
-	const [, setDismissals] = useState(0);
-	const dismissed = readDismissed(clusterId);
+	const [dismissedHere, setDismissedHere] = useState<Record<string, string>>({});
+	const dismissed = clusterId ? dismissedHere[clusterId] ?? readDismissed(clusterId) : null;
 	const instanceName = (id: string) => cluster?.instances?.find((instance) => instance?.id === id)?.name ?? id;
 
 	if (!clusterId) {
@@ -112,6 +111,7 @@ export function ClusterWorkflowNotice(
 			return (
 				<div className={className}>
 					<DomainsBehindNotice
+						key={clusterId}
 						clusterId={clusterId}
 						organizationId={organizationId}
 						workflow={{ ...latest, failedInstanceIds: stillFailed }}
@@ -126,9 +126,9 @@ export function ClusterWorkflowNotice(
 				try {
 					window.localStorage.setItem(dismissedKey(clusterId), latest.id);
 				} catch {
-					return;
+					// Storage is unavailable, so the dismissal lasts for this visit.
 				}
-				setDismissals((count) => count + 1);
+				setDismissedHere((prior) => ({ ...prior, [clusterId]: latest.id }));
 			};
 			return (
 				<div className={className}>
@@ -146,7 +146,8 @@ export function ClusterWorkflowNotice(
 				</div>
 			);
 		}
-		if (!partial || !latest || latest.type !== 'UPDATE_HARPER_VERSION' || !ENDED_UNFINISHED.includes(latest.status)) {
+		const endedUpgrade = latest?.type === 'UPDATE_HARPER_VERSION' && ENDED_UNFINISHED.includes(latest.status);
+		if (!partial || !latest || !endedUpgrade || onScalingPage) {
 			return null;
 		}
 		return (
@@ -307,7 +308,8 @@ function DomainsBehindNotice({ clusterId, organizationId, workflow, instanceName
 							variant="outline"
 							size="sm"
 							disabled={resend.isPending}
-							onClick={() => resend.mutate({ clusterId, organizationId })}
+							onClick={() =>
+								resend.mutate({ clusterId, organizationId, repairInstanceIds: workflow.failedInstanceIds })}
 						>
 							Send the domain change again
 						</Button>
