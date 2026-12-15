@@ -49,6 +49,7 @@ function setHookResult(rows: ReturnType<typeof makeTableSizeRows>) {
 		isEmpty: rows.length === 0,
 		fieldKeys: new Set(['size', 'database', 'table']),
 		missingFields: [],
+		isSuccess: true,
 		isPlaceholderData: false,
 		refetch: vi.fn(),
 	});
@@ -64,6 +65,7 @@ describe('StorageTab', () => {
 			isEmpty: true,
 			fieldKeys: new Set(),
 			missingFields: [],
+			isSuccess: false,
 			isPlaceholderData: false,
 			refetch: vi.fn(),
 		});

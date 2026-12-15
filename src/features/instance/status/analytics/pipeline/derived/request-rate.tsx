@@ -106,7 +106,7 @@ export const requestRateDerived: DerivedMetricSpec = {
 	recompute: recomputeRequestRate,
 	// req/s is a rate, so the fold's default 'mean' is correct — no
 	// downsampleAggregator needed. fillParent is forwarded so the expand dialog
-	// both fills the canvas and folds at the finer expanded resolution.
+	// fills the canvas.
 	Renderer: ({ records, timeRange, nodes, viewMode, fillParent }) => (
 		<PerPathRateRenderer
 			records={records}

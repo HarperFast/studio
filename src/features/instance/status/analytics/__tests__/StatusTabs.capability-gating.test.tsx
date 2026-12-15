@@ -148,7 +148,13 @@ describe('StatusTabs capability gating (#1442)', () => {
 			| { search?: Record<string, unknown>; replace?: boolean }
 			| undefined;
 		// Both auto-refresh choices survive the redirect.
-		expect(lastCall?.search).toEqual({ tab: 'overview', range: '1h', refresh: 300_000, jobsRefresh: 30_000 });
+		expect(lastCall?.search).toEqual({
+			tab: 'overview',
+			range: '1h',
+			bucket: 0,
+			refresh: 300_000,
+			jobsRefresh: 30_000,
+		});
 		expect(lastCall?.replace).toBe(true);
 	});
 

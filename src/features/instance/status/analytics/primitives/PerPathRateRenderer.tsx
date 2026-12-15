@@ -5,9 +5,10 @@
 // emits SeriesData; this component handles all the chip/node UI plus
 // the path-discovery + viewMode threading.
 
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import { useMemo, useState } from 'react';
 import { NodeLegend } from '../charts/NodeLegend';
-import { targetBucketMs } from '../context/timePresets';
+import { renderBucketMs } from '../context/timePresets';
 import { useNodeSelection } from '../hooks/useNodeSelection';
 import { getNodeColor } from '../lib/nodeColors';
 import { shortenNodeLabel } from '../lib/nodeLabels';
@@ -61,7 +62,7 @@ export function PerPathRateRenderer({
 			const path = (r as Record<string, unknown>).path;
 			if (typeof path !== 'string') { continue; }
 			const c = (r as Record<string, unknown>).count;
-			const count = typeof c === 'number' && Number.isFinite(c) ? c : 0;
+			const count = (typeof c === 'number' && Number.isFinite(c) ? c : 0) * foldedRowCount(r as AnalyticsDataPoint);
 			totals.set(path, (totals.get(path) ?? 0) + count);
 		}
 		return [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);
@@ -86,11 +87,11 @@ export function PerPathRateRenderer({
 			if (!timeRange) { return raw; }
 			return downsampleDerivedSeriesData(
 				raw,
-				targetBucketMs(timeRange.endTime - timeRange.startTime, { expanded: !!fillParent }),
+				renderBucketMs(timeRange),
 				downsampleAggregator,
 			);
 		},
-		[records, perNode, effective, compute, timeRange, fillParent, downsampleAggregator],
+		[records, perNode, effective, compute, timeRange, downsampleAggregator],
 	);
 
 	const { isActive, handleLegendClick } = useNodeSelection(nodes);

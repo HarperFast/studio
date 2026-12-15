@@ -321,17 +321,36 @@ export function computeEmptyCause(
 
 /** Assemble a `TableSizeDerived` from raw records + current time range.
  *  `alignMs` — see computeBucketMs; StorageTab passes the tab's bucketMs so
- *  the trend's bucket grid coincides with the metric panels'. */
-export function buildDerived(raw: TableSizeRecord[], range: TimeRange, alignMs?: number): TableSizeDerived {
+ *  the trend's bucket grid coincides with the metric panels'.
+ *
+ *  `newest` — raw rows from the window's newest stretch, when Harper averaged
+ *  `raw` into buckets (useNewestRows). They feed only the snapshot, which
+ *  takes each table's newest row: a raw row there postdates the start of the
+ *  bucket it falls in, so it wins over that bucket's average, and a table with
+ *  no row in the stretch keeps its newest bucket. Only tables `raw` has are
+ *  read, so the snapshot's totals and stacks cover the same tables. The trend,
+ *  ranking and default selection stay on `raw`. */
+export function buildDerived(
+	raw: TableSizeRecord[],
+	range: TimeRange,
+	alignMs?: number,
+	newest?: TableSizeRecord[],
+): TableSizeDerived {
 	const normalized = dedupRecords(normalizeRecords(raw));
 	const { tableSet, hasOther, otherMembers } = computeTableSet(normalized);
-	const byNode = computeSnapshot(normalized, tableSet, hasOther);
+	let fresh: NormalizedRecord[] = [];
+	if (newest && newest.length > 0) {
+		const known = new Set(normalized.map((r) => r.tableKey));
+		fresh = normalizeRecords(newest).filter((r) => known.has(r.tableKey));
+	}
+	const byNode = computeSnapshot(fresh.length > 0 ? [...normalized, ...fresh] : normalized, tableSet, hasOther);
 	const trend = computeTrendFactory(normalized, range, alignMs);
 	const emptyCause = computeEmptyCause(raw.length, tableSet, hasOther);
 
 	// Content signature: window + a cheap digest of the raw input.
-	const maxId = raw.reduce((m, r) => (r.id > m ? r.id : m), 0);
-	const signature = `${range.startTime}:${range.endTime}:${raw.length}:${maxId}`;
+	const maxId = (rows: TableSizeRecord[]) => rows.reduce((m, r) => (r.id > m ? r.id : m), 0);
+	const signature = `${range.startTime}:${range.endTime}:${raw.length}:${maxId(raw)}`
+		+ (newest ? `:${newest.length}:${maxId(newest)}` : '');
 
 	return {
 		snapshot: { byNode, tableSet, hasOther, otherMembers },

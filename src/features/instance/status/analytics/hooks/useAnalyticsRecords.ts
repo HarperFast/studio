@@ -14,9 +14,11 @@ export interface UseAnalyticsRecordsArgs {
 	 *  `missingFields`, which the renderer can use to show a precise empty
 	 *  state instead of a blank chart. */
 	requiredFields?: readonly string[];
-	/** Hint to Harper for the desired bucket size in ms. Honored when the
-	 *  server supports it; otherwise it's a client-side soft cap row guard. */
+	/** Sent to Harper as `bucket_ms`; Harper before 5.5 ignores it. */
 	bucketMs?: number;
+	enabled?: boolean;
+	/** A failure the caller already falls back from: no toast, no RUM error. */
+	optional?: boolean;
 }
 
 export interface UseAnalyticsRecordsResult {
@@ -36,6 +38,7 @@ export interface UseAnalyticsRecordsResult {
 	 *  pair `data` with the requested window (CSV export filenames,
 	 *  previous-vs-current deltas) must gate on this. */
 	isPlaceholderData: boolean;
+	isSuccess: boolean;
 	refetch: () => void;
 }
 
@@ -47,8 +50,9 @@ const RESERVED = new Set(['time', 'node']);
 const EMPTY: readonly AnalyticsDataPoint[] = Object.freeze([]);
 
 /** Adapter from studio's `get_analytics` operation to the analytics-viz spec
- *  pipeline. Passes rows through verbatim and exposes a schema-drift signal so
- *  callers can render an explicit "field unavailable" state.
+ *  pipeline. Passes rows through as getRawAnalytics returns them and exposes a
+ *  schema-drift signal so callers can render an explicit "field unavailable"
+ *  state.
  *
  *  This hook never polls: a `[startTime, endTime]` window is a fixed snapshot
  *  (it participates in the query key), so re-fetching it can only return the
@@ -64,6 +68,8 @@ export function useAnalyticsRecords({
 	instanceParams,
 	requiredFields,
 	bucketMs,
+	enabled = true,
+	optional = false,
 }: UseAnalyticsRecordsArgs): UseAnalyticsRecordsResult {
 	const queryOpts = getRawAnalyticsQueryOptions({
 		metric,
@@ -76,6 +82,8 @@ export function useAnalyticsRecords({
 
 	const query = useQuery({
 		...queryOpts,
+		enabled,
+		...(optional ? { meta: { quietErrors: true } } : {}),
 		// A fixed window's data is effectively immutable (Harper may still be
 		// aggregating the newest bucket, but the next window slide re-fetches
 		// it anyway), so never treat a cached window as stale — remounts and
@@ -139,6 +147,7 @@ export function useAnalyticsRecords({
 		fieldKeys,
 		missingFields,
 		isPlaceholderData: query.isPlaceholderData,
+		isSuccess: query.isSuccess,
 		refetch: query.refetch,
 	};
 }

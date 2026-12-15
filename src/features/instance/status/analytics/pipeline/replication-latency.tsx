@@ -1,3 +1,4 @@
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import { type JSX, useMemo, useRef, useState } from 'react';
 import { HeatmapDrilldownDialog } from '../components/HeatmapDrilldownDialog';
 import { useRovingRadioGroup } from '../hooks/useRovingRadioGroup';
@@ -107,7 +108,7 @@ function parseRecords(
 		}
 		const v = (r as Record<string, unknown>)[quantileField];
 		const value = typeof v === 'number' ? v : NaN;
-		const count = typeof r.count === 'number' ? r.count : 0;
+		const count = (typeof r.count === 'number' ? r.count : 0) * foldedRowCount(r);
 		if (!Number.isFinite(value)) {
 			missingValueCount++;
 			continue;
