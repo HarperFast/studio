@@ -5,6 +5,7 @@
 // emits SeriesData; this component handles all the chip/node UI plus
 // the path-discovery + viewMode threading.
 
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import { useMemo, useState } from 'react';
 import { NodeLegend } from '../charts/NodeLegend';
 import { renderBucketMs } from '../context/timePresets';
@@ -61,7 +62,7 @@ export function PerPathRateRenderer({
 			const path = (r as Record<string, unknown>).path;
 			if (typeof path !== 'string') { continue; }
 			const c = (r as Record<string, unknown>).count;
-			const count = typeof c === 'number' && Number.isFinite(c) ? c : 0;
+			const count = (typeof c === 'number' && Number.isFinite(c) ? c : 0) * foldedRowCount(r as AnalyticsDataPoint);
 			totals.set(path, (totals.get(path) ?? 0) + count);
 		}
 		return [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);

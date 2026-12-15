@@ -78,6 +78,7 @@ export function useKpiTileData(def: KpiTileDef): KpiTileData {
 		bucketMs,
 		instanceParams,
 		windowRows: current.data,
+		windowRowsSettled: !current.isPlaceholderData,
 	});
 
 	const sparkPoints = useMemo<KpiPoint[]>(() => {

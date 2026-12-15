@@ -47,8 +47,7 @@ describe('TimeRangePicker', () => {
 	});
 
 	it('shows the range and the resolution on their own collapsed triggers', () => {
-		// The resolution is visible before opening either dropdown (#1590), now
-		// on a control of its own rather than under the range.
+		// The resolution is visible before opening either dropdown (#1590).
 		render(
 			<AnalyticsTestWrapper>
 				<TimeRangePicker

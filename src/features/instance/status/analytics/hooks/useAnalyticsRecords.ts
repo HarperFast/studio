@@ -14,10 +14,8 @@ export interface UseAnalyticsRecordsArgs {
 	 *  `missingFields`, which the renderer can use to show a precise empty
 	 *  state instead of a blank chart. */
 	requiredFields?: readonly string[];
-	/** Hint to Harper for the desired bucket size in ms. Honored when the
-	 *  server supports it; otherwise it's a client-side soft cap row guard. */
+	/** Sent to Harper as `bucket_ms`; Harper before 5.5 ignores it. */
 	bucketMs?: number;
-	/** When false the query does not run; defaults to true. */
 	enabled?: boolean;
 }
 
@@ -49,8 +47,9 @@ const RESERVED = new Set(['time', 'node']);
 const EMPTY: readonly AnalyticsDataPoint[] = Object.freeze([]);
 
 /** Adapter from studio's `get_analytics` operation to the analytics-viz spec
- *  pipeline. Passes rows through verbatim and exposes a schema-drift signal so
- *  callers can render an explicit "field unavailable" state.
+ *  pipeline. Passes rows through as getRawAnalytics returns them and exposes a
+ *  schema-drift signal so callers can render an explicit "field unavailable"
+ *  state.
  *
  *  This hook never polls: a `[startTime, endTime]` window is a fixed snapshot
  *  (it participates in the query key), so re-fetching it can only return the

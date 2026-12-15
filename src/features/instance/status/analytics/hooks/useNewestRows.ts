@@ -1,6 +1,6 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { isBucketedRow } from '@/integrations/api/instance/status/getAnalytics';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { AnalyticsDataPoint, TimeRange } from '../types/analytics';
 import { useAnalyticsRecords } from './useAnalyticsRecords';
 
@@ -34,15 +34,16 @@ export function newestRowsSpan(window: TimeRange, bucketMs: number): TimeRange {
 	return { startTime: Math.max(window.startTime, window.endTime - span), endTime: window.endTime };
 }
 
-export interface NewestRows {
+interface NewestRows {
 	/** Raw rows from `span`, or null when the window's own rows already hold the
 	 *  newest readings, while the first fetch is in flight, or when it failed.
 	 *  On null the caller reads its window rows, as it would on older Harper.
 	 *  Empty when nothing was recorded in `span`: the caller then falls back
 	 *  to the newest bucket the same way. */
 	rows: AnalyticsDataPoint[] | null;
-	/** The first fetch is in flight: show a skeleton rather than the newest
-	 *  bucket's average, which would change once the rows arrive. */
+	/** The fetch for this instance and bucket has not returned yet: show a
+	 *  skeleton rather than the newest bucket's average, which would change
+	 *  once the rows arrive. */
 	isLoading: boolean;
 	span: TimeRange;
 }
@@ -51,21 +52,35 @@ export interface NewestRows {
  *  Runs only when `windowRows` show folding, so on older Harper (and for 1
  *  minute buckets) it adds no request. Otherwise it is one small POST per
  *  window slide, sharing the analytics query-key prefix, so StatusTabs'
- *  in-flight refresh guard covers it. */
+ *  in-flight refresh guard covers it.
+ *
+ *  Both reads keep the previous window's rows while the next one loads. Those
+ *  rows decide nothing for another instance or bucket size (rows bucketed at
+ *  1 hour still show folding while the 1 minute window is on its way), so
+ *  until the new window settles this returns its last result, which matches
+ *  the previous window the caller is still drawing. */
 export function useNewestRows({
 	metric,
 	window,
 	bucketMs,
 	instanceParams,
 	windowRows,
+	windowRowsSettled,
 }: {
 	metric: string;
 	window: TimeRange;
 	bucketMs: number;
 	instanceParams: InstanceClientIdConfig & InstanceTypeConfig;
 	windowRows: readonly AnalyticsDataPoint[];
+	/** False while `windowRows` are a previous window's placeholder. */
+	windowRowsSettled: boolean;
 }): NewestRows {
-	const needed = useMemo(() => hasFoldedRows(windowRows, bucketMs), [windowRows, bucketMs]);
+	const scope = `${String(instanceParams.entityId)}:${bucketMs}`;
+	const folded = useMemo(() => hasFoldedRows(windowRows, bucketMs), [windowRows, bucketMs]);
+	const decision = useRef<{ scope: string; needed: boolean } | null>(null);
+	if (windowRowsSettled) { decision.current = { scope, needed: folded }; }
+	const decided = decision.current?.scope === scope;
+	const needed = decided && (decision.current?.needed ?? false);
 	// Memoized so consumers can key their own memos on `span`.
 	const span = useMemo(
 		() => newestRowsSpan({ startTime: window.startTime, endTime: window.endTime }, bucketMs),
@@ -78,7 +93,18 @@ export function useNewestRows({
 		instanceParams,
 		enabled: needed,
 	});
-	if (!needed || newest.isError) { return { rows: null, isLoading: false, span }; }
-	if (newest.isLoading) { return { rows: null, isLoading: true, span }; }
-	return { rows: newest.data, isLoading: false, span };
+	const settledScope = useRef<string | null>(null);
+	const last = useRef<NewestRows | null>(null);
+	if (!decided) { return last.current ?? { rows: null, isLoading: false, span }; }
+	if (needed && !newest.isLoading && !newest.isError && !newest.isPlaceholderData) { settledScope.current = scope; }
+	let result: NewestRows;
+	if (!needed || newest.isError) {
+		result = { rows: null, isLoading: false, span };
+	} else if (newest.isLoading || (newest.isPlaceholderData && settledScope.current !== scope)) {
+		result = { rows: null, isLoading: true, span };
+	} else {
+		result = { rows: newest.data, isLoading: false, span };
+	}
+	last.current = result;
+	return result;
 }

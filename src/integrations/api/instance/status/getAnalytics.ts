@@ -1,11 +1,13 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { BUCKET_SIZES } from '@/features/instance/status/analytics/context/timePresets';
 import type { AnalyticsDataPoint } from '@/features/instance/status/analytics/types/analytics';
 import { queryOptions } from '@tanstack/react-query';
 
-// Analytics query feeding the spec-driven pipeline. Returns rows verbatim
-// (typed as AnalyticsDataPoint) so each spec's own `timestamp:` field decides
-// which column drives the x-axis. Query key is instance-scoped so cross-instance
-// studio tabs don't collide in React Query's cache.
+// Analytics query feeding the spec-driven pipeline. Returns rows as Harper sent
+// them, except that a row Harper bucketed moves to its bucket's start
+// (placeBucketedRows); each spec's own `timestamp:` field decides which column
+// drives the x-axis. Query key is instance-scoped so cross-instance studio tabs
+// don't collide in React Query's cache.
 
 export interface AnalyticsCondition {
 	attribute: string;
@@ -35,11 +37,10 @@ interface GetRawAnalyticsParams {
 	bucketMs?: number;
 }
 
-/** Worst-case row payload before we cap. With 5 nodes × 50 tables × 30d × 1m
- *  buckets we'd exceed this in seconds. The cap is a defensive truncation —
- *  the user sees a banner explaining that the window was widened past the
- *  server's downsampling capability. */
-const MAX_ROWS = 50_000;
+/** Most rows one query keeps. A bucketed response over it is fetched again at
+ *  a coarser bucket, so the whole window still shows; Harper before 5.5
+ *  returns raw rows whatever the bucket, and those keep only the newest. */
+export const MAX_ROWS = 50_000;
 
 export const ANALYTICS_QUERY_KEY_PREFIX = 'get_analytics_raw' as const;
 
@@ -77,6 +78,24 @@ export function isBucketedRow(row: AnalyticsDataPoint, bucketMs: number): boolea
 		&& row.id % bucketMs === 0;
 }
 
+/** Stored rows that `row` stands for: `bucketRows` when Harper bucketed it,
+ *  otherwise 1. A bucketed row is the mean of those rows, so its per-period
+ *  `count` or `total` times this is the bucket's total: the weight a
+ *  count-weighted mean, an error ratio or a confidence gate needs. A rate,
+ *  the mean over `period`, needs no weight. */
+export function foldedRowCount(row: AnalyticsDataPoint): number {
+	const rows = row.bucketRows;
+	return typeof rows === 'number' && Number.isFinite(rows) && rows > 0 ? rows : 1;
+}
+
+/** Bucket to fetch again at when `rowCount` bucketed rows overflow MAX_ROWS:
+ *  rows scale with the number of buckets, and a multiple of `bucketMs` keeps
+ *  every row on the lattice the charts draw at `bucketMs`. */
+export function coarserBucketMs(bucketMs: number, rowCount: number): number {
+	const needed = bucketMs * Math.ceil(rowCount / MAX_ROWS);
+	return BUCKET_SIZES.find((size) => size >= needed && size % bucketMs === 0) ?? needed;
+}
+
 /**
  * Moves each row Harper bucketed to its bucket's start.
  *
@@ -110,22 +129,36 @@ export async function getRawAnalytics({
 	if (conditions && conditions.length > 0) {
 		req.conditions = conditions;
 	}
-	if (bucketMs && bucketMs > 0) {
-		req.bucket_ms = bucketMs;
+	const post = async (bucket: number | undefined) => {
+		const body = bucket ? { ...req, bucket_ms: bucket } : req;
+		const { data } = await instanceParams.instanceClient.post<AnalyticsDataPoint[]>('/', body);
+		return data;
+	};
+	let bucket = bucketMs && bucketMs > 0 ? bucketMs : undefined;
+	let rows = await post(bucket);
+	const fetchedBucket = bucket;
+	if (fetchedBucket && rows.length > MAX_ROWS && rows.some((row) => isBucketedRow(row, fetchedBucket))) {
+		bucket = coarserBucketMs(fetchedBucket, rows.length);
+		console.warn('[analytics] response exceeded row cap; fetching a coarser bucket', {
+			metric,
+			rows: rows.length,
+			cap: MAX_ROWS,
+			bucketMs: fetchedBucket,
+			coarserBucketMs: bucket,
+		});
+		rows = await post(bucket);
 	}
-	const { data: response } = await instanceParams.instanceClient.post<AnalyticsDataPoint[]>('/', req);
-	const data = req.bucket_ms ? placeBucketedRows(response, req.bucket_ms) : response;
-	if (data.length > MAX_ROWS) {
+	if (rows.length > MAX_ROWS) {
 		// Tail-keep: Harper returns ascending-time, so trimming the head
 		// preserves the most-recent buckets the user actually cares
 		// about and drops the oldest.
 		console.warn('[analytics] response exceeded row cap; truncating oldest', {
 			metric,
-			rows: data.length,
+			rows: rows.length,
 			cap: MAX_ROWS,
-			dropped: data.length - MAX_ROWS,
+			dropped: rows.length - MAX_ROWS,
 		});
-		return data.slice(-MAX_ROWS);
+		rows = rows.slice(-MAX_ROWS);
 	}
-	return data;
+	return bucket ? placeBucketedRows(rows, bucket) : rows;
 }

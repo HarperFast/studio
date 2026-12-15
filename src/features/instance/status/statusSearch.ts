@@ -54,9 +54,12 @@ export const STATUS_SEARCH_DEFAULTS: StatusSearch = {
 };
 
 /** Parses a ms search param. `Number('')` is 0, which would silently match an
- *  "Off" or "default" option — treat an empty string like a missing param. */
+ *  "Off" or "default" option — treat an empty string like a missing param.
+ *  The router parses JSON, so a hand-made link can hold any value; only a
+ *  number or a numeric string is read, since `Number()` of an object can throw. */
 function msParam(value: unknown): number {
-	return value === '' ? Number.NaN : Number(value);
+	if (typeof value === 'number') { return value; }
+	return typeof value === 'string' && value !== '' ? Number(value) : Number.NaN;
 }
 
 function refreshOption(value: unknown, fallback: number): number {

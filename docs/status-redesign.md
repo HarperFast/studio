@@ -6,7 +6,7 @@ The instance Status tab is a spec-driven analytics dashboard built on top of Har
 
 `Health → Traffic → Requests → Database → Replication → Storage → Overview → Jobs` (Health is the default landing tab).
 
-Tab + time-range state is mirrored to `?tab=&range=&refresh=&jobsRefresh=` so URLs are shareable. Below `md` the tab strip collapses to a `Select`. The time-range picker is a sticky sub-toolbar inside each chart tab (hidden on Overview and Jobs, which has its own toolbar).
+Tab, time range and resolution are mirrored to `?tab=&range=&bucket=&refresh=&jobsRefresh=` so URLs are shareable; `bucket` is left out at the range's default and resets when the range changes. Below `md` the tab strip collapses to a `Select`. The time-range picker is a sticky sub-toolbar inside each chart tab (hidden on Overview and Jobs, which has its own toolbar).
 
 ## Data Path
 
@@ -14,15 +14,16 @@ All analytics data flows through one query:
 
 - **Transport:** `instanceClient.post('/', { operation: 'get_analytics', metric, start_time, end_time, conditions?, bucket_ms? })`. **No SQL, no new endpoints.**
 - **Query options:** `getRawAnalyticsQueryOptions` in `src/integrations/api/instance/status/getAnalytics.ts`. Query key is instance-scoped: `[ANALYTICS_QUERY_KEY_PREFIX, instanceId, metric, startTime, endTime, bucketMs, conditions]`.
-- **Adapter:** `useAnalyticsRecords` in `src/features/instance/status/analytics/hooks/`. Passes rows through verbatim (each spec's `timestamp:` field decides which column drives the x-axis), surfaces a `missingFields` schema-drift signal, and applies per-spec startup jitter so concurrent specs don't refire in lockstep.
+- **Resolution:** the time-range picker offers each range the bucket sizes that draw 24 to 720 points (`resolutions` in `timePresets.ts`), sent as `bucket_ms`. Harper 5.5 and later fold rows to it (HarperFast/harper#5181): one mean row per bucket, node and series, with `bucketRows` counting the rows folded. `getRawAnalytics` places those rows at their bucket's start, and `foldedRowCount` turns a mean `count` back into a total wherever a count weighs something. Headlines that read "now" (KPI tiles, the table-size snapshot) fetch the newest stretch raw (`useNewestRows`), since the newest bucket is an average.
+- **Adapter:** `useAnalyticsRecords` in `src/features/instance/status/analytics/hooks/`. Passes rows through as the adapter returns them (each spec's `timestamp:` field decides which column drives the x-axis), surfaces a `missingFields` schema-drift signal, and applies per-spec startup jitter so concurrent specs don't refire in lockstep.
 - **Capability probe:** `useAnalyticsCapability` runs one cheap probe per instance on mount. While loading, the Status tab shows an inline message; on error, it surfaces an "analytics unavailable" message (no legacy fallback).
-- **Cap:** server responses larger than 50 000 rows are tail-truncated client-side with a console warning.
+- **Cap:** a bucketed response over 50 000 rows is fetched again at a coarser bucket; a raw one (Harper before 5.5) keeps its newest 50 000 rows. Both log a console warning.
 
 ## Jobs tab
 
 Jobs lists Harper's background jobs (CSV/S3 loads, exports, bulk deletes, backups) from `search_jobs_by_start_date` — `src/features/instance/status/jobs/` plus `src/integrations/api/instance/status/searchJobs.ts`. It reads no `get_analytics`, so like Overview it sits in `ANALYTICS_FREE_TABS` in `StatusTabs.tsx`: the capability probe neither gates its body nor redirects a `?tab=jobs` deep link.
 
-- **Its own poll, not the window tick.** The analytics tick bakes `[start, end]` into every key; Jobs keys on the window _width_ and computes the bounds in the query function, polling with `pollUnlessForbidden(jobsRefresh)` so a 403 stops the timer. It shares the `range` search param and the option lists, but not `TimeRangePicker`, whose resolution sub-label and freshness stamp describe analytics queries only. The StatusTabs tick keeps running on Jobs on purpose: stopping it would leave the charts on a stale window when the user switches back.
+- **Its own poll, not the window tick.** The analytics tick bakes `[start, end]` into every key; Jobs keys on the window _width_ and computes the bounds in the query function, polling with `pollUnlessForbidden(jobsRefresh)` so a 403 stops the timer. It shares the `range` search param and the option lists, but not `TimeRangePicker`, whose resolution picker and freshness stamp describe analytics queries only. The StatusTabs tick keeps running on Jobs on purpose: stopping it would leave the charts on a stale window when the user switches back.
 - **Auto-refresh off by default, in its own param.** Each poll makes Harper run an unlimited `select * from system.hdb_job` over the window (harper `server/jobs/jobs.ts`), so Jobs fetches when it opens and on Refresh now, and polls only on an interval picked for it — not on refocus or reconnect either while off. That interval is `jobsRefresh`, not the charts' `refresh`: one value cannot default to 60s on the charts and to off on Jobs without a tab switch either starting Jobs polling or resetting the charts' choice. Every navigation carries both unchanged. Push updates are HarperFast/harper#3179.
 - **Unbounded by the server.** The operation takes no limit or cursor, so every poll fetches the whole window. Jobs therefore offers windows up to 7 days (a `range=30d` link reads as 7 days there), and renders at most `MAX_RENDERED_JOBS` of the newest rows, saying how many it held back.
 - **Per node.** `hdb_job` is a non-replicating system table (harper `resources/databases.ts`), so a cluster route lists the jobs of whichever node its request reached, and says so.

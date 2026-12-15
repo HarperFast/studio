@@ -327,8 +327,9 @@ export function computeEmptyCause(
  *  `raw` into buckets (useNewestRows). They feed only the snapshot, which
  *  takes each table's newest row: a raw row there postdates the start of the
  *  bucket it falls in, so it wins over that bucket's average, and a table with
- *  no row in the stretch keeps its newest bucket. The trend, ranking and
- *  default selection stay on `raw`. */
+ *  no row in the stretch keeps its newest bucket. Only tables `raw` has are
+ *  read, so the snapshot's totals and stacks cover the same tables. The trend,
+ *  ranking and default selection stay on `raw`. */
 export function buildDerived(
 	raw: TableSizeRecord[],
 	range: TimeRange,
@@ -337,14 +338,13 @@ export function buildDerived(
 ): TableSizeDerived {
 	const normalized = dedupRecords(normalizeRecords(raw));
 	const { tableSet, hasOther, otherMembers } = computeTableSet(normalized);
-	const snapshotRecords = newest && newest.length > 0
-		? dedupRecords(normalizeRecords([...raw, ...newest]))
-		: normalized;
-	const byNode = computeSnapshot(snapshotRecords, tableSet, hasOther);
+	const known = new Set(normalized.map((r) => r.tableKey));
+	const fresh = newest && newest.length > 0 ? normalizeRecords(newest).filter((r) => known.has(r.tableKey)) : [];
+	const byNode = computeSnapshot(fresh.length > 0 ? [...normalized, ...fresh] : normalized, tableSet, hasOther);
 	const trend = computeTrendFactory(normalized, range, alignMs);
 	const emptyCause = computeEmptyCause(raw.length, tableSet, hasOther);
 
-	// Content signature: window + a cheap digest of the raw and newest input.
+	// Content signature: window + a cheap digest of the raw input.
 	const maxId = (rows: TableSizeRecord[]) => rows.reduce((m, r) => (r.id > m ? r.id : m), 0);
 	const signature = `${range.startTime}:${range.endTime}:${raw.length}:${maxId(raw)}`
 		+ (newest ? `:${newest.length}:${maxId(newest)}` : '');

@@ -24,6 +24,15 @@ describe('validateStatusSearch', () => {
 		expect(validateStatusSearch({ range: '7d', bucket: '' }).bucket).toBe(0);
 	});
 
+	it('reads anything but a number or a numeric string as a missing value', () => {
+		// The router parses search params as JSON, so a hand-made link can carry
+		// an object whose toString is not callable; Number() of it throws.
+		const hostile = { toString: null, valueOf: null };
+		expect(validateStatusSearch({ range: '7d', bucket: hostile }).bucket).toBe(0);
+		expect(validateStatusSearch({ range: '7d', refresh: hostile }).refresh).toBe(STATUS_SEARCH_DEFAULTS.refresh);
+		expect(validateStatusSearch({ range: '7d', bucket: [900_000] }).bucket).toBe(0);
+	});
+
 	it("stores the range's default bucket as 0, so it stays out of the URL", () => {
 		expect(validateStatusSearch({ range: '7d', bucket: 3_600_000 }).bucket).toBe(0);
 	});

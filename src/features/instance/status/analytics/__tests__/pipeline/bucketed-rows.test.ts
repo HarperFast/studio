@@ -9,12 +9,15 @@
 import { placeBucketedRows } from '@/integrations/api/instance/status/getAnalytics';
 import { describe, expect, it } from 'vitest';
 import { getPreset } from '../../context/timePresets';
+import { recomputeErrorRate } from '../../pipeline/derived/error-rate';
 import { runPipeline } from '../../pipeline/pipeline';
+import { aggregateReplicationMatrix } from '../../pipeline/replication-latency';
 import { wrapperMetrics } from '../../pipeline/wrapperMetrics';
 import type { AnalyticsDataPoint, TimeRange } from '../../types/analytics';
 
 const connectionsSpec = wrapperMetrics['connections'].spec;
 const MIN = 60_000;
+const HOUR_MS = 60 * MIN;
 
 const preset = getPreset('7d');
 const BUCKET = preset.bucketMs;
@@ -91,5 +94,66 @@ describe('placeBucketedRows', () => {
 	it('does not move a row whose id is off the requested bucket', () => {
 		const row = { id: 2 * BUCKET + MIN, time: 2 * BUCKET + 2 * MIN, node: 'a', bucketRows: 1 };
 		expect(placeBucketedRows([row], BUCKET)[0].time).toBe(row.time);
+	});
+});
+
+// A bucketed row is the mean of the rows it folded, so its `count` is a
+// per-period average. Wherever a count weighs one row against another it has to
+// be scaled back by `bucketRows`, or a node that reported for one minute of a
+// bucket weighs as much as one that reported for all of it.
+describe('counts in rows Harper bucketed', () => {
+	const T = 4 * 60 * MIN;
+	const fullHour = { id: T, time: T, node: 'a', period: MIN, bucketRows: 60 };
+	const oneMinute = { id: T, time: T, node: 'b', period: MIN, bucketRows: 1 };
+
+	it('weigh each node by the rows it folded in a count-weighted mean', () => {
+		const rows = [
+			{ ...fullHour, path: '/a', count: 10, p95: 100 },
+			{ ...oneMinute, path: '/a', count: 10, p95: 500 },
+		];
+		const [point] = runPipeline(wrapperMetrics['duration'].spec, rows, { startTime: 0, endTime: 2 * T }, [], {
+			snapToPeriod: true,
+		}).series.find((s) => s.key === '/a')!.points;
+		expect(point.y).toBeCloseTo((600 * 100 + 10 * 500) / 610, 6);
+		// 610 requests clear the confidence gate that 20 would not.
+		expect(point.count).toBe(610);
+	});
+
+	it('sum both sides of the error ratio as totals', () => {
+		const rows = [
+			{ ...fullHour, path: '/a', count: 100, total: 100 },
+			{ ...oneMinute, path: '/a', count: 100, total: 0 },
+		];
+		const [point] = recomputeErrorRate(rows, { startTime: 0, endTime: 2 * T }, []).series[0].points;
+		expect(point.y).toBeCloseTo(100 / 6100, 6);
+		expect(point.count).toBe(6100);
+	});
+
+	it('weigh replication latency by the rows each path folded', () => {
+		const rows = [
+			{ ...fullHour, node: 'dest', path: 'src.data.a', count: 10, p95: 100 },
+			{ ...oneMinute, node: 'dest', path: 'src.data.b', count: 10, p95: 500 },
+		];
+		const [cell] = aggregateReplicationMatrix(rows, ['src', 'dest']).cells;
+		expect(cell.value).toBeCloseTo((600 * 100 + 10 * 500) / 610, 6);
+		expect(cell.count).toBe(610);
+	});
+});
+
+describe('snapping to the reporting period', () => {
+	it('leaves a bucketed row at its bucket start', () => {
+		// A 10 minute period does not divide a 15 minute bucket: rounding would
+		// move the row to 20 minutes, off the lattice every other row is on.
+		const row = {
+			id: 15 * MIN,
+			time: 15 * MIN,
+			node: 'a',
+			type: 'mqtt',
+			connections: 5,
+			period: 10 * MIN,
+			bucketRows: 1,
+		};
+		const out = runPipeline(connectionsSpec, [row], { startTime: 0, endTime: HOUR_MS }, [], { snapToPeriod: true });
+		expect(out.series.find((s) => s.key === 'mqtt')!.points.map((p) => p.x)).toEqual([15 * MIN]);
 	});
 });

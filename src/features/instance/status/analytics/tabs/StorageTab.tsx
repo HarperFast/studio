@@ -61,7 +61,7 @@ export function StorageTab() {
 
 function TableSizePanels() {
 	const { timeRange, bucketMs, instanceParams } = useAnalyticsContext();
-	const { data, isLoading, isError } = useAnalyticsRecords({
+	const { data, isLoading, isError, isPlaceholderData } = useAnalyticsRecords({
 		metric: 'table-size',
 		startTime: timeRange.startTime,
 		endTime: timeRange.endTime,
@@ -78,6 +78,7 @@ function TableSizePanels() {
 		bucketMs,
 		instanceParams,
 		windowRows: data,
+		windowRowsSettled: !isPlaceholderData,
 	});
 	const newestRaw = useMemo(() => (newest.rows ? toTableSizeRecords(newest.rows) : undefined), [newest.rows]);
 	// bucketMs aligns the trend's bucket grid with the metric panels' so the

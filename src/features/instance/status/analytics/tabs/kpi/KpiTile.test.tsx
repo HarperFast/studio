@@ -351,7 +351,7 @@ describe('KpiTile on Harper that averages buckets', () => {
 			node: 'n1',
 			period: MIN,
 			path: '/a',
-			count: 100 * bucketRows,
+			count: 100,
 			p95: 30,
 			bucketRows,
 		};

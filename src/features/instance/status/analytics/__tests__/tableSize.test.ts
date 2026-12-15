@@ -485,6 +485,14 @@ describe('buildDerived with the newest raw rows (Harper that averages buckets)',
 		expect(withNewest.defaultSelection('bytes')).toBe(without.defaultSelection('bytes'));
 	});
 
+	it('ignores a table the window rows do not have, so totals match the stacks', () => {
+		// Created inside the newest stretch: no bucket, no rank, no stack.
+		const d = buildDerived(bucketed, range, H, [...newest, row('fresh', range.endTime - 60_000, 7_000)]);
+		const [n1] = d.snapshot.byNode;
+		expect(n1.stacks['d.fresh']).toBeUndefined();
+		expect(n1.total).toBe(85_000);
+	});
+
 	it('reads the buckets alone when the newest stretch is empty, and signs the newest rows', () => {
 		const empty = buildDerived(bucketed, range, H, []);
 		expect(empty.snapshot.byNode[0].stacks['d.grow']).toBe(30_000);

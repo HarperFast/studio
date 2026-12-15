@@ -35,6 +35,7 @@
 // shipped specs this is fine: replication-latency does not flow through
 // this pipeline, mqtt-traffic-* is sum/sum (associative). Revisit if a CWM
 // crossNode spec lands.
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import { renderBucketMs } from '../context/timePresets';
 import type {
 	Aggregator,
@@ -116,8 +117,10 @@ export function runPipeline(
  *  records arriving a few seconds before the boundary still group with
  *  their siblings on the *other* side — Math.floor produced zigzag
  *  aggregates because nodes reporting at e.g. 1:59:43, 2:00:03, 2:00:16
- *  would split across two buckets. */
+ *  would split across two buckets. A row Harper bucketed already sits on its
+ *  bucket's start, which a period that does not divide the bucket would move. */
 function snapToBucketTime(spec: MetricSpec, record: AnalyticsDataPoint, time: number): number {
+	if (typeof record.bucketRows === 'number') { return time; }
 	const period = resolvePeriod(spec, record);
 	return Math.round(time / period) * period;
 }
@@ -247,7 +250,7 @@ function runGroupBy(
 		const resolvedTime = resolvedTimes[i];
 		if (resolvedTime === null) { continue; }
 		const time = snapToPeriod ? snapToBucketTime(spec, r, resolvedTime) : resolvedTime;
-		const recordCount = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1;
+		const recordCount = (typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1) * foldedRowCount(r);
 		const node = typeof r.node === 'string' ? r.node : '_no_node';
 
 		dimTotals.set(dimVal, (dimTotals.get(dimVal) ?? 0) + recordCount);
@@ -441,7 +444,7 @@ function runFieldSpecs(
 			if (resolvedTime === null) { continue; }
 			const v = projectValue(spec, f, r);
 			if (v === null) { continue; }
-			const recordCount = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1;
+			const recordCount = (typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1) * foldedRowCount(r);
 			const node = typeof r.node === 'string' ? r.node : '_no_node';
 			const time = snapToPeriod ? snapToBucketTime(spec, r, resolvedTime) : resolvedTime;
 			let byNode = buckets.get(time);

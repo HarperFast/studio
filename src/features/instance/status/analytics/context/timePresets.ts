@@ -43,11 +43,10 @@ export const BUCKET_SIZES: readonly number[] = [
 ];
 
 /** Fewest and most points a resolution choice may draw per series. Below the
- *  minimum a chart is a handful of dots; above the maximum the payload grows
- *  past what a table-size panel on a large cluster can hold under the row cap
- *  (`getAnalytics`' `MAX_ROWS`), and Harper before 5.5 returns every stored
- *  row whatever the choice. 720 is what the 30 d range drew in the expanded
- *  dialog before the choice existed. */
+ *  minimum a chart is a handful of dots. 720 is what the 30 d range drew in the
+ *  expanded dialog before the choice existed; past it the response grows with
+ *  little to show for it. A metric with many series can still pass
+ *  `getAnalytics`' `MAX_ROWS` below it, and is then fetched coarser. */
 export const RESOLUTION_POINT_LIMITS = { min: 24, max: 720 } as const;
 
 function resolutionsFor(durationMs: number): number[] {
