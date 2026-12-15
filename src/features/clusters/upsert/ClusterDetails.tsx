@@ -185,8 +185,7 @@ export function ClusterDetails({
 		selectedDeployment,
 		selectedPerformance,
 	]);
-	// An edit offers the labels of the types it may move to that hold a tier it may pick, and the one showing so the
-	// picker can leave it; every label while the form holds a type it can't, so the customer can move it back.
+	// Every label while the form holds a type the cluster can't move to, so the customer can move it back.
 	const availableDeploymentTypes = useMemo(() => {
 		const labels = Object.keys(deploymentToPerformanceToPlan).sort();
 		if (!clusterId || deploymentMoved || !currentDeployment) { return labels; }
@@ -243,7 +242,7 @@ export function ClusterDetails({
 	const editsPlans = !!clusterId && mode !== 'version';
 	const movesHosting = editsPlans && !!currentDeployment && !!selectedPlan
 		&& selectedPlan.deploymentType !== currentDeployment.deploymentType && !deploymentMoved;
-	const smallerPlan = editsPlans && isSmallerPlan(currentPlans, selectedPlan);
+	const smallerPlan = editsPlans && !deploymentMoved && isSmallerPlan(currentPlans, selectedPlan);
 	const selectedVersion = form.watch('version');
 	const versionsHeldBackByRecordLocks = recordLocksOn
 		&& !!harperVersions?.value?.some(version => !supportsRecordLocks(version.version));
@@ -457,7 +456,7 @@ export function ClusterDetails({
 							{smallerPlan && (
 								<p role="status" className="col-span-3 text-sm text-muted-foreground md:col-span-6">
 									This is a smaller plan. The update is refused unless every instance's data fits in 80% of its storage.
-									The cluster moves to it right away, and the lower price starts at your next renewal.
+									The cluster moves to it right away, and its price starts at your next renewal.
 								</p>
 							)}
 

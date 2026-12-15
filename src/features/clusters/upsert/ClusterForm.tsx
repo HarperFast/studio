@@ -68,7 +68,6 @@ interface PlanRoom {
 interface ClusterFormProps {
 	alreadyUsingFree: boolean;
 	clusterId?: string;
-	/** The regions the cluster being edited runs in now, as central manager matches them; empty when creating. */
 	defaultValues: UpsertClusterSchemaType;
 	deploymentToPerformanceToPlan: Record<string, Record<string, SchemaPlan>>;
 	harperVersions: HarperVersionsResponse | undefined;
@@ -92,7 +91,6 @@ interface ClusterFormProps {
 	regionDefaultedByForm?: boolean;
 	/** What the cluster runs today — kept selectable even when its tier is otherwise not offered. */
 	currentPlanId?: string;
-	/** The hosted plans the cluster runs today, which a smaller choice is measured against. */
 	currentPlans?: SchemaPlan[];
 	/** The cluster's live grant when editing, so an unchanged free plan reads as the trial or comp it is. */
 	currentGrant?: ClusterGrant | null;
@@ -857,7 +855,6 @@ export function ClusterForm({
 		skipGtmWait?: boolean;
 		paidFrom?: Date;
 		paidStarted?: boolean;
-		/** The update central manager started, so the Scaling screen reports that one's outcome. */
 		workflowId?: string;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
@@ -902,16 +899,19 @@ export function ClusterForm({
 			});
 		}
 		form.reset();
-		toast.success(creating ? 'Cluster Created' : isSelfManaged ? 'Cluster Updated' : 'Cluster Update Started', {
+		const title = creating ? 'Cluster Created' : isSelfManaged ? 'Cluster Updated' : 'Cluster Update Started';
+		toast.success(title, {
 			id: toastId,
 			description: isSelfManaged
 				? undefined
 				: creating
 				? 'It is being provisioned now.'
+				: mode === 'version'
+				? 'Instances are upgraded one at a time.'
 				: 'Plans and billing change once the update completes.',
 			duration: 5_000,
 		});
-	}, [queryClient, router, navigate, organizationId, form]);
+	}, [queryClient, router, navigate, organizationId, form, mode]);
 
 	const executeChangesToCluster = useCallback(async () => {
 		if (submitInFlight.current) { return; }

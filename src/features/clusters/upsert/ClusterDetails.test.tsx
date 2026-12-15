@@ -462,7 +462,7 @@ describe('ClusterDetails — a smaller plan on edit', () => {
 			selectedPlan: MEDIUM,
 		});
 		expect(smallerPlanNote()?.textContent).toMatch(
-			/fits in 80% of its storage.*lower price starts at your next renewal/,
+			/fits in 80% of its storage.*its price starts at your next renewal/,
 		);
 	});
 

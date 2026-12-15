@@ -27,8 +27,9 @@ So neither the Scaling screen nor [`ClusterWorkflowNotice`](components/ClusterWo
 from the cluster:
 
 - **Scaling** is not done while a workflow holds the cluster. The edit form passes the id of the workflow it started
-  (`?workflow=`), and an `UNDONE` read of that one is the failure. Without the id, or on a central manager that returns
-  none, the instance rule above decides alone.
+  (`?workflow=`), and an `UNDONE` read of that one is the failure; a read of it that fails is reported as unknown,
+  never as done. Without the id the cluster's last workflow is read instead, and on a central manager that has none
+  the instance rule above decides alone.
 - **The notice** reports an `UNDONE` update until it is dismissed (per workflow id, in `localStorage`). It says nothing
   for `ABANDONED`: staff can abandon an update after its plans applied, and the customer read doesn't say which.
 - **A domain change** that fails on an instance keeps the new list and leaves that instance `FAILED`. The notice shows

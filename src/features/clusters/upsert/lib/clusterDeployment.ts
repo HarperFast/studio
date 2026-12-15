@@ -50,7 +50,7 @@ export function reachableDeploymentTypes(deploymentType: string, regionSetFrozen
 	return HOSTED_TYPES.includes(deploymentType) && !regionSetFrozen ? HOSTED_TYPES : [deploymentType];
 }
 
-/** A move central manager refuses: to or from self-hosted, or onto a label the catalogue lacks. */
+/** Central manager refuses a move to or from self-hosted; a label the catalogue lacks names no plan to move to. */
 export function refusedDeploymentMove(
 	current: ClusterDeployment | null,
 	deploymentDescription: string,

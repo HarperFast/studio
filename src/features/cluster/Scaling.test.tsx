@@ -47,10 +47,14 @@ vi.mock('@/features/clusters/components/ClusterCardAction', () => ({
 let clusterStatus = 'UPDATING';
 let clusterWorkflowId: string | null = null;
 let lastWorkflow: Record<string, unknown> | null = null;
+let workflowReadFails = false;
 vi.mock('./queries/clusterWorkflow', () => ({
 	latestClusterWorkflowQueryOptions: (clusterId: string, heldBy: string | null | undefined) => ({
 		queryKey: ['cluster-workflow', clusterId, heldBy ?? '', lastWorkflow?.id, lastWorkflow?.status],
-		queryFn: async () => lastWorkflow,
+		queryFn: async () => {
+			if (workflowReadFails) { throw new Error('500'); }
+			return lastWorkflow;
+		},
 		retry: false,
 	}),
 }));
@@ -99,6 +103,7 @@ beforeEach(() => {
 	clusterStatus = 'UPDATING';
 	clusterWorkflowId = null;
 	lastWorkflow = null;
+	workflowReadFails = false;
 	clusterGrant = null;
 	conversionState = null;
 	clusterInstances = [];
@@ -278,6 +283,25 @@ describe('Scaling an update central manager runs in the background', () => {
 		mount();
 		await waitFor(() => screen.getByText('All done!'));
 		expect(screen.queryByText("Your cluster's update didn't complete")).toBeNull();
+	});
+
+	it('does not call it done when the outcome of the update it was opened for can’t be read', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		workflowReadFails = true;
+		mount();
+		await waitFor(() => screen.getByText("We couldn't check how your update ended"));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('says an upgrade that was undone didn’t finish, and points at Version', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		lastWorkflow = { ...scale('UNDONE'), type: 'UPDATE_HARPER_VERSION' };
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's upgrade didn't finish"));
+		expect(screen.getByRole('link', { name: 'Open Version' }).getAttribute('href')).toBe('/org-1/clu-1/edit/version');
 	});
 
 	it('says a paused update needs our team, not that it is still going', async () => {
