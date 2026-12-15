@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { Cluster } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -155,6 +155,22 @@ describe('useScheduleSizeLock', () => {
 		).toBe('scale-down');
 		expect(await lockFor({ status: 'scaling-down', actions: nothingAllowed })).toBe('running');
 		expect(await lockFor({ status: 'failed', actions: nothingAllowed })).toBe('held');
+	});
+
+	it('counts every answer the read gives, the same answer again included', async () => {
+		get.mockResolvedValue({ data: scheduleRead() });
+		const client = new QueryClient();
+		function AnswersProbe() {
+			return <p data-testid="answers">{useScheduleSizeLock(cluster).answers}</p>;
+		}
+		render(
+			<QueryClientProvider client={client}>
+				<AnswersProbe />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('answers').textContent).toBe('1'));
+		await act(() => client.refetchQueries());
+		await waitFor(() => expect(screen.getByTestId('answers').textContent).toBe('2'));
 	});
 
 	it.each(['done', 'cancelled'])('lets go once the schedule is %s', async (status) => {

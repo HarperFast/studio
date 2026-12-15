@@ -5,26 +5,24 @@ import { readScaleScheduleRefusal } from '@/integrations/api/cluster/scaleSchedu
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { errorStatus } from '@/lib/errorStatus';
 import { deviceTimeZone, formatZonedDate } from '@/lib/zonedTime';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClockIcon } from 'lucide-react';
-import { scaleScheduleQueryOptions } from './queries';
+import { scaleScheduleQueryKey, scaleScheduleQueryOptions } from './queries';
 import { isScaleUpPending, SIZE_LOCK_TEXT, SizeLock, sizeLockOf } from './scheduleText';
 
 function schedulable(cluster: Cluster | undefined): cluster is Cluster {
 	return scheduledScalingEnabled && !!cluster && !isDeletedCluster(cluster) && !clusterIsSelfManaged(cluster);
 }
 
-/** The schedule this person may see, and when the read last answered, whatever it said. */
 function useVisibleSchedule(cluster: Cluster | undefined) {
-	const { data, error, dataUpdatedAt, errorUpdatedAt } = useQuery(
-		scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)),
-	);
+	const { data, error } = useQuery(scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)));
+	const state = useQueryClient().getQueryState(scaleScheduleQueryKey(cluster?.id ?? ''));
 	// A read refused since says this person may no longer see the schedule an earlier read showed.
 	const refused = [401, 403, 404].includes(errorStatus(error) ?? 0);
 	return {
 		schedule: schedulable(cluster) && !refused ? data?.schedule : undefined,
-		readAt: Math.max(dataUpdatedAt, errorUpdatedAt),
+		answers: (state?.dataUpdateCount ?? 0) + (state?.errorUpdateCount ?? 0),
 	};
 }
 
@@ -51,15 +49,15 @@ export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 
 export interface ScheduleSizeLockRead {
 	held: SizeLock | null;
-	/** When the schedule read last answered; a refused save is held only until a read newer than it. */
-	readAt: number;
+	/** How many times the schedule read has answered; a refused save is held only until it answers again. */
+	answers: number;
 }
 
-const NO_SIZE_LOCK: ScheduleSizeLockRead = { held: null, readAt: 0 };
+const NO_SIZE_LOCK: ScheduleSizeLockRead = { held: null, answers: 0 };
 
 function useSizeLockFromRead(cluster: Cluster | undefined): ScheduleSizeLockRead {
-	const { schedule, readAt } = useVisibleSchedule(cluster);
-	return { held: schedule ? sizeLockOf(schedule) : null, readAt };
+	const { schedule, answers } = useVisibleSchedule(cluster);
+	return { held: schedule ? sizeLockOf(schedule) : null, answers };
 }
 
 /**
@@ -72,7 +70,6 @@ export const useScheduleSizeLock: (cluster: Cluster | undefined) => ScheduleSize
 	? useSizeLockFromRead
 	: () => NO_SIZE_LOCK;
 
-/** The control plane refused a capacity change because the cluster has an unfinished schedule. */
 export function isScheduleSizeLockRefusal(error: unknown): boolean {
 	return readScaleScheduleRefusal(error)?.code === 'scale-schedule-active';
 }

@@ -123,7 +123,7 @@ interface ClusterFormProps {
 	 * Scheduled scaling on, editing an existing cluster's capacity: whether, and why, its schedule holds its size, and
 	 * the plans it runs now, which a save may send again but not change.
 	 */
-	sizeLock?: { held: SizeLock | null; readAt: number; currentPlans: readonly RegionPlan[] };
+	sizeLock?: { held: SizeLock | null; answers: number; currentPlans: readonly RegionPlan[] };
 }
 
 export function ClusterForm({
@@ -180,11 +180,13 @@ export function ClusterForm({
 	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
 	const sizeLocked = !!sizeLock && (!!sizeLock.held || sizeLockRefused);
 	const sizeLockApplies = !!sizeLock;
-	const scheduleReadAt = sizeLock?.readAt ?? 0;
-	const sizeLockRefusedAt = useRef(0);
+	const scheduleAnswers = sizeLock?.answers ?? 0;
+	const scheduleAnswersNow = useRef(scheduleAnswers);
+	scheduleAnswersNow.current = scheduleAnswers;
+	const scheduleAnswersAtRefusal = useRef(0);
 	useEffect(() => {
-		if (sizeLockRefused && scheduleReadAt > sizeLockRefusedAt.current) { forgetEditFailure(); }
-	}, [forgetEditFailure, scheduleReadAt, sizeLockRefused]);
+		if (sizeLockRefused && scheduleAnswers > scheduleAnswersAtRefusal.current) { forgetEditFailure(); }
+	}, [forgetEditFailure, scheduleAnswers, sizeLockRefused]);
 	const editFailure = editError && !sizeLockRefused ? describeError(editError).message : undefined;
 	// Read after the save's own validation awaits, so a lock that arrived meanwhile still holds; billing sends too.
 	const heldPlans = useRef<readonly RegionPlan[] | null>(null);
@@ -1088,7 +1090,7 @@ export function ClusterForm({
 						}
 						// Explained beside the details' save, with the capacity controls it holds.
 						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
-							sizeLockRefusedAt.current = Date.now();
+							scheduleAnswersAtRefusal.current = scheduleAnswersNow.current;
 							setConfirmingPaymentDetails(false);
 							void queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
 						}

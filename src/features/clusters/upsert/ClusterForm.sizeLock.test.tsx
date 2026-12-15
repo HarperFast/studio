@@ -100,7 +100,7 @@ async function mountEditor({
 	currentPlans?: RegionPlan[];
 } & Partial<Parameters<typeof ClusterForm>[0]>) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	let readAt = 1;
+	let answers = 1;
 	const editor = (held: boolean) => (
 		<QueryClientProvider client={queryClient}>
 			<ClusterForm
@@ -134,7 +134,7 @@ async function mountEditor({
 				regionLocationsDedicated={[]}
 				setSavedClusterState={() => {}}
 				startOffOnBilling={false}
-				sizeLock={{ held: held ? lock : null, readAt, currentPlans }}
+				sizeLock={{ held: held ? lock : null, answers, currentPlans }}
 				{...props}
 			/>
 		</QueryClientProvider>
@@ -144,7 +144,7 @@ async function mountEditor({
 	await act(() => null);
 	/** A newer schedule read answered: it shows, or doesn't show, an unfinished schedule. */
 	return async (held: boolean) => {
-		readAt = Date.now() + 1_000;
+		answers += 1;
 		rerender(editor(held));
 		await act(() => null);
 	};
