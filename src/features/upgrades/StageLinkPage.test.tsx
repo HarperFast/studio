@@ -145,6 +145,24 @@ describe('StageLinkPage', () => {
 		expect(select().value).toBe('');
 	});
 
+	it('keeps the outcome of a change on screen when the read after it fails', async () => {
+		queryClient.setQueryDefaults(['cluster-links'], { retry: false });
+		centralManager.on('put', '/Cluster/clu-stage', () => {
+			centralManager.on('get', '/Cluster/clu-stage/linkedClusters', () => refuse(502, 'Bad gateway'));
+			return { id: 'clu-stage' };
+		});
+		renderPage();
+		await screen.findByRole('option', { name: 'Production' });
+		fireEvent.change(select(), { target: { value: 'clu-prod' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Save the stage link' }));
+
+		expect(await screen.findByText(/Couldn't refresh the stage link/)).toBeTruthy();
+		expect(await screen.findByText('Saved.')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+		await waitFor(() => expect(document.activeElement?.textContent).toBe('Saved.'));
+	});
+
 	it('withdraws a confirmation when the link it asked about changes meanwhile', async () => {
 		links = { production, stage: null };
 		const bodies: unknown[] = [];

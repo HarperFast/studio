@@ -86,8 +86,6 @@ export function StageLinkPage() {
 							Setting or clearing the stage link needs permission to update this cluster.
 						</p>
 					)
-					: stale
-					? null
 					: (
 						<StageLinkEditor
 							// One editor per cluster: a saved link reads back as a new one, and a remount would drop the result.
@@ -96,6 +94,7 @@ export function StageLinkPage() {
 							thisCluster={thisCluster}
 							organizationId={gateOrganizationId}
 							links={links.data ?? NO_LINKS}
+							stale={stale}
 						/>
 					)}
 			</>
@@ -174,11 +173,13 @@ function CurrentLinks(
 type Change = { kind: 'set'; to: LinkableCluster } | { kind: 'clear' };
 
 function StageLinkEditor(
-	{ clusterId, thisCluster, organizationId, links }: {
+	{ clusterId, thisCluster, organizationId, links, stale }: {
 		clusterId: string;
 		thisCluster: string;
 		organizationId: string;
 		links: ClusterLinks;
+		/** The link couldn't be read again: no change is offered until it is. */
+		stale: boolean;
 	},
 ) {
 	const selectId = useId();
@@ -196,6 +197,7 @@ function StageLinkEditor(
 		setChoice(linked);
 		setConfirming(null);
 	}
+	if (stale && confirming) { setConfirming(null); }
 	const save = useMutation({
 		mutationFn: (productionClusterId: string | null) => setStageLink(clusterId, productionClusterId),
 		meta: { skipGlobalErrorToast: true },
@@ -213,6 +215,19 @@ function StageLinkEditor(
 			),
 	});
 
+	// The button that asked can be gone or disabled once the link reads back, so focus goes to what happened.
+	const status = (
+		<div ref={result} tabIndex={-1} className="focus:outline-none">
+			{save.isSuccess && <p role="status" className="text-sm text-muted-foreground">Saved.</p>}
+			{save.isError && <ServerRefusal title="The stage link wasn't changed" error={save.error} />}
+		</div>
+	);
+	// No change until the link reads again; the outcome of one just made stays, as the read after it is what failed.
+	if (stale) {
+		return save.isIdle
+			? null
+			: <section aria-label="Set the stage link" className="rounded-lg border bg-card p-4 text-sm">{status}</section>;
+	}
 	if (candidates.isPending) {
 		return <Skeleton role="status" aria-label="Loading the clusters this one can link to" className="h-24 w-full" />;
 	}
@@ -237,13 +252,6 @@ function StageLinkEditor(
 		>
 			Clear the stage link
 		</Button>
-	);
-	// The button that asked can be gone or disabled once the link reads back, so focus goes to what happened.
-	const status = (
-		<div ref={result} tabIndex={-1} className="focus:outline-none">
-			{save.isSuccess && <p role="status" className="text-sm text-muted-foreground">Saved.</p>}
-			{save.isError && <ServerRefusal title="The stage link wasn't changed" error={save.error} />}
-		</div>
 	);
 	const dialog = (
 		<ConfirmDialog
