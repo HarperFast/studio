@@ -5,8 +5,10 @@ import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { sortByField } from '@/lib/arrays/sort/byField';
 import { selectablePlansByTier } from './selectablePlans';
 
+const HOSTED_TYPES = ['colocated', 'dedicated'];
+
 export interface ClusterDeployment {
-	/** What central manager compares: it refuses a move to another type. */
+	/** What central manager compares: a cluster moves between the hosted types, and never to or from self-hosted. */
 	deploymentType: string;
 	/** The catalogue label the picker groups plans by; one type may carry several. */
 	deploymentDescription: string;
@@ -40,13 +42,40 @@ export function clusterDeployment(
 	return regionFrozenPlanIds.includes(planId) ? ofType('colocated') : null;
 }
 
-export function movesDeployment(
+/**
+ * The deployment types an existing cluster of the type may be saved on. A cluster whose plan freezes its regions
+ * stays where it is: the other hosted type has regions of its own.
+ */
+export function reachableDeploymentTypes(deploymentType: string, regionSetFrozen = false): string[] {
+	return HOSTED_TYPES.includes(deploymentType) && !regionSetFrozen ? HOSTED_TYPES : [deploymentType];
+}
+
+/** A move central manager refuses: to or from self-hosted, or onto a label the catalogue lacks. */
+export function refusedDeploymentMove(
 	current: ClusterDeployment | null,
 	deploymentDescription: string,
 	deploymentToPerformanceToPlan: Record<string, Record<string, Pick<SchemaPlan, 'deploymentType'>>>,
+	regionSetFrozen = false,
 ): boolean {
 	if (!current) { return false; }
-	return deploymentTypeOf(deploymentDescription, deploymentToPerformanceToPlan) !== current.deploymentType;
+	const target = deploymentTypeOf(deploymentDescription, deploymentToPerformanceToPlan);
+	return !target || !reachableDeploymentTypes(current.deploymentType, regionSetFrozen).includes(target);
+}
+
+/**
+ * Central manager's reading of a lower plan: by level within one hosting type, by price across them. It takes one
+ * only when every instance's data fits, and charges the lower price from the next renewal.
+ */
+export function isSmallerPlan(
+	currentPlans: readonly Pick<SchemaPlan, 'deploymentType' | 'planLevel' | 'priceUsd'>[] | undefined,
+	plan: Pick<SchemaPlan, 'deploymentType' | 'planLevel' | 'priceUsd'> | undefined,
+): boolean {
+	if (!plan || !currentPlans?.length) { return false; }
+	return currentPlans.some((current) =>
+		current.deploymentType === plan.deploymentType
+			? plan.planLevel < current.planLevel
+			: (plan.priceUsd ?? 0) < (current.priceUsd ?? 0)
+	);
 }
 
 export function deploymentTypeOf(

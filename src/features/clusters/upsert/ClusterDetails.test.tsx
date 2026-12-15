@@ -239,7 +239,12 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 	});
 
 	it('locks it while editing a cluster onto Hobbyist, which is colocated-only', async () => {
-		await mountEditor({ clusterId: 'clu-test', currentDeployment: COLOCATED, selectedPlan: HOBBYIST });
+		await mountEditor({
+			clusterId: 'clu-test',
+			currentDeployment: COLOCATED,
+			selectedPlan: HOBBYIST,
+			regionSetFrozen: true,
+		});
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
 	});
 
@@ -252,6 +257,7 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 			},
 			currentDeployment: COLOCATED,
 			selectedPlan: HOBBYIST,
+			regionSetFrozen: true,
 		});
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 		expect(await openedOptions('Harper Deployment')).toEqual([
@@ -260,10 +266,19 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		]);
 	});
 
-	// central-manager refuses any deployment change on a cluster with instances, whichever plan it moves to.
-	it('locks it on the deployment the cluster runs, whatever the plan', async () => {
+	it('offers a paid cluster the other hosted deployment, and says what the move does once chosen', async () => {
 		await mountEditor({ clusterId: 'clu-test', currentDeployment: COLOCATED, selectedPlan: LEVEL_1 });
-		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
+		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
+		expect(await openedOptions('Harper Deployment')).toEqual([
+			expect.stringMatching(/^Colocated/),
+			expect.stringMatching(/^Dedicated/),
+		]);
+		expect(screen.queryByText(/Moving between shared and dedicated hosts/)).toBeNull();
+	});
+
+	it('says what a move to the other hosted deployment does', async () => {
+		await mountEditor({ clusterId: 'clu-test', currentDeployment: DEDICATED, selectedPlan: LEVEL_1 });
+		expect(screen.getByText(/Moving between shared and dedicated hosts replaces each instance/)).toBeTruthy();
 	});
 
 	it('leaves it open while the form holds another deployment than the cluster runs', async () => {
@@ -281,7 +296,7 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 	});
 
-	it('offers the other labels of the type the cluster runs, and no other type', async () => {
+	it('offers the other labels of the type the cluster runs beside the other hosted type', async () => {
 		const highMem = plan('fabric-block-dedicated-highmem', 2000, 'High-Mem (100K read/min)', 'Dedicated High-Mem');
 		await mountEditor({
 			clusterId: 'clu-test',
@@ -296,6 +311,7 @@ describe('ClusterDetails — the Hobbyist deployment lock', () => {
 		});
 		expect(isLocked(selectFor('Harper Deployment'))).toBe(false);
 		expect(await openedOptions('Harper Deployment')).toEqual([
+			expect.stringMatching(/^Colocated/),
 			expect.stringMatching(/^Dedicated(?! High-Mem)/),
 			'Dedicated High-Mem',
 		]);
@@ -310,7 +326,7 @@ describe('ClusterDetails — labels an existing cluster may move onto', () => {
 		Dedicated: CATALOGUE.Dedicated,
 	};
 
-	it('leaves out a label holding only a tier the cluster can’t pick, and locks on the one left', async () => {
+	it('leaves out a label holding only a tier the cluster can’t pick', async () => {
 		await mountEditor({
 			clusterId: 'clu-test',
 			deploymentToPerformanceToPlan: withTrialLabel,
@@ -319,7 +335,10 @@ describe('ClusterDetails — labels an existing cluster may move onto', () => {
 			selectedPerformance: LEVEL_1.performanceDescription!,
 			selectedPlan: LEVEL_1,
 		});
-		expect(isLocked(selectFor('Harper Deployment'))).toBe(true);
+		expect(await openedOptions('Harper Deployment')).toEqual([
+			expect.stringMatching(/^Colocated/),
+			expect.stringMatching(/^Dedicated/),
+		]);
 	});
 
 	it('keeps the trial’s label while the cluster is on the trial and showing it', async () => {
@@ -331,6 +350,7 @@ describe('ClusterDetails — labels an existing cluster may move onto', () => {
 			selectedDeployment: 'Trial',
 			selectedPerformance: trialLabel.performanceDescription!,
 			selectedPlan: trialLabel,
+			regionSetFrozen: true,
 		});
 		expect(await openedOptions('Harper Deployment')).toEqual([
 			expect.stringMatching(/^Colocated/),
@@ -399,7 +419,7 @@ const voucher = (id: string, overrides: Partial<ClusterGrant> = {}): ClusterGran
 	...overrides,
 });
 
-describe('ClusterDetails — plan levels central-manager refuses on edit', () => {
+describe('ClusterDetails — a smaller plan on edit', () => {
 	const leveled = (base: SchemaPlan, planLevel: number) => ({ ...base, planLevel }) as SchemaPlan;
 	const SMALL = leveled(HOBBYIST, 0);
 	const MEDIUM = leveled(LEVEL_1, 1);
@@ -416,21 +436,37 @@ describe('ClusterDetails — plan levels central-manager refuses on edit', () =>
 			node.textContent ?? ''
 		);
 
-	it('greys out a plan below the cluster’s level, and says why', async () => {
+	const smallerPlanNote = () => screen.queryByText(/This is a smaller plan/);
+
+	it('leaves a plan below the cluster’s level selectable', async () => {
 		await mountEditor({
 			clusterId: 'clu-test',
 			deploymentToPerformanceToPlan: LEVELED,
 			currentPlanId: MEDIUM.id,
-			planLevelFloor: 1,
+			currentPlans: [MEDIUM],
 			selectedPerformance: MEDIUM.performanceDescription!,
 			selectedPlan: MEDIUM,
 		});
-		const options = await openedOptions('Performance & Usage');
-		expect(options).toHaveLength(3);
-		expect(disabledOptions()).toEqual([expect.stringMatching(/^Hobbyist.*smaller plan isn’t supported yet/)]);
+		expect(await openedOptions('Performance & Usage')).toHaveLength(3);
+		expect(disabledOptions()).toEqual([]);
+		expect(smallerPlanNote()).toBeNull();
 	});
 
-	it('greys out nothing without a floor — creating, or a self-hosted cluster', async () => {
+	it('says what a smaller plan needs and when its price starts, once one is chosen', async () => {
+		await mountEditor({
+			clusterId: 'clu-test',
+			deploymentToPerformanceToPlan: LEVELED,
+			currentPlanId: LARGE.id,
+			currentPlans: [LARGE],
+			selectedPerformance: MEDIUM.performanceDescription!,
+			selectedPlan: MEDIUM,
+		});
+		expect(smallerPlanNote()?.textContent).toMatch(
+			/fits in 80% of its storage.*lower price starts at your next renewal/,
+		);
+	});
+
+	it('greys out nothing when creating', async () => {
 		await mountEditor({
 			deploymentToPerformanceToPlan: LEVELED,
 			selectedPerformance: MEDIUM.performanceDescription!,
@@ -440,30 +476,17 @@ describe('ClusterDetails — plan levels central-manager refuses on edit', () =>
 		expect(disabledOptions()).toEqual([]);
 	});
 
-	// central-manager's self-hosted update path returns before the level check.
 	it('leaves a self-hosted plan selectable whatever its level', async () => {
 		const SELF_HOSTED = leveled(plan('fabric-self-hosted-basic', 0, 'Basic support', 'Self-Hosted'), 0);
 		await mountEditor({
 			clusterId: 'clu-test',
 			deploymentToPerformanceToPlan: { 'Self-Hosted': { [SELF_HOSTED.performanceDescription!]: SELF_HOSTED } },
-			planLevelFloor: 1,
 			selectedDeployment: 'Self-Hosted',
 			selectedPerformance: SELF_HOSTED.performanceDescription!,
 			selectedPlan: SELF_HOSTED,
 		});
 		await openedOptions('Support & Usage');
 		expect(disabledOptions()).toEqual([]);
-	});
-
-	it('clears the tier when every tier of the deployment is below the floor, rather than keep one that names no plan', async () => {
-		await mountEditor({
-			clusterId: 'clu-test',
-			deploymentToPerformanceToPlan: LEVELED,
-			planLevelFloor: 3,
-			selectedPerformance: MEDIUM.performanceDescription!,
-			selectedPlan: MEDIUM,
-		});
-		expect(selectFor('Performance & Usage').textContent).toContain('Choose Tier');
 	});
 
 	it('greys out a tier whose own regions the grant never allows', async () => {
@@ -478,17 +501,6 @@ describe('ClusterDetails — plan levels central-manager refuses on edit', () =>
 		});
 		await openedOptions('Performance & Usage');
 		expect(disabledOptions()).toEqual([expect.stringMatching(/^Medium.*Not covered by the grant chosen above/)]);
-	});
-
-	it('moves a selection that sits below the floor onto the first plan that is allowed', async () => {
-		await mountEditor({
-			clusterId: 'clu-test',
-			deploymentToPerformanceToPlan: LEVELED,
-			planLevelFloor: 1,
-			selectedPerformance: SMALL.performanceDescription!,
-			selectedPlan: SMALL,
-		});
-		expect(selectFor('Performance & Usage').textContent).toMatch(/^Medium/);
 	});
 });
 

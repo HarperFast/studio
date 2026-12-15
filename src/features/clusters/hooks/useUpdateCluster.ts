@@ -5,7 +5,11 @@ import { useMutation } from '@tanstack/react-query';
 
 type EditRegionPlan = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'regionPlans' | 'skipGtmWait' | 'continueAsPaid'>;
 type EditVersion = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'version' | 'skipGtmWait'>;
-type EditResult = SchemaCluster & { continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean } };
+type EditResult = SchemaCluster & {
+	continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean };
+	/** The background update central manager started for the change. */
+	workflowId?: string;
+};
 
 async function onEditClusterSubmit(
 	clusterInfo: EditRegionPlan | EditVersion,

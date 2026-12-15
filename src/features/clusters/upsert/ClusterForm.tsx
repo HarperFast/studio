@@ -45,8 +45,7 @@ import { z } from 'zod';
 import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
-import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
-import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
+import { ClusterDeployment, deploymentTypeOf, refusedDeploymentMove } from './lib/clusterDeployment';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
@@ -70,7 +69,6 @@ interface ClusterFormProps {
 	alreadyUsingFree: boolean;
 	clusterId?: string;
 	/** The regions the cluster being edited runs in now, as central manager matches them; empty when creating. */
-	currentRegions: readonly RegionCohort[];
 	defaultValues: UpsertClusterSchemaType;
 	deploymentToPerformanceToPlan: Record<string, Record<string, SchemaPlan>>;
 	harperVersions: HarperVersionsResponse | undefined;
@@ -94,8 +92,8 @@ interface ClusterFormProps {
 	regionDefaultedByForm?: boolean;
 	/** What the cluster runs today — kept selectable even when its tier is otherwise not offered. */
 	currentPlanId?: string;
-	/** Lowest planLevel central-manager accepts for this cluster; unset when creating or self-hosted. */
-	planLevelFloor?: number;
+	/** The hosted plans the cluster runs today, which a smaller choice is measured against. */
+	currentPlans?: SchemaPlan[];
 	/** The cluster's live grant when editing, so an unchanged free plan reads as the trial or comp it is. */
 	currentGrant?: ClusterGrant | null;
 	planEnded?: boolean;
@@ -111,7 +109,6 @@ interface ClusterFormProps {
 export function ClusterForm({
 	alreadyUsingFree,
 	clusterId,
-	currentRegions,
 	defaultValues,
 	deploymentToPerformanceToPlan,
 	harperVersions,
@@ -130,7 +127,7 @@ export function ClusterForm({
 	regionSetFrozen,
 	regionDefaultedByForm = false,
 	currentPlanId,
-	planLevelFloor,
+	currentPlans,
 	currentGrant,
 	planEnded = false,
 	currentDeployment = null,
@@ -215,7 +212,14 @@ export function ClusterForm({
 			}
 			return;
 		}
-		if (clusterId && movesDeployment(currentDeployment, data.deploymentDescription, deploymentToPerformanceToPlan)) {
+		if (
+			clusterId && refusedDeploymentMove(
+				currentDeployment,
+				data.deploymentDescription,
+				deploymentToPerformanceToPlan,
+				regionSetFrozen,
+			)
+		) {
 			ctx.addIssue({
 				code: 'custom',
 				path: ['deploymentDescription'],
@@ -259,7 +263,6 @@ export function ClusterForm({
 			const voucherRegionIds = clusterId
 				? null
 				: trialScope(organization?.unboundGrants?.find((grant) => grant.id === data.grantId))?.regionIds ?? null;
-			const selectedRegions: RegionCohort[] = [];
 			for (let i = 0; i < data.regionPlans.length; i++) {
 				const regionPlan = data.regionPlans[i];
 				const region = regionLookup.get(regionPlan.regionId);
@@ -274,7 +277,6 @@ export function ClusterForm({
 					continue;
 				}
 				const cohort = regionCohortKey(region);
-				selectedRegions.push({ key: cohort, name: region.name });
 				if (!names.has(cohort)) {
 					names.add(cohort);
 				} else {
@@ -378,14 +380,6 @@ export function ClusterForm({
 					message: `A cluster needs at least ${MIN_CLUSTER_INSTANCES} instances in total.`,
 				});
 			}
-			const regionSwap = describeRegionSwap({
-				currentRegions,
-				selectedRegions,
-				singleRegionTier: !selectedPlan?.priceUsd || !!selectedPlan.allowedRegionIds?.length,
-			});
-			if (regionSwap) {
-				ctx.addIssue({ code: 'custom', path: ['regionPlans.0.regionId'], message: regionSwap });
-			}
 		}
 	}, [
 		alreadyUsingFree,
@@ -393,13 +387,13 @@ export function ClusterForm({
 		clusterId,
 		colocatedRegionLookup,
 		currentDeployment,
-		currentRegions,
 		dedicatedRegionLookup,
 		deploymentToPerformanceToPlan,
 		mode,
 		organization?.unboundGrants,
 		preexistingOrganizationRegionIds,
 		recordLocksOn,
+		regionSetFrozen,
 	]);
 
 	const initialDefaultValues = useMemo(
@@ -453,7 +447,7 @@ export function ClusterForm({
 	const selectedDeployment = form.watch('deploymentDescription');
 	const selectedDeploymentType = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan);
 	const deploymentMoved = !!clusterId
-		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
+		&& refusedDeploymentMove(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan, regionSetFrozen);
 	useEffect(function sayWhyADraftsDeploymentIsRefused() {
 		if (deploymentMoved) { void form.trigger('deploymentDescription'); }
 	}, [deploymentMoved, form]);
@@ -853,6 +847,7 @@ export function ClusterForm({
 		skipGtmWait,
 		paidFrom,
 		paidStarted,
+		workflowId,
 	}: {
 		clusterId: string;
 		sourceClusterId: string | undefined;
@@ -862,6 +857,8 @@ export function ClusterForm({
 		skipGtmWait?: boolean;
 		paidFrom?: Date;
 		paidStarted?: boolean;
+		/** The update central manager started, so the Scaling screen reports that one's outcome. */
+		workflowId?: string;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
 		// update that fails straight away already shows as FAILED.
@@ -899,17 +896,19 @@ export function ClusterForm({
 		} else {
 			void navigate({
 				to: `/${organizationId}/${clusterId}/scaling`,
-				search: skipGtmWait ? { immediate: true } : undefined,
+				search: skipGtmWait || workflowId
+					? { ...(skipGtmWait ? { immediate: true } : {}), ...(workflowId ? { workflow: workflowId } : {}) }
+					: undefined,
 			});
 		}
 		form.reset();
-		toast.success(creating ? 'Cluster Created' : 'Cluster Updated', {
+		toast.success(creating ? 'Cluster Created' : isSelfManaged ? 'Cluster Updated' : 'Cluster Update Started', {
 			id: toastId,
 			description: isSelfManaged
 				? undefined
 				: creating
 				? 'It is being provisioned now.'
-				: 'The updates are being provisioned now.',
+				: 'Plans and billing change once the update completes.',
 			duration: 5_000,
 		});
 	}, [queryClient, router, navigate, organizationId, form]);
@@ -1005,6 +1004,7 @@ export function ClusterForm({
 							skipGtmWait,
 							paidFrom: keepPlanFrom,
 							paidStarted: data.continueAsPaid?.converted,
+							workflowId: data.workflowId,
 						}),
 					onError: clearToast,
 					onSettled: release,
@@ -1199,7 +1199,7 @@ export function ClusterForm({
 									regionNameToLatencyToRegion={regionNameToLatencyToRegion}
 									regionSetFrozen={regionSetFrozen}
 									currentPlanId={currentPlanId}
-									planLevelFloor={planLevelFloor}
+									currentPlans={currentPlans}
 									unboundGrants={organization?.unboundGrants}
 									promoCodeOrganizationId={mayRedeemPromoCode ? organizationId : undefined}
 									lockedByGrant={lockedByGrant}

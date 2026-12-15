@@ -28,7 +28,14 @@ import { ClusterRegions } from './ClusterRegions';
 import { ClusterInstances } from './components/ClusterInstances';
 import { calculatePremiumOnlyRegions } from './lib/calculatePremiumOnlyRegions';
 import { calculateUsageScale } from './lib/calculateUsageScale';
-import { ClusterDeployment, deploymentTypeOf, movesDeployment, selectablePlansOfType } from './lib/clusterDeployment';
+import {
+	ClusterDeployment,
+	deploymentTypeOf,
+	isSmallerPlan,
+	reachableDeploymentTypes,
+	refusedDeploymentMove,
+	selectablePlansOfType,
+} from './lib/clusterDeployment';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { RegionLookup } from './lib/regionLookup';
 import { selectablePlansByTier } from './lib/selectablePlans';
@@ -53,7 +60,7 @@ interface ClusterDetailsProps {
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
 	regionSetFrozen?: boolean;
 	currentPlanId?: string;
-	planLevelFloor?: number;
+	currentPlans?: SchemaPlan[];
 	/** The organization's unclaimed vouchers, offered on create. */
 	unboundGrants?: ClusterGrant[];
 	/** Set when this user may redeem a promo code for the organization from the create form. */
@@ -104,7 +111,7 @@ export function ClusterDetails({
 	regionNameToLatencyToRegion,
 	regionSetFrozen,
 	currentPlanId,
-	planLevelFloor,
+	currentPlans,
 	unboundGrants,
 	promoCodeOrganizationId,
 	lockedByGrant,
@@ -131,7 +138,7 @@ export function ClusterDetails({
 	const { isDirty, isValid } = useFormState();
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
 	const deploymentMoved = !!clusterId
-		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
+		&& refusedDeploymentMove(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan, regionSetFrozen);
 	const availablePerformanceDescriptions = useMemo(() => {
 		const plansByTier = selectablePlansByTier(deploymentToPerformanceToPlan[selectedDeployment] || {}, {
 			isExistingCluster: !!clusterId,
@@ -139,12 +146,9 @@ export function ClusterDetails({
 			selectedPerformance,
 		});
 		return Object.entries(plansByTier).map(([performanceTier, plan]) => {
-			const disabledReason = planLevelFloor != null && plan.deploymentType !== 'self-hosted'
-					&& plan.planLevel < planLevelFloor
-				? 'Moving to a smaller plan isn’t supported yet.'
-				: (grantPlanIds && !grantPlanIds.includes(plan.id))
-						|| (grantRegionIds && plan.allowedRegionIds?.length
-							&& !plan.allowedRegionIds.some((id) => grantRegionIds.includes(id)))
+			const disabledReason = (grantPlanIds && !grantPlanIds.includes(plan.id))
+					|| (grantRegionIds && plan.allowedRegionIds?.length
+						&& !plan.allowedRegionIds.some((id) => grantRegionIds.includes(id)))
 				? 'Not covered by the grant chosen above.'
 				: undefined;
 			const splitByParens = performanceTier.slice(0, -1).split('(');
@@ -175,23 +179,22 @@ export function ClusterDetails({
 	}, [
 		clusterId,
 		currentPlanId,
-		planLevelFloor,
 		grantPlanIds,
 		grantRegionIds,
 		deploymentToPerformanceToPlan,
 		selectedDeployment,
 		selectedPerformance,
 	]);
-	// An edit offers its type's labels that hold a tier it may pick, and the one showing so the picker can leave it;
-	// every label while the form holds another type, so the customer can move it back.
+	// An edit offers the labels of the types it may move to that hold a tier it may pick, and the one showing so the
+	// picker can leave it; every label while the form holds a type it can't, so the customer can move it back.
 	const availableDeploymentTypes = useMemo(() => {
 		const labels = Object.keys(deploymentToPerformanceToPlan).sort();
 		if (!clusterId || deploymentMoved || !currentDeployment) { return labels; }
 		const offered = new Set(
-			selectablePlansOfType(currentDeployment.deploymentType, deploymentToPerformanceToPlan, {
-				currentPlanId,
-				selectedPerformance,
-			}).map((plan) => plan.deploymentDescription),
+			reachableDeploymentTypes(currentDeployment.deploymentType, regionSetFrozen).flatMap((deploymentType) =>
+				selectablePlansOfType(deploymentType, deploymentToPerformanceToPlan, { currentPlanId, selectedPerformance })
+					.map((plan) => plan.deploymentDescription)
+			),
 		);
 		return labels.filter((label) => label === selectedDeployment || offered.has(label));
 	}, [
@@ -200,6 +203,7 @@ export function ClusterDetails({
 		currentPlanId,
 		deploymentMoved,
 		deploymentToPerformanceToPlan,
+		regionSetFrozen,
 		selectedDeployment,
 		selectedPerformance,
 	]);
@@ -236,6 +240,10 @@ export function ClusterDetails({
 	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form]);
 
 	const isSelfManaged = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan) === 'self-hosted';
+	const editsPlans = !!clusterId && mode !== 'version';
+	const movesHosting = editsPlans && !!currentDeployment && !!selectedPlan
+		&& selectedPlan.deploymentType !== currentDeployment.deploymentType && !deploymentMoved;
+	const smallerPlan = editsPlans && isSmallerPlan(currentPlans, selectedPlan);
 	const selectedVersion = form.watch('version');
 	const versionsHeldBackByRecordLocks = recordLocksOn
 		&& !!harperVersions?.value?.some(version => !supportsRecordLocks(version.version));
@@ -440,6 +448,18 @@ export function ClusterDetails({
 								isSelfManaged={isSelfManaged}
 								disabled={lockedByGrant}
 							/>
+							{movesHosting && (
+								<p role="status" className="col-span-3 text-sm text-muted-foreground md:col-span-6">
+									Moving between shared and dedicated hosts replaces each instance with a new one copied from it. The
+									old instances leave once the new ones are serving.
+								</p>
+							)}
+							{smallerPlan && (
+								<p role="status" className="col-span-3 text-sm text-muted-foreground md:col-span-6">
+									This is a smaller plan. The update is refused unless every instance's data fits in 80% of its storage.
+									The cluster moves to it right away, and the lower price starts at your next renewal.
+								</p>
+							)}
 
 							{isSelfManaged
 								? <ClusterInstances form={form} countSetByGrant={lockedByGrant} />

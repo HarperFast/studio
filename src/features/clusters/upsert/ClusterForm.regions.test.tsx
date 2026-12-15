@@ -7,7 +7,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getRegionLocationsOptions } from '../queries/getRegionLocationsQuery';
 import { ClusterForm } from './ClusterForm';
-import type { RegionCohort } from './lib/describeRegionSwap';
 import { buildRegionLookup } from './lib/regionLookup';
 import { buildRegionPlanDefaults, migrateDraftRegionPlans } from './lib/regionPlanDefaults';
 import type { RegionPlanEntry, UpsertClusterSchemaType } from './upsertClusterSchema';
@@ -64,7 +63,6 @@ function renderForm(
 	{
 		clusterId,
 		currentPlanId,
-		currentRegions = [],
 		organizationRegions = [],
 		canUseCustomRegions = false,
 		lockedOrganizationRegionIds = [],
@@ -75,7 +73,6 @@ function renderForm(
 	}: {
 		clusterId?: string;
 		currentPlanId?: string;
-		currentRegions?: RegionCohort[];
 		organizationRegions?: OrganizationRegion[];
 		canUseCustomRegions?: boolean;
 		lockedOrganizationRegionIds?: string[];
@@ -91,7 +88,6 @@ function renderForm(
 				alreadyUsingFree={false}
 				clusterId={clusterId}
 				currentPlanId={currentPlanId}
-				currentRegions={currentRegions}
 				defaultValues={{
 					clusterName: 'Preview',
 					abbreviatedName: '',
@@ -237,85 +233,15 @@ async function pickOption(currentText: string, option: string) {
 
 const submitButton = () =>
 	screen.getByRole<HTMLButtonElement>('button', { name: /Confirm Payment Details|Edit Cluster/ });
-const swapGuidance = () => screen.queryByText(/can't move out of all its current regions/);
 
 describe('ClusterForm editing regions', () => {
-	const editing = { clusterId: 'clu-a', currentRegions: [{ key: 'US', name: 'US' }] };
-	const runningInUs = { regionPlans: [{ regionId: 'us-small' }] };
-
-	it('explains the two saves a region swap takes instead of letting the update fail (#1311)', async () => {
-		renderForm(runningInUs, editing);
+	it('lets an edit replace the cluster’s only region in one save', async () => {
+		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, { clusterId: 'clu-a' });
 
 		await pickOption('US', 'Europe');
 
 		expect(selectedRegionPlans()).toEqual(['Europe / 60ms, small distribution']);
-		expect(swapGuidance()?.textContent).toBe(
-			"A cluster can't move out of all its current regions in one update. Keep US, add Europe as an additional region and save, then remove US once that update has finished.",
-		);
-		expect(submitButton().disabled).toBe(true);
-	});
-
-	it('clears the guidance once a current region is kept alongside the new one', async () => {
-		renderForm(runningInUs, editing);
-		await pickOption('US', 'Europe');
-		expect(swapGuidance()).not.toBeNull();
-
-		await act(async () => {
-			fireEvent.click(screen.getByRole('button', { name: 'Add Additional Region Usage' }));
-		});
-		await pickOption('Asia', 'US');
-
-		expect(swapGuidance()).toBeNull();
 		expect(submitButton().disabled).toBe(false);
-	});
-
-	it('says a single-region tier cannot move in place', async () => {
-		// An existing cluster is offered the free tier only while it is on it.
-		renderForm({ ...runningInUs, performanceDescription: 'Free tier' }, { ...editing, currentPlanId: 'free' });
-
-		await pickOption('US', 'Europe');
-
-		expect(swapGuidance()?.textContent).toBe(
-			"A cluster can't move out of all its current regions in one update, and this tier allows only one region, so it can't move from US to Europe. Create a new cluster in Europe instead.",
-		);
-	});
-
-	it('matches a custom region by id, so a region added beside it needs no guidance', async () => {
-		renderForm({ regionPlans: [{ regionId: 'oreg-edge', quantity: 1 }] }, {
-			clusterId: 'clu-a',
-			currentRegions: [{ key: 'oreg-edge', name: 'Edge' }],
-			organizationRegions: [
-				{ id: 'oreg-edge', organizationId: 'org-a', name: 'Edge', placement: { gcp: ['us-east1', 'us-west1'] } },
-			],
-			canUseCustomRegions: true,
-		});
-
-		await act(async () => {
-			fireEvent.click(screen.getByRole('button', { name: 'Add Additional Region Usage' }));
-		});
-
-		expect(swapGuidance()).toBeNull();
-		expect(submitButton().disabled).toBe(false);
-	});
-
-	it('treats a tier missing from the catalog as one region, as the form does', async () => {
-		renderForm({ ...runningInUs, deploymentDescription: 'Retired', performanceDescription: 'Retired tier' }, editing);
-
-		await pickOption('US', 'Europe');
-
-		expect(screen.queryByRole('button', { name: 'Add Additional Region Usage' })).toBeNull();
-		expect(swapGuidance()?.textContent).toBe(
-			"A cluster can't move out of all its current regions in one update, and this tier allows only one region, so it can't move from US to Europe. Create a new cluster in Europe instead.",
-		);
-	});
-
-	it('never applies to a new cluster', async () => {
-		renderForm(runningInUs);
-
-		await pickOption('US', 'Europe');
-
-		expect(selectedRegionPlans()).toEqual(['Europe / 60ms, small distribution']);
-		expect(swapGuidance()).toBeNull();
 	});
 });
 
@@ -363,7 +289,6 @@ describe('ClusterForm — a custom region deactivated after it was chosen (#2057
 		const regionPlans = restoredDraft(edge, [{ regionId: 'us-small' }, { regionId: 'oreg-edge', quantity: 1 }]);
 		renderForm({ regionPlans }, {
 			clusterId: 'clu-a',
-			currentRegions: [{ key: 'US', name: 'US' }],
 			organizationRegions: [edge],
 			canUseCustomRegions: true,
 		});
@@ -383,7 +308,6 @@ describe('ClusterForm — a custom region deactivated after it was chosen (#2057
 		async (_who, canUseCustomRegions) => {
 			renderForm({ regionPlans: [{ regionId: 'oreg-edge', quantity: 1 }] }, {
 				clusterId: 'clu-a',
-				currentRegions: [{ key: 'oreg-edge', name: 'Edge' }],
 				organizationRegions: [edge],
 				lockedOrganizationRegionIds: ['oreg-edge'],
 				canUseCustomRegions,
@@ -433,7 +357,6 @@ describe('ClusterForm — two labels of one deployment type', () => {
 					clusterId="clu-1"
 					currentPlanId="ded"
 					currentDeployment={{ deploymentType: 'dedicated', deploymentDescription: 'Dedicated' }}
-					currentRegions={[]}
 					defaultValues={{
 						clusterName: 'Preview',
 						abbreviatedName: 'preview',
@@ -504,7 +427,6 @@ describe('ClusterForm — a label the catalogue no longer lists', () => {
 			<QueryClientProvider client={new QueryClient()}>
 				<ClusterForm
 					alreadyUsingFree={false}
-					currentRegions={[]}
 					defaultValues={{
 						clusterName: 'Preview',
 						abbreviatedName: '',
@@ -710,7 +632,6 @@ describe('ClusterForm — regions with room for the plan', () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, {
 			clusterId: 'clu-a',
-			currentRegions: [{ key: 'US', name: 'US' }],
 			queryClient,
 		});
 
@@ -765,7 +686,6 @@ describe('ClusterForm — regions with room for the plan', () => {
 		withRoomOnlyIn();
 		renderForm({ regionPlans: [{ regionId: 'us-small' }] }, {
 			clusterId: 'clu-a',
-			currentRegions: [{ key: 'US', name: 'US' }],
 		});
 
 		await act(async () => {

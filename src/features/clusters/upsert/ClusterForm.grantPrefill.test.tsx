@@ -102,7 +102,6 @@ async function mountCreate(
 	render(
 		<TestProvider>
 			<ClusterForm
-				currentRegions={[]}
 				alreadyUsingFree={false}
 				defaultValues={{ ...defaults, grantId, ...values }}
 				deploymentToPerformanceToPlan={CATALOGUE}
@@ -214,7 +213,6 @@ describe('ClusterForm — two vouchers on the same plan, different regions (the 
 		render(
 			<TestProvider>
 				<ClusterForm
-					currentRegions={[]}
 					alreadyUsingFree={false}
 					defaultValues={{ ...defaults, grantId: SA.id }}
 					deploymentToPerformanceToPlan={CATALOGUE}
@@ -260,7 +258,6 @@ describe('ClusterForm — from a two-region dedicated voucher to a one-region ho
 		render(
 			<TestProvider>
 				<ClusterForm
-					currentRegions={[]}
 					alreadyUsingFree={false}
 					defaultValues={{
 						...defaults,
@@ -321,7 +318,6 @@ describe('ClusterForm — the price summary when editing a cluster on a grant', 
 		render(
 			<TestProvider>
 				<ClusterForm
-					currentRegions={[]}
 					alreadyUsingFree={false}
 					clusterId="clu-1"
 					currentPlanId={plan.id}
@@ -446,7 +442,6 @@ describe('ClusterForm — editing a comped cluster', () => {
 		render(
 			<TestProvider>
 				<ClusterForm
-					currentRegions={[]}
 					alreadyUsingFree={false}
 					clusterId="clu-1"
 					currentPlanId={HOBBYIST.id}
@@ -655,7 +650,6 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 		render(
 			<TestProvider>
 				<ClusterForm
-					currentRegions={[]}
 					alreadyUsingFree={false}
 					clusterId="clu-1"
 					currentPlanId={HOBBYIST.id}
@@ -701,13 +695,23 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 	});
 
 	// central-manager refuses the move, but only after the billing step; a restored draft can carry one.
-	it('refuses to submit another deployment than the cluster runs', async () => {
+	it('refuses to submit a hosted deployment for a self-hosted cluster', async () => {
+		await mountEdit({
+			currentDeployment: { deploymentType: 'self-hosted', deploymentDescription: 'On your servers' },
+			planEnded: true,
+		});
+		expect(await screen.findByText("This cluster runs On your servers, and can't move to another deployment."))
+			.toBeTruthy();
+		expect(next().disabled).toBe(true);
+	});
+
+	it('accepts a move between dedicated and shared hosts', async () => {
 		await mountEdit({
 			currentDeployment: { deploymentType: 'dedicated', deploymentDescription: 'Dedicated' },
 			planEnded: true,
 		});
-		expect(await screen.findByText("This cluster runs Dedicated, and can't move to another deployment.")).toBeTruthy();
-		expect(next().disabled).toBe(true);
+		expect(screen.queryByText(/can't move to another deployment/)).toBeNull();
+		expect(next().disabled).toBe(false);
 	});
 
 	it('accepts another label of the deployment type the cluster runs', async () => {
