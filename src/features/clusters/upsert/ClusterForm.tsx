@@ -1044,14 +1044,19 @@ export function ClusterForm({
 						clearToast();
 						// Explained beside the details' save, with the capacity controls it holds.
 						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
+							const scheduleKey = scaleScheduleQueryKey(clusterId);
 							// An answer already in the cache but not yet rendered came before the refusal too.
-							const cached = queryClient.getQueryState(scaleScheduleQueryKey(clusterId));
+							const cached = queryClient.getQueryState(scheduleKey);
 							scheduleAnswersAtRefusal.current = Math.max(
 								scheduleAnswersNow.current,
 								(cached?.dataUpdateCount ?? 0) + (cached?.errorUpdateCount ?? 0),
 							);
 							setConfirmingPaymentDetails(false);
-							void queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
+							// A read already on its way may have left before the refusal, and with nothing cached a refetch
+							// would join it: it is dropped, so the answer that releases the hold was asked for after.
+							void queryClient.cancelQueries({ queryKey: scheduleKey, exact: true }).then(() =>
+								queryClient.invalidateQueries({ queryKey: scheduleKey, exact: true })
+							);
 						}
 					},
 					onSettled: release,
