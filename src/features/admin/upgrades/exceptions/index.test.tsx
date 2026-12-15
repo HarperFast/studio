@@ -23,6 +23,7 @@ vi.mock('@/components/ui/select', () => import('@/features/admin/testing/nativeS
 vi.mock('@tanstack/react-router', () => import('@/features/admin/testing/routerMock'));
 
 import { routerSearch } from '@/features/admin/testing/routerMock';
+import { chooseRowAction } from '@/features/admin/testing/rowActions';
 import { ExceptionsAdminPage } from './index';
 
 function refusal(status: number, title: string) {
@@ -133,7 +134,7 @@ describe('ExceptionsAdminPage', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Past their review date (1)' }));
 		expect(screen.getAllByRole('row')).toHaveLength(2);
 		expect(screen.getByRole('row', { name: 'uex-1' })).toBeTruthy();
-		expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Actions for exception/ })).toBeNull();
 	});
 
 	it('opens on the filter or the one exception a link names', async () => {
@@ -217,7 +218,7 @@ describe('ExceptionsAdminPage', () => {
 			},
 		});
 		renderPage();
-		fireEvent.click(await screen.findByRole('button', { name: 'Confirm exception uex-1' }));
+		await chooseRowAction('Actions for exception uex-1', 'Confirm');
 		const dialog = await screen.findByRole('alertdialog');
 		expect(within(dialog).getByText('Customer freeze during audit')).toBeTruthy();
 		expect(within(dialog).getByText('Exclude from automatic upgrades')).toBeTruthy();
@@ -234,7 +235,7 @@ describe('ExceptionsAdminPage', () => {
 		granted.add('upgradePolicy:manage');
 		patch.mockRejectedValue(refusal(409, 'The exception has ended'));
 		renderPage();
-		fireEvent.click(await screen.findByRole('button', { name: 'End exception uex-2' }));
+		await chooseRowAction('Actions for exception uex-2', 'End');
 		const dialog = await screen.findByRole('alertdialog');
 		expect(within(dialog).getByText('Stay at or below 5.3.4 (5.x only)')).toBeTruthy();
 		expect(within(dialog).getByText('clu-9')).toBeTruthy();
@@ -252,7 +253,7 @@ describe('ExceptionsAdminPage', () => {
 		granted.add('upgradePolicy:manage');
 		patch.mockResolvedValue({ data: { ...STAY, version: '5.3.5' } });
 		renderPage();
-		fireEvent.click(await screen.findByRole('button', { name: 'Change exception uex-2' }));
+		await chooseRowAction('Actions for exception uex-2', 'Change');
 		const dialog = await screen.findByRole('dialog');
 		expect(within(dialog).getByText('clu-9')).toBeTruthy();
 		expect((within(dialog).getByRole('button', { name: 'No changes to save' }) as HTMLButtonElement).disabled).toBe(
@@ -318,7 +319,7 @@ describe('ExceptionsAdminPage', () => {
 	it('refuses to confirm an exception someone changed since the dialog opened', async () => {
 		granted.add('upgradePolicy:manage');
 		renderPage();
-		fireEvent.click(await screen.findByRole('button', { name: 'Confirm exception uex-1' }));
+		await chooseRowAction('Actions for exception uex-1', 'Confirm');
 		const dialog = await screen.findByRole('alertdialog');
 		current['uex-1'] = { ...OVERDUE, approvedBy: 'someone-else@example.com' };
 		await act(async () => {

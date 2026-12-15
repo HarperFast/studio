@@ -22,6 +22,7 @@ vi.mock('@/components/ui/select', () => import('@/features/admin/testing/nativeS
 vi.mock('@tanstack/react-router', () => import('@/features/admin/testing/routerMock'));
 
 import { routerSearch } from '@/features/admin/testing/routerMock';
+import { chooseRowAction } from '@/features/admin/testing/rowActions';
 import { ReleasesAdminPage } from './index';
 
 function refusal(status: number, title: string) {
@@ -136,15 +137,8 @@ function renderPage() {
 
 const row = (version: string) => screen.findByRole('row', { name: version });
 
-const ACTION_NAMES: Record<string, (version: string) => string> = {
-	'Labels and flags': (version) => `Labels and flags of ${version}`,
-	'Rollback safety': (version) => `Rollback safety of ${version}`,
-	'Pause': (version) => `Pause ${version}`,
-	'Unpause': (version) => `Unpause ${version}`,
-};
-
 async function openFromRow(version: string, action: string) {
-	fireEvent.click(within(await row(version)).getByRole('button', { name: ACTION_NAMES[action](version) }));
+	await chooseRowAction(`Actions for ${version}`, action);
 	return screen.findByRole(action === 'Unpause' ? 'alertdialog' : 'dialog');
 }
 
@@ -204,7 +198,7 @@ describe('ReleasesAdminPage', () => {
 		renderPage();
 		await row('5.4.2');
 		expect(screen.queryByRole('button', { name: /Add release/ })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
 	});
 
 	it('adds a release, and shows a refusal as sent', async () => {
@@ -335,6 +329,32 @@ describe('ReleasesAdminPage', () => {
 		const stayed = within(done).getByRole('list', { name: 'No rollback started' });
 		expect(within(stayed).getByText('clu-b')).toBeTruthy();
 		expect(within(stayed).getByText(/its production also finished on 5.4.2/)).toBeTruthy();
+	});
+
+	it('lists a stage cluster the rollback report does not name, with its reason, instead of refusing the report', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage', 'upgrade:run']);
+		patch.mockResolvedValue({
+			data: {
+				...RELEASES[0],
+				pausedAt: '2026-12-14T00:00:00.000Z',
+				stageRollback: {
+					rolledBack: [{ clusterId: 'clu-a' }],
+					notRolledBack: [{ clusterId: 'clu-b', reason: 'still upgrading' }, { reason: 'it no longer runs 5.4.2' }],
+				},
+			},
+		});
+		renderPage();
+		const dialog = await openFromRow('5.4.2', 'Pause');
+		fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'bad build' } });
+		await act(async () => {
+			fireEvent.click(await within(dialog).findByRole('button', { name: 'Pause and start stage rollbacks' }));
+		});
+		const done = await screen.findByRole('dialog', { name: '5.4.2 is paused' });
+		expect(within(done).getByText('Rollback started for 1, not for 2.')).toBeTruthy();
+		const stayed = within(done).getByRole('list', { name: 'No rollback started' });
+		expect(within(stayed).getByText('clu-b')).toBeTruthy();
+		expect(within(stayed).getByText('A cluster the answer did not name')).toBeTruthy();
+		expect(within(stayed).getByText('it no longer runs 5.4.2')).toBeTruthy();
 	});
 
 	it('sends a plain pause from the plain Pause button even where stage rollbacks are offered', async () => {

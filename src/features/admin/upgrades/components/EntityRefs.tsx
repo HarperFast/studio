@@ -1,3 +1,4 @@
+import { isDeletedCluster } from '@/config/clusterStatuses';
 import { getStaffUserQueryOptions } from '@/features/admin/apiToken/queries/staffUsers';
 import { organizationNamesQueryOptions } from '@/features/admin/upgrades/entityNames';
 import { useStaffPermission } from '@/hooks/useAuth';
@@ -65,26 +66,43 @@ export function OrganizationRef({ organizationId, showId = true }: { organizatio
 
 /**
  * A cluster by name, read through its organization. Rows of a free-tier round can lack the organization; their id
- * stands alone.
+ * stands alone. `inline` names it within a sentence, its id as a tooltip.
  */
-export function ClusterRef({ organizationId, clusterId }: { organizationId?: string | null; clusterId: string }) {
+export function ClusterRef({ organizationId, clusterId, inline = false }: {
+	organizationId?: string | null;
+	clusterId: string;
+	inline?: boolean;
+}) {
 	const organization = useOrganizationNames(organizationId);
 	const canOpen = useStaffPermission('cluster:read');
 	const cluster = organization?.clusters?.get(clusterId);
-	if (organization && organization.clusters && !cluster) {
-		return <Unavailable label="Cluster removed" id={clusterId} />;
-	}
+	const gone = (label: string) =>
+		inline
+			? <span className="text-muted-foreground italic" title={clusterId}>{label}</span>
+			: <Unavailable label={label} id={clusterId} />;
+	if (organization && organization.clusters && !cluster) { return gone('Cluster removed'); }
 	if (!organizationId || !cluster) { return <span className="font-mono text-xs whitespace-nowrap">{clusterId}</span>; }
 	const name = cluster.name ?? clusterId;
+	// Its page sends a visitor away once it is gone or going.
+	if (isDeletedCluster({ status: cluster.status ?? undefined, terminatedAt: cluster.terminatedAt ?? undefined })) {
+		return gone(`${name} (${cluster.status === 'TERMINATING' ? 'terminating' : 'terminated'})`);
+	}
+	const label = canOpen && !organization?.deleted
+		? (
+			<Link
+				to="/$organizationId/$clusterId"
+				params={{ organizationId, clusterId }}
+				className={linkClass}
+				title={inline ? clusterId : undefined}
+			>
+				{name}
+			</Link>
+		)
+		: <span title={inline ? clusterId : undefined}>{name}</span>;
+	if (inline) { return label; }
 	return (
 		<span className="block">
-			{canOpen && !organization?.deleted
-				? (
-					<Link to="/$organizationId/$clusterId" params={{ organizationId, clusterId }} className={linkClass}>
-						{name}
-					</Link>
-				)
-				: <span>{name}</span>}
+			{label}
 			<IdLine id={clusterId} />
 		</span>
 	);

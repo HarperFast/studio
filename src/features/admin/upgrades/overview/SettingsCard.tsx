@@ -184,7 +184,8 @@ function SettingInput({ name, original, draft, error, onChange }: {
 	}
 	const choices = meta?.choices;
 	if (choices) {
-		const options = choices.some(([choice]) => choice === draft)
+		// An empty value is how Radix shows the placeholder; an item may not have it.
+		const options = draft === '' || choices.some(([choice]) => choice === draft)
 			? choices
 			: [...choices, [String(draft), String(draft)] as const];
 		return (
@@ -192,7 +193,7 @@ function SettingInput({ name, original, draft, error, onChange }: {
 				<Label htmlFor={id} className={labelClass}>{label}</Label>
 				<Select value={String(draft)} onValueChange={onChange}>
 					<SelectTrigger id={id} className="w-full" aria-describedby={described}>
-						<SelectValue />
+						<SelectValue placeholder={meta?.none ? `Not set: ${meta.none}` : 'Not set'} />
 					</SelectTrigger>
 					<SelectContent>
 						{options.map(([option, text]) => <SelectItem key={option} value={option}>{text}</SelectItem>)}

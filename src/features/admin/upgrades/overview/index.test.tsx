@@ -714,3 +714,218 @@ describe('UpgradesOverview', () => {
 		expect(within(await report(/^Notice delivery failed/)).getByText('550')).toBeTruthy();
 	});
 });
+
+describe('UpgradesOverview: reasons, holds and names', () => {
+	const monthOf = (url: string) => new URL(url, 'http://cm').searchParams.get('month');
+	const planWith = (upgrades: object[], extra: object = {}) => async (url: string) => ({
+		data: {
+			...PLAN,
+			month: monthOf(url),
+			cycles: [{ id: 'org-1:2026-12', organizationId: 'org-1', status: 'production', upgrades }],
+			skipped: [],
+			...extra,
+		},
+	});
+	const due = (clusterId: string, extra: object = {}) => ({
+		clusterId,
+		organizationId: 'org-1',
+		role: 'production',
+		status: 'due',
+		scheduledAt: '2099-01-05T15:00:00.000Z',
+		...extra,
+	});
+	const named = (clusters: object[]) => (url: string) =>
+		url.startsWith('/Admin/Organization/?id=org-1&')
+			? Promise.resolve({ data: [{ id: 'org-1', name: 'Acme Corp', clusters }] })
+			: Promise.reject(new Error(`unexpected GET ${url}`));
+	const rowOf = async (section: Promise<HTMLElement>, text: string) =>
+		(await within(await section).findByText(text)).closest('tr')!;
+
+	it('says a production row is held once its stage cluster failed, and waiting while it runs', async () => {
+		granted = new Set(['upgrade:read', 'org:read', 'cluster:read']);
+		planAnswer = planWith([
+			due('clu-p1', {
+				stageClusterId: 'clu-s1',
+				waitingOn: { outcome: 'held', reason: 'Its stage cluster failed its health check.' },
+			}),
+			due('clu-p2', { stageClusterId: 'clu-s2', waitingOn: { outcome: 'waiting', reason: null } }),
+			due('clu-p3', { stageClusterId: 'clu-elsewhere', waitingOn: { outcome: 'waiting' } }),
+			due('clu-p4'),
+		]);
+		otherAnswer = named([
+			{ id: 'clu-p1', name: 'prod-1' },
+			{ id: 'clu-p2', name: 'prod-2' },
+			{ id: 'clu-p3', name: 'prod-3' },
+			{ id: 'clu-p4', name: 'prod-4' },
+			{ id: 'clu-s1', name: 'stage-1' },
+			{ id: 'clu-s2', name: 'stage-2' },
+		]);
+		renderPage();
+		const held = await rowOf(report(/^Due/), 'prod-1');
+		expect(within(held).getByText(/^Held: its stage cluster/).textContent).toBe(
+			'Held: its stage cluster stage-1 failed',
+		);
+		expect(within(held).getByRole('link', { name: 'stage-1' })).toBeTruthy();
+		expect(within(held).getByText('Its stage cluster failed its health check.')).toBeTruthy();
+		expect(within(held).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
+		const waiting = await rowOf(report(/^Due/), 'prod-2');
+		expect(within(waiting).getByText(/^Waiting for its stage cluster/).textContent).toBe(
+			'Waiting for its stage cluster stage-2',
+		);
+		const linked = await rowOf(report(/^Due/), 'prod-3');
+		expect(within(linked).getByText(/^Waiting for its stage cluster/).textContent).toBe(
+			'Waiting for its stage cluster clu-elsewhere (in a linked organization)',
+		);
+		expect(within(linked).queryByText('Cluster removed')).toBeNull();
+		const plain = await rowOf(report(/^Due/), 'prod-4');
+		expect(within(plain).queryByText(/Held:|Waiting for its stage cluster/)).toBeNull();
+		expect(within(plain).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
+	});
+
+	it('adds nothing for a hold central manager words in a way it does not know', async () => {
+		planAnswer = planWith([due('clu-p1', { stageClusterId: 'clu-s1', waitingOn: { outcome: 'paused' } })]);
+		renderPage();
+		const row = await rowOf(report(/^Due/), 'clu-p1');
+		expect(within(row).queryByText(/Held:|Waiting for its stage cluster/)).toBeNull();
+	});
+
+	it('names a stage only within the row’s own organization, not one a link into another points at', async () => {
+		granted = new Set(['upgrade:read', 'org:read']);
+		planAnswer = planWith([due('clu-p')]);
+		otherAnswer = named([{ id: 'clu-p', name: 'acme-prod', upgradeAfterClusterId: 'clu-other-org' }]);
+		renderPage();
+		const row = await rowOf(report(/^Due/), 'acme-prod');
+		expect(within(row).queryByText(/Its stage cluster/)).toBeNull();
+	});
+
+	it('tells a start that was interrupted from one still to come', async () => {
+		planAnswer = planWith([
+			due('clu-gone', { scheduledAt: '2026-01-05T15:00:00.000Z' }),
+			due('clu-next', { scheduledAt: '2026-01-05T15:00:00.000Z' }),
+		]);
+		statusAnswer = async () => ({
+			data: {
+				...STATUS,
+				interrupted: [{
+					id: 'cup-1',
+					clusterId: 'clu-gone',
+					cycleId: 'org-1:2026-12',
+					scheduledAt: '2026-01-05T15:00:00.000Z',
+					reason: 'Never started: the request that queued it stopped before it, or its start failed outright.',
+				}],
+			},
+		});
+		renderPage();
+		const interrupted = await rowOf(report(/^Due/), 'clu-gone');
+		expect(
+			await within(interrupted).findByText(
+				'Interrupted. Never started: the request that queued it stopped before it, or its start failed outright.',
+			),
+		).toBeTruthy();
+		const next = await rowOf(report(/^Due/), 'clu-next');
+		expect(within(next).getByText('Due now; not started yet.')).toBeTruthy();
+	});
+
+	it('shows why a cluster was skipped in words, with central manager’s code beside it', async () => {
+		planAnswer = planWith([], {
+			skipped: [
+				{ cycleId: 'org-1:2026-12', organizationId: 'org-1', clusterId: 'clu-a', status: 'skipped', code: 'refused' },
+				{ cycleId: 'org-1:2026-12', organizationId: 'org-1', clusterId: 'clu-b', status: 'skipped', code: 'new-one' },
+			],
+		});
+		renderPage();
+		const refused = await rowOf(report(/^Skipped ·/), 'clu-a');
+		expect(within(refused).getByText('Skipped: Start refused')).toBeTruthy();
+		expect(within(refused).getByText('refused')).toBeTruthy();
+		const unknown = await rowOf(report(/^Skipped ·/), 'clu-b');
+		expect(within(unknown).getByText('Skipped')).toBeTruthy();
+		expect(within(unknown).getByText('new-one')).toBeTruthy();
+	});
+
+	it('shows a failure in words, its codes and error under it, and an unknown code as it came', async () => {
+		statusAnswer = async () => ({
+			data: {
+				...STATUS,
+				failed: [
+					{
+						id: 'cup-1',
+						clusterId: 'clu-a',
+						failureCode: 'health-gate',
+						failedCheck: 'component-load',
+						error: 'The app failed to load.',
+						finishedAt: '2026-12-09T17:00:00.000Z',
+					},
+					{ id: 'cup-2', clusterId: 'clu-b', failureCode: 'brand-new', finishedAt: '2026-12-09T17:00:00.000Z' },
+				],
+			},
+		});
+		renderPage();
+		const failed = await report(/^Failed/);
+		expect(within(failed).queryByRole('columnheader', { name: 'Error' })).toBeNull();
+		const known = await rowOf(Promise.resolve(failed), 'clu-a');
+		expect(within(known).getByText('Health check failed: a component did not load')).toBeTruthy();
+		expect(within(known).getByText('health-gate: component-load')).toBeTruthy();
+		expect(within(known).getByText('The app failed to load.')).toBeTruthy();
+		const unknown = await rowOf(Promise.resolve(failed), 'clu-b');
+		expect(within(unknown).getByText('brand-new')).toBeTruthy();
+	});
+
+	it('shows a terminated cluster as text marked terminated, not as a link to its page', async () => {
+		granted = new Set(['upgrade:read', 'org:read', 'cluster:read']);
+		planAnswer = planWith([due('clu-p'), due('clu-q')]);
+		otherAnswer = named([
+			{ id: 'clu-p', name: 'acme-prod', status: 'TERMINATED' },
+			{ id: 'clu-q', name: 'acme-failed', status: 'FAILED', terminatedAt: '2026-12-01T00:00:00.000Z' },
+		]);
+		renderPage();
+		const section = await report(/^Due/);
+		expect(await within(section).findByText('acme-prod (terminated)')).toBeTruthy();
+		expect(within(section).getByText('acme-failed (terminated)')).toBeTruthy();
+		expect(within(section).queryByRole('link', { name: /acme-/ })).toBeNull();
+	});
+
+	it('leaves out plan entries and nested fields of the wrong shape, instead of failing the page', async () => {
+		planAnswer = async (url) => ({
+			data: {
+				...PLAN,
+				month: monthOf(url),
+				cycles: [null, {
+					id: 'org-1:2026-12',
+					organizationId: 'org-1',
+					status: 'production',
+					pins: 'five',
+					steps: 'none',
+					upgrades: [null, due('clu-ok')],
+				}],
+				spread: [null, { week: 2 }, { week: 1, weekday: 2, startHourUtc: 15, organizations: 4 }],
+				builds: { '5.4.2': 'many', '5.4.3': 2 },
+				skipped: [null, { status: 'skipped' }, { ...PLAN.skipped[0] }],
+				overdueExceptions: [null],
+			},
+		});
+		renderPage();
+		expect(await within(await report(/^Due/)).findByText('clu-ok')).toBeTruthy();
+		expect(within(await report(/^Slot spread/)).getAllByRole('row')).toHaveLength(2);
+		expect(within(await report(/^Builds/)).getAllByRole('row')).toHaveLength(2);
+		expect(within(await report(/^Skipped ·/)).getAllByRole('row')).toHaveLength(2);
+	});
+
+	it('edits a fixed-choice setting that has no value yet, from a placeholder', async () => {
+		granted = new Set(['upgrade:read', 'upgradePolicy:manage']);
+		settingsAnswer = async () => ({ data: { ...SETTINGS, settings: { stageSkipsHoldProduction: null } } });
+		patch.mockResolvedValue({ data: { ...SETTINGS, settings: { stageSkipsHoldProduction: 'any' } } });
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit settings' }));
+		const dialog = await screen.findByRole('dialog');
+		const choice = within(dialog).getByLabelText('Stage skips that hold production');
+		expect(within(choice).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual([
+			'any',
+			'none',
+		]);
+		fireEvent.change(choice, { target: { value: 'any' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+		});
+		expect(patch).toHaveBeenCalledWith('/Admin/UpgradeSettings/', { settings: { stageSkipsHoldProduction: 'any' } });
+	});
+});

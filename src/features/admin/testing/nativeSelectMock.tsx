@@ -5,9 +5,11 @@ import { Children, isValidElement, ReactElement, ReactNode } from 'react';
 export const SelectTrigger = (_props: { id?: string; className?: string; children?: ReactNode }) => null;
 export const SelectValue = (_props: { placeholder?: string }) => null;
 export const SelectContent = ({ children }: { children?: ReactNode }) => <>{children}</>;
-export const SelectItem = ({ value, children }: { value: string; children?: ReactNode }) => (
-	<option value={value}>{children}</option>
-);
+export function SelectItem({ value, children }: { value: string; children?: ReactNode }) {
+	// As Radix does: an empty value is reserved for showing the placeholder.
+	if (value === '') { throw new Error('A <Select.Item /> must have a value prop that is not an empty string.'); }
+	return <option value={value}>{children}</option>;
+}
 
 export function Select({ value, disabled, onValueChange, children }: {
 	value?: string;

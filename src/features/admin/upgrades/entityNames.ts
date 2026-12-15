@@ -4,6 +4,9 @@ import { queryOptions } from '@tanstack/react-query';
 export interface NamedCluster {
 	id: string;
 	name: string | null;
+	/** With `terminatedAt`, whether it is gone (`isDeletedCluster`): its page sends a visitor away. */
+	status: string | null;
+	terminatedAt: string | null;
 	/** On a stage: the production cluster it upgrades before. A link counts only while both clusters name each other. */
 	upgradeBeforeClusterId: string | null;
 	/** On a production cluster: its stage, which upgrades first. */
@@ -30,6 +33,8 @@ function toCluster(row: unknown): NamedCluster | null {
 	return {
 		id: row.id,
 		name: text(row.name),
+		status: text(row.status),
+		terminatedAt: text(row.terminatedAt),
 		upgradeBeforeClusterId: text(row.upgradeBeforeClusterId),
 		upgradeAfterClusterId: text(row.upgradeAfterClusterId),
 	};
@@ -77,7 +82,7 @@ export function organizationNamesQueryOptions(organizationId: string) {
 			limited(async () => {
 				const query = [
 					`id=${encodeURIComponent(organizationId)}`,
-					'select(id,name,status,clusters{id,name,upgradeBeforeClusterId,upgradeAfterClusterId})',
+					'select(id,name,status,clusters{id,name,status,terminatedAt,upgradeBeforeClusterId,upgradeAfterClusterId})',
 				].join('&');
 				// Trailing slash required to get the records array rather than the collection descriptor.
 				const { data } = await apiClient.get(`/Admin/Organization/?${query}` as '/Admin/Organization/', { signal });

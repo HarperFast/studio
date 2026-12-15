@@ -140,6 +140,12 @@ export function useChangeUpgradeSettingsMutation() {
 	});
 }
 
+/** Why a production row waits on its stage cluster (central-manager#1280): `held` once the stage failed. */
+export interface StageWait {
+	outcome: 'held' | 'waiting';
+	reason: string | null;
+}
+
 export interface PlannedUpgrade {
 	clusterId: string;
 	organizationId?: string | null;
@@ -153,6 +159,9 @@ export interface PlannedUpgrade {
 	waitReason?: string | null;
 	scheduledAt?: string | null;
 	failureCode?: string | null;
+	/** The stage cluster this row waits for, `null` for none; `undefined` from a central manager before #1280. */
+	stageClusterId?: string | null;
+	waitingOn?: StageWait | null;
 }
 
 interface CycleStep {
@@ -217,6 +226,42 @@ interface UpgradePlan {
 
 const arrayOf = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
+/** The entries of a list that are records with `key` as text; any other entry would break the row it renders in. */
+const keyedRecords = (value: unknown, key: string) =>
+	arrayOf<unknown>(value).filter((entry): entry is Record<string, unknown> =>
+		isRecord(entry) && typeof entry[key] === 'string'
+	);
+
+function toStageWait(value: unknown): StageWait | null {
+	if (!isRecord(value) || (value.outcome !== 'held' && value.outcome !== 'waiting')) { return null; }
+	return { outcome: value.outcome, reason: stringOrNull(value.reason) };
+}
+
+function toPlannedUpgrade(upgrade: Record<string, unknown>): PlannedUpgrade {
+	return {
+		...upgrade as unknown as PlannedUpgrade,
+		organizationId: stringOrNull(upgrade.organizationId),
+		stageClusterId: 'stageClusterId' in upgrade ? stringOrNull(upgrade.stageClusterId) : undefined,
+		waitingOn: toStageWait(upgrade.waitingOn),
+	};
+}
+
+function toCycle(cycle: Record<string, unknown>): UpgradeCycle {
+	return {
+		...cycle as unknown as UpgradeCycle,
+		organizationId: stringOrNull(cycle.organizationId),
+		status: typeof cycle.status === 'string' ? cycle.status : '',
+		pins: isRecord(cycle.pins) ? (cycle.pins as UpgradeCycle['pins']) : null,
+		steps: arrayOf<unknown>(cycle.steps).filter(isRecord) as CycleStep[],
+		upgrades: keyedRecords(cycle.upgrades, 'clusterId').map(toPlannedUpgrade),
+	};
+}
+
+const isSlotLoad = (slot: unknown): slot is SlotLoad =>
+	isRecord(slot) && ['week', 'weekday', 'startHourUtc', 'organizations'].every((key) => typeof slot[key] === 'number');
+
+// A cycle, row or entry without the id it is keyed by, or a nested field of the wrong shape, is left out rather than
+// allowed to break the page.
 function toPlan(data: unknown, month: string): UpgradePlan {
 	if (!isRecord(data)) { throw new Error('Central manager answered the plan with something that is not a plan.'); }
 	if (data.month !== month) {
@@ -226,19 +271,15 @@ function toPlan(data: unknown, month: string): UpgradePlan {
 		mode: typeof data.mode === 'string' ? data.mode : 'off',
 		refusedMode: stringOrNull(data.refusedMode),
 		month,
-		// A cycle or row without the id it is keyed by is left out rather than allowed to break the page.
-		cycles: arrayOf<unknown>(data.cycles)
-			.filter((cycle): cycle is UpgradeCycle => isRecord(cycle) && typeof cycle.id === 'string')
-			.map((cycle) => ({
-				...cycle,
-				upgrades: arrayOf<unknown>(cycle.upgrades).filter((upgrade): upgrade is PlannedUpgrade =>
-					isRecord(upgrade) && typeof upgrade.clusterId === 'string'
-				),
-			})),
-		spread: arrayOf(data.spread),
-		builds: isRecord(data.builds) ? (data.builds as Record<string, number>) : {},
-		skipped: arrayOf(data.skipped),
-		overdueExceptions: arrayOf(data.overdueExceptions),
+		cycles: keyedRecords(data.cycles, 'id').map(toCycle),
+		spread: arrayOf<unknown>(data.spread).filter(isSlotLoad),
+		builds: Object.fromEntries(
+			Object.entries(isRecord(data.builds) ? data.builds : {}).filter((entry): entry is [string, number] =>
+				typeof entry[1] === 'number'
+			),
+		),
+		skipped: keyedRecords(data.skipped, 'cycleId') as unknown as SkippedEntry[],
+		overdueExceptions: keyedRecords(data.overdueExceptions, 'id') as unknown as OverdueException[],
 	};
 }
 

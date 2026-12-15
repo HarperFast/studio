@@ -110,7 +110,8 @@ export interface ReleaseChange {
 
 interface StageRollback {
 	rolledBack: Array<{ clusterId?: string; upgradeId?: string } & Record<string, unknown>>;
-	notRolledBack: Array<{ clusterId: string; reason?: string | null }>;
+	/** `clusterId` null: the answer did not name the cluster; the entry still counts. */
+	notRolledBack: Array<{ clusterId: string | null; reason?: string | null }>;
 }
 
 export type ChangedRelease = HarperRelease & { stageRollback?: StageRollback };
@@ -128,17 +129,16 @@ function confirmedRelease(data: unknown, version: string, rollbackStages = false
 	const answer = toRelease(data);
 	if (!rollbackStages) { return { ...answer, stageRollback: undefined }; }
 	const report = stages as { rolledBack: unknown[]; notRolledBack: unknown[] };
-	const notRolledBack = report.notRolledBack.flatMap((entry) =>
-		isRecord(entry) && typeof entry.clusterId === 'string'
-			? [{ clusterId: entry.clusterId, reason: text(entry.reason) }]
-			: []
-	);
 	// A report that does not hold up entry by entry says nothing reliable about what was rolled back.
-	if (!report.rolledBack.every(isRecord) || notRolledBack.length !== report.notRolledBack.length) {
+	if (!report.rolledBack.every(isRecord) || !report.notRolledBack.every(isRecord)) {
 		throw new UnconfirmedWriteError(
 			`Central manager paused ${version} but answered with an unreadable rollback report.`,
 		);
 	}
+	const notRolledBack = (report.notRolledBack as Array<Record<string, unknown>>).map((entry) => ({
+		clusterId: text(entry.clusterId) || null,
+		reason: text(entry.reason),
+	}));
 	return { ...answer, stageRollback: { rolledBack: report.rolledBack as StageRollback['rolledBack'], notRolledBack } };
 }
 

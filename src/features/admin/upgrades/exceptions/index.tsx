@@ -38,6 +38,7 @@ import {
 	RefreshFailedNotice,
 	refusedOutright,
 } from '@/features/admin/upgrades/components/ReportSection';
+import { RowActions } from '@/features/admin/upgrades/components/RowActions';
 import { ViewFilter } from '@/features/admin/upgrades/components/ViewFilter';
 import {
 	ExceptionFields,
@@ -260,8 +261,8 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 								<Covers exception={exception} />
 							</WrappedText>
 						</TableCell>
-						<TableCell className={columnClass({})}>
-							<span className="block">{describeKind(exception)}</span>
+						<TableCell className={columnClass({ wrap: 'name' })}>
+							<WrappedText narrow>{describeKind(exception)}</WrappedText>
 							<IdLine id={exception.id} />
 						</TableCell>
 						<TableCell className={columnClass({ wrap: 'words' })}>
@@ -270,12 +271,13 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 						<TableCell className={columnClass({ wrap: 'name' })}>
 							<WrappedText narrow>{exception.approvedBy}</WrappedText>
 						</TableCell>
-						<TableCell className={columnClass({})}>
-							<span className="block">{formatUtc(exception.reviewDueAt)}</span>
+						<TableCell className={columnClass({ wrap: 'name' })}>
+							<span className="block whitespace-nowrap">{formatUtc(exception.reviewDueAt)}</span>
 							{exception.endedAt
 								? (
 									<span className="block text-xs text-muted-foreground">
-										<Badge variant="outline">Ended</Badge> {formatUtc(exception.endedAt)}
+										<Badge variant="outline">Ended</Badge>{' '}
+										<span className="whitespace-nowrap">{formatUtc(exception.endedAt)}</span>
 										{exception.endedBy && (
 											<>
 												{' by '}
@@ -288,7 +290,7 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 								? <Badge variant="warning">Past review date</Badge>
 								: exception.confirmedAt && (
 									<span className="block text-xs text-muted-foreground">
-										Confirmed {formatUtc(exception.confirmedAt)}
+										Confirmed <span className="whitespace-nowrap">{formatUtc(exception.confirmedAt)}</span>
 										{exception.confirmedBy && (
 											<>
 												{' by '}
@@ -301,32 +303,14 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 						{editable && (
 							<TableCell className={columnClass({ align: 'end' })}>
 								{!exception.endedAt && (
-									<div className="flex flex-col items-end gap-1">
-										<Button
-											variant="ghost"
-											size="sm"
-											aria-label={`Confirm exception ${exception.id}`}
-											onClick={() => onAction({ kind: 'confirm', exception })}
-										>
-											Confirm
-										</Button>
-										<Button
-											variant="ghost"
-											size="sm"
-											aria-label={`Change exception ${exception.id}`}
-											onClick={() => onAction({ kind: 'change', exception })}
-										>
-											Change
-										</Button>
-										<Button
-											variant="destructiveGhost"
-											size="sm"
-											aria-label={`End exception ${exception.id}`}
-											onClick={() => onAction({ kind: 'end', exception })}
-										>
-											End
-										</Button>
-									</div>
+									<RowActions
+										label={`Actions for exception ${exception.id}`}
+										actions={[
+											{ label: 'Confirm', onSelect: () => onAction({ kind: 'confirm', exception }) },
+											{ label: 'Change', onSelect: () => onAction({ kind: 'change', exception }) },
+											{ label: 'End', destructive: true, onSelect: () => onAction({ kind: 'end', exception }) },
+										]}
+									/>
 								)}
 							</TableCell>
 						)}

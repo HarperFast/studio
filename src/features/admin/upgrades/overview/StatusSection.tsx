@@ -16,6 +16,7 @@ import {
 	ReportSection,
 } from '@/features/admin/upgrades/components/ReportSection';
 import { roleLabel, statusLabel, versions } from '@/features/admin/upgrades/overview/PlanSection';
+import { failureCodeText, failureLabel } from '@/features/admin/upgrades/upgradeCodes';
 import { formatMonth, formatUtc } from '@/features/admin/upgrades/upgradeFormat';
 import { upgradeStatusQueryOptions } from '@/features/admin/upgrades/upgradesAdminApi';
 import { useStaffPermission } from '@/hooks/useAuth';
@@ -58,6 +59,23 @@ function Workflow({ workflowId, status }: { workflowId?: string | null; status?:
 				)
 				: <span>{status ? `Workflow ${status}` : 'Workflow'}</span>}
 			<IdLine id={workflowId} />
+		</span>
+	);
+}
+
+/** What failed in words, with central manager's codes and its error under it: one column, so Finished stays in view. */
+function Failure({ row, toPatch }: {
+	row: { failureCode?: string | null; failedCheck?: string | null; error?: string | null };
+	toPatch: boolean;
+}) {
+	const codes = failureCodeText(row.failureCode, row.failedCheck);
+	const label = failureLabel(row.failureCode, row.failedCheck);
+	return (
+		<span className="block">
+			<span className="block">{label ?? (codes || '—')}</span>
+			{label && <IdLine id={codes} />}
+			{row.error && <span className="mt-1 block text-muted-foreground">{orDash(row.error)}</span>}
+			{toPatch && <Badge variant="warning" className="mt-1 block w-fit">Patch by hand</Badge>}
 		</span>
 	);
 }
@@ -137,16 +155,9 @@ export function StatusSection({ onShowSkipped }: { onShowSkipped: (month: string
 								{ header: 'Versions', cell: (row) => versions(row.fromVersion, row.toVersion) },
 								{
 									header: 'Failure',
-									cell: (row) => (
-										<span className="block">
-											{[row.failureCode, row.failedCheck].filter(Boolean).join(': ') || '—'}
-											{patchIds.has(row.id) && (
-												<Badge variant="warning" className="mt-1 block w-fit">Patch by hand</Badge>
-											)}
-										</span>
-									),
+									wrap: 'words',
+									cell: (row) => <Failure row={row} toPatch={patchIds.has(row.id)} />,
 								},
-								{ header: 'Error', wrap: 'words', cell: (row) => orDash(row.error) },
 								{ header: 'Finished', cell: (row) => formatUtc(row.finishedAt) },
 							]}
 						/>

@@ -319,7 +319,8 @@ function UnlinkDialog({ organizationId, organizationName, link, onClose }: {
 					<AlertDialogCancel disabled={mutation.isPending}>Cancel</AlertDialogCancel>
 					<AlertDialogAction
 						className={buttonVariants({ variant: 'destructive' })}
-						disabled={mutation.isPending}
+						// Confirmed only once the preview says what it clears, or that it could not be read.
+						disabled={mutation.isPending || reading}
 						onClick={(event) => {
 							event.preventDefault();
 							mutation.mutate(withSession({ id: link.id }), {

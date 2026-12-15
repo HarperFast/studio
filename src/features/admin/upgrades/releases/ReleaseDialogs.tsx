@@ -727,9 +727,11 @@ function StageRollbackResult({ version, rollback, organizationOf, onClose }: {
 					<section className="space-y-1 text-sm">
 						<h3 className="font-medium">No rollback started ({rollback.notRolledBack.length})</h3>
 						<ul aria-label="No rollback started" className="space-y-2">
-							{stayedPages.visible.map((entry) => (
-								<li key={entry.clusterId}>
-									<ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
+							{stayedPages.visible.map((entry, index) => (
+								<li key={`${entry.clusterId}:${stayedPages.page * stayedPages.pageSize + index}`}>
+									{entry.clusterId
+										? <ClusterRef organizationId={organizationOf(entry.clusterId)} clusterId={entry.clusterId} />
+										: <span className="block text-muted-foreground italic">A cluster the answer did not name</span>}
 									<span className="block text-muted-foreground">{entry.reason ?? 'No reason given.'}</span>
 								</li>
 							))}

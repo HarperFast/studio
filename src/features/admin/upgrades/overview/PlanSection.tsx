@@ -19,12 +19,14 @@ import {
 	ReportSection,
 } from '@/features/admin/upgrades/components/ReportSection';
 import { ViewFilter } from '@/features/admin/upgrades/components/ViewFilter';
+import { skipCodeLabel } from '@/features/admin/upgrades/upgradeCodes';
 import { formatHourUtc, formatMonth, formatUtc, shiftMonth, WEEKDAYS } from '@/features/admin/upgrades/upgradeFormat';
 import {
 	PlannedUpgrade,
 	SkippedEntry,
 	UpgradeCycle,
 	upgradePlanQueryOptions,
+	upgradeStatusQueryOptions,
 } from '@/features/admin/upgrades/upgradesAdminApi';
 import { useNow } from '@/features/admin/upgrades/useNow';
 import { useQuery } from '@tanstack/react-query';
@@ -82,12 +84,16 @@ const skippedColumns = [
 	{ header: 'Cluster', cell: (entry: SkippedEntry) => <SkippedTarget entry={entry} /> },
 	{
 		header: 'Status',
-		cell: (entry: SkippedEntry) => (
-			<span className="block">
-				{statusLabel(entry.status)}
-				{entry.code && <IdLine id={entry.code} />}
-			</span>
-		),
+		wrap: 'name' as const,
+		cell: (entry: SkippedEntry) => {
+			const why = typeof entry.code === 'string' ? skipCodeLabel(entry.code) : undefined;
+			return (
+				<span className="block">
+					{why ? `${statusLabel(entry.status)}: ${why}` : statusLabel(entry.status)}
+					{typeof entry.code === 'string' && entry.code && <IdLine id={entry.code} />}
+				</span>
+			);
+		},
 	},
 	{
 		header: 'Reason',
@@ -96,18 +102,56 @@ const skippedColumns = [
 	},
 ];
 
-/** The plan does not say which stage a row waits for, so the stage shown here is the link as last read, never the reason. */
-function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
+/**
+ * The stage cluster central manager names for a row. A stage link may join two linked organizations, and the names read
+ * here are one organization's, so a stage missing from them is shown by id rather than as removed.
+ */
+function StageCluster({ organizationId, clusterId }: { organizationId?: string | null; clusterId: string }) {
+	const organization = useNamedOrganization(organizationId);
+	if (organization?.clusters && !organization.clusters.has(clusterId)) {
+		return (
+			<span>
+				<span className="font-mono text-xs whitespace-nowrap">{clusterId}</span> (in a linked organization)
+			</span>
+		);
+	}
+	return <ClusterRef organizationId={organizationId} clusterId={clusterId} inline />;
+}
+
+/** What holds a production row back, as central manager reports it; a central manager before #1280 sends nothing. */
+function StageHold({ upgrade }: { upgrade: PlannedUpgrade }) {
+	const { waitingOn, stageClusterId } = upgrade;
+	if (!waitingOn) { return null; }
+	const stage = stageClusterId && <StageCluster organizationId={upgrade.organizationId} clusterId={stageClusterId} />;
+	return (
+		<span className="mb-1 block">
+			<span className="block font-medium">
+				{waitingOn.outcome === 'held'
+					? <>Held: its stage cluster {stage} failed</>
+					: <>Waiting for its stage cluster {stage}</>}
+			</span>
+			{waitingOn.reason && <span className="block text-muted-foreground">{waitingOn.reason}</span>}
+		</span>
+	);
+}
+
+/**
+ * Why a due row has not started. `interrupted` is the status report's reason for a row it lists as never started; the
+ * plan cannot tell one from a start still to come. Without central manager's own stage for the row, the stage shown is
+ * the link both clusters record, as last read, never the reason.
+ */
+function WaitingOn({ upgrade, now, interrupted }: { upgrade: PlannedUpgrade; now: number; interrupted?: string }) {
 	const organization = useNamedOrganization(upgrade.organizationId);
-	const pointer = upgrade.role === 'stage'
+	const pointer = upgrade.role === 'stage' || upgrade.stageClusterId !== undefined
 		? null
 		: organization?.clusters?.get(upgrade.clusterId)?.upgradeAfterClusterId ?? null;
 	const stage = pointer ? organization?.clusters?.get(pointer) : undefined;
-	// Only a link both clusters record counts.
-	const stageId = stage && stage.upgradeBeforeClusterId === upgrade.clusterId ? stage.id : null;
+	const linkedStage = stage && stage.upgradeBeforeClusterId === upgrade.clusterId ? stage.id : null;
 	const scheduled = upgrade.scheduledAt ? Date.parse(upgrade.scheduledAt) : NaN;
 	const reason = typeof upgrade.waitReason === 'string' && upgrade.waitReason
 		? upgrade.waitReason
+		: interrupted !== undefined
+		? `Interrupted. ${interrupted || 'It never started.'}`
 		: Number.isNaN(scheduled)
 		? 'Not tried yet.'
 		: scheduled > now
@@ -115,10 +159,17 @@ function WaitingOn({ upgrade, now }: { upgrade: PlannedUpgrade; now: number }) {
 		: 'Due now; not started yet.';
 	return (
 		<span className="block">
+			<StageHold upgrade={upgrade} />
 			<span className="block">{reason}</span>
-			{stageId && (
+			{upgrade.stageClusterId && !upgrade.waitingOn && (
 				<span className="mt-1 block text-muted-foreground">
-					Its stage cluster, as last read: <ClusterRef organizationId={upgrade.organizationId} clusterId={stageId} />
+					Its stage cluster: <StageCluster organizationId={upgrade.organizationId} clusterId={upgrade.stageClusterId} />
+				</span>
+			)}
+			{linkedStage && (
+				<span className="mt-1 block text-muted-foreground">
+					Its stage cluster, as last read:{' '}
+					<ClusterRef organizationId={upgrade.organizationId} clusterId={linkedStage} />
 				</span>
 			)}
 		</span>
@@ -135,6 +186,18 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 	const query = useQuery(upgradePlanQueryOptions(month));
 	const { data: plan, isLoading, isError, error } = query;
 	const now = useNow();
+	// Central manager tells a start never made from one still to come only in the status report.
+	const { data: status } = useQuery(upgradeStatusQueryOptions());
+	const interrupted = useMemo(
+		() =>
+			new Map(
+				(status?.interrupted ?? []).map((row) => [
+					`${row.cycleId}:${row.clusterId}`,
+					typeof row.reason === 'string' ? row.reason : '',
+				]),
+			),
+		[status],
+	);
 	const due =
 		(plan?.cycles.flatMap((cycle) =>
 			cycle.upgrades.filter((upgrade) => upgrade.status === 'due').map((upgrade) => ({ upgrade, cycle }))
@@ -215,7 +278,13 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 								{
 									header: 'Waiting on',
 									wrap: 'words',
-									cell: ({ upgrade }) => <WaitingOn upgrade={upgrade} now={now} />,
+									cell: ({ upgrade, cycle }) => (
+										<WaitingOn
+											upgrade={upgrade}
+											now={now}
+											interrupted={interrupted.get(`${cycle.id}:${upgrade.clusterId}`)}
+										/>
+									),
 								},
 							]}
 						/>

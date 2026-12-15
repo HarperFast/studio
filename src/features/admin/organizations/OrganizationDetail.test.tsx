@@ -361,14 +361,48 @@ describe('OrganizationDetailPage', () => {
 		expect(patch).not.toHaveBeenCalled();
 	});
 
+	it('names the organization’s track beside its slot, from the organization record', async () => {
+		answers['/Admin/Organization/org-1'] = async () => ({ data: { ...ORGANIZATION, upgradeTrack: 'conservative' } });
+		renderPage();
+		await screen.findByText('2nd Tuesday of the month, 16:00 UTC');
+		const slot = screen.getByText('Stage upgrade time').closest('dl')!;
+		expect(within(slot).getByText('Track')).toBeTruthy();
+		expect(await within(slot).findByText('Conservative: week 4 only')).toBeTruthy();
+	});
+
+	it('keeps Unlink off until the stage links it clears are read, or could not be', async () => {
+		granted.add('org:update');
+		let answer: (value: unknown) => void = () => undefined;
+		get.mockImplementation((url: string) => {
+			if (answers[url]) { return answers[url](); }
+			if (url.startsWith('/Admin/Organization/?id=org-2&')) {
+				return new Promise((resolve) => (answer = resolve));
+			}
+			const named = /^\/Admin\/Organization\/\?id=([^&]+)&/.exec(url);
+			if (named) { return Promise.resolve({ data: NAMES[named[1]] ? [NAMES[named[1]]] : [] }); }
+			return Promise.reject(new Error(`unexpected GET ${url}`));
+		});
+		renderPage();
+		fireEvent.click(await screen.findByRole('button', { name: 'Unlink Acme EU' }));
+		const dialog = await screen.findByRole('alertdialog');
+		const unlink = within(dialog).getByRole('button', { name: 'Unlink' }) as HTMLButtonElement;
+		expect(await within(dialog).findByText('Reading the stage links between them…')).toBeTruthy();
+		expect(unlink.disabled).toBe(true);
+		await act(async () => answer({ data: [NAMES['org-2']] }));
+		expect(await within(dialog).findByRole('list', { name: 'Stage links cleared' })).toBeTruthy();
+		expect(unlink.disabled).toBe(false);
+	});
+
 	it('reports an unlink answered with something else as an unknown outcome, not as done', async () => {
 		granted.add('org:update');
 		del.mockResolvedValue({ data: '<html></html>' });
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Unlink Acme EU' }));
 		const dialog = await screen.findByRole('alertdialog');
+		const unlink = within(dialog).getByRole('button', { name: 'Unlink' }) as HTMLButtonElement;
+		await waitFor(() => expect(unlink.disabled).toBe(false));
 		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }));
+			fireEvent.click(unlink);
 		});
 		expect(await within(dialog).findByText(/answered the unlink with something unexpected/)).toBeTruthy();
 		expect(toastSuccess).not.toHaveBeenCalled();

@@ -97,6 +97,7 @@ export function SlotCard({ organizationId, organizationName, track, canManage, h
 							<SlotDetails
 								organizationId={organizationId}
 								organizationName={organizationName}
+								track={track}
 								slot={slot}
 								canManage={canManage}
 								staffedWindow={staffedWindow}
@@ -117,9 +118,19 @@ export function SlotCard({ organizationId, organizationName, track, canManage, h
 	);
 }
 
-function SlotDetails({ organizationId, organizationName, slot, canManage, staffedWindow }: {
+const TRACK_NAMES: Record<string, string> = { standard: 'Standard', conservative: 'Conservative' };
+
+/** The track a slot's weeks come from; the slot itself does not carry it, the organization does. */
+function describeTrack(track: string) {
+	const weeks = weeksOfTrack(track);
+	const name = Object.hasOwn(TRACK_NAMES, track) ? TRACK_NAMES[track] : `${track}, read as standard`;
+	return `${name}: ${weeks.length === 1 ? `week ${weeks[0]} only` : `weeks ${weeks[0]} to ${weeks.at(-1)}`}`;
+}
+
+function SlotDetails({ organizationId, organizationName, track, slot, canManage, staffedWindow }: {
 	organizationId: string;
 	organizationName: string | null;
+	track: string | undefined;
 	slot: UpgradeSlot;
 	canManage: boolean;
 	staffedWindow: string | null;
@@ -134,6 +145,10 @@ function SlotDetails({ organizationId, organizationName, slot, canManage, staffe
 	return (
 		<>
 			<dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+				<div>
+					<dt className="text-muted-foreground">Track</dt>
+					<dd>{track === undefined ? '—' : describeTrack(track)}</dd>
+				</div>
 				<div>
 					<dt className="text-muted-foreground">Stage upgrade time</dt>
 					<dd>{describeSlot(slot)}</dd>

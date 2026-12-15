@@ -13,6 +13,7 @@ import {
 	RefreshFailedNotice,
 	refusedOutright,
 } from '@/features/admin/upgrades/components/ReportSection';
+import { RowActions } from '@/features/admin/upgrades/components/RowActions';
 import { ViewFilter } from '@/features/admin/upgrades/components/ViewFilter';
 import {
 	AddReleaseDialog,
@@ -203,10 +204,10 @@ export function ReleasesAdminPage() {
 															)}
 														</WrappedText>
 													</TableCell>
-													<TableCell className={columnClass({ wrap: 'words' })}>
+													<TableCell className={columnClass({ wrap: 'name' })}>
 														{release.pausedAt
 															? (
-																<WrappedText>
+																<WrappedText narrow>
 																	<Badge variant="destructive">Paused</Badge>
 																	<span className="block">{release.pauseReason}</span>
 																	<span className="block text-muted-foreground">
@@ -224,45 +225,26 @@ export function ReleasesAdminPage() {
 													</TableCell>
 													{editable && (
 														<TableCell className={columnClass({ align: 'end' })}>
-															<div className="flex flex-col items-end gap-1">
-																<Button
-																	variant="ghost"
-																	size="sm"
-																	aria-label={`Labels and flags of ${release.id}`}
-																	onClick={() => setEditing({ kind: 'edit', release })}
-																>
-																	Labels and flags
-																</Button>
-																<Button
-																	variant="ghost"
-																	size="sm"
-																	aria-label={`Rollback safety of ${release.id}`}
-																	onClick={() => setEditing({ kind: 'rollback', release })}
-																>
-																	Rollback safety
-																</Button>
-																{release.pausedAt
-																	? (
-																		<Button
-																			variant="ghost"
-																			size="sm"
-																			aria-label={`Unpause ${release.id}`}
-																			onClick={() => setEditing({ kind: 'unpause', release })}
-																		>
-																			Unpause
-																		</Button>
-																	)
-																	: (
-																		<Button
-																			variant="destructiveGhost"
-																			size="sm"
-																			aria-label={`Pause ${release.id}`}
-																			onClick={() => setEditing({ kind: 'pause', release })}
-																		>
-																			Pause
-																		</Button>
-																	)}
-															</div>
+															<RowActions
+																label={`Actions for ${release.id}`}
+																actions={[
+																	{
+																		label: 'Labels and flags',
+																		onSelect: () => setEditing({ kind: 'edit', release }),
+																	},
+																	{
+																		label: 'Rollback safety',
+																		onSelect: () => setEditing({ kind: 'rollback', release }),
+																	},
+																	release.pausedAt
+																		? { label: 'Unpause', onSelect: () => setEditing({ kind: 'unpause', release }) }
+																		: {
+																			label: 'Pause',
+																			destructive: true,
+																			onSelect: () => setEditing({ kind: 'pause', release }),
+																		},
+																]}
+															/>
 														</TableCell>
 													)}
 												</TableRow>

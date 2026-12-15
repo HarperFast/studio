@@ -102,7 +102,7 @@ test(
 		await expect(stable.getByText('Within its minor: safe')).toBeVisible();
 		await expect(stable.getByText('Recommended', { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Add release' })).toHaveCount(0);
-		await expect(page.getByRole('button', { name: /^Pause \d/ })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(0);
 		await page.screenshot({ path: testInfo.outputPath('releases-read-only.png'), fullPage: true });
 	},
 );
@@ -131,7 +131,8 @@ test('a staff member granted upgradePolicy:manage adds a release and pauses one'
 		},
 	]);
 
-	await page.getByRole('row', { name: '5.4.1' }).getByRole('button', { name: 'Pause 5.4.1' }).click();
+	await page.getByRole('row', { name: '5.4.1' }).getByRole('button', { name: 'Actions for 5.4.1' }).click();
+	await page.getByRole('menuitem', { name: 'Pause…' }).click();
 	const pause = page.getByRole('dialog', { name: 'Pause 5.4.1' });
 	await expect(pause.getByRole('button', { name: 'Pause and start stage rollbacks' })).toHaveCount(0);
 	await pause.getByLabel('Reason').fill('replication stall');
