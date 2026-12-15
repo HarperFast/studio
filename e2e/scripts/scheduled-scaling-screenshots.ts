@@ -45,6 +45,8 @@ const AT = {
 	done: '2027-02-18T16:00:00.000Z',
 };
 const SCALE_UP_APPLIED = '2027-02-15T14:20:00.000Z';
+/** Before every moment a schedule below is shown at. */
+const CREATED = '2027-02-01T00:00:00.000Z';
 const SCALE_DOWN_APPLIED = '2027-02-18T14:25:00.000Z';
 const ORG = 'org-fixture';
 const CLUSTER = 'clu-fixture';
@@ -118,8 +120,9 @@ const nothingAllowed = {
 /** A schedule in the contract's shape: US East grows from Low to Lower and the custom region by one unit. */
 function schedule(overrides: Schedule = {}): Schedule {
 	return {
+		// The id is the cluster's; when it was created tells this schedule from any other the cluster has had.
 		id: CLUSTER,
-		createdAt: '2027-02-01T00:00:00.000Z',
+		createdAt: CREATED,
 		revision: 7,
 		status: 'scheduled',
 		capacityNeededBy: '2027-02-16T14:00:00.000Z',
@@ -154,6 +157,7 @@ const adminRows = [
 		clusterName: 'shop',
 		schedule: schedule({
 			id: 'clu-example-shop',
+			createdAt: '2027-01-28T16:00:00.000Z',
 			status: 'failed',
 			scaleUpStartsAt: '2027-02-10T09:00:00.000Z',
 			capacityNeededBy: '2027-02-11T09:00:00.000Z',
@@ -169,6 +173,7 @@ const adminRows = [
 		clusterName: 'api',
 		schedule: schedule({
 			id: 'clu-example-api',
+			createdAt: '2027-02-03T10:30:00.000Z',
 			scaleUpStartsAt: '2027-02-14T15:00:00.000Z',
 			capacityNeededBy: '2027-02-15T15:00:00.000Z',
 			attention: { kind: 'needs-replan', phase: null, message: '' },
@@ -183,6 +188,7 @@ const adminRows = [
 		clusterName: 'web',
 		schedule: schedule({
 			id: 'clu-example-web',
+			createdAt: '2027-02-06T19:15:00.000Z',
 			scaleUpStartsAt: '2027-02-20T08:00:00.000Z',
 			capacityNeededBy: '2027-02-21T08:00:00.000Z',
 			scaleDownAt: '2027-02-23T08:00:00.000Z',
@@ -197,6 +203,7 @@ const adminRows = [
 		clusterName: 'docs',
 		schedule: schedule({
 			id: 'clu-example-docs',
+			createdAt: '2027-02-02T08:00:00.000Z',
 			scaleUpStartsAt: '2027-02-11T09:00:00.000Z',
 			capacityNeededBy: '2027-02-12T09:00:00.000Z',
 		}),
@@ -217,6 +224,7 @@ const adminRows = [
 		clusterName: 'queue',
 		schedule: schedule({
 			id: 'clu-example-queue',
+			createdAt: '2027-02-05T13:45:00.000Z',
 			scaleUpStartsAt: '2027-02-13T09:00:00.000Z',
 			capacityNeededBy: '2027-02-14T09:00:00.000Z',
 		}),
@@ -235,6 +243,7 @@ const adminRows = [
 		clusterName: 'search',
 		schedule: schedule({
 			id: 'clu-example-search',
+			createdAt: '2027-02-04T09:20:00.000Z',
 			scaleUpStartsAt: '2027-02-12T09:00:00.000Z',
 			capacityNeededBy: '2027-02-13T09:00:00.000Z',
 		}),
@@ -250,6 +259,86 @@ const state: { schedule: Schedule | null; clusterPlans: typeof cluster.plans } =
 };
 const unanswered = new Set<string>();
 const blocked = new Set<string>();
+const insetProblems: string[] = [];
+
+/**
+ * Every table-like block on the page, measured the way it renders: each row's first and last cell must hold its content
+ * 12 px in from the row's sides, as the admin tables do (`TABLE_CELL_INSET`), and a body cell 8 px from its top and
+ * bottom. Found by heading, so the schedule's timeline, a list and not a table, is left out.
+ */
+async function checkInsets(page: Page, where: string) {
+	const problems = await page.evaluate(() => {
+		const px = (element: Element, property: string) => parseFloat(getComputedStyle(element).getPropertyValue(property));
+		const found: string[] = [];
+		// Content-box edges: where a cell's text starts and ends.
+		const content = (cell: Element) => {
+			const box = cell.getBoundingClientRect();
+			return {
+				left: box.left + px(cell, 'border-left-width') + px(cell, 'padding-left'),
+				right: box.right - px(cell, 'border-right-width') - px(cell, 'padding-right'),
+				top: box.top + px(cell, 'border-top-width') + px(cell, 'padding-top'),
+				bottom: box.bottom - px(cell, 'border-bottom-width') - px(cell, 'padding-bottom'),
+			};
+		};
+		const inset = (name: string, row: Element, cells: Element[], body: boolean) => {
+			if (!cells.length) { return; }
+			const box = row.getBoundingClientRect();
+			const sides = [
+				content(cells[0]).left - box.left - px(row, 'border-left-width'),
+				box.right - px(row, 'border-right-width') - content(cells[cells.length - 1]).right,
+			];
+			if (body) {
+				// The tallest cell sets the row's height, so it is the one whose padding shows above and below.
+				sides.push(
+					Math.min(...cells.map((cell) => content(cell).top - box.top - px(row, 'border-top-width'))),
+					Math.min(...cells.map((cell) => box.bottom - px(row, 'border-bottom-width') - content(cell).bottom)),
+				);
+			}
+			const expected = body ? [12, 12, 8, 8] : [12, 12];
+			// A collapsed table border takes up to a pixel of the cell it sits on.
+			if (sides.some((side, index) => Math.abs(side - expected[index]) > 1)) {
+				found.push(`${name}: ${sides.map((side) => Math.round(side)).join('/')} (want ${expected.join('/')})`);
+			}
+		};
+		const section = (heading: string) =>
+			[...document.querySelectorAll('section')].find((candidate) =>
+				candidate.querySelector('h3')?.textContent === heading
+			);
+		document.querySelectorAll('table tr').forEach((row, index) => {
+			const body = !row.closest('thead');
+			// A row's own padding cells hold the inset; a row that is one spanning cell holds it the same way.
+			inset(`table row ${index}`, row, [...row.children], body);
+		});
+		const regions = section('Regional changes');
+		regions?.querySelectorAll('li[role="group"]').forEach((row, index) => {
+			const cells = [...row.children];
+			const stacked = getComputedStyle(row).gridTemplateColumns.split(' ').length < 2;
+			// Stacked, the card holds the inset and each label-and-value is one cell under the last.
+			inset(`region row ${index}`, row, stacked ? [cells[0], cells[cells.length - 1]] : cells, true);
+		});
+		const header = regions?.querySelector('[aria-hidden="true"]');
+		if (header && getComputedStyle(header).display !== 'none') {
+			inset('region header', header, [...header.children], false);
+		}
+		section('Review and billing')?.querySelectorAll('dl > div').forEach((row, index) => {
+			inset(`review row ${index}`, row, [...row.children], true);
+		});
+		return found;
+	});
+	for (const problem of problems) { insetProblems.push(`${where}: ${problem}`); }
+	console.log(`  insets at ${where}: ${problems.length ? `${problems.length} off` : 'every cell 12 px in, body 8 px'}`);
+}
+
+/** Whether the staff list's table needs its own sideways scroll at this width. */
+async function staffWidth(page: Page, width: number) {
+	const { scroll, client } = await page.evaluate(() => {
+		const container = document.querySelector('[data-slot="table-container"]')!;
+		return { scroll: container.scrollWidth, client: container.clientWidth };
+	});
+	console.log(
+		`  staff list at ${width} px: ${scroll <= client ? `fits (${client} px)` : `scrolls (${scroll} of ${client} px)`}`,
+	);
+}
 
 /** The control plane, as far as these screens reach it. `undefined` is a request nothing here answers. */
 function controlPlane(method: string, pathname: string): unknown {
@@ -267,7 +356,7 @@ function controlPlane(method: string, pathname: string): unknown {
 		return { value: [{ name: 'current', version: '5.3.1' }, { name: 'stable', version: '5.3.1' }] };
 	}
 	if (route === `/ClusterScaleSchedule/${CLUSTER}`) {
-		if (method === 'POST') { state.schedule = schedule(); }
+		if (method === 'POST') { state.schedule = schedule({ createdAt: NOW }); }
 		return { limits, schedule: state.schedule };
 	}
 	if (route === '/Admin/ScaleSchedule') { return adminRows; }
@@ -410,6 +499,7 @@ async function takeScreenshots(appOrigin: string) {
 		await page.getByLabel('Units after scale-up in Racks').fill('3');
 		await page.getByRole('checkbox').check();
 		await page.waitForTimeout(300);
+		await checkInsets(page, 'the form, 1280 px');
 		await wholePage('02-form');
 
 		// A wall time the clocks pass twice, then one they skip.
@@ -450,6 +540,7 @@ async function takeScreenshots(appOrigin: string) {
 		for (const [index, [status, overrides, at]] of statuses.entries()) {
 			await view(overrides, at);
 			if (status === 'scheduled') {
+				await checkInsets(page, 'the schedule, 1280 px');
 				await wholePage(`1${index}-status-${status}`);
 			} else {
 				await shot(`1${index}-status-${status}`, top(560));
@@ -510,20 +601,29 @@ async function takeScreenshots(appOrigin: string) {
 		await page.reload();
 		await page.getByText('Scale-up scheduled ·').waitFor({ timeout: 15_000 });
 		await shot('30-overview-chip', top(300));
+		// The cluster editor while that scale-up holds the cluster's size: its capacity is read-only, and one line says why.
 		await page.goto(`${appOrigin}/#/${ORG}/${CLUSTER}/edit`);
-		await page.getByText('needs a new plan').waitFor({ timeout: 15_000 });
-		await page.getByText('needs a new plan').scrollIntoViewIfNeeded();
-		await shot('31-editor-line');
+		await page.getByText('This cluster has a scheduled scale-up.').waitFor({ timeout: 15_000 });
+		await page.waitForTimeout(300);
+		await wholePage('31-editor-size-lock');
 
 		// The staff list, on its default view and on "Will add hosts".
 		await page.setViewportSize({ width: 1680, height: 900 });
 		await page.goto(`${appOrigin}/#/admin/scheduled-scaling`);
 		await page.getByRole('table').waitFor({ timeout: 15_000 });
 		await page.waitForTimeout(300);
+		await checkInsets(page, 'the staff list, 1680 px');
+		await staffWidth(page, 1680);
 		await shot('40-staff-page');
 		await page.getByRole('button', { name: 'Will add hosts' }).click();
 		await page.waitForTimeout(300);
 		await shot('41-staff-will-add-hosts');
+		await page.getByRole('button', { name: 'Needs attention' }).click();
+		await page.setViewportSize({ width: 1280, height: 900 });
+		await page.waitForTimeout(300);
+		await checkInsets(page, 'the staff list, 1280 px');
+		await staffWidth(page, 1280);
+		await shot('42-staff-page-1280');
 		await context.close();
 
 		// A phone-width screen, where each region's row stacks.
@@ -535,6 +635,7 @@ async function takeScreenshots(appOrigin: string) {
 		await phone.getByLabel('Capacity needed by').fill('2027-02-16T09:00');
 		await phone.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).click();
 		await phone.getByRole('option', { name: 'Lower · 4 instances' }).click();
+		await checkInsets(phone, 'the form, 390 px');
 		await phone.getByRole('heading', { name: 'Regional changes' }).evaluate((heading) => {
 			window.scrollTo(0, window.scrollY + heading.getBoundingClientRect().top - 140);
 		});
@@ -557,6 +658,10 @@ try {
 	}
 	if (blocked.size) {
 		console.log(`Blocked requests to: ${[...blocked].sort().join(', ')}`);
+	}
+	if (insetProblems.length) {
+		console.error(`\nCells without the admin tables' inset:\n  ${insetProblems.join('\n  ')}`);
+		process.exitCode = 1;
 	}
 } finally {
 	devServer.kill();
