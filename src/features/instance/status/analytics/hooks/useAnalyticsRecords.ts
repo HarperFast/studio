@@ -17,6 +17,8 @@ export interface UseAnalyticsRecordsArgs {
 	/** Hint to Harper for the desired bucket size in ms. Honored when the
 	 *  server supports it; otherwise it's a client-side soft cap row guard. */
 	bucketMs?: number;
+	/** When false the query does not run; defaults to true. */
+	enabled?: boolean;
 }
 
 export interface UseAnalyticsRecordsResult {
@@ -64,6 +66,7 @@ export function useAnalyticsRecords({
 	instanceParams,
 	requiredFields,
 	bucketMs,
+	enabled = true,
 }: UseAnalyticsRecordsArgs): UseAnalyticsRecordsResult {
 	const queryOpts = getRawAnalyticsQueryOptions({
 		metric,
@@ -76,6 +79,7 @@ export function useAnalyticsRecords({
 
 	const query = useQuery({
 		...queryOpts,
+		enabled,
 		// A fixed window's data is effectively immutable (Harper may still be
 		// aggregating the newest bucket, but the next window slide re-fetches
 		// it anyway), so never treat a cached window as stale — remounts and

@@ -7,11 +7,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { JobsTab } from '../jobs/JobsTab';
-import { type StatusTabId, validateStatusSearch } from '../statusSearch';
+import { type StatusSearch, type StatusTabId, validateStatusSearch } from '../statusSearch';
 import { AnalyticsOnboardingHint } from './components/AnalyticsOnboardingHint';
 import { TimeRangePicker } from './components/TimeRangePicker';
 import { type AnalyticsContextValue, AnalyticsProvider } from './context/AnalyticsContext';
-import { getPreset, type TimePresetId } from './context/timePresets';
+import { getPreset, resolveBucketMs, type TimePresetId } from './context/timePresets';
 import { type AnalyticsCapability, useAnalyticsCapability } from './hooks/useAnalyticsCapability';
 import { DatabaseTab } from './tabs/DatabaseTab';
 import { HealthTab } from './tabs/HealthTab';
@@ -112,9 +112,9 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 	// truth (statusSearch.ts) instead of hand-rolled casts.
 	const raw = useSearch({ strict: false });
 	// `jobsRefresh` is only Jobs' own interval; every navigation here passes it through unchanged.
-	const { tab, range: presetId, refresh: refreshMs, jobsRefresh } = validateStatusSearch(
-		raw as Record<string, unknown>,
-	);
+	const search = validateStatusSearch(raw as Record<string, unknown>);
+	const { tab, range: presetId, bucket, refresh: refreshMs, jobsRefresh } = search;
+	const bucketMs = resolveBucketMs(presetId, bucket);
 
 	// The analytics window is a fixed [start, end] snapshot baked into every
 	// panel's query key, so "refresh" means sliding the window forward to a
@@ -162,17 +162,23 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		};
 	}, [refreshMs, refresh, queryClient, tick, instanceParams.entityId]);
 
-	const updatePreset = useCallback((id: TimePresetId) => {
-		void navigate({ to: '.', search: { tab, range: id, refresh: refreshMs, jobsRefresh } });
-	}, [navigate, tab, refreshMs, jobsRefresh]);
+	const updateSearch = useCallback((patch: Partial<StatusSearch>) => {
+		const next: StatusSearch = { tab, range: presetId, bucket, refresh: refreshMs, jobsRefresh, ...patch };
+		void navigate({ to: '.', search: next });
+	}, [navigate, tab, presetId, bucket, refreshMs, jobsRefresh]);
 
-	const updateTab = useCallback((id: TabId) => {
-		void navigate({ to: '.', search: { tab: id, range: presetId, refresh: refreshMs, jobsRefresh } });
-	}, [navigate, presetId, refreshMs, jobsRefresh]);
+	// A new range starts at its own default resolution: the old pick was sized
+	// to the old window and may not be offered by the new one.
+	const updatePreset = useCallback((id: TimePresetId) => updateSearch({ range: id, bucket: 0 }), [updateSearch]);
 
-	const updateRefreshMs = useCallback((ms: number) => {
-		void navigate({ to: '.', search: { tab, range: presetId, refresh: ms, jobsRefresh } });
-	}, [navigate, tab, presetId, jobsRefresh]);
+	// The range's default is stored as 0 so it stays out of the URL.
+	const updateBucketMs = useCallback((ms: number) => {
+		updateSearch({ bucket: ms === getPreset(presetId).bucketMs ? 0 : ms });
+	}, [updateSearch, presetId]);
+
+	const updateTab = useCallback((id: TabId) => updateSearch({ tab: id }), [updateSearch]);
+
+	const updateRefreshMs = useCallback((ms: number) => updateSearch({ refresh: ms }), [updateSearch]);
 
 	// When the probe fails while a chart tab is selected, land on Overview so
 	// the page opens on live data instead of an error. One-shot per failure —
@@ -190,26 +196,29 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		if (!ANALYTICS_FREE_TABS.has(tab)) {
 			void navigate({
 				to: '.',
-				search: { tab: 'overview', range: presetId, refresh: refreshMs, jobsRefresh },
+				search: { tab: 'overview', range: presetId, bucket, refresh: refreshMs, jobsRefresh },
 				replace: true,
 			});
 		}
-	}, [capability.error, tab, navigate, presetId, refreshMs, jobsRefresh]);
+	}, [capability.error, tab, navigate, presetId, bucket, refreshMs, jobsRefresh]);
 
-	// The window snapshot lives in its own memo keyed ONLY on the preset and
-	// the refresh tick. Nothing else may mint a new window: it is baked into
-	// every panel's query key, so an extra dep (e.g. `tab`) would re-key every
-	// query on that dep's changes and defeat useAnalyticsRecords'
-	// staleTime-Infinity cache that makes tab flips instant.
-	const { timeRange, bucketMs } = useMemo(() => {
+	// The window snapshot lives in its own memo keyed ONLY on the preset, the
+	// resolution and the refresh tick. Nothing else may mint a new window: it is
+	// baked into every panel's query key, so an extra dep (e.g. `tab`) would
+	// re-key every query on that dep's changes and defeat useAnalyticsRecords'
+	// staleTime-Infinity cache that makes tab flips instant. A resolution change
+	// re-keys every query anyway, so it slides the window to now like a refresh.
+	// The window carries its resolution so the pipeline folds onto the same
+	// lattice Harper bucketed to (`renderBucketMs`).
+	const timeRange = useMemo(() => {
 		const preset = getPreset(presetId);
 		const endTime = Date.now();
 		const startTime = endTime - preset.durationMs;
 		// `tick` participates in memo deps so every refresh (interval or manual)
 		// produces a fresh window even if the user did not change presets.
 		void tick;
-		return { timeRange: { startTime, endTime }, bucketMs: preset.bucketMs };
-	}, [presetId, tick]);
+		return { startTime, endTime, bucketMs };
+	}, [presetId, bucketMs, tick]);
 
 	const ctxValue = useMemo<AnalyticsContextValue>(() => ({
 		timeRange,
@@ -227,6 +236,8 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 			<TimeRangePicker
 				presetId={presetId}
 				onPresetChange={updatePreset}
+				bucketMs={bucketMs}
+				onBucketChange={updateBucketMs}
 				refreshMs={refreshMs}
 				onRefreshChange={updateRefreshMs}
 				onManualRefresh={refresh}

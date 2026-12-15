@@ -1,11 +1,11 @@
 // Chart point density per time preset.
 //
 // Studio asks Harper for `bucket_ms` sized to the selected window, but builds
-// that ignore the hint (harper-pro 5.1.22) return rows at raw emission cadence.
-// The pipeline then buckets on `spec.bucket.fallbackMs` — 60 s no matter how
-// wide the window — so a 30 d view rendered 43 200 points per series instead of
-// the 720 its preset asks for. `downsampleToWindow` folds the finished series
-// onto the preset's lattice.
+// that ignore it (Harper before 5.5, harper-pro 5.1.22) return rows at raw
+// emission cadence. The pipeline then buckets on `spec.bucket.fallbackMs` — 60 s
+// no matter how wide the window — so a 30 d view rendered 43 200 points per
+// series instead of the 720 its preset asks for. `downsampleToWindow` folds the
+// finished series onto the window's resolution (`renderBucketMs`).
 import { describe, expect, it } from 'vitest';
 import { getPreset, targetBucketMs, TIME_PRESETS } from '../../context/timePresets';
 import { runPipeline } from '../../pipeline/pipeline';
@@ -102,24 +102,28 @@ describe('rendered point count per preset', () => {
 		expect(mqttPoints(rows, w, true).length).toBeLessThanOrEqual(181);
 	});
 
-	it('expanding a chart buys back detail without returning to raw density', () => {
-		// The dialog is ~4x wider, so it resolves to the preset's expanded
-		// bucket: more detail than the panel, still nowhere near one point/60 s.
+	it('a finer resolution pick buys back detail without returning to raw density', () => {
+		// The window's own bucketMs (the Status page's resolution pick) is the
+		// lattice: the finest 30 d choice draws more than the default, and still
+		// nowhere near one point per 60 s.
 		const preset = getPreset('30d');
 		const rows = gaugeRows(preset.durationMs);
 		const w = windowFor(preset.durationMs);
-		const panel = runPipeline(connectionsSpec, rows, w, [], {
+		const finest = preset.resolutions[0];
+		const byDefault = runPipeline(connectionsSpec, rows, w, [], {
 			snapToPeriod: true,
 			downsampleToWindow: true,
 		}).series.find((s) => s.key === 'mqtt')!.points;
-		const dialog = runPipeline(connectionsSpec, rows, w, [], {
+		const byFinest = runPipeline(connectionsSpec, rows, { ...w, bucketMs: finest }, [], {
 			snapToPeriod: true,
 			downsampleToWindow: true,
-			expanded: true,
 		}).series.find((s) => s.key === 'mqtt')!.points;
 
-		expect(dialog.length).toBeGreaterThan(panel.length);
-		expect(dialog.length).toBeLessThanOrEqual(Math.round(preset.durationMs / preset.expandedBucketMs) + 1);
+		expect(byFinest.length).toBeGreaterThan(byDefault.length);
+		expect(byFinest.length).toBeLessThanOrEqual(Math.round(preset.durationMs / finest) + 1);
+		for (const p of byFinest) {
+			expect(p.x % finest, `bucket ${p.x}`).toBe(0);
+		}
 	});
 });
 

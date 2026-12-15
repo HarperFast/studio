@@ -7,7 +7,7 @@
 
 import { useMemo, useState } from 'react';
 import { NodeLegend } from '../charts/NodeLegend';
-import { targetBucketMs } from '../context/timePresets';
+import { renderBucketMs } from '../context/timePresets';
 import { useNodeSelection } from '../hooks/useNodeSelection';
 import { getNodeColor } from '../lib/nodeColors';
 import { shortenNodeLabel } from '../lib/nodeLabels';
@@ -86,11 +86,11 @@ export function PerPathRateRenderer({
 			if (!timeRange) { return raw; }
 			return downsampleDerivedSeriesData(
 				raw,
-				targetBucketMs(timeRange.endTime - timeRange.startTime, { expanded: !!fillParent }),
+				renderBucketMs(timeRange),
 				downsampleAggregator,
 			);
 		},
-		[records, perNode, effective, compute, timeRange, fillParent, downsampleAggregator],
+		[records, perNode, effective, compute, timeRange, downsampleAggregator],
 	);
 
 	const { isActive, handleLegendClick } = useNodeSelection(nodes);

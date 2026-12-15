@@ -7,10 +7,38 @@ import { ChartExpandButton } from '../components/ChartExpandButton';
 import { ChartExportButton } from '../components/ChartExportButton';
 import { useAnalyticsContext } from '../context/AnalyticsContext';
 import { useAnalyticsRecords } from '../hooks/useAnalyticsRecords';
+import { useNewestRows } from '../hooks/useNewestRows';
 import { buildDerived, type RankBy, type TableSizeDerived } from '../lib/tableSize';
-import type { TableSizeRecord } from '../types/analytics';
+import type { AnalyticsDataPoint, TableSizeRecord } from '../types/analytics';
 import { MetricPanel } from './MetricPanel';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
+
+// Some Harper builds emit the bucket timestamp as `id`, others as `time`.
+// Accept either, but synthesize `id` from `time` so downstream
+// (buildDerived → tableSize.normalizeRecords) gets the contract it
+// expects. Drop rows that have neither — they'd feed NaN timestamps and
+// silently produce wrong snapshots.
+function toTableSizeRecords(data: readonly AnalyticsDataPoint[]): TableSizeRecord[] {
+	const rows = data as unknown as Array<TableSizeRecord & { time?: number }>;
+	const cleaned: TableSizeRecord[] = [];
+	let withoutTimestamp = 0;
+	for (const r of rows) {
+		if (typeof r.id === 'number') {
+			cleaned.push(r);
+		} else if (typeof r.time === 'number') {
+			cleaned.push({ ...r, id: r.time });
+		} else {
+			withoutTimestamp++;
+		}
+	}
+	if (withoutTimestamp > 0) {
+		console.warn('[table-size] dropped rows missing both id and time', {
+			dropped: withoutTimestamp,
+			total: rows.length,
+		});
+	}
+	return cleaned;
+}
 
 function derivedClusterNodes(derived: TableSizeDerived): string[] {
 	return derived.snapshot.byNode.map((b) => b.node);
@@ -41,37 +69,22 @@ function TableSizePanels() {
 		bucketMs,
 	});
 
-	// Some Harper builds emit the bucket timestamp as `id`, others as `time`.
-	// Accept either, but synthesize `id` from `time` so downstream
-	// (buildDerived → tableSize.normalizeRecords) gets the contract it
-	// expects. Drop rows that have neither — they'd feed NaN timestamps and
-	// silently produce wrong snapshots.
-	const raw = useMemo(() => {
-		const rows = (data ?? []) as unknown as Array<TableSizeRecord & { time?: number }>;
-		const cleaned: TableSizeRecord[] = [];
-		let withoutTimestamp = 0;
-		for (const r of rows) {
-			if (typeof r.id === 'number') {
-				cleaned.push(r);
-			} else if (typeof r.time === 'number') {
-				cleaned.push({ ...r, id: r.time });
-			} else {
-				withoutTimestamp++;
-			}
-		}
-		if (withoutTimestamp > 0) {
-			console.warn('[table-size] dropped rows missing both id and time', {
-				dropped: withoutTimestamp,
-				total: rows.length,
-			});
-		}
-		return cleaned;
-	}, [data]);
+	const raw = useMemo(() => toTableSizeRecords(data ?? []), [data]);
+	// The snapshot shows each table's size now, which a bucket Harper averaged
+	// would understate for a growing table: read it from the newest raw rows.
+	const newest = useNewestRows({
+		metric: 'table-size',
+		window: timeRange,
+		bucketMs,
+		instanceParams,
+		windowRows: data,
+	});
+	const newestRaw = useMemo(() => (newest.rows ? toTableSizeRecords(newest.rows) : undefined), [newest.rows]);
 	// bucketMs aligns the trend's bucket grid with the metric panels' so the
 	// value-synced crosshair matches across the tab (see computeBucketMs).
 	const derived = useMemo(
-		() => buildDerived(raw, timeRange, bucketMs),
-		[raw, timeRange.startTime, timeRange.endTime, bucketMs],
+		() => buildDerived(raw, timeRange, bucketMs, newestRaw),
+		[raw, timeRange.startTime, timeRange.endTime, bucketMs, newestRaw],
 	);
 
 	// Backs TableSizeTrend's rank toggle — the trend chart renders bytes/%
@@ -86,7 +99,7 @@ function TableSizePanels() {
 		return derived.defaultSelection(rankBy);
 	}, [selected, derived, rankBy]);
 
-	if (isLoading) {
+	if (isLoading || newest.isLoading) {
 		return (
 			<Card>
 				<CardHeader>

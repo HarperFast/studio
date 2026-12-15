@@ -19,10 +19,10 @@ interface GetRawAnalyticsRequest {
 	start_time: number;
 	end_time: number;
 	conditions?: AnalyticsCondition[];
-	/** Bucket size hint in milliseconds. Honored by Harper builds that
-	 *  support server-side downsampling; older builds ignore the field and
-	 *  return full-resolution rows (the client-side row guard below is the
-	 *  fallback). */
+	/** Bucket size in milliseconds. Harper 5.5 and later fold the stored rows
+	 *  into one row per bucket, node and series (HarperFast/harper#5181);
+	 *  older builds ignore the field and return every stored row, which the
+	 *  pipeline then folds client-side (the row cap below is the backstop). */
 	bucket_ms?: number;
 }
 
@@ -67,6 +67,32 @@ export function getRawAnalyticsQueryOptions(params: GetRawAnalyticsParams) {
 	});
 }
 
+/** Whether Harper bucketed `row`: it carries `bucketRows`, and its `id` is a
+ *  bucket start (a multiple of `bucketMs`). Rows from a build that ignored
+ *  `bucket_ms` have no `bucketRows`. */
+export function isBucketedRow(row: AnalyticsDataPoint, bucketMs: number): boolean {
+	return typeof row.bucketRows === 'number'
+		&& typeof row.id === 'number'
+		&& Number.isFinite(row.id)
+		&& row.id % bucketMs === 0;
+}
+
+/**
+ * Moves each row Harper bucketed to its bucket's start.
+ *
+ * A bucketed row's `id` is the bucket start (a multiple of `bucket_ms`), and it
+ * carries `bucketRows`; its `time` is the newest folded row's, which differs by
+ * node and, in the window's newest bucket, can round onto the previous bucket's
+ * label. Placing every row at `id` puts one bucket's rows from every node on the
+ * same x, the lattice the pipeline draws on. Rows from a build that ignored
+ * `bucket_ms` have no `bucketRows` and are returned untouched.
+ */
+export function placeBucketedRows(rows: AnalyticsDataPoint[], bucketMs: number): AnalyticsDataPoint[] {
+	const isBucketed = (row: AnalyticsDataPoint) => isBucketedRow(row, bucketMs);
+	if (!rows.some(isBucketed)) { return rows; }
+	return rows.map((row) => (isBucketed(row) ? { ...row, time: row.id as number } : row));
+}
+
 export async function getRawAnalytics({
 	metric,
 	startTime,
@@ -87,7 +113,8 @@ export async function getRawAnalytics({
 	if (bucketMs && bucketMs > 0) {
 		req.bucket_ms = bucketMs;
 	}
-	const { data } = await instanceParams.instanceClient.post<AnalyticsDataPoint[]>('/', req);
+	const { data: response } = await instanceParams.instanceClient.post<AnalyticsDataPoint[]>('/', req);
+	const data = req.bucket_ms ? placeBucketedRows(response, req.bucket_ms) : response;
 	if (data.length > MAX_ROWS) {
 		// Tail-keep: Harper returns ascending-time, so trimming the head
 		// preserves the most-recent buckets the user actually cares

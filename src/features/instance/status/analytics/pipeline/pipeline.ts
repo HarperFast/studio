@@ -19,8 +19,8 @@
 // is not zero — see carryForward.ts for the full rationale (#1576).
 //
 // `downsampleToWindow` adds a final pass that folds the finished series onto
-// the lattice the requested window implies, so a 7 d / 30 d view renders the
-// few hundred points its preset asks for instead of one per 60 s. It runs
+// the window's resolution (`renderBucketMs`), so a 7 d / 30 d view renders the
+// few hundred points that resolution asks for instead of one per 60 s. It runs
 // AFTER every aggregation above precisely so none of them change — see
 // downsample.ts.
 //
@@ -35,7 +35,7 @@
 // shipped specs this is fine: replication-latency does not flow through
 // this pipeline, mqtt-traffic-* is sum/sum (associative). Revisit if a CWM
 // crossNode spec lands.
-import { targetBucketMs } from '../context/timePresets';
+import { renderBucketMs } from '../context/timePresets';
 import type {
 	Aggregator,
 	AnalyticsDataPoint,
@@ -73,11 +73,12 @@ export interface RunPipelineOptions {
 	 *  rendering; pipeline tests that use synthetic small-integer times
 	 *  leave it off so they keep their distinct buckets. */
 	snapToPeriod?: boolean;
-	/** When true, the finished series are folded onto the bucket lattice the
-	 *  requested `window` implies (`targetBucketMs`), after every aggregation
-	 *  pass has run. Harper builds that ignore studio's `bucket_ms` hint return
-	 *  rows at raw cadence, so without this a 30 d window renders 43 200 points
-	 *  per series instead of the 720 the preset asks for.
+	/** When true, the finished series are folded onto the window's resolution
+	 *  (`renderBucketMs`), after every aggregation pass has run. Harper builds
+	 *  before 5.5 ignore `bucket_ms` and return rows at raw cadence, so without
+	 *  this a 30 d window renders 43 200 points per series instead of the 720
+	 *  its finest resolution asks for. Rows Harper already bucketed sit on that
+	 *  lattice, so the fold leaves them as they are.
 	 *
 	 *  Chart render paths (and CSV export, so a download matches what was on
 	 *  screen) opt in. KPI tiles deliberately do NOT: they collapse a series to
@@ -86,11 +87,6 @@ export interface RunPipelineOptions {
 	 *  over the newest coarse bucket". See downsample.ts for the per-aggregator
 	 *  rules. */
 	downsampleToWindow?: boolean;
-	/** Chart is rendering into the near-fullscreen expand dialog, which has
-	 *  roughly 4x the horizontal room — resolve to the preset's
-	 *  `expandedBucketMs` instead of its panel `bucketMs`. Only meaningful
-	 *  alongside `downsampleToWindow`. */
-	expanded?: boolean;
 }
 
 /** Composite string key for a per-node series — React key / recharts name
@@ -112,8 +108,7 @@ export function runPipeline(
 		? runFieldSpecs(spec, spec.series.fields, records, options?.perNode ?? false, options?.snapToPeriod ?? false)
 		: runGroupBy(spec, spec.series, records, options?.perNode ?? false, options?.snapToPeriod ?? false);
 	if (!options?.downsampleToWindow) { return data; }
-	const target = targetBucketMs(window.endTime - window.startTime, { expanded: options.expanded });
-	return downsampleSeriesData(data, spec, target);
+	return downsampleSeriesData(data, spec, renderBucketMs(window));
 }
 
 /** Snap a record's time to its period boundary so per-node staggering

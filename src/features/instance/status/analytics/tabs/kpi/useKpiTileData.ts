@@ -1,14 +1,17 @@
 import { useMemo, useRef } from 'react';
 import { useAnalyticsContext } from '../../context/AnalyticsContext';
 import { useAnalyticsRecords } from '../../hooks/useAnalyticsRecords';
+import { useNewestRows } from '../../hooks/useNewestRows';
 import { runPipeline } from '../../pipeline/pipeline';
 import type { TimeRange } from '../../types/analytics';
 import { collapseSeries, computeDelta, type KpiDelta, type KpiPoint, latestValue, windowMean } from './kpiMath';
 import type { KpiTileDef } from './kpiTiles';
 
 export interface KpiTileData {
-	/** Latest-bucket cluster value; null when the window has no data (the
-	 *  tile renders an em-dash and no delta). */
+	/** Newest cluster reading; null when the window has no data (the tile
+	 *  renders an em-dash and no delta). Where Harper averaged the window into
+	 *  buckets, read from the raw rows of its newest stretch (useNewestRows),
+	 *  falling back to the newest bucket when that stretch recorded nothing. */
 	latest: number | null;
 	/** Current-window mean vs previous-window mean; null while the previous
 	 *  window is loading, errored, empty, or the ratio is undefined. Only
@@ -18,7 +21,8 @@ export interface KpiTileData {
 	delta: KpiDelta | null;
 	/** Collapsed current-window points feeding the sparkline. */
 	sparkPoints: KpiPoint[];
-	/** Current-window fetch in flight — the tile shows its skeleton. */
+	/** Current-window fetch (or the newest-rows fetch it needs) in flight —
+	 *  the tile shows its skeleton. */
 	isLoading: boolean;
 	timeRange: TimeRange;
 	windowMs: number;
@@ -37,7 +41,9 @@ export interface KpiTileData {
  *  the cache for a Requests visit. The previous-window keys are quantized
  *  to the bucket grid below, so they only re-fetch (5 POSTs) when the
  *  sliding window crosses a bucket boundary — consecutive ticks within one
- *  bucket hit the staleTime-Infinity cache. Every key shares
+ *  bucket hit the staleTime-Infinity cache. Where Harper averaged the
+ *  current window into buckets of more than one row, useNewestRows adds one
+ *  small POST per tile per tick for the headline. Every key shares
  *  ANALYTICS_QUERY_KEY_PREFIX + instanceId, so StatusTabs' in-flight
  *  refresh guard covers them all. */
 export function useKpiTileData(def: KpiTileDef): KpiTileData {
@@ -66,19 +72,37 @@ export function useKpiTileData(def: KpiTileDef): KpiTileData {
 		bucketMs,
 	});
 
+	const newest = useNewestRows({
+		metric: def.metric,
+		window: timeRange,
+		bucketMs,
+		instanceParams,
+		windowRows: current.data,
+	});
+
 	const sparkPoints = useMemo<KpiPoint[]>(() => {
 		if (current.isError) { return []; }
 		// No `downsampleToWindow` here, unlike the chart panels: these points
 		// collapse to a headline number and a sparkline, so there is no density
-		// to save, and folding onto a coarse lattice first would redefine
-		// `latestValue` from "the newest bucket" to "an average across the
-		// newest coarse bucket".
+		// to save, and folding onto a coarse lattice first would make the
+		// fallback headline an average across the newest coarse bucket.
 		return collapseSeries(
 			runPipeline(def.spec, current.data, timeRange, [], { snapToPeriod: true }),
 			def.combine,
 			def.includeDims,
 		);
 	}, [def, current.data, current.isError, timeRange]);
+
+	// The same arithmetic over the newest stretch's raw rows: its last point is
+	// the reading the window's last point averages away.
+	const newestPoints = useMemo<KpiPoint[]>(() => {
+		if (current.isError || !newest.rows) { return []; }
+		return collapseSeries(
+			runPipeline(def.spec, newest.rows, newest.span, [], { snapToPeriod: true }),
+			def.combine,
+			def.includeDims,
+		);
+	}, [def, newest.rows, newest.span, current.isError]);
 
 	const previousMean = useMemo<number | null>(() => {
 		if (previous.isLoading || previous.isError) { return null; }
@@ -107,10 +131,10 @@ export function useKpiTileData(def: KpiTileDef): KpiTileData {
 	}
 
 	return {
-		latest: latestValue(sparkPoints),
+		latest: latestValue(newestPoints.length > 0 ? newestPoints : sparkPoints),
 		delta,
 		sparkPoints,
-		isLoading: current.isLoading,
+		isLoading: current.isLoading || newest.isLoading,
 		timeRange,
 		windowMs,
 	};

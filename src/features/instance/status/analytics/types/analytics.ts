@@ -29,6 +29,10 @@ export interface TableSizeRecord {
 export interface TimeRange {
 	startTime: number;
 	endTime: number;
+	/** Bucket size the window is fetched and drawn at — the Status page's
+	 *  resolution pick. Omitted, charts use the default for the window's
+	 *  length (`renderBucketMs`). */
+	bucketMs?: number;
 }
 
 export type ViewMode = 'aggregate' | 'per-node';

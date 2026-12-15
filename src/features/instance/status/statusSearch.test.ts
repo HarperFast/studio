@@ -3,12 +3,29 @@ import { STATUS_SEARCH_DEFAULTS, validateStatusSearch } from './statusSearch';
 
 describe('validateStatusSearch', () => {
 	it('passes through valid values', () => {
-		expect(validateStatusSearch({ tab: 'traffic', range: '6h', refresh: 30_000, jobsRefresh: 300_000 })).toEqual({
+		expect(
+			validateStatusSearch({ tab: 'traffic', range: '6h', bucket: 300_000, refresh: 30_000, jobsRefresh: 300_000 }),
+		).toEqual({
 			tab: 'traffic',
 			range: '6h',
+			bucket: 300_000,
 			refresh: 30_000,
 			jobsRefresh: 300_000,
 		});
+	});
+
+	it('keeps a bucket only when the range offers it', () => {
+		// 1 minute is a 6h resolution but not a 7d one; a stale deep link from
+		// another range falls back to the range's default (0).
+		expect(validateStatusSearch({ range: '6h', bucket: 60_000 }).bucket).toBe(60_000);
+		expect(validateStatusSearch({ range: '7d', bucket: 60_000 }).bucket).toBe(0);
+		expect(validateStatusSearch({ range: '7d', bucket: '900000' }).bucket).toBe(900_000);
+		expect(validateStatusSearch({ range: '7d', bucket: 'soon' }).bucket).toBe(0);
+		expect(validateStatusSearch({ range: '7d', bucket: '' }).bucket).toBe(0);
+	});
+
+	it("stores the range's default bucket as 0, so it stays out of the URL", () => {
+		expect(validateStatusSearch({ range: '7d', bucket: 3_600_000 }).bucket).toBe(0);
 	});
 
 	it('falls back to defaults for missing values', () => {

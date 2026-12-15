@@ -218,6 +218,26 @@ describe('useAnalyticsRecords', () => {
 		});
 	});
 
+	it('places rows Harper bucketed at their bucket start', async () => {
+		// Harper 5.5+ honors bucket_ms: `id` is the bucket start, `time` the
+		// newest folded row's. See __tests__/pipeline/bucketed-rows.test.ts.
+		const { Wrapper } = wrapper();
+		const rows = [{ id: 120_000, time: 179_000, node: 'n1', count: 5, period: 60_000, bucketRows: 2 }];
+		const { result } = renderHook(
+			() =>
+				useAnalyticsRecords({
+					metric: 'duration',
+					startTime: 0,
+					endTime: 600_000,
+					instanceParams: makeInstanceParams(rows),
+					bucketMs: 60_000,
+				}),
+			{ wrapper: Wrapper },
+		);
+		await waitFor(() => expect(result.current.data).toHaveLength(1));
+		expect(result.current.data[0]).toEqual({ ...rows[0], time: 120_000 });
+	});
+
 	it('only console.warn-s on empty result when missingFields signals real schema drift', async () => {
 		// Spy and assert no warn for a legitimately empty Harper response
 		// (no requiredFields declared — quiet hour, not drift).
