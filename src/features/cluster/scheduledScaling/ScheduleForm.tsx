@@ -134,6 +134,16 @@ function summaryItems(
 	return items;
 }
 
+/** One row of the review, ruled and inset as a table row is (`TABLE_CELL_INSET`); the label stacks above below `sm`. */
+function ReviewRow({ label, children }: { label: string; children: ReactNode }) {
+	return (
+		<div className="grid border-b border-grey-700 last:border-b-0 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+			<dt className="px-3 pt-2 text-muted-foreground sm:pb-2">{label}</dt>
+			<dd className="px-3 pb-2 sm:pt-2">{children}</dd>
+		</div>
+	);
+}
+
 function ReviewBlock({ rows, order, values, limits, displayZone, rates, times }: {
 	rows: readonly RegionRow[];
 	order: readonly number[];
@@ -147,15 +157,15 @@ function ReviewBlock({ rows, order, values, limits, displayZone, rates, times }:
 	const scaleDown = times.scaleDown ?? undefined;
 	const time = (instant: number | undefined) => instant === undefined ? '—' : formatZonedDateTime(instant, displayZone);
 	return (
-		<dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
-			<dt className="text-muted-foreground">Capacity needed by</dt>
-			<dd>{time(capacity)}</dd>
-			<dt className="text-muted-foreground">Scaling and billing scheduled to start</dt>
-			<dd>{time(capacity === undefined ? undefined : capacity - hoursToMs(limits.leadHours))}</dd>
-			<dt className="text-muted-foreground">Planned scale-down start</dt>
-			<dd>{values.afterBusyPeriod === 'keep' ? 'No scale-down scheduled' : time(scaleDown)}</dd>
-			<dt className="text-muted-foreground">Capacity by region (current → planned → return)</dt>
-			<dd>
+		<dl className="grid text-sm">
+			<ReviewRow label="Capacity needed by">{time(capacity)}</ReviewRow>
+			<ReviewRow label="Scaling and billing scheduled to start">
+				{time(capacity === undefined ? undefined : capacity - hoursToMs(limits.leadHours))}
+			</ReviewRow>
+			<ReviewRow label="Planned scale-down start">
+				{values.afterBusyPeriod === 'keep' ? 'No scale-down scheduled' : time(scaleDown)}
+			</ReviewRow>
+			<ReviewRow label="Capacity by region (current → planned → return)">
 				<ul className="grid gap-1">
 					{order.map((index) => {
 						const row = rows[index];
@@ -168,12 +178,11 @@ function ReviewBlock({ rows, order, values, limits, displayZone, rates, times }:
 						);
 					})}
 				</ul>
-			</dd>
+			</ReviewRow>
 			{rates && (
-				<>
-					<dt className="text-muted-foreground">Monthly capacity rates (current → planned)</dt>
-					<dd>{formatRate(rates.current)} → {formatRate(rates.planned)}</dd>
-				</>
+				<ReviewRow label="Monthly capacity rates (current → planned)">
+					{formatRate(rates.current)} → {formatRate(rates.planned)}
+				</ReviewRow>
 			)}
 		</dl>
 	);

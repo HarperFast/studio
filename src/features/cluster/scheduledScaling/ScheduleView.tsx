@@ -18,7 +18,7 @@ import {
 	DialogTitle,
 } from '@/components/ui/dialog';
 import { Form } from '@/components/ui/form/Form';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TABLE_CELL_INSET, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useNow } from '@/hooks/useNow';
 import {
 	ScaleSchedule,
@@ -555,7 +555,7 @@ export function ScheduleView({
 			<section aria-labelledby="scheduled-capacity" className="grid gap-2">
 				<h3 id="scheduled-capacity" className="text-base font-semibold">Capacity</h3>
 				<div className="overflow-x-auto">
-					<Table className="[&_td]:px-3 [&_td]:py-2 [&_th]:px-3">
+					<Table className={TABLE_CELL_INSET}>
 						<TableHeader>
 							<TableRow>
 								<TableHead>Region</TableHead>
