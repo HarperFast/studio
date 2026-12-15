@@ -9,6 +9,7 @@ import {
 	RECORD_LOCKS_MIN_VERSION,
 	supportsRecordLocks,
 } from '@/features/cluster/recordLocks/recordLocksState';
+import { scaleScheduleQueryKey } from '@/features/cluster/scheduledScaling/queries';
 import {
 	isScheduleSizeLockRefusal,
 	ScheduleSizeLockNotice,
@@ -159,17 +160,30 @@ export function ClusterForm({
 
 	const queryClient = useQueryClient();
 	const { mutate: submitNewClusterData, isPending: isCreatePending } = useCreateNewClusterMutation();
-	const { mutate: submitEditClusterData, isPending: isEditPending, error: editError } = useEditClusterMutation();
-	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation.
+	const {
+		mutate: submitEditClusterData,
+		isPending: isEditPending,
+		error: editError,
+		reset: forgetEditFailure,
+	} = useEditClusterMutation();
+	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until the read
+	// moves on (the refusal asks it to), and from then on the read decides.
 	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
 	const sizeLocked = !!sizeLock && (sizeLock.locked || sizeLockRefused);
 	const sizeLockApplies = !!sizeLock;
+	const readLocked = sizeLock?.locked;
+	const lockReadAtRefusal = useRef(readLocked);
+	useEffect(() => {
+		if (!sizeLockRefused) {
+			lockReadAtRefusal.current = readLocked;
+		} else if (lockReadAtRefusal.current !== readLocked) {
+			forgetEditFailure();
+		}
+	}, [forgetEditFailure, readLocked, sizeLockRefused]);
 	const editFailure = editError && !sizeLockRefused ? describeError(editError).message : undefined;
 	// Read after the save's own validation awaits, so a lock that arrived meanwhile still holds; billing sends too.
 	const heldPlans = useRef<readonly RegionPlan[] | null>(null);
-	useEffect(() => {
-		heldPlans.current = sizeLocked ? sizeLock!.currentPlans : null;
-	});
+	heldPlans.current = sizeLocked ? sizeLock!.currentPlans : null;
 	// The button disables on isPending, but that flips a tick after the click; a second submit in
 	// that tick would send the same create or plan change twice, and the server admits both.
 	const submitInFlight = useRef(false);
@@ -1027,7 +1041,10 @@ export function ClusterForm({
 					onError: (error) => {
 						clearToast();
 						// Explained beside the details' save, with the capacity controls it holds.
-						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) { setConfirmingPaymentDetails(false); }
+						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
+							setConfirmingPaymentDetails(false);
+							void queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
+						}
 					},
 					onSettled: release,
 				},
@@ -1083,6 +1100,7 @@ export function ClusterForm({
 		onClusterSavedCallback,
 		onStartSaving,
 		organizationId,
+		queryClient,
 		regionLookup,
 		setSavedClusterState,
 		sizeLockApplies,

@@ -135,6 +135,7 @@ export function ClusterDetails({
 	capacityLock,
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
+	const capacityLocked = !!capacityLock;
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
 	const deploymentMoved = !!clusterId
 		&& movesDeployment(currentDeployment, selectedDeployment, deploymentToPerformanceToPlan);
@@ -229,6 +230,8 @@ export function ClusterDetails({
 	);
 
 	useEffect(function autoSelectFirstAvailablePerformanceDescription() {
+		// Held by a schedule: the tier stays what the cluster runs, picked or not.
+		if (capacityLocked) { return; }
 		const selectable = availablePerformanceDescriptions?.filter(sp => !sp.disabledReason) ?? [];
 		if (selectable.length && !selectable.find(sp => sp.performanceTier === selectedPerformance)) {
 			form.setValue('performanceDescription', selectable[0].performanceTier);
@@ -239,7 +242,7 @@ export function ClusterDetails({
 			form.setValue('performanceDescription', '');
 			void form.trigger();
 		}
-	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form]);
+	}, [selectedDeployment, selectedPerformance, availablePerformanceDescriptions, form, capacityLocked]);
 
 	const isSelfManaged = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan) === 'self-hosted';
 	const selectedVersion = form.watch('version');
@@ -439,22 +442,22 @@ export function ClusterDetails({
 							<ClusterDeploymentDescription
 								form={form}
 								availableDeploymentTypes={availableDeploymentTypes}
-								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant || !!capacityLock}
+								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant || capacityLocked}
 							/>
 
 							<ClusterPerformanceDescription
 								availablePerformanceDescriptions={availablePerformanceDescriptions}
 								form={form}
 								isSelfManaged={isSelfManaged}
-								disabled={lockedByGrant || !!capacityLock}
+								disabled={lockedByGrant || capacityLocked}
 							/>
 
 							{isSelfManaged
 								? <ClusterInstances form={form} countSetByGrant={lockedByGrant} />
 								: (
 									<ClusterRegions
-										disabled={regionSetFrozen || lockedByGrant || !!capacityLock}
-										disabledReason={capacityLock
+										disabled={regionSetFrozen || lockedByGrant || capacityLocked}
+										disabledReason={capacityLocked
 											? null
 											: lockedByGrant
 											? 'Set by the grant chosen above. Choose None there to pick your own regions.'

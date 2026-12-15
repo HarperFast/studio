@@ -50,7 +50,8 @@ function useSizeLockFromRead(cluster: Cluster | undefined): boolean {
 
 /**
  * Whether the cluster editor must leave the cluster's size alone: its schedule is anything but finished or cancelled.
- * A read that failed locks nothing, since the control plane refuses the change itself (`scale-schedule-active`).
+ * A read that has shown no schedule (failed, or refused) locks nothing, since the control plane refuses the change
+ * itself (`scale-schedule-active`).
  * Chosen once from the build's flag, so with it off the editor runs no query for it at all.
  */
 export const useScheduleSizeLock: (cluster: Cluster | undefined) => boolean = scheduledScalingEnabled
