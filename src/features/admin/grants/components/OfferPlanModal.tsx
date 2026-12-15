@@ -12,7 +12,7 @@ import { AdminClusterGrant } from '@/integrations/api/api.patch';
 import { describeOfferPlans, offerEndLabel } from '@/lib/grantOffer';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 export interface PlanOffer {
@@ -53,6 +53,7 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
 	const [refusal, setRefusal] = useState<string | null>(null);
+	const [, recheck] = useReducer((n: number) => n + 1, 0);
 
 	useEffect(() => {
 		if (open) {
@@ -86,7 +87,8 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const changesAPlan = regions.some((plan) => targetFor(plan.regionId, plan.planId) !== plan.planId);
 	const missingEnd = isTrial && !endsAt;
 	const untouchedEnd = !isTrial && !!grant?.endsAt && endsAt === toLocalInput(grant.endsAt);
-	const endInFuture = (now: number) => !endsAt || new Date(endsAt).getTime() > now;
+	// The input drops seconds; an end staff left alone is checked, and sent, as the comp has it.
+	const endInFuture = (now: number) => !endsAt || new Date(untouchedEnd ? grant!.endsAt! : endsAt).getTime() > now;
 	const endProblem = endInFuture(Date.now()) ? null : 'The comp has to end in the future.';
 	const reasonProblem = reason.trim().length > REASON_MAX ? `Keep the reason to ${REASON_MAX} characters.` : null;
 	const canSubmit = !!grant?.clusterId && regions.length > 0 && !selfHosted && changesAPlan && !missingEnd
@@ -97,9 +99,9 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 
 	const onSubmit = () => {
 		if (!grant?.clusterId || !canSubmit || inFlight.current) { return; }
-		// The dialog may have sat open past the end it shows.
+		// The dialog may have sat open past the end it shows: render again to show that under the field.
 		if (!endInFuture(Date.now())) {
-			setRefusal('The comp has to end in the future.');
+			recheck();
 			return;
 		}
 		const clusterId = grant.clusterId;
@@ -115,7 +117,6 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 				clusterId,
 				replaceGrantId: grant.id,
 				shape,
-				// The input drops seconds; an end staff left alone is sent as the comp has it.
 				endsAt: untouchedEnd ? grant.endsAt! : endsAt ? new Date(endsAt).toISOString() : null,
 				reason: reason.trim(),
 			},

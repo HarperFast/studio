@@ -2,10 +2,7 @@ import type { ClusterGrantOffer, ClusterUpsertRegionPlan, RegionPlan } from '@/i
 
 const sameRegion = (a: string | null | undefined, b: string | null | undefined) => (a || null) === (b || null);
 
-/**
- * The plan change that accepts `offer`: each region the cluster runs keeps its id and quantity and takes the offer's
- * plan. Null when the offer no longer fits the cluster's regions, which central-manager would refuse.
- */
+/** Null when the offer no longer fits the cluster's regions or quantities, which central-manager would refuse. */
 export function offerRegionPlans(
 	offer: ClusterGrantOffer,
 	plans: RegionPlan[] | undefined,
@@ -16,11 +13,11 @@ export function offerRegionPlans(
 	for (const plan of regions) {
 		const entry = offer.shape.find((candidate) => sameRegion(candidate.regionId, plan.regionId));
 		if (!entry || (entry.quantity ?? 1) !== (plan.quantity ?? 1) || !plan.regionId) { return null; }
-		// As central-manager stores a shape: a quantity only where it is above one, which only an org region has.
+		// An org region carries its quantity, as the edit form sends it; a catalogue region has none.
 		regionPlans.push({
 			planId: entry.planId,
 			regionId: plan.regionId,
-			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
+			...(plan.regionId.startsWith('oreg-') ? { quantity: plan.quantity ?? 1 } : {}),
 		});
 	}
 	return regionPlans;
