@@ -6,6 +6,7 @@ import { FormMessage } from '@/components/ui/form/FormMessage';
 import { useFormField } from '@/components/ui/form/useFormField';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { UnitsInput } from '@/features/clusters/upsert/components/UnitsInput';
+import { cn } from '@/lib/cn';
 import { pluralize } from '@/lib/pluralize';
 import { ControllerRenderProps, useFormContext, useWatch } from 'react-hook-form';
 import { DescribedRefusal } from './describeScheduleRefusal';
@@ -151,12 +152,21 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 														<FormControl>
 															<SelectTrigger
 																ref={field.ref}
-																className="w-full"
+																// Two lines when the latency names the tier, so a narrow column can't cut off what tells it apart.
+																className={cn(
+																	'w-full',
+																	twinLabel && 'h-auto min-h-9 text-left *:data-[slot=select-value]:whitespace-normal!',
+																)}
 																aria-label={`Capacity after scale-up in ${row.name}`}
 															>
 																<SelectValue>
 																	{instances(planned)}
-																	{twinLabel && <span className="text-muted-foreground">{` ${twinLabel}`}</span>}
+																	{twinLabel && (
+																		<>
+																			{' '}
+																			<span className="block text-xs text-muted-foreground">{twinLabel}</span>
+																		</>
+																	)}
 																</SelectValue>
 															</SelectTrigger>
 														</FormControl>
