@@ -383,6 +383,7 @@ describe('scheduling a scale-up', () => {
 				.length,
 		).toBeGreaterThan(0);
 		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T09:00');
+		expect(acknowledgement().checked).toBe(false);
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Schedule a scale-up' }).disabled).toBe(false);
 	});
 
