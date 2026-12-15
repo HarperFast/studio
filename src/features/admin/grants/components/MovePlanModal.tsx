@@ -12,13 +12,16 @@ import { getClusterInfoQueryOptions, useClusterInfo } from '@/features/cluster/q
 import { AdminClusterGrant } from '@/integrations/api/api.patch';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 export interface PlanMove {
 	grant: AdminClusterGrant;
 	reason: string;
 }
+
+// The grant schema's limit (GrantFormSchema).
+const REASON_MAX = 512;
 
 export function MovePlanModal({ open, onOpenChange, moving }: {
 	open: boolean;
@@ -31,7 +34,10 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 	const { data: cluster, isLoading: clusterLoading, isError: clusterFailed } = useClusterInfo(
 		open && (grant?.clusterId ?? false),
 	);
-	const { data: plans = [], isError: plansFailed } = useQuery({ ...getPlansQueryOptions(), enabled: open });
+	const { data: plans, isLoading: plansLoading, isError: plansFailed } = useQuery({
+		...getPlansQueryOptions(),
+		enabled: open,
+	});
 	const { mutate: move, isPending } = useMovePlanMutation();
 	const inFlight = useRef(false);
 
@@ -52,23 +58,31 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 		}
 	}, [open, moving, initialEndsAt]);
 
-	const planById = new Map(plans.map((plan) => [plan.id, plan]));
 	// central-manager refuses a lower plan level or another deployment type on a region it keeps.
-	const choicesFor = (currentPlanId: string) => {
-		const current = planById.get(currentPlanId);
-		if (!current) { return []; }
-		return plans
-			.filter((plan) =>
-				(plan.status === 'ACTIVE' || plan.id === currentPlanId)
-				&& plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel
-			)
-			.sort((a, b) => a.planLevel - b.planLevel || a.id.localeCompare(b.id));
-	};
+	const choicesFor = useMemo(() => {
+		const catalogue = plans ?? [];
+		const planById = new Map(catalogue.map((plan) => [plan.id, plan]));
+		return (currentPlanId: string) => {
+			const current = planById.get(currentPlanId);
+			if (!current) { return null; }
+			return catalogue
+				.filter((plan) =>
+					(plan.status === 'ACTIVE' || plan.id === currentPlanId)
+					&& plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel
+				)
+				.sort((a, b) => a.planLevel - b.planLevel || a.id.localeCompare(b.id));
+		};
+	}, [plans]);
 	const targetFor = (row: number, currentPlanId: string) => targets[row] ?? currentPlanId;
 	const changesAPlan = regions.some((plan, row) => targetFor(row, plan.planId) !== plan.planId);
 	const missingEnd = isTrial && !endsAt;
-	const canSubmit = !!grant?.clusterId && regions.length > 0 && changesAPlan && !missingEnd && !!reason.trim()
-		&& !isPending;
+	const endChanged = endsAt !== initialEndsAt || isTrial;
+	const endProblem = endChanged && endsAt && !(new Date(endsAt).getTime() > Date.now())
+		? 'The comp has to end in the future.'
+		: null;
+	const reasonProblem = reason.trim().length > REASON_MAX ? `Keep the reason to ${REASON_MAX} characters.` : null;
+	const canSubmit = !!grant?.clusterId && regions.length > 0 && changesAPlan && !missingEnd && !endProblem
+		&& !!reason.trim() && !reasonProblem && !isPending;
 
 	const onSubmit = () => {
 		if (!grant?.clusterId || !canSubmit || inFlight.current) { return; }
@@ -78,15 +92,7 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
 		}));
 		// An untouched end is left out, so a comp-to-comp move keeps the old comp's end and its policy.
-		let end = {};
-		if (endsAt !== initialEndsAt || isTrial) {
-			const at = endsAt ? new Date(endsAt) : null;
-			if (at && Number.isNaN(at.getTime())) {
-				setRefusal('The end date is not a valid date.');
-				return;
-			}
-			end = { endsAt: at ? at.toISOString() : null };
-		}
+		const end = endChanged ? { endsAt: endsAt ? new Date(endsAt).toISOString() : null } : {};
 		const clusterQueryKey = getClusterInfoQueryOptions(grant.clusterId).queryKey;
 		inFlight.current = true;
 		setRefusal(null);
@@ -133,18 +139,26 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 				<div className="flex flex-col gap-4">
 					<div className="flex flex-col gap-2">
 						<Label>Plan per region</Label>
-						{clusterLoading && <p className="text-xs text-muted-foreground">Loading the cluster's regions…</p>}
+						{(clusterLoading || plansLoading) && (
+							<p className="text-xs text-muted-foreground">Loading the cluster's regions…</p>
+						)}
 						{(clusterFailed || plansFailed) && (
 							<p className="text-xs text-destructive">Could not load the cluster's plans; close and try again.</p>
 						)}
 						{regions.map((plan, row) => {
 							const regionId = plan.regionId ?? '';
+							const choices = choicesFor(plan.planId);
 							return (
 								<div key={row} className="grid grid-cols-[1fr_1fr] items-center gap-2">
 									<span className="text-sm">
 										{plan.region ?? regionId}
 										{(plan.quantity ?? 1) > 1 ? ` ×${plan.quantity}` : ''}
 										<span className="block text-xs font-light opacity-60">now {plan.planId}</span>
+										{plans && !choices && (
+											<span className="block text-xs text-destructive">
+												Not in the plan catalogue, so it can't be moved here.
+											</span>
+										)}
 									</span>
 									<Select
 										value={targetFor(row, plan.planId)}
@@ -154,7 +168,7 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
-											{choicesFor(plan.planId).map((choice) => (
+											{(choices ?? [{ id: plan.planId }]).map((choice) => (
 												<SelectItem key={choice.id} value={choice.id}>
 													{choice.id}
 												</SelectItem>
@@ -179,6 +193,7 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 								? "Required: the comp does not take over the trial's end."
 								: 'Kept from the current comp unless you change it. Leave empty for a comp that never expires.'}
 						</p>
+						{endProblem && <p className="text-xs text-destructive">{endProblem}</p>}
 					</div>
 
 					<div className="flex flex-col gap-2">
@@ -189,6 +204,7 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 							value={reason}
 							onChange={(event) => setReason(event.target.value)}
 						/>
+						{reasonProblem && <p className="text-xs text-destructive">{reasonProblem}</p>}
 					</div>
 
 					{refusal && (

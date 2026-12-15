@@ -179,6 +179,27 @@ describe('MovePlanModal', () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
+	it('refuses a past end and an overlong reason on the form', async () => {
+		await mount(grant());
+		await pick('Plan for US', 'fabric-block-level-2');
+		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '2020-01-01T00:00' } });
+		expect(screen.getByText('The comp has to end in the future.')).toBeTruthy();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+
+		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '2030-01-01T00:00' } });
+		fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'x'.repeat(513) } });
+		expect(screen.getByText('Keep the reason to 512 characters.')).toBeTruthy();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+		expect(move).not.toHaveBeenCalled();
+	});
+
+	it('says so when a region runs a plan the catalogue does not list', async () => {
+		clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-legacy', quantity: 1 }];
+		await mount(grant());
+		expect(screen.getByText(/Not in the plan catalogue/)).toBeTruthy();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+	});
+
 	it('sends a self-hosted row with no region id as null', async () => {
 		clusterPlans = [{ regionId: null, region: 'Self-hosted', planId: 'fabric-block-hobbyist', quantity: 1 }];
 		await mount(grant());
