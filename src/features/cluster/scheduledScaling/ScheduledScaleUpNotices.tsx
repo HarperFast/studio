@@ -1,11 +1,11 @@
 import { isDeletedCluster } from '@/config/clusterStatuses';
 import { scheduledScalingEnabled } from '@/config/constants';
 import { Cluster } from '@/integrations/api/api.patch';
-import { readScaleScheduleRefusal } from '@/integrations/api/cluster/scaleSchedule';
+import { readScaleScheduleRefusal, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { errorStatus } from '@/lib/errorStatus';
 import { deviceTimeZone, formatZonedDate } from '@/lib/zonedTime';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClockIcon } from 'lucide-react';
 import { scaleScheduleQueryKey, scaleScheduleQueryOptions } from './queries';
@@ -15,14 +15,24 @@ function schedulable(cluster: Cluster | undefined): cluster is Cluster {
 	return scheduledScalingEnabled && !!cluster && !isDeletedCluster(cluster) && !clusterIsSelfManaged(cluster);
 }
 
+const refusedRead = (error: unknown) => [401, 403, 404].includes(errorStatus(error) ?? 0);
+
+/**
+ * How many times the schedule read has answered with what the cluster has, or with this person no longer seeing it. A
+ * read that fails otherwise says nothing about a schedule a refused save showed exists.
+ */
+export function scheduleReadAnswers(state: QueryState<ScaleScheduleRead> | undefined): number {
+	if (!state) { return 0; }
+	return state.dataUpdateCount + (state.status === 'error' && refusedRead(state.error) ? state.errorUpdateCount : 0);
+}
+
 function useVisibleSchedule(cluster: Cluster | undefined) {
 	const { data, error } = useQuery(scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)));
-	const state = useQueryClient().getQueryState(scaleScheduleQueryKey(cluster?.id ?? ''));
+	const state = useQueryClient().getQueryState<ScaleScheduleRead>(scaleScheduleQueryKey(cluster?.id ?? ''));
 	// A read refused since says this person may no longer see the schedule an earlier read showed.
-	const refused = [401, 403, 404].includes(errorStatus(error) ?? 0);
 	return {
-		schedule: schedulable(cluster) && !refused ? data?.schedule : undefined,
-		answers: state?.dataUpdateCount ?? 0,
+		schedule: schedulable(cluster) && !refusedRead(error) ? data?.schedule : undefined,
+		answers: scheduleReadAnswers(state),
 	};
 }
 
@@ -49,10 +59,7 @@ export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 
 export interface ScheduleSizeLockRead {
 	held: SizeLock | null;
-	/**
-	 * How many times the schedule read has answered with what the cluster has; a refused save is held until it answers
-	 * again. A read that fails says nothing about the schedule the refusal showed exists.
-	 */
+	/** `scheduleReadAnswers`: a refused save is held until the read answers again. */
 	answers: number;
 }
 

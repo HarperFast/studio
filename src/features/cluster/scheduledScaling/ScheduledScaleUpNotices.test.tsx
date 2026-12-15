@@ -157,7 +157,7 @@ describe('useScheduleSizeLock', () => {
 		expect(await lockFor({ status: 'failed', actions: nothingAllowed })).toBe('held');
 	});
 
-	it('counts every answer the read gives, the same answer again included, and no failure', async () => {
+	it('counts every answer the read gives, the same answer again included, and no failure but a refusal', async () => {
 		get.mockResolvedValue({ data: scheduleRead() });
 		const client = new QueryClient();
 		function AnswersProbe() {
@@ -175,6 +175,9 @@ describe('useScheduleSizeLock', () => {
 		await act(() => client.refetchQueries().catch(() => {}));
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(screen.getByTestId('answers').textContent).toBe('2');
+		get.mockRejectedValue(refusal(403, {}));
+		await act(() => client.refetchQueries().catch(() => {}));
+		await waitFor(() => expect(Number(screen.getByTestId('answers').textContent)).toBeGreaterThan(2));
 	});
 
 	it.each(['done', 'cancelled'])('lets go once the schedule is %s', async (status) => {
