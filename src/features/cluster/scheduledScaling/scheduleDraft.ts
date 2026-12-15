@@ -1,4 +1,5 @@
 import { MAX_REGION_PLAN_QUANTITY, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
+import { sameCapacity } from '@/features/clusters/upsert/lib/sameCapacity';
 import {
 	ScaleSchedule,
 	ScaleScheduleLimits,
@@ -373,14 +374,9 @@ export function sameInstant(a: string | null, b: string | null): boolean {
 	return Date.parse(a) === Date.parse(b);
 }
 
-function planKey(plan: ScheduledRegionPlan): string {
-	return `${plan.regionId}\u0000${plan.planId}\u0000${plan.quantity ?? ''}`;
-}
-
+/** The same plans, as the cluster editor's `sameCapacity` counts them: an organization region's omitted units are 1. */
 export function samePlans(a: readonly ScheduledRegionPlan[], b: readonly ScheduledRegionPlan[]): boolean {
-	const left = a.map(planKey).sort();
-	const right = b.map(planKey).sort();
-	return left.length === right.length && left.every((key, index) => key === right[index]);
+	return sameCapacity(a, b);
 }
 
 /** Whether a schedule read back holds exactly what a write sent: the only proof an unanswered write landed. */
@@ -509,20 +505,20 @@ export function rebaseDraft(
 	oldDefaults: ScheduleFormValues,
 	newDefaults: ScheduleFormValues,
 	rows: readonly RegionRow[],
-): { values: ScheduleFormValues; reset: string[] } {
+): { values: ScheduleFormValues; reset: RegionRow[] } {
 	const capacityUntouched = draft.capacityNeededBy === oldDefaults.capacityNeededBy
 		&& draft.capacityOccurrence === oldDefaults.capacityOccurrence;
 	const scaleDownUntouched = draft.afterBusyPeriod === oldDefaults.afterBusyPeriod
 		&& draft.scaleDownAt === oldDefaults.scaleDownAt
 		&& draft.scaleDownOccurrence === oldDefaults.scaleDownOccurrence;
-	const reset: string[] = [];
+	const reset: RegionRow[] = [];
 	const targets = rows.map((row, index) => {
 		const next = newDefaults.targets[index] ?? currentTarget(row);
 		const mine = targetFor(draft, row.key);
 		if (!mine || sameTarget(mine, targetFor(oldDefaults, row.key))) { return next; }
 		const instances = targetInstances(row, mine);
 		if (instances === undefined || instances < row.currentInstances) {
-			reset.push(row.name);
+			reset.push(row);
 			return next;
 		}
 		return mine;

@@ -369,7 +369,7 @@ export function ScheduleForm({
 		const { values, reset } = rebaseDraft(draft, baseDefaults.current, nextDefaults, nextRows);
 		// A choice the newer read replaced is named as replaced, not as kept.
 		const conflicts = fresh
-			? draftConflicts(draft, baseDefaults.current, nextDefaults, nextRows.filter((row) => !reset.includes(row.name)))
+			? draftConflicts(draft, baseDefaults.current, nextDefaults, nextRows.filter((row) => !reset.includes(row)))
 			: [];
 		form.reset(values);
 		baseDefaults.current = nextDefaults;
@@ -378,7 +378,14 @@ export function ScheduleForm({
 			setRows(nextRows);
 			setOrder(changedFirstOrder(nextRows, nextDefaults.targets));
 		}
-		setOutcome({ kind: 'stale', about: fresh ? 'schedule' : 'capacity', changes, conflicts, reset, unanswered });
+		setOutcome({
+			kind: 'stale',
+			about: fresh ? 'schedule' : 'capacity',
+			changes,
+			conflicts,
+			reset: reset.map((row) => row.name),
+			unanswered,
+		});
 	};
 
 	const submit = async () => {
@@ -576,7 +583,7 @@ export function ScheduleForm({
 							{outcome.kind === 'stale' && outcome.reset.length > 0 && (
 								<p>
 									What you chose for {outcome.reset.join(', ')}{' '}
-									is less than the cluster runs now, so it was replaced. Check it before saving.
+									can't be kept with the capacity the cluster has now, so it was replaced. Check it before saving.
 								</p>
 							)}
 							{outcome.kind === 'gone' && <p>Discard this draft to see the schedule as it is now.</p>}

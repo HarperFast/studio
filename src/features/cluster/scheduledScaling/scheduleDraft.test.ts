@@ -270,6 +270,22 @@ describe('writeLanded', () => {
 	it('confirms a lost create only as one that returns to the capacity it was planned against', () => {
 		const created = schedule({ revision: 9, createdAt: '2027-02-10T12:00:00.000Z' });
 		expect(writeLanded('create', created, { ...sameValues, baseline: saved.basePlans }, null)).toBe(true);
+		// Read back with the default unit left out, it is still the capacity that was sent.
+		expect(
+			writeLanded(
+				'create',
+				schedule({
+					revision: 9,
+					createdAt: '2027-02-10T12:00:00.000Z',
+					basePlans: [saved.basePlans[0], { planId: 'plan-standard', regionId: 'oreg-racks' }],
+				}),
+				{
+					...sameValues,
+					baseline: [saved.basePlans[0], { planId: 'plan-standard', regionId: 'oreg-racks', quantity: 1 }],
+				},
+				null,
+			),
+		).toBe(true);
 		expect(
 			writeLanded(
 				'create',
@@ -334,7 +350,7 @@ describe('rebaseDraft', () => {
 			resized,
 		);
 		expect(values.targets[2]).toEqual({ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 3 });
-		expect(reset).toEqual(['Racks']);
+		expect(reset.map((row) => row.key)).toEqual(['oreg-racks']);
 	});
 
 	it('drops the target of a region the cluster no longer runs', () => {

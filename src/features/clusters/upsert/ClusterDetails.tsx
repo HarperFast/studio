@@ -233,7 +233,6 @@ export function ClusterDetails({
 	);
 
 	useEffect(function autoSelectFirstAvailablePerformanceDescription() {
-		// Held by a schedule: the tier stays what the cluster runs, picked or not.
 		if (capacityLocked) { return; }
 		const selectable = availablePerformanceDescriptions?.filter(sp => !sp.disabledReason) ?? [];
 		if (selectable.length && !selectable.find(sp => sp.performanceTier === selectedPerformance)) {

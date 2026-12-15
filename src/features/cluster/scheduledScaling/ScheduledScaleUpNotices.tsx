@@ -15,15 +15,21 @@ function schedulable(cluster: Cluster | undefined): cluster is Cluster {
 	return scheduledScalingEnabled && !!cluster && !isDeletedCluster(cluster) && !clusterIsSelfManaged(cluster);
 }
 
+/** The schedule this person may see, and when the read last answered, whatever it said. */
 function useVisibleSchedule(cluster: Cluster | undefined) {
-	const { data, error } = useQuery(scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)));
+	const { data, error, dataUpdatedAt, errorUpdatedAt } = useQuery(
+		scaleScheduleQueryOptions(cluster?.id, schedulable(cluster)),
+	);
 	// A read refused since says this person may no longer see the schedule an earlier read showed.
 	const refused = [401, 403, 404].includes(errorStatus(error) ?? 0);
-	return schedulable(cluster) && !refused ? data?.schedule : undefined;
+	return {
+		schedule: schedulable(cluster) && !refused ? data?.schedule : undefined,
+		readAt: Math.max(dataUpdatedAt, errorUpdatedAt),
+	};
 }
 
 function usePendingScaleUp(cluster: Cluster | undefined) {
-	const schedule = useVisibleSchedule(cluster);
+	const { schedule } = useVisibleSchedule(cluster);
 	return schedule && isScaleUpPending(schedule.status) ? schedule : undefined;
 }
 
@@ -43,9 +49,17 @@ export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 	);
 }
 
-function useSizeLockFromRead(cluster: Cluster | undefined): SizeLock | null {
-	const schedule = useVisibleSchedule(cluster);
-	return schedule ? sizeLockOf(schedule) : null;
+export interface ScheduleSizeLockRead {
+	held: SizeLock | null;
+	/** When the schedule read last answered; a refused save is held only until a read newer than it. */
+	readAt: number;
+}
+
+const NO_SIZE_LOCK: ScheduleSizeLockRead = { held: null, readAt: 0 };
+
+function useSizeLockFromRead(cluster: Cluster | undefined): ScheduleSizeLockRead {
+	const { schedule, readAt } = useVisibleSchedule(cluster);
+	return { held: schedule ? sizeLockOf(schedule) : null, readAt };
 }
 
 /**
@@ -54,9 +68,9 @@ function useSizeLockFromRead(cluster: Cluster | undefined): SizeLock | null {
  * change itself (`scale-schedule-active`). Chosen once from the build's flag, so with it off the editor runs no query
  * for it at all.
  */
-export const useScheduleSizeLock: (cluster: Cluster | undefined) => SizeLock | null = scheduledScalingEnabled
+export const useScheduleSizeLock: (cluster: Cluster | undefined) => ScheduleSizeLockRead = scheduledScalingEnabled
 	? useSizeLockFromRead
-	: () => null;
+	: () => NO_SIZE_LOCK;
 
 /** The control plane refused a capacity change because the cluster has an unfinished schedule. */
 export function isScheduleSizeLockRefusal(error: unknown): boolean {

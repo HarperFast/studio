@@ -85,11 +85,11 @@ describe('ScaleUpScheduledChip', () => {
 });
 
 function LockProbe({ cluster }: { cluster: Cluster | undefined }) {
-	return <p>{useScheduleSizeLock(cluster) ? 'locked' : 'free'}</p>;
+	return <p>{useScheduleSizeLock(cluster).held ? 'locked' : 'free'}</p>;
 }
 
 function KindProbe({ cluster }: { cluster: Cluster }) {
-	return <p data-testid="lock">{useScheduleSizeLock(cluster) ?? 'none'}</p>;
+	return <p data-testid="lock">{useScheduleSizeLock(cluster).held ?? 'none'}</p>;
 }
 
 async function lockAfterRead(probed: Cluster | undefined = cluster) {

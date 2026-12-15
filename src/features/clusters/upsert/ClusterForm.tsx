@@ -123,7 +123,7 @@ interface ClusterFormProps {
 	 * Scheduled scaling on, editing an existing cluster's capacity: whether, and why, its schedule holds its size, and
 	 * the plans it runs now, which a save may send again but not change.
 	 */
-	sizeLock?: { held: SizeLock | null; currentPlans: readonly RegionPlan[] };
+	sizeLock?: { held: SizeLock | null; readAt: number; currentPlans: readonly RegionPlan[] };
 }
 
 export function ClusterForm({
@@ -175,20 +175,16 @@ export function ClusterForm({
 		error: editError,
 		reset: forgetEditFailure,
 	} = useEditClusterMutation();
-	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until the read
-	// moves on (the refusal asks it to), and from then on the read decides.
+	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until a read newer
+	// than the refusal answers (the refusal asks for one), and from then on the read decides.
 	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
 	const sizeLocked = !!sizeLock && (!!sizeLock.held || sizeLockRefused);
 	const sizeLockApplies = !!sizeLock;
-	const readLocked = sizeLock?.held;
-	const lockReadAtRefusal = useRef(readLocked);
+	const scheduleReadAt = sizeLock?.readAt ?? 0;
+	const sizeLockRefusedAt = useRef(0);
 	useEffect(() => {
-		if (!sizeLockRefused) {
-			lockReadAtRefusal.current = readLocked;
-		} else if (lockReadAtRefusal.current !== readLocked) {
-			forgetEditFailure();
-		}
-	}, [forgetEditFailure, readLocked, sizeLockRefused]);
+		if (sizeLockRefused && scheduleReadAt > sizeLockRefusedAt.current) { forgetEditFailure(); }
+	}, [forgetEditFailure, scheduleReadAt, sizeLockRefused]);
 	const editFailure = editError && !sizeLockRefused ? describeError(editError).message : undefined;
 	// Read after the save's own validation awaits, so a lock that arrived meanwhile still holds; billing sends too.
 	const heldPlans = useRef<readonly RegionPlan[] | null>(null);
@@ -786,7 +782,7 @@ export function ClusterForm({
 		// Blanking a frozen region leaves the form unsatisfiable: the control is disabled, so nothing
 		// can put a value back, and the schema requires one. The cluster is running in that region
 		// whether or not it currently accepts new placements.
-		if (regionSetFrozen || lockedByGrant) { return; }
+		if (regionSetFrozen || lockedByGrant || sizeLocked) { return; }
 		if (
 			!selectedDeploymentType || selectedDeploymentType === 'self-hosted' || !regionLookup.size
 			|| !selectedRegionPlans.length
@@ -837,6 +833,7 @@ export function ClusterForm({
 		regionSetFrozen,
 		selectedDeploymentType,
 		selectedRegionPlans,
+		sizeLocked,
 	]);
 
 	useEffect(function revalidateCustomRegionsWhenLookupChanges() {
@@ -1091,6 +1088,7 @@ export function ClusterForm({
 						}
 						// Explained beside the details' save, with the capacity controls it holds.
 						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
+							sizeLockRefusedAt.current = Date.now();
 							setConfirmingPaymentDetails(false);
 							void queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
 						}
@@ -1195,7 +1193,7 @@ export function ClusterForm({
 				<ScheduleSizeLockNotice
 					organizationId={organizationId}
 					clusterId={clusterId}
-					// A refusal the read hasn't caught up with is for a schedule just made, so one still before its scale-up.
+					// Refused before the read showed it: a schedule that new has not scaled up yet.
 					lock={sizeLock!.held ?? 'scale-up'}
 					alert={sizeLockRefused}
 				/>
