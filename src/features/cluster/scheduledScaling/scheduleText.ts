@@ -49,7 +49,7 @@ export const CAPACITY_NEEDED_BY_HELP = 'Choose when you need the extra capacity.
 export const KEEP_CAPACITY_TEXT =
 	'No scale-down scheduled. The added capacity stays in place and continues to be billed until you scale down.';
 export const CANCEL_DIALOG_TITLE = 'Cancel this scaling schedule?';
-export const EDITOR_NOTICE_TEXT = 'Saving these capacity changes means the scheduled scale-up needs a new plan.';
+export const SIZE_LOCK_TEXT = 'This cluster has a scheduled scale-up. To change its size, edit or cancel the schedule.';
 
 /**
  * The capacity time passed and the scale-up isn't applied: what was missed, in the words of the Capacity needed by row

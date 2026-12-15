@@ -2,6 +2,7 @@
 import { Cluster } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,8 +25,13 @@ vi.mock('@tanstack/react-router', () => ({
 	),
 }));
 
-import { ScaleUpScheduledChip, ScheduledScaleUpEditorNotice } from './ScheduledScaleUpNotices';
-import { EDITOR_NOTICE_TEXT } from './scheduleText';
+import {
+	isScheduleSizeLockRefusal,
+	ScaleUpScheduledChip,
+	ScheduleSizeLockNotice,
+	useScheduleSizeLock,
+} from './ScheduledScaleUpNotices';
+import { SIZE_LOCK_TEXT } from './scheduleText';
 import { scheduleRead } from './testFixtures';
 
 const cluster = {
@@ -78,20 +84,88 @@ describe('ScaleUpScheduledChip', () => {
 	});
 });
 
-describe('ScheduledScaleUpEditorNotice', () => {
-	it('says a manual change means a new plan, and links the schedule', async () => {
-		renderWith(<ScheduledScaleUpEditorNotice cluster={cluster} />);
-		expect((await screen.findByText(/needs a new plan/)).textContent).toBe(`${EDITOR_NOTICE_TEXT} View schedule`);
+function LockProbe({ cluster }: { cluster: Cluster | undefined }) {
+	return <p>{useScheduleSizeLock(cluster) ? 'locked' : 'free'}</p>;
+}
+
+async function lockAfterRead(probed: Cluster | undefined = cluster) {
+	renderWith(<LockProbe cluster={probed} />);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	return screen.getByText(/^(locked|free)$/).textContent;
+}
+
+function refusal(status: number, data: unknown) {
+	const config = { headers: new AxiosHeaders() };
+	return new AxiosError('refused', 'ERR_BAD_REQUEST', config, undefined, {
+		status,
+		statusText: '',
+		headers: {},
+		config,
+		data,
+	});
+}
+
+describe('useScheduleSizeLock', () => {
+	it.each([
+		'scheduled',
+		'scale-up-due',
+		'scaling-up',
+		'scaled-up',
+		'scale-down-due',
+		'scaling-down',
+		'failed',
+		'paused',
+	])(
+		'holds the size while the schedule is %s',
+		async (status) => {
+			get.mockResolvedValue({ data: scheduleRead({ status }) });
+			expect(await lockAfterRead()).toBe('locked');
+		},
+	);
+
+	it.each(['done', 'cancelled'])('lets go once the schedule is %s', async (status) => {
+		get.mockResolvedValue({ data: scheduleRead({ status }) });
+		expect(await lockAfterRead()).toBe('free');
+	});
+
+	it('holds nothing without a schedule, or when the read fails or is refused', async () => {
+		get.mockResolvedValue({ data: scheduleRead(null) });
+		expect(await lockAfterRead()).toBe('free');
+		cleanup();
+		get.mockRejectedValue(new AxiosError('offline', 'ERR_NETWORK'));
+		expect(await lockAfterRead()).toBe('free');
+		cleanup();
+		get.mockRejectedValue(refusal(403, {}));
+		expect(await lockAfterRead()).toBe('free');
+	});
+
+	it('reads nothing and holds nothing with the flag off', async () => {
+		flag.on = false;
+		expect(await lockAfterRead()).toBe('free');
+		expect(get).not.toHaveBeenCalled();
+	});
+});
+
+describe('ScheduleSizeLockNotice', () => {
+	it('says why the size is held, and links the schedule', () => {
+		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" />);
+		expect(screen.getByText(/scheduled scale-up/).textContent).toBe(`${SIZE_LOCK_TEXT} View schedule`);
 		expect(screen.getByRole('link', { name: 'View schedule' }).getAttribute('href')).toBe(
 			'/org-1/clu-1/scheduled-scaling',
 		);
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
-	it('reads nothing and shows nothing with the flag off', async () => {
-		flag.on = false;
-		renderWith(<ScheduledScaleUpEditorNotice cluster={cluster} />);
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(get).not.toHaveBeenCalled();
-		expect(screen.queryByText(EDITOR_NOTICE_TEXT, { exact: false })).toBeNull();
+	it('is an alert when it answers a refused save', () => {
+		renderWith(<ScheduleSizeLockNotice organizationId="org-1" clusterId="clu-1" alert />);
+		expect(screen.getByRole('alert').textContent).toBe(`${SIZE_LOCK_TEXT} View schedule`);
+	});
+});
+
+describe('isScheduleSizeLockRefusal', () => {
+	it('knows the control plane refusing a size change for an unfinished schedule', () => {
+		expect(isScheduleSizeLockRefusal(refusal(409, { code: 'scale-schedule-active' }))).toBe(true);
+		expect(isScheduleSizeLockRefusal(refusal(400, { code: 'ClientError', title: 'Something else.' }))).toBe(false);
+		expect(isScheduleSizeLockRefusal(new AxiosError('offline', 'ERR_NETWORK'))).toBe(false);
 	});
 });

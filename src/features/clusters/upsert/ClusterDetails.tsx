@@ -85,7 +85,11 @@ interface ClusterDetailsProps {
 	selectedPlan: SchemaPlan | undefined;
 	submitError?: string;
 	totalPrice: number;
-	scheduleNotice?: ReactNode;
+	/**
+	 * The cluster's schedule holds its size: deployment, plan and regions are read-only, `notice` says why beside the
+	 * save, and the save is allowed only while it would leave the size as it is (`savable`).
+	 */
+	capacityLock?: { notice: ReactNode; savable: boolean } | null;
 }
 
 export function ClusterDetails({
@@ -131,7 +135,7 @@ export function ClusterDetails({
 	selectedPlan,
 	submitError,
 	totalPrice,
-	scheduleNotice,
+	capacityLock,
 }: ClusterDetailsProps) {
 	const { isDirty, isValid } = useFormState();
 	const [redeemingPromoCode, setRedeemingPromoCode] = useState(false);
@@ -275,7 +279,7 @@ export function ClusterDetails({
 	const footer = (
 		<DialogFooter className="mt-6 mb-8 border-t border-border/60 pt-6 sm:items-center">
 			<SubmitErrorMessage message={submitError} />
-			{mode !== 'version' && scheduleNotice}
+			{mode !== 'version' && capacityLock?.notice}
 			<SubmitPendingNote
 				isPending={isPending}
 				dedicated={mode !== 'version' && selectedPlan?.deploymentType === 'dedicated'}
@@ -287,6 +291,7 @@ export function ClusterDetails({
 				disabled={isPending
 					|| redeemingPromoCode
 					|| (clusterId && !isDirty && !allowVersionResubmit && !allowUpgradeResubmit)
+					|| (capacityLock && !capacityLock.savable)
 					|| !isValid}
 			>
 				{needsBillingStep({ mode, totalPrice, grantId: form.watch('grantId'), coveredByGrant })
@@ -436,22 +441,24 @@ export function ClusterDetails({
 							<ClusterDeploymentDescription
 								form={form}
 								availableDeploymentTypes={availableDeploymentTypes}
-								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant}
+								disabled={deploymentFixed || lockedByGrant || deploymentLockedByGrant || !!capacityLock}
 							/>
 
 							<ClusterPerformanceDescription
 								availablePerformanceDescriptions={availablePerformanceDescriptions}
 								form={form}
 								isSelfManaged={isSelfManaged}
-								disabled={lockedByGrant}
+								disabled={lockedByGrant || !!capacityLock}
 							/>
 
 							{isSelfManaged
 								? <ClusterInstances form={form} countSetByGrant={lockedByGrant} />
 								: (
 									<ClusterRegions
-										disabled={regionSetFrozen || lockedByGrant}
-										disabledReason={lockedByGrant
+										disabled={regionSetFrozen || lockedByGrant || !!capacityLock}
+										disabledReason={capacityLock
+											? null
+											: lockedByGrant
 											? "Set by the grant chosen above. Choose “Don't use a grant” there to pick your own regions."
 											: undefined}
 										form={form}

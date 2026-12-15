@@ -10,6 +10,10 @@ import {
 	RECORD_LOCKS_MIN_VERSION,
 	supportsRecordLocks,
 } from '@/features/cluster/recordLocks/recordLocksState';
+import {
+	isScheduleSizeLockRefusal,
+	ScheduleSizeLockNotice,
+} from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { batchSizeField } from '@/features/cluster/updateBatchSize';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
@@ -31,6 +35,7 @@ import {
 	ClusterUpsertRegionPlan,
 	Organization,
 	OrganizationRegion,
+	RegionPlan,
 } from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
@@ -46,7 +51,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { Server } from 'lucide-react';
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -60,6 +65,7 @@ import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
 import { buildRegionLookup, isOrganizationRegionId, MIN_CLUSTER_INSTANCES, regionCohortKey } from './lib/regionLookup';
+import { sameCapacity } from './lib/sameCapacity';
 import { PriceDisplay } from './PriceDisplay';
 import { specifiedAbbreviatedName, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
@@ -111,7 +117,11 @@ interface ClusterFormProps {
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
 	grantOffer?: ClusterGrantOffer | null;
-	scheduleNotice?: ReactNode;
+	/**
+	 * Scheduled scaling on, editing an existing cluster's capacity: whether its schedule holds its size, and the plans it
+	 * runs now, which a save may send again but not change.
+	 */
+	sizeLock?: { locked: boolean; currentPlans: readonly RegionPlan[] };
 }
 
 export function ClusterForm({
@@ -146,7 +156,7 @@ export function ClusterForm({
 	keepPlanRequested = false,
 	currentInstances = [],
 	grantOffer = null,
-	scheduleNotice,
+	sizeLock,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -158,7 +168,16 @@ export function ClusterForm({
 	const queryClient = useQueryClient();
 	const { mutate: submitNewClusterData, isPending: isCreatePending } = useCreateNewClusterMutation();
 	const { mutate: submitEditClusterData, isPending: isEditPending, error: editError } = useEditClusterMutation();
-	const editFailure = editError ? describeError(editError).message : undefined;
+	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation.
+	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
+	const sizeLocked = !!sizeLock && (sizeLock.locked || sizeLockRefused);
+	const sizeLockApplies = !!sizeLock;
+	const editFailure = editError && !sizeLockRefused ? describeError(editError).message : undefined;
+	// Read after the save's own validation awaits, so a lock that arrived meanwhile still holds; billing sends too.
+	const heldPlans = useRef<readonly RegionPlan[] | null>(null);
+	useEffect(() => {
+		heldPlans.current = sizeLocked ? sizeLock!.currentPlans : null;
+	});
 	// The button disables on isPending, but that flips a tick after the click; a second submit in
 	// that tick would send the same create or plan change twice, and the server admits both.
 	const submitInFlight = useRef(false);
@@ -1001,6 +1020,12 @@ export function ClusterForm({
 				});
 			}
 		}
+		if (heldPlans.current && !sameCapacity(plans, heldPlans.current)) {
+			submitInFlight.current = false;
+			// Back on the details, where the line beside the save says why; nothing chosen is lost.
+			setConfirmingPaymentDetails(false);
+			return;
+		}
 		setSavedClusterState(null);
 		const toastId = onStartSaving({ creating: !clusterId, dedicated: deploymentType === 'dedicated' });
 		const clearToast = () => toast.dismiss(toastId);
@@ -1041,12 +1066,14 @@ export function ClusterForm({
 							paidStarted: data.continueAsPaid?.converted,
 							workflowId: data.workflowId,
 						}),
-					onError: () => {
+					onError: (error) => {
 						clearToast();
 						// A pending comp staff withdrew or replaced since leaves the picker rather than being offered again.
 						if (selectedGrant) {
 							void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
 						}
+						// Explained beside the details' save, with the capacity controls it holds.
+						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) { setConfirmingPaymentDetails(false); }
 					},
 					onSettled: release,
 				},
@@ -1106,6 +1133,7 @@ export function ClusterForm({
 		organizationId,
 		regionLookup,
 		setSavedClusterState,
+		sizeLockApplies,
 		submitEditClusterData,
 		submitNewClusterData,
 	]);
@@ -1140,6 +1168,19 @@ export function ClusterForm({
 			? currentGrant
 			: null);
 	const grantLabel = labelledGrant && (labelledGrant.source === 'trial' ? 'Trial' : 'Complimentary');
+	const capacityLock = sizeLocked && clusterId
+		? {
+			notice: <ScheduleSizeLockNotice organizationId={organizationId} clusterId={clusterId} alert={sizeLockRefused} />,
+			savable: sameCapacity(
+				selectedRegionPlans.map((entry) => ({
+					planId: selectedPlan?.id,
+					regionId: entry.regionId,
+					quantity: entry.quantity,
+				})),
+				sizeLock!.currentPlans,
+			),
+		}
+		: null;
 	const priceSummary = !isEnterprise && mode !== 'version'
 		? (
 			<aside
@@ -1275,7 +1316,7 @@ export function ClusterForm({
 									totalPrice={totalPrice}
 									isEnterprise={isEnterprise}
 									cloudProvider={cloudProvider}
-									scheduleNotice={scheduleNotice}
+									capacityLock={capacityLock}
 								/>
 							</form>
 						</>
