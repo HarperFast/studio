@@ -9,14 +9,12 @@ interface Body {
 	bucket_ms?: number;
 }
 
-/** One row per bucket over `count` buckets, oldest first, as Harper 5.5 sends. */
-function bucketed(count: number, bucketMs: number): AnalyticsDataPoint[] {
-	return Array.from({ length: count }, (_, i) => ({
-		id: i * bucketMs,
-		time: i * bucketMs + bucketMs - MIN,
-		node: 'n1',
-		bucketRows: bucketMs / MIN,
-	}));
+/** `count` rows, `nodes` to a bucket, oldest first, as Harper 5.5 sends. */
+function bucketed(count: number, bucketMs: number, nodes = 1): AnalyticsDataPoint[] {
+	return Array.from({ length: count }, (_, i) => {
+		const id = Math.floor(i / nodes) * bucketMs;
+		return { id, time: id + bucketMs - MIN, node: `n${i % nodes}`, bucketRows: bucketMs / MIN };
+	});
 }
 
 /** Stored rows from a build that ignores `bucket_ms`. */
@@ -24,8 +22,10 @@ function raw(count: number): AnalyticsDataPoint[] {
 	return Array.from({ length: count }, (_, i) => ({ id: i * MIN + 7, time: i * MIN + 7, node: 'n1' }));
 }
 
-function client(respond: (body: Body) => AnalyticsDataPoint[]) {
-	const post = vi.fn(async (_url: string, body: Body) => ({ data: respond(body) }));
+function client(respond: (body: Body) => AnalyticsDataPoint[] | Promise<AnalyticsDataPoint[]>) {
+	const post = vi.fn(async (_url: string, body: Body, _config?: { signal?: AbortSignal }) => ({
+		data: await respond(body),
+	}));
 	return {
 		post,
 		params: {
@@ -36,8 +36,9 @@ function client(respond: (body: Body) => AnalyticsDataPoint[]) {
 	};
 }
 
-const fetch = (params: ReturnType<typeof client>['params'], bucketMs?: number) =>
-	getRawAnalytics({ metric: 'table-size', startTime: 0, endTime: 1, instanceParams: params, bucketMs });
+const fetch = (params: ReturnType<typeof client>['params'], bucketMs?: number, signal?: AbortSignal) =>
+	getRawAnalytics({ metric: 'table-size', startTime: 0, endTime: 1, instanceParams: params, bucketMs }, signal);
+const buckets = (post: ReturnType<typeof client>['post']) => post.mock.calls.map(([, body]) => body.bucket_ms);
 
 beforeEach(() => {
 	vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -53,7 +54,7 @@ describe('getRawAnalytics row cap', () => {
 		);
 		const rows = await fetch(params, MIN);
 
-		expect(post.mock.calls.map(([, body]) => body.bucket_ms)).toEqual([MIN, 2 * MIN]);
+		expect(buckets(post)).toEqual([MIN, 2 * MIN]);
 		expect(rows).toHaveLength(MAX_ROWS / 2 + 1);
 		// The oldest bucket survives, placed at its start.
 		expect(rows[0]).toMatchObject({ id: 0, time: 0 });
@@ -69,7 +70,6 @@ describe('getRawAnalytics row cap', () => {
 	});
 
 	it('places every row it keeps when even the coarser bucket overflows', async () => {
-		// Still too long at the coarser bucket: the trim must not leave rows unplaced.
 		const { params } = client((body) => bucketed(MAX_ROWS + 5, body.bucket_ms!));
 		const rows = await fetch(params, MIN);
 
@@ -77,6 +77,59 @@ describe('getRawAnalytics row cap', () => {
 		for (const row of [rows[0], rows[rows.length - 1]]) {
 			expect(row.time).toBe(row.id);
 		}
+	});
+});
+
+describe('getRawAnalytics coarser fetches', () => {
+	it('steps again while the coarser response is still over the cap', async () => {
+		const sizes: Record<number, number> = { [MIN]: 3 * MAX_ROWS, [5 * MIN]: MAX_ROWS + 1, [10 * MIN]: MAX_ROWS / 2 };
+		const { post, params } = client((body) => bucketed(sizes[body.bucket_ms!], body.bucket_ms!));
+		const rows = await fetch(params, MIN);
+
+		expect(buckets(post)).toEqual([MIN, 5 * MIN, 10 * MIN]);
+		expect(rows).toHaveLength(MAX_ROWS / 2);
+	});
+
+	it('stops when a coarser bucket gains nothing, as for series that fill few buckets', async () => {
+		const { post, params } = client((body) => bucketed(MAX_ROWS + 10, body.bucket_ms!));
+		const rows = await fetch(params, MIN);
+
+		expect(buckets(post)).toEqual([MIN, 2 * MIN]);
+		expect(rows).toHaveLength(MAX_ROWS);
+		expect(rows[1].id).toBe((rows[0].id as number) + MIN);
+	});
+
+	it('keeps the first response when the coarser fetch fails', async () => {
+		const { params } = client((body) => {
+			if (body.bucket_ms === MIN) { return bucketed(MAX_ROWS + 10, MIN); }
+			throw new Error('503');
+		});
+		const rows = await fetch(params, MIN);
+
+		expect(rows).toHaveLength(MAX_ROWS);
+		expect(rows[0]).toMatchObject({ id: 10 * MIN, time: 10 * MIN });
+	});
+
+	it('sends no coarser request once the query is cancelled', async () => {
+		const controller = new AbortController();
+		const { post, params } = client(() => {
+			controller.abort();
+			return bucketed(MAX_ROWS + 10, MIN);
+		});
+
+		await expect(fetch(params, MIN, controller.signal)).rejects.toThrow();
+		expect(post).toHaveBeenCalledTimes(1);
+		expect(post.mock.calls[0][2]).toEqual({ signal: controller.signal });
+	});
+
+	it('trims whole buckets, never part of one', async () => {
+		// Three nodes to a bucket: a plain tail-keep of 50,000 would keep two of the
+		// oldest bucket's three rows and draw its cluster total short.
+		const { params } = client((body) => bucketed(MAX_ROWS + 1, body.bucket_ms!, 3));
+		const rows = await fetch(params, MIN);
+
+		expect(rows).toHaveLength(MAX_ROWS - 2);
+		expect(rows.slice(0, 3).map((row) => row.id)).toEqual([MIN, MIN, MIN]);
 	});
 });
 

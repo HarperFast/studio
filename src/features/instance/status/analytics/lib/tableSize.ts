@@ -338,8 +338,11 @@ export function buildDerived(
 ): TableSizeDerived {
 	const normalized = dedupRecords(normalizeRecords(raw));
 	const { tableSet, hasOther, otherMembers } = computeTableSet(normalized);
-	const known = new Set(normalized.map((r) => r.tableKey));
-	const fresh = newest && newest.length > 0 ? normalizeRecords(newest).filter((r) => known.has(r.tableKey)) : [];
+	let fresh: NormalizedRecord[] = [];
+	if (newest && newest.length > 0) {
+		const known = new Set(normalized.map((r) => r.tableKey));
+		fresh = normalizeRecords(newest).filter((r) => known.has(r.tableKey));
+	}
 	const byNode = computeSnapshot(fresh.length > 0 ? [...normalized, ...fresh] : normalized, tableSet, hasOther);
 	const trend = computeTrendFactory(normalized, range, alignMs);
 	const emptyCause = computeEmptyCause(raw.length, tableSet, hasOther);

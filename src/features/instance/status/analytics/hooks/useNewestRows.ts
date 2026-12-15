@@ -56,9 +56,10 @@ interface NewestRows {
  *
  *  Both reads keep the previous window's rows while the next one loads. Those
  *  rows decide nothing for another instance or bucket size (rows bucketed at
- *  1 hour still show folding while the 1 minute window is on its way), so
- *  until the new window settles this returns its last result, which matches
- *  the previous window the caller is still drawing. */
+ *  1 hour still show folding while the 1 minute window is on its way). While
+ *  either read is a placeholder this returns its last result for the same
+ *  instance and bucket size, as keepPreviousData does for every panel, and
+ *  loads for a new one. */
 export function useNewestRows({
 	metric,
 	window,
@@ -72,7 +73,7 @@ export function useNewestRows({
 	bucketMs: number;
 	instanceParams: InstanceClientIdConfig & InstanceTypeConfig;
 	windowRows: readonly AnalyticsDataPoint[];
-	/** False while `windowRows` are a previous window's placeholder. */
+	/** True once `windowRows` are this window's own loaded rows. */
 	windowRowsSettled: boolean;
 }): NewestRows {
 	const scope = `${String(instanceParams.entityId)}:${bucketMs}`;
@@ -81,7 +82,6 @@ export function useNewestRows({
 	if (windowRowsSettled) { decision.current = { scope, needed: folded }; }
 	const decided = decision.current?.scope === scope;
 	const needed = decided && (decision.current?.needed ?? false);
-	// Memoized so consumers can key their own memos on `span`.
 	const span = useMemo(
 		() => newestRowsSpan({ startTime: window.startTime, endTime: window.endTime }, bucketMs),
 		[window.startTime, window.endTime, bucketMs],
@@ -93,18 +93,18 @@ export function useNewestRows({
 		instanceParams,
 		enabled: needed,
 	});
-	const settledScope = useRef<string | null>(null);
-	const last = useRef<NewestRows | null>(null);
-	if (!decided) { return last.current ?? { rows: null, isLoading: false, span }; }
-	if (needed && !newest.isLoading && !newest.isError && !newest.isPlaceholderData) { settledScope.current = scope; }
+	const last = useRef<{ scope: string; result: NewestRows } | null>(null);
+	const idle: NewestRows = { rows: null, isLoading: false, span };
+	if (!decided) { return last.current?.result ?? idle; }
 	let result: NewestRows;
 	if (!needed || newest.isError) {
-		result = { rows: null, isLoading: false, span };
-	} else if (newest.isLoading || (newest.isPlaceholderData && settledScope.current !== scope)) {
+		result = idle;
+	} else if (!windowRowsSettled || newest.isLoading || newest.isPlaceholderData) {
+		if (last.current?.scope === scope) { return last.current.result; }
 		result = { rows: null, isLoading: true, span };
 	} else {
 		result = { rows: newest.data, isLoading: false, span };
 	}
-	last.current = result;
+	last.current = { scope, result };
 	return result;
 }

@@ -10,10 +10,12 @@ import { placeBucketedRows } from '@/integrations/api/instance/status/getAnalyti
 import { describe, expect, it } from 'vitest';
 import { getPreset } from '../../context/timePresets';
 import { recomputeErrorRate } from '../../pipeline/derived/error-rate';
+import { specRegistry } from '../../pipeline/index';
 import { runPipeline } from '../../pipeline/pipeline';
 import { aggregateReplicationMatrix } from '../../pipeline/replication-latency';
 import { wrapperMetrics } from '../../pipeline/wrapperMetrics';
-import type { AnalyticsDataPoint, TimeRange } from '../../types/analytics';
+import { KPI_TILES } from '../../tabs/kpi/kpiTiles';
+import type { AnalyticsDataPoint, FieldSpec, MetricSpec, TimeRange } from '../../types/analytics';
 
 const connectionsSpec = wrapperMetrics['connections'].spec;
 const MIN = 60_000;
@@ -155,5 +157,24 @@ describe('snapping to the reporting period', () => {
 		};
 		const out = runPipeline(connectionsSpec, [row], { startTime: 0, endTime: HOUR_MS }, [], { snapToPeriod: true });
 		expect(out.series.find((s) => s.key === 'mqtt')!.points.map((p) => p.x)).toEqual([15 * MIN]);
+	});
+});
+
+// A bucketed row's value is a mean over its rows, so summing a raw value over
+// time would read a whole bucket as one period. A rate needs no correction: the
+// mean over the period is the rate.
+describe('specs that sum over time', () => {
+	const fieldsOf = (spec: MetricSpec): FieldSpec[] =>
+		spec.series.kind === 'field' ? spec.series.fields : [spec.series.field];
+
+	it('sum only rates', () => {
+		const specs = [...Object.values(specRegistry).map((entry) => entry.spec), ...KPI_TILES.map((tile) => tile.spec)];
+		const summed = specs.flatMap((spec) =>
+			fieldsOf(spec)
+				.filter((field) => (field.aggregator?.temporal ?? spec.aggregator.temporal) === 'sum')
+				.map((field) => ({ name: `${spec.title}: ${field.label}`, transform: field.transform?.kind }))
+		);
+		expect(summed.length).toBeGreaterThan(0);
+		expect(summed.filter((field) => field.transform !== 'rate')).toEqual([]);
 	});
 });

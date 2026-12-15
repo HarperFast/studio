@@ -42,6 +42,9 @@ interface GetRawAnalyticsParams {
  *  returns raw rows whatever the bucket, and those keep only the newest. */
 export const MAX_ROWS = 50_000;
 
+/** Coarser fetches after an oversized response: each scans the whole window. */
+const MAX_COARSER_FETCHES = 3;
+
 export const ANALYTICS_QUERY_KEY_PREFIX = 'get_analytics_raw' as const;
 
 export function getRawAnalyticsQueryOptions(params: GetRawAnalyticsParams) {
@@ -64,7 +67,7 @@ export function getRawAnalyticsQueryOptions(params: GetRawAnalyticsParams) {
 			bucketMs ?? null,
 			conditions ?? null,
 		] as const,
-		queryFn: () => getRawAnalytics(params),
+		queryFn: ({ signal }) => getRawAnalytics(params, signal),
 	});
 }
 
@@ -112,6 +115,17 @@ export function placeBucketedRows(rows: AnalyticsDataPoint[], bucketMs: number):
 	return rows.map((row) => (isBucketed(row) ? { ...row, time: row.id as number } : row));
 }
 
+/** The newest `limit` rows (they arrive oldest first) without keeping part of
+ *  a bucket, whose cluster total would then miss some nodes. */
+function keepNewestRows(rows: AnalyticsDataPoint[], limit: number): AnalyticsDataPoint[] {
+	let start = rows.length - limit;
+	const cut = rows[start].id;
+	if (typeof cut === 'number' && rows[start - 1]?.id === cut) {
+		while (start < rows.length && rows[start].id === cut) { start++; }
+	}
+	return start < rows.length ? rows.slice(start) : rows.slice(-limit);
+}
+
 export async function getRawAnalytics({
 	metric,
 	startTime,
@@ -119,7 +133,7 @@ export async function getRawAnalytics({
 	conditions,
 	instanceParams,
 	bucketMs,
-}: GetRawAnalyticsParams) {
+}: GetRawAnalyticsParams, signal?: AbortSignal) {
 	const req: GetRawAnalyticsRequest = {
 		operation: 'get_analytics',
 		metric,
@@ -131,34 +145,48 @@ export async function getRawAnalytics({
 	}
 	const post = async (bucket: number | undefined) => {
 		const body = bucket ? { ...req, bucket_ms: bucket } : req;
-		const { data } = await instanceParams.instanceClient.post<AnalyticsDataPoint[]>('/', body);
+		const { data } = await instanceParams.instanceClient.post<AnalyticsDataPoint[]>(
+			'/',
+			body,
+			signal ? { signal } : undefined,
+		);
 		return data;
 	};
 	let bucket = bucketMs && bucketMs > 0 ? bucketMs : undefined;
 	let rows = await post(bucket);
-	const fetchedBucket = bucket;
-	if (fetchedBucket && rows.length > MAX_ROWS && rows.some((row) => isBucketedRow(row, fetchedBucket))) {
-		bucket = coarserBucketMs(fetchedBucket, rows.length);
+	// A series shrinks with the bucket count only where it fills its buckets, so
+	// a sparse response can need several steps, or gain nothing from one.
+	for (let attempt = 0; attempt < MAX_COARSER_FETCHES && bucket && rows.length > MAX_ROWS; attempt++) {
+		const fetched = bucket;
+		if (!rows.some((row) => isBucketedRow(row, fetched))) { break; }
+		signal?.throwIfAborted();
+		const coarser = coarserBucketMs(fetched, rows.length);
 		console.warn('[analytics] response exceeded row cap; fetching a coarser bucket', {
 			metric,
 			rows: rows.length,
 			cap: MAX_ROWS,
-			bucketMs: fetchedBucket,
-			coarserBucketMs: bucket,
+			bucketMs: fetched,
+			coarserBucketMs: coarser,
 		});
-		rows = await post(bucket);
+		let coarserRows: AnalyticsDataPoint[];
+		try {
+			coarserRows = await post(coarser);
+		} catch (error) {
+			if (signal?.aborted) { throw error; }
+			console.warn('[analytics] coarser fetch failed; keeping the response already read', { metric, error });
+			break;
+		}
+		if (coarserRows.length >= rows.length) { break; }
+		bucket = coarser;
+		rows = coarserRows;
 	}
 	if (rows.length > MAX_ROWS) {
-		// Tail-keep: Harper returns ascending-time, so trimming the head
-		// preserves the most-recent buckets the user actually cares
-		// about and drops the oldest.
 		console.warn('[analytics] response exceeded row cap; truncating oldest', {
 			metric,
 			rows: rows.length,
 			cap: MAX_ROWS,
-			dropped: rows.length - MAX_ROWS,
 		});
-		rows = rows.slice(-MAX_ROWS);
+		rows = keepNewestRows(rows, MAX_ROWS);
 	}
 	return bucket ? placeBucketedRows(rows, bucket) : rows;
 }

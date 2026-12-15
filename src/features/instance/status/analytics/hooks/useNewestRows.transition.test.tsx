@@ -18,6 +18,7 @@ const END = 1_000 * HOUR;
 const FOLDED: AnalyticsDataPoint[] = [{ id: END - HOUR, time: END - HOUR, node: 'n1', bucketRows: 60 }];
 const RAW: AnalyticsDataPoint[] = [{ id: END - MIN + 7, time: END - MIN + 7, node: 'n1' }];
 const NEWEST: AnalyticsDataPoint[] = [{ id: END - MIN, time: END - MIN, node: 'n1', size: 1 }];
+const LATER: AnalyticsDataPoint[] = [{ id: END, time: END, node: 'n1', size: 2 }];
 
 interface Props {
 	window: TimeRange;
@@ -71,7 +72,6 @@ describe('useNewestRows across a change of resolution', () => {
 		const { post, result, rerender } = setup(sevenDays);
 		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
 
-		// 10 minute buckets fold too, over a shorter newest stretch.
 		const day = { window: { startTime: END - 24 * HOUR, endTime: END }, bucketMs: 10 * MIN };
 		let resolve: (rows: AnalyticsDataPoint[]) => void = () => {};
 		post.mockImplementationOnce(() => new Promise((r) => (resolve = (rows) => r({ data: rows }))));
@@ -81,5 +81,57 @@ describe('useNewestRows across a change of resolution', () => {
 		resolve(NEWEST);
 		await waitFor(() => expect(result.current).toMatchObject({ rows: NEWEST, isLoading: false }));
 		expect(post).toHaveBeenCalledTimes(2);
+	});
+
+	/** A pending POST the test settles by hand. */
+	function deferPost(post: ReturnType<typeof setup>['post']) {
+		let resolve: (rows: AnalyticsDataPoint[]) => void = () => {};
+		post.mockImplementationOnce(() => new Promise((r) => (resolve = (rows) => r({ data: rows }))));
+		return (rows: AnalyticsDataPoint[]) => resolve(rows);
+	}
+	const slid = { ...sevenDays, window: { startTime: sevenDays.window.startTime + MIN, endTime: END + MIN } };
+
+	it('keeps the last reading through a refresh whose raw rows land before the window', async () => {
+		const { post, result, rerender } = setup(sevenDays);
+		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
+		const before = result.current;
+		const resolve = deferPost(post);
+
+		rerender({ ...slid, windowRowsSettled: false });
+		resolve(LATER);
+		await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		await new Promise((r) => setTimeout(r, 0));
+		rerender({ ...slid, windowRowsSettled: false });
+		expect(result.current).toBe(before);
+
+		rerender({ ...slid, windowRowsSettled: true });
+		expect(result.current).toMatchObject({ rows: LATER, isLoading: false });
+	});
+
+	it('keeps the last reading through a refresh whose window lands before the raw rows', async () => {
+		const { post, result, rerender } = setup(sevenDays);
+		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
+		const before = result.current;
+		const resolve = deferPost(post);
+
+		rerender({ ...slid, windowRowsSettled: true });
+		expect(result.current).toBe(before);
+
+		resolve(LATER);
+		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
+	});
+
+	it('loads rather than reuse the old raw rows after a round trip through a finer resolution', async () => {
+		const { post, result, rerender } = setup(sevenDays);
+		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
+		rerender({ ...oneHour, windowRows: RAW, windowRowsSettled: true });
+		expect(result.current).toMatchObject({ rows: null, isLoading: false });
+
+		const resolve = deferPost(post);
+		rerender({ ...slid, windowRowsSettled: true });
+		expect(result.current).toMatchObject({ rows: null, isLoading: true });
+
+		resolve(LATER);
+		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
 	});
 });

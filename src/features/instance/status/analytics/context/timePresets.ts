@@ -84,9 +84,6 @@ export function getPreset(id: TimePresetId): TimePreset {
 	return p;
 }
 
-/** Bucket size a range is drawn at: `bucketMs` when it is one of the range's
- *  resolutions (the operator's pick, from the URL), otherwise the range's
- *  default. */
 export function resolveBucketMs(id: TimePresetId, bucketMs: number | undefined): number {
 	const p = getPreset(id);
 	return bucketMs !== undefined && p.resolutions.includes(bucketMs) ? bucketMs : p.bucketMs;
@@ -135,8 +132,6 @@ export function targetBucketMs(windowMs: number): number {
 	return Math.max(finest, Math.ceil(windowMs / (widest.durationMs / pick(widest))));
 }
 
-/** Bucket a window is drawn at: the window's own `bucketMs` (the Status page's
- *  resolution pick), otherwise the default for its length. */
 export function renderBucketMs(window: TimeRange): number {
 	const own = window.bucketMs;
 	if (typeof own === 'number' && Number.isFinite(own) && own > 0) { return own; }

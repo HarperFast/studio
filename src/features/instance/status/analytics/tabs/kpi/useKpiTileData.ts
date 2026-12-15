@@ -78,7 +78,7 @@ export function useKpiTileData(def: KpiTileDef): KpiTileData {
 		bucketMs,
 		instanceParams,
 		windowRows: current.data,
-		windowRowsSettled: !current.isPlaceholderData,
+		windowRowsSettled: !current.isPlaceholderData && !current.isLoading && !current.isError,
 	});
 
 	const sparkPoints = useMemo<KpiPoint[]>(() => {
@@ -94,8 +94,6 @@ export function useKpiTileData(def: KpiTileDef): KpiTileData {
 		);
 	}, [def, current.data, current.isError, timeRange]);
 
-	// The same arithmetic over the newest stretch's raw rows: its last point is
-	// the reading the window's last point averages away.
 	const newestPoints = useMemo<KpiPoint[]>(() => {
 		if (current.isError || !newest.rows) { return []; }
 		return collapseSeries(
