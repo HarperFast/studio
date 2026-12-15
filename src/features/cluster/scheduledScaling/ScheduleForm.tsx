@@ -341,6 +341,10 @@ export function ScheduleForm({
 	const review = (
 		{ fresh, live, unanswered }: { fresh?: ScaleScheduleRead; live?: ClusterRegions; unanswered: boolean },
 	) => {
+		if (live) {
+			// The private read saw it; the page's cluster must too, or a new draft opens on the old capacity.
+			void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey, exact: true });
+		}
 		if (live?.unresolvedRegionIds.length) {
 			setOutcome({ kind: 'capacity-moved' });
 			return;
@@ -362,16 +366,17 @@ export function ScheduleForm({
 		}
 		const nextDefaults = draftDefaults(mode, nextBase, { rows: nextRows, lookup, timeZone });
 		const draft = form.getValues();
-		const conflicts = fresh ? draftConflicts(draft, baseDefaults.current, nextDefaults, nextRows) : [];
 		const { values, reset } = rebaseDraft(draft, baseDefaults.current, nextDefaults, nextRows);
+		// A choice the newer read replaced is named as replaced, not as kept.
+		const conflicts = fresh
+			? draftConflicts(draft, baseDefaults.current, nextDefaults, nextRows.filter((row) => !reset.includes(row.name)))
+			: [];
 		form.reset(values);
 		baseDefaults.current = nextDefaults;
 		if (fresh) { setBase(fresh.schedule); }
 		if (live) {
 			setRows(nextRows);
 			setOrder(changedFirstOrder(nextRows, nextDefaults.targets));
-			// The private read saw it; the page's cluster must too, or a new draft opens on the old capacity.
-			void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey, exact: true });
 		}
 		setOutcome({ kind: 'stale', about: fresh ? 'schedule' : 'capacity', changes, conflicts, reset, unanswered });
 	};
@@ -429,18 +434,19 @@ export function ScheduleForm({
 				picked,
 			});
 			const against = mode === 'create' ? fresh.schedule : base;
+			const baseline = currentRegionPlans(rows);
 			const result = await settleScheduleWrite(
 				() =>
 					mutateAsync(
 						mode === 'create'
-							? { kind: 'create', clusterId, body: { ...body, baseline: currentRegionPlans(rows) } }
+							? { kind: 'create', clusterId, body: { ...body, baseline } }
 							: { kind: 'change', clusterId, body: { revision: base!.revision, ...body } },
 					),
 				{
 					reload,
 					base: against,
 					// A create is ours only as a new schedule: a finished one with the same values is the one it replaces.
-					landed: (read) => writeLanded(mode, read.schedule, body, against),
+					landed: (read) => writeLanded(mode, read.schedule, mode === 'create' ? { ...body, baseline } : body, against),
 				},
 			);
 			if (!mounted.current) { return; }
@@ -451,6 +457,8 @@ export function ScheduleForm({
 				case 'refused': {
 					// Nothing was saved: the cluster was resized after the review. Read it and review again.
 					if (result.refusal.code === 'capacity-changed') {
+						// Given for a capacity that is no longer the cluster's.
+						form.setValue('acknowledged', false);
 						let changed: ClusterRegions;
 						try {
 							changed = await readClusterRegions();

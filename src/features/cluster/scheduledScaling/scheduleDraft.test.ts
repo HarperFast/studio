@@ -267,6 +267,19 @@ describe('writeLanded', () => {
 			.toBe(true);
 	});
 
+	it('confirms a lost create only as one that returns to the capacity it was planned against', () => {
+		const created = schedule({ revision: 9, createdAt: '2027-02-10T12:00:00.000Z' });
+		expect(writeLanded('create', created, { ...sameValues, baseline: saved.basePlans }, null)).toBe(true);
+		expect(
+			writeLanded(
+				'create',
+				created,
+				{ ...sameValues, baseline: [{ planId: 'plan-standard', regionId: 'us-lower' }, saved.basePlans[1]] },
+				null,
+			),
+		).toBe(false);
+	});
+
 	it('never confirms a write over a schedule someone else cancelled meanwhile', () => {
 		const needsReplan = schedule({ attention: { kind: 'needs-replan', phase: null, message: '' } });
 		expect(writeLanded('replan', schedule({ revision: 8, status: 'cancelled' }), sameValues, needsReplan)).toBe(false);

@@ -41,6 +41,8 @@ export interface ScheduleTimes {
 
 interface ScheduleWriteBody extends ScheduleTimes {
 	regionPlans: ScheduledRegionPlan[];
+	/** A create's: the cluster's plans it was planned against, which the schedule returns to. */
+	baseline?: ScheduledRegionPlan[];
 }
 
 /** The instant a wall time names in the zone, once a repeated one has its occurrence picked; else `undefined`. */
@@ -398,9 +400,10 @@ export function sameSchedule(a: ScaleSchedule | null | undefined, b: ScaleSchedu
 }
 
 /**
- * Whether a schedule read after an unanswered write shows that write landed. A create counts only as a new schedule.
- * An edit counts only when it changed something and the revision moved: the same values at a moved revision can be a
- * phase change. A re-plan counts once the schedule reports nothing wrong, which is its own effect.
+ * Whether a schedule read after an unanswered write shows that write landed. A create counts only as a new schedule
+ * that returns to the capacity it was planned against. An edit counts only when it changed something and the revision
+ * moved: the same values at a moved revision can be a phase change. A re-plan counts once the schedule reports nothing
+ * wrong, which is its own effect.
  */
 export function writeLanded(
 	mode: ScheduleFormMode,
@@ -410,7 +413,9 @@ export function writeLanded(
 ): boolean {
 	if (!read || !scheduleHolds(read, sent)) { return false; }
 	if (isScheduleOver(read.status)) { return false; }
-	if (mode === 'create') { return !sameSchedule(read, base); }
+	if (mode === 'create') {
+		return !sameSchedule(read, base) && (!sent.baseline || samePlans(read.basePlans, sent.baseline));
+	}
 	if (!base || !sameSchedule(read, base) || read.revision === base.revision) { return false; }
 	return mode === 'replan' ? read.attention === null : !scheduleHolds(base, sent);
 }
