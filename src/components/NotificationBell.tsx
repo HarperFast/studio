@@ -10,7 +10,11 @@ import { cn } from '@/lib/cn';
 import { Link } from '@tanstack/react-router';
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-/** Browsers without it (and jsdom) get a panel the button shows and hides, with no light dismiss. */
+/**
+ * Browsers without it (and jsdom) get a panel the button shows and hides, closed by Escape or a press outside it. Vite
+ * builds for Chrome and Edge 111, Firefox 114 and Safari 16.4; the API arrived in Chrome and Edge 114, Firefox 125 and
+ * Safari 17, so the versions in between take this panel.
+ */
 const POPOVER_API = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
 
 /** Under the bell's trigger, as wide as 24rem or the screen allows, and never past either edge of the screen. */
@@ -65,6 +69,28 @@ export function NotificationBell() {
 		};
 		window.addEventListener('resize', place);
 		return () => window.removeEventListener('resize', place);
+	}, [open]);
+
+	// What the browser's popover does on its own, for the panel that stands in for it: Escape closes it and takes focus
+	// from the panel back to the bell, and a press outside the bell and the panel closes it.
+	useEffect(() => {
+		if (POPOVER_API || !open) { return; }
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape') { return; }
+			const focusInPanel = panel.current?.contains(document.activeElement) ?? false;
+			setOpen(false);
+			if (focusInPanel) { trigger.current?.focus(); }
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as Node;
+			if (!panel.current?.contains(target) && !trigger.current?.contains(target)) { setOpen(false); }
+		};
+		document.addEventListener('keydown', onKeyDown);
+		document.addEventListener('pointerdown', onPointerDown);
+		return () => {
+			document.removeEventListener('keydown', onKeyDown);
+			document.removeEventListener('pointerdown', onPointerDown);
+		};
 	}, [open]);
 
 	// Not dismissed first, then by severity (most serious first); a closed bell shows none of them.
