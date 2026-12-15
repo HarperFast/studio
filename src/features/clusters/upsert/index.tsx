@@ -481,7 +481,7 @@ export function UpsertCluster() {
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 				sizeLock={sizeLockCluster
-					? { held: sizeLock, currentPlans: sizeLockCluster.plans ?? [] }
+					? { ...sizeLock, currentPlans: sizeLockCluster.plans ?? [] }
 					: undefined}
 			/>
 		</UpsertClusterLayout>

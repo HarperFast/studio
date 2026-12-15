@@ -594,7 +594,7 @@ async function takeScreenshots(appOrigin: string) {
 		await page.reload();
 		await page.getByText('Scale-up scheduled ·').waitFor({ timeout: 15_000 });
 		await shot('30-overview-chip', top(300));
-		// The same scale-up holds the cluster's size in the editor, and what the line says follows the schedule's phase.
+		// The cluster editor at each phase of the schedule.
 		const editor = async (
 			name: string,
 			line: string,

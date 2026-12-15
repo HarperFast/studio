@@ -100,6 +100,7 @@ async function mountEditor({
 	currentPlans?: RegionPlan[];
 } & Partial<Parameters<typeof ClusterForm>[0]>) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	let readAt = 1;
 	const editor = (held: boolean) => (
 		<QueryClientProvider client={queryClient}>
 			<ClusterForm
@@ -133,7 +134,7 @@ async function mountEditor({
 				regionLocationsDedicated={[]}
 				setSavedClusterState={() => {}}
 				startOffOnBilling={false}
-				sizeLock={{ held: held ? lock : null, currentPlans }}
+				sizeLock={{ held: held ? lock : null, readAt, currentPlans }}
 				{...props}
 			/>
 		</QueryClientProvider>
@@ -141,8 +142,9 @@ async function mountEditor({
 	const { rerender } = render(editor(locked));
 	await act(() => null);
 	await act(() => null);
-	/** The schedule read moved on: it now shows, or no longer shows, an unfinished schedule. */
+	/** A newer schedule read answered: it shows, or doesn't show, an unfinished schedule. */
 	return async (held: boolean) => {
+		readAt = Date.now() + 1_000;
 		rerender(editor(held));
 		await act(() => null);
 	};
@@ -244,6 +246,18 @@ describe('ClusterForm — a scheduled scale-up holds the size', () => {
 		expect(selectFor(/Performance & Usage/).textContent).toContain('Hobbyist');
 		expect(selectFor(/^Region/).disabled).toBe(true);
 		expect((screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('lets a read newer than the refusal decide, even one that shows no schedule at all', async () => {
+		put.mockRejectedValue(refusedForSchedule());
+		const readMovesOn = await mountEditor({ locked: false, ...ON_TRIAL });
+		await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
+		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Edit Cluster/ })));
+		await screen.findByRole('alert');
+
+		await readMovesOn(false);
+		await waitFor(() => expect(lockLine()).toBeNull());
+		expect(selectFor(/^Region/).disabled).toBe(false);
 	});
 
 	it('lets the read decide once it moves on from the refusal, so a schedule that ends frees the size', async () => {
