@@ -120,7 +120,6 @@ const nothingAllowed = {
 /** A schedule in the contract's shape: US East grows from Low to Lower and the custom region by one unit. */
 function schedule(overrides: Schedule = {}): Schedule {
 	return {
-		// The id is the cluster's; when it was created tells this schedule from any other the cluster has had.
 		id: CLUSTER,
 		createdAt: CREATED,
 		revision: 7,
@@ -259,7 +258,7 @@ const state: { schedule: Schedule | null; clusterPlans: typeof cluster.plans } =
 };
 const unanswered = new Set<string>();
 const blocked = new Set<string>();
-const insetProblems: string[] = [];
+const layoutProblems: string[] = [];
 
 /**
  * Every table-like block on the page, measured the way it renders: each row's first and last cell must hold its content
@@ -270,7 +269,6 @@ async function checkInsets(page: Page, where: string) {
 	const problems = await page.evaluate(() => {
 		const px = (element: Element, property: string) => parseFloat(getComputedStyle(element).getPropertyValue(property));
 		const found: string[] = [];
-		// Content-box edges: where a cell's text starts and ends.
 		const content = (cell: Element) => {
 			const box = cell.getBoundingClientRect();
 			return {
@@ -306,7 +304,6 @@ async function checkInsets(page: Page, where: string) {
 			);
 		document.querySelectorAll('table tr').forEach((row, index) => {
 			const body = !row.closest('thead');
-			// A row's own padding cells hold the inset; a row that is one spanning cell holds it the same way.
 			inset(`table row ${index}`, row, [...row.children], body);
 		});
 		const regions = section('Regional changes');
@@ -325,11 +322,11 @@ async function checkInsets(page: Page, where: string) {
 		});
 		return found;
 	});
-	for (const problem of problems) { insetProblems.push(`${where}: ${problem}`); }
+	for (const problem of problems) { layoutProblems.push(`${where}: ${problem}`); }
 	console.log(`  insets at ${where}: ${problems.length ? `${problems.length} off` : 'every cell 12 px in, body 8 px'}`);
 }
 
-/** Whether the staff list's table needs its own sideways scroll at this width. */
+/** Whether the staff list's table needs its own sideways scroll at this width; at 1680 px it must not. */
 async function staffWidth(page: Page, width: number) {
 	const { scroll, client } = await page.evaluate(() => {
 		const container = document.querySelector('[data-slot="table-container"]')!;
@@ -338,6 +335,9 @@ async function staffWidth(page: Page, width: number) {
 	console.log(
 		`  staff list at ${width} px: ${scroll <= client ? `fits (${client} px)` : `scrolls (${scroll} of ${client} px)`}`,
 	);
+	if (width >= 1680 && scroll > client) {
+		layoutProblems.push(`the staff list scrolls sideways at ${width} px (${scroll} of ${client} px)`);
+	}
 }
 
 /** The control plane, as far as these screens reach it. `undefined` is a request nothing here answers. */
@@ -592,7 +592,7 @@ async function takeScreenshots(appOrigin: string) {
 			await page.getByRole('button', { name: 'Keep schedule' }).click();
 		}
 
-		// The overview's chip and the cluster editor's line, while the scale-up is still to come.
+		// The overview's chip and the cluster editor, while the scale-up is still to come.
 		state.schedule = schedule();
 		state.clusterPlans = cluster.plans;
 		await page.clock.setFixedTime(new Date(NOW));
@@ -601,7 +601,7 @@ async function takeScreenshots(appOrigin: string) {
 		await page.reload();
 		await page.getByText('Scale-up scheduled ·').waitFor({ timeout: 15_000 });
 		await shot('30-overview-chip', top(300));
-		// The cluster editor while that scale-up holds the cluster's size: its capacity is read-only, and one line says why.
+		// The same scale-up holds the cluster's size in the editor.
 		await page.goto(`${appOrigin}/#/${ORG}/${CLUSTER}/edit`);
 		await page.getByText('This cluster has a scheduled scale-up.').waitFor({ timeout: 15_000 });
 		await page.waitForTimeout(300);
@@ -659,8 +659,8 @@ try {
 	if (blocked.size) {
 		console.log(`Blocked requests to: ${[...blocked].sort().join(', ')}`);
 	}
-	if (insetProblems.length) {
-		console.error(`\nCells without the admin tables' inset:\n  ${insetProblems.join('\n  ')}`);
+	if (layoutProblems.length) {
+		console.error(`\nLayout problems:\n  ${layoutProblems.join('\n  ')}`);
 		process.exitCode = 1;
 	}
 } finally {
