@@ -245,7 +245,7 @@ test('the bell, the notifications page and notification delivery', async ({ page
 		// Opened again at each width: the panel places itself under the bell as it opens.
 		if (await page.getByRole('dialog', { name: 'Notifications' }).isVisible()) { await page.keyboard.press('Escape'); }
 		await bell.click();
-		await expect(page.getByRole('dialog', { name: 'Notifications' })).toContainText('Upgrade failed:');
+		await expect(page.getByRole('dialog', { name: 'Notifications' })).toContainText('1 cluster did not upgrade.');
 	});
 	await page.keyboard.press('Escape');
 

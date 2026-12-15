@@ -1,7 +1,7 @@
 import { ackNotification } from '@/features/notifications/acks';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useUnackedActiveNotices } from '@/features/notifications/hooks';
-import { latestStep, type Notice, noticeSeverityConfig, stepOutcome } from '@/features/notifications/notices';
+import { latestStep, type Notice, noticeOutcome, noticeSeverityConfig } from '@/features/notifications/notices';
 import { SEVERITY_ORDER } from '@/features/notifications/notificationHelpers';
 import { cn } from '@/lib/cn';
 import { publishHeightAs } from '@/lib/publishHeightAs';
@@ -17,7 +17,7 @@ const BANNER_STRIPS = 3;
 
 /**
  * Full-width banner for active, un-acknowledged notifications — the "hey, look at me" surface for
- * system-wide notices (#1259) and the user's organizations' notices, each with its latest step. Dismissing a strip acknowledges it (localStorage), so it drops from
+ * system-wide notices (#1259) and the user's organizations' notices, each with its worst outcome and latest step. Dismissing a strip acknowledges it (localStorage), so it drops from
  * the banner and the bell badge but stays visible in the notification center.
  *
  * Anchored to the bottom of the viewport: Studio's chrome hardcodes the top band (fixed header at
@@ -91,7 +91,7 @@ export function NotificationBanner() {
 function BannerStrip({ notification, onDismiss }: { notification: Notice; onDismiss: () => void }) {
 	const { Icon, iconClass, bannerClass } = noticeSeverityConfig(notification);
 	const step = latestStep(notification);
-	const outcome = stepOutcome(step);
+	const outcome = noticeOutcome(notification);
 	const name = notification.title ?? notification.message;
 
 	return (

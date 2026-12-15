@@ -5,7 +5,7 @@ import { NotificationBanner } from '@/components/NotificationBanner';
 import { queryClient } from '@/react-query/queryClient';
 import { centralManager, refuse } from '@/test/fakeCentralManager';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -101,8 +101,51 @@ describe('NotificationBanner with organization notices', () => {
 		);
 
 		const region = await screen.findByRole('region', { name: 'System notifications' });
-		await waitFor(() => expect(region.textContent).toContain('Upgrade failed. staging did not upgrade.'));
+		await waitFor(() => expect(region.textContent).toContain('1 cluster did not upgrade. staging did not upgrade.'));
 		expect(region.getAttribute('aria-live')).toBe('assertive');
+	});
+
+	it('keeps a failure visible after a routine step follows it, a dismissal included', async () => {
+		let timeline = [
+			{ key: 'created', at: '2026-12-01T15:00:00Z', message: 'Your clusters upgrade on December 8.' },
+			{ key: 'cluster-failed:clu-a', at: '2026-12-08T15:20:00Z', message: 'staging-a did not upgrade.' },
+		];
+		centralManager.on('get', '/OrganizationNotification/', () => [
+			{
+				id: 'onot-cycle',
+				organizationId: 'org-a',
+				type: 'upgrade',
+				title: 'Automatic Harper upgrade',
+				message: 'Stage clusters upgrade on 2026-12-08 15:00 UTC.',
+				url: null,
+				startAt: null,
+				endAt: null,
+				source: 'staff',
+				timeline,
+			},
+		]);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<NotificationBanner />
+			</QueryClientProvider>,
+		);
+		await screen.findByText('staging-a did not upgrade.', { exact: false });
+		fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' }));
+		await waitFor(() => expect(screen.queryByRole('region', { name: 'System notifications' })).toBeNull());
+
+		timeline = [...timeline, { key: 'cluster-done:clu-b', at: '2026-12-08T15:40:00Z', message: 'staging-b upgraded.' }];
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['organization-notifications'] });
+		});
+
+		const region = await screen.findByRole('region', { name: 'System notifications' });
+		expect(region.textContent).toContain(
+			'Acme: Automatic Harper upgrade1 cluster did not upgrade. staging-b upgraded.',
+		);
+		expect(region.getAttribute('aria-live')).toBe('assertive');
+		const strip = within(region).getByText('1 cluster did not upgrade.');
+		expect(strip.getAttribute('class')).toContain('text-destructive');
+		expect(strip.closest('.border-t')?.getAttribute('class')).toContain('bg-destructive/10');
 	});
 
 	it('shows the three most serious notices, counts the rest, and moves focus on after a dismissal', async () => {

@@ -192,6 +192,73 @@ describe('NotificationsCenter', () => {
 		expect(steps[0].textContent).toContain('Tue, Dec 1, 2026, 15:00 UTC');
 	});
 
+	it('keeps a failure at the head of its card after later routine steps, a dismissal included', async () => {
+		let timeline = [
+			{ key: 'created', at: '2026-12-01T15:00:00Z', message: 'Your clusters upgrade on December 8.' },
+			{ key: 'stage', at: '2026-12-08T15:00:00Z', message: 'Stage clusters are upgrading.' },
+			{ key: 'cluster-failed:clu-a', at: '2026-12-08T15:20:00Z', message: 'staging-a did not upgrade.' },
+			...['b', 'c', 'd', 'e', 'f'].map((id, index) => ({
+				key: `cluster-done:clu-${id}`,
+				at: `2026-12-08T15:3${index}:00Z`,
+				message: `staging-${id} upgraded.`,
+			})),
+		];
+		centralManager.on('get', '/OrganizationNotification/', () => [{ ...cycle, timeline }]);
+		renderCenter();
+
+		const heading = await screen.findByRole('heading', { name: 'Automatic Harper upgrade' });
+		const card = heading.parentElement as HTMLElement;
+		expect(within(card).getByText('Critical')).toBeTruthy();
+		// The failure is past the timeline's latest five steps, and still heads the card.
+		expect(within(card).queryByText('staging-a did not upgrade.')).toBeNull();
+		expect(within(card).getByText('1 cluster did not upgrade.').getAttribute('class')).toContain('text-destructive');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' }));
+		await screen.findByRole('button', { name: 'Restore: Automatic Harper upgrade' });
+		timeline = [...timeline, { key: 'production', at: '2026-12-10T15:00:00Z', message: 'Production is upgrading.' }];
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['organization-notifications'] });
+		});
+
+		await screen.findByRole('button', { name: 'Dismiss: Automatic Harper upgrade' });
+		const after = screen.getByRole('heading', { name: 'Automatic Harper upgrade' }).parentElement as HTMLElement;
+		expect(within(after).getByText('Critical')).toBeTruthy();
+		expect(within(after).getByText('1 cluster did not upgrade.')).toBeTruthy();
+	});
+
+	it("reads an ended cycle's last step by the key it names", async () => {
+		centralManager.on('get', '/OrganizationNotification/', () => [
+			{
+				...cycle,
+				endAt: '2026-12-11T15:00:00Z',
+				timeline: [
+					...cycle.timeline,
+					{ key: 'cluster-failed:clu-1', at: '2026-12-10T15:20:00Z', message: 'production did not upgrade.' },
+					{ key: 'ended:finished', at: '2026-12-11T15:00:00Z', message: "This month's upgrade finished." },
+				],
+			},
+			{
+				...cycle,
+				id: 'onot-skipped',
+				title: 'Skipped Harper upgrade',
+				endAt: '2026-12-02T15:00:00Z',
+				timeline: [
+					cycle.timeline[0],
+					{ key: 'ended:skipped', at: '2026-12-02T15:00:00Z', message: 'This month is skipped.' },
+				],
+			},
+		]);
+		renderCenter();
+
+		const finished = (await screen.findByRole('heading', { name: 'Automatic Harper upgrade' })).parentElement;
+		expect(within(finished as HTMLElement).getByText('Critical')).toBeTruthy();
+		expect(within(finished as HTMLElement).getByText('1 cluster did not upgrade.')).toBeTruthy();
+		const skipped = screen.getByRole('heading', { name: 'Skipped Harper upgrade' }).parentElement as HTMLElement;
+		expect(within(skipped).getByText('Upgrade skipped.')).toBeTruthy();
+		const steps = within(within(skipped).getByRole('list', { name: 'Timeline' })).getAllByRole('listitem');
+		expect(steps.at(-1)?.textContent).toContain('Upgrade skipped:This month is skipped.');
+	});
+
 	it('lists notices 20 at a time', async () => {
 		centralManager.on('get', '/OrganizationNotification/', () => []);
 		centralManager.on(

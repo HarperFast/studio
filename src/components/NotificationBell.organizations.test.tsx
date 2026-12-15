@@ -222,8 +222,41 @@ describe('NotificationBell with organization notices', () => {
 		openMenu();
 
 		const row = (await screen.findByText('Automatic Harper upgrade')).closest('li') as HTMLElement;
-		expect(within(row).getByText('Upgrade failed:')).toBeTruthy();
+		expect(within(row).getByText('1 cluster did not upgrade.')).toBeTruthy();
 		expect(row.querySelector('svg')?.getAttribute('class')).toContain('text-destructive');
+	});
+
+	it('keeps a failure visible after a routine step follows it, a dismissal included', async () => {
+		let timeline = [
+			...steps(1),
+			{ key: 'cluster-failed:clu-a', at: '2026-12-08T15:20:00Z', message: 'staging-a did not upgrade.' },
+		];
+		centralManager.on(
+			'get',
+			'/OrganizationNotification/',
+			({ params }) => params.organizationId === 'org-a' ? [{ ...cycleNotice(), timeline }] : refuse(404),
+		);
+		renderBell();
+		openMenu();
+		await screen.findByText('staging-a did not upgrade.');
+		fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' }));
+		await screen.findByRole('button', { name: 'Notifications', hidden: true });
+
+		// Central manager writes each cluster's result as a step: another stage cluster finishes after the failure.
+		timeline = [
+			...timeline,
+			{ key: 'cluster-done:clu-b', at: '2026-12-08T15:40:00Z', message: 'staging-b upgraded.' },
+		];
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['organization-notifications'] });
+		});
+
+		await screen.findByRole('button', { name: 'Notifications (1 not dismissed)', hidden: true });
+		const row = screen.getByText('Automatic Harper upgrade').closest('li') as HTMLElement;
+		expect(row.textContent).toContain('1 cluster did not upgrade.staging-b upgraded.');
+		expect(within(row).getByText('1 cluster did not upgrade.').getAttribute('class')).toContain('text-destructive');
+		expect(row.querySelector('svg')?.getAttribute('class')).toContain('text-destructive');
+		expect(within(row).getByRole('button', { name: 'Dismiss: Automatic Harper upgrade' })).toBeTruthy();
 	});
 
 	it('keeps a retry when an empty list fails to refresh, and does not call it current', async () => {

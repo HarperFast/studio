@@ -7,7 +7,7 @@ import { EmailPreferences } from '@/features/notifications/components/EmailPrefe
 import { NoticeTimeline } from '@/features/notifications/components/NoticeTimeline';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useNotices } from '@/features/notifications/hooks';
-import { type Notice, noticeSeverityConfig } from '@/features/notifications/notices';
+import { type Notice, noticeOutcome, noticeSeverityConfig } from '@/features/notifications/notices';
 import {
 	getWindowState,
 	getWindowStatus,
@@ -124,6 +124,8 @@ function NotificationCard({
 	nowMs: number;
 }) {
 	const { Icon, iconClass, label, badgeVariant } = noticeSeverityConfig(notification);
+	// The timeline shows only its latest steps at first; a failure before them still heads the card.
+	const outcome = noticeOutcome(notification);
 	const window = getWindowStatus(notification, nowMs);
 	const name = notification.title ?? notification.message;
 
@@ -150,6 +152,7 @@ function NotificationCard({
 				{notification.title && (
 					<h2 className="mt-2 text-sm font-medium break-words text-foreground">{notification.title}</h2>
 				)}
+				{outcome && <p className={cn('mt-1 text-sm font-medium', iconClass)}>{outcome.label}.</p>}
 				{/* Central manager writes an organization notice's message as lines. */}
 				<p
 					className={cn(

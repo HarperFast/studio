@@ -115,28 +115,97 @@ export interface StepOutcome {
 	severity: Severity;
 }
 
+const clusters = (count: number) => `${count} ${count === 1 ? 'cluster' : 'clusters'}`;
+
 /**
  * The step keys central manager's upgrade producers write when an upgrade failed, stuck, was missed or was skipped
- * (central-manager src/lib/upgrades/results.js, starts.js and scheduler.js). A step carries no severity of its own,
- * so its key is what tells a failure from routine progress.
+ * (central-manager src/lib/upgrades/results.js, starts.js and scheduler.js), most serious first. A step carries no
+ * severity of its own, so its key is what tells a failure from routine progress; any other key is routine. `summary`
+ * is what a notice's steps of one kind add up to, by cluster where the key names one (a key is never repeated).
  */
-const STEP_OUTCOMES: [RegExp, StepOutcome][] = [
-	[/^cluster-failed:/, { label: 'Upgrade failed', severity: 'critical' }],
-	[/^stuck:/, { label: 'Upgrade stuck', severity: 'critical' }],
-	[/^(missed$|cluster-missed:)/, { label: 'Upgrade missed', severity: 'warning' }],
-	[/^(skipped$|skipped:|production-held$)/, { label: 'Upgrade skipped', severity: 'warning' }],
+const OUTCOMES: (StepOutcome & { pattern: RegExp; summary: (count: number) => string })[] = [
+	{
+		pattern: /^cluster-failed:/,
+		label: 'Upgrade failed',
+		severity: 'critical',
+		summary: (count) => `${clusters(count)} did not upgrade`,
+	},
+	{
+		pattern: /^stuck:/,
+		label: 'Upgrade stuck',
+		severity: 'critical',
+		summary: (count) => `${clusters(count)} ${count === 1 ? 'needs' : 'need'} Harper staff`,
+	},
+	// Central manager marks a missed upgrade as critical as a failed one: a cluster stays behind for the month.
+	{
+		pattern: /^cluster-missed:/,
+		label: 'Upgrade missed',
+		severity: 'critical',
+		summary: (count) => `${clusters(count)} not upgraded this month`,
+	},
+	{ pattern: /^missed$/, label: 'Upgrade missed', severity: 'critical', summary: () => 'Production not upgraded' },
+	{
+		pattern: /^skipped:/,
+		label: 'Upgrade skipped',
+		severity: 'warning',
+		summary: (count) => `${clusters(count)} left out`,
+	},
+	{
+		pattern: /^(skipped|production-held)$/,
+		label: 'Upgrade skipped',
+		severity: 'warning',
+		summary: () => 'Upgrade skipped',
+	},
 ];
+
+/** Central manager stores a notice's end as `ended`, `ended-<n>` or `ended:<key>` (its notices.js `endNotice`). */
+const END_STEP = /^ended(?:$|-|:)/;
+/** A staff retry opens an ended notice again with a `reopened-<n>` step (its upgrades/actions.js). */
+const REOPEN_STEP = /^reopened/;
+
+/** The kind of step an end names: `ended:skipped` reports a skip, as `skipped` does. */
+const reported = (key: string) => key.startsWith('ended:') ? key.slice('ended:'.length) : key;
+
+const outcomeOf = (step: Pick<NoticeStep, 'key'>) => OUTCOMES.find(({ pattern }) => pattern.test(reported(step.key)));
 
 /** What a step reports, when it is a failure or a change that did not happen; null for routine progress. */
 export function stepOutcome(step: Pick<NoticeStep, 'key'> | null): StepOutcome | null {
-	if (!step) { return null; }
-	return STEP_OUTCOMES.find(([pattern]) => pattern.test(step.key))?.[1] ?? null;
+	const outcome = step && outcomeOf(step);
+	return outcome ? { label: outcome.label, severity: outcome.severity } : null;
 }
 
-/** A notice's severity: its type's, raised by a latest step that reports a failure. */
+/**
+ * The steps of the notice's current run: those since it last ended, or since it was last reopened, the reopening
+ * included. A notice that just ended keeps the steps that led to its end.
+ */
+export function currentSteps<Step extends Pick<NoticeStep, 'key'>>(timeline: Step[]): Step[] {
+	for (let index = timeline.length - 1; index >= 0; index--) {
+		const { key } = timeline[index];
+		if (REOPEN_STEP.test(key)) { return timeline.slice(index); }
+		if (END_STEP.test(key) && index < timeline.length - 1) { return timeline.slice(index + 1); }
+	}
+	return timeline;
+}
+
+/**
+ * The most serious failure or change that did not happen in the notice's current run, counted: a failure stays the
+ * notice's outcome after a routine step follows it (a cluster's result is one step each, and others go on). Null when
+ * every step of the run is routine.
+ */
+export function noticeOutcome(notice: Pick<Notice, 'timeline'>): StepOutcome | null {
+	const counts = new Map<(typeof OUTCOMES)[number], number>();
+	for (const step of currentSteps(notice.timeline)) {
+		const outcome = outcomeOf(step);
+		if (outcome) { counts.set(outcome, (counts.get(outcome) ?? 0) + 1); }
+	}
+	const worst = OUTCOMES.find((outcome) => counts.has(outcome));
+	return worst ? { label: worst.summary(counts.get(worst) ?? 1), severity: worst.severity } : null;
+}
+
+/** A notice's severity: its type's, raised by a failure in its current run. */
 export function noticeSeverityConfig(notice: Pick<Notice, 'type' | 'timeline'>): SeverityConfig {
 	const ofType = getSeverity(notice.type);
-	const outcome = stepOutcome(latestStep(notice));
+	const outcome = noticeOutcome(notice);
 	return SEVERITY_CONFIG[
 		outcome && SEVERITY_ORDER[outcome.severity] < SEVERITY_ORDER[ofType] ? outcome.severity : ofType
 	];

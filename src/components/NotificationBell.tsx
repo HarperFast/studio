@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { ackNotification, unackNotification, useNotificationAcks } from '@/features/notifications/acks';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useActiveNotices } from '@/features/notifications/hooks';
-import { latestStep, type Notice, noticeSeverityConfig, stepOutcome } from '@/features/notifications/notices';
+import { latestStep, type Notice, noticeOutcome, noticeSeverityConfig } from '@/features/notifications/notices';
 import { BellIcon, getWindowStatus, SEVERITY_ORDER } from '@/features/notifications/notificationHelpers';
 import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
@@ -229,7 +229,7 @@ function NotificationRow({
 	const { Icon, iconClass } = noticeSeverityConfig(notification);
 	const window = getWindowStatus(notification, nowMs);
 	const step = latestStep(notification);
-	const outcome = stepOutcome(step);
+	const outcome = noticeOutcome(notification);
 	const name = notification.title ?? notification.message;
 
 	return (
@@ -240,10 +240,10 @@ function NotificationRow({
 					<p className="text-xs text-muted-foreground break-words">{notification.organization.name}</p>
 				)}
 				<p className="text-sm text-foreground break-words">{name}</p>
-				{step && (
+				{(outcome || step) && (
 					<p className="mt-0.5 text-xs text-foreground/80 break-words">
-						{outcome && <span className={cn('mr-1 font-medium', iconClass)}>{outcome.label}:</span>}
-						{step.message}
+						{outcome && <span className={cn('mr-1 font-medium', iconClass)}>{outcome.label}.</span>}
+						{step?.message}
 					</p>
 				)}
 				<p className="mt-1 text-xs text-muted-foreground">{window.label}</p>

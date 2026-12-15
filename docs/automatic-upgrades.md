@@ -101,9 +101,12 @@ notice email links to `/#/notifications`, which names none.
   shows the whole timeline; the bell and the banner show the latest step. Upgrade notices (`type: 'upgrade'`) show as
   warnings, like maintenance, and link to the organization's Upgrades page (a cluster's upgrade history, for a notice
   about one cluster) when they carry no `url` of their own and the gate is on. A step carries no severity, so Studio
-  reads its key: a latest step CM keys `cluster-failed:` or `stuck:` shows the notice as critical, and failed, stuck,
-  missed and skipped steps are labelled as such. CM's notice email links to the notifications page, and its text sends readers on to the Upgrades
-  page.
+  reads its key (an end step's as the key it names: `ended:skipped` is a skip). The most serious step since the notice
+  last ended or was reopened gives the notice its severity and a counted label ("1 cluster did not upgrade") in the
+  bell, the banner and the notifications page, beside the latest step: CM writes one step per cluster result, so a
+  routine step can follow a failure. `cluster-failed:`, `stuck:`, `missed` and `cluster-missed:` are critical; skipped
+  steps are warnings. CM's notice email links to the notifications page, and its text sends readers on to the
+  Upgrades page.
 - **Cycle notices follow the mode.** CM stops delivering a monthly-cycle notice (`source: 'upgrade-cycle'`) when the
   mode stops covering its cycle. Studio does the same in the bell and the banner: such a notice shows there only while
   its organization's gate is on. The notifications page keeps it as history. Notices of other producers (staff, an

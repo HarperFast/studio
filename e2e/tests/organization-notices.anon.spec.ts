@@ -71,7 +71,7 @@ test(
 		await expect(page.getByRole('button', { name: 'Notifications (1 not dismissed)' })).toBeVisible();
 		// The failed step gives the notice the failure severity, said in words.
 		const banner = page.getByRole('region', { name: 'System notifications' });
-		await expect(banner).toContainText('Upgrade failed. The stage upgrade of Staging failed');
+		await expect(banner).toContainText('1 cluster did not upgrade. The stage upgrade of Staging failed');
 		await expect(banner).toHaveAttribute('aria-live', 'assertive');
 		await page.screenshot({ path: testInfo.outputPath('bell-new-step.png'), fullPage: true });
 	},
