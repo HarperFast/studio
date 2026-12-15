@@ -257,6 +257,8 @@ export function useLinkOrganizationMutation() {
 export function useUnlinkOrganizationMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<{ stageLinksCleared: number }, Error, SessionBound & { id: string }>({
+		// Sent on reconnect, an unlink would clear links its preview never read; offline it fails at once instead.
+		networkMode: 'always',
 		mutationFn: async ({ session, id }) => {
 			assertSameSession(session);
 			const { data } = await apiClient.delete(

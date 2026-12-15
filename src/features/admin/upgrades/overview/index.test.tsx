@@ -826,6 +826,21 @@ describe('UpgradesOverview: reasons, holds and names', () => {
 		expect(within(next).getByText('Due now; not started yet.')).toBeTruthy();
 	});
 
+	it('drops what the status report said about a start once the account is refused it', async () => {
+		planAnswer = planWith([due('clu-gone', { scheduledAt: '2026-01-05T15:00:00.000Z' })]);
+		statusAnswer = async () => ({
+			data: { ...STATUS, interrupted: [{ id: 'cup-1', clusterId: 'clu-gone', cycleId: 'org-1:2026-12' }] },
+		});
+		const queryClient = renderPage();
+		const row = await rowOf(report(/^Due/), 'clu-gone');
+		expect(await within(row).findByText('Interrupted. It never started.')).toBeTruthy();
+		statusAnswer = () => Promise.reject(refusal(403, 'Forbidden'));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'status'] });
+		});
+		expect(await within(row).findByText('Due now; not started yet.')).toBeTruthy();
+	});
+
 	it('shows why a cluster was skipped in words, with central manager’s code beside it', async () => {
 		planAnswer = planWith([], {
 			skipped: [
@@ -895,7 +910,7 @@ describe('UpgradesOverview: reasons, holds and names', () => {
 					status: 'production',
 					pins: 'five',
 					steps: 'none',
-					upgrades: [null, due('clu-ok')],
+					upgrades: [null, due('clu-ok'), due('clu-epoch', { scheduledAt: 4102444800000, toVersion: { v: 5 } })],
 				}],
 				spread: [null, { week: 2 }, { week: 1, weekday: 2, startHourUtc: 15, organizations: 4 }],
 				builds: { '5.4.2': 'many', '5.4.3': 2 },
@@ -905,6 +920,7 @@ describe('UpgradesOverview: reasons, holds and names', () => {
 		});
 		renderPage();
 		expect(await within(await report(/^Due/)).findByText('clu-ok')).toBeTruthy();
+		expect(within(await report(/^Due/)).getByText('clu-epoch')).toBeTruthy();
 		expect(within(await report(/^Slot spread/)).getAllByRole('row')).toHaveLength(2);
 		expect(within(await report(/^Builds/)).getAllByRole('row')).toHaveLength(2);
 		expect(within(await report(/^Skipped ·/)).getAllByRole('row')).toHaveLength(2);

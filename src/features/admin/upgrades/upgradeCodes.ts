@@ -66,6 +66,5 @@ export function failureLabel(failureCode?: string | null, failedCheck?: string |
 	return check ? `${failure}: ${check}` : failure;
 }
 
-/** The raw codes of a failure, as central manager records them. */
 export const failureCodeText = (failureCode?: string | null, failedCheck?: string | null) =>
 	[failureCode, failedCheck].filter(Boolean).join(': ');

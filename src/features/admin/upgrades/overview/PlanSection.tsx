@@ -187,7 +187,8 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 	const { data: plan, isLoading, isError, error } = query;
 	const now = useNow();
 	// Central manager tells a start never made from one still to come only in the status report.
-	const { data: status } = useQuery(upgradeStatusQueryOptions());
+	const statusQuery = useQuery(upgradeStatusQueryOptions());
+	const status = statusQuery.isError && refusedOutright(statusQuery.error) ? undefined : statusQuery.data;
 	const interrupted = useMemo(
 		() =>
 			new Map(

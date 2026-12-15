@@ -28,13 +28,14 @@ function Unavailable({ label, id }: { label: string; id: string }) {
  */
 function useOrganizationNamesQuery(organizationId: string | null | undefined, { fresh = false } = {}) {
 	const canRead = useStaffPermission('org:read');
-	const { data, error, isFetching, isError } = useQuery({
+	const { data, error, fetchStatus, isError } = useQuery({
 		...organizationNamesQueryOptions(organizationId ?? ''),
 		enabled: canRead && !!organizationId,
 		...(fresh ? { refetchOnMount: 'always' as const } : {}),
 	});
 	const organization = canRead && organizationId && errorStatus(error) !== 403 ? data : undefined;
-	return { organization, isFetching, isError };
+	// A read paused offline has not answered yet either.
+	return { organization, isFetching: fetchStatus !== 'idle', isError };
 }
 
 const useOrganizationNames = (organizationId: string | null | undefined) =>

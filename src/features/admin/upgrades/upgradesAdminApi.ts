@@ -141,7 +141,7 @@ export function useChangeUpgradeSettingsMutation() {
 }
 
 /** Why a production row waits on its stage cluster (central-manager#1280): `held` once the stage failed. */
-export interface StageWait {
+interface StageWait {
 	outcome: 'held' | 'waiting';
 	reason: string | null;
 }
@@ -226,7 +226,6 @@ interface UpgradePlan {
 
 const arrayOf = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
-/** The entries of a list that are records with `key` as text; any other entry would break the row it renders in. */
 const keyedRecords = (value: unknown, key: string) =>
 	arrayOf<unknown>(value).filter((entry): entry is Record<string, unknown> =>
 		isRecord(entry) && typeof entry[key] === 'string'
@@ -237,20 +236,56 @@ function toStageWait(value: unknown): StageWait | null {
 	return { outcome: value.outcome, reason: stringOrNull(value.reason) };
 }
 
+/** A field the page shows or sorts, as text; one of another type is shown as it came rather than allowed to throw. */
+const shownText = (value: unknown) =>
+	value == null
+		? null
+		: typeof value === 'string'
+		? value
+		: typeof value === 'object'
+		? JSON.stringify(value)
+		: String(value);
+
+/** `ids` must be text to be looked up; the `shown` fields are only displayed. */
+const textFields = <I extends string, S extends string>(
+	row: Record<string, unknown>,
+	ids: readonly I[],
+	shown: readonly S[],
+) => ({
+	...Object.fromEntries(ids.map((field) => [field, stringOrNull(row[field])])) as Record<I, string | null>,
+	...Object.fromEntries(shown.map((field) => [field, shownText(row[field])])) as Record<S, string | null>,
+});
+
+const UPGRADE_TEXT = [
+	'role',
+	'source',
+	'fromVersion',
+	'toVersion',
+	'skipReason',
+	'skipCode',
+	'waitReason',
+	'scheduledAt',
+	'failureCode',
+] as const;
+
 function toPlannedUpgrade(upgrade: Record<string, unknown>): PlannedUpgrade {
 	return {
-		...upgrade as unknown as PlannedUpgrade,
-		organizationId: stringOrNull(upgrade.organizationId),
+		clusterId: upgrade.clusterId as string,
+		...textFields(upgrade, ['organizationId'], UPGRADE_TEXT),
+		status: shownText(upgrade.status) ?? '',
 		stageClusterId: 'stageClusterId' in upgrade ? stringOrNull(upgrade.stageClusterId) : undefined,
 		waitingOn: toStageWait(upgrade.waitingOn),
 	};
 }
 
+const CYCLE_TEXT = ['kind', 'noticeAt', 'stageAt', 'productionAt', 'skipReason'] as const;
+
 function toCycle(cycle: Record<string, unknown>): UpgradeCycle {
 	return {
-		...cycle as unknown as UpgradeCycle,
-		organizationId: stringOrNull(cycle.organizationId),
-		status: typeof cycle.status === 'string' ? cycle.status : '',
+		id: cycle.id as string,
+		...textFields(cycle, ['organizationId'], CYCLE_TEXT),
+		status: shownText(cycle.status) ?? '',
+		dryRun: cycle.dryRun === true,
 		pins: isRecord(cycle.pins) ? (cycle.pins as UpgradeCycle['pins']) : null,
 		steps: arrayOf<unknown>(cycle.steps).filter(isRecord) as CycleStep[],
 		upgrades: keyedRecords(cycle.upgrades, 'clusterId').map(toPlannedUpgrade),
@@ -260,8 +295,15 @@ function toCycle(cycle: Record<string, unknown>): UpgradeCycle {
 const isSlotLoad = (slot: unknown): slot is SlotLoad =>
 	isRecord(slot) && ['week', 'weekday', 'startHourUtc', 'organizations'].every((key) => typeof slot[key] === 'number');
 
-// A cycle, row or entry without the id it is keyed by, or a nested field of the wrong shape, is left out rather than
-// allowed to break the page.
+function toSkippedEntry(entry: Record<string, unknown>): SkippedEntry {
+	return {
+		cycleId: entry.cycleId as string,
+		...textFields(entry, ['organizationId', 'clusterId'], ['code', 'reason']),
+		status: shownText(entry.status) ?? '',
+		...(typeof entry.count === 'number' ? { count: entry.count } : {}),
+	};
+}
+
 function toPlan(data: unknown, month: string): UpgradePlan {
 	if (!isRecord(data)) { throw new Error('Central manager answered the plan with something that is not a plan.'); }
 	if (data.month !== month) {
@@ -278,7 +320,7 @@ function toPlan(data: unknown, month: string): UpgradePlan {
 				typeof entry[1] === 'number'
 			),
 		),
-		skipped: keyedRecords(data.skipped, 'cycleId') as unknown as SkippedEntry[],
+		skipped: keyedRecords(data.skipped, 'cycleId').map(toSkippedEntry),
 		overdueExceptions: keyedRecords(data.overdueExceptions, 'id') as unknown as OverdueException[],
 	};
 }

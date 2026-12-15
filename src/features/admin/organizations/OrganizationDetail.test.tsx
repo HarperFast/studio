@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, onlineManager, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { ReactNode } from 'react';
@@ -391,6 +391,21 @@ describe('OrganizationDetailPage', () => {
 		await act(async () => answer({ data: [NAMES['org-2']] }));
 		expect(await within(dialog).findByRole('list', { name: 'Stage links cleared' })).toBeTruthy();
 		expect(unlink.disabled).toBe(false);
+	});
+
+	it('keeps Unlink off while its preview waits offline', async () => {
+		granted.add('org:update');
+		renderPage();
+		const open = await screen.findByRole('button', { name: 'Unlink Acme EU' });
+		onlineManager.setOnline(false);
+		try {
+			fireEvent.click(open);
+			const dialog = await screen.findByRole('alertdialog');
+			expect(within(dialog).getByText('Reading the stage links between them…')).toBeTruthy();
+			expect((within(dialog).getByRole('button', { name: 'Unlink' }) as HTMLButtonElement).disabled).toBe(true);
+		} finally {
+			onlineManager.setOnline(true);
+		}
 	});
 
 	it('reports an unlink answered with something else as an unknown outcome, not as done', async () => {

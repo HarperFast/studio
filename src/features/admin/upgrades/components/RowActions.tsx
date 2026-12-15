@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
 import { EllipsisVerticalIcon } from 'lucide-react';
 
-export interface RowAction {
+interface RowAction {
 	label: string;
 	onSelect: () => void;
 	destructive?: boolean;
