@@ -300,7 +300,7 @@ function CycleClusters({ organizationId, nextCycle }: { organizationId: string; 
 	}, [cycles, organizationId, queryClient]);
 	const [shown, showMore] = useShownCount(CLUSTER_ROWS_STEP);
 	const cycle = cycles?.find(({ id }) => id === nextCycle.id);
-	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
+	const organizationQuery = useQuery(getOrganizationQueryOptions(organizationId));
 	const retry = () => void cyclesQuery.refetch();
 	if (isPending) {
 		return <Skeleton role="status" aria-label="Loading the clusters in this upgrade" className="h-16 w-full" />;
@@ -322,7 +322,12 @@ function CycleClusters({ organizationId, nextCycle }: { organizationId: string; 
 	const rows = (cycle?.clusters ?? []).filter((upgrade) =>
 		upgrade.organizationId === undefined || upgrade.organizationId === organizationId
 	);
-	const clusterNames = organization ? new Map((organization.clusters ?? []).map(({ id, name }) => [id, name])) : null;
+	const organization = organizationQuery.data;
+	const clusterNames: ClusterNames = organization
+		? new Map((organization.clusters ?? []).map(({ id, name }) => [id, name]))
+		: organizationQuery.isPending
+		? 'loading'
+		: null;
 	return (
 		<div className="space-y-3">
 			{isStale(cyclesQuery) && (
@@ -396,13 +401,24 @@ function emptyClustersText(cycle: Pick<UpgradeCycle, 'status'>): string {
 		: 'None of your clusters are in this upgrade.';
 }
 
+/** The organization's cluster names by ID once read, `'loading'` until its first read answers, null if it failed. */
+type ClusterNames = Map<string, string> | 'loading' | null;
+
 function ClusterName(
 	{ organizationId, clusterId, names }: {
 		organizationId: string;
 		clusterId: string;
-		names: Map<string, string> | null;
+		names: ClusterNames;
 	},
 ) {
+	if (names === 'loading') {
+		return (
+			<>
+				<Skeleton aria-hidden="true" className="h-4 w-28" />
+				<span className="sr-only">Loading the cluster name</span>
+			</>
+		);
+	}
 	const name = names?.get(clusterId);
 	if (name) {
 		return (

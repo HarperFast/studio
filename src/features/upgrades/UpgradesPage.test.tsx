@@ -165,6 +165,24 @@ describe('UpgradesPage', () => {
 		expect(screen.queryByRole('button', { name: /Move the/ })).toBeNull();
 	});
 
+	it("shows a cluster's name as loading until the organization is read, and unavailable only if that fails", async () => {
+		let answer: () => unknown = () => new Promise(() => {});
+		centralManager.on('get', '/Organization/org-a', () => answer());
+		renderPage();
+
+		const clusters = await screen.findByRole('table', { name: 'Clusters in this upgrade' });
+		expect(within(clusters).getByText('Loading the cluster name')).toBeTruthy();
+		expect(within(clusters).queryByText('Cluster name unavailable')).toBeNull();
+
+		answer = () => refuse(502, 'Bad gateway');
+		cleanup();
+		queryClient.clear();
+		renderPage();
+		const failed = await screen.findByRole('table', { name: 'Clusters in this upgrade' });
+		expect(await within(failed).findByText('Cluster name unavailable')).toBeTruthy();
+		expect(within(failed).queryByText('Loading the cluster name')).toBeNull();
+	});
+
 	it("shows each of the user's organizations its own clusters in a shared free-tier round", async () => {
 		centralManager.on(
 			'get',
