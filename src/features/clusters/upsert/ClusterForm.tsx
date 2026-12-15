@@ -117,9 +117,8 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
-	/** A comp Harper offered this cluster, which the organization accepts here. */
 	grantOffer?: ClusterGrantOffer | null;
-	/** The cluster's region plans, which an accepted offer keeps (regions and quantities). */
+	/** An accepted offer keeps these regions and quantities. */
 	currentRegionPlans?: RegionPlan[];
 }
 

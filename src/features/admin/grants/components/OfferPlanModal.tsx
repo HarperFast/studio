@@ -23,10 +23,7 @@ export interface PlanOffer {
 // The grant schema's limit (GrantFormSchema).
 const REASON_MAX = 512;
 
-/**
- * Offers a comped or trial cluster a comp on other plans. Nothing changes until the organization accepts it from the
- * cluster's scaling page; a new offer replaces an open one.
- */
+// Nothing changes until the organization accepts from the scaling page; a new offer replaces an open one.
 export function OfferPlanModal({ open, onOpenChange, offering }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -49,8 +46,10 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 
 	const regions = cluster?.plans ?? [];
 	const openOffer = cluster?.grantOffer ?? null;
-	// Keyed by row: a self-hosted cluster's rows carry no region id.
-	const [targets, setTargets] = useState<Record<number, string>>({});
+	// central-manager refuses an offer for a self-hosted cluster, whose rows carry no region id.
+	const selfHosted = regions.some((plan) => !plan.regionId);
+	// Keyed by region, so a refetch that reorders the rows keeps each choice on its region.
+	const [targets, setTargets] = useState<Record<string, string>>({});
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -66,37 +65,47 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	}, [open, offering, grant?.endsAt, isTrial]);
 
 	// central-manager refuses a lower plan level or another deployment type on a region it keeps.
-	const choicesFor = useMemo(() => {
+	const choicesByPlan = useMemo(() => {
 		const catalogue = plans ?? [];
-		const planById = new Map(catalogue.map((plan) => [plan.id, plan]));
-		return (currentPlanId: string) => {
-			const current = planById.get(currentPlanId);
-			if (!current) { return null; }
-			return catalogue
-				.filter((plan) =>
-					(plan.status === 'ACTIVE' || plan.id === currentPlanId)
-					&& plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel
-				)
-				.sort((a, b) => a.planLevel - b.planLevel || a.id.localeCompare(b.id));
-		};
+		const choices = new Map<string, typeof catalogue>();
+		for (const current of catalogue) {
+			choices.set(
+				current.id,
+				catalogue
+					.filter((plan) =>
+						(plan.status === 'ACTIVE' || plan.id === current.id)
+						&& plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel
+					)
+					.sort((a, b) => a.planLevel - b.planLevel || a.id.localeCompare(b.id)),
+			);
+		}
+		return choices;
 	}, [plans]);
-	const targetFor = (row: number, currentPlanId: string) => targets[row] ?? currentPlanId;
-	const changesAPlan = regions.some((plan, row) => targetFor(row, plan.planId) !== plan.planId);
+	const targetFor = (regionId: string | null | undefined, currentPlanId: string) =>
+		(regionId && targets[regionId]) || currentPlanId;
+	const changesAPlan = regions.some((plan) => targetFor(plan.regionId, plan.planId) !== plan.planId);
 	const missingEnd = isTrial && !endsAt;
-	const endProblem = endsAt && !(new Date(endsAt).getTime() > Date.now()) ? 'The comp has to end in the future.' : null;
+	const untouchedEnd = !isTrial && !!grant?.endsAt && endsAt === toLocalInput(grant.endsAt);
+	const endInFuture = (now: number) => !endsAt || new Date(endsAt).getTime() > now;
+	const endProblem = endInFuture(Date.now()) ? null : 'The comp has to end in the future.';
 	const reasonProblem = reason.trim().length > REASON_MAX ? `Keep the reason to ${REASON_MAX} characters.` : null;
-	const canSubmit = !!grant?.clusterId && regions.length > 0 && changesAPlan && !missingEnd && !endProblem
-		&& !!reason.trim() && !reasonProblem && !isPending;
+	const canSubmit = !!grant?.clusterId && regions.length > 0 && !selfHosted && changesAPlan && !missingEnd
+		&& !endProblem && !!reason.trim() && !reasonProblem && !isPending;
 
 	const refreshCluster = (clusterId: string) =>
 		void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
 
 	const onSubmit = () => {
 		if (!grant?.clusterId || !canSubmit || inFlight.current) { return; }
+		// The dialog may have sat open past the end it shows.
+		if (!endInFuture(Date.now())) {
+			setRefusal('The comp has to end in the future.');
+			return;
+		}
 		const clusterId = grant.clusterId;
-		const shape = regions.map((plan, row) => ({
-			planId: targetFor(row, plan.planId),
-			regionId: plan.regionId || null,
+		const shape = regions.map((plan) => ({
+			planId: targetFor(plan.regionId, plan.planId),
+			regionId: plan.regionId ?? null,
 			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
 		}));
 		inFlight.current = true;
@@ -106,7 +115,8 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 				clusterId,
 				replaceGrantId: grant.id,
 				shape,
-				endsAt: endsAt ? new Date(endsAt).toISOString() : null,
+				// The input drops seconds; an end staff left alone is sent as the comp has it.
+				endsAt: untouchedEnd ? grant.endsAt! : endsAt ? new Date(endsAt).toISOString() : null,
 				reason: reason.trim(),
 			},
 			{
@@ -180,11 +190,16 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 						{(clusterFailed || plansFailed) && (
 							<p className="text-xs text-destructive">Could not load the cluster's plans; close and try again.</p>
 						)}
+						{selfHosted && (
+							<p className="text-xs text-destructive">
+								A self-hosted cluster can't be offered a different plan.
+							</p>
+						)}
 						{regions.map((plan, row) => {
 							const regionId = plan.regionId ?? '';
-							const choices = choicesFor(plan.planId);
+							const choices = choicesByPlan.get(plan.planId);
 							return (
-								<div key={row} className="grid grid-cols-[1fr_1fr] items-center gap-2">
+								<div key={regionId || row} className="grid grid-cols-[1fr_1fr] items-center gap-2">
 									<span className="text-sm">
 										{plan.region ?? regionId}
 										{(plan.quantity ?? 1) > 1 ? ` ×${plan.quantity}` : ''}
@@ -196,8 +211,9 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 										)}
 									</span>
 									<Select
-										value={targetFor(row, plan.planId)}
-										onValueChange={(planId) => setTargets((prev) => ({ ...prev, [row]: planId }))}
+										value={targetFor(plan.regionId, plan.planId)}
+										disabled={!choices || selfHosted}
+										onValueChange={(planId) => setTargets((prev) => ({ ...prev, [regionId]: planId }))}
 									>
 										<SelectTrigger className="w-full" aria-label={`Plan for ${plan.region ?? regionId}`}>
 											<SelectValue />

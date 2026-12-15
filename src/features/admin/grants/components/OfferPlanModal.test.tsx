@@ -207,6 +207,21 @@ describe('OfferPlanModal', () => {
 		expect(sent).not.toHaveBeenCalled();
 	});
 
+	it('refuses a self-hosted cluster, which central-manager does not offer plans to', async () => {
+		clusterPlans = [{ regionId: null, region: 'Self-hosted', planId: 'fabric-block-hobbyist', quantity: 1 }];
+		await mount(grant());
+		expect(screen.getByText("A self-hosted cluster can't be offered a different plan.")).toBeTruthy();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('sends an end staff left alone as the comp has it, seconds included', async () => {
+		const end = '2027-06-01T12:00:42.500Z';
+		await mount(grant({ endsAt: end }));
+		await pick('Plan for US', 'fabric-block-level-2');
+		fireEvent.click(submit());
+		expect(sent).toHaveBeenCalledWith(expect.objectContaining({ endsAt: end }));
+	});
+
 	it('says so when a region runs a plan the catalogue does not list', async () => {
 		clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-legacy', quantity: 1 }];
 		await mount(grant());

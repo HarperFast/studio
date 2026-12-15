@@ -17,6 +17,9 @@ describe('accepting a comp offer', () => {
 				[{ planId: 'q', regionId: 'oreg-1', region: 'Mine', quantity: 3 }],
 			),
 		).toEqual([{ planId: 'p', regionId: 'oreg-1', quantity: 3 }]);
+		expect(offerRegionPlans(offer, [{ ...plans[0], quantity: 1 }])).toEqual([
+			{ planId: 'fabric-block-hobbyist', regionId: 'us-1' },
+		]);
 	});
 
 	it('is null when the offer no longer fits the regions the cluster runs', () => {

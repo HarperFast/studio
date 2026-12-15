@@ -16,16 +16,16 @@ export function offerRegionPlans(
 	for (const plan of regions) {
 		const entry = offer.shape.find((candidate) => sameRegion(candidate.regionId, plan.regionId));
 		if (!entry || (entry.quantity ?? 1) !== (plan.quantity ?? 1) || !plan.regionId) { return null; }
+		// As central-manager stores a shape: a quantity only where it is above one, which only an org region has.
 		regionPlans.push({
 			planId: entry.planId,
 			regionId: plan.regionId,
-			...(plan.quantity != null ? { quantity: plan.quantity } : {}),
+			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
 		});
 	}
 	return regionPlans;
 }
 
-/** "Medium in US East, Large in EU West", naming each plan as `planName` gives it. */
 export function describeOfferPlans(
 	offer: ClusterGrantOffer,
 	plans: RegionPlan[] | undefined,
