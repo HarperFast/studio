@@ -709,8 +709,9 @@ export function ClusterForm({
 		}
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
-		// underneath, and the mutated set was what got submitted, which the server then refused.
-		if (regionSetFrozen || lockedByGrant) { return; }
+		// underneath, and the mutated set was what got submitted, which the server then refused. A size a schedule holds
+		// is the same.
+		if (regionSetFrozen || lockedByGrant || sizeLocked) { return; }
 		// A choice made before the first answer would never be revisited: it is already allowed by then.
 		if (planRoomPending) {
 			return;
@@ -774,6 +775,7 @@ export function ClusterForm({
 		regionLocations,
 		regionSetFrozen,
 		lockedByGrant,
+		sizeLocked,
 		planRoom,
 		planRoomPending,
 	]);
