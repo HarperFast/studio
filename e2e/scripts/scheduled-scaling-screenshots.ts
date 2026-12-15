@@ -54,11 +54,42 @@ const TIME_ZONE = 'America/New_York';
 
 const limits = { minNoticeHours: 24, leadHours: 24, minScaleDownGapHours: 24 };
 const catalog = [
-	{ id: 'us-low', region: 'US East', latencyDescription: 'Low', instanceCount: 2, purchasedBlockMultiplier: 1 },
-	{ id: 'us-lower', region: 'US East', latencyDescription: 'Lower', instanceCount: 4, purchasedBlockMultiplier: 2 },
-	{ id: 'us-lowest', region: 'US East', latencyDescription: 'Lowest', instanceCount: 6, purchasedBlockMultiplier: 3 },
-	{ id: 'eu-low', region: 'EU West', latencyDescription: 'Low', instanceCount: 2, purchasedBlockMultiplier: 1 },
-	{ id: 'eu-lower', region: 'EU West', latencyDescription: 'Lower', instanceCount: 4, purchasedBlockMultiplier: 2 },
+	// Latency text in the catalog's own format: the cluster editor names a tier by it.
+	{
+		id: 'us-low',
+		region: 'US East',
+		latencyDescription: '83ms, small distribution',
+		instanceCount: 2,
+		purchasedBlockMultiplier: 1,
+	},
+	{
+		id: 'us-lower',
+		region: 'US East',
+		latencyDescription: '65ms, medium distribution',
+		instanceCount: 4,
+		purchasedBlockMultiplier: 2,
+	},
+	{
+		id: 'us-lowest',
+		region: 'US East',
+		latencyDescription: '52ms, large distribution',
+		instanceCount: 6,
+		purchasedBlockMultiplier: 3,
+	},
+	{
+		id: 'eu-low',
+		region: 'EU West',
+		latencyDescription: '88ms, small distribution',
+		instanceCount: 2,
+		purchasedBlockMultiplier: 1,
+	},
+	{
+		id: 'eu-lower',
+		region: 'EU West',
+		latencyDescription: '70ms, medium distribution',
+		instanceCount: 4,
+		purchasedBlockMultiplier: 2,
+	},
 ];
 const organizationRegions = [
 	{ id: 'oreg-racks', organizationId: ORG, name: 'Racks', active: true, placement: { gcp: ['dc-1', 'dc-2'] } },
@@ -117,7 +148,7 @@ const nothingAllowed = {
 	scheduleScaleDown: refused,
 };
 
-/** A schedule in the contract's shape: US East grows from Low to Lower and the custom region by one unit. */
+/** A schedule in the contract's shape: US East grows from 2 instances to 4 and the custom region by one unit. */
 function schedule(overrides: Schedule = {}): Schedule {
 	return {
 		id: CLUSTER,
@@ -495,7 +526,7 @@ async function takeScreenshots(appOrigin: string) {
 		await page.getByRole('radio', { name: 'Schedule a scale-down' }).click();
 		await page.getByRole('button', { name: '+2 days' }).click();
 		await page.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).click();
-		await page.getByRole('option', { name: 'Lower · 4 instances' }).click();
+		await page.getByRole('option', { name: '4 instances 65ms, medium distribution' }).click();
 		await page.getByLabel('Units after scale-up in Racks').fill('3');
 		await page.getByRole('checkbox').check();
 		await page.waitForTimeout(300);
@@ -550,7 +581,7 @@ async function takeScreenshots(appOrigin: string) {
 		}
 
 		// Every banner, and the re-plan form one of them opens. A re-plan is asked for because the cluster's capacity
-		// changed after the schedule was saved: here EU West was scaled up to the Lower tier by hand.
+		// changed after the schedule was saved: here EU West was scaled up from 2 instances to 4 by hand.
 		const changedByHand = cluster.plans.map((plan) =>
 			plan.regionId === 'eu-low' ? { ...plan, regionId: 'eu-lower' } : plan
 		);
@@ -654,7 +685,7 @@ async function takeScreenshots(appOrigin: string) {
 		await phone.getByRole('button', { name: 'Schedule a scale-up' }).click();
 		await phone.getByLabel('Capacity needed by').fill('2027-02-16T09:00');
 		await phone.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).click();
-		await phone.getByRole('option', { name: 'Lower · 4 instances' }).click();
+		await phone.getByRole('option', { name: '4 instances 65ms, medium distribution' }).click();
 		await checkInsets(phone, 'the form, 390 px');
 		await phone.getByRole('heading', { name: 'Regional changes' }).evaluate((heading) => {
 			window.scrollTo(0, window.scrollY + heading.getBoundingClientRect().top - 140);

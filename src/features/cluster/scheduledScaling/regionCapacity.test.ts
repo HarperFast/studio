@@ -26,9 +26,9 @@ describe('buildRegionRows', () => {
 			currentInstances: 2,
 		});
 		expect(catalogRow.tiers).toEqual([
-			{ regionId: 'us-low', label: 'Low', instances: 2 },
-			{ regionId: 'us-lower', label: 'Lower', instances: 4 },
-			{ regionId: 'us-lowest', label: 'Lowest', instances: 6 },
+			{ regionId: 'us-low', label: '83ms, small distribution', instances: 2 },
+			{ regionId: 'us-lower', label: '65ms, medium distribution', instances: 4 },
+			{ regionId: 'us-lowest', label: '52ms, large distribution', instances: 6 },
 		]);
 	});
 

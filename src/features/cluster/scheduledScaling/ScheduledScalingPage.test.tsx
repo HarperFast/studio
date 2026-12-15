@@ -166,7 +166,7 @@ async function fillCreateForm() {
 	await type('Capacity needed by', '2027-02-16T09:00');
 	await click(screen.getByRole('radio', { name: 'Schedule a scale-down' }));
 	await click(screen.getByRole('button', { name: '+2 days' }));
-	await pickTier('US East', 'Lower · 4 instances');
+	await pickTier('US East', '4 instances 65ms, medium distribution');
 	await click(acknowledgement());
 }
 
@@ -273,6 +273,18 @@ describe('scheduling a scale-up', () => {
 		});
 	});
 
+	it('names a catalog tier by its size, with the latency the cluster editor names it by underneath', async () => {
+		await openCreateForm();
+		const usEast = screen.getByRole('group', { name: 'US East' });
+		expect(within(usEast).getByText('Current capacity').parentElement?.textContent).toBe(
+			'Current capacity2 instances83ms, small distribution',
+		);
+		await pickTier('US East', '6 instances 52ms, large distribution');
+		expect(screen.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).textContent).toBe(
+			'6 instances',
+		);
+	});
+
 	it('requires the acknowledgement and moves focus to what needs fixing', async () => {
 		await openCreateForm();
 		await fillCreateForm();
@@ -291,7 +303,7 @@ describe('scheduling a scale-up', () => {
 		await type('Capacity needed by', '2027-02-16T10:00');
 		expect(acknowledgement().checked).toBe(false);
 		await click(acknowledgement());
-		await pickTier('US East', 'Lowest · 6 instances');
+		await pickTier('US East', '6 instances 52ms, large distribution');
 		expect(acknowledgement().checked).toBe(false);
 	});
 
@@ -334,7 +346,9 @@ describe('scheduling a scale-up', () => {
 		}
 		// The person's choices stay; the region they didn't touch takes the new capacity, and the new one joins.
 		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T09:00');
-		expect(screen.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).textContent).toContain('Lower');
+		expect(screen.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).textContent).toContain(
+			'4 instances',
+		);
 		expect(screen.getByLabelText<HTMLInputElement>('Units after scale-up in Racks').value).toBe('3');
 		expect(screen.getByRole('group', { name: 'EU West' })).toBeTruthy();
 		expect(acknowledgement().checked).toBe(false);
@@ -415,7 +429,7 @@ describe('daylight saving time', () => {
 		expect(screen.getByRole('radio', { name: 'First 1:30 AM (UTC−04:00)' })).toBeTruthy();
 		await click(screen.getByRole('radio', { name: 'Second 1:30 AM (UTC−05:00)' }));
 		await click(screen.getByRole('radio', { name: 'Keep the added capacity' }));
-		await pickTier('US East', 'Lower · 4 instances');
+		await pickTier('US East', '4 instances 65ms, medium distribution');
 		await click(acknowledgement());
 		await click(screen.getByRole('radio', { name: 'First 1:30 AM (UTC−04:00)' }));
 		expect(acknowledgement().checked).toBe(false);

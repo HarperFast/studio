@@ -3,10 +3,34 @@ import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { OrganizationRegion, RegionPlan } from '@/integrations/api/api.patch';
 
 export const catalog = [
-	{ id: 'us-low', region: 'US East', latencyDescription: 'Low', instanceCount: 2, purchasedBlockMultiplier: 1 },
-	{ id: 'us-lower', region: 'US East', latencyDescription: 'Lower', instanceCount: 4, purchasedBlockMultiplier: 2 },
-	{ id: 'us-lowest', region: 'US East', latencyDescription: 'Lowest', instanceCount: 6, purchasedBlockMultiplier: 3 },
-	{ id: 'eu-low', region: 'EU West', latencyDescription: 'Low', instanceCount: 2, purchasedBlockMultiplier: 1 },
+	{
+		id: 'us-low',
+		region: 'US East',
+		latencyDescription: '83ms, small distribution',
+		instanceCount: 2,
+		purchasedBlockMultiplier: 1,
+	},
+	{
+		id: 'us-lower',
+		region: 'US East',
+		latencyDescription: '65ms, medium distribution',
+		instanceCount: 4,
+		purchasedBlockMultiplier: 2,
+	},
+	{
+		id: 'us-lowest',
+		region: 'US East',
+		latencyDescription: '52ms, large distribution',
+		instanceCount: 6,
+		purchasedBlockMultiplier: 3,
+	},
+	{
+		id: 'eu-low',
+		region: 'EU West',
+		latencyDescription: '88ms, small distribution',
+		instanceCount: 2,
+		purchasedBlockMultiplier: 1,
+	},
 ] as SchemaRegion[];
 
 export const organizationRegions = [
