@@ -275,6 +275,27 @@ describe('NotificationBell with organization notices', () => {
 		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 	});
 
+	it('stays stale, not failed, while Retry reads a list it already has again', async () => {
+		queryClient.setQueryDefaults(['organization-notifications'], { retry: false });
+		centralManager.on('get', '/OrganizationNotification/', () => []);
+		renderBell();
+		openMenu();
+		expect(await screen.findByText('Nothing new from the 2 organizations read.')).toBeTruthy();
+		centralManager.on('get', '/OrganizationNotification/', () => refuse(502));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ['organization-notifications'] });
+		});
+		const retry = await screen.findByRole('button', { name: 'Retry' });
+
+		centralManager.on('get', '/OrganizationNotification/', () => new Promise(() => {}));
+		fireEvent.click(retry);
+
+		expect(await screen.findByRole('button', { name: 'Retrying…' })).toBeTruthy();
+		expect(screen.getByText('Nothing new as of the last read.')).toBeTruthy();
+		expect(screen.queryByText("Notifications couldn't be loaded.")).toBeNull();
+		expect(screen.queryByText("Some notifications couldn't be loaded.")).toBeNull();
+	});
+
 	it("does not say all caught up when it read only some of the user's organizations", async () => {
 		centralManager.on('get', '/OrganizationNotification/', () => []);
 		const extra = Array.from({ length: 11 }, (_, index) => `org-y${String(index).padStart(2, '0')}`);

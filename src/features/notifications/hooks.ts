@@ -220,7 +220,8 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 	const systemFailed = system.isError && system.data === undefined;
 	const anyLoading = system.isLoading || loading || gatePending;
 	// A first read retried goes back to pending, which would swap the failure and its focused Retry for "Loading"; the
-	// failure stays while the reads that Retry sent are out.
+	// failure stays while the reads that Retry sent are out. Only a read with nothing to show is held: one that keeps what
+	// it read before stays in error while it reads again, so it stays stale rather than becoming a failure.
 	const [retryTargets, setRetryTargets] = useState<string[]>([]);
 	const sawRetry = useRef(false);
 	const fetchingIds = new Set([
@@ -252,10 +253,14 @@ export function useNotices(scope: NoticeScope = 'bounded'): NoticesState {
 			unreadable: locked + refused,
 		},
 		retry: () => {
+			const unread = organizations.filter((_organization, index) => erroredAt[index] && lists[index] === undefined);
+			const unanswered = gated.filter((_id, index) =>
+				schedules[index].failed && schedules[index].schedule === undefined
+			);
 			setRetryTargets([
-				...(system.isError ? ['system'] : []),
-				...organizations.filter((_organization, index) => erroredAt[index]).map(({ id }) => `organization:${id}`),
-				...gated.filter((_organizationId, index) => schedules[index].failed).map((id) => `gate:${id}`),
+				...(systemFailed ? ['system'] : []),
+				...unread.map(({ id }) => `organization:${id}`),
+				...unanswered.map((id) => `gate:${id}`),
 			]);
 			retryFailed([system]);
 			retry();
