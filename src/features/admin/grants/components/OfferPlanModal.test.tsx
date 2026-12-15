@@ -228,4 +228,14 @@ describe('OfferPlanModal', () => {
 		expect(screen.getByText(/Not in the plan catalogue/)).toBeTruthy();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 	});
+
+	it("can't send while another region runs an unlisted plan, even when one region changes", async () => {
+		clusterPlans = [
+			{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
+			{ regionId: 'eu-1', region: 'EU', planId: 'fabric-block-legacy', quantity: 1 },
+		];
+		await mount(grant({ shape: null }));
+		await pick('Plan for US', 'fabric-block-level-2');
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+	});
 });

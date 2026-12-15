@@ -1,4 +1,5 @@
 import type { ClusterGrantOffer, ClusterUpsertRegionPlan, RegionPlan } from '@/integrations/api/api.patch';
+import { isOrganizationRegionId } from '@/lib/organizationRegionId';
 
 const sameRegion = (a: string | null | undefined, b: string | null | undefined) => (a || null) === (b || null);
 
@@ -17,7 +18,7 @@ export function offerRegionPlans(
 		regionPlans.push({
 			planId: entry.planId,
 			regionId: plan.regionId,
-			...(plan.regionId.startsWith('oreg-') ? { quantity: plan.quantity ?? 1 } : {}),
+			...(isOrganizationRegionId(plan.regionId) ? { quantity: plan.quantity ?? 1 } : {}),
 		});
 	}
 	return regionPlans;

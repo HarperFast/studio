@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form/Form';
 import { isFailed } from '@/components/ui/utils/badgeStatus';
 import { defaultOperationsApiPort } from '@/config/constants';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import {
 	defaultsRecordLocksOn,
 	RECORD_LOCKS_MIN_VERSION,
@@ -1105,13 +1106,18 @@ export function ClusterForm({
 						creating: false,
 						toastId,
 					}),
-				onError: () => toast.dismiss(toastId),
+				onError: () => {
+					toast.dismiss(toastId);
+					// A withdrawn or replaced offer leaves the page rather than being offered again.
+					void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
+				},
 				onSettled: () => {
 					submitInFlight.current = false;
 				},
 			},
 		);
 	}, [
+		queryClient,
 		clusterId,
 		currentDeployment,
 		grantOffer,

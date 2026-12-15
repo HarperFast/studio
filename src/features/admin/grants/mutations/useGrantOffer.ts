@@ -32,6 +32,8 @@ export async function withdrawGrantOffer(clusterId: string) {
 export function useOfferGrantMutation() {
 	return useMutation<GrantOfferResult, Error, GrantOfferInput>({
 		mutationFn: offerGrant,
+		// Offline it fails at once rather than waiting to post an end that may have passed.
+		networkMode: 'always',
 		meta: { skipGlobalErrorToast: true },
 	});
 }
@@ -39,6 +41,7 @@ export function useOfferGrantMutation() {
 export function useWithdrawGrantOfferMutation() {
 	return useMutation<Awaited<ReturnType<typeof withdrawGrantOffer>>, Error, string>({
 		mutationFn: withdrawGrantOffer,
+		networkMode: 'always',
 		meta: { skipGlobalErrorToast: true },
 	});
 }

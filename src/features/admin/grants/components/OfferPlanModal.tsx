@@ -91,7 +91,9 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const endInFuture = (now: number) => !endsAt || new Date(untouchedEnd ? grant!.endsAt! : endsAt).getTime() > now;
 	const endProblem = endInFuture(Date.now()) ? null : 'The comp has to end in the future.';
 	const reasonProblem = reason.trim().length > REASON_MAX ? `Keep the reason to ${REASON_MAX} characters.` : null;
-	const canSubmit = !!grant?.clusterId && regions.length > 0 && !selfHosted && changesAPlan && !missingEnd
+	// central-manager checks every row's plan, kept ones included, against the catalogue.
+	const allListed = regions.every((plan) => choicesByPlan.has(plan.planId));
+	const canSubmit = !!grant?.clusterId && regions.length > 0 && !selfHosted && allListed && changesAPlan && !missingEnd
 		&& !endProblem && !!reason.trim() && !reasonProblem && !isPending;
 
 	const refreshCluster = (clusterId: string) =>
