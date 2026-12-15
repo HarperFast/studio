@@ -8,9 +8,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MovePlanModal } from './MovePlanModal';
 
 const toastSuccess = vi.fn();
-vi.mock('sonner', () => ({ toast: { success: (...a: unknown[]) => toastSuccess(...a), error: vi.fn() } }));
+const toastError = vi.fn();
+vi.mock('sonner', () => ({
+	toast: { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a) },
+}));
 
-const plan = (id: string, planLevel: number, deploymentType = 'COLOCATED') => ({ id, planLevel, deploymentType });
+const plan = (id: string, planLevel: number, deploymentType = 'COLOCATED', status = 'ACTIVE') => ({
+	id,
+	planLevel,
+	deploymentType,
+	status,
+});
 vi.mock('@/features/admin/plans/queries/getPlans', () => ({
 	getPlansQueryOptions: () => ({
 		queryKey: ['test-plans'],
@@ -18,13 +26,17 @@ vi.mock('@/features/admin/plans/queries/getPlans', () => ({
 			plan('fabric-block-level-0', 0),
 			plan('fabric-block-hobbyist', 1),
 			plan('fabric-block-level-2', 2),
+			plan('fabric-block-level-3-retired', 3, 'COLOCATED', 'INACTIVE'),
 			plan('fabric-block-dedicated-2', 2, 'DEDICATED'),
 		],
 		retry: false,
 	}),
 }));
-let clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 }];
+let clusterPlans: { regionId: string | null; region: string; planId: string; quantity: number }[] = [
+	{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
+];
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
+	getClusterInfoQueryOptions: (clusterId: string) => ({ queryKey: [clusterId] }),
 	useClusterInfo: (clusterId: string | false) => ({
 		data: clusterId ? { id: clusterId, plans: clusterPlans } : undefined,
 		isLoading: false,
@@ -52,6 +64,7 @@ afterEach(() => {
 	cleanup();
 	move.mockClear();
 	toastSuccess.mockClear();
+	toastError.mockClear();
 	failure = null;
 	clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 }];
 });
@@ -85,7 +98,6 @@ async function mount(g: AdminClusterGrant, reason = 'customer upgraded') {
 	return onOpenChange;
 }
 
-/** A Radix Select opens on ArrowDown in jsdom; the option is then clicked. */
 async function pick(label: string, option: string) {
 	fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' });
 	await act(() => null);
@@ -95,7 +107,7 @@ async function pick(label: string, option: string) {
 const submit = () => screen.getByRole('button', { name: 'Move plan' });
 
 describe('MovePlanModal', () => {
-	it('offers each region only the plans central-manager allows a move to', async () => {
+	it('offers each region only the active plans central-manager allows a move to', async () => {
 		await mount(grant());
 		fireEvent.keyDown(screen.getByLabelText('Plan for US'), { key: 'ArrowDown' });
 		await act(() => null);
@@ -148,11 +160,32 @@ describe('MovePlanModal', () => {
 	});
 
 	it('shows a refusal on the form and stays open', async () => {
-		failure = new Error('Grant cgr-a is not the live grant of cluster clu-a (cgr-b is)');
+		failure = Object.assign(new Error('Grant cgr-a is not the live grant of cluster clu-a (cgr-b is)'), {
+			response: { status: 409 },
+		});
 		const onOpenChange = await mount(grant());
 		await pick('Plan for US', 'fabric-block-level-2');
 		fireEvent.click(submit());
 		expect(screen.getByRole('alert').textContent).toMatch(/not the live grant/);
 		expect(onOpenChange).not.toHaveBeenCalledWith(false);
+	});
+
+	it('closes and says to check the list when the outcome is unknown', async () => {
+		failure = Object.assign(new Error('Request failed'), { response: { status: 502 } });
+		const onOpenChange = await mount(grant());
+		await pick('Plan for US', 'fabric-block-level-2');
+		fireEvent.click(submit());
+		expect(toastError).toHaveBeenCalledWith('Could not confirm the cluster moved', expect.anything());
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it('sends a self-hosted row with no region id as null', async () => {
+		clusterPlans = [{ regionId: null, region: 'Self-hosted', planId: 'fabric-block-hobbyist', quantity: 1 }];
+		await mount(grant());
+		await pick('Plan for Self-hosted', 'fabric-block-level-2');
+		fireEvent.click(submit());
+		expect(move).toHaveBeenCalledWith(expect.objectContaining({
+			shape: [{ planId: 'fabric-block-level-2', regionId: null }],
+		}));
 	});
 });

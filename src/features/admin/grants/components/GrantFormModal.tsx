@@ -48,12 +48,11 @@ interface GrantFormModalProps {
 	/** Whether the viewer holds billing:write, which switching to paid needs because it charges the card. */
 	canBill?: boolean;
 	onReplaceWithComp?: (grant: AdminClusterGrant, reason: string) => void;
-	/** Moves a comped or trial cluster to a different plan under a new comp. */
 	onMovePlan?: (grant: AdminClusterGrant, reason: string) => void;
 }
 
 /** `<input type="datetime-local">` wants `YYYY-MM-DDTHH:mm` in local time, not an ISO instant. */
-function toLocalInput(iso: string | null | undefined): string {
+export function toLocalInput(iso: string | null | undefined): string {
 	if (!iso) { return ''; }
 	const at = new Date(iso);
 	if (Number.isNaN(at.getTime())) { return ''; }
