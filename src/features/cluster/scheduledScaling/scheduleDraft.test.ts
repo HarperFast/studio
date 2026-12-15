@@ -270,7 +270,6 @@ describe('writeLanded', () => {
 	it('confirms a lost create only as one that returns to the capacity it was planned against', () => {
 		const created = schedule({ revision: 9, createdAt: '2027-02-10T12:00:00.000Z' });
 		expect(writeLanded('create', created, { ...sameValues, baseline: saved.basePlans }, null)).toBe(true);
-		// Read back with the default unit left out, it is still the capacity that was sent.
 		expect(
 			writeLanded(
 				'create',
