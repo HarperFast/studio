@@ -476,6 +476,8 @@ export function UpsertCluster() {
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}
 				currentInstances={instanceRows(cluster?.instances)}
+				grantOffer={cluster?.grantOffer ?? null}
+				currentRegionPlans={cluster?.plans}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 			/>

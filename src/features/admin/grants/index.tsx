@@ -18,7 +18,7 @@ import { CreateGrantModal, GrantReplacement } from './components/CreateGrantModa
 import { ExpiryPolicyPanel } from './components/ExpiryPolicyPanel';
 import { GrantCreatedModal } from './components/GrantCreatedModal';
 import { GrantFormModal } from './components/GrantFormModal';
-import { MovePlanModal, PlanMove } from './components/MovePlanModal';
+import { OfferPlanModal, PlanOffer } from './components/OfferPlanModal';
 import { getGrantsQueryOptions, GrantOrder } from './queries/getGrants';
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
@@ -122,7 +122,7 @@ export function GrantsAdminIndex() {
 	const [creating, setCreating] = useState(false);
 	const [created, setCreated] = useState<AdminClusterGrant[] | null>(null);
 	const [replacing, setReplacing] = useState<GrantReplacement | null>(null);
-	const [moving, setMoving] = useState<PlanMove | null>(null);
+	const [offering, setOffering] = useState<PlanOffer | null>(null);
 	// The page needs grant:read; changing terms posts to the grant:write-gated endpoint.
 	const canWriteGrants = useStaffPermission('grant:write');
 	// Switching a cluster to paid charges the customer's card, so it also needs billing:write.
@@ -408,12 +408,12 @@ export function GrantsAdminIndex() {
 					setEditing(null);
 					setReplacing({ grant, reason });
 				}}
-				onMovePlan={(grant, reason) => {
+				onOfferPlan={(grant, reason) => {
 					setEditing(null);
-					setMoving({ grant, reason });
+					setOffering({ grant, reason });
 				}}
 			/>
-			<MovePlanModal open={!!moving} onOpenChange={(next) => !next && setMoving(null)} moving={moving} />
+			<OfferPlanModal open={!!offering} onOpenChange={(next) => !next && setOffering(null)} offering={offering} />
 			<CreateGrantModal open={creating} onOpenChange={setCreating} onCreated={setCreated} />
 			<CreateGrantModal
 				open={!!replacing}

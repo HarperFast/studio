@@ -5,7 +5,7 @@ import { AdminClusterGrant } from '@/integrations/api/api.patch';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MovePlanModal } from './MovePlanModal';
+import { OfferPlanModal } from './OfferPlanModal';
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
@@ -35,26 +35,36 @@ vi.mock('@/features/admin/plans/queries/getPlans', () => ({
 let clusterPlans: { regionId: string | null; region: string; planId: string; quantity: number }[] = [
 	{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
 ];
+let grantOffer: unknown = null;
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({ queryKey: [clusterId] }),
 	useClusterInfo: (clusterId: string | false) => ({
-		data: clusterId ? { id: clusterId, plans: clusterPlans } : undefined,
+		data: clusterId ? { id: clusterId, plans: clusterPlans, grantOffer } : undefined,
 		isLoading: false,
 	}),
 }));
 
-const move = vi.fn();
+const sent = vi.fn();
+const withdrawn = vi.fn();
 let failure: unknown = null;
-vi.mock('@/features/admin/grants/mutations/useMovePlan', () => ({
-	useMovePlanMutation: () => ({
-		mutate: (
-			input: unknown,
-			opts?: { onSuccess?: (r: unknown) => void; onError?: (e: unknown) => void; onSettled?: () => void },
-		) => {
-			move(input);
-			if (failure) { opts?.onError?.(failure); }
-			else { opts?.onSuccess?.({ id: 'cgr-new', replacedGrantId: 'cgr-a' }); }
-			opts?.onSettled?.();
+type Callbacks = { onSuccess?: (r: unknown) => void; onError?: (e: unknown) => void; onSettled?: () => void };
+const settle = (opts: Callbacks | undefined, result: unknown) => {
+	if (failure) { opts?.onError?.(failure); }
+	else { opts?.onSuccess?.(result); }
+	opts?.onSettled?.();
+};
+vi.mock('@/features/admin/grants/mutations/useGrantOffer', () => ({
+	useOfferGrantMutation: () => ({
+		mutate: (input: unknown, opts?: Callbacks) => {
+			sent(input);
+			settle(opts, { id: 'cgr-offer', clusterId: 'clu-a' });
+		},
+		isPending: false,
+	}),
+	useWithdrawGrantOfferMutation: () => ({
+		mutate: (clusterId: string, opts?: Callbacks) => {
+			withdrawn(clusterId);
+			settle(opts, { clusterId, withdrawnOfferId: 'cgr-offer' });
 		},
 		isPending: false,
 	}),
@@ -62,10 +72,12 @@ vi.mock('@/features/admin/grants/mutations/useMovePlan', () => ({
 
 afterEach(() => {
 	cleanup();
-	move.mockClear();
+	sent.mockClear();
+	withdrawn.mockClear();
 	toastSuccess.mockClear();
 	toastError.mockClear();
 	failure = null;
+	grantOffer = null;
 	clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 }];
 });
 
@@ -90,7 +102,7 @@ async function mount(g: AdminClusterGrant, reason = 'customer upgraded') {
 	const onOpenChange = vi.fn();
 	render(
 		<TestProvider>
-			<MovePlanModal open onOpenChange={onOpenChange} moving={{ grant: g, reason }} />
+			<OfferPlanModal open onOpenChange={onOpenChange} offering={{ grant: g, reason }} />
 		</TestProvider>,
 	);
 	await act(() => null);
@@ -104,9 +116,9 @@ async function pick(label: string, option: string) {
 	fireEvent.click(screen.getByRole('option', { name: option }));
 	await act(() => null);
 }
-const submit = () => screen.getByRole('button', { name: 'Move plan' });
+const submit = () => screen.getByRole('button', { name: /^(Send|Replace) offer$/ });
 
-describe('MovePlanModal', () => {
+describe('OfferPlanModal', () => {
 	it('offers each region only the active plans central-manager allows a move to', async () => {
 		await mount(grant());
 		fireEvent.keyDown(screen.getByLabelText('Plan for US'), { key: 'ArrowDown' });
@@ -117,28 +129,29 @@ describe('MovePlanModal', () => {
 		]);
 	});
 
-	it('moves a comped cluster, keeping its end when staff leave it', async () => {
+	it("sends a comp offer with the current comp's end unless staff change it", async () => {
 		const onOpenChange = await mount(grant());
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 		await pick('Plan for US', 'fabric-block-level-2');
 		fireEvent.click(submit());
-		expect(move).toHaveBeenCalledWith({
+		expect(sent).toHaveBeenCalledWith({
 			clusterId: 'clu-a',
 			replaceGrantId: 'cgr-a',
 			shape: [{ planId: 'fabric-block-level-2', regionId: 'us-1' }],
+			endsAt: END,
 			reason: 'customer upgraded',
 		});
-		expect(toastSuccess).toHaveBeenCalled();
+		expect(toastSuccess).toHaveBeenCalledWith('Offer sent', expect.anything());
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
-	it("keeps an org region's quantity, and sends a cleared end as an open-ended comp", async () => {
+	it("keeps an org region's quantity, and sends a cleared end as a comp that never ends", async () => {
 		clusterPlans = [{ regionId: 'oreg-1', region: 'Private', planId: 'fabric-block-hobbyist', quantity: 3 }];
 		await mount(grant());
 		await pick('Plan for Private', 'fabric-block-level-2');
 		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '' } });
 		fireEvent.click(submit());
-		expect(move).toHaveBeenCalledWith(expect.objectContaining({
+		expect(sent).toHaveBeenCalledWith(expect.objectContaining({
 			shape: [{ planId: 'fabric-block-level-2', regionId: 'oreg-1', quantity: 3 }],
 			endsAt: null,
 		}));
@@ -152,7 +165,7 @@ describe('MovePlanModal', () => {
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '2027-12-01T00:00' } });
 		fireEvent.click(submit());
-		expect(move).toHaveBeenCalledWith(expect.objectContaining({
+		expect(sent).toHaveBeenCalledWith(expect.objectContaining({
 			replaceGrantId: 'cgr-a',
 			shape: [{ planId: 'fabric-block-hobbyist', regionId: 'us-1' }],
 			endsAt: new Date('2027-12-01T00:00').toISOString(),
@@ -170,13 +183,14 @@ describe('MovePlanModal', () => {
 		expect(onOpenChange).not.toHaveBeenCalledWith(false);
 	});
 
-	it('closes and says to check the list when the outcome is unknown', async () => {
-		failure = Object.assign(new Error('Request failed'), { response: { status: 502 } });
-		const onOpenChange = await mount(grant());
-		await pick('Plan for US', 'fabric-block-level-2');
-		fireEvent.click(submit());
-		expect(toastError).toHaveBeenCalledWith('Could not confirm the cluster moved', expect.anything());
-		expect(onOpenChange).toHaveBeenCalledWith(false);
+	it('shows an open offer, which a new one replaces, and withdraws it', async () => {
+		grantOffer = { id: 'cgr-open', shape: [{ planId: 'fabric-block-level-2', regionId: 'us-1' }], endsAt: null };
+		await mount(grant());
+		expect(screen.getByText(/Open offer: fabric-block-level-2 in US, with no end date/)).toBeTruthy();
+		expect(submit().textContent).toBe('Replace offer');
+		fireEvent.click(screen.getByRole('button', { name: 'Withdraw offer' }));
+		expect(withdrawn).toHaveBeenCalledWith('clu-a');
+		expect(toastSuccess).toHaveBeenCalledWith('Offer withdrawn');
 	});
 
 	it('refuses a past end and an overlong reason on the form', async () => {
@@ -190,7 +204,7 @@ describe('MovePlanModal', () => {
 		fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'x'.repeat(513) } });
 		expect(screen.getByText('Keep the reason to 512 characters.')).toBeTruthy();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
-		expect(move).not.toHaveBeenCalled();
+		expect(sent).not.toHaveBeenCalled();
 	});
 
 	it('says so when a region runs a plan the catalogue does not list', async () => {
@@ -198,15 +212,5 @@ describe('MovePlanModal', () => {
 		await mount(grant());
 		expect(screen.getByText(/Not in the plan catalogue/)).toBeTruthy();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
-	});
-
-	it('sends a self-hosted row with no region id as null', async () => {
-		clusterPlans = [{ regionId: null, region: 'Self-hosted', planId: 'fabric-block-hobbyist', quantity: 1 }];
-		await mount(grant());
-		await pick('Plan for Self-hosted', 'fabric-block-level-2');
-		fireEvent.click(submit());
-		expect(move).toHaveBeenCalledWith(expect.objectContaining({
-			shape: [{ planId: 'fabric-block-level-2', regionId: null }],
-		}));
 	});
 });

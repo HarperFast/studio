@@ -245,7 +245,7 @@ describe('GrantFormModal', () => {
 			expect(screen.getByLabelText('Plan 1').hasAttribute('disabled')).toBe(true);
 			expect(screen.getByLabelText('Region 1').hasAttribute('disabled')).toBe(true);
 			expect(screen.queryByRole('button', { name: /Add region/ })).toBeNull();
-			expect(screen.getByText(/Move it to a different plan to change it/)).toBeTruthy();
+			expect(screen.getByText(/Offer the cluster a different plan to change it/)).toBeTruthy();
 			// An untouched shape is not a change: only the reason goes.
 			fireEvent.change(reasonBox(), { target: { value: 'note only' } });
 			await act(() => null);
