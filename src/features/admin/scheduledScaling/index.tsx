@@ -1,13 +1,14 @@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TABLE_CELL_INSET, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { describeUnresolvedOrganization, resolveOrganization } from '@/features/admin/hosts';
 import { formatOrgLabel } from '@/features/admin/regions/queries/getOrganizations';
 import { RefreshFailed } from '@/features/admin/workflows/components/WorkflowBits';
 import { statusHeader } from '@/features/cluster/scheduledScaling/scheduleText';
 import { useDebounce } from '@/hooks/useDebounce';
 import { AdminScaleSchedule } from '@/integrations/api/cluster/scaleSchedule';
+import { cn } from '@/lib/cn';
 import { errorStatus } from '@/lib/errorStatus';
 import { pluralize } from '@/lib/pluralize';
 import { deviceTimeZone, formatZonedDateTimeLines } from '@/lib/zonedTime';
@@ -121,7 +122,7 @@ function Regions({ row }: { row: AdminScaleSchedule }) {
 		: row.schedule.regions.filter((region) => region.target !== region.before)).map((region) => region.region);
 	if (!names.length) { return <span className="text-muted-foreground">—</span>; }
 	return (
-		<span className="block min-w-24">
+		<span className="block min-w-20">
 			{names.map((name, index) => (
 				<Fragment key={`${index}:${name}`}>
 					<span className="whitespace-nowrap">{index < names.length - 1 ? `${name},` : name}</span>
@@ -258,7 +259,7 @@ export function ScheduledScalingAdminIndex() {
 									: `${visible.length} of ${pluralize(rows.length, 'schedule', 'schedules')}`}
 							</p>
 							<div className="overflow-x-auto">
-								<Table className="[&_td]:px-2 [&_td]:py-2 [&_td]:align-top [&_td]:whitespace-normal [&_th]:px-2 text-xs">
+								<Table className={cn(TABLE_CELL_INSET, '[&_td]:align-top [&_td]:whitespace-normal text-xs')}>
 									<TableHeader>
 										<TableRow>
 											<TableHead>Organization</TableHead>
@@ -275,12 +276,13 @@ export function ScheduledScalingAdminIndex() {
 									</TableHeader>
 									<TableBody>
 										{visible.map((row) => (
-											<Fragment key={`${row.clusterId}:${row.schedule.id}`}>
+											<Fragment key={`${row.clusterId}:${row.schedule.id}:${row.schedule.createdAt ?? ''}`}>
 												<TableRow className={row.lastFailure ? 'border-b-0' : undefined}>
 													<TableCell className="min-w-24">
 														{formatOrgLabel(row.organizationId, row.organizationName ?? undefined)}
 													</TableCell>
-													<TableCell className="min-w-36">
+													{/* Wide enough that an id breaks once, at a hyphen; with every cell's inset, 1680 px fits no more. */}
+													<TableCell className="min-w-28">
 														<Link
 															to={`/${row.organizationId}/${row.clusterId}/scheduled-scaling`}
 															className="font-medium underline underline-offset-2"
@@ -323,7 +325,7 @@ export function ScheduledScalingAdminIndex() {
 												{/* Under its row and across the whole table, so a long reason takes a line or two, not a column's height. */}
 												{row.lastFailure && (
 													<TableRow>
-														<TableCell colSpan={10} className="pt-0! text-destructive">
+														<TableCell colSpan={10} className="text-destructive">
 															<span className="sr-only">{row.clusterName ?? row.clusterId}:</span>{' '}
 															<span>Last failure: {row.lastFailure.message || 'no reason given'}</span>
 														</TableCell>

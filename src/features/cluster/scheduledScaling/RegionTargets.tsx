@@ -16,9 +16,11 @@ const instances = (count: number | undefined) => count === undefined ? '—' : p
 
 const COLUMNS = 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]';
 
+// From `sm` up, each cell takes the admin tables' inset (`TABLE_CELL_INSET`) so the first and last columns don't sit
+// flush with the rows' rules; below it, each region is a card with the same inset.
 function Cell({ label, children }: { label: string; children: React.ReactNode }) {
 	return (
-		<div className="grid content-start gap-1">
+		<div className="grid content-start gap-1 sm:px-3 sm:py-2">
 			<span className="text-xs font-medium text-muted-foreground sm:sr-only">{label}</span>
 			{children}
 		</div>
@@ -78,14 +80,14 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 		<div className="grid gap-3">
 			<div
 				aria-hidden="true"
-				className={`hidden gap-4 border-b pb-2 text-xs font-medium text-muted-foreground sm:grid ${COLUMNS}`}
+				className={`hidden border-b border-grey-700 text-xs font-medium text-muted-foreground sm:grid ${COLUMNS} [&>span]:flex [&>span]:h-10 [&>span]:items-center [&>span]:px-3`}
 			>
 				<span>Region</span>
 				<span>Current capacity</span>
 				<span>Capacity after scale-up</span>
 				<span>Capacity after scale-down</span>
 			</div>
-			<ul className="grid gap-3">
+			<ul className="grid gap-3 sm:gap-0">
 				{order.map((index) => {
 					const row = rows[index];
 					const target = targets[index];
@@ -97,7 +99,7 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 							key={row.key}
 							role="group"
 							aria-labelledby={nameId}
-							className={`grid gap-3 rounded-lg border p-3 sm:items-start sm:gap-4 sm:rounded-none sm:border-0 sm:border-b sm:p-0 sm:pb-3 ${COLUMNS}`}
+							className={`grid gap-3 rounded-lg border px-3 py-2 sm:items-start sm:gap-0 sm:rounded-none sm:border-0 sm:border-b sm:border-grey-700 sm:p-0 sm:last:border-b-0 ${COLUMNS}`}
 						>
 							<Cell label="Region">
 								<span className="flex flex-wrap items-center gap-2">
