@@ -42,10 +42,7 @@ export function clusterDeployment(
 	return regionFrozenPlanIds.includes(planId) ? ofType('colocated') : null;
 }
 
-/**
- * The deployment types an existing cluster of the type may be saved on. A cluster whose plan freezes its regions
- * stays where it is: the other hosted type has regions of its own.
- */
+/** A cluster whose plan freezes its regions stays on its type: the other hosted type has regions of its own. */
 export function reachableDeploymentTypes(deploymentType: string, regionSetFrozen = false): string[] {
 	return HOSTED_TYPES.includes(deploymentType) && !regionSetFrozen ? HOSTED_TYPES : [deploymentType];
 }

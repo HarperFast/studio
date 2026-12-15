@@ -275,14 +275,15 @@ describe('Scaling an update central manager runs in the background', () => {
 		await waitFor(() => screen.getByText('All done!'));
 	});
 
-	it('does not blame this update for an earlier one that was undone', async () => {
+	it('reports neither success nor an earlier update’s failure when the read names another update', async () => {
 		clusterStatus = 'RUNNING';
 		clusterInstances = settled;
 		currentSearch = { workflow: 'wf-2' };
 		lastWorkflow = scale('UNDONE');
 		mount();
-		await waitFor(() => screen.getByText('All done!'));
+		await waitFor(() => screen.getByText("We couldn't check how your update ended"));
 		expect(screen.queryByText("Your cluster's update didn't complete")).toBeNull();
+		expect(screen.queryByText('All done!')).toBeNull();
 	});
 
 	it('does not call it done when the outcome of the update it was opened for can’t be read', async () => {
