@@ -45,6 +45,15 @@ vi.mock('@/features/clusters/components/ClusterCardAction', () => ({
 }));
 
 let clusterStatus = 'UPDATING';
+let clusterWorkflowId: string | null = null;
+let lastWorkflow: Record<string, unknown> | null = null;
+vi.mock('./queries/clusterWorkflow', () => ({
+	latestClusterWorkflowQueryOptions: (clusterId: string, heldBy: string | null | undefined) => ({
+		queryKey: ['cluster-workflow', clusterId, heldBy ?? '', lastWorkflow?.id, lastWorkflow?.status],
+		queryFn: async () => lastWorkflow,
+		retry: false,
+	}),
+}));
 // The grant matters: a trial->paid conversion reaches RUNNING before the server applies the plan, so
 // completion is RUNNING *plus* a grant that is no longer `conversion-pending`. Mocking the cluster
 // without one made every assertion here collapse to `status === 'RUNNING'`.
@@ -56,11 +65,12 @@ let clusterInstances: Record<string, unknown>[] = [];
 let clusterPlans: Record<string, unknown>[] = [];
 vi.mock('./queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({
-		queryKey: [clusterId, clusterStatus, clusterGrant?.expiryPolicy, conversionState],
+		queryKey: [clusterId, clusterStatus, clusterGrant?.expiryPolicy, conversionState, clusterWorkflowId],
 		queryFn: async () => ({
 			id: clusterId,
 			organizationId: 'org-1',
 			status: clusterStatus,
+			workflowId: clusterWorkflowId,
 			grant: clusterGrant,
 			conversionState,
 			plans: clusterPlans,
@@ -87,6 +97,8 @@ function mount() {
 beforeEach(() => {
 	currentSearch = {};
 	clusterStatus = 'UPDATING';
+	clusterWorkflowId = null;
+	lastWorkflow = null;
 	clusterGrant = null;
 	conversionState = null;
 	clusterInstances = [];
@@ -213,6 +225,74 @@ describe('Scaling after a failed update', () => {
 		expect(screen.getByRole('link', { name: 'View Instances' }).getAttribute('href')).toBe('/org-1/clu-1/instances');
 		expect(screen.queryByRole('link', { name: /Edit/ })).toBeNull();
 		expect(screen.getByText(/can't take another update/)).toBeTruthy();
+	});
+});
+
+describe('Scaling an update central manager runs in the background', () => {
+	const settled = [{ id: 'ins-1', status: 'RUNNING' }, { id: 'ins-2', status: 'RUNNING' }];
+	const scale = (status: string, extra: Record<string, unknown> = {}) => ({
+		id: 'wf-1',
+		type: 'SCALE_CLUSTER',
+		status,
+		failedInstanceIds: [],
+		...extra,
+	});
+
+	it('is not done while the update still holds the cluster, even with every instance running', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		clusterWorkflowId = 'wf-1';
+		lastWorkflow = scale('RUNNING');
+		mount();
+		await waitFor(() => screen.getByText('Here we go!'));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('says an undone update left the cluster as it was and charged nothing, with a way back to the editor', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		lastWorkflow = scale('UNDONE', { message: 'Instance ins-3 did not come back in time after the update.' });
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update didn't complete"));
+		expect(screen.queryByText('All done!')).toBeNull();
+		expect(screen.getByText(/Instance ins-3 did not come back.*on the plans it had, and nothing was charged/))
+			.toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Edit Cluster' }).getAttribute('href')).toBe('/org-1/clu-1/edit');
+	});
+
+	it('reports completion when the update it was opened for succeeded', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		lastWorkflow = scale('SUCCEEDED');
+		mount();
+		await waitFor(() => screen.getByText('All done!'));
+	});
+
+	it('does not blame this update for an earlier one that was undone', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-2' };
+		lastWorkflow = scale('UNDONE');
+		mount();
+		await waitFor(() => screen.getByText('All done!'));
+		expect(screen.queryByText("Your cluster's update didn't complete")).toBeNull();
+	});
+
+	it('says a paused update needs our team, not that it is still going', async () => {
+		clusterWorkflowId = 'wf-1';
+		lastWorkflow = scale('PAUSED', { pause: { reason: 'failed' } });
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update has stopped"));
+		expect(screen.queryByText('Here we go!')).toBeNull();
+	});
+
+	it('keeps the old completion rule on a central manager that reports no workflow', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		mount();
+		await waitFor(() => screen.getByText('All done!'));
 	});
 });
 

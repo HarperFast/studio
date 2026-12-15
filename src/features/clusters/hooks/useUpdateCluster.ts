@@ -7,7 +7,11 @@ type EditRegionPlan =
 	& Pick<SchemaCluster, 'id'>
 	& Pick<ClusterUpsert, 'regionPlans' | 'skipGtmWait' | 'continueAsPaid' | 'grantId'>;
 type EditVersion = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'version' | 'skipGtmWait' | 'batchSize'>;
-type EditResult = SchemaCluster & { continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean } };
+type EditResult = SchemaCluster & {
+	continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean };
+	/** The background update central manager started for the change. */
+	workflowId?: string;
+};
 
 async function onEditClusterSubmit(
 	clusterInfo: EditRegionPlan | EditVersion,

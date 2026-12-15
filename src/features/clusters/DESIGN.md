@@ -43,13 +43,12 @@ region the form chose itself on a fresh create (`formPlacedRegionId`): on each p
 another latency of that region, then Global, then US, then any region with room (#2266). Any pick in the region
 select ends that, and a later refetch never moves it, so the price the user saw does not change under them.
 
-Central manager refuses a cluster update that leaves every region the cluster runs in while adding another, so moving a
-cluster takes two saves. It matches a catalog region by name, whatever its latency tier, and a custom region by id
-(`regionCohortKey`). `lib/describeRegionSwap.ts` blocks that selection on an edit with the steps instead of letting the
-update fail (#1311). It mirrors only the case the server is certain to refuse, so it can never block an update the
-server would accept. The server also counts shrinking a kept region as leaving it (a smaller tier of a catalog region,
-or fewer units of a custom one); a selection that shrinks every current region while adding one is not mirrored and
-still gets the server's error.
+An edit sends whatever central manager's update workflow takes in one request, and its refusals are shown as they
+are: replacing every region, a plan and a quantity in one region, a smaller plan, and a move between colocated and
+dedicated plans. The form refuses only a move to or from self-hosted, and offers no other hosted type while the
+cluster's plan freezes its regions (`lib/clusterDeployment.ts`), since the other type has regions of its own. A smaller
+plan is judged as central manager judges it (`isSmallerPlan`: by level within a type, by price across them) only to
+say what it needs; the storage check itself is the server's.
 
 An inactive custom region stays on the clusters that use it but isn't offered for new deployments, as the region editor
 tells staff. The picker applies that only to new choices, so the refinement in `ClusterForm.tsx` applies it to restored

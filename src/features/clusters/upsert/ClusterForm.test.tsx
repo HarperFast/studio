@@ -24,6 +24,7 @@ import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
 import { ENTERPRISE } from '@/integrations/api/orgType';
 import { mutationErrorHandler } from '@/react-query/queryClient';
+import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { ClusterBilling } from './ClusterBilling';
 import { ClusterForm } from './ClusterForm';
@@ -376,6 +377,28 @@ describe('ClusterForm — region rows', () => {
 		expect(put.mock.calls.at(-1)?.[1]).toStrictEqual({
 			regionPlans: [{ planId: PAID.id, regionId: 'oreg-1', quantity: 2 }],
 		});
+	});
+
+	it('opens the Scaling page on the update central manager started, and says billing follows it', async () => {
+		put.mockResolvedValue({ data: { id: 'clu-1', workflowId: 'wf-9' } });
+		const { findByRole } = renderRows([{ regionId: 'oreg-1', quantity: 2 }], {
+			clusterId: 'clu-1',
+			startOffOnBilling: true,
+		});
+		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+
+		fireEvent.click(submit);
+
+		await waitFor(() =>
+			expect(useNavigate()).toHaveBeenCalledWith(
+				expect.objectContaining({ to: expect.stringMatching(/\/clu-1\/scaling$/), search: { workflow: 'wf-9' } }),
+			)
+		);
+		expect(toast.success).toHaveBeenCalledWith(
+			'Cluster Update Started',
+			expect.objectContaining({ description: 'Plans and billing change once the update completes.' }),
+		);
 	});
 
 	it('still allows only one catalog region on that plan', async () => {

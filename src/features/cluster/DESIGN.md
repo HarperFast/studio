@@ -19,6 +19,21 @@ didn't finish, links to the instances and points at support. It offers no retry 
 `assertClusterMutable` refuses any update unless the cluster is `RUNNING` with no `FAILED` instance, so either would end
 in a 400 ([HarperFast/studio#1784](https://github.com/HarperFast/studio/issues/1784)).
 
+## A cluster update ends in its workflow, not in the cluster's status
+
+Central manager runs a plan or instance change as a workflow that holds the cluster (`workflowId`) and, when it fails
+before the new plans apply, undoes it: the cluster is `RUNNING` again on the plans it had, exactly as after a success.
+So neither the Scaling screen nor [`ClusterWorkflowNotice`](components/ClusterWorkflowNotice.tsx) reads the outcome
+from the cluster:
+
+- **Scaling** is not done while a workflow holds the cluster. The edit form passes the id of the workflow it started
+  (`?workflow=`), and an `UNDONE` read of that one is the failure. Without the id, or on a central manager that returns
+  none, the instance rule above decides alone.
+- **The notice** reports an `UNDONE` update until it is dismissed (per workflow id, in `localStorage`). It says nothing
+  for `ABANDONED`: staff can abandon an update after its plans applied, and the customer read doesn't say which.
+- **A domain change** that fails on an instance keeps the new list and leaves that instance `FAILED`. The notice shows
+  while a named instance is still `FAILED` and re-sends the cluster's own list, which is how central manager repairs it.
+
 ## Clone progress is approximate, and only read in a clone status
 
 [`cloneProgress.ts`](cloneProgress.ts) reads `cloneExpectedGb`, `cloneProgressGb`, `cloneProgressAt` and
@@ -228,10 +243,11 @@ Before sending, it refuses what central manager would refuse, so the user gets a
 ([HarperFast/studio#1686](https://github.com/HarperFast/studio/issues/1686)), in
 [`describeDomainChangeRefusal.ts`](../clusters/mutations/describeDomainChangeRefusal.ts):
 
-- **The cluster can't change.** Central manager's `assertClusterMutable` refuses every cluster update, edits included,
-  unless the cluster is `RUNNING` and no instance is `FAILED` or in its `TRANSITIONING_INSTANCE_STATES`, which include
-  `STOPPED` and `UPDATED`. Studio keeps a copy of that list. A status missing from the copy still reaches central
-  manager, whose own refusal is then shown, so the copy must never list more than central manager's does.
+- **The cluster can't change.** Central manager refuses a domain change unless the cluster is `RUNNING` and no instance
+  is in its `TRANSITIONING_INSTANCE_STATES`, which include `STOPPED` and `UPDATED`. Studio keeps a copy of that list. A
+  status missing from the copy still reaches central manager, whose own refusal is then shown, so the copy must never
+  list more than central manager's does. A `FAILED` instance is not refused: a domain change that fails on an instance
+  keeps the new list, and sending the list again is what repairs that instance.
 - **A domain it touches is refused.** That covers a missing, unverified or foreign-bound domain, and a self-managed
   cluster. Studio refuses rather than drops. Dropping a domain bound elsewhere would unbind it there. Dropping a deleted
   id doesn't help either: Harper resolves a missing id in the `domains` relationship to `undefined`, so central

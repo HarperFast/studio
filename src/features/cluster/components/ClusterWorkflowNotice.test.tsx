@@ -5,7 +5,7 @@ import { apiClient } from '@/config/apiClient';
 import type { WorkflowRow } from '@/features/admin/workflows/workflowAdminApi';
 import type { ClusterWorkflow } from '@/features/cluster/queries/clusterWorkflow';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClusterWorkflowNotice } from './ClusterWorkflowNotice';
@@ -27,6 +27,9 @@ vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-1' }),
 	useLocation: ({ select }: { select: (value: { pathname: string }) => unknown }) => select(location),
 }));
+
+const resend = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, error: null as Error | null }));
+vi.mock('@/features/clusters/mutations/setDomainIdsOnCluster', () => ({ useSetDomainIdsOnCluster: () => resend }));
 
 vi.mock('@/lib/restart/restartTracker', () => ({ nextObservationStamp: () => 0, syncRestartsFromCluster: () => {} }));
 
@@ -330,11 +333,121 @@ describe('ClusterWorkflowNotice', () => {
 			expect(container.textContent).toBe('');
 		});
 
-		it('doesn’t ask about a cluster whose instances all run one version', async () => {
+		it('says nothing about a cluster whose instances all run one version', async () => {
 			customerSees(ended, { heldBy: null, clusterInstances: [instances[0], { ...instances[1], version: '5.3.2' }] });
 			const { container } = renderNotice(null);
-			await waitFor(() => expect(mockedGet).toHaveBeenCalled());
-			expect(mockedGet.mock.calls.some(([url]) => isCustomerRead(url))).toBe(false);
+			await waitFor(() => expect(mockedGet.mock.calls.some(([url]) => isCustomerRead(url))).toBe(true));
+			expect(container.textContent).toBe('');
+		});
+	});
+
+	describe('a customer’s running update', () => {
+		beforeEach(() => {
+			auth.canRead = false;
+		});
+
+		it.each([
+			['SCALE_CLUSTER', 'Cluster update in progress', /Plans and billing change once the new setup is serving/],
+			['UPDATE_DOMAINS', 'Domain change in progress', /restart one at a time with the new domains/],
+		])('names a %s job and what to expect', async (type, title, detail) => {
+			customerSees({ type, status: 'RUNNING', pause: null, failedInstanceIds: [] });
+			renderNotice();
+			expect(await screen.findByText(title)).toBeTruthy();
+			expect(screen.getByText(detail)).toBeTruthy();
+		});
+	});
+
+	describe('a cluster update that was undone', () => {
+		const undone = { type: 'SCALE_CLUSTER', status: 'UNDONE', pause: null, failedInstanceIds: [], message: null };
+		const running = [instances[0], { ...instances[1], status: 'RUNNING', version: '5.3.2' }];
+		beforeEach(() => {
+			auth.canRead = false;
+			location.pathname = '/org-1/clu-1/instances';
+			window.localStorage.clear();
+		});
+
+		it('says the cluster is unchanged and nothing was charged', async () => {
+			customerSees(undone, { heldBy: null, clusterInstances: running });
+			renderNotice(null);
+			expect(await screen.findByText('The last cluster update didn’t complete')).toBeTruthy();
+			expect(screen.getByText(/on the plans it had, and nothing was charged/)).toBeTruthy();
+		});
+
+		it('stays dismissed for that update, and shows again for a later one', async () => {
+			customerSees(undone, { heldBy: null, clusterInstances: running });
+			const first = renderNotice(null);
+			fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+			expect(first.container.textContent).toBe('');
+			first.unmount();
+
+			const again = renderNotice(null);
+			await waitFor(() => expect(mockedGet.mock.calls.filter(([url]) => isCustomerRead(url)).length).toBe(2));
+			expect(again.container.textContent).toBe('');
+			again.unmount();
+
+			customerSees({ ...undone, id: 'wf-2' }, { heldBy: null, clusterInstances: running });
+			renderNotice(null);
+			expect(await screen.findByText('The last cluster update didn’t complete')).toBeTruthy();
+		});
+
+		it('leaves it to the Scaling page while that is open', async () => {
+			location.pathname = '/org-1/clu-1/scaling';
+			customerSees(undone, { heldBy: null, clusterInstances: running });
+			const { container } = renderNotice(null);
+			await waitFor(() => expect(mockedGet.mock.calls.some(([url]) => isCustomerRead(url))).toBe(true));
+			expect(container.textContent).toBe('');
+		});
+
+		// Staff can abandon an update after its plans applied, and the read doesn't say which.
+		it.each(['ABANDONED', 'SUCCEEDED'])('says nothing for one that ended %s', async (status) => {
+			customerSees({ ...undone, status }, { heldBy: null, clusterInstances: running });
+			const { container } = renderNotice(null);
+			await waitFor(() => expect(mockedGet.mock.calls.some(([url]) => isCustomerRead(url))).toBe(true));
+			expect(container.textContent).toBe('');
+		});
+	});
+
+	describe('a domain change that missed an instance', () => {
+		const missed = { type: 'UPDATE_DOMAINS', status: 'UNDONE', pause: null, failedInstanceIds: ['ins-2'] };
+		const sameVersion = [instances[0], { ...instances[1], version: '5.3.2' }];
+		beforeEach(() => {
+			auth.canRead = false;
+			perms.update = true;
+			resend.mutate.mockReset();
+			resend.error = null;
+		});
+
+		it('names the instance and sends the same domain list again on request', async () => {
+			customerSees(missed, { heldBy: null, clusterInstances: sameVersion });
+			renderNotice(null);
+			expect(await screen.findByText('The last domain change didn’t reach every instance')).toBeTruthy();
+			expect(screen.getByText(/Instance eu-1.dc.example.dev didn’t finish updating/)).toBeTruthy();
+			fireEvent.click(screen.getByRole('button', { name: 'Send the domain change again' }));
+			expect(resend.mutate).toHaveBeenCalledWith({ clusterId: 'clu-1', organizationId: 'org-1' });
+		});
+
+		it('tells a user who can’t change the cluster who can', async () => {
+			perms.update = false;
+			customerSees(missed, { heldBy: null, clusterInstances: sameVersion });
+			renderNotice(null);
+			expect(await screen.findByText(/Someone with permission to change this cluster can send it again/)).toBeTruthy();
+			expect(screen.queryByRole('button')).toBeNull();
+		});
+
+		it('says why a re-send was refused', async () => {
+			resend.error = new Error('This cluster is UPDATING.');
+			customerSees(missed, { heldBy: null, clusterInstances: sameVersion });
+			renderNotice(null);
+			expect(await screen.findByText('That didn’t go through: This cluster is UPDATING.')).toBeTruthy();
+		});
+
+		it('clears once the instance it missed is running again', async () => {
+			customerSees(missed, {
+				heldBy: null,
+				clusterInstances: [instances[0], { ...instances[1], status: 'RUNNING', version: '5.3.2' }],
+			});
+			const { container } = renderNotice(null);
+			await waitFor(() => expect(mockedGet.mock.calls.some(([url]) => isCustomerRead(url))).toBe(true));
 			expect(container.textContent).toBe('');
 		});
 	});

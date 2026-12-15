@@ -20,13 +20,16 @@ import { Link, useParams, useRouteContext, useSearch } from '@tanstack/react-rou
 import { CloudAlertIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { allClusterInstancesSettled } from './allInstancesRunning';
+import { latestClusterWorkflowQueryOptions } from './queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
 
 export function Scaling() {
 	const { clusterId }: { organizationId: string; clusterId: string } = useParams({ strict: false });
 	// The router JSON-parses search values, but a hand-edited URL can leave `immediate`
 	// as an arbitrary (truthy) string — only accept an explicit true.
-	const { immediate }: { immediate?: boolean | string } = useSearch({ strict: false });
+	const { immediate, workflow: startedWorkflowId }: { immediate?: boolean | string; workflow?: string } = useSearch({
+		strict: false,
+	});
 	const isImmediate = immediate === true || immediate === 'true';
 	const { data: cluster, isLoading: clusterIsLoading } = useQuery(
 		getClusterInfoQueryOptions(clusterId, 2_000),
@@ -46,11 +49,22 @@ export function Scaling() {
 		return expectedInstanceCount(cluster?.plans, buildRegionLookup(catalog, organizationRegions ?? [], provider));
 	}, [catalog, hasCustomRegions, organizationRegions, organization, cluster?.plans]);
 	const status = cluster?.status;
+	const heldBy = cluster?.workflowId;
+	const { data: latest, isFetching: readingWorkflow } = useQuery({
+		...latestClusterWorkflowQueryOptions(clusterId, heldBy),
+		enabled: !!cluster,
+	});
+	// The update this page was opened for, when the form passed its id; else whichever the cluster had last. A read
+	// in flight may still be the one before it.
+	const workflow = latest && !readingWorkflow && (!startedWorkflowId || latest.id === startedWorkflowId)
+		? latest
+		: undefined;
+	const awaitingWorkflow = !!heldBy || (!!startedWorkflowId && readingWorkflow);
 	// Not RUNNING alone: a trial->paid conversion reaches RUNNING before the server applies the plan,
 	// and a scale-up reaches it while new members are still cloning.
 	const updateIsDone = useMemo(
-		() => !!cluster && isConversionComplete(cluster) && allClusterInstancesSettled(cluster),
-		[cluster],
+		() => !!cluster && !awaitingWorkflow && isConversionComplete(cluster) && allClusterInstancesSettled(cluster),
+		[cluster, awaitingWorkflow],
 	);
 
 	if (clusterIsLoading || !cluster) {
@@ -73,6 +87,49 @@ export function Scaling() {
 						The plan change could not be applied, and nothing was charged. You can try again from the plan editor, or
 						contact us if this keeps happening.
 					</p>
+				</div>
+			</ClusterContentWithSubNavMenu>
+		);
+	}
+
+	// Central manager undid it: the cluster is RUNNING again as it was, which would otherwise read as done.
+	if (!heldBy && workflow?.type === 'SCALE_CLUSTER' && workflow.status === 'UNDONE') {
+		return (
+			<ClusterContentWithSubNavMenu className="flex justify-center">
+				<div className="center w-2xl flex flex-col gap-4 items-center">
+					<CloudAlertIcon className="w-24 h-24" />
+					<h1 className="text-xl text-center">Your cluster's update didn't complete</h1>
+					<p>
+						{workflow.message ? `${workflow.message} ` : ''}The cluster is on the plans it had, and nothing was charged.
+						You can send the change again.{' '}
+						<span className="text-muted-foreground">
+							<ContactUs /> if this keeps happening.
+						</span>
+					</p>
+					<Link to={`/${cluster.organizationId}/${cluster.id}/edit`}>
+						<Button type="button" variant="positiveOutline">Edit Cluster</Button>
+					</Link>
+				</div>
+			</ClusterContentWithSubNavMenu>
+		);
+	}
+
+	if (heldBy && workflow?.id === heldBy && workflow.status === 'PAUSED') {
+		return (
+			<ClusterContentWithSubNavMenu className="flex justify-center">
+				<div className="center w-2xl flex flex-col gap-4 items-center">
+					<CloudAlertIcon className="w-24 h-24" />
+					<h1 className="text-xl text-center">Your cluster's update has stopped</h1>
+					<ClusterProgress cluster={cluster} forceProgressBarVisible={true} />
+					<p>
+						It needs our team to continue. The cluster can't take another change until then.{' '}
+						<span className="text-muted-foreground">
+							<ContactUs /> if you want more help.
+						</span>
+					</p>
+					<Link to={`/${cluster.organizationId}/${cluster.id}/instances`}>
+						<Button type="button" variant="positiveOutline">View Instances</Button>
+					</Link>
 				</div>
 			</ClusterContentWithSubNavMenu>
 		);
