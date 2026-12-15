@@ -511,17 +511,19 @@ async function takeScreenshots(appOrigin: string) {
 		await page.waitForTimeout(300);
 		await shot('04-dst-gap', top(520));
 
-		// Every status header, each at a moment it could be true.
+		// Every status header, each at a moment it could be true. Once the scale-up is applied, only the scale-down can
+		// still change.
 		const scaledUp = { scaleUpAppliedAt: SCALE_UP_APPLIED };
+		const scaledUpSchedule = {
+			...scaledUp,
+			status: 'scaled-up',
+			actions: { ...nothingAllowed, changeScaleDown: allowed, removeScaleDown: allowed },
+		};
 		const statuses: Array<[string, Schedule, string]> = [
 			['scheduled', {}, NOW],
 			['scale-up-due', { status: 'scale-up-due', actions: { ...nothingAllowed, cancel: allowed } }, AT.upDue],
 			['scaling-up', { status: 'scaling-up', actions: nothingAllowed }, AT.scalingUp],
-			['scaled-up', {
-				...scaledUp,
-				status: 'scaled-up',
-				actions: { ...nothingAllowed, cancel: allowed, changeScaleDown: allowed, removeScaleDown: allowed },
-			}, AT.scaledUp],
+			['scaled-up', scaledUpSchedule, AT.scaledUp],
 			['scale-down-due', { ...scaledUp, status: 'scale-down-due', actions: nothingAllowed }, AT.downDue],
 			['scaling-down', { ...scaledUp, status: 'scaling-down', actions: nothingAllowed }, AT.scalingDown],
 			['done', {
@@ -561,7 +563,7 @@ async function takeScreenshots(appOrigin: string) {
 			...scaledUp,
 			status: 'failed',
 			attention: { kind: 'failed', phase: 'scale-down', message: 'Instance ins-2 did not stop.' },
-			actions: { ...nothingAllowed, cancel: allowed },
+			actions: nothingAllowed,
 		}, AT.downFailed);
 		await shot('23-banner-failed', top(420));
 		await view({ status: 'scale-up-due', actions: { ...nothingAllowed, cancel: allowed } }, AT.capacityLate);
@@ -569,28 +571,19 @@ async function takeScreenshots(appOrigin: string) {
 		await view({ status: 'scaling-up', actions: nothingAllowed }, AT.capacityLate);
 		await shot('25-banner-capacity-late-running', top(420));
 
-		const cancelDialogs: Array<[string, Schedule, string]> = [
-			['26-cancel-dialog-not-applied', {}, NOW],
-			['27-cancel-dialog-applied', {
-				...scaledUp,
-				status: 'scaled-up',
-				actions: { ...nothingAllowed, cancel: allowed, changeScaleDown: allowed, removeScaleDown: allowed },
-			}, AT.scaledUp],
-			['28-cancel-dialog-applied-no-scale-down', {
-				...scaledUp,
-				status: 'scaled-up',
-				scaleDownAt: null,
-				actions: { ...nothingAllowed, cancel: allowed, scheduleScaleDown: allowed },
-			}, AT.scaledUp],
-		];
-		for (const [name, overrides, at] of cancelDialogs) {
-			await view(overrides, at);
-			await page.getByRole('button', { name: 'Cancel schedule' }).click();
-			await page.getByRole('alertdialog').waitFor();
-			await page.waitForTimeout(300);
-			await shot(name);
-			await page.getByRole('button', { name: 'Keep schedule' }).click();
-		}
+		// A schedule can be cancelled only before its scale-up is applied; after it, removing the scale-down ends it.
+		await view({}, NOW);
+		await page.getByRole('button', { name: 'Cancel schedule' }).click();
+		await page.getByRole('alertdialog').waitFor();
+		await page.waitForTimeout(300);
+		await shot('26-cancel-dialog-not-applied');
+		await page.getByRole('button', { name: 'Keep schedule' }).click();
+		await view(scaledUpSchedule, AT.scaledUp);
+		await page.getByRole('button', { name: 'Remove scale-down' }).click();
+		await page.getByRole('alertdialog').waitFor();
+		await page.waitForTimeout(300);
+		await shot('27-remove-scale-down-scaled-up');
+		await page.getByRole('button', { name: 'Keep scale-down' }).click();
 
 		// The overview's chip and the cluster editor, while the scale-up is still to come.
 		state.schedule = schedule();
@@ -601,11 +594,38 @@ async function takeScreenshots(appOrigin: string) {
 		await page.reload();
 		await page.getByText('Scale-up scheduled ·').waitFor({ timeout: 15_000 });
 		await shot('30-overview-chip', top(300));
-		// The same scale-up holds the cluster's size in the editor.
-		await page.goto(`${appOrigin}/#/${ORG}/${CLUSTER}/edit`);
-		await page.getByText('This cluster has a scheduled scale-up.').waitFor({ timeout: 15_000 });
-		await page.waitForTimeout(300);
-		await wholePage('31-editor-size-lock');
+		// The same scale-up holds the cluster's size in the editor, and what the line says follows the schedule's phase.
+		const editor = async (
+			name: string,
+			line: string,
+			overrides: Schedule | null = null,
+			at = NOW,
+			clusterPlans = cluster.plans,
+		) => {
+			if (overrides) { state.schedule = schedule(overrides); }
+			state.clusterPlans = clusterPlans;
+			await page.clock.setFixedTime(new Date(at));
+			await page.goto(`${appOrigin}/#/${ORG}/${CLUSTER}/edit`);
+			await page.reload();
+			await page.getByText(line).waitFor({ timeout: 15_000 });
+			await page.waitForTimeout(300);
+			await wholePage(name);
+		};
+		await editor('31-editor-size-lock', 'This cluster has a scheduled scale-up.');
+		// Scaled up, the cluster runs the planned capacity.
+		await editor(
+			'32-editor-size-lock-scaled-up',
+			'This cluster has a scheduled scale-down.',
+			scaledUpSchedule,
+			AT.scaledUp,
+			schedule().regionPlans as typeof cluster.plans,
+		);
+		await editor(
+			'33-editor-size-lock-scaling',
+			'Scaling is in progress on this cluster.',
+			{ status: 'scaling-up', actions: nothingAllowed },
+			AT.scalingUp,
+		);
 
 		// The staff list, on its default view and on "Will add hosts".
 		await page.setViewportSize({ width: 1680, height: 900 });

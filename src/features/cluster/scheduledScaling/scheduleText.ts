@@ -1,4 +1,4 @@
-import { ScaleScheduleStatus } from '@/integrations/api/cluster/scaleSchedule';
+import { ScaleSchedule, ScaleScheduleStatus } from '@/integrations/api/cluster/scaleSchedule';
 
 const RATES_SENTENCE = 'The monthly rates above describe the capacity shown.';
 
@@ -49,7 +49,35 @@ export const CAPACITY_NEEDED_BY_HELP = 'Choose when you need the extra capacity.
 export const KEEP_CAPACITY_TEXT =
 	'No scale-down scheduled. The added capacity stays in place and continues to be billed until you scale down.';
 export const CANCEL_DIALOG_TITLE = 'Cancel this scaling schedule?';
-export const SIZE_LOCK_TEXT = 'This cluster has a scheduled scale-up. To change its size, edit or cancel the schedule.';
+
+/** Why an unfinished schedule holds the cluster's size, by what the schedule still lets the person change. */
+export type SizeLock = 'scale-up' | 'scale-down' | 'running' | 'held';
+
+export const SIZE_LOCK_TEXT: Record<SizeLock, string> = {
+	'scale-up': 'This cluster has a scheduled scale-up. To change its size, edit or cancel the schedule.',
+	'scale-down': 'This cluster has a scheduled scale-down. To change its size, change or remove the scale-down.',
+	'running': 'Scaling is in progress on this cluster. Its size can be changed once it finishes.',
+	'held': "This cluster's size can't be changed while its scaling schedule is unfinished.",
+};
+
+const RUNNING_STATUSES = ['scale-up-due', 'scaling-up', 'scale-down-due', 'scaling-down'];
+
+/**
+ * What an unfinished schedule leaves the person to change, from its `actions`: the schedule before its scale-up is
+ * applied, only the scale-down after, nothing while a phase runs. `null` once the schedule is over.
+ */
+export function sizeLockOf(schedule: Pick<ScaleSchedule, 'status' | 'actions'>): SizeLock | null {
+	if (isScheduleOver(schedule.status)) { return null; }
+	const { actions } = schedule;
+	if (actions.edit.allowed || actions.cancel.allowed) { return 'scale-up'; }
+	if (actions.changeScaleDown.allowed || actions.removeScaleDown.allowed) { return 'scale-down'; }
+	return RUNNING_STATUSES.includes(schedule.status) ? 'running' : 'held';
+}
+
+/** What removing the scale-down leaves: once the scale-up is applied, nothing is left for the schedule to do. */
+export function removeScaleDownText(schedule: { scaleUpAppliedAt: string | null }): string {
+	return schedule.scaleUpAppliedAt ? 'The cluster keeps its current size, and the schedule ends.' : KEEP_CAPACITY_TEXT;
+}
 
 /**
  * The capacity time passed and the scale-up isn't applied: what was missed, in the words of the Capacity needed by row

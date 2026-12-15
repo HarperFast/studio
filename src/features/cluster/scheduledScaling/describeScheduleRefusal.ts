@@ -82,7 +82,7 @@ export function describeScheduleRefusal(
 		case 'capacity-changed':
 			return at('submit', "The cluster's capacity changed since you reviewed it. Review it, then save again.");
 		case 'scale-schedule-active':
-			return at('submit', SIZE_LOCK_TEXT);
+			return at('submit', SIZE_LOCK_TEXT['scale-up']);
 		default:
 			return at(
 				(refusal.field && FIELD_CONTROLS[refusal.field]) || 'submit',

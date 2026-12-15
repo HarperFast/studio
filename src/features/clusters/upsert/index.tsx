@@ -89,7 +89,7 @@ export function UpsertCluster() {
 	const heldByWorkflow = !!currentCluster?.workflowId;
 	// Only the capacity editor of an existing cluster: the version page changes no size.
 	const sizeLockCluster = scheduledScalingEnabled && clusterId && mode !== 'version' ? currentCluster : undefined;
-	const sizeLocked = useScheduleSizeLock(sizeLockCluster);
+	const sizeLock = useScheduleSizeLock(sizeLockCluster);
 	const [storedClusterState, setStoredClusterState] = useLocalStorage<
 		| null
 		| ({
@@ -481,7 +481,7 @@ export function UpsertCluster() {
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 				sizeLock={sizeLockCluster
-					? { locked: sizeLocked, currentPlans: sizeLockCluster.plans ?? [] }
+					? { held: sizeLock, currentPlans: sizeLockCluster.plans ?? [] }
 					: undefined}
 			/>
 		</UpsertClusterLayout>

@@ -47,7 +47,7 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	useStaffPermission: () => false,
 }));
 
-import { SIZE_LOCK_TEXT } from '@/features/cluster/scheduledScaling/scheduleText';
+import { SIZE_LOCK_TEXT, SizeLock } from '@/features/cluster/scheduledScaling/scheduleText';
 import { toast } from 'sonner';
 import { ClusterForm } from './ClusterForm';
 import { UpsertClusterSchemaType } from './upsertClusterSchema';
@@ -87,12 +87,14 @@ afterEach(() => {
 
 async function mountEditor({
 	locked,
+	lock = 'scale-up',
 	values = {},
 	currentPlanId = HOBBYIST.id,
 	currentPlans = RUNS_NOW,
 	...props
 }: {
 	locked: boolean;
+	lock?: SizeLock;
 	values?: Partial<UpsertClusterSchemaType>;
 	currentPlanId?: string;
 	currentPlans?: RegionPlan[];
@@ -131,7 +133,7 @@ async function mountEditor({
 				regionLocationsDedicated={[]}
 				setSavedClusterState={() => {}}
 				startOffOnBilling={false}
-				sizeLock={{ locked: held, currentPlans }}
+				sizeLock={{ held: held ? lock : null, currentPlans }}
 				{...props}
 			/>
 		</QueryClientProvider>
@@ -154,7 +156,8 @@ function selectFor(labelText: RegExp): HTMLButtonElement {
 	return trigger as HTMLButtonElement;
 }
 
-const lockLine = () => screen.queryByText((_text, node) => node?.textContent === `${SIZE_LOCK_TEXT} View schedule`);
+const lockLine = (lock: SizeLock = 'scale-up') =>
+	screen.queryByText((_text, node) => node?.textContent === `${SIZE_LOCK_TEXT[lock]} View schedule`);
 
 function refusedForSchedule() {
 	const config = { headers: new AxiosHeaders() };
@@ -181,6 +184,12 @@ describe('ClusterForm — a scheduled scale-up holds the size', () => {
 		);
 		expect((screen.getByRole('button', { name: /Confirm Payment Details|Edit Cluster/ }) as HTMLButtonElement).disabled)
 			.toBe(true);
+	});
+
+	it('says to change or remove the scale-down once the scale-up is in place', async () => {
+		await mountEditor({ locked: true, lock: 'scale-down' });
+		expect(lockLine('scale-down')).toBeTruthy();
+		expect(selectFor(/^Region/).disabled).toBe(true);
 	});
 
 	it('leaves the editor as it was while nothing holds the size', async () => {
@@ -229,7 +238,7 @@ describe('ClusterForm — a scheduled scale-up holds the size', () => {
 		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Edit Cluster/ })));
 
 		// Back on the details, where the line sits beside the save and the controls it holds.
-		expect((await screen.findByRole('alert')).textContent).toBe(`${SIZE_LOCK_TEXT} View schedule`);
+		expect((await screen.findByRole('alert')).textContent).toBe(`${SIZE_LOCK_TEXT['scale-up']} View schedule`);
 		expect(put).toHaveBeenCalledTimes(1);
 		expect(screen.queryByText('The cluster has an active scaling schedule.')).toBeNull();
 		expect(selectFor(/Performance & Usage/).textContent).toContain('Hobbyist');

@@ -1,5 +1,59 @@
 import { describe, expect, it } from 'vitest';
-import { billingRule, cancelEffectText, capacityLateText, statusHeader } from './scheduleText';
+import {
+	billingRule,
+	cancelEffectText,
+	capacityLateText,
+	KEEP_CAPACITY_TEXT,
+	removeScaleDownText,
+	sizeLockOf,
+	statusHeader,
+} from './scheduleText';
+import { schedule } from './testFixtures';
+
+const allowed = { allowed: true, reason: null };
+const refused = { allowed: false, reason: null };
+const nothingAllowed = {
+	edit: refused,
+	cancel: refused,
+	changeScaleDown: refused,
+	removeScaleDown: refused,
+	scheduleScaleDown: refused,
+};
+
+describe('sizeLockOf', () => {
+	it('holds the size for the schedule to change while it can still be edited or cancelled', () => {
+		expect(sizeLockOf(schedule())).toBe('scale-up');
+		expect(sizeLockOf(schedule({ status: 'scale-up-due', actions: { ...nothingAllowed, cancel: allowed } }))).toBe(
+			'scale-up',
+		);
+	});
+
+	it('holds it for the scale-down once only that can change, whatever the status says', () => {
+		expect(
+			sizeLockOf(schedule({ status: 'scaled-up', actions: { ...nothingAllowed, removeScaleDown: allowed } })),
+		).toBe('scale-down');
+	});
+
+	it('holds it while a phase runs, and for any other unfinished schedule with nothing left to change', () => {
+		expect(sizeLockOf(schedule({ status: 'scaling-up', actions: nothingAllowed }))).toBe('running');
+		expect(sizeLockOf(schedule({ status: 'scale-down-due', actions: nothingAllowed }))).toBe('running');
+		expect(sizeLockOf(schedule({ status: 'failed', actions: nothingAllowed }))).toBe('held');
+	});
+
+	it('holds nothing once the schedule is over', () => {
+		expect(sizeLockOf(schedule({ status: 'done' }))).toBeNull();
+		expect(sizeLockOf(schedule({ status: 'cancelled' }))).toBeNull();
+	});
+});
+
+describe('removeScaleDownText', () => {
+	it('says the capacity stays before the scale-up, and that the schedule ends after it', () => {
+		expect(removeScaleDownText({ scaleUpAppliedAt: null })).toBe(KEEP_CAPACITY_TEXT);
+		expect(removeScaleDownText({ scaleUpAppliedAt: '2027-02-15T14:20:00.000Z' })).toBe(
+			'The cluster keeps its current size, and the schedule ends.',
+		);
+	});
+});
 
 describe('statusHeader', () => {
 	it('names a status it does not know as the control plane does, whatever the string', () => {

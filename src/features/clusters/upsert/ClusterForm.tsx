@@ -14,6 +14,7 @@ import {
 	isScheduleSizeLockRefusal,
 	ScheduleSizeLockNotice,
 } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
+import { SizeLock } from '@/features/cluster/scheduledScaling/scheduleText';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
 import { canKeepCompedPlan, onDate, paidPlanStartsAt } from '@/features/clusters/lib/grantExpiry';
@@ -113,10 +114,10 @@ interface ClusterFormProps {
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
 	/**
-	 * Scheduled scaling on, editing an existing cluster's capacity: whether its schedule holds its size, and the plans it
-	 * runs now, which a save may send again but not change.
+	 * Scheduled scaling on, editing an existing cluster's capacity: whether, and why, its schedule holds its size, and
+	 * the plans it runs now, which a save may send again but not change.
 	 */
-	sizeLock?: { locked: boolean; currentPlans: readonly RegionPlan[] };
+	sizeLock?: { held: SizeLock | null; currentPlans: readonly RegionPlan[] };
 }
 
 export function ClusterForm({
@@ -169,9 +170,9 @@ export function ClusterForm({
 	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until the read
 	// moves on (the refusal asks it to), and from then on the read decides.
 	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
-	const sizeLocked = !!sizeLock && (sizeLock.locked || sizeLockRefused);
+	const sizeLocked = !!sizeLock && (!!sizeLock.held || sizeLockRefused);
 	const sizeLockApplies = !!sizeLock;
-	const readLocked = sizeLock?.locked;
+	const readLocked = sizeLock?.held;
 	const lockReadAtRefusal = useRef(readLocked);
 	useEffect(() => {
 		if (!sizeLockRefused) {
@@ -1135,7 +1136,15 @@ export function ClusterForm({
 	const grantLabel = labelledGrant && (labelledGrant.source === 'trial' ? 'Trial' : 'Complimentary');
 	const capacityLock = sizeLocked && clusterId
 		? {
-			notice: <ScheduleSizeLockNotice organizationId={organizationId} clusterId={clusterId} alert={sizeLockRefused} />,
+			notice: (
+				<ScheduleSizeLockNotice
+					organizationId={organizationId}
+					clusterId={clusterId}
+					// A refusal the read hasn't caught up with is for a schedule just made, so one still before its scale-up.
+					lock={sizeLock!.held ?? 'scale-up'}
+					alert={sizeLockRefused}
+				/>
+			),
 			savable: sameCapacity(
 				selectedRegionPlans.map((entry) => ({
 					planId: selectedPlan?.id,
