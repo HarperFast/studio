@@ -4,10 +4,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toLocalInput } from '@/features/admin/grants/components/GrantFormModal';
 import { useMovePlanMutation } from '@/features/admin/grants/mutations/useMovePlan';
 import { grantsQueryKey } from '@/features/admin/grants/queries/getGrants';
 import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
-import { useClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
+import { getClusterInfoQueryOptions, useClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { AdminClusterGrant } from '@/integrations/api/api.patch';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,22 +20,6 @@ export interface PlanMove {
 	reason: string;
 }
 
-/** `<input type="datetime-local">` wants `YYYY-MM-DDTHH:mm` in local time, not an ISO instant. */
-function toLocalInput(iso: string | null | undefined): string {
-	if (!iso) { return ''; }
-	const at = new Date(iso);
-	if (Number.isNaN(at.getTime())) { return ''; }
-	const pad = (n: number) => String(n).padStart(2, '0');
-	return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${
-		pad(at.getMinutes())
-	}`;
-}
-
-/**
- * Move a comped or trial cluster to a different plan under a new comp. The regions and their quantities stay as they
- * are; only each region's plan changes. central-manager runs the plan change with the comp as its cover, so nothing is
- * charged, and the comp replaces the live grant only if the change goes through.
- */
 export function MovePlanModal({ open, onOpenChange, moving }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -43,13 +28,16 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 	const queryClient = useQueryClient();
 	const grant = moving?.grant ?? null;
 	const isTrial = grant?.source === 'trial';
-	const { data: cluster, isLoading: clusterLoading } = useClusterInfo(open && (grant?.clusterId ?? false));
-	const { data: plans = [] } = useQuery({ ...getPlansQueryOptions(), enabled: open });
+	const { data: cluster, isLoading: clusterLoading, isError: clusterFailed } = useClusterInfo(
+		open && (grant?.clusterId ?? false),
+	);
+	const { data: plans = [], isError: plansFailed } = useQuery({ ...getPlansQueryOptions(), enabled: open });
 	const { mutate: move, isPending } = useMovePlanMutation();
 	const inFlight = useRef(false);
 
 	const regions = cluster?.plans ?? [];
-	const [targets, setTargets] = useState<Record<string, string>>({});
+	// Keyed by row: a self-hosted cluster's rows carry no region id.
+	const [targets, setTargets] = useState<Record<number, string>>({});
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -70,38 +58,61 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 		const current = planById.get(currentPlanId);
 		if (!current) { return []; }
 		return plans
-			.filter((plan) => plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel)
+			.filter((plan) =>
+				(plan.status === 'ACTIVE' || plan.id === currentPlanId)
+				&& plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel
+			)
 			.sort((a, b) => a.planLevel - b.planLevel || a.id.localeCompare(b.id));
 	};
-	const targetFor = (regionId: string, currentPlanId: string) => targets[regionId] ?? currentPlanId;
-	const changesAPlan = regions.some((plan) => targetFor(plan.regionId ?? '', plan.planId) !== plan.planId);
+	const targetFor = (row: number, currentPlanId: string) => targets[row] ?? currentPlanId;
+	const changesAPlan = regions.some((plan, row) => targetFor(row, plan.planId) !== plan.planId);
 	const missingEnd = isTrial && !endsAt;
 	const canSubmit = !!grant?.clusterId && regions.length > 0 && changesAPlan && !missingEnd && !!reason.trim()
 		&& !isPending;
 
 	const onSubmit = () => {
 		if (!grant?.clusterId || !canSubmit || inFlight.current) { return; }
-		inFlight.current = true;
-		setRefusal(null);
-		const shape = regions.map((plan) => ({
-			planId: targetFor(plan.regionId ?? '', plan.planId),
-			regionId: plan.regionId ?? '',
+		const shape = regions.map((plan, row) => ({
+			planId: targetFor(row, plan.planId),
+			regionId: plan.regionId || null,
 			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
 		}));
 		// An untouched end is left out, so a comp-to-comp move keeps the old comp's end and its policy.
-		const end = endsAt === initialEndsAt && !isTrial
-			? {}
-			: { endsAt: endsAt ? new Date(endsAt).toISOString() : null };
+		let end = {};
+		if (endsAt !== initialEndsAt || isTrial) {
+			const at = endsAt ? new Date(endsAt) : null;
+			if (at && Number.isNaN(at.getTime())) {
+				setRefusal('The end date is not a valid date.');
+				return;
+			}
+			end = { endsAt: at ? at.toISOString() : null };
+		}
+		const clusterQueryKey = getClusterInfoQueryOptions(grant.clusterId).queryKey;
+		inFlight.current = true;
+		setRefusal(null);
 		move(
 			{ clusterId: grant.clusterId, replaceGrantId: grant.id, shape, reason: reason.trim(), ...end },
 			{
 				onSuccess: (result) => {
 					toast.success('Cluster moved to the new plan', { description: `New comp ${result.id}` });
 					void queryClient.invalidateQueries({ queryKey: grantsQueryKey });
+					void queryClient.invalidateQueries({ queryKey: clusterQueryKey });
 					onOpenChange(false);
 				},
-				// Nothing changed on a refusal; the reason stays on the form so staff can adjust and retry.
-				onError: (error) => setRefusal(describeError(error).message),
+				onError: (error) => {
+					const status = (error as { response?: { status?: number } }).response?.status;
+					if (status != null && status < 500 && status !== 408) {
+						setRefusal(describeError(error).message);
+						return;
+					}
+					// A timeout, 408 or 5xx may have moved it; the list shows whether it did.
+					void queryClient.invalidateQueries({ queryKey: grantsQueryKey });
+					void queryClient.invalidateQueries({ queryKey: clusterQueryKey });
+					toast.error('Could not confirm the cluster moved', {
+						description: 'Check the grants list before trying again.',
+					});
+					onOpenChange(false);
+				},
 				onSettled: () => {
 					inFlight.current = false;
 				},
@@ -110,7 +121,7 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 	};
 
 	return (
-		<Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>
+		<Dialog open={open} onOpenChange={(next) => (next || (!isPending && !inFlight.current)) && onOpenChange(next)}>
 			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-lg max-h-[calc(100%-2rem)] lg:max-w-lg">
 				<DialogTitle className="pr-8">Move to a different plan</DialogTitle>
 				<DialogDescription>
@@ -123,18 +134,21 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 					<div className="flex flex-col gap-2">
 						<Label>Plan per region</Label>
 						{clusterLoading && <p className="text-xs text-muted-foreground">Loading the cluster's regions…</p>}
-						{regions.map((plan) => {
+						{(clusterFailed || plansFailed) && (
+							<p className="text-xs text-destructive">Could not load the cluster's plans; close and try again.</p>
+						)}
+						{regions.map((plan, row) => {
 							const regionId = plan.regionId ?? '';
 							return (
-								<div key={regionId} className="grid grid-cols-[1fr_1fr] items-center gap-2">
+								<div key={row} className="grid grid-cols-[1fr_1fr] items-center gap-2">
 									<span className="text-sm">
 										{plan.region ?? regionId}
 										{(plan.quantity ?? 1) > 1 ? ` ×${plan.quantity}` : ''}
 										<span className="block text-xs font-light opacity-60">now {plan.planId}</span>
 									</span>
 									<Select
-										value={targetFor(regionId, plan.planId)}
-										onValueChange={(planId) => setTargets((prev) => ({ ...prev, [regionId]: planId }))}
+										value={targetFor(row, plan.planId)}
+										onValueChange={(planId) => setTargets((prev) => ({ ...prev, [row]: planId }))}
 									>
 										<SelectTrigger className="w-full" aria-label={`Plan for ${plan.region ?? regionId}`}>
 											<SelectValue />
@@ -185,7 +199,12 @@ export function MovePlanModal({ open, onOpenChange, moving }: {
 				</div>
 
 				<DialogFooter className="gap-2">
-					<Button type="button" variant="ghost" disabled={isPending} onClick={() => onOpenChange(false)}>
+					<Button
+						type="button"
+						variant="ghost"
+						disabled={isPending}
+						onClick={() => !inFlight.current && onOpenChange(false)}
+					>
 						Cancel
 					</Button>
 					<Button type="button" variant="submit" disabled={!canSubmit} onClick={onSubmit}>
