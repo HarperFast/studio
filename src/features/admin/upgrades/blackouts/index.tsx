@@ -1,4 +1,3 @@
-import { columnClass, PaddedTable, WrappedText } from '@/components/PaddedTable';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -22,6 +21,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { columnClass, ReadableTable, WrappedText } from '@/components/ui/readableTable';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
@@ -137,7 +137,7 @@ export function BlackoutsAdminPage() {
 							)
 							: (
 								<>
-									<PaddedTable aria-labelledby={headingId}>
+									<ReadableTable aria-labelledby={headingId}>
 										<TableHeader>
 											<TableRow>
 												<TableHead>Starts</TableHead>
@@ -207,7 +207,7 @@ export function BlackoutsAdminPage() {
 												);
 											})}
 										</TableBody>
-									</PaddedTable>
+									</ReadableTable>
 									<Pager label="Blackouts" paged={paged} />
 								</>
 							)}

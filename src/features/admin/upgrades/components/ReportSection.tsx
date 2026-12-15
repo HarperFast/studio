@@ -1,5 +1,5 @@
-import { columnClass, ColumnLayout, PaddedTable, WrappedText } from '@/components/PaddedTable';
 import { Button } from '@/components/ui/button';
+import { columnClass, ColumnLayout, ReadableTable, WrappedText } from '@/components/ui/readableTable';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Pager, REPORT_PAGE_SIZE, usePaged } from '@/features/admin/upgrades/components/Pager';
 import { formatUtc } from '@/features/admin/upgrades/upgradeFormat';
@@ -22,7 +22,7 @@ export function ReportTable<T>({ labelledBy, rows, columns, rowKey, offset = 0 }
 	offset?: number;
 }) {
 	return (
-		<PaddedTable aria-labelledby={labelledBy}>
+		<ReadableTable aria-labelledby={labelledBy}>
 			<TableHeader>
 				<TableRow>
 					{columns.map((column) => (
@@ -45,7 +45,7 @@ export function ReportTable<T>({ labelledBy, rows, columns, rowKey, offset = 0 }
 					</TableRow>
 				))}
 			</TableBody>
-		</PaddedTable>
+		</ReadableTable>
 	);
 }
 
@@ -77,10 +77,12 @@ export function ReportSection<T>({
 }) {
 	const headingId = useId();
 	const paged = usePaged(rows, pageSize, view);
+	// The table's scroll region is the landmark, named by the heading; a region around it with that name too would be a
+	// second landmark of the same name.
 	return (
-		<section id={id} aria-labelledby={headingId} tabIndex={-1} className="scroll-mt-32 space-y-2 outline-none">
+		<section id={id} className="scroll-mt-32 space-y-2">
 			<div className="flex flex-wrap items-end justify-between gap-2">
-				<h3 id={headingId} className="text-base font-medium">
+				<h3 id={headingId} tabIndex={-1} className="text-base font-medium outline-none">
 					{title}
 					{window && (
 						<>

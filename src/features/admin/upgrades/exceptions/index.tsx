@@ -1,4 +1,3 @@
-import { columnClass, PaddedTable, WrappedText } from '@/components/PaddedTable';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -23,6 +22,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
+import { columnClass, ReadableTable, WrappedText } from '@/components/ui/readableTable';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -237,7 +237,7 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 	onAction: (editing: Editing) => void;
 }) {
 	return (
-		<PaddedTable aria-labelledby={labelledBy}>
+		<ReadableTable aria-labelledby={labelledBy}>
 			<TableHeader>
 				<TableRow>
 					<TableHead>Covers</TableHead>
@@ -333,7 +333,7 @@ function ExceptionsTable({ labelledBy, exceptions, isOverdue, editable, onAction
 					</TableRow>
 				))}
 			</TableBody>
-		</PaddedTable>
+		</ReadableTable>
 	);
 }
 

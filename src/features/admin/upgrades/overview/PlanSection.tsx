@@ -1,6 +1,6 @@
-import { columnClass, PaddedTable, WrappedText } from '@/components/PaddedTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { columnClass, ReadableTable, WrappedText } from '@/components/ui/readableTable';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
@@ -144,7 +144,7 @@ export function PlanSection({ month, onMonth, focusSkipped, onFocused }: {
 	useEffect(() => {
 		const section = focusSkipped && plan?.month === focusSkipped ? document.getElementById('plan-skipped') : null;
 		if (!section) { return; }
-		section.focus();
+		section.querySelector<HTMLElement>('h3')?.focus();
 		section.scrollIntoView?.({ block: 'start' });
 		onFocused();
 	});
@@ -349,7 +349,7 @@ function CyclesTable({ cycles, window, month, now }: {
 	const paged = usePaged(shown, REPORT_PAGE_SIZE, `${month}:${view}`);
 	const finished = cycles.filter((cycle) => FINISHED_CYCLES.has(cycle.status)).length;
 	return (
-		<section aria-labelledby={headingId} className="space-y-2">
+		<section className="space-y-2">
 			<div className="flex flex-wrap items-end justify-between gap-2">
 				<h3 id={headingId} className="text-base font-medium">
 					Cycles · <span className="font-normal text-muted-foreground">{window}</span>{' '}
@@ -381,7 +381,7 @@ function CyclesTable({ cycles, window, month, now }: {
 				)
 				: (
 					<>
-						<PaddedTable aria-labelledby={headingId}>
+						<ReadableTable aria-labelledby={headingId}>
 							<TableHeader>
 								<TableRow>
 									<TableHead>Cycle</TableHead>
@@ -467,7 +467,7 @@ function CyclesTable({ cycles, window, month, now }: {
 									);
 								})}
 							</TableBody>
-						</PaddedTable>
+						</ReadableTable>
 						<Pager label="Cycles" paged={paged} />
 					</>
 				)}
@@ -484,7 +484,7 @@ function CycleDetail({ cycle }: { cycle: UpgradeCycle }) {
 	return (
 		<div className="space-y-3 py-2 text-sm">
 			<h4 id={headingId} className="font-medium">Cluster upgrades of {cycle.id}</h4>
-			<PaddedTable aria-labelledby={headingId}>
+			<ReadableTable aria-labelledby={headingId}>
 				<TableHeader>
 					<TableRow>
 						<TableHead>Cluster</TableHead>
@@ -520,7 +520,7 @@ function CycleDetail({ cycle }: { cycle: UpgradeCycle }) {
 						</TableRow>
 					))}
 				</TableBody>
-			</PaddedTable>
+			</ReadableTable>
 			<Pager label={`Cluster upgrades of ${cycle.id}`} paged={paged} />
 			{(cycle.steps?.length ?? 0) > 0 && (
 				<details>

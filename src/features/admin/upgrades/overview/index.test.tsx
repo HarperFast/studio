@@ -151,6 +151,10 @@ function renderPage() {
 	return queryClient;
 }
 
+/** A report found by its heading: the section around it holds the description, the table and the pager. */
+const report = async (name: RegExp) => (await screen.findByRole('heading', { name })).closest('section')!;
+const queryReport = (name: RegExp) => screen.queryByRole('heading', { name })?.closest('section') ?? null;
+
 describe('UpgradesOverview', () => {
 	it('says so, and shows nothing else, where central manager does not serve the routes', async () => {
 		settingsAnswer = () => Promise.reject(refusal(404, 'Not found'));
@@ -167,27 +171,27 @@ describe('UpgradesOverview', () => {
 			.toBeTruthy();
 		expect(screen.getByText('Window opens')).toBeTruthy();
 
-		const due = await screen.findByRole('region', { name: /^Due/ });
+		const due = await report(/^Due/);
 		expect(within(due).getByText('clu-stage')).toBeTruthy();
 		expect(within(due).getByText('outside the window')).toBeTruthy();
 		expect(within(due).getByText('2026-12-08 15:00 UTC')).toBeTruthy();
 
-		const skipped = screen.getByRole('region', { name: /^Skipped ·/ });
+		const skipped = await report(/^Skipped ·/);
 		expect(within(skipped).getByText('clu-held')).toBeTruthy();
 		expect(within(skipped).getByRole('link', { name: 'uex-1' }).getAttribute('href')).toBe(
 			'/admin/upgrades/exceptions?exception=uex-1',
 		);
 
-		const behind = await screen.findByRole('region', { name: /^Below minimum version/ });
+		const behind = await report(/^Below minimum version/);
 		expect(within(behind).getByText('clu-old')).toBeTruthy();
 		expect(within(behind).getByText('5.2.0')).toBeTruthy();
-		const dead = screen.getByRole('region', { name: /^Notice delivery failed/ });
+		const dead = await report(/^Notice delivery failed/);
 		expect(within(dead).getByText('550')).toBeTruthy();
 	});
 
 	it('opens a cycle to show each cluster and why one was left out', async () => {
 		renderPage();
-		const cycles = await screen.findByRole('region', { name: /^Cycles/ });
+		const cycles = await report(/^Cycles/);
 		const open = within(cycles).getByRole('button', { name: 'Show the 2 cluster upgrades of org-1:2026-12' });
 		expect(open.textContent).toBe('1 due, 1 skipped');
 		fireEvent.click(open);
@@ -199,7 +203,7 @@ describe('UpgradesOverview', () => {
 	it('leaves the status report out, quietly, where central manager does not serve it yet', async () => {
 		statusAnswer = () => Promise.reject(refusal(404, 'Report not found'));
 		renderPage();
-		expect(await screen.findByRole('region', { name: /^Due/ })).toBeTruthy();
+		expect(await report(/^Due/)).toBeTruthy();
 		await waitFor(() => expect(get).toHaveBeenCalledWith('/Admin/Upgrade/status', expect.anything()));
 		await act(async () => {});
 		expect(screen.queryByRole('heading', { name: 'Status' })).toBeNull();
@@ -303,10 +307,10 @@ describe('UpgradesOverview', () => {
 
 	it('shows no rows of the last month while the next one loads', async () => {
 		renderPage();
-		expect(await screen.findByRole('region', { name: /^Due/ })).toBeTruthy();
+		expect(await report(/^Due/)).toBeTruthy();
 		planAnswer = () => new Promise(() => undefined);
 		fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
-		expect(screen.queryByRole('region', { name: /^Due/ })).toBeNull();
+		expect(queryReport(/^Due/)).toBeNull();
 		expect(get).toHaveBeenCalledWith(
 			expect.stringMatching(/^\/Admin\/Upgrade\/plan\?month=\d{4}-\d{2}$/),
 			expect.anything(),
@@ -315,7 +319,7 @@ describe('UpgradesOverview', () => {
 
 	it('says when a refresh failed instead of passing old data off as current', async () => {
 		const queryClient = renderPage();
-		expect(await screen.findByRole('region', { name: /^Due/ })).toBeTruthy();
+		expect(await report(/^Due/)).toBeTruthy();
 		planAnswer = () => Promise.reject(refusal(503, 'Service unavailable'));
 		await act(async () => {
 			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'plan'] });
@@ -371,24 +375,24 @@ describe('UpgradesOverview', () => {
 		planAnswer = async () => ({ data: { ...PLAN, month: '1999-01' } });
 		renderPage();
 		expect(await screen.findByText(/Central manager answered with the plan for 1999-01/)).toBeTruthy();
-		expect(screen.queryByRole('region', { name: /^Due/ })).toBeNull();
+		expect(queryReport(/^Due/)).toBeNull();
 	});
 
 	it('stops showing a loaded report once central manager refuses the account', async () => {
 		const queryClient = renderPage();
-		expect(await screen.findByRole('region', { name: /^Below minimum version/ })).toBeTruthy();
+		expect(await report(/^Below minimum version/)).toBeTruthy();
 		statusAnswer = () => Promise.reject(refusal(403, 'Forbidden'));
 		await act(async () => {
 			await queryClient.refetchQueries({ queryKey: ['fabric-admin', 'upgrades', 'status'] });
 		});
 		expect(await screen.findByText(/Couldn't load the status report. This needs upgrade:read./)).toBeTruthy();
-		expect(screen.queryByRole('region', { name: /^Below minimum version/ })).toBeNull();
+		expect(queryReport(/^Below minimum version/)).toBeNull();
 	});
 
 	it('shows a later failure of a status report it had found missing', async () => {
 		statusAnswer = () => Promise.reject(refusal(404, 'Report not found'));
 		const queryClient = renderPage();
-		await screen.findByRole('region', { name: /^Due/ });
+		await report(/^Due/);
 		await waitFor(() => expect(get).toHaveBeenCalledWith('/Admin/Upgrade/status', expect.anything()));
 		statusAnswer = () => Promise.reject(refusal(503, 'Service unavailable'));
 		await act(async () => {
@@ -496,7 +500,7 @@ describe('UpgradesOverview', () => {
 				})
 				: Promise.reject(new Error(`unexpected GET ${url}`));
 		renderPage();
-		const due = await screen.findByRole('region', { name: /^Due/ });
+		const due = await report(/^Due/);
 		expect(within(due).getByText(/Only clusters whose cycle has reached its stage step/)).toBeTruthy();
 		expect(await within(due).findByText('Not due yet: scheduled for 2099-01-02 15:00 UTC.')).toBeTruthy();
 		const [, stage, production] = within(due).getAllByRole('row');
@@ -525,7 +529,7 @@ describe('UpgradesOverview', () => {
 			},
 		});
 		renderPage();
-		const due = await screen.findByRole('region', { name: /^Due/ });
+		const due = await report(/^Due/);
 		expect(within(due).getByText('1–10 of 30')).toBeTruthy();
 		expect(within(due).getAllByRole('row')).toHaveLength(11);
 		fireEvent.click(within(due).getByRole('button', { name: 'Next' }));
@@ -534,7 +538,7 @@ describe('UpgradesOverview', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
 		await screen.findByRole('heading', { name: /^Plan for / });
 		fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
-		const back = await screen.findByRole('region', { name: /^Due/ });
+		const back = await report(/^Due/);
 		expect(await within(back).findByText('clu-00')).toBeTruthy();
 	});
 
@@ -564,7 +568,7 @@ describe('UpgradesOverview', () => {
 			},
 		});
 		renderPage();
-		const cycles = await screen.findByRole('region', { name: /^Cycles/ });
+		const cycles = await report(/^Cycles/);
 		expect(within(cycles).queryByText('emergency')).toBeNull();
 		fireEvent.click(within(cycles).getByRole('button', { name: 'Done or skipped (1)' }));
 		const row = within(cycles).getAllByRole('row')[1];
@@ -657,7 +661,7 @@ describe('UpgradesOverview', () => {
 				})
 				: Promise.reject(new Error(`unexpected GET ${url}`));
 		renderPage();
-		const due = await screen.findByRole('region', { name: /^Due/ });
+		const due = await report(/^Due/);
 		expect(await within(due).findByText('acme-prod')).toBeTruthy();
 		expect(within(due).getByText('Not due yet: scheduled for 2099-01-05 15:00 UTC.')).toBeTruthy();
 		expect(await within(due).findByText(/Its stage cluster, as last read/)).toBeTruthy();
@@ -673,7 +677,7 @@ describe('UpgradesOverview', () => {
 			},
 		});
 		renderPage();
-		const skipped = await screen.findByRole('region', { name: /^Skipped ·/ });
+		const skipped = await report(/^Skipped ·/);
 		expect(within(skipped).getByText('503')).toBeTruthy();
 	});
 
@@ -704,9 +708,9 @@ describe('UpgradesOverview', () => {
 			},
 		});
 		renderPage();
-		const behind = await screen.findByRole('region', { name: /^Below minimum version/ });
+		const behind = await report(/^Below minimum version/);
 		expect(within(behind).getAllByRole('row')).toHaveLength(2);
 		expect(within(behind).getByText('clu-old')).toBeTruthy();
-		expect(within(screen.getByRole('region', { name: /^Notice delivery failed/ })).getByText('550')).toBeTruthy();
+		expect(within(await report(/^Notice delivery failed/)).getByText('550')).toBeTruthy();
 	});
 });

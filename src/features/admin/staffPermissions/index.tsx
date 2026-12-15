@@ -1,4 +1,3 @@
-import { columnClass, PaddedTable } from '@/components/PaddedTable';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -20,6 +19,7 @@ import {
 	DialogTitle,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import { columnClass, ReadableTable } from '@/components/ui/readableTable';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -125,7 +125,7 @@ export function StaffPermissionsAdminPage() {
 							? <p className="text-sm text-muted-foreground">No staff account holds a granted permission.</p>
 							: (
 								<>
-									<PaddedTable aria-labelledby={headingId}>
+									<ReadableTable aria-labelledby={headingId}>
 										<TableHeader>
 											<TableRow>
 												<TableHead>Account</TableHead>
@@ -172,7 +172,7 @@ export function StaffPermissionsAdminPage() {
 												</TableRow>
 											))}
 										</TableBody>
-									</PaddedTable>
+									</ReadableTable>
 									<Pager label="Grants" paged={paged} />
 								</>
 							)}

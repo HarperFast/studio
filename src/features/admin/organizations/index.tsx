@@ -1,6 +1,6 @@
-import { columnClass, PaddedTable } from '@/components/PaddedTable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { columnClass, ReadableTable } from '@/components/ui/readableTable';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
@@ -86,7 +86,7 @@ export function OrganizationsAdminIndex() {
 									{isPlaceholderData && (
 										<p role="status" className="mb-2 text-sm text-muted-foreground">Loading the next page…</p>
 									)}
-									<PaddedTable aria-labelledby={headingId}>
+									<ReadableTable aria-labelledby={headingId}>
 										<TableHeader>
 											<TableRow>
 												<TableHead>Organization</TableHead>
@@ -112,7 +112,7 @@ export function OrganizationsAdminIndex() {
 												</TableRow>
 											))}
 										</TableBody>
-									</PaddedTable>
+									</ReadableTable>
 								</div>
 							)}
 						<div className="flex items-center gap-2">

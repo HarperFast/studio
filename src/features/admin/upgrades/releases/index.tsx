@@ -1,7 +1,7 @@
-import { columnClass, PaddedTable, WrappedText } from '@/components/PaddedTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { columnClass, ReadableTable, WrappedText } from '@/components/ui/readableTable';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
@@ -151,7 +151,7 @@ export function ReleasesAdminPage() {
 							)
 							: (
 								<>
-									<PaddedTable aria-labelledby={headingId}>
+									<ReadableTable aria-labelledby={headingId}>
 										<TableHeader>
 											<TableRow>
 												<TableHead>Version</TableHead>
@@ -268,7 +268,7 @@ export function ReleasesAdminPage() {
 												</TableRow>
 											))}
 										</TableBody>
-									</PaddedTable>
+									</ReadableTable>
 									<Pager label="Releases" paged={paged} />
 								</>
 							)}
