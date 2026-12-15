@@ -23,7 +23,7 @@ import { allClusterInstancesSettled } from './allInstancesRunning';
 import { latestClusterWorkflowQueryOptions } from './queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
 
-const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
+const ENDED = ['SUCCEEDED', 'UNDONE', 'ABANDONED'];
 
 export function Scaling() {
 	const { clusterId }: { organizationId: string; clusterId: string } = useParams({ strict: false });
@@ -56,12 +56,10 @@ export function Scaling() {
 		...latestClusterWorkflowQueryOptions(clusterId, heldBy),
 		enabled: !!cluster,
 	});
-	// The update this page was opened for, when the form passed its id; else whichever the cluster had last. A read
-	// in flight may still be the one before it.
-	const workflow = latest && !readingWorkflow && (!startedWorkflowId || latest.id === startedWorkflowId)
-		? latest
-		: undefined;
-	const awaitingWorkflow = !!heldBy || (!!startedWorkflowId && readingWorkflow);
+	// The update this page was opened for, when the form passed its id; else whichever the cluster had last.
+	const workflow = latest && (!startedWorkflowId || latest.id === startedWorkflowId) ? latest : undefined;
+	// The workflow read can land before the cluster read that shows the hold, so its own status counts too.
+	const awaitingWorkflow = !!heldBy || (workflow ? !ENDED.includes(workflow.status) : readingWorkflow);
 	// Not RUNNING alone: a trial->paid conversion reaches RUNNING before the server applies the plan,
 	// and a scale-up reaches it while new members are still cloning.
 	const updateIsDone = useMemo(
@@ -95,7 +93,7 @@ export function Scaling() {
 	}
 
 	// The cluster reads the same after an undone update as after a finished one, so a missing answer is not a success.
-	if (!heldBy && startedWorkflowId && workflowUnread && !readingWorkflow) {
+	if (!heldBy && !workflow && workflowUnread && !readingWorkflow) {
 		return (
 			<ClusterContentWithSubNavMenu className="flex justify-center">
 				<div className="center w-2xl flex flex-col gap-4 items-center">
@@ -113,7 +111,27 @@ export function Scaling() {
 		);
 	}
 
-	if (!heldBy && workflow?.type === 'UPDATE_HARPER_VERSION' && ENDED_UNFINISHED.includes(workflow.status)) {
+	// Staff can stop an update before or after its changes applied, and the read doesn't say which.
+	if (!heldBy && workflow?.status === 'ABANDONED') {
+		return (
+			<ClusterContentWithSubNavMenu className="flex justify-center">
+				<div className="center w-2xl flex flex-col gap-4 items-center">
+					<CloudAlertIcon className="w-24 h-24" />
+					<h1 className="text-xl text-center">Your cluster's update was stopped</h1>
+					<p>
+						Our team stopped this update before it finished. Check the instances and the cluster's plans, and contact us
+						if they aren't what you expect.
+					</p>
+					<ContactUs />
+					<Link to={`/${cluster.organizationId}/${cluster.id}/instances`}>
+						<Button type="button" variant="positiveOutline">View Instances</Button>
+					</Link>
+				</div>
+			</ClusterContentWithSubNavMenu>
+		);
+	}
+
+	if (!heldBy && workflow?.type === 'UPDATE_HARPER_VERSION' && workflow.status === 'UNDONE') {
 		return (
 			<ClusterContentWithSubNavMenu className="flex justify-center">
 				<div className="center w-2xl flex flex-col gap-4 items-center">

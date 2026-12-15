@@ -62,10 +62,7 @@ export function refusedDeploymentMove(
 	return !target || !reachableDeploymentTypes(current.deploymentType, regionSetFrozen).includes(target);
 }
 
-/**
- * Central manager's reading of a lower plan: by level within one hosting type, by price across them. It takes one
- * only when every instance's data fits, and charges the lower price from the next renewal.
- */
+/** Central manager's reading of a lower plan: by level within one hosting type, by price across them. */
 export function isSmallerPlan(
 	currentPlans: readonly Pick<SchemaPlan, 'deploymentType' | 'planLevel' | 'priceUsd'>[] | undefined,
 	plan: Pick<SchemaPlan, 'deploymentType' | 'planLevel' | 'priceUsd'> | undefined,
