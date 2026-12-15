@@ -48,6 +48,7 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 }));
 
 import { SIZE_LOCK_TEXT, SizeLock } from '@/features/cluster/scheduledScaling/scheduleText';
+import { nextObservationStamp } from '@/lib/restart/restartTracker';
 import { toast } from 'sonner';
 import { ClusterForm } from './ClusterForm';
 import { UpsertClusterSchemaType } from './upsertClusterSchema';
@@ -100,7 +101,7 @@ async function mountEditor({
 	currentPlans?: RegionPlan[];
 } & Partial<Parameters<typeof ClusterForm>[0]>) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	let answers = 1;
+	let answeredAt = nextObservationStamp();
 	const editor = (held: boolean) => (
 		<QueryClientProvider client={queryClient}>
 			<ClusterForm
@@ -134,7 +135,7 @@ async function mountEditor({
 				regionLocationsDedicated={[]}
 				setSavedClusterState={() => {}}
 				startOffOnBilling={false}
-				sizeLock={{ held: held ? lock : null, answers, currentPlans }}
+				sizeLock={{ held: held ? lock : null, answeredAt, currentPlans }}
 				{...props}
 			/>
 		</QueryClientProvider>
@@ -142,9 +143,9 @@ async function mountEditor({
 	const { rerender } = render(editor(locked));
 	await act(() => null);
 	await act(() => null);
-	/** A newer schedule read answered: it shows, or doesn't show, an unfinished schedule. */
-	return async (held: boolean) => {
-		answers += 1;
+	/** The schedule read answered a request made `asked` (now, by default): it shows, or doesn't, an unfinished one. */
+	return async (held: boolean, asked = nextObservationStamp()) => {
+		answeredAt = asked;
 		rerender(editor(held));
 		await act(() => null);
 	};
@@ -248,7 +249,21 @@ describe('ClusterForm — a scheduled scale-up holds the size', () => {
 		expect((screen.getByRole('button', { name: /Confirm Payment Details/ }) as HTMLButtonElement).disabled).toBe(true);
 	});
 
-	it('lets a read newer than the refusal decide, even one that shows no schedule at all', async () => {
+	it('holds a refused size against an answer to a read asked before the refusal', async () => {
+		put.mockRejectedValue(refusedForSchedule());
+		const readMovesOn = await mountEditor({ locked: false, ...ON_TRIAL });
+		const askedBefore = nextObservationStamp();
+		await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));
+		await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Edit Cluster/ })));
+		await screen.findByRole('alert');
+
+		await readMovesOn(false, askedBefore);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.getByRole('alert')).toBeTruthy();
+		expect(selectFor(/^Region/).disabled).toBe(true);
+	});
+
+	it('lets a read asked after the refusal decide, even one that shows no schedule at all', async () => {
 		put.mockRejectedValue(refusedForSchedule());
 		const readMovesOn = await mountEditor({ locked: false, ...ON_TRIAL });
 		await act(async () => fireEvent.click(screen.getByRole('button', { name: /Confirm Payment Details/ })));

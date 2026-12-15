@@ -12,7 +12,6 @@ import {
 import { scaleScheduleQueryKey } from '@/features/cluster/scheduledScaling/queries';
 import {
 	isScheduleSizeLockRefusal,
-	scheduleReadAnswers,
 	ScheduleSizeLockNotice,
 } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { SizeLock } from '@/features/cluster/scheduledScaling/scheduleText';
@@ -41,6 +40,7 @@ import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/org
 import { sortByField } from '@/lib/arrays/sort/byField';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
+import { nextObservationStamp } from '@/lib/restart/restartTracker';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
 import { stringsShareAPrefix } from '@/lib/string/stringsShareAPrefix';
 import { toKebabCase } from '@/lib/string/to-kebab-case';
@@ -118,7 +118,7 @@ interface ClusterFormProps {
 	 * Scheduled scaling on, editing an existing cluster's capacity: whether, and why, its schedule holds its size, and
 	 * the plans it runs now, which a save may send again but not change.
 	 */
-	sizeLock?: { held: SizeLock | null; answers: number; currentPlans: readonly RegionPlan[] };
+	sizeLock?: { held: SizeLock | null; answeredAt: number; currentPlans: readonly RegionPlan[] };
 }
 
 export function ClusterForm({
@@ -169,17 +169,15 @@ export function ClusterForm({
 		reset: forgetEditFailure,
 	} = useEditClusterMutation();
 	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until the read
-	// answers again after the refusal (the refusal asks it to), and from then on the read decides.
+	// answers a request made after the refusal (which asks for one), and from then on the read decides.
 	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
 	const sizeLocked = !!sizeLock && (!!sizeLock.held || sizeLockRefused);
 	const sizeLockApplies = !!sizeLock;
-	const scheduleAnswers = sizeLock?.answers ?? 0;
-	const scheduleAnswersNow = useRef(scheduleAnswers);
-	scheduleAnswersNow.current = scheduleAnswers;
-	const scheduleAnswersAtRefusal = useRef(0);
+	const scheduleAnsweredAt = sizeLock?.answeredAt ?? 0;
+	const sizeLockRefusedAt = useRef(Infinity);
 	useEffect(() => {
-		if (sizeLockRefused && scheduleAnswers > scheduleAnswersAtRefusal.current) { forgetEditFailure(); }
-	}, [forgetEditFailure, scheduleAnswers, sizeLockRefused]);
+		if (sizeLockRefused && scheduleAnsweredAt > sizeLockRefusedAt.current) { forgetEditFailure(); }
+	}, [forgetEditFailure, scheduleAnsweredAt, sizeLockRefused]);
 	const editFailure = editError && !sizeLockRefused ? describeError(editError).message : undefined;
 	// Read after the save's own validation awaits, so a lock that arrived meanwhile still holds; billing sends too.
 	const heldPlans = useRef<readonly RegionPlan[] | null>(null);
@@ -1046,11 +1044,7 @@ export function ClusterForm({
 						// Explained beside the details' save, with the capacity controls it holds.
 						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
 							const scheduleKey = scaleScheduleQueryKey(clusterId);
-							// An answer already in the cache but not yet rendered came before the refusal too.
-							scheduleAnswersAtRefusal.current = Math.max(
-								scheduleAnswersNow.current,
-								scheduleReadAnswers(queryClient.getQueryState(scheduleKey)),
-							);
+							sizeLockRefusedAt.current = nextObservationStamp();
 							setConfirmingPaymentDetails(false);
 							// A read already on its way may have left before the refusal, and with nothing cached a refetch
 							// would join it: it is dropped, so the answer that releases the hold was asked for after.

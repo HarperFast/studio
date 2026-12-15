@@ -32,6 +32,9 @@ function stamp<T>(value: T, at: number): T {
 
 const stampOf = (value: unknown) => value && typeof value === 'object' ? askedAt.get(value) ?? -Infinity : -Infinity;
 
+/** When the read or write that produced this answer (a read, or its error) was asked for; `-Infinity` if unknown. */
+export const answerAskedAt = stampOf;
+
 async function readSchedule(clusterId: string): Promise<ScaleScheduleRead> {
 	const at = nextObservationStamp();
 	try {
