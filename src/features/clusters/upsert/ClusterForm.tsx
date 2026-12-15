@@ -12,6 +12,7 @@ import {
 import { scaleScheduleQueryKey } from '@/features/cluster/scheduledScaling/queries';
 import {
 	isScheduleSizeLockRefusal,
+	scheduleReadAnswers,
 	ScheduleSizeLockNotice,
 } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { SizeLock } from '@/features/cluster/scheduledScaling/scheduleText';
@@ -1046,8 +1047,10 @@ export function ClusterForm({
 						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
 							const scheduleKey = scaleScheduleQueryKey(clusterId);
 							// An answer already in the cache but not yet rendered came before the refusal too.
-							const cached = queryClient.getQueryState(scheduleKey);
-							scheduleAnswersAtRefusal.current = Math.max(scheduleAnswersNow.current, cached?.dataUpdateCount ?? 0);
+							scheduleAnswersAtRefusal.current = Math.max(
+								scheduleAnswersNow.current,
+								scheduleReadAnswers(queryClient.getQueryState(scheduleKey)),
+							);
 							setConfirmingPaymentDetails(false);
 							// A read already on its way may have left before the refusal, and with nothing cached a refetch
 							// would join it: it is dropped, so the answer that releases the hold was asked for after.
