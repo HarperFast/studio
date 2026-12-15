@@ -68,6 +68,14 @@ const catalog = [
 		instanceCount: 4,
 		purchasedBlockMultiplier: 2,
 	},
+	// The same size as the tier above at another latency, as region admin allows: the form tells the two apart.
+	{
+		id: 'us-lower-b',
+		region: 'US East',
+		latencyDescription: '60ms, medium distribution',
+		instanceCount: 4,
+		purchasedBlockMultiplier: 2,
+	},
 	{
 		id: 'us-lowest',
 		region: 'US East',
