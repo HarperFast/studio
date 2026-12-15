@@ -18,12 +18,13 @@ import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from '@tanstack/react-router';
 import { LoaderCircleIcon, PauseCircleIcon, TriangleAlertIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 const CLUSTER_POLL_MS = 10_000;
 /** Ended upgrades worth offering again: central manager rolled back what hadn't finished. */
 const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
 const ENDED = ['SUCCEEDED', ...ENDED_UNFINISHED];
+const NONE: string[] = [];
 const dismissedKey = (clusterId: string | undefined) => `studio.dismissedClusterUpdate.${clusterId ?? ''}`;
 
 const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
@@ -61,13 +62,23 @@ export function ClusterWorkflowNotice(
 		// Staff read a held workflow from Admin. With nothing holding the cluster, the last one says how it ended.
 		enabled: !!clusterId && (!held || !canReadWorkflows),
 	});
-	// Polled too while a domain change's failed instances may still be recovering, or the notice would outlive them.
-	const domainsMissed = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
-		&& latest.failedInstanceIds.length > 0;
+	const missedIds = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
+		? latest.failedInstanceIds
+		: NONE;
+	// Polled too while an instance a domain change missed is still failed, or the notice would outlive its repair.
+	const [watchingRepair, setWatchingRepair] = useState(false);
 	const { data: cluster } = useQuery({
-		...getClusterInfoQueryOptions(clusterId, held || domainsMissed ? CLUSTER_POLL_MS : false),
+		...getClusterInfoQueryOptions(clusterId, held || watchingRepair ? CLUSTER_POLL_MS : false),
 		enabled: !!clusterId,
 	});
+	const stillFailed = useMemo(
+		() =>
+			missedIds.filter((id) =>
+				cluster?.instances?.some((instance) => instance?.id === id && instance.status === 'FAILED')
+			),
+		[missedIds, cluster?.instances],
+	);
+	useEffect(() => setWatchingRepair(stillFailed.length > 0), [stillFailed.length]);
 	const { organizationId } = useParams({ strict: false }) as { organizationId?: string };
 	const lagging = !held && !!cluster && !!detectPartialUpgrade(cluster.instances ?? []);
 	// Versions pinned to the organization decide whether the lagging instances have a known target, as on the Version
@@ -89,18 +100,14 @@ export function ClusterWorkflowNotice(
 		enabled: !!clusterId && held && canReadWorkflows,
 	});
 	const onScalingPage = useLocation({ select: (location) => location.pathname.endsWith('/scaling') });
-	const [dismissed, setDismissed] = useState(() => readDismissed(clusterId));
+	const [, setDismissals] = useState(0);
+	const dismissed = readDismissed(clusterId);
 	const instanceName = (id: string) => cluster?.instances?.find((instance) => instance?.id === id)?.name ?? id;
 
 	if (!clusterId) {
 		return null;
 	}
 	if (!held) {
-		const stillFailed = latest && domainsMissed
-			? latest.failedInstanceIds.filter((id) =>
-				cluster?.instances?.some((instance) => instance?.id === id && instance.status === 'FAILED')
-			)
-			: [];
 		if (latest && stillFailed.length) {
 			return (
 				<div className={className}>
@@ -119,9 +126,9 @@ export function ClusterWorkflowNotice(
 				try {
 					window.localStorage.setItem(dismissedKey(clusterId), latest.id);
 				} catch {
-					// Dismissed for this visit only.
+					return;
 				}
-				setDismissed(latest.id);
+				setDismissals((count) => count + 1);
 			};
 			return (
 				<div className={className}>

@@ -405,6 +405,25 @@ describe('ClusterWorkflowNotice', () => {
 			expect(window.localStorage.getItem('studio.dismissedClusterUpdate.clu-1')).toBe('wf-1');
 		});
 
+		it('reads the dismissal of the cluster it is showing, not of the one it mounted with', async () => {
+			window.localStorage.setItem('studio.dismissedClusterUpdate.clu-1', 'wf-1');
+			customerSees(undone, { heldBy: null, clusterInstances: running });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(
+				<QueryClientProvider client={client}>
+					<ClusterWorkflowNotice workflowId={null} />
+				</QueryClientProvider>,
+			);
+			view.rerender(
+				<QueryClientProvider client={client}>
+					<ClusterWorkflowNotice clusterId="clu-1" workflowId={null} />
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(mockedGet.mock.calls.some(([url]) => isCustomerRead(url))).toBe(true));
+			await act(async () => {});
+			expect(view.container.textContent).toBe('');
+		});
+
 		it('leaves it to the Scaling page while that is open', async () => {
 			location.pathname = '/org-1/clu-1/scaling';
 			customerSees(undone, { heldBy: null, clusterInstances: running });

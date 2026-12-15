@@ -295,6 +295,33 @@ describe('Scaling an update central manager runs in the background', () => {
 		expect(screen.queryByText('All done!')).toBeNull();
 	});
 
+	it('is not done while the update it was opened for still runs, before the cluster shows the hold', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		lastWorkflow = scale('RUNNING');
+		mount();
+		await waitFor(() => screen.getByText('Here we go!'));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('does not call it done when the last outcome can’t be read, whatever opened the page', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		workflowReadFails = true;
+		mount();
+		await waitFor(() => screen.getByText("We couldn't check how your update ended"));
+	});
+
+	it.each(['SCALE_CLUSTER', 'UPDATE_HARPER_VERSION'])('says our team stopped an abandoned %s job', async (type) => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		lastWorkflow = { ...scale('ABANDONED'), type };
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update was stopped"));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
 	it('says an upgrade that was undone didn’t finish, and points at Version', async () => {
 		clusterStatus = 'RUNNING';
 		clusterInstances = settled;
