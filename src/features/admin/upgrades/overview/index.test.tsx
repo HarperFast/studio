@@ -800,7 +800,7 @@ describe('UpgradesOverview: reasons, holds and names', () => {
 
 	it('tells a start that was interrupted from one still to come', async () => {
 		planAnswer = planWith([
-			due('clu-gone', { scheduledAt: '2026-01-05T15:00:00.000Z' }),
+			due('clu-gone', { scheduledAt: '2026-01-05T15:00:00.000Z', waitReason: 'Queued behind another start.' }),
 			due('clu-next', { scheduledAt: '2026-01-05T15:00:00.000Z' }),
 		]);
 		statusAnswer = async () => ({
@@ -911,6 +911,12 @@ describe('UpgradesOverview: reasons, holds and names', () => {
 					pins: 'five',
 					steps: 'none',
 					upgrades: [null, due('clu-ok'), due('clu-epoch', { scheduledAt: 4102444800000, toVersion: { v: 5 } })],
+				}, {
+					id: 'org-2:2026-12',
+					organizationId: 'org-2',
+					status: 'production',
+					steps: [null, { key: { toString: 0 }, at: { toString: 0 } }],
+					upgrades: [due('clu-two')],
 				}],
 				spread: [null, { week: 2 }, { week: 1, weekday: 2, startHourUtc: 15, organizations: 4 }],
 				builds: { '5.4.2': 'many', '5.4.3': 2 },
@@ -923,6 +929,8 @@ describe('UpgradesOverview: reasons, holds and names', () => {
 		expect(within(await report(/^Due/)).getByText('clu-epoch')).toBeTruthy();
 		expect(within(await report(/^Slot spread/)).getAllByRole('row')).toHaveLength(2);
 		expect(within(await report(/^Builds/)).getAllByRole('row')).toHaveLength(2);
+		fireEvent.click(screen.getByRole('button', { name: 'Show the 1 cluster upgrades of org-2:2026-12' }));
+		expect(screen.getByRole('list', { name: 'Steps of org-2:2026-12' })).toBeTruthy();
 		expect(within(await report(/^Skipped ·/)).getAllByRole('row')).toHaveLength(2);
 	});
 

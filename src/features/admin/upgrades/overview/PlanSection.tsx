@@ -148,10 +148,10 @@ function WaitingOn({ upgrade, now, interrupted }: { upgrade: PlannedUpgrade; now
 	const stage = pointer ? organization?.clusters?.get(pointer) : undefined;
 	const linkedStage = stage && stage.upgradeBeforeClusterId === upgrade.clusterId ? stage.id : null;
 	const scheduled = upgrade.scheduledAt ? Date.parse(upgrade.scheduledAt) : NaN;
-	const reason = typeof upgrade.waitReason === 'string' && upgrade.waitReason
-		? upgrade.waitReason
-		: interrupted !== undefined
+	const reason = interrupted !== undefined
 		? `Interrupted. ${interrupted || 'It never started.'}`
+		: typeof upgrade.waitReason === 'string' && upgrade.waitReason
+		? upgrade.waitReason
 		: Number.isNaN(scheduled)
 		? 'Not tried yet.'
 		: scheduled > now

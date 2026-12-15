@@ -85,7 +85,11 @@ function toSlot(data: unknown): UpgradeSlot {
 	if (!isRecord(data) || typeof data.week !== 'number' || typeof data.weekday !== 'number') {
 		throw new Error('Central manager answered the slot with something that is not one.');
 	}
-	return { ...(data as unknown as UpgradeSlot), upcoming: Array.isArray(data.upcoming) ? data.upcoming : [] };
+	const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
+	return {
+		...(data as unknown as UpgradeSlot),
+		upcoming: upcoming.filter((cycle) => typeof cycle?.month === 'string'),
+	};
 }
 
 /** `null`: the organization has no slot yet (central manager answers 404 for that). */

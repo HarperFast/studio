@@ -370,6 +370,14 @@ describe('OrganizationDetailPage', () => {
 		expect(await within(slot).findByText('Conservative: week 4 only')).toBeTruthy();
 	});
 
+	it('leaves out an upcoming cycle of the wrong shape, instead of failing the slot', async () => {
+		answers['/Admin/UpgradeSchedule/org-1'] = async () => ({
+			data: { ...SLOT, upcoming: [SLOT.upcoming[0], null, { month: 202701 }] },
+		});
+		renderPage();
+		expect(await screen.findByRole('region', { name: 'Next cycles · the next three months (1)' })).toBeTruthy();
+	});
+
 	it('keeps Unlink off until the stage links it clears are read, or could not be', async () => {
 		granted.add('org:update');
 		let answer: (value: unknown) => void = () => undefined;

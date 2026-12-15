@@ -165,7 +165,7 @@ export interface PlannedUpgrade {
 }
 
 interface CycleStep {
-	key?: string;
+	key?: string | null;
 	at?: string | null;
 	message?: string | null;
 }
@@ -285,9 +285,9 @@ function toCycle(cycle: Record<string, unknown>): UpgradeCycle {
 		id: cycle.id as string,
 		...textFields(cycle, ['organizationId'], CYCLE_TEXT),
 		status: shownText(cycle.status) ?? '',
-		dryRun: cycle.dryRun === true,
+		dryRun: Boolean(cycle.dryRun),
 		pins: isRecord(cycle.pins) ? (cycle.pins as UpgradeCycle['pins']) : null,
-		steps: arrayOf<unknown>(cycle.steps).filter(isRecord) as CycleStep[],
+		steps: arrayOf<unknown>(cycle.steps).filter(isRecord).map((step) => textFields(step, [], ['key', 'at', 'message'])),
 		upgrades: keyedRecords(cycle.upgrades, 'clusterId').map(toPlannedUpgrade),
 	};
 }
