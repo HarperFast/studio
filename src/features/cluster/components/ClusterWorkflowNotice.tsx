@@ -14,6 +14,7 @@ import { getHarperVersionsOptions } from '@/features/clusters/queries/getHarperV
 import { detectPartialUpgrade, PartialUpgrade } from '@/features/clusters/upsert/lib/detectPartialUpgrade';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
+import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from '@tanstack/react-router';
 import { LoaderCircleIcon, PauseCircleIcon, TriangleAlertIcon } from 'lucide-react';
@@ -23,7 +24,7 @@ const CLUSTER_POLL_MS = 10_000;
 /** Ended upgrades worth offering again: central manager rolled back what hadn't finished. */
 const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
 const ENDED = ['SUCCEEDED', ...ENDED_UNFINISHED];
-const DISMISSED_KEY = 'studio.dismissedClusterUpdate';
+const dismissedKey = (clusterId: string | undefined) => `studio.dismissedClusterUpdate.${clusterId ?? ''}`;
 
 const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
 	SCALE_CLUSTER: {
@@ -38,9 +39,9 @@ const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
 	},
 };
 
-function readDismissed(): string | null {
+function readDismissed(clusterId: string | undefined): string | null {
 	try {
-		return window.localStorage.getItem(DISMISSED_KEY);
+		return window.localStorage.getItem(dismissedKey(clusterId));
 	} catch {
 		return null;
 	}
@@ -54,8 +55,17 @@ export function ClusterWorkflowNotice(
 	{ clusterId, workflowId, className }: { clusterId?: string; workflowId?: string | null; className?: string },
 ) {
 	const held = !!workflowId;
+	const canReadWorkflows = useStaffPermission('workflow:read');
+	const { data: latest } = useQuery({
+		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
+		// Staff read a held workflow from Admin. With nothing holding the cluster, the last one says how it ended.
+		enabled: !!clusterId && (!held || !canReadWorkflows),
+	});
+	// Polled too while a domain change's failed instances may still be recovering, or the notice would outlive them.
+	const domainsMissed = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
+		&& latest.failedInstanceIds.length > 0;
 	const { data: cluster } = useQuery({
-		...getClusterInfoQueryOptions(clusterId, held ? CLUSTER_POLL_MS : false),
+		...getClusterInfoQueryOptions(clusterId, held || domainsMissed ? CLUSTER_POLL_MS : false),
 		enabled: !!clusterId,
 	});
 	const { organizationId } = useParams({ strict: false }) as { organizationId?: string };
@@ -74,25 +84,19 @@ export function ClusterWorkflowNotice(
 		);
 		return found && !versions.data ? { ...found, ambiguous: true } : found;
 	}, [lagging, cluster, versions.isPending, versions.data]);
-	const canReadWorkflows = useStaffPermission('workflow:read');
 	const { data: row } = useQuery({
 		...heldClusterWorkflowQueryOptions(clusterId, workflowId),
 		enabled: !!clusterId && held && canReadWorkflows,
 	});
-	const { data: latest } = useQuery({
-		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
-		// Staff read a held workflow from Admin. With nothing holding the cluster, the last one says how it ended.
-		enabled: !!clusterId && (!held || !canReadWorkflows),
-	});
 	const onScalingPage = useLocation({ select: (location) => location.pathname.endsWith('/scaling') });
-	const [dismissed, setDismissed] = useState(readDismissed);
+	const [dismissed, setDismissed] = useState(() => readDismissed(clusterId));
 	const instanceName = (id: string) => cluster?.instances?.find((instance) => instance?.id === id)?.name ?? id;
 
 	if (!clusterId) {
 		return null;
 	}
 	if (!held) {
-		const stillFailed = latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
+		const stillFailed = latest && domainsMissed
 			? latest.failedInstanceIds.filter((id) =>
 				cluster?.instances?.some((instance) => instance?.id === id && instance.status === 'FAILED')
 			)
@@ -113,7 +117,7 @@ export function ClusterWorkflowNotice(
 		if (latest?.type === 'SCALE_CLUSTER' && latest.status === 'UNDONE' && !onScalingPage && dismissed !== latest.id) {
 			const dismiss = () => {
 				try {
-					window.localStorage.setItem(DISMISSED_KEY, latest.id);
+					window.localStorage.setItem(dismissedKey(clusterId), latest.id);
 				} catch {
 					// Dismissed for this visit only.
 				}
@@ -288,7 +292,7 @@ function DomainsBehindNotice({ clusterId, organizationId, workflow, instanceName
 					{failureFacts(workflow, instanceName)}{' '}
 					The cluster keeps the new domain list, and sending it again retries the instances it missed.
 				</p>
-				{resend.error && <p>That didn’t go through: {resend.error.message}</p>}
+				{resend.error && <p>{describeError(resend.error).message}</p>}
 				{canUpdate && organizationId
 					? (
 						<Button

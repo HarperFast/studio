@@ -31,6 +31,11 @@ vi.mock('@tanstack/react-router', () => ({
 const resend = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, error: null as Error | null }));
 vi.mock('@/features/clusters/mutations/setDomainIdsOnCluster', () => ({ useSetDomainIdsOnCluster: () => resend }));
 
+vi.mock(
+	'@/react-query/queryClient',
+	() => ({ describeError: (error: Error) => ({ message: `described: ${error.message}` }) }),
+);
+
 vi.mock('@/lib/restart/restartTracker', () => ({ nextObservationStamp: () => 0, syncRestartsFromCluster: () => {} }));
 
 const upgrade: WorkflowRow = {
@@ -390,6 +395,16 @@ describe('ClusterWorkflowNotice', () => {
 			expect(await screen.findByText('The last cluster update didn’t complete')).toBeTruthy();
 		});
 
+		it('keeps one cluster’s dismissal when another cluster’s update is dismissed', async () => {
+			window.localStorage.setItem('studio.dismissedClusterUpdate.clu-2', 'wf-7');
+			customerSees(undone, { heldBy: null, clusterInstances: running });
+			const first = renderNotice(null);
+			fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+			first.unmount();
+			expect(window.localStorage.getItem('studio.dismissedClusterUpdate.clu-2')).toBe('wf-7');
+			expect(window.localStorage.getItem('studio.dismissedClusterUpdate.clu-1')).toBe('wf-1');
+		});
+
 		it('leaves it to the Scaling page while that is open', async () => {
 			location.pathname = '/org-1/clu-1/scaling';
 			customerSees(undone, { heldBy: null, clusterInstances: running });
@@ -434,11 +449,11 @@ describe('ClusterWorkflowNotice', () => {
 			expect(screen.queryByRole('button')).toBeNull();
 		});
 
-		it('says why a re-send was refused', async () => {
+		it('says why a re-send failed in the shared wording, which covers an outcome that is unknown', async () => {
 			resend.error = new Error('This cluster is UPDATING.');
 			customerSees(missed, { heldBy: null, clusterInstances: sameVersion });
 			renderNotice(null);
-			expect(await screen.findByText('That didn’t go through: This cluster is UPDATING.')).toBeTruthy();
+			expect(await screen.findByText('described: This cluster is UPDATING.')).toBeTruthy();
 		});
 
 		it('clears once the instance it missed is running again', async () => {

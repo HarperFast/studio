@@ -23,6 +23,8 @@ import { allClusterInstancesSettled } from './allInstancesRunning';
 import { latestClusterWorkflowQueryOptions } from './queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
 
+const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
+
 export function Scaling() {
 	const { clusterId }: { organizationId: string; clusterId: string } = useParams({ strict: false });
 	// The router JSON-parses search values, but a hand-edited URL can leave `immediate`
@@ -50,7 +52,7 @@ export function Scaling() {
 	}, [catalog, hasCustomRegions, organizationRegions, organization, cluster?.plans]);
 	const status = cluster?.status;
 	const heldBy = cluster?.workflowId;
-	const { data: latest, isFetching: readingWorkflow } = useQuery({
+	const { data: latest, isFetching: readingWorkflow, isError: workflowUnread } = useQuery({
 		...latestClusterWorkflowQueryOptions(clusterId, heldBy),
 		enabled: !!cluster,
 	});
@@ -87,6 +89,43 @@ export function Scaling() {
 						The plan change could not be applied, and nothing was charged. You can try again from the plan editor, or
 						contact us if this keeps happening.
 					</p>
+				</div>
+			</ClusterContentWithSubNavMenu>
+		);
+	}
+
+	// The cluster reads the same after an undone update as after a finished one, so a missing answer is not a success.
+	if (!heldBy && startedWorkflowId && workflowUnread && !readingWorkflow) {
+		return (
+			<ClusterContentWithSubNavMenu className="flex justify-center">
+				<div className="center w-2xl flex flex-col gap-4 items-center">
+					<CloudAlertIcon className="w-24 h-24" />
+					<h1 className="text-xl text-center">We couldn't check how your update ended</h1>
+					<p>
+						The update is no longer running, but Studio couldn't read its result. Check the instances and the cluster's
+						plans before sending it again.
+					</p>
+					<Link to={`/${cluster.organizationId}/${cluster.id}/instances`}>
+						<Button type="button" variant="positiveOutline">View Instances</Button>
+					</Link>
+				</div>
+			</ClusterContentWithSubNavMenu>
+		);
+	}
+
+	if (!heldBy && workflow?.type === 'UPDATE_HARPER_VERSION' && ENDED_UNFINISHED.includes(workflow.status)) {
+		return (
+			<ClusterContentWithSubNavMenu className="flex justify-center">
+				<div className="center w-2xl flex flex-col gap-4 items-center">
+					<CloudAlertIcon className="w-24 h-24" />
+					<h1 className="text-xl text-center">Your cluster's upgrade didn't finish</h1>
+					<p>
+						{workflow.message ? `${workflow.message} ` : ''}Some instances may still run the earlier version. You can
+						run the upgrade again from Version.
+					</p>
+					<Link to={`/${cluster.organizationId}/${cluster.id}/edit/version`}>
+						<Button type="button" variant="positiveOutline">Open Version</Button>
+					</Link>
 				</div>
 			</ClusterContentWithSubNavMenu>
 		);
