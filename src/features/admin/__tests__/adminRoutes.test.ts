@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { rootRouteTree } from '@/router/rootRouteTree';
+import { parseSearch, stringifySearch } from '@/router/searchParams';
 import { QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
@@ -60,5 +61,28 @@ describe('admin section routes', () => {
 		const leaf = matchLeaf(href);
 		expect(leaf.routeId).toContain('/workflows/$workflowId');
 		expect(leaf.params).toMatchObject({ workflowId: childId });
+	});
+});
+
+describe('monitoring muteCluster search param', () => {
+	const searchAt = (path: string) => {
+		const router = createRouter({
+			routeTree: rootRouteTree,
+			history: createMemoryHistory({ initialEntries: [path] }),
+			context: { queryClient: new QueryClient(), authentication: {} },
+			parseSearch,
+			stringifySearch,
+		});
+		return router.matchRoutes(router.state.location).at(-1)!.search;
+	};
+	it.each([
+		['clu-o33nmk7e1cylnjr0', 'clu-o33nmk7e1cylnjr0'],
+		['%20clu-1%20', 'clu-1'],
+		['..', undefined],
+		['clu-1%2F..', undefined],
+		['', undefined],
+		['12345678901234567890', '12345678901234567890'],
+	])('?muteCluster=%s → %s', (value, expected) => {
+		expect(searchAt(`/admin/monitoring?muteCluster=${value}`)).toEqual({ muteCluster: expected });
 	});
 });

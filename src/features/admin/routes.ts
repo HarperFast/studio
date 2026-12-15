@@ -90,11 +90,23 @@ const scheduledScalingRoutes = scheduledScalingEnabled
 	})]
 	: [];
 
+// Exported for the stable-route check: Slack alerts link here.
+export const MonitoringPage = lazyRouteComponent(
+	async () => import('@/features/admin/monitoring/index'),
+	'MonitoringPolicyAdminIndex',
+);
+
 const monitoringRoute = createRoute({
 	getParentRoute: () => adminLayoutRoute,
 	path: 'monitoring',
 	head: () => ({ meta: [{ title: 'Monitoring — Harper Fabric' }] }),
-	component: lazyRouteComponent(async () => import('@/features/admin/monitoring/index'), 'MonitoringPolicyAdminIndex'),
+	// Set by a Slack usage alert's mute button. Id characters only: a dot segment would resolve to another endpoint.
+	validateSearch: (search: Record<string, unknown>): { muteCluster?: string } => ({
+		muteCluster: typeof search.muteCluster === 'string' && /^[\w-]+$/.test(search.muteCluster.trim())
+			? search.muteCluster.trim()
+			: undefined,
+	}),
+	component: MonitoringPage,
 });
 
 const usersRoute = createRoute({

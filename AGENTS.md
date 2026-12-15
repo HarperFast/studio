@@ -316,7 +316,7 @@ Any `.html` under `web/` is a document — frame guards, short max-age — and e
 hashed asset served `immutable`. The extra `stat` (on top of `send`'s own) is the deliberate price
 of owning the fallback.
 
-`verify-static.mjs` next to the template pins all of it — 14 checks against a real build behind
+`verify-static.mjs` next to the template pins all of it — 15 checks against a real build behind
 Harper's own not-found handler, including the post-boot asset. Run it after touching this file or
 the template's `@fastify/static` range; its header carries the install line, which pins fastify
 to the major Harper embeds rather than whatever `latest` is.

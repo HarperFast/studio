@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MonitoringPage } from '@/features/admin/routes';
 import { CheckOAuth } from '@/features/auth/CheckOAuth';
 import { ResetPassword } from '@/features/auth/ResetPassword';
 import { SignIn } from '@/features/auth/SignIn';
@@ -51,6 +52,7 @@ const pages = {
 	'/{organizationId}/{clusterId}/config/deployments/{deploymentId}': ConfigDeploymentsIndex,
 	'/{organizationId}/{clusterId}/logs': Logs,
 	'/{organizationId}/{clusterId}/instance/{instanceId}': ApplicationsIndex,
+	'/admin/monitoring': MonitoringPage,
 	'/sign-in': SignIn,
 	'/sign-up': SignUp,
 	'/check-oauth': CheckOAuth,
