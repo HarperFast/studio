@@ -123,16 +123,18 @@ describe('the routes', () => {
 		expect(get).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1');
 	});
 
-	it('creates without a scale-down when the capacity is kept', async () => {
+	it('creates without a scale-down when the capacity is kept, naming the capacity it was planned from', async () => {
 		post.mockResolvedValue({ data: wire });
 		await createScaleSchedule('clu-1', {
 			capacityNeededBy: '2027-02-16T14:00:00.000Z',
 			scaleDownAt: null,
 			regionPlans: [{ planId: 'p', regionId: 'us-lower' }],
+			baseline: [{ planId: 'p', regionId: 'us-low' }],
 		});
 		expect(post).toHaveBeenCalledWith('/ClusterScaleSchedule/clu-1', {
 			capacityNeededBy: '2027-02-16T14:00:00.000Z',
 			regionPlans: [{ planId: 'p', regionId: 'us-lower' }],
+			baseline: [{ planId: 'p', regionId: 'us-low' }],
 		});
 	});
 

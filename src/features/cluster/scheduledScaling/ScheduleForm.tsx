@@ -9,7 +9,6 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radioGroup';
 import { fetchClusterRecord, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { regionCohortKey, RegionLookup } from '@/features/clusters/upsert/lib/regionLookup';
 import { SchemaPlan } from '@/integrations/api/api.gen';
-import { Cluster } from '@/integrations/api/api.patch';
 import { ScaleScheduleLimits, ScaleScheduleRead } from '@/integrations/api/cluster/scaleSchedule';
 import { UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
@@ -25,11 +24,11 @@ import { readScheduleNow, useScaleScheduleWrite } from './queries';
 import { formatRate, monthlyRate } from './rates';
 import {
 	buildRegionRows,
-	changedFirst,
+	changedFirstOrder,
 	currentRegionPlans,
+	describeCapacityChanges,
 	regionPlansFor,
 	RegionRow,
-	targetChanged,
 	targetInstances,
 	unplacedPlans,
 } from './regionCapacity';
@@ -71,9 +70,20 @@ const SUBMIT_LABELS: Record<ScheduleFormMode, string> = {
 const LEAD_MOVED_TEXT =
 	'When scaling and billing start has changed since you checked it. Check it, then confirm again.';
 
+type ClusterRegions = ReturnType<typeof buildRegionRows>;
+
 type Outcome =
-	| { kind: 'stale'; changes: string[]; conflicts: string[]; unanswered: boolean }
-	/** The cluster's own capacity moved under the draft, whose full region plans would undo or miss it. */
+	/** The draft was moved onto a newer read of the schedule, or of the cluster's capacity, for the person to review. */
+	| {
+		kind: 'stale';
+		about: 'schedule' | 'capacity';
+		changes: string[];
+		conflicts: string[];
+		/** Regions whose changed target the newer read no longer takes. */
+		reset: string[];
+		unanswered: boolean;
+	}
+	/** The cluster now runs a region this page can't show, which the draft's full region plans would drop. */
 	| { kind: 'capacity-moved' }
 	| { kind: 'lead-moved' }
 	/** The schedule this draft edits is gone or was replaced: it can't be saved over. */
@@ -179,7 +189,7 @@ export function ScheduleForm({
 	clusterId,
 	opened,
 	limits,
-	rows,
+	rows: openedRows,
 	lookup,
 	planTypes,
 	showRates,
@@ -193,6 +203,7 @@ export function ScheduleForm({
 	clusterId: string;
 	opened: ScaleScheduleRead;
 	limits: ScaleScheduleLimits;
+	/** The cluster's regions when the draft opened. */
 	rows: readonly RegionRow[];
 	lookup: RegionLookup;
 	planTypes: readonly SchemaPlan[] | undefined;
@@ -211,23 +222,25 @@ export function ScheduleForm({
 	const { mutateAsync, isPending } = useScaleScheduleWrite();
 
 	const [base, setBase] = useState(opened.schedule);
+	// The capacity the person reviews, and the create's `baseline`: a cluster resized meanwhile is reviewed onto it.
+	const [rows, setRows] = useState(openedRows);
 	const sources = useMemo(() => ({ rows, lookup, timeZone }), [rows, lookup, timeZone]);
 	const [initialDefaults] = useState(() => draftDefaults(mode, opened.schedule, sources));
 	const baseDefaults = useRef(initialDefaults);
-	const [order] = useState(() =>
-		changedFirst(rows.map((row, index) => ({ index, changed: targetChanged(row, initialDefaults.targets[index]) })))
-			.map(({ index }) => index)
-	);
-	const [oldReturns] = useState(() =>
-		mode === 'replan' && opened.schedule
-			? new Map(rows.map((row) => {
-				const saved = opened.schedule!.regions.find((region) => {
-					const resolved = lookup.get(region.regionId);
-					return resolved && regionCohortKey(resolved) === row.key;
-				});
-				return [row.key, saved?.after ?? row.currentInstances] as const;
-			}))
-			: null
+	// Changed rows first, fixed until a review re-bases them, so rows don't move under the pointer.
+	const [order, setOrder] = useState(() => changedFirstOrder(rows, initialDefaults.targets));
+	const oldReturns = useMemo(
+		() =>
+			mode === 'replan' && opened.schedule
+				? new Map(rows.map((row) => {
+					const saved = opened.schedule!.regions.find((region) => {
+						const resolved = lookup.get(region.regionId);
+						return resolved && regionCohortKey(resolved) === row.key;
+					});
+					return [row.key, saved?.after ?? row.currentInstances] as const;
+				}))
+				: null,
+		[lookup, mode, opened.schedule, rows],
 	);
 
 	const saved: ScheduleTimes | null = mode === 'create' || !base
@@ -306,36 +319,52 @@ export function ScheduleForm({
 	};
 
 	const reload = () => readScheduleNow(queryClient, clusterId);
-	// Read privately: the check publishes nothing, so it must not mark the cluster as read for anything else. A
-	// newer cluster a poll brought meanwhile counts too.
-	const capacityMoved = async () => {
-		const differs = (plans: Cluster['plans']) => {
-			const live = buildRegionRows(plans ?? [], lookup, planTypes ?? []);
-			return live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
-		};
-		const cluster = await fetchClusterRecord(clusterId);
-		const cached = queryClient.getQueryData<Cluster>(getClusterInfoQueryOptions(clusterId).queryKey);
-		return differs(cluster.plans) || (!!cached && differs(cached.plans));
-	};
+	// Read privately: the check publishes nothing, so it must not mark the cluster as read for anything else.
+	const readClusterRegions = async (): Promise<ClusterRegions> =>
+		buildRegionRows((await fetchClusterRecord(clusterId)).plans ?? [], lookup, planTypes ?? []);
+	const capacityMoved = (live: ClusterRegions) =>
+		live.unresolvedRegionIds.length > 0 || !samePlans(currentRegionPlans(live.rows), currentRegionPlans(rows));
 
-	const rebase = (fresh: ScaleScheduleRead, unanswered: boolean) => {
-		const changes = describeScheduleChanges(base, fresh.schedule, displayZone);
+	/**
+	 * Moves the draft onto what a newer read found: the schedule (`fresh`), the cluster's regions (`live`), or both,
+	 * for the person to review before saving again. A draft that can't be saved over what was found ends here.
+	 */
+	const review = (
+		{ fresh, live, unanswered }: { fresh?: ScaleScheduleRead; live?: ClusterRegions; unanswered: boolean },
+	) => {
+		if (live?.unresolvedRegionIds.length) {
+			setOutcome({ kind: 'capacity-moved' });
+			return;
+		}
+		const nextRows = live?.rows ?? rows;
+		const nextBase = fresh ? fresh.schedule : base;
+		const changes = [
+			...(fresh ? describeScheduleChanges(base, fresh.schedule, displayZone) : []),
+			...(live ? describeCapacityChanges(rows, nextRows) : []),
+		];
 		// Replaced, over, or planning a region this draft can't carry: it can't be saved over that.
 		if (
-			mode === 'create' || !fresh.schedule || !sameSchedule(fresh.schedule, base)
-			|| isScheduleOver(fresh.schedule.status)
-			|| unplacedPlans(rows, fresh.schedule.regionPlans, lookup).length
+			fresh && (mode === 'create' || !fresh.schedule || !sameSchedule(fresh.schedule, base)
+					|| isScheduleOver(fresh.schedule.status))
+			|| (mode !== 'create' && !!nextBase && unplacedPlans(nextRows, nextBase.regionPlans, lookup).length > 0)
 		) {
 			setOutcome({ kind: 'gone', changes, unanswered });
 			return;
 		}
-		const nextDefaults = draftDefaults(mode, fresh.schedule, sources);
+		const nextDefaults = draftDefaults(mode, nextBase, { rows: nextRows, lookup, timeZone });
 		const draft = form.getValues();
-		const conflicts = draftConflicts(draft, baseDefaults.current, nextDefaults, rows);
-		form.reset(rebaseDraft(draft, baseDefaults.current, nextDefaults));
+		const conflicts = fresh ? draftConflicts(draft, baseDefaults.current, nextDefaults, nextRows) : [];
+		const { values, reset } = rebaseDraft(draft, baseDefaults.current, nextDefaults, nextRows);
+		form.reset(values);
 		baseDefaults.current = nextDefaults;
-		setBase(fresh.schedule);
-		setOutcome({ kind: 'stale', changes, conflicts, unanswered });
+		if (fresh) { setBase(fresh.schedule); }
+		if (live) {
+			setRows(nextRows);
+			setOrder(changedFirstOrder(nextRows, nextDefaults.targets));
+			// The private read saw it; the page's cluster must too, or a new draft opens on the old capacity.
+			void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey, exact: true });
+		}
+		setOutcome({ kind: 'stale', about: fresh ? 'schedule' : 'capacity', changes, conflicts, reset, unanswered });
 	};
 
 	const submit = async () => {
@@ -346,12 +375,12 @@ export function ScheduleForm({
 		setOutcome(null);
 		try {
 			let fresh: ScaleScheduleRead;
-			let moved: boolean;
+			let live: ClusterRegions;
 			try {
 				// The cluster after the schedule, so a resize landing between them is still seen.
 				fresh = await reload();
 				if (!mounted.current) { return; }
-				moved = await capacityMoved();
+				live = await readClusterRegions();
 			} catch (error) {
 				if (!mounted.current) { return; }
 				setOutcome({
@@ -363,15 +392,12 @@ export function ScheduleForm({
 			}
 			if (!mounted.current) { return; }
 			rules.current = { ...rules.current, limits: fresh.limits };
-			if (mode === 'create' ? fresh.schedule && !isScheduleOver(fresh.schedule.status) : !stillAt(fresh, base)) {
-				rebase(fresh, false);
-				failSubmit();
-				return;
-			}
-			if (moved) {
-				// The private read saw it; the page's cluster must too, or a new draft opens on the old capacity.
-				void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey, exact: true });
-				setOutcome({ kind: 'capacity-moved' });
+			const scheduleMoved = mode === 'create'
+				? !!fresh.schedule && !isScheduleOver(fresh.schedule.status)
+				: !stillAt(fresh, base);
+			const moved = capacityMoved(live);
+			if (scheduleMoved || moved) {
+				review({ fresh: scheduleMoved ? fresh : undefined, live: moved ? live : undefined, unanswered: false });
 				failSubmit();
 				return;
 			}
@@ -398,7 +424,7 @@ export function ScheduleForm({
 				() =>
 					mutateAsync(
 						mode === 'create'
-							? { kind: 'create', clusterId, body }
+							? { kind: 'create', clusterId, body: { ...body, baseline: currentRegionPlans(rows) } }
 							: { kind: 'change', clusterId, body: { revision: base!.revision, ...body } },
 					),
 				{
@@ -413,11 +439,33 @@ export function ScheduleForm({
 				case 'saved':
 					onSaved();
 					return;
-				case 'refused':
+				case 'refused': {
+					// Nothing was saved: the cluster was resized after the review. Read it and review again.
+					if (result.refusal.code === 'capacity-changed') {
+						let changed: ClusterRegions;
+						try {
+							changed = await readClusterRegions();
+						} catch (error) {
+							if (!mounted.current) { return; }
+							setOutcome({
+								kind: 'failed',
+								message: `The cluster's capacity changed since you reviewed it, and it couldn't be read again: ${
+									describeError(error).message
+								}`,
+							});
+							break;
+						}
+						if (!mounted.current) { return; }
+						if (capacityMoved(changed)) {
+							review({ live: changed, unanswered: false });
+							break;
+						}
+					}
 					setRefusal(describeScheduleRefusal(result.refusal, { limits: fresh.limits, timeZone: displayZone }));
 					break;
+				}
 				case 'stale':
-					rebase(result.read, result.unanswered);
+					review({ fresh: result.read, unanswered: result.unanswered });
 					break;
 				case 'unconfirmed':
 					setOutcome({ kind: 'unconfirmed' });
@@ -489,11 +537,13 @@ export function ScheduleForm({
 				{(outcome?.kind === 'stale' || outcome?.kind === 'gone') && (
 					<Alert variant="warning">
 						<TriangleAlertIcon />
-						<AlertTitle>
+						<AlertTitle className="line-clamp-none">
 							{outcome.unanswered
 								? UNANSWERED_WRITE_MESSAGE
 								: outcome.kind === 'gone'
 								? 'This schedule changed, and this draft can no longer be saved.'
+								: outcome.about === 'capacity'
+								? "The cluster's capacity changed since you opened this draft. Review the changes, then save again."
 								: 'This schedule changed since you opened it. Review the changes, then save again.'}
 						</AlertTitle>
 						<AlertDescription>
@@ -506,6 +556,12 @@ export function ScheduleForm({
 									{outcome.conflicts.join(', ')}. Your version is kept: check it against the change above.
 								</p>
 							)}
+							{outcome.kind === 'stale' && outcome.reset.length > 0 && (
+								<p>
+									What you chose for {outcome.reset.join(', ')}{' '}
+									is less than the cluster runs now, so it was replaced. Check it before saving.
+								</p>
+							)}
 							{outcome.kind === 'gone' && <p>Discard this draft to see the schedule as it is now.</p>}
 						</AlertDescription>
 					</Alert>
@@ -515,10 +571,11 @@ export function ScheduleForm({
 					<Alert variant="warning">
 						<TriangleAlertIcon />
 						<AlertTitle className="line-clamp-none">
-							The cluster's capacity changed while this draft was open, so it can no longer be saved.
+							The cluster's capacity changed while this draft was open, and it now runs in a region this page can't
+							show, so this draft can't be saved.
 						</AlertTitle>
 						<AlertDescription>
-							<p>Discard this draft and start again from the capacity the cluster has now.</p>
+							<p>Discard this draft to see the cluster as it is now.</p>
 						</AlertDescription>
 					</Alert>
 				)}

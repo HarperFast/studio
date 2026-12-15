@@ -230,7 +230,7 @@ describe('scheduling a scale-up', () => {
 		await openCreateForm();
 		await fillCreateForm();
 		expect(screen.getByText('Earliest scale-down start is Wed, Feb 17, 2027, 9:00 AM (UTC−05:00)')).toBeTruthy();
-		const review = screen.getByText('Capacity needed by', { selector: 'dt' }).parentElement!;
+		const review = screen.getByText('Capacity needed by', { selector: 'dt' }).closest('dl')!;
 		expect(review.textContent).toContain('Scaling and billing scheduled to start');
 		expect(review.textContent).toContain('Mon, Feb 15, 2027, 9:00 AM (UTC−05:00)');
 		expect(review.textContent).toContain('Planned scale-down start');
@@ -249,6 +249,7 @@ describe('scheduling a scale-up', () => {
 				{ planId: 'plan-standard', regionId: 'us-lower' },
 				{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 2 },
 			],
+			baseline: clusterPlans,
 		});
 		expect(await screen.findByRole('heading', { name: 'Scheduled' })).toBeTruthy();
 	});
@@ -268,6 +269,7 @@ describe('scheduling a scale-up', () => {
 				{ planId: 'plan-standard', regionId: 'us-low' },
 				{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 },
 			],
+			baseline: clusterPlans,
 		});
 	});
 
@@ -305,6 +307,83 @@ describe('scheduling a scale-up', () => {
 		await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
 		await click(screen.getByRole('button', { name: 'Saving…' }));
 		expect(post).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps the draft when the cluster was resized after the review, and asks for a review of the new capacity', async () => {
+		await openCreateForm();
+		await fillCreateForm();
+		const resized = [
+			{ planId: 'plan-standard', regionId: 'eu-low' },
+			{ planId: 'plan-standard', regionId: 'us-low' },
+			{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 },
+		];
+		post.mockImplementationOnce(async () => {
+			api.cluster = { ...api.cluster, plans: resized };
+			throw axiosFailure('post', { status: 409, data: { code: 'capacity-changed' } });
+		});
+		await submit();
+		expect(
+			await screen.findByText(
+				"The cluster's capacity changed since you opened this draft. Review the changes, then save again.",
+			),
+		).toBeTruthy();
+		for (
+			const change of ['Current capacity in Racks: 4 instances → 6 instances', 'Region added: EU West, 2 instances']
+		) {
+			expect(screen.getByText(change)).toBeTruthy();
+		}
+		// The person's choices stay; the region they didn't touch takes the new capacity, and the new one joins.
+		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T09:00');
+		expect(screen.getByRole('combobox', { name: 'Capacity after scale-up in US East' }).textContent).toContain('Lower');
+		expect(screen.getByLabelText<HTMLInputElement>('Units after scale-up in Racks').value).toBe('3');
+		expect(screen.getByRole('group', { name: 'EU West' })).toBeTruthy();
+		expect(acknowledgement().checked).toBe(false);
+
+		await click(acknowledgement());
+		post.mockImplementation(answers(scheduleRead()));
+		await submit();
+		expect(post).toHaveBeenCalledTimes(2);
+		expect(post.mock.calls[1][1]).toMatchObject({
+			regionPlans: [
+				{ planId: 'plan-standard', regionId: 'eu-low' },
+				{ planId: 'plan-standard', regionId: 'us-lower' },
+				{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 },
+			],
+			baseline: resized,
+		});
+	});
+
+	it('reviews a resize the check before sending finds, without sending', async () => {
+		await openCreateForm();
+		await fillCreateForm();
+		api.cluster = {
+			...api.cluster,
+			plans: [clusterPlans[0], { planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 }],
+		};
+		await submit();
+		expect(await screen.findByText('Current capacity in Racks: 4 instances → 6 instances')).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('keeps the draft and says so when the resized cluster cannot be read again', async () => {
+		await openCreateForm();
+		await fillCreateForm();
+		post.mockImplementationOnce(async () => {
+			get.mockImplementation(async (url: string) => {
+				if (url === '/Cluster/clu-1') { throw new AxiosError('offline', 'ERR_NETWORK'); }
+				return { data: api.read };
+			});
+			throw axiosFailure('post', { status: 409, data: { code: 'capacity-changed' } });
+		});
+		await submit();
+		expect(
+			(await screen.findAllByText(
+				/^The cluster's capacity changed since you reviewed it, and it couldn't be read again/,
+			))
+				.length,
+		).toBeGreaterThan(0);
+		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T09:00');
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Schedule a scale-up' }).disabled).toBe(false);
 	});
 
 	it('holds the capacity time to the notice the limits give, checked again when sending', async () => {
@@ -586,7 +665,7 @@ describe('editing', () => {
 		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T11:00');
 	});
 
-	it('refuses to save over capacity that changed while the draft was open', async () => {
+	it('reviews capacity that changed while the draft was open, keeping the draft, before saving over it', async () => {
 		api.read = scheduleRead();
 		await renderPage();
 		await click(screen.getByRole('button', { name: 'Edit schedule' }));
@@ -599,17 +678,51 @@ describe('editing', () => {
 		await submit('Save schedule');
 		expect(
 			await screen.findByText(
-				"The cluster's capacity changed while this draft was open, so it can no longer be saved.",
+				"The cluster's capacity changed since you opened this draft. Review the changes, then save again.",
 			),
 		).toBeTruthy();
+		expect(screen.getByText('Current capacity in Racks: 4 instances → 6 instances')).toBeTruthy();
+		expect(screen.getByLabelText<HTMLInputElement>('Capacity needed by').value).toBe('2027-02-16T11:00');
+		expect(acknowledgement().checked).toBe(false);
 		expect(patch).not.toHaveBeenCalled();
-		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save schedule' }).disabled).toBe(true);
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save schedule' }).disabled).toBe(false);
 		// The page's cluster follows, so a new draft opens on the capacity the check saw.
 		await waitFor(() =>
 			expect(queryClient.getQueryData<Cluster>(getClusterInfoQueryOptions('clu-1').queryKey)?.plans).toEqual(
 				api.cluster.plans,
 			)
 		);
+	});
+
+	it('reviews a moved schedule and a resized cluster found by one check together', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		await click(acknowledgement());
+		api.read = scheduleRead({ revision: 8, scaleDownAt: '2027-02-19T14:00:00.000Z' });
+		api.cluster = {
+			...api.cluster,
+			plans: [clusterPlans[0], { planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 }],
+		};
+		await submit('Save schedule');
+		expect(
+			await screen.findByText('This schedule changed since you opened it. Review the changes, then save again.'),
+		).toBeTruthy();
+		expect(screen.getByText(/^Planned scale-down start: /)).toBeTruthy();
+		expect(screen.getByText('Current capacity in Racks: 4 instances → 6 instances')).toBeTruthy();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it('ends a draft when the cluster now runs a region it cannot show', async () => {
+		api.read = scheduleRead();
+		await renderPage();
+		await click(screen.getByRole('button', { name: 'Edit schedule' }));
+		api.cluster = { ...api.cluster, plans: [...clusterPlans, { planId: 'plan-standard', regionId: 'gone' }] };
+		await click(acknowledgement());
+		await submit('Save schedule');
+		expect(await screen.findByText(/now runs in a region this page can't show/)).toBeTruthy();
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save schedule' }).disabled).toBe(true);
+		expect(patch).not.toHaveBeenCalled();
 	});
 
 	it('does not open an edit over a planned region it cannot show', async () => {

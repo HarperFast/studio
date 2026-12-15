@@ -31,6 +31,12 @@ describe('describeScheduleRefusal', () => {
 		['stale-revision', 'submit', 'This schedule changed since you opened it. Review the changes, then save again.'],
 		['cluster-busy', 'submit', 'This cluster is busy with another change. Try again once it finishes.'],
 		['cluster-not-schedulable', 'submit', "Scaling can't be scheduled for this cluster right now."],
+		['capacity-changed', 'submit', "The cluster's capacity changed since you reviewed it. Review it, then save again."],
+		[
+			'scale-schedule-active',
+			'submit',
+			'This cluster has a scheduled scale-up. To change its size, edit or cancel the schedule.',
+		],
 	])('gives %s readable text beside %s', (code, control, message) => {
 		expect(describeScheduleRefusal(refusal({ code }), context)).toEqual({ control, regionId: null, message, code });
 	});

@@ -3,7 +3,9 @@ import {
 	atLeastCurrent,
 	buildRegionRows,
 	changedFirst,
+	changedFirstOrder,
 	currentTarget,
+	describeCapacityChanges,
 	regionPlansFor,
 	targetChanged,
 	targetInstances,
@@ -136,5 +138,41 @@ describe('targets', () => {
 			{ id: 1, changed: false },
 			{ id: 3, changed: false },
 		]);
+	});
+});
+
+describe('changedFirstOrder', () => {
+	it('lists the rows a draft changes first', () => {
+		expect(changedFirstOrder(rows, [currentTarget(catalogRow), { ...currentTarget(customRow), quantity: 3 }])).toEqual([
+			1,
+			0,
+		]);
+	});
+});
+
+describe('describeCapacityChanges', () => {
+	it('names each region the cluster gained, lost or resized, in the Current capacity column’s words', () => {
+		const after = buildRegionRows(
+			[
+				{ planId: 'plan-standard', regionId: 'us-lower' },
+				{ planId: 'plan-standard', regionId: 'eu-low' },
+			],
+			lookup,
+			planTypes,
+		).rows;
+		expect(describeCapacityChanges(rows, after)).toEqual([
+			'Current capacity in US East: 2 instances → 4 instances',
+			'Region added: EU West, 2 instances',
+			'Region removed: Racks',
+		]);
+	});
+
+	it('names a plan change that leaves the instance count alone', () => {
+		const after = buildRegionRows(
+			[{ planId: 'plan-other', regionId: 'us-low' }, clusterPlans[1]],
+			lookup,
+			[...planTypes, { ...planTypes[0], id: 'plan-other' }],
+		).rows;
+		expect(describeCapacityChanges(rows, after)).toEqual(['The plan in US East changed.']);
 	});
 });

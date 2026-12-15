@@ -103,6 +103,8 @@ export interface ScaleScheduleCreate {
 	/** `null` keeps the added capacity: no scale-down is sent. */
 	scaleDownAt: string | null;
 	regionPlans: ScheduledRegionPlan[];
+	/** The cluster's region plans as the person reviewed them: the control plane refuses if the cluster no longer has them. */
+	baseline: ScheduledRegionPlan[];
 }
 
 export interface ScaleScheduleChange {
@@ -372,6 +374,7 @@ export async function createScaleSchedule(clusterId: string, create: ScaleSchedu
 		capacityNeededBy: create.capacityNeededBy,
 		...(create.scaleDownAt ? { scaleDownAt: create.scaleDownAt } : {}),
 		regionPlans: create.regionPlans,
+		baseline: create.baseline,
 	};
 	const { data } = await apiClient.post(schedulePath(clusterId) as never, body);
 	return parseWriteAnswer(data);
@@ -409,6 +412,10 @@ export const SCALE_SCHEDULE_REFUSAL_CODES = [
 	'stale-revision',
 	'cluster-busy',
 	'cluster-not-schedulable',
+	/** A create's `baseline` no longer matches the cluster: nothing was saved. */
+	'capacity-changed',
+	/** A cluster capacity change (the editor's, not a schedule write) refused while a schedule is unfinished. */
+	'scale-schedule-active',
 ] as const;
 export type ScaleScheduleRefusalCode = (typeof SCALE_SCHEDULE_REFUSAL_CODES)[number];
 
