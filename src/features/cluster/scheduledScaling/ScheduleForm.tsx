@@ -29,6 +29,7 @@ import {
 	describeCapacityChanges,
 	regionPlansFor,
 	RegionRow,
+	sameSizeTierLabel,
 	targetInstances,
 	unplacedPlans,
 } from './regionCapacity';
@@ -174,6 +175,7 @@ function ReviewBlock({ rows, order, values, limits, displayZone, rates, times }:
 						return (
 							<li key={row.key}>
 								{row.name}: {row.currentInstances} → {planned ?? '—'} → {returned ?? '—'} instances
+								{sameSizeTierLabel(row, values.targets[index]) && ` (${sameSizeTierLabel(row, values.targets[index])})`}
 							</li>
 						);
 					})}

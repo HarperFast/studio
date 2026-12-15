@@ -54,7 +54,6 @@ const TIME_ZONE = 'America/New_York';
 
 const limits = { minNoticeHours: 24, leadHours: 24, minScaleDownGapHours: 24 };
 const catalog = [
-	// Latency text in the catalog's own format: the cluster editor names a tier by it.
 	{
 		id: 'us-low',
 		region: 'US East',

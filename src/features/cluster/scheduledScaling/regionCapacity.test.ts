@@ -7,6 +7,7 @@ import {
 	currentTarget,
 	describeCapacityChanges,
 	regionPlansFor,
+	sameSizeTierLabel,
 	targetChanged,
 	targetInstances,
 	targetsFromPlans,
@@ -174,5 +175,17 @@ describe('describeCapacityChanges', () => {
 			[...planTypes, { ...planTypes[0], id: 'plan-other' }],
 		).rows;
 		expect(describeCapacityChanges(rows, after)).toEqual(['The plan in US East changed.']);
+	});
+});
+
+describe('sameSizeTierLabel', () => {
+	it('names a chosen tier by its latency only when another tier has the same size', () => {
+		expect(sameSizeTierLabel(catalogRow, { key: 'US East', regionId: 'us-lower' })).toBeUndefined();
+		const twins = {
+			...catalogRow,
+			tiers: [...catalogRow.tiers, { regionId: 'us-lower-b', label: '60ms, medium distribution', instances: 4 }],
+		};
+		expect(sameSizeTierLabel(twins, { key: 'US East', regionId: 'us-lower-b' })).toBe('60ms, medium distribution');
+		expect(sameSizeTierLabel(twins, { key: 'US East', regionId: 'us-low' })).toBeUndefined();
 	});
 });
