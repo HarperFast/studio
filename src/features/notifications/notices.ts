@@ -197,6 +197,8 @@ const outcomes = new WeakMap<Pick<NoticeStep, 'key'>[], StepOutcome | null>();
  * every step of the run is routine.
  */
 export function noticeOutcome(notice: Pick<Notice, 'timeline'>): StepOutcome | null {
+	// A global notice has no steps.
+	if (notice.timeline.length === 0) { return null; }
 	const read = outcomes.get(notice.timeline);
 	if (read !== undefined) { return read; }
 	const counts = new Map<(typeof OUTCOMES)[number], number>();

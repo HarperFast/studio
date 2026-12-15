@@ -147,6 +147,7 @@ describe('step outcomes', () => {
 		expect(noticeOutcome({ timeline: [step('missed')] })?.label).toBe('Production not upgraded');
 		expect(noticeOutcome({ timeline: [step('created'), step('ended:skipped')] })?.label).toBe('Upgrade skipped');
 		expect(noticeOutcome({ timeline: [step('created'), step('stage'), step('ended:finished')] })).toBeNull();
+		expect(noticeOutcome({ timeline: [] })).toBeNull();
 	});
 
 	it('reads only the run since the notice last ended or was reopened', () => {
