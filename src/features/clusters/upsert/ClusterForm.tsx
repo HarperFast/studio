@@ -1090,7 +1090,12 @@ export function ClusterForm({
 						}
 						// Explained beside the details' save, with the capacity controls it holds.
 						if (sizeLockApplies && isScheduleSizeLockRefusal(error)) {
-							scheduleAnswersAtRefusal.current = scheduleAnswersNow.current;
+							// An answer already in the cache but not yet rendered came before the refusal too.
+							const cached = queryClient.getQueryState(scaleScheduleQueryKey(clusterId));
+							scheduleAnswersAtRefusal.current = Math.max(
+								scheduleAnswersNow.current,
+								(cached?.dataUpdateCount ?? 0) + (cached?.errorUpdateCount ?? 0),
+							);
 							setConfirmingPaymentDetails(false);
 							void queryClient.invalidateQueries({ queryKey: scaleScheduleQueryKey(clusterId), exact: true });
 						}
