@@ -187,19 +187,27 @@ export function currentSteps<Step extends Pick<NoticeStep, 'key'>>(timeline: Ste
 	return timeline;
 }
 
+// Each timeline is read once: the bell and the banner sort by severity, which asks for the outcome at every comparison.
+// A timeline is query data, never changed in place; a new answer is a new array.
+const outcomes = new WeakMap<Pick<NoticeStep, 'key'>[], StepOutcome | null>();
+
 /**
  * The most serious failure or change that did not happen in the notice's current run, counted: a failure stays the
  * notice's outcome after a routine step follows it (a cluster's result is one step each, and others go on). Null when
  * every step of the run is routine.
  */
 export function noticeOutcome(notice: Pick<Notice, 'timeline'>): StepOutcome | null {
+	const read = outcomes.get(notice.timeline);
+	if (read !== undefined) { return read; }
 	const counts = new Map<(typeof OUTCOMES)[number], number>();
 	for (const step of currentSteps(notice.timeline)) {
 		const outcome = outcomeOf(step);
 		if (outcome) { counts.set(outcome, (counts.get(outcome) ?? 0) + 1); }
 	}
 	const worst = OUTCOMES.find((outcome) => counts.has(outcome));
-	return worst ? { label: worst.summary(counts.get(worst) ?? 1), severity: worst.severity } : null;
+	const result = worst ? { label: worst.summary(counts.get(worst) ?? 1), severity: worst.severity } : null;
+	outcomes.set(notice.timeline, result);
+	return result;
 }
 
 /** A notice's severity: its type's, raised by a failure in its current run. */
