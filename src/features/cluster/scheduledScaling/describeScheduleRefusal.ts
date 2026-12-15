@@ -1,6 +1,7 @@
 import { ScaleScheduleLimits, ScaleScheduleRefusal } from '@/integrations/api/cluster/scaleSchedule';
 import { pluralize } from '@/lib/pluralize';
 import { formatZonedDateTime } from '@/lib/zonedTime';
+import { SIZE_LOCK_TEXT } from './scheduleText';
 
 /** Where a refusal is shown: beside the control it concerns, or beside the button that sent it. */
 export type ScheduleControl = 'capacityNeededBy' | 'scaleDownAt' | 'regions' | 'submit';
@@ -78,6 +79,10 @@ export function describeScheduleRefusal(
 			return at('submit', 'This cluster is busy with another change. Try again once it finishes.');
 		case 'cluster-not-schedulable':
 			return at('submit', "Scaling can't be scheduled for this cluster right now.");
+		case 'capacity-changed':
+			return at('submit', "The cluster's capacity changed since you reviewed it. Review it, then save again.");
+		case 'scale-schedule-active':
+			return at('submit', SIZE_LOCK_TEXT);
 		default:
 			return at(
 				(refusal.field && FIELD_CONTROLS[refusal.field]) || 'submit',

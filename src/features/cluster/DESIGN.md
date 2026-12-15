@@ -383,6 +383,14 @@ rest of Studio reads and fails closed on a body it can't read (an error state, n
   still at the base offers a retry, which is safe because every write is conditional (`revision` on PATCH and DELETE,
   one schedule per cluster on POST), so a late first attempt turns the retry into a refusal, not a second write.
 - **A read never resets a draft, and a draft never writes over what moved.** The form takes its defaults once; a
-  stale revision re-bases only the fields the person left untouched (`rebaseDraft`), lists what changed, and unticks
-  the acknowledgement. The pre-save read also re-reads the cluster, and a draft whose capacity moved can't be saved:
-  it sends the full region plans. A confirmation dialog acts on the schedule it showed (`useConfirmedSnapshot`).
+  stale revision, a resized cluster or both re-base only what the person left untouched (`rebaseDraft`, which pairs
+  targets by region, since a resize can add or drop one), list what changed, and untick the acknowledgement. The
+  pre-save read re-reads the cluster, and a create sends the rows the person reviewed as its `baseline`, so a resize
+  after that is refused (`capacity-changed`) rather than written over, and reviewed the same way. A confirmation dialog
+  acts on the schedule it showed (`useConfirmedSnapshot`).
+- **A schedule is its `id` and `createdAt`** (`sameSchedule`): the id is the cluster's, so a replacement keeps it.
+  Reads are still ordered by `revision` (`cachedIsNewer`), which the control plane counts across replacements.
+- **An unfinished schedule holds the cluster's size, and the control plane is the guard.** The cluster editor
+  (`useScheduleSizeLock`) makes capacity read-only and refuses to send plans other than the ones the cluster runs
+  (`sameCapacity`), checked where every save sends, since the billing step sends too. A `scale-schedule-active`
+  refusal reads the same. A failed schedule read locks nothing: the control plane still refuses.

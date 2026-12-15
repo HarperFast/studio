@@ -2,6 +2,7 @@ import { regionCohortKey, RegionLookup, ResolvedRegion } from '@/features/cluste
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { RegionPlan } from '@/integrations/api/api.patch';
 import { ScheduledRegionPlan } from '@/integrations/api/cluster/scaleSchedule';
+import { pluralize } from '@/lib/pluralize';
 
 /** A region the cluster runs in. A schedule can grow it but never add, remove or swap it. */
 export interface RegionRow {
@@ -164,6 +165,34 @@ export function atLeastCurrent(rows: readonly RegionRow[], targets: readonly Reg
 
 export function changedFirst<T extends { changed: boolean }>(entries: readonly T[]): T[] {
 	return [...entries.filter((entry) => entry.changed), ...entries.filter((entry) => !entry.changed)];
+}
+
+/** The order a draft shows its rows in: the ones its targets change first. */
+export function changedFirstOrder(rows: readonly RegionRow[], targets: readonly RegionTarget[]): number[] {
+	return changedFirst(rows.map((row, index) => ({ index, changed: targetChanged(row, targets[index]) })))
+		.map(({ index }) => index);
+}
+
+/** How the cluster's own capacity moved between two readings of it, in the words of the Current capacity column. */
+export function describeCapacityChanges(before: readonly RegionRow[], after: readonly RegionRow[]): string[] {
+	const instances = (count: number) => pluralize(count, 'instance', 'instances');
+	const changes: string[] = [];
+	for (const row of after) {
+		const previous = before.find((candidate) => candidate.key === row.key);
+		if (!previous) {
+			changes.push(`Region added: ${row.name}, ${instances(row.currentInstances)}`);
+		} else if (previous.currentInstances !== row.currentInstances) {
+			changes.push(
+				`Current capacity in ${row.name}: ${instances(previous.currentInstances)} → ${instances(row.currentInstances)}`,
+			);
+		} else if (previous.currentRegionId !== row.currentRegionId || previous.planId !== row.planId) {
+			changes.push(`The plan in ${row.name} changed.`);
+		}
+	}
+	for (const row of before) {
+		if (!after.some((candidate) => candidate.key === row.key)) { changes.push(`Region removed: ${row.name}`); }
+	}
+	return changes.length ? changes : ["The cluster's plan changed."];
 }
 
 /** The cluster's full region plans after the scale-up: every region, an unchanged one as it is. */

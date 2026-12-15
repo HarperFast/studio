@@ -8,6 +8,7 @@ import {
 	rebaseDraft,
 	refineScaleDownDraft,
 	refineScheduleDraft,
+	sameSchedule,
 	ScaleDownFormSchema,
 	ScheduleFormSchema,
 	ScheduleFormValues,
@@ -277,11 +278,76 @@ describe('rebaseDraft', () => {
 		const oldDefaults = draftDefaults('edit', schedule(), sources);
 		const newDefaults = draftDefaults('edit', schedule({ scaleDownAt: '2027-02-19T14:00:00.000Z' }), sources);
 		const edited = { ...oldDefaults, capacityNeededBy: '2027-02-16T10:00', acknowledged: true };
-		expect(rebaseDraft(edited, oldDefaults, newDefaults)).toEqual({
-			...newDefaults,
-			capacityNeededBy: '2027-02-16T10:00',
-			acknowledged: false,
+		expect(rebaseDraft(edited, oldDefaults, newDefaults, rows)).toEqual({
+			values: { ...newDefaults, capacityNeededBy: '2027-02-16T10:00', acknowledged: false },
+			reset: [],
 		});
+	});
+
+	// The cluster gained EU West ahead of the others and moved Racks to 3 units after the draft opened.
+	const resized = buildRegionRows(
+		[
+			{ planId: 'plan-standard', regionId: 'eu-low' },
+			{ planId: 'plan-standard', regionId: 'us-low' },
+			{ planId: 'plan-standard', regionId: 'oreg-racks', quantity: 3 },
+		],
+		lookup,
+		planTypes,
+	).rows;
+
+	it('moves each target with its region when the cluster gains one, and takes the new capacity where untouched', () => {
+		const oldDefaults = draftDefaults('create', null, sources);
+		const newDefaults = draftDefaults('create', null, { ...sources, rows: resized });
+		const { values, reset } = rebaseDraft(draft({ acknowledged: true }), oldDefaults, newDefaults, resized);
+		expect(values.targets).toEqual([
+			{ key: 'EU West', regionId: 'eu-low' },
+			{ key: 'US East', regionId: 'us-lower' },
+			{ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 3 },
+		]);
+		expect(values.capacityNeededBy).toBe('2027-02-16T09:00');
+		expect(values.acknowledged).toBe(false);
+		expect(reset).toEqual([]);
+	});
+
+	it('replaces a change the region can no longer take, and names it', () => {
+		const oldDefaults = draftDefaults('create', null, sources);
+		const newDefaults = draftDefaults('create', null, { ...sources, rows: resized });
+		const { values, reset } = rebaseDraft(
+			draft({
+				targets: [{ key: 'US East', regionId: 'us-low' }, { key: 'oreg-racks', regionId: 'oreg-racks', quantity: 2 }],
+			}),
+			{ ...oldDefaults, targets: [oldDefaults.targets[0], { ...oldDefaults.targets[1], quantity: 1 }] },
+			newDefaults,
+			resized,
+		);
+		expect(values.targets[2]).toEqual({ key: 'oreg-racks', regionId: 'oreg-racks', quantity: 3 });
+		expect(reset).toEqual(['Racks']);
+	});
+
+	it('drops the target of a region the cluster no longer runs', () => {
+		const usOnly = buildRegionRows([clusterPlans[0]], lookup, planTypes).rows;
+		const { values } = rebaseDraft(
+			draft(),
+			draftDefaults('create', null, sources),
+			draftDefaults('create', null, { ...sources, rows: usOnly }),
+			usOnly,
+		);
+		expect(values.targets).toEqual([{ key: 'US East', regionId: 'us-lower' }]);
+	});
+});
+
+describe('sameSchedule', () => {
+	it('tells a replacement under the same id apart by when it was created', () => {
+		expect(sameSchedule(schedule(), schedule({ revision: 9, createdAt: '2027-02-10T12:00:00.000Z' }))).toBe(false);
+	});
+
+	it('reads one creation time written two ways as one schedule', () => {
+		expect(sameSchedule(schedule({ createdAt: '2027-02-01T00:00:00Z' }), schedule())).toBe(true);
+	});
+
+	it('can only go by the id when the reads carry no creation time', () => {
+		expect(sameSchedule(schedule({ createdAt: null }), schedule({ createdAt: null, revision: 9 }))).toBe(true);
+		expect(sameSchedule(schedule({ createdAt: null }), schedule())).toBe(false);
 	});
 });
 

@@ -456,6 +456,8 @@ export function describeScheduleChanges(
 	return changes.length ? changes : ['Its details were saved again.'];
 }
 
+const targetFor = (values: ScheduleFormValues, key: string) => values.targets.find((target) => target.key === key);
+
 /** What both the person and the newer read changed, each its own way: kept as the person's, and named for review. */
 export function draftConflicts(
 	draft: ScheduleFormValues,
@@ -476,10 +478,13 @@ export function draftConflicts(
 	const conflicts: string[] = [];
 	if (both(capacity)) { conflicts.push('the capacity time'); }
 	if (both(scaleDown)) { conflicts.push('the scale-down'); }
-	rows.forEach((row, index) => {
-		const target = (values: ScheduleFormValues) => [values.targets[index]?.regionId, values.targets[index]?.quantity];
+	for (const row of rows) {
+		const target = (values: ScheduleFormValues) => [
+			targetFor(values, row.key)?.regionId,
+			targetFor(values, row.key)?.quantity,
+		];
 		if (both(target)) { conflicts.push(`the capacity in ${row.name}`); }
-	});
+	}
 	return conflicts;
 }
 
@@ -488,28 +493,45 @@ function sameTarget(a: RegionTarget | undefined, b: RegionTarget | undefined): b
 }
 
 /**
- * The draft moved onto a newer read: what the person changed stays theirs, and everything they left as it was takes
- * the newer value, so saving can't silently undo someone else's change. The acknowledgement starts over.
+ * The draft moved onto a newer read of the schedule, of the cluster's capacity, or of both: what the person changed
+ * stays theirs, and everything they left as it was takes the newer value, so saving can't silently undo someone else's
+ * change. A target goes with its region, not its position, since the cluster may have gained or lost one; a changed
+ * one the region can no longer take (a tier it no longer offers, or less than it runs now) takes the newer value, and
+ * its region is named in `reset`. `newDefaults` are for `rows`. The acknowledgement starts over.
  */
 export function rebaseDraft(
 	draft: ScheduleFormValues,
 	oldDefaults: ScheduleFormValues,
 	newDefaults: ScheduleFormValues,
-): ScheduleFormValues {
+	rows: readonly RegionRow[],
+): { values: ScheduleFormValues; reset: string[] } {
 	const capacityUntouched = draft.capacityNeededBy === oldDefaults.capacityNeededBy
 		&& draft.capacityOccurrence === oldDefaults.capacityOccurrence;
 	const scaleDownUntouched = draft.afterBusyPeriod === oldDefaults.afterBusyPeriod
 		&& draft.scaleDownAt === oldDefaults.scaleDownAt
 		&& draft.scaleDownOccurrence === oldDefaults.scaleDownOccurrence;
+	const reset: string[] = [];
+	const targets = rows.map((row, index) => {
+		const next = newDefaults.targets[index] ?? currentTarget(row);
+		const mine = targetFor(draft, row.key);
+		if (!mine || sameTarget(mine, targetFor(oldDefaults, row.key))) { return next; }
+		const instances = targetInstances(row, mine);
+		if (instances === undefined || instances < row.currentInstances) {
+			reset.push(row.name);
+			return next;
+		}
+		return mine;
+	});
 	return {
-		capacityNeededBy: capacityUntouched ? newDefaults.capacityNeededBy : draft.capacityNeededBy,
-		capacityOccurrence: capacityUntouched ? newDefaults.capacityOccurrence : draft.capacityOccurrence,
-		afterBusyPeriod: scaleDownUntouched ? newDefaults.afterBusyPeriod : draft.afterBusyPeriod,
-		scaleDownAt: scaleDownUntouched ? newDefaults.scaleDownAt : draft.scaleDownAt,
-		scaleDownOccurrence: scaleDownUntouched ? newDefaults.scaleDownOccurrence : draft.scaleDownOccurrence,
-		targets: draft.targets.map((target, index) =>
-			sameTarget(target, oldDefaults.targets[index]) ? newDefaults.targets[index] ?? target : target
-		),
-		acknowledged: false,
+		values: {
+			capacityNeededBy: capacityUntouched ? newDefaults.capacityNeededBy : draft.capacityNeededBy,
+			capacityOccurrence: capacityUntouched ? newDefaults.capacityOccurrence : draft.capacityOccurrence,
+			afterBusyPeriod: scaleDownUntouched ? newDefaults.afterBusyPeriod : draft.afterBusyPeriod,
+			scaleDownAt: scaleDownUntouched ? newDefaults.scaleDownAt : draft.scaleDownAt,
+			scaleDownOccurrence: scaleDownUntouched ? newDefaults.scaleDownOccurrence : draft.scaleDownOccurrence,
+			targets,
+			acknowledged: false,
+		},
+		reset,
 	};
 }
