@@ -23,9 +23,17 @@ import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingSte
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { useIsOrganizationAdmin } from '@/hooks/usePermissions';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant, ClusterUpsertRegionPlan, Organization, OrganizationRegion } from '@/integrations/api/api.patch';
+import {
+	ClusterGrant,
+	ClusterGrantOffer,
+	ClusterUpsertRegionPlan,
+	Organization,
+	OrganizationRegion,
+	RegionPlan,
+} from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
+import { offerRegionPlans } from '@/lib/grantOffer';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
@@ -44,6 +52,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
+import { GrantOfferCard } from './GrantOfferCard';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
@@ -106,6 +115,10 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
+	/** A comp Harper offered this cluster, which the organization accepts here. */
+	grantOffer?: ClusterGrantOffer | null;
+	/** The cluster's region plans, which an accepted offer keeps (regions and quantities). */
+	currentRegionPlans?: RegionPlan[];
 }
 
 export function ClusterForm({
@@ -138,6 +151,8 @@ export function ClusterForm({
 	startOffOnBilling,
 	keepPlanRequested = false,
 	currentInstances = [],
+	grantOffer = null,
+	currentRegionPlans,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -1067,6 +1082,46 @@ export function ClusterForm({
 		submitNewClusterData,
 	]);
 
+	const offerPlans = useMemo(
+		() => (clusterId && grantOffer ? offerRegionPlans(grantOffer, currentRegionPlans) : null),
+		[clusterId, grantOffer, currentRegionPlans],
+	);
+	const planName = useCallback(
+		(planId: string) => planTypes.find((plan) => plan.id === planId)?.name ?? planId,
+		[planTypes],
+	);
+	// The offer is accepted with exactly its plans, not what the pickers show: central-manager refuses anything else.
+	const acceptOffer = useCallback(() => {
+		if (!clusterId || !grantOffer || !offerPlans || submitInFlight.current) { return; }
+		submitInFlight.current = true;
+		const toastId = onStartSaving({ creating: false, dedicated: currentDeployment?.deploymentType === 'dedicated' });
+		submitEditClusterData(
+			{ id: clusterId, regionPlans: offerPlans, grantId: grantOffer.id },
+			{
+				onSuccess: (data) =>
+					onClusterSavedCallback({
+						clusterId: data.id,
+						sourceClusterId: undefined,
+						isSelfManaged: false,
+						creating: false,
+						toastId,
+					}),
+				onError: () => toast.dismiss(toastId),
+				onSettled: () => {
+					submitInFlight.current = false;
+				},
+			},
+		);
+	}, [
+		clusterId,
+		currentDeployment,
+		grantOffer,
+		offerPlans,
+		onClusterSavedCallback,
+		onStartSaving,
+		submitEditClusterData,
+	]);
+
 	const submitClusterDetailsForm = useCallback(() => {
 		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant })) {
 			setConfirmingPaymentDetails(true);
@@ -1177,6 +1232,18 @@ export function ClusterForm({
 				{!confirmingPaymentDetails
 					? (
 						<>
+							{clusterId && grantOffer && mode !== 'version' && (
+								<div className="mb-6">
+									<GrantOfferCard
+										offer={grantOffer}
+										plans={currentRegionPlans}
+										planName={planName}
+										fits={offerPlans != null}
+										isPending={isEditPending}
+										onAccept={acceptOffer}
+									/>
+								</div>
+							)}
 							<form
 								id="cluster-upsert-form"
 								name="cluster-upsert-form"
