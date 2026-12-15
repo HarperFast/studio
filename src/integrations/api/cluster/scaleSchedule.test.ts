@@ -78,6 +78,14 @@ describe('parseScaleScheduleRead', () => {
 		expect(parseScaleScheduleRead({ limits: wire.limits, schedule: null }).schedule).toBeNull();
 	});
 
+	it('reads when the schedule was created in one spelling, and a read without it as null', () => {
+		expect(parseScaleScheduleRead(wire).schedule?.createdAt).toBeNull();
+		expect(
+			parseScaleScheduleRead({ ...wire, schedule: { ...wireSchedule, createdAt: '2027-02-10T14:00:00Z' } }).schedule
+				?.createdAt,
+		).toBe('2027-02-10T14:00:00.000Z');
+	});
+
 	it('keeps a status and an attention kind it does not know', () => {
 		const read = parseScaleScheduleRead({
 			...wire,
@@ -92,6 +100,7 @@ describe('parseScaleScheduleRead', () => {
 		['no schedule field, which is not the same as no schedule', { limits: wire.limits }],
 		['a revision that is not a number', { ...wire, schedule: { ...wireSchedule, revision: '7' } }],
 		['a time that is not a time', { ...wire, schedule: { ...wireSchedule, capacityNeededBy: 'soon' } }],
+		['a creation time that is not a time', { ...wire, schedule: { ...wireSchedule, createdAt: 'yesterday' } }],
 		['a region plan without a region', { ...wire, schedule: { ...wireSchedule, regionPlans: [{ planId: 'p' }] } }],
 		['no region plans, which an edit would write back as none', {
 			...wire,
@@ -203,6 +212,22 @@ describe('the routes', () => {
 		const list = await listAdminScaleSchedules();
 		expect(list.unreadable).toBe(0);
 		expect(list.rows[0].schedule).toMatchObject({ id: 'sch-1', status: 'scheduled' });
+	});
+
+	it('keys a staff row by when its schedule was created, and counts one whose time is no time', async () => {
+		get.mockResolvedValue({
+			data: [
+				{
+					organizationId: 'org-1',
+					clusterId: 'clu-1',
+					schedule: { ...wireSchedule, createdAt: '2027-02-10T14:00:00Z' },
+				},
+				{ organizationId: 'org-1', clusterId: 'clu-2', schedule: { ...wireSchedule, createdAt: 'yesterday' } },
+			],
+		});
+		const list = await listAdminScaleSchedules();
+		expect(list.rows.map((row) => row.schedule.createdAt)).toEqual(['2027-02-10T14:00:00.000Z']);
+		expect(list.unreadable).toBe(1);
 	});
 
 	it('reads a row without a forecast as no forecast', async () => {
