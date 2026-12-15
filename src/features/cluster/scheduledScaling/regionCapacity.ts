@@ -105,6 +105,14 @@ export function targetInstances(row: RegionRow, target: RegionTarget | undefined
 	return row.tiers.find((tier) => tier.regionId === target.regionId)?.instances;
 }
 
+/** The chosen tier's latency text when another tier of the row has the same size, so the size alone can't name it. */
+export function sameSizeTierLabel(row: RegionRow, target: RegionTarget | undefined): string | undefined {
+	const chosen = row.tiers.find((tier) => tier.regionId === target?.regionId);
+	return chosen && row.tiers.some((tier) => tier !== chosen && tier.instances === chosen.instances)
+		? chosen.label
+		: undefined;
+}
+
 export function targetChanged(row: RegionRow, target: RegionTarget | undefined): boolean {
 	if (!target) { return false; }
 	return row.kind === 'organization'

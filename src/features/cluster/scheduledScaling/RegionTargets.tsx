@@ -9,7 +9,7 @@ import { UnitsInput } from '@/features/clusters/upsert/components/UnitsInput';
 import { pluralize } from '@/lib/pluralize';
 import { ControllerRenderProps, useFormContext, useWatch } from 'react-hook-form';
 import { DescribedRefusal } from './describeScheduleRefusal';
-import { RegionRow, targetInstances } from './regionCapacity';
+import { RegionRow, sameSizeTierLabel, targetInstances } from './regionCapacity';
 import { ScheduleFormValues } from './scheduleDraft';
 
 const instances = (count: number | undefined) => count === undefined ? '—' : pluralize(count, 'instance', 'instances');
@@ -92,6 +92,7 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 					const row = rows[index];
 					const target = targets[index];
 					const planned = targetInstances(row, target);
+					const twinLabel = sameSizeTierLabel(row, target);
 					const nameId = `scheduled-region-${index}`;
 					const placedRefusal = rowRefusal(row);
 					return (
@@ -107,7 +108,6 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 									{row.kind === 'organization' && <Badge variant="secondary">Custom</Badge>}
 								</span>
 							</Cell>
-							{/* A tier reads as its size, with the latency the cluster editor names it by underneath. */}
 							<Cell label="Current capacity">
 								<span className="text-sm">
 									{row.kind === 'organization'
@@ -154,8 +154,10 @@ export function RegionTargets({ rows, order, oldReturns, refusal }: {
 																className="w-full"
 																aria-label={`Capacity after scale-up in ${row.name}`}
 															>
-																{/* The size alone: an option's latency would not fit a closed select. */}
-																<SelectValue>{instances(planned)}</SelectValue>
+																<SelectValue>
+																	{instances(planned)}
+																	{twinLabel && <span className="text-muted-foreground">{` ${twinLabel}`}</span>}
+																</SelectValue>
 															</SelectTrigger>
 														</FormControl>
 														<SelectContent>
