@@ -41,6 +41,11 @@ export const stableExternalRoutes = [
 	'/check-oauth',
 	'/verify-email',
 	'/reset-password',
+	// Central-manager's organization notice emails (src/lib/notifications/channels.js).
+	'/notifications',
+	// Central-manager's automatic-upgrade emails (src/lib/upgrades/noticeCopy.js `upgradesUrl`).
+	'/{organizationId}/upgrades',
+	'/{organizationId}/{clusterId}/upgrades',
 ] as const;
 
 export type StableExternalRoute = (typeof stableExternalRoutes)[number];

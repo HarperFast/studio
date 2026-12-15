@@ -39,6 +39,7 @@
 					"cluster": [
 						"allInstancesRunning",
 						"clusterLayoutRoute",
+						"components/ClusterContentWithSubNavMenu",
 						"components/ClusterExpiryStrip",
 						"components/ClusterTerminated",
 						"components/UsageMeter",
@@ -87,7 +88,8 @@
 						"mutations/validateDomainInOrganization",
 						"queries/getOrganizationDomains",
 						"queries/getOrganizationQuery",
-						"routes"
+						"routes",
+						"settings/SettingsSection"
 					],
 					"organizations": [
 						"lib/organizationTargets",
@@ -98,6 +100,10 @@
 					],
 					"search": [
 						"GlobalSearch"
+					],
+					"upgrades": [
+						"hooks",
+						"queries"
 					]
 				}
 			}

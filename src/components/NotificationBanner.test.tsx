@@ -20,6 +20,8 @@ const { NOTIFICATIONS } = vi.hoisted(() => ({
 	],
 }));
 
+vi.mock('@tanstack/react-router', () => ({ useParams: () => ({}) }));
+
 vi.mock('@/features/notifications/queries', () => ({
 	systemStatusQueryKey: ['system-status'],
 	getSystemStatusQueryOptions: () => ({
@@ -77,13 +79,13 @@ describe('NotificationBanner', () => {
 		);
 		expect(publishedHeight()).toBe('94px');
 
-		fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss notification' })[0]);
-		await waitFor(() => expect(screen.getAllByRole('button', { name: 'Dismiss notification' })).toHaveLength(1));
+		fireEvent.click(screen.getAllByRole('button', { name: /^Dismiss: / })[0]);
+		await waitFor(() => expect(screen.getAllByRole('button', { name: /^Dismiss: / })).toHaveLength(1));
 		bannerHeight = 47;
 		observers[0].callback();
 		expect(publishedHeight()).toBe('47px');
 
-		fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+		fireEvent.click(screen.getByRole('button', { name: /^Dismiss: / }));
 		await waitFor(() => expect(screen.queryByRole('region', { name: 'System notifications' })).toBeNull());
 		expect(publishedHeight()).toBe('');
 		expect(observers).toHaveLength(1);

@@ -1,3 +1,4 @@
+import { parseOrganizationAckKey } from '@/features/notifications/notices';
 import { getLocalStorage } from '@/lib/storage/getLocalStorage';
 import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { setLocalStorage } from '@/lib/storage/setLocalStorage';
@@ -47,15 +48,26 @@ export function getNotificationAcksQueryOptions() {
 	});
 }
 
+/**
+ * Records a dismissal by ack key (`Notice.ackKey`). Dismissing an organization notice at a later step drops its keys
+ * for fewer steps, so one notice keeps one entry however many steps it gains; a tab still showing an older step never
+ * drops the newer dismissal another tab stored.
+ */
 export function ackNotification(id: string): void {
-	writeAcks(Array.from(new Set([...readAcks(), id])));
+	const acked = parseOrganizationAckKey(id);
+	const kept = readAcks().filter((existing) => {
+		if (!acked) { return true; }
+		const other = parseOrganizationAckKey(existing);
+		return other?.notice !== acked.notice || other.steps > acked.steps;
+	});
+	writeAcks(Array.from(new Set([...kept, id])));
 }
 
 export function unackNotification(id: string): void {
 	writeAcks(readAcks().filter((existing) => existing !== id));
 }
 
-/** Reactive set of acknowledged notification ids. */
+/** Reactive set of acknowledged ack keys. */
 export function useNotificationAcks(): Set<string> {
 	const { data } = useQuery(getNotificationAcksQueryOptions());
 	return useMemo(() => new Set(data ?? []), [data]);

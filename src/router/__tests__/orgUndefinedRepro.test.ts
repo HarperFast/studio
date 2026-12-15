@@ -77,3 +77,19 @@ describe('deep-link route matching for cluster instance pages', () => {
 		});
 	});
 });
+
+describe('deep-link route matching for the automatic-upgrade pages', () => {
+	it.each([
+		['/org-qpz5akmyrp1d0opj/upgrades', /\/upgrades$/, {}],
+		['/org-qpz5akmyrp1d0opj/settings/notifications', /\/settings\/notifications$/, {}],
+		['/org-qpz5akmyrp1d0opj/clu-tc9pqw20vrks2zik/upgrades', /\$clusterId\/upgrades$/, {
+			clusterId: 'clu-tc9pqw20vrks2zik',
+		}],
+		['/org-qpz5akmyrp1d0opj/clu-tc9pqw20vrks2zik/stage-link', /\/stage-link$/, { clusterId: 'clu-tc9pqw20vrks2zik' }],
+	])('%s matches its page with its params', (path, routeId, extraParams) => {
+		const leaf = matchDeepLink(path).at(-1)!;
+
+		expect(leaf.routeId).toMatch(routeId);
+		expect(leaf.params).toMatchObject({ organizationId: 'org-qpz5akmyrp1d0opj', ...extraParams });
+	});
+});
