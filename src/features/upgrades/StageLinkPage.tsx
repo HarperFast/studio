@@ -185,7 +185,8 @@ function StageLinkEditor(
 	const selectId = useId();
 	const queryClient = useQueryClient();
 	const result = useRef<HTMLDivElement>(null);
-	const candidates = useQuery(linkableClustersQueryOptions(clusterId, true));
+	// Not read while the link is stale: nothing shows them, and a failure would be toasted.
+	const candidates = useQuery(linkableClustersQueryOptions(clusterId, !stale));
 	const linked = links.production?.id ?? '';
 	const [choice, setChoice] = useState(linked);
 	const [confirming, setConfirming] = useState<Change | null>(null);

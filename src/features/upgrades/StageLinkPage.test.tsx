@@ -310,5 +310,13 @@ describe('StageLinkPage', () => {
 		expect(await screen.findByText(/Couldn't refresh the stage link/)).toBeTruthy();
 		expect(current.textContent).toContain('Production');
 		expect(screen.queryByRole('button', { name: 'Clear the stage link' })).toBeNull();
+		// Nor does it read the clusters it could link to, which nothing shows until the link reads again.
+		const candidateReads = () =>
+			centralManager.requests.filter((request) => request.path.endsWith('/linkableClusters')).length;
+		const before = candidateReads();
+		await act(async () => {
+			await queryClient.invalidateQueries({ queryKey: ['cluster-linkable'] });
+		});
+		expect(candidateReads()).toBe(before);
 	});
 });
