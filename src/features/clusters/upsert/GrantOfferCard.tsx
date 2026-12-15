@@ -4,10 +4,7 @@ import type { ClusterGrantOffer, RegionPlan } from '@/integrations/api/api.patch
 import { describeOfferPlans, offerEndLabel } from '@/lib/grantOffer';
 import { Gift } from 'lucide-react';
 
-/**
- * A comp Harper offered this cluster. Accepting is the plan change itself, run under the comp, so there is no billing
- * step; the pickers below stay for any other change.
- */
+// Accepting is the plan change itself, under the comp, so it has no billing step.
 export function GrantOfferCard({ offer, plans, planName, fits, isPending, onAccept }: {
 	offer: ClusterGrantOffer;
 	plans: RegionPlan[] | undefined;
