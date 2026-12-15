@@ -22,7 +22,7 @@ function useVisibleSchedule(cluster: Cluster | undefined) {
 	const refused = [401, 403, 404].includes(errorStatus(error) ?? 0);
 	return {
 		schedule: schedulable(cluster) && !refused ? data?.schedule : undefined,
-		answers: (state?.dataUpdateCount ?? 0) + (state?.errorUpdateCount ?? 0),
+		answers: state?.dataUpdateCount ?? 0,
 	};
 }
 
@@ -49,7 +49,10 @@ export function ScaleUpScheduledChip({ cluster }: { cluster: Cluster }) {
 
 export interface ScheduleSizeLockRead {
 	held: SizeLock | null;
-	/** How many times the schedule read has answered; a refused save is held only until it answers again. */
+	/**
+	 * How many times the schedule read has answered with what the cluster has; a refused save is held until it answers
+	 * again. A read that fails says nothing about the schedule the refusal showed exists.
+	 */
 	answers: number;
 }
 

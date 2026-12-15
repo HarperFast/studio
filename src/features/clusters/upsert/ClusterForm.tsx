@@ -167,8 +167,8 @@ export function ClusterForm({
 		error: editError,
 		reset: forgetEditFailure,
 	} = useEditClusterMutation();
-	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until a read newer
-	// than the refusal answers (the refusal asks for one), and from then on the read decides.
+	// Refused for a schedule the read hadn't shown yet: held as if it had, with the same explanation, until the read
+	// answers again after the refusal (the refusal asks it to), and from then on the read decides.
 	const sizeLockRefused = !!sizeLock && isScheduleSizeLockRefusal(editError);
 	const sizeLocked = !!sizeLock && (!!sizeLock.held || sizeLockRefused);
 	const sizeLockApplies = !!sizeLock;
@@ -1047,10 +1047,7 @@ export function ClusterForm({
 							const scheduleKey = scaleScheduleQueryKey(clusterId);
 							// An answer already in the cache but not yet rendered came before the refusal too.
 							const cached = queryClient.getQueryState(scheduleKey);
-							scheduleAnswersAtRefusal.current = Math.max(
-								scheduleAnswersNow.current,
-								(cached?.dataUpdateCount ?? 0) + (cached?.errorUpdateCount ?? 0),
-							);
+							scheduleAnswersAtRefusal.current = Math.max(scheduleAnswersNow.current, cached?.dataUpdateCount ?? 0);
 							setConfirmingPaymentDetails(false);
 							// A read already on its way may have left before the refusal, and with nothing cached a refetch
 							// would join it: it is dropped, so the answer that releases the hold was asked for after.
