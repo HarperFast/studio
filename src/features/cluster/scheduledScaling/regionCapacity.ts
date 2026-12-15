@@ -167,7 +167,6 @@ export function changedFirst<T extends { changed: boolean }>(entries: readonly T
 	return [...entries.filter((entry) => entry.changed), ...entries.filter((entry) => !entry.changed)];
 }
 
-/** The order a draft shows its rows in: the ones its targets change first. */
 export function changedFirstOrder(rows: readonly RegionRow[], targets: readonly RegionTarget[]): number[] {
 	return changedFirst(rows.map((row, index) => ({ index, changed: targetChanged(row, targets[index]) })))
 		.map(({ index }) => index);
