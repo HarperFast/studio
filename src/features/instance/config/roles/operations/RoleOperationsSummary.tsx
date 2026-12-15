@@ -64,7 +64,11 @@ export function RoleOperationsSummary({ role }: { role: LocalRole | undefined })
 			+ ' database regardless of the list.'
 		: `, except that it is a structure user: table and attribute DDL applies on ${ddlScope.join(', ')}`
 			+ ' regardless of the list, and listing those operations cannot reach another database.';
-	const effective = expandEffectiveOperations(getOperationsAllowlist(permission) ?? [], allowlistVersion.band);
+	const effective = expandEffectiveOperations(
+		getOperationsAllowlist(permission) ?? [],
+		allowlistVersion.band,
+		allowlistVersion.version,
+	);
 	if (effective.length === 0) {
 		return (
 			<p className="text-xs text-destructive">

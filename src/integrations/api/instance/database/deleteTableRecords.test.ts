@@ -45,7 +45,7 @@ describe('describeIncompleteDelete', () => {
 });
 
 describe('deleteTableRecords', () => {
-	const target = { databaseName: 'data', tableName: 'pets' };
+	const target = { entityId: 'instance-1', databaseName: 'data', tableName: 'pets' };
 	const deleted = (request: Record<string, unknown>) => ({
 		body: { message: 'deleted', deleted_hashes: request.hash_values, skipped_hashes: [] },
 	});

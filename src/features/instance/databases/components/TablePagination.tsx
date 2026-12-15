@@ -243,7 +243,7 @@ function EstimatedRecordCount(
 				<button
 					type="button"
 					onClick={onRequestExactCount}
-					disabled={isExactCountFetching}
+					disabled={isExactCountFetching || !onRequestExactCount}
 					className="inline-flex items-center justify-center gap-1.5 self-start rounded border
 						border-primary-foreground/30 bg-primary-foreground/10 px-2 py-1 font-medium transition-colors
 						hover:bg-primary-foreground/20 disabled:pointer-events-none disabled:opacity-60"

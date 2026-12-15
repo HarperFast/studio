@@ -60,6 +60,19 @@ describe('errorHandler', () => {
 		});
 	});
 
+	it('names what failed, and keeps a named toast from collapsing into another', () => {
+		const timeout = new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED);
+		const { description } = describeError(timeout);
+		errorHandler(timeout, 'Refresh from Source on "data"."dog"');
+		errorHandler(timeout);
+
+		const toasts = vi.mocked(toast.error).mock.calls.map(([, options]) => [options?.description, options?.id]);
+		expect(toasts).toEqual([
+			[`Refresh from Source on "data"."dog": ${description}`, undefined],
+			[description, 'request-timeout'],
+		]);
+	});
+
 	it('should display error message from axios error.response.data.error', () => {
 		// Create a mock Axios error with error property
 		const axiosError = {
