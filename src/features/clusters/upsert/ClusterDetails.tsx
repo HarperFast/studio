@@ -56,7 +56,7 @@ interface ClusterDetailsProps {
 	regionSetFrozen?: boolean;
 	currentPlanId?: string;
 	planLevelFloor?: number;
-	/** The organization's unclaimed vouchers, offered on create. */
+	/** The grants to pick from: the organization's unclaimed ones on create, the cluster's pending comp on edit. */
 	unboundGrants?: PickableGrant[];
 	/** Set when this user may redeem a promo code for the organization from the create form. */
 	promoCodeOrganizationId?: string;

@@ -574,6 +574,11 @@ export function ClusterForm({
 		() => availableGrants.find((grant) => grant.id === selectedGrantId) ?? null,
 		[availableGrants, selectedGrantId],
 	);
+	// A pending comp staff withdrew or replaced since it was picked: drop the id, so the form neither skips billing
+	// for it nor sends it.
+	useEffect(function dropVanishedComp() {
+		if (clusterId && selectedGrantId && !selectedGrant) { form.setValue('grantId', ''); }
+	}, [clusterId, form, selectedGrantId, selectedGrant]);
 	const grantPrefill = useMemo(() => prefillFromGrant(selectedGrant, planTypes), [selectedGrant, planTypes]);
 	const lockedByGrant = grantPrefill != null;
 	// A trial voucher's allow-lists narrow the pickers: central-manager refuses a claim outside them.
@@ -1107,12 +1112,12 @@ export function ClusterForm({
 	]);
 
 	const submitClusterDetailsForm = useCallback(() => {
-		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant })) {
+		if (needsBillingStep({ mode, totalPrice, grantId: selectedGrant?.id, coveredByGrant })) {
 			setConfirmingPaymentDetails(true);
 			return;
 		}
 		return executeChangesToCluster();
-	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant]);
+	}, [mode, executeChangesToCluster, totalPrice, coveredByGrant, selectedGrant]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
 		setSavedClusterState(

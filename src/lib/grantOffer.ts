@@ -2,7 +2,6 @@ import type { ClusterGrant, ClusterGrantOffer, RegionPlan } from '@/integrations
 
 const sameRegion = (a: string | null | undefined, b: string | null | undefined) => (a || null) === (b || null);
 
-/** What the Available grants picker and its prefill read from a grant. */
 export type PickableGrant = Pick<
 	ClusterGrant,
 	'id' | 'source' | 'endsAt' | 'shape' | 'allowedPlanIds' | 'allowedRegionIds'

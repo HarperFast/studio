@@ -53,7 +53,7 @@ export const UpsertClusterSchema = z.object({
 		}),
 	).max(100, { error: 'A maximum of 100 instances can be added to each cluster.' }),
 
-	/** Unbound grant to claim on create; the server ignores it on edit. */
+	/** The grant to claim: an unbound one on create, the cluster's pending comp on edit. */
 	grantId: z.string().optional(),
 
 	recordLocks: z.boolean().optional(),

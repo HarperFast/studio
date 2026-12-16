@@ -26,7 +26,6 @@ export function GrantShapeFields(
 	{ enabled, disabled = false, disabledNote, label = 'Cluster shape (required)', hint }: {
 		enabled: boolean;
 		label?: string;
-		/** Replaces the note under the label, which is about claiming a new comp. */
 		hint?: string;
 		/** A comp bound to a cluster keeps its shape; the server answers 409 to any change. */
 		disabled?: boolean;

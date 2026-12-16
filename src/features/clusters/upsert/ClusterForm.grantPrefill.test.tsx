@@ -8,7 +8,7 @@ import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClusterForm } from './ClusterForm';
@@ -745,40 +745,40 @@ describe('ClusterForm — picking a pending comp on the scaling page', () => {
 		shape: [{ planId: LEVEL_1.id, regionId: 'us-1' }],
 	} as unknown as ClusterGrant;
 
+	const scaling = (grantOffer: typeof offer | null) => (
+		<ClusterForm
+			currentRegions={[]}
+			alreadyUsingFree={false}
+			clusterId="clu-1"
+			currentPlanId={LEVEL_1.id}
+			currentGrant={comped}
+			grantOffer={grantOffer}
+			defaultValues={{
+				...defaults,
+				performanceDescription: LEVEL_1.performanceDescription!,
+				regionPlans: [{ regionId: 'us-1' }],
+				grantId: undefined,
+			} as UpsertClusterSchemaType}
+			deploymentToPerformanceToPlan={CATALOGUE}
+			harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
+			mode={undefined}
+			organization={{ id: 'org-1', type: 'SELF_SERVICE' } as unknown as Organization}
+			organizationId="org-1"
+			organizationRegions={[]}
+			canUseCustomRegions={false}
+			canDefineCustomRegions={false}
+			lockedOrganizationRegionIds={[]}
+			partialUpgrade={null}
+			planTypes={PLANS}
+			regionLocationsColocated={REGIONS}
+			regionLocationsDedicated={[]}
+			setSavedClusterState={() => {}}
+			startOffOnBilling={false}
+		/>
+	);
+
 	async function mountScaling(grantOffer: typeof offer | null) {
-		render(
-			<TestProvider>
-				<ClusterForm
-					currentRegions={[]}
-					alreadyUsingFree={false}
-					clusterId="clu-1"
-					currentPlanId={LEVEL_1.id}
-					currentGrant={comped}
-					grantOffer={grantOffer}
-					defaultValues={{
-						...defaults,
-						performanceDescription: LEVEL_1.performanceDescription!,
-						regionPlans: [{ regionId: 'us-1' }],
-						grantId: undefined,
-					} as UpsertClusterSchemaType}
-					deploymentToPerformanceToPlan={CATALOGUE}
-					harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}
-					mode={undefined}
-					organization={{ id: 'org-1', type: 'SELF_SERVICE' } as unknown as Organization}
-					organizationId="org-1"
-					organizationRegions={[]}
-					canUseCustomRegions={false}
-					canDefineCustomRegions={false}
-					lockedOrganizationRegionIds={[]}
-					partialUpgrade={null}
-					planTypes={PLANS}
-					regionLocationsColocated={REGIONS}
-					regionLocationsDedicated={[]}
-					setSavedClusterState={() => {}}
-					startOffOnBilling={false}
-				/>
-			</TestProvider>,
-		);
+		render(<TestProvider>{scaling(grantOffer)}</TestProvider>);
 		await act(() => null);
 		await act(() => null);
 	}
@@ -819,6 +819,25 @@ describe('ClusterForm — picking a pending comp on the scaling page', () => {
 		await pick('Available grants', /^None$/);
 		expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Edit Cluster/ })).toBeNull();
+	});
+
+	it('drops a picked comp that staff withdrew meanwhile, so the change goes through billing', async () => {
+		let withdraw = () => {};
+		function Scaling() {
+			const [grantOffer, setGrantOffer] = useState<typeof offer | null>(offer);
+			withdraw = () => setGrantOffer(null);
+			return scaling(grantOffer);
+		}
+		render(
+			<TestProvider>
+				<Scaling />
+			</TestProvider>,
+		);
+		await act(() => null);
+		await act(() => null);
+		await pick('Available grants', /cgr-offer/);
+		await act(async () => withdraw());
+		await waitFor(() => expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy());
 	});
 
 	it('shows no picker without a pending comp', async () => {
