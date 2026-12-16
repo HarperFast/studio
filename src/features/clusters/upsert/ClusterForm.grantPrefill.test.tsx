@@ -174,7 +174,7 @@ describe('ClusterForm — a shaped voucher fills the pickers', () => {
 		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
 		expect(selectFor(/^Region/).textContent).toContain('US');
 
-		await pick('Available grants', /^None$/);
+		await pick('Available grants', /^Don't use a grant$/);
 		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
 		expect(selectFor(/Performance/).getAttribute('data-disabled')).toBeNull();
 	});
@@ -200,7 +200,7 @@ describe('ClusterForm — a self-hosted comp names how many instances it covers'
 
 	it('hands the rows back once no grant is chosen', async () => {
 		await mountCreate([selfHostedComp('cgr-sh', 2), COMPED], 'cgr-sh');
-		await pick('Available grants', /^None$/);
+		await pick('Available grants', /^Don't use a grant$/);
 		expect(instanceRows()).toBe(2);
 		expect(screen.getByRole('button', { name: /Add Instance/ })).toBeTruthy();
 		expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
@@ -816,7 +816,7 @@ describe('ClusterForm — picking a pending comp on the scaling page', () => {
 	it('with None picked, the same plans are an uncovered change that goes through billing', async () => {
 		await mountScaling(offer);
 		await pick('Available grants', /cgr-offer/);
-		await pick('Available grants', /^None$/);
+		await pick('Available grants', /^Don't use a grant$/);
 		expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Edit Cluster/ })).toBeNull();
 	});

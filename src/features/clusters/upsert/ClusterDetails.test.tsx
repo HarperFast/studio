@@ -507,7 +507,7 @@ describe('ClusterDetails — choosing a grant on create', () => {
 		staff = false;
 		await mountEditor({ unboundGrants: [COMPED, TRIAL_VOUCHER] });
 		const options = await openedOptions('Available grants');
-		expect(options[0]).toBe('None');
+		expect(options[0]).toBe("Don't use a grant");
 		expect(options.some((o) => o.startsWith('Complimentary plan · ends September 30'))).toBe(true);
 		expect(options.some((o) => o.startsWith('Trial · ends October 4'))).toBe(true);
 	});

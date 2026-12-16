@@ -449,7 +449,7 @@ export function ClusterDetails({
 									<ClusterRegions
 										disabled={regionSetFrozen || lockedByGrant}
 										disabledReason={lockedByGrant
-											? 'Set by the grant chosen above. Choose None there to pick your own regions.'
+											? "Set by the grant chosen above. Choose “Don't use a grant” there to pick your own regions."
 											: undefined}
 										form={form}
 										regionLocations={regionLocations}
