@@ -48,13 +48,17 @@ let clusterPlans: { regionId: string | null; region: string; planId: string; qua
 	{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
 ];
 let grantOffer: unknown = null;
-// When the cluster read finished; null is a read that finishes as the dialog asks for it.
-let readAt: number | null = null;
+// Set to hold the dialog's own cluster read open.
+let readPending = false;
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
-	getClusterInfoQueryOptions: (clusterId: string) => ({ queryKey: [clusterId] }),
+	getClusterInfoQueryOptions: (clusterId: string) => ({
+		queryKey: [clusterId],
+		queryFn: () =>
+			readPending ? new Promise(() => {}) : Promise.resolve({ id: clusterId, plans: clusterPlans, grantOffer }),
+		retry: false,
+	}),
 	useClusterInfo: (clusterId: string | false) => ({
 		data: clusterId ? { id: clusterId, plans: clusterPlans, grantOffer } : undefined,
-		dataUpdatedAt: readAt ?? Date.now() + 1,
 		isLoading: false,
 	}),
 }));
@@ -94,7 +98,7 @@ afterEach(() => {
 	toastInfo.mockClear();
 	failure = null;
 	grantOffer = null;
-	readAt = null;
+	readPending = false;
 	clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 }];
 });
 
@@ -153,8 +157,8 @@ describe('OfferPlanModal', () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
-	it('waits for a cluster read that finished after it opened, since a cached one can miss a region', async () => {
-		readAt = 0;
+	it('waits for a cluster read of its own, since a cached one can miss a region', async () => {
+		readPending = true;
 		await mount(grant());
 		expect(screen.queryByLabelText('Region 1')).toBeNull();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);

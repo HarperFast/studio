@@ -51,9 +51,7 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const isTrial = grant?.source === 'trial';
 	const {
 		data: cluster,
-		dataUpdatedAt: clusterReadAt,
 		isLoading: clusterLoading,
-		isFetching: clusterFetching,
 		isError: clusterFailed,
 	} = useClusterInfo(open && (grant?.clusterId ?? false));
 	const { mutate: sendOffer, isPending: sending } = useOfferGrantMutation();
@@ -74,22 +72,20 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		defaultValues: { shape: [] },
 		mode: 'onChange',
 	});
-	// Seeded once per opening, from a read finished after it opened: a cached copy can miss a region, and a later refetch
-	// never discards staff's rows.
+	// Seeded once per opening, from a read this opening started: a cached copy, or a read already in flight, can miss a
+	// region, and a later refetch never discards staff's rows.
 	const seeded = useRef(false);
-	const openedAt = useRef(0);
+	const opening = useRef(0);
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [, recheck] = useReducer((n: number) => n + 1, 0);
 
 	useEffect(() => {
+		opening.current += 1;
 		if (!open) { seeded.current = false; }
 		if (open) {
-			openedAt.current = Date.now();
-			if (grant?.clusterId) {
-				void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(grant.clusterId).queryKey });
-			}
+			if (grant?.clusterId) { void seedFromFreshRead(grant.clusterId, opening.current); }
 			// A trial's end is the trial's, not the comp's.
 			setEndsAt(isTrial ? '' : toLocalInput(grant?.endsAt));
 			setReason(offering?.reason ?? '');
@@ -97,15 +93,18 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		}
 	}, [open, offering, grant?.endsAt, grant?.clusterId, isTrial, queryClient]);
 
-	useEffect(() => {
-		if (!open || !cluster || clusterFetching || clusterReadAt <= openedAt.current || seeded.current) { return; }
+	async function seedFromFreshRead(clusterId: string, thisOpening: number) {
+		const options = getClusterInfoQueryOptions(clusterId);
+		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
+		const fresh = await queryClient.fetchQuery({ ...options, staleTime: 0 }).catch(() => null);
+		if (!fresh || opening.current !== thisOpening) { return; }
 		seeded.current = true;
 		form.reset({
-			shape: (cluster.plans ?? [])
+			shape: (fresh.plans ?? [])
 				.filter((plan) => plan.regionId && !isOrganizationRegionId(plan.regionId))
 				.map((plan): ShapeRow => ({ planId: plan.planId, regionId: plan.regionId! })),
 		});
-	}, [open, cluster, clusterFetching, clusterReadAt, form]);
+	}
 
 	const rows = form.watch('shape');
 	const shape: ShapeEntry[] = [
