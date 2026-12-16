@@ -3,7 +3,7 @@ import type { paths } from '@/integrations/api/api.gen';
 import { ClusterGrantOffer } from '@/integrations/api/api.patch';
 import { useMutation } from '@tanstack/react-query';
 
-export interface GrantOfferInput {
+interface GrantOfferInput {
 	clusterId: string;
 	/** The cluster's live comp or trial; central-manager answers 409 if it is not. */
 	replaceGrantId: string;
@@ -13,7 +13,7 @@ export interface GrantOfferInput {
 	reason: string;
 }
 
-export type GrantOfferResult = ClusterGrantOffer & { clusterId: string; replacesGrantId: string; offeredAt: string };
+type GrantOfferResult = ClusterGrantOffer & { clusterId: string; replacesGrantId: string; offeredAt: string };
 
 // Staff-only and outside the published spec, so absent from the generated paths.
 const OFFERS = '/Admin/ClusterGrantOffer' as unknown as keyof paths;
