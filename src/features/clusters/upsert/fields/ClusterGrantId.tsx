@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { voucherLabel } from '@/features/clusters/lib/grantExpiry';
 import { UpsertClusterSchema } from '@/features/clusters/upsert/upsertClusterSchema';
-import { ClusterGrant } from '@/integrations/api/api.patch';
+import { PickableGrant } from '@/lib/grantOffer';
 import { CircleHelp } from 'lucide-react';
 import { UseFormReturn } from 'react-hook-form';
 import { z } from 'zod';
@@ -17,7 +17,8 @@ const NONE = 'none';
 
 /**
  * Claim one of the organization's unclaimed grants for the cluster being created. `POST /Cluster`
- * takes `grantId` and binds the grant in place of a payment method.
+ * takes `grantId` and binds the grant in place of a payment method. On the Scaling page, the one grant
+ * listed is a comp Harper staff created for the cluster, which `PUT /Cluster` takes the same way.
  *
  * Shown only when there is something to claim — the server scopes the claim to the caller's own
  * organization, so listing them is safe for any member who can create. A scoped grant also sets the
@@ -33,7 +34,7 @@ export function ClusterGrantId({
 }: {
 	className: string;
 	form: UseFormReturn<z.infer<typeof UpsertClusterSchema>>;
-	unboundGrants?: ClusterGrant[];
+	unboundGrants?: PickableGrant[];
 	planNameById?: Record<string, string>;
 	regionNameById?: Record<string, string>;
 }) {
@@ -109,7 +110,7 @@ export function ClusterGrantId({
  */
 function Covers(
 	{ grant, planNameById, regionNameById }: {
-		grant: ClusterGrant;
+		grant: PickableGrant;
 		planNameById: Record<string, string>;
 		regionNameById: Record<string, string>;
 	},

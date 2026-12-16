@@ -425,7 +425,7 @@ export function GrantFormModal(
 									)}
 									{canOfferPlan && (
 										<Button type="button" variant="outline" disabled={isPending} onClick={onOffer}>
-											Offer a different plan
+											New comp on other plans
 										</Button>
 									)}
 									{canSwitchToPaid && (

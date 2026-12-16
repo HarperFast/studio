@@ -227,7 +227,7 @@ describe('GrantFormModal — switchover', () => {
 });
 
 describe('GrantFormModal — offer a different plan', () => {
-	const offerButton = () => screen.queryByRole('button', { name: 'Offer a different plan' });
+	const offerButton = () => screen.queryByRole('button', { name: 'New comp on other plans' });
 
 	it.each([
 		['a comp', grant({ source: 'comped' })],

@@ -1,27 +1,26 @@
-import type { ClusterGrantOffer, ClusterUpsertRegionPlan, RegionPlan } from '@/integrations/api/api.patch';
-import { isOrganizationRegionId } from '@/lib/organizationRegionId';
+import type { ClusterGrant, ClusterGrantOffer, RegionPlan } from '@/integrations/api/api.patch';
 
 const sameRegion = (a: string | null | undefined, b: string | null | undefined) => (a || null) === (b || null);
 
-/** Null when the offer no longer fits the cluster's regions or quantities, which central-manager would refuse. */
-export function offerRegionPlans(
-	offer: ClusterGrantOffer,
-	plans: RegionPlan[] | undefined,
-): ClusterUpsertRegionPlan[] | null {
-	const regions = plans ?? [];
-	if (regions.length === 0 || regions.length !== offer.shape.length) { return null; }
-	const regionPlans: ClusterUpsertRegionPlan[] = [];
-	for (const plan of regions) {
-		const entry = offer.shape.find((candidate) => sameRegion(candidate.regionId, plan.regionId));
-		if (!entry || (entry.quantity ?? 1) !== (plan.quantity ?? 1) || !plan.regionId) { return null; }
-		// An org region carries its quantity, as the edit form sends it; a catalogue region has none.
-		regionPlans.push({
-			planId: entry.planId,
-			regionId: plan.regionId,
-			...(isOrganizationRegionId(plan.regionId) ? { quantity: plan.quantity ?? 1 } : {}),
-		});
-	}
-	return regionPlans;
+/** What the Available grants picker and its prefill read from a grant. */
+export type PickableGrant = Pick<
+	ClusterGrant,
+	'id' | 'source' | 'endsAt' | 'shape' | 'allowedPlanIds' | 'allowedRegionIds'
+>;
+
+/**
+ * A pending comp, as the Scaling page's Available grants picker lists it: picking it fills and locks the form with its
+ * shape, and the update sends its id, which central-manager admits only with exactly that shape.
+ */
+export function offerAsGrant(offer: ClusterGrantOffer): PickableGrant {
+	return {
+		id: offer.id,
+		source: 'comped',
+		endsAt: offer.endsAt,
+		shape: offer.shape,
+		allowedPlanIds: null,
+		allowedRegionIds: null,
+	};
 }
 
 export function describeOfferPlans(

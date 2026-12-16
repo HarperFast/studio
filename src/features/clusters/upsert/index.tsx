@@ -477,7 +477,6 @@ export function UpsertCluster() {
 					&& savedClusterState.skipToBilling === true}
 				currentInstances={instanceRows(cluster?.instances)}
 				grantOffer={currentCluster?.grantOffer ?? null}
-				currentRegionPlans={currentCluster?.plans}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 			/>
