@@ -3,7 +3,9 @@ import { SchemaCluster } from '@/integrations/api/api.gen';
 import { ClusterUpsert } from '@/integrations/api/api.patch';
 import { useMutation } from '@tanstack/react-query';
 
-type EditRegionPlan = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'regionPlans' | 'skipGtmWait' | 'continueAsPaid'>;
+type EditRegionPlan =
+	& Pick<SchemaCluster, 'id'>
+	& Pick<ClusterUpsert, 'regionPlans' | 'skipGtmWait' | 'continueAsPaid' | 'grantId'>;
 type EditVersion = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'version' | 'skipGtmWait'>;
 type EditResult = SchemaCluster & { continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean } };
 

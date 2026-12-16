@@ -46,7 +46,8 @@ export function ClusterInstances({
 				{countSetByGrant
 					? (
 						<p className="text-sm text-muted-foreground">
-							The grant chosen above sets the number of instances. Choose None there to add or remove one.
+							The grant chosen above sets the number of instances. Choose “Don't use a grant” there to add or remove
+							one.
 						</p>
 					)
 					: (

@@ -467,13 +467,14 @@ export function UpsertCluster() {
 				regionDefaultedByForm={defaultsResult?.regionDefaultedByForm}
 				currentPlanId={cluster?.plans?.[0]?.planId}
 				planLevelFloor={planLevelFloor}
-				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
+				currentGrant={currentCluster?.grant?.isActive ? currentCluster.grant : null}
 				planEnded={planEnded}
 				currentDeployment={currentDeployment}
 				setSavedClusterState={setSavedClusterState}
 				startOffOnBilling={!draftDiscarded && isUpsertClusterSchema(savedClusterState)
 					&& savedClusterState.skipToBilling === true}
 				currentInstances={instanceRows(cluster?.instances)}
+				grantOffer={currentCluster?.grantOffer ?? null}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
 			/>
