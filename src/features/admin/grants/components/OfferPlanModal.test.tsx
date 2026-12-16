@@ -9,8 +9,13 @@ import { OfferPlanModal } from './OfferPlanModal';
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
+const toastInfo = vi.fn();
 vi.mock('sonner', () => ({
-	toast: { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a) },
+	toast: {
+		success: (...a: unknown[]) => toastSuccess(...a),
+		error: (...a: unknown[]) => toastError(...a),
+		info: (...a: unknown[]) => toastInfo(...a),
+	},
 }));
 
 const plan = (id: string, planLevel: number, deploymentType = 'COLOCATED', status = 'ACTIVE') => ({
@@ -49,7 +54,7 @@ vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({ queryKey: [clusterId] }),
 	useClusterInfo: (clusterId: string | false) => ({
 		data: clusterId ? { id: clusterId, plans: clusterPlans, grantOffer } : undefined,
-		dataUpdatedAt: readAt ?? Date.now(),
+		dataUpdatedAt: readAt ?? Date.now() + 1,
 		isLoading: false,
 	}),
 }));
@@ -74,7 +79,7 @@ vi.mock('@/features/admin/grants/mutations/useGrantOffer', () => ({
 	useWithdrawGrantOfferMutation: () => ({
 		mutate: (clusterId: string, opts?: Callbacks) => {
 			withdrawn(clusterId);
-			settle(opts, { clusterId, withdrawnOfferId: 'cgr-offer' });
+			settle(opts, { clusterId, withdrawnOfferId: grantOffer ? 'cgr-offer' : null });
 		},
 		isPending: false,
 	}),
@@ -86,6 +91,7 @@ afterEach(() => {
 	withdrawn.mockClear();
 	toastSuccess.mockClear();
 	toastError.mockClear();
+	toastInfo.mockClear();
 	failure = null;
 	grantOffer = null;
 	readAt = null;
@@ -266,6 +272,11 @@ describe('OfferPlanModal', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Withdraw pending comp' }));
 		expect(withdrawn).toHaveBeenCalledWith('clu-a');
 		expect(toastSuccess).toHaveBeenCalledWith('Pending comp withdrawn');
+
+		// Taken or withdrawn in the meantime: nothing was withdrawn, and the dialog says so.
+		grantOffer = null;
+		fireEvent.click(screen.getByRole('button', { name: 'Withdraw pending comp' }));
+		expect(toastInfo).toHaveBeenCalledWith(expect.stringMatching(/no pending comp to withdraw/));
 	});
 
 	it('refuses a past end and an overlong reason on the form', async () => {
