@@ -19,6 +19,7 @@ vi.mock('sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(() => 'saving'), dismiss: vi.fn() },
 }));
 
+import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
 import { ENTERPRISE } from '@/integrations/api/orgType';
@@ -57,6 +58,7 @@ function versionForm(
 	queryClient = newQueryClient(),
 	partialUpgrade: typeof partial | null = partial,
 	maxBatchSize?: number,
+	harperVersions?: HarperVersionsResponse,
 ) {
 	return (
 		<QueryClientProvider client={queryClient}>
@@ -74,7 +76,7 @@ function versionForm(
 					instances: [],
 				}}
 				deploymentToPerformanceToPlan={{ Shared: { Basic: plan } }}
-				harperVersions={undefined}
+				harperVersions={harperVersions}
 				mode="version"
 				organization={{ id: 'org-1' } as Organization}
 				organizationId="org-1"
@@ -503,10 +505,13 @@ describe('ClusterForm — instances at a time', () => {
 	});
 
 	it('keeps submit off when a batch size is picked before a version, without flagging the untouched picker', async () => {
-		const { findByRole, getByRole, queryByText } = render(
-			versionForm('', newQueryClient(), { ...partial, ambiguous: true }, 3),
+		const { findByRole, getByRole, getByText, queryByText } = render(
+			versionForm('', newQueryClient(), { ...partial, ambiguous: true }, 3, {
+				value: [{ name: 'stable', version: '5.0.2' }, { name: 'previous', version: '5.0.1' }],
+			} as HarperVersionsResponse),
 		);
 		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		expect(getByText('Choose Version')).toBeTruthy();
 		await act(async () => {});
 		expect(queryByText('Choose a Harper version.')).toBeNull();
 		fireEvent.click(getByRole('combobox', { name: 'Instances at a time' }));

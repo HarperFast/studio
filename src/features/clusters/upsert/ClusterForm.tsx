@@ -423,7 +423,8 @@ export function ClusterForm({
 	});
 
 	useEffect(function revalidateVersionWhenRecordLocksChange() {
-		if (mode === 'version') {
+		// With no version picked there is nothing to recheck, and a trigger would flag the untouched picker as required.
+		if (mode === 'version' && form.getValues('version')) {
 			void form.trigger('version');
 		}
 	}, [form, mode, recordLocksOn]);

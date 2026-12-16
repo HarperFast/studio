@@ -4,10 +4,9 @@ import { FormItem } from '@/components/ui/form/FormItem';
 import { FormLabel } from '@/components/ui/form/FormLabel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { UpsertClusterSchema } from '@/features/clusters/upsert/upsertClusterSchema';
+import type { UpsertClusterSchemaType } from '@/features/clusters/upsert/upsertClusterSchema';
 import { CircleHelp } from 'lucide-react';
 import type { UseFormReturn } from 'react-hook-form';
-import type { z } from 'zod';
 
 export function ClusterBatchSize({
 	className,
@@ -15,7 +14,7 @@ export function ClusterBatchSize({
 	max,
 }: {
 	className?: string;
-	form: UseFormReturn<z.infer<typeof UpsertClusterSchema>>;
+	form: UseFormReturn<UpsertClusterSchemaType>;
 	max: number;
 }) {
 	if (max <= 1) { return null; }
