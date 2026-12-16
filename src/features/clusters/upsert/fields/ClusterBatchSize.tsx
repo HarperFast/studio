@@ -37,8 +37,8 @@ export function ClusterBatchSize({
 								</button>
 							</TooltipTrigger>
 							<TooltipContent className="max-w-xs text-left">
-								More at a time finishes sooner, but leaves fewer instances serving while each batch updates. At most
-								half the running instances.
+								Higher is faster, but fewer instances handle traffic while each group updates. The maximum is half the
+								running instances.
 							</TooltipContent>
 						</Tooltip>
 					</div>
