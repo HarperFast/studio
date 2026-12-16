@@ -49,9 +49,10 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const queryClient = useQueryClient();
 	const grant = offering?.grant ?? null;
 	const isTrial = grant?.source === 'trial';
-	const { data: cluster, isLoading: clusterLoading, isError: clusterFailed } = useClusterInfo(
-		open && (grant?.clusterId ?? false),
-	);
+	const { data: cluster, isLoading: clusterLoading, isFetching: clusterFetching, isError: clusterFailed } =
+		useClusterInfo(
+			open && (grant?.clusterId ?? false),
+		);
 	const { mutate: sendOffer, isPending: sending } = useOfferGrantMutation();
 	const { mutate: withdraw, isPending: withdrawing } = useWithdrawGrantOfferMutation();
 	const isPending = sending || withdrawing;
@@ -64,17 +65,14 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	// Only staff change an organization region, directly, so a comp keeps those rows as they are.
 	const organizationRows: ShapeEntry[] = regions
 		.filter((plan) => isOrganizationRegionId(plan.regionId))
-		.map((plan) => ({
-			planId: plan.planId,
-			regionId: plan.regionId!,
-			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
-		}));
+		.map((plan) => ({ planId: plan.planId, regionId: plan.regionId!, quantity: plan.quantity ?? 1 }));
 	const form = useForm<OfferShapeValues>({
 		resolver: zodResolver(OfferShapeSchema),
 		defaultValues: { shape: [] },
 		mode: 'onChange',
 	});
-	// Seeded once per opening from what the cluster runs, so a refetch never discards staff's rows.
+	// Seeded once per opening, from the read this opening fetched rather than a cached one, so a later refetch never
+	// discards staff's rows.
 	const seeded = useRef(false);
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
@@ -92,14 +90,14 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	}, [open, offering, grant?.endsAt, isTrial]);
 
 	useEffect(() => {
-		if (!open || !cluster || seeded.current) { return; }
+		if (!open || !cluster || clusterFetching || seeded.current) { return; }
 		seeded.current = true;
 		form.reset({
 			shape: (cluster.plans ?? [])
 				.filter((plan) => plan.regionId && !isOrganizationRegionId(plan.regionId))
 				.map((plan): ShapeRow => ({ planId: plan.planId, regionId: plan.regionId! })),
 		});
-	}, [open, cluster, form]);
+	}, [open, cluster, clusterFetching, form]);
 
 	const rows = form.watch('shape');
 	const shape: ShapeEntry[] = [
@@ -107,6 +105,8 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		...organizationRows,
 	];
 	const rowsComplete = rows.every((row) => row.planId && row.regionId);
+	// The Scaling page picks a comp with a form that runs one plan in every region it adds or keeps.
+	const onePlan = new Set(rows.map((row) => row.planId)).size <= 1;
 	const runsAlready = shapeKey(shape) === shapeKey(regions.map((plan) => ({
 		planId: plan.planId,
 		regionId: plan.regionId ?? null,
@@ -118,7 +118,8 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const endInFuture = (now: number) => !endsAt || new Date(untouchedEnd ? grant!.endsAt! : endsAt).getTime() > now;
 	const endProblem = endInFuture(Date.now()) ? null : 'The comp has to end in the future.';
 	const reasonProblem = reason.trim().length > REASON_MAX ? `Keep the reason to ${REASON_MAX} characters.` : null;
-	const canSubmit = !!grant?.clusterId && !!cluster && !selfHosted && rows.length > 0 && rowsComplete && !runsAlready
+	const canSubmit = !!grant?.clusterId && !!cluster && seeded.current && !selfHosted && shape.length > 0 && rowsComplete
+		&& onePlan && !runsAlready
 		&& !missingEnd && !endProblem && !!reason.trim() && !reasonProblem && !isPending;
 
 	const refreshCluster = (clusterId: string) =>
@@ -223,6 +224,11 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 					{organizationRows.length > 0 && (
 						<p className="text-xs text-muted-foreground">
 							The cluster's organization regions stay as they are; change those directly.
+						</p>
+					)}
+					{!onePlan && (
+						<p className="text-xs text-destructive">
+							Use one plan for every region: that is how the cluster is scaled to the comp.
 						</p>
 					)}
 					{cluster && !selfHosted && runsAlready && (

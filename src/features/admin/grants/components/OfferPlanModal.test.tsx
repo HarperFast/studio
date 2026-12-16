@@ -175,6 +175,30 @@ describe('OfferPlanModal', () => {
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 	});
 
+	it('asks for one plan in every region, which is how the Scaling page applies it', async () => {
+		await mount(grant());
+		fireEvent.click(screen.getByRole('button', { name: /Add region/ }));
+		await act(() => null);
+		await pick('Region 2', 'eu-1');
+		await pick('Plan 2', 'fabric-block-level-2');
+		expect(screen.getByText(/Use one plan for every region/)).toBeTruthy();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('may keep only the organization region', async () => {
+		clusterPlans = [
+			{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
+			{ regionId: 'oreg-1', region: 'Private', planId: 'fabric-block-hobbyist', quantity: 1 },
+		];
+		await mount(grant());
+		fireEvent.click(screen.getByRole('button', { name: 'Remove row 1' }));
+		await act(() => null);
+		fireEvent.click(submit());
+		expect(sent).toHaveBeenCalledWith(expect.objectContaining({
+			shape: [{ planId: 'fabric-block-hobbyist', regionId: 'oreg-1', quantity: 1 }],
+		}));
+	});
+
 	it('keeps an organization region as it is, and sends a cleared end as a comp that never ends', async () => {
 		clusterPlans = [
 			{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
