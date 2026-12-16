@@ -374,8 +374,11 @@ describe('ClusterDetails — arriving from the upgrade CTA', () => {
 			expect(submit().hasAttribute('disabled')).toBe(false);
 		});
 
-		it('has no grant field when editing an existing cluster', async () => {
+		it("lists what it is handed on an existing cluster too, which the form limits to the cluster's pending comp", async () => {
 			await mountEditor({ clusterId: 'clu-1', unboundGrants: [voucher('cgr-x')] });
+			expect(screen.getByText('Available grants')).toBeTruthy();
+			cleanup();
+			await mountEditor({ clusterId: 'clu-1', unboundGrants: [] });
 			expect(screen.queryByText('Available grants')).toBeNull();
 		});
 	});

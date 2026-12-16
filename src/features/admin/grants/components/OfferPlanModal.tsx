@@ -1,19 +1,24 @@
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { Form } from '@/components/ui/form/Form';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toLocalInput } from '@/features/admin/grants/components/GrantFormModal';
+import { GrantShapeFields } from '@/features/admin/grants/components/GrantShapeFields';
+import { addShapeIssues, ShapeRow, ShapeRowSchema } from '@/features/admin/grants/GrantFormSchema';
 import { useOfferGrantMutation, useWithdrawGrantOfferMutation } from '@/features/admin/grants/mutations/useGrantOffer';
-import { getPlansQueryOptions } from '@/features/admin/plans/queries/getPlans';
 import { getClusterInfoQueryOptions, useClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { AdminClusterGrant } from '@/integrations/api/api.patch';
 import { describeOfferPlans, offerEndLabel } from '@/lib/grantOffer';
+import { isOrganizationRegionId } from '@/lib/organizationRegionId';
 import { describeError } from '@/react-query/queryClient';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 
 export interface PlanOffer {
 	grant: AdminClusterGrant;
@@ -23,7 +28,19 @@ export interface PlanOffer {
 // The grant schema's limit (GrantFormSchema).
 const REASON_MAX = 512;
 
-// Nothing changes until the organization accepts from the scaling page; a new offer replaces an open one.
+const OfferShapeSchema = z
+	.object({ shape: z.array(ShapeRowSchema) })
+	.superRefine((values, ctx) => addShapeIssues(values.shape, ctx));
+type OfferShapeValues = z.infer<typeof OfferShapeSchema>;
+
+type ShapeEntry = { planId: string; regionId: string | null; quantity?: number };
+const shapeKey = (entries: ShapeEntry[]) =>
+	entries.map((entry) => `${entry.planId}@${entry.regionId ?? ''}x${entry.quantity ?? 1}`).sort().join(',');
+
+/**
+ * A new comp for the cluster, on any regions and plans one scaling update could reach. Nothing changes until someone in
+ * the organization who can scale the cluster picks it on the Scaling page; a new one replaces a pending one.
+ */
 export function OfferPlanModal({ open, onOpenChange, offering }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -35,10 +52,6 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const { data: cluster, isLoading: clusterLoading, isError: clusterFailed } = useClusterInfo(
 		open && (grant?.clusterId ?? false),
 	);
-	const { data: plans, isLoading: plansLoading, isError: plansFailed } = useQuery({
-		...getPlansQueryOptions(),
-		enabled: open,
-	});
 	const { mutate: sendOffer, isPending: sending } = useOfferGrantMutation();
 	const { mutate: withdraw, isPending: withdrawing } = useWithdrawGrantOfferMutation();
 	const isPending = sending || withdrawing;
@@ -48,16 +61,29 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const openOffer = cluster?.grantOffer ?? null;
 	// central-manager refuses an offer for a self-hosted cluster, whose rows carry no region id.
 	const selfHosted = regions.some((plan) => !plan.regionId);
-	// Keyed by region, so a refetch that reorders the rows keeps each choice on its region.
-	const [targets, setTargets] = useState<Record<string, string>>({});
+	// Only staff change an organization region, directly, so a comp keeps those rows as they are.
+	const organizationRows: ShapeEntry[] = regions
+		.filter((plan) => isOrganizationRegionId(plan.regionId))
+		.map((plan) => ({
+			planId: plan.planId,
+			regionId: plan.regionId!,
+			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
+		}));
+	const form = useForm<OfferShapeValues>({
+		resolver: zodResolver(OfferShapeSchema),
+		defaultValues: { shape: [] },
+		mode: 'onChange',
+	});
+	// Seeded once per opening from what the cluster runs, so a refetch never discards staff's rows.
+	const seeded = useRef(false);
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [, recheck] = useReducer((n: number) => n + 1, 0);
 
 	useEffect(() => {
+		if (!open) { seeded.current = false; }
 		if (open) {
-			setTargets({});
 			// A trial's end is the trial's, not the comp's.
 			setEndsAt(isTrial ? '' : toLocalInput(grant?.endsAt));
 			setReason(offering?.reason ?? '');
@@ -65,36 +91,35 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		}
 	}, [open, offering, grant?.endsAt, isTrial]);
 
-	// central-manager refuses a lower plan level or another deployment type on a region it keeps.
-	const choicesByPlan = useMemo(() => {
-		const catalogue = plans ?? [];
-		const choices = new Map<string, typeof catalogue>();
-		for (const current of catalogue) {
-			choices.set(
-				current.id,
-				catalogue
-					.filter((plan) =>
-						(plan.status === 'ACTIVE' || plan.id === current.id)
-						&& plan.deploymentType === current.deploymentType && plan.planLevel >= current.planLevel
-					)
-					.sort((a, b) => a.planLevel - b.planLevel || a.id.localeCompare(b.id)),
-			);
-		}
-		return choices;
-	}, [plans]);
-	const targetFor = (regionId: string | null | undefined, currentPlanId: string) =>
-		(regionId && targets[regionId]) || currentPlanId;
-	const changesAPlan = regions.some((plan) => targetFor(plan.regionId, plan.planId) !== plan.planId);
+	useEffect(() => {
+		if (!open || !cluster || seeded.current) { return; }
+		seeded.current = true;
+		form.reset({
+			shape: (cluster.plans ?? [])
+				.filter((plan) => plan.regionId && !isOrganizationRegionId(plan.regionId))
+				.map((plan): ShapeRow => ({ planId: plan.planId, regionId: plan.regionId! })),
+		});
+	}, [open, cluster, form]);
+
+	const rows = form.watch('shape');
+	const shape: ShapeEntry[] = [
+		...rows.map((row) => ({ planId: row.planId, regionId: row.regionId || null })),
+		...organizationRows,
+	];
+	const rowsComplete = rows.every((row) => row.planId && row.regionId);
+	const runsAlready = shapeKey(shape) === shapeKey(regions.map((plan) => ({
+		planId: plan.planId,
+		regionId: plan.regionId ?? null,
+		quantity: plan.quantity ?? 1,
+	})));
 	const missingEnd = isTrial && !endsAt;
 	const untouchedEnd = !isTrial && !!grant?.endsAt && endsAt === toLocalInput(grant.endsAt);
 	// The input drops seconds; an end staff left alone is checked, and sent, as the comp has it.
 	const endInFuture = (now: number) => !endsAt || new Date(untouchedEnd ? grant!.endsAt! : endsAt).getTime() > now;
 	const endProblem = endInFuture(Date.now()) ? null : 'The comp has to end in the future.';
 	const reasonProblem = reason.trim().length > REASON_MAX ? `Keep the reason to ${REASON_MAX} characters.` : null;
-	// central-manager checks every row's plan, kept ones included, against the catalogue.
-	const allListed = regions.every((plan) => choicesByPlan.has(plan.planId));
-	const canSubmit = !!grant?.clusterId && regions.length > 0 && !selfHosted && allListed && changesAPlan && !missingEnd
-		&& !endProblem && !!reason.trim() && !reasonProblem && !isPending;
+	const canSubmit = !!grant?.clusterId && !!cluster && !selfHosted && rows.length > 0 && rowsComplete && !runsAlready
+		&& !missingEnd && !endProblem && !!reason.trim() && !reasonProblem && !isPending;
 
 	const refreshCluster = (clusterId: string) =>
 		void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
@@ -107,11 +132,6 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 			return;
 		}
 		const clusterId = grant.clusterId;
-		const shape = regions.map((plan) => ({
-			planId: targetFor(plan.regionId, plan.planId),
-			regionId: plan.regionId ?? null,
-			...((plan.quantity ?? 1) > 1 ? { quantity: plan.quantity } : {}),
-		}));
 		inFlight.current = true;
 		setRefusal(null);
 		sendOffer(
@@ -124,8 +144,8 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 			},
 			{
 				onSuccess: () => {
-					toast.success('Offer sent', {
-						description: "The organization accepts it from the cluster's scaling page.",
+					toast.success('Comp created', {
+						description: 'Someone in the organization who can scale the cluster picks it on its Scaling page.',
 					});
 					onOpenChange(false);
 				},
@@ -145,7 +165,7 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		inFlight.current = true;
 		setRefusal(null);
 		withdraw(clusterId, {
-			onSuccess: () => toast.success('Offer withdrawn'),
+			onSuccess: () => toast.success('Pending comp withdrawn'),
 			onError: (error) => setRefusal(describeError(error).message),
 			onSettled: () => {
 				inFlight.current = false;
@@ -157,10 +177,10 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	return (
 		<Dialog open={open} onOpenChange={(next) => (next || (!isPending && !inFlight.current)) && onOpenChange(next)}>
 			<DialogContent className="pricing-dialog w-[calc(100%-2rem)] max-w-lg max-h-[calc(100%-2rem)] lg:max-w-lg">
-				<DialogTitle className="pr-8">Offer a different plan</DialogTitle>
+				<DialogTitle className="pr-8">New comp for this cluster</DialogTitle>
 				<DialogDescription>
 					{grant
-						? `${grant.clusterId}'s organization can move it to the plans below at no charge, from the cluster's scaling page. Accepting replaces ${grant.source} grant ${grant.id} with a comp; nothing changes until then.`
+						? `${grant.clusterId}'s organization picks this comp under Available grants on the cluster's Scaling page, which scales the cluster to it at no charge and replaces ${grant.source} grant ${grant.id}. Nothing changes until then.`
 						: ''}
 				</DialogDescription>
 
@@ -169,8 +189,8 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 						<Alert>
 							<AlertDescription className="flex flex-col gap-2">
 								<span>
-									Open offer: {describeOfferPlans(openOffer, regions)},{' '}
-									{offerEndLabel(openOffer.endsAt)}. Not accepted yet; a new offer replaces it.
+									Pending comp: {describeOfferPlans(openOffer, regions)},{' '}
+									{offerEndLabel(openOffer.endsAt)}. Not picked yet; a new comp replaces it.
 								</span>
 								<Button
 									type="button"
@@ -179,60 +199,35 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 									disabled={isPending}
 									onClick={onWithdraw}
 								>
-									{withdrawing ? 'Withdrawing…' : 'Withdraw offer'}
+									{withdrawing ? 'Withdrawing…' : 'Withdraw pending comp'}
 								</Button>
 							</AlertDescription>
 						</Alert>
 					)}
 
-					<div className="flex flex-col gap-2">
-						<Label>Plan per region</Label>
-						{(clusterLoading || plansLoading) && (
-							<p className="text-xs text-muted-foreground">Loading the cluster's regions…</p>
+					{clusterLoading && <p className="text-xs text-muted-foreground">Loading the cluster's regions…</p>}
+					{clusterFailed && (
+						<p className="text-xs text-destructive">Could not load the cluster's plans; close and try again.</p>
+					)}
+					{selfHosted
+						? <p className="text-xs text-destructive">A self-hosted cluster can't be offered a new comp.</p>
+						: cluster && (
+							<Form {...form}>
+								<GrantShapeFields
+									enabled={open}
+									label="Regions and plans"
+									hint="Starts as what the cluster runs now. Add, drop or re-plan regions; scaling to this comp has to keep at least one of the cluster's regions."
+								/>
+							</Form>
 						)}
-						{(clusterFailed || plansFailed) && (
-							<p className="text-xs text-destructive">Could not load the cluster's plans; close and try again.</p>
-						)}
-						{selfHosted && (
-							<p className="text-xs text-destructive">
-								A self-hosted cluster can't be offered a different plan.
-							</p>
-						)}
-						{regions.map((plan, row) => {
-							const regionId = plan.regionId ?? '';
-							const choices = choicesByPlan.get(plan.planId);
-							return (
-								<div key={regionId || row} className="grid grid-cols-[1fr_1fr] items-center gap-2">
-									<span className="text-sm">
-										{plan.region ?? regionId}
-										{(plan.quantity ?? 1) > 1 ? ` ×${plan.quantity}` : ''}
-										<span className="block text-xs font-light opacity-60">now {plan.planId}</span>
-										{plans && !choices && (
-											<span className="block text-xs text-destructive">
-												Not in the plan catalogue, so it can't be offered here.
-											</span>
-										)}
-									</span>
-									<Select
-										value={targetFor(plan.regionId, plan.planId)}
-										disabled={!choices || selfHosted}
-										onValueChange={(planId) => setTargets((prev) => ({ ...prev, [regionId]: planId }))}
-									>
-										<SelectTrigger className="w-full" aria-label={`Plan for ${plan.region ?? regionId}`}>
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											{(choices ?? [{ id: plan.planId }]).map((choice) => (
-												<SelectItem key={choice.id} value={choice.id}>
-													{choice.id}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-								</div>
-							);
-						})}
-					</div>
+					{organizationRows.length > 0 && (
+						<p className="text-xs text-muted-foreground">
+							The cluster's organization regions stay as they are; change those directly.
+						</p>
+					)}
+					{cluster && !selfHosted && runsAlready && (
+						<p className="text-xs text-muted-foreground">That is what the cluster runs now.</p>
+					)}
 
 					<div className="flex flex-col gap-2">
 						<Label htmlFor="offer-plan-ends">Comp ends</Label>
@@ -254,7 +249,7 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 						<Label htmlFor="offer-plan-reason">Reason</Label>
 						<Input
 							id="offer-plan-reason"
-							placeholder="Why this cluster is offered a comp on these plans"
+							placeholder="Why this cluster gets a comp on these plans"
 							value={reason}
 							onChange={(event) => setReason(event.target.value)}
 						/>
@@ -279,7 +274,7 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 						Cancel
 					</Button>
 					<Button type="button" variant="submit" disabled={!canSubmit} onClick={onSubmit}>
-						{sending ? 'Sending…' : openOffer ? 'Replace offer' : 'Send offer'}
+						{sending ? 'Creating…' : openOffer ? 'Replace pending comp' : 'Create comp'}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

@@ -30,11 +30,10 @@ import {
 	ClusterUpsertRegionPlan,
 	Organization,
 	OrganizationRegion,
-	RegionPlan,
 } from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
-import { offerRegionPlans } from '@/lib/grantOffer';
+import { offerAsGrant } from '@/lib/grantOffer';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
@@ -53,7 +52,6 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ClusterBilling } from './ClusterBilling';
 import { ClusterDetails } from './ClusterDetails';
-import { GrantOfferCard } from './GrantOfferCard';
 import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
@@ -117,8 +115,6 @@ interface ClusterFormProps {
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
 	grantOffer?: ClusterGrantOffer | null;
-	/** An accepted offer keeps these regions and quantities. */
-	currentRegionPlans?: RegionPlan[];
 }
 
 export function ClusterForm({
@@ -152,7 +148,6 @@ export function ClusterForm({
 	keepPlanRequested = false,
 	currentInstances = [],
 	grantOffer = null,
-	currentRegionPlans,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -560,19 +555,18 @@ export function ClusterForm({
 	]);
 
 	// A scoped grant is the request: its plan and regions fill the form and the pickers lock, since
-	// central-manager refuses a claim that does not match the grant exactly. Create only — an
-	// existing cluster's grant is already bound.
+	// central-manager refuses a claim that does not match the grant exactly. Creating, that is one of the
+	// organization's unclaimed grants; scaling, the comp Harper staff created for this cluster, if any.
+	const availableGrants = useMemo(
+		() => (clusterId ? (grantOffer ? [offerAsGrant(grantOffer)] : []) : organization?.unboundGrants ?? []),
+		[clusterId, grantOffer, organization?.unboundGrants],
+	);
 	const selectedGrantId = form.watch('grantId');
 	const selectedGrant = useMemo(
-		() => organization?.unboundGrants?.find((grant) => grant.id === selectedGrantId) ?? null,
-		[organization?.unboundGrants, selectedGrantId],
+		() => availableGrants.find((grant) => grant.id === selectedGrantId) ?? null,
+		[availableGrants, selectedGrantId],
 	);
-	const grantPrefill = useMemo(
-		() => (clusterId
-			? null
-			: prefillFromGrant(selectedGrant, planTypes)),
-		[clusterId, selectedGrant, planTypes],
-	);
+	const grantPrefill = useMemo(() => prefillFromGrant(selectedGrant, planTypes), [selectedGrant, planTypes]);
 	const lockedByGrant = grantPrefill != null;
 	// A trial voucher's allow-lists narrow the pickers: central-manager refuses a claim outside them.
 	const scope = useMemo(() => (clusterId ? null : trialScope(selectedGrant)), [clusterId, selectedGrant]);
@@ -956,7 +950,7 @@ export function ClusterForm({
 		const isSelfManaged = deploymentType === 'self-hosted';
 		// A comp is claimed with its shape, not with what the pickers show: the server admits the claim
 		// only when the pairs match exactly, and the pickers can carry one plan where a shape may carry two.
-		const shape = !clusterId ? selectedGrant?.shape ?? [] : [];
+		const shape = selectedGrant?.shape ?? [];
 		if (!plan && !shape.length && mode !== 'version') {
 			submitInFlight.current = false;
 			toast.error('The selected performance tier is no longer available. Please choose another.');
@@ -1008,7 +1002,16 @@ export function ClusterForm({
 			submitEditClusterData(
 				mode === 'version'
 					? { id: clusterId, version: formData.version, skipGtmWait }
-					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
+					: {
+						id: clusterId,
+						regionPlans: plans,
+						// central-manager takes a grant id with the plans and nothing else.
+						...(selectedGrant
+							? { grantId: selectedGrant.id }
+							: keepPlanFrom
+							? { continueAsPaid: true as const }
+							: {}),
+					},
 				{
 					onSuccess: (data) =>
 						onClusterSavedCallback({
@@ -1018,10 +1021,16 @@ export function ClusterForm({
 							creating: false,
 							toastId,
 							skipGtmWait,
-							paidFrom: keepPlanFrom,
+							paidFrom: selectedGrant ? undefined : keepPlanFrom,
 							paidStarted: data.continueAsPaid?.converted,
 						}),
-					onError: clearToast,
+					onError: () => {
+						clearToast();
+						// A pending comp staff withdrew or replaced since leaves the picker rather than being offered again.
+						if (selectedGrant) {
+							void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
+						}
+					},
 					onSettled: release,
 				},
 			);
@@ -1068,6 +1077,7 @@ export function ClusterForm({
 	}, [
 		calculatedNames.suggestedAbbreviatedName,
 		clusterId,
+		queryClient,
 		selectedGrant,
 		deploymentToPerformanceToPlan,
 		form,
@@ -1080,51 +1090,6 @@ export function ClusterForm({
 		setSavedClusterState,
 		submitEditClusterData,
 		submitNewClusterData,
-	]);
-
-	const offerPlans = useMemo(
-		() => (clusterId && grantOffer ? offerRegionPlans(grantOffer, currentRegionPlans) : null),
-		[clusterId, grantOffer, currentRegionPlans],
-	);
-	const planName = useCallback(
-		(planId: string) => planTypes.find((plan) => plan.id === planId)?.name ?? planId,
-		[planTypes],
-	);
-	// The offer is accepted with exactly its plans, not what the pickers show: central-manager refuses anything else.
-	const acceptOffer = useCallback(() => {
-		if (!clusterId || !grantOffer || !offerPlans || submitInFlight.current) { return; }
-		submitInFlight.current = true;
-		const toastId = onStartSaving({ creating: false, dedicated: currentDeployment?.deploymentType === 'dedicated' });
-		submitEditClusterData(
-			{ id: clusterId, regionPlans: offerPlans, grantId: grantOffer.id },
-			{
-				onSuccess: (data) =>
-					onClusterSavedCallback({
-						clusterId: data.id,
-						sourceClusterId: undefined,
-						isSelfManaged: false,
-						creating: false,
-						toastId,
-					}),
-				onError: () => {
-					toast.dismiss(toastId);
-					// A withdrawn or replaced offer leaves the page rather than being offered again.
-					void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
-				},
-				onSettled: () => {
-					submitInFlight.current = false;
-				},
-			},
-		);
-	}, [
-		queryClient,
-		clusterId,
-		currentDeployment,
-		grantOffer,
-		offerPlans,
-		onClusterSavedCallback,
-		onStartSaving,
-		submitEditClusterData,
 	]);
 
 	const submitClusterDetailsForm = useCallback(() => {
@@ -1237,18 +1202,6 @@ export function ClusterForm({
 				{!confirmingPaymentDetails
 					? (
 						<>
-							{clusterId && grantOffer && mode !== 'version' && (
-								<div className="mb-6">
-									<GrantOfferCard
-										offer={grantOffer}
-										plans={currentRegionPlans}
-										planName={planName}
-										fits={offerPlans != null}
-										isPending={isEditPending}
-										onAccept={acceptOffer}
-									/>
-								</div>
-							)}
 							<form
 								id="cluster-upsert-form"
 								name="cluster-upsert-form"
@@ -1272,7 +1225,7 @@ export function ClusterForm({
 									regionSetFrozen={regionSetFrozen}
 									currentPlanId={currentPlanId}
 									planLevelFloor={planLevelFloor}
-									unboundGrants={organization?.unboundGrants}
+									unboundGrants={availableGrants}
 									promoCodeOrganizationId={mayRedeemPromoCode ? organizationId : undefined}
 									lockedByGrant={lockedByGrant}
 									deploymentLockedByGrant={deploymentLockedByGrant}

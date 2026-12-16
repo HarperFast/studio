@@ -727,28 +727,37 @@ describe('ClusterForm — editing a cluster off its plan', () => {
 	});
 });
 
-describe('ClusterForm — accepting a comp offer on the scaling page', () => {
-	const trial = { id: 'cgr-t', source: 'trial', status: 'ACTIVE', isActive: true } as unknown as ClusterGrant;
+describe('ClusterForm — picking a pending comp on the scaling page', () => {
 	const offer = {
 		id: 'cgr-offer',
 		shape: [{ planId: HOBBYIST.id, regionId: 'us-1' }],
 		endsAt: null,
 	};
-	const regionPlans = [{ planId: TRIAL.id, regionId: 'us-1', region: 'US' }];
+	const twoRegions = {
+		...offer,
+		shape: [{ planId: HOBBYIST.id, regionId: 'us-1' }, { planId: HOBBYIST.id, regionId: 'south-america-1' }],
+	};
+	const comped = {
+		id: 'cgr-c',
+		source: 'comped',
+		status: 'ACTIVE',
+		isActive: true,
+		shape: [{ planId: LEVEL_1.id, regionId: 'us-1' }],
+	} as unknown as ClusterGrant;
 
-	async function mountOffer(grantOffer: typeof offer | null, currentRegionPlans = regionPlans) {
+	async function mountScaling(grantOffer: typeof offer | null) {
 		render(
 			<TestProvider>
 				<ClusterForm
 					currentRegions={[]}
 					alreadyUsingFree={false}
 					clusterId="clu-1"
-					currentPlanId={TRIAL.id}
-					currentGrant={trial}
+					currentPlanId={LEVEL_1.id}
+					currentGrant={comped}
 					grantOffer={grantOffer}
-					currentRegionPlans={currentRegionPlans}
 					defaultValues={{
 						...defaults,
+						performanceDescription: LEVEL_1.performanceDescription!,
 						regionPlans: [{ regionId: 'us-1' }],
 						grantId: undefined,
 					} as UpsertClusterSchemaType}
@@ -774,13 +783,20 @@ describe('ClusterForm — accepting a comp offer on the scaling page', () => {
 		await act(() => null);
 	}
 
-	it("sends exactly the offer's plans with its id, skipping the billing step", async () => {
-		await mountOffer(offer);
-		expect(screen.getByText(/fabric-block-hobbyist in US, at no charge with no end date/)).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'Accept offer' }));
-		await act(() => null);
-		expect(editCluster).toHaveBeenCalledTimes(1);
-		expect(editCluster.mock.calls[0][0]).toEqual({
+	async function save() {
+		const submit = await screen.findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await act(async () => fireEvent.click(submit));
+		await waitFor(() => expect(editCluster).toHaveBeenCalledTimes(1));
+		return editCluster.mock.calls[0][0];
+	}
+
+	it('lists it under Available grants; picking it scales to exactly its shape with its id, skipping billing', async () => {
+		await mountScaling(offer);
+		await pick('Available grants', /cgr-offer/);
+		expect(nativeValue('performanceDescription')).toBe(HOBBYIST.performanceDescription);
+		expect(selectFor(/Performance/).getAttribute('data-disabled')).not.toBeNull();
+		expect(await save()).toEqual({
 			id: 'clu-1',
 			regionPlans: [{ planId: HOBBYIST.id, regionId: 'us-1' }],
 			grantId: 'cgr-offer',
@@ -788,27 +804,25 @@ describe('ClusterForm — accepting a comp offer on the scaling page', () => {
 		expect(screen.queryByText('Cluster Billing')).toBeNull();
 	});
 
-	it('a second click while the first is in flight sends nothing more', async () => {
-		await mountOffer(offer);
-		const accept = screen.getByRole('button', { name: 'Accept offer' });
-		fireEvent.click(accept);
-		fireEvent.click(accept);
-		await act(() => null);
-		expect(editCluster).toHaveBeenCalledTimes(1);
+	it('takes a comp that adds a region, sending both', async () => {
+		await mountScaling(twoRegions);
+		await pick('Available grants', /cgr-offer/);
+		expect((await save()).regionPlans).toEqual([
+			{ planId: HOBBYIST.id, regionId: 'us-1' },
+			{ planId: HOBBYIST.id, regionId: 'south-america-1' },
+		]);
 	});
 
-	it("says to ask for a new offer when the cluster's regions changed since", async () => {
-		await mountOffer(offer, [...regionPlans, {
-			planId: TRIAL.id,
-			regionId: 'south-america-1',
-			region: 'South America',
-		}]);
-		expect(screen.queryByRole('button', { name: 'Accept offer' })).toBeNull();
-		expect(screen.getByText(/regions changed since this offer was made/)).toBeTruthy();
+	it('with None picked, the same plans are an uncovered change that goes through billing', async () => {
+		await mountScaling(offer);
+		await pick('Available grants', /cgr-offer/);
+		await pick('Available grants', /^None$/);
+		expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /Edit Cluster/ })).toBeNull();
 	});
 
-	it('shows nothing without an offer', async () => {
-		await mountOffer(null);
-		expect(screen.queryByText(/has offered this cluster/)).toBeNull();
+	it('shows no picker without a pending comp', async () => {
+		await mountScaling(null);
+		expect(screen.queryByLabelText('Available grants')).toBeNull();
 	});
 });

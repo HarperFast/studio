@@ -32,6 +32,13 @@ vi.mock('@/features/admin/plans/queries/getPlans', () => ({
 		retry: false,
 	}),
 }));
+vi.mock('@/features/admin/regions/queries/getRegions', () => ({
+	getRegionsQueryOptions: () => ({
+		queryKey: ['test-regions'],
+		queryFn: async () => [{ id: 'eu-1', region: 'EU' }, { id: 'us-1', region: 'US' }],
+		retry: false,
+	}),
+}));
 let clusterPlans: { regionId: string | null; region: string; planId: string; quantity: number }[] = [
 	{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
 ];
@@ -113,26 +120,17 @@ async function mount(g: AdminClusterGrant, reason = 'customer upgraded') {
 async function pick(label: string, option: string) {
 	fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' });
 	await act(() => null);
-	fireEvent.click(screen.getByRole('option', { name: option }));
+	fireEvent.click(screen.getByRole('option', { name: new RegExp(`^${option}\\b`) }));
 	await act(() => null);
 }
-const submit = () => screen.getByRole('button', { name: /^(Send|Replace) offer$/ });
+const submit = () => screen.getByRole('button', { name: /^(Create comp|Replace pending comp)$/ });
 
 describe('OfferPlanModal', () => {
-	it('offers each region only the active plans central-manager allows a move to', async () => {
-		await mount(grant());
-		fireEvent.keyDown(screen.getByLabelText('Plan for US'), { key: 'ArrowDown' });
-		await act(() => null);
-		expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-			'fabric-block-hobbyist',
-			'fabric-block-level-2',
-		]);
-	});
-
-	it("sends a comp offer with the current comp's end unless staff change it", async () => {
+	it('starts from what the cluster runs, and creates nothing until that changes', async () => {
 		const onOpenChange = await mount(grant());
+		expect(screen.getByText('That is what the cluster runs now.')).toBeTruthy();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
-		await pick('Plan for US', 'fabric-block-level-2');
+		await pick('Plan 1', 'fabric-block-level-2');
 		fireEvent.click(submit());
 		expect(sent).toHaveBeenCalledWith({
 			clusterId: 'clu-a',
@@ -141,18 +139,58 @@ describe('OfferPlanModal', () => {
 			endsAt: END,
 			reason: 'customer upgraded',
 		});
-		expect(toastSuccess).toHaveBeenCalledWith('Offer sent', expect.anything());
+		expect(toastSuccess).toHaveBeenCalledWith('Comp created', expect.anything());
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
-	it("keeps an org region's quantity, and sends a cleared end as a comp that never ends", async () => {
-		clusterPlans = [{ regionId: 'oreg-1', region: 'Private', planId: 'fabric-block-hobbyist', quantity: 3 }];
+	it('takes any regions: adding one, or moving the cluster to another', async () => {
 		await mount(grant());
-		await pick('Plan for Private', 'fabric-block-level-2');
+		fireEvent.click(screen.getByRole('button', { name: /Add region/ }));
+		await act(() => null);
+		await pick('Region 2', 'eu-1');
+		fireEvent.click(submit());
+		expect(sent).toHaveBeenLastCalledWith(expect.objectContaining({
+			shape: [{ planId: 'fabric-block-hobbyist', regionId: 'us-1' }, {
+				planId: 'fabric-block-hobbyist',
+				regionId: 'eu-1',
+			}],
+		}));
+
+		fireEvent.click(screen.getByRole('button', { name: 'Remove row 1' }));
+		await act(() => null);
+		fireEvent.click(submit());
+		expect(sent).toHaveBeenLastCalledWith(expect.objectContaining({
+			shape: [{ planId: 'fabric-block-hobbyist', regionId: 'eu-1' }],
+		}));
+	});
+
+	it("can't create a comp with no regions or with a row missing its region", async () => {
+		await mount(grant());
+		fireEvent.click(screen.getByRole('button', { name: /Add region/ }));
+		await act(() => null);
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Remove row 2' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Remove row 1' }));
+		await act(() => null);
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('keeps an organization region as it is, and sends a cleared end as a comp that never ends', async () => {
+		clusterPlans = [
+			{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
+			{ regionId: 'oreg-1', region: 'Private', planId: 'fabric-block-hobbyist', quantity: 3 },
+		];
+		await mount(grant());
+		expect(screen.getByText(/organization regions stay as they are/)).toBeTruthy();
+		expect(screen.queryByLabelText('Plan 2')).toBeNull();
+		await pick('Plan 1', 'fabric-block-level-2');
 		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '' } });
 		fireEvent.click(submit());
 		expect(sent).toHaveBeenCalledWith(expect.objectContaining({
-			shape: [{ planId: 'fabric-block-level-2', regionId: 'oreg-1', quantity: 3 }],
+			shape: [
+				{ planId: 'fabric-block-level-2', regionId: 'us-1' },
+				{ planId: 'fabric-block-hobbyist', regionId: 'oreg-1', quantity: 3 },
+			],
 			endsAt: null,
 		}));
 	});
@@ -161,7 +199,7 @@ describe('OfferPlanModal', () => {
 		clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-level-0', quantity: 1 }];
 		await mount(grant({ source: 'trial', shape: null, expiryPolicy: 'consumer-trial' }), 'open source maintainer');
 		expect((screen.getByLabelText('Comp ends') as HTMLInputElement).value).toBe('');
-		await pick('Plan for US', 'fabric-block-hobbyist');
+		await pick('Plan 1', 'fabric-block-hobbyist');
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '2027-12-01T00:00' } });
 		fireEvent.click(submit());
@@ -177,25 +215,25 @@ describe('OfferPlanModal', () => {
 			response: { status: 409 },
 		});
 		const onOpenChange = await mount(grant());
-		await pick('Plan for US', 'fabric-block-level-2');
+		await pick('Plan 1', 'fabric-block-level-2');
 		fireEvent.click(submit());
 		expect(screen.getByRole('alert').textContent).toMatch(/not the live grant/);
 		expect(onOpenChange).not.toHaveBeenCalledWith(false);
 	});
 
-	it('shows an open offer, which a new one replaces, and withdraws it', async () => {
+	it('shows a pending comp, which a new one replaces, and withdraws it', async () => {
 		grantOffer = { id: 'cgr-open', shape: [{ planId: 'fabric-block-level-2', regionId: 'us-1' }], endsAt: null };
 		await mount(grant());
-		expect(screen.getByText(/Open offer: fabric-block-level-2 in US, with no end date/)).toBeTruthy();
-		expect(submit().textContent).toBe('Replace offer');
-		fireEvent.click(screen.getByRole('button', { name: 'Withdraw offer' }));
+		expect(screen.getByText(/Pending comp: fabric-block-level-2 in US, with no end date/)).toBeTruthy();
+		expect(submit().textContent).toBe('Replace pending comp');
+		fireEvent.click(screen.getByRole('button', { name: 'Withdraw pending comp' }));
 		expect(withdrawn).toHaveBeenCalledWith('clu-a');
-		expect(toastSuccess).toHaveBeenCalledWith('Offer withdrawn');
+		expect(toastSuccess).toHaveBeenCalledWith('Pending comp withdrawn');
 	});
 
 	it('refuses a past end and an overlong reason on the form', async () => {
 		await mount(grant());
-		await pick('Plan for US', 'fabric-block-level-2');
+		await pick('Plan 1', 'fabric-block-level-2');
 		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '2020-01-01T00:00' } });
 		expect(screen.getByText('The comp has to end in the future.')).toBeTruthy();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
@@ -207,35 +245,18 @@ describe('OfferPlanModal', () => {
 		expect(sent).not.toHaveBeenCalled();
 	});
 
-	it('refuses a self-hosted cluster, which central-manager does not offer plans to', async () => {
+	it('refuses a self-hosted cluster, which central-manager does not offer comps to', async () => {
 		clusterPlans = [{ regionId: null, region: 'Self-hosted', planId: 'fabric-block-hobbyist', quantity: 1 }];
 		await mount(grant());
-		expect(screen.getByText("A self-hosted cluster can't be offered a different plan.")).toBeTruthy();
+		expect(screen.getByText("A self-hosted cluster can't be offered a new comp.")).toBeTruthy();
 		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 	});
 
 	it('sends an end staff left alone as the comp has it, seconds included', async () => {
 		const end = '2027-06-01T12:00:42.500Z';
 		await mount(grant({ endsAt: end }));
-		await pick('Plan for US', 'fabric-block-level-2');
+		await pick('Plan 1', 'fabric-block-level-2');
 		fireEvent.click(submit());
 		expect(sent).toHaveBeenCalledWith(expect.objectContaining({ endsAt: end }));
-	});
-
-	it('says so when a region runs a plan the catalogue does not list', async () => {
-		clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-legacy', quantity: 1 }];
-		await mount(grant());
-		expect(screen.getByText(/Not in the plan catalogue/)).toBeTruthy();
-		expect((submit() as HTMLButtonElement).disabled).toBe(true);
-	});
-
-	it("can't send while another region runs an unlisted plan, even when one region changes", async () => {
-		clusterPlans = [
-			{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
-			{ regionId: 'eu-1', region: 'EU', planId: 'fabric-block-legacy', quantity: 1 },
-		];
-		await mount(grant({ shape: null }));
-		await pick('Plan for US', 'fabric-block-level-2');
-		expect((submit() as HTMLButtonElement).disabled).toBe(true);
 	});
 });
