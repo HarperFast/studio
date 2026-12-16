@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 /** Radix Select refuses an empty item value, so "no grant" needs a stand-in. Grant ids are cgr-. */
 const NONE = 'none';
+const NO_GRANT_LABEL = "Don't use a grant";
 
 /**
  * Claim one of the organization's unclaimed grants for the cluster being created. `POST /Cluster`
@@ -78,10 +79,10 @@ export function ClusterGrantId({
 								}}
 							>
 								<SelectTrigger className="w-full" aria-label="Available grants">
-									<SelectValue placeholder="None" />
+									<SelectValue placeholder={NO_GRANT_LABEL} />
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value={NONE}>None</SelectItem>
+									<SelectItem value={NONE}>{NO_GRANT_LABEL}</SelectItem>
 									{grants.map((grant) => (
 										<SelectItem key={grant.id} value={grant.id}>
 											{voucherLabel(grant)} <span className="font-light opacity-50">{grant.id}</span>
@@ -93,7 +94,7 @@ export function ClusterGrantId({
 						{picked && <Covers grant={picked} planNameById={planNameById} regionNameById={regionNameById} />}
 						{scoped && (
 							<p className="text-xs text-muted-foreground">
-								This grant sets the plan and regions below. Choose None to pick your own.
+								This grant sets the plan and regions below. To pick your own, choose “{NO_GRANT_LABEL}”.
 							</p>
 						)}
 						<FormMessage />
