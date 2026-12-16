@@ -98,7 +98,7 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	}, [open, offering, grant?.endsAt, grant?.clusterId, isTrial, queryClient]);
 
 	useEffect(() => {
-		if (!open || !cluster || clusterFetching || clusterReadAt < openedAt.current || seeded.current) { return; }
+		if (!open || !cluster || clusterFetching || clusterReadAt <= openedAt.current || seeded.current) { return; }
 		seeded.current = true;
 		form.reset({
 			shape: (cluster.plans ?? [])
@@ -176,7 +176,10 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		inFlight.current = true;
 		setRefusal(null);
 		withdraw(clusterId, {
-			onSuccess: () => toast.success('Pending comp withdrawn'),
+			onSuccess: (result) =>
+				result.withdrawnOfferId
+					? toast.success('Pending comp withdrawn')
+					: toast.info('There was no pending comp to withdraw: it was taken or withdrawn already.'),
 			onError: (error) => setRefusal(describeError(error).message),
 			onSettled: () => {
 				inFlight.current = false;
