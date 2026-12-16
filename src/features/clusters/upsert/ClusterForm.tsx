@@ -1115,12 +1115,19 @@ export function ClusterForm({
 	]);
 
 	const submitClusterDetailsForm = useCallback(() => {
+		// The update sends the comp's own plans, so a comp the pickers cannot show is never sent behind them.
+		if (clusterId && selectedGrant && !grantPrefill) {
+			form.setError('grantId', {
+				message: "This comp's plan can't be shown here. Choose “Don't use a grant”, or ask Harper support.",
+			});
+			return;
+		}
 		if (needsBillingStep({ mode, totalPrice, grantId: selectedGrant?.id, coveredByGrant })) {
 			setConfirmingPaymentDetails(true);
 			return;
 		}
 		return executeChangesToCluster();
-	}, [mode, executeChangesToCluster, totalPrice, coveredByGrant, selectedGrant]);
+	}, [mode, executeChangesToCluster, totalPrice, coveredByGrant, selectedGrant, clusterId, grantPrefill, form]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
 		setSavedClusterState(

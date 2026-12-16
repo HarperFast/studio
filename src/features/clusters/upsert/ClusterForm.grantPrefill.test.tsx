@@ -842,6 +842,16 @@ describe('ClusterForm — picking a pending comp on the scaling page', () => {
 		expect(info).toHaveBeenCalledWith(expect.stringMatching(/pending comp was withdrawn or replaced/));
 	});
 
+	it("refuses to save a pending comp whose plan the form can't show, rather than send it unseen", async () => {
+		await mountScaling({ ...offer, shape: [{ planId: 'fabric-block-unknown', regionId: 'us-1' }] });
+		await pick('Available grants', /cgr-offer/);
+		const submit = await screen.findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await act(async () => fireEvent.click(submit));
+		await waitFor(() => expect(screen.getByText(/comp's plan can't be shown here/)).toBeTruthy());
+		expect(editCluster).not.toHaveBeenCalled();
+	});
+
 	it('shows no picker without a pending comp', async () => {
 		await mountScaling(null);
 		expect(screen.queryByLabelText('Available grants')).toBeNull();
