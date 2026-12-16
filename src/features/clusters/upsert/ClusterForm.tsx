@@ -9,6 +9,7 @@ import {
 	RECORD_LOCKS_MIN_VERSION,
 	supportsRecordLocks,
 } from '@/features/cluster/recordLocks/recordLocksState';
+import { batchSizeField } from '@/features/cluster/updateBatchSize';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
 import { canKeepCompedPlan, onDate, paidPlanStartsAt } from '@/features/clusters/lib/grantExpiry';
@@ -84,6 +85,7 @@ interface ClusterFormProps {
 	/** Custom regions the server already has on this cluster; a member keeps these but adds none. */
 	lockedOrganizationRegionIds: string[];
 	partialUpgrade: PartialUpgrade | null;
+	maxBatchSize?: number;
 	planTypes: SchemaPlan[];
 	recordLocksOn?: boolean;
 	regionLocationsColocated: SchemaRegion[];
@@ -123,6 +125,7 @@ export function ClusterForm({
 	canDefineCustomRegions,
 	lockedOrganizationRegionIds,
 	partialUpgrade,
+	maxBatchSize = 1,
 	planTypes,
 	recordLocksOn = false,
 	regionLocationsColocated,
@@ -205,6 +208,10 @@ export function ClusterForm({
 		const isSelfManaged = deploymentType === 'self-hosted';
 		// A version edit submits neither regions nor instances, so a stale draft cannot block it.
 		if (mode === 'version') {
+			// Another field (immediate restart, batch size) can dirty the form before a version is picked.
+			if (!data.version) {
+				ctx.addIssue({ code: 'custom', path: ['version'], message: 'Choose a Harper version.' });
+			}
 			// The picker disables these, but one picked before the live read showed record locks on stays picked.
 			if (recordLocksOn && data.version && !supportsRecordLocks(data.version)) {
 				ctx.addIssue({
@@ -416,7 +423,8 @@ export function ClusterForm({
 	});
 
 	useEffect(function revalidateVersionWhenRecordLocksChange() {
-		if (mode === 'version') {
+		// With no version picked there is nothing to recheck, and a trigger would flag the untouched picker as required.
+		if (mode === 'version' && form.getValues('version')) {
 			void form.trigger('version');
 		}
 	}, [form, mode, recordLocksOn]);
@@ -992,7 +1000,12 @@ export function ClusterForm({
 			const skipGtmWait = mode === 'version' ? formData.skipGtmWait : undefined;
 			submitEditClusterData(
 				mode === 'version'
-					? { id: clusterId, version: formData.version, skipGtmWait }
+					? {
+						id: clusterId,
+						version: formData.version,
+						skipGtmWait,
+						...batchSizeField(Math.min(formData.batchSize ?? 1, maxBatchSize)),
+					}
 					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
 				{
 					onSuccess: (data) =>
@@ -1057,6 +1070,7 @@ export function ClusterForm({
 		deploymentToPerformanceToPlan,
 		form,
 		keepPlanFrom,
+		maxBatchSize,
 		mode,
 		onClusterSavedCallback,
 		onStartSaving,
@@ -1192,6 +1206,7 @@ export function ClusterForm({
 									harperVersions={harperVersions}
 									mode={mode}
 									partialUpgrade={partialUpgrade}
+									maxBatchSize={maxBatchSize}
 									recordLocksOn={recordLocksOn}
 									onRecordLocksUserChange={onRecordLocksUserChange}
 									regionLocations={regionLocations}

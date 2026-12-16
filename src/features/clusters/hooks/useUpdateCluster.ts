@@ -4,7 +4,7 @@ import { ClusterUpsert } from '@/integrations/api/api.patch';
 import { useMutation } from '@tanstack/react-query';
 
 type EditRegionPlan = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'regionPlans' | 'skipGtmWait' | 'continueAsPaid'>;
-type EditVersion = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'version' | 'skipGtmWait'>;
+type EditVersion = Pick<SchemaCluster, 'id'> & Pick<ClusterUpsert, 'version' | 'skipGtmWait' | 'batchSize'>;
 type EditResult = SchemaCluster & { continueAsPaid?: { requestedAt: string; startsAt: string; converted: boolean } };
 
 async function onEditClusterSubmit(

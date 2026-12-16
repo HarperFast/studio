@@ -7,6 +7,7 @@ import { RECORD_LOCKS_MIN_VERSION, supportsRecordLocks } from '@/features/cluste
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { SubmitPendingNote } from '@/features/clusters/upsert/components/SubmitPendingNote';
 import { ClusterAbbreviatedName } from '@/features/clusters/upsert/fields/ClusterAbbreviatedName';
+import { ClusterBatchSize } from '@/features/clusters/upsert/fields/ClusterBatchSize';
 import { ClusterDeploymentDescription } from '@/features/clusters/upsert/fields/ClusterDeploymentDescription';
 import { ClusterFQDN } from '@/features/clusters/upsert/fields/ClusterFQDN';
 import { ClusterGrantId } from '@/features/clusters/upsert/fields/ClusterGrantId';
@@ -46,6 +47,7 @@ interface ClusterDetailsProps {
 	isPending: boolean;
 	mode: 'version' | undefined;
 	partialUpgrade: PartialUpgrade | null;
+	maxBatchSize?: number;
 	recordLocksOn: boolean;
 	onRecordLocksUserChange?: () => void;
 	regionLocations: SchemaRegion[] | undefined;
@@ -97,6 +99,7 @@ export function ClusterDetails({
 	isPending,
 	mode,
 	partialUpgrade,
+	maxBatchSize = 1,
 	recordLocksOn,
 	onRecordLocksUserChange,
 	regionLocations,
@@ -327,6 +330,7 @@ export function ClusterDetails({
 							</p>
 						)}
 						<ClusterSkipGtmWait className="col-span-3 md:col-span-6" form={form} />
+						<ClusterBatchSize className="col-span-3 md:col-span-6" form={form} max={maxBatchSize} />
 						{partialUpgrade && (
 							<p className="col-span-3 md:col-span-6 max-w-prose text-xs font-light text-amber-600 dark:text-amber-400">
 								{partialUpgrade.behindCount} of {partialUpgrade.total} instances{' '}
