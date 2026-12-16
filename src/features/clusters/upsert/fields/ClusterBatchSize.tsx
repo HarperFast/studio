@@ -6,8 +6,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { UpsertClusterSchema } from '@/features/clusters/upsert/upsertClusterSchema';
 import { CircleHelp } from 'lucide-react';
-import { UseFormReturn } from 'react-hook-form';
-import { z } from 'zod';
+import type { UseFormReturn } from 'react-hook-form';
+import type { z } from 'zod';
 
 export function ClusterBatchSize({
 	className,

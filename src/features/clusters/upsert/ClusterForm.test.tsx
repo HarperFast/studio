@@ -502,11 +502,13 @@ describe('ClusterForm — instances at a time', () => {
 		expect(put.mock.calls[0][1]).toMatchObject({ version: '5.0.2', batchSize: 2 });
 	});
 
-	it('keeps submit off when a batch size is picked before a version', async () => {
-		const { findByRole, getByRole } = render(
+	it('keeps submit off when a batch size is picked before a version, without flagging the untouched picker', async () => {
+		const { findByRole, getByRole, queryByText } = render(
 			versionForm('', newQueryClient(), { ...partial, ambiguous: true }, 3),
 		);
 		const submit = await findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+		await act(async () => {});
+		expect(queryByText('Choose a Harper version.')).toBeNull();
 		fireEvent.click(getByRole('combobox', { name: 'Instances at a time' }));
 		fireEvent.click(getByRole('option', { name: '2' }));
 
