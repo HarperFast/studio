@@ -19,7 +19,7 @@ vi.mock('sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(() => 'saving'), dismiss: vi.fn() },
 }));
 
-import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
+import type { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
 import { ClusterGrant, Organization } from '@/integrations/api/api.patch';
 import { ENTERPRISE } from '@/integrations/api/orgType';
