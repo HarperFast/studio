@@ -337,7 +337,7 @@ It is absent until the first report.
 
 ## Update batch size mirrors central manager's admission cap
 
-A version or record-lock update can roll several instances at a time (`batchSize`). Central manager admits 1 to half
+A version update can roll several instances at a time (`batchSize`). Central manager admits 1 to half
 the cluster's RUNNING members, and only 1 on a sharded cluster, because its batches are slices of member order and a
 wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchSize.ts) copies that rule so the picker
 offers only values that should pass; central manager decides again when the update starts. **Change both together.**

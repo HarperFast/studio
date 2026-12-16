@@ -17,7 +17,6 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { Switch } from '@/components/ui/switch';
 import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessage';
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
-import { UpdateBatchSizeSelect } from '@/features/cluster/components/UpdateBatchSizeSelect';
 import { clusterReadRequestedSince, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
@@ -27,7 +26,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { LoaderCircleIcon, LockIcon, TriangleAlertIcon } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import { maxUpdateBatchSize } from '../updateBatchSize';
 import { forgetSave, PendingSave, usePendingSave } from './pendingRecordLocksSaves';
 import {
 	hasMemberNotRunning,
@@ -100,18 +98,12 @@ export function RecordLocksSettings({ cluster, organizationId, canUpdate }: {
 }) {
 	const switchId = useId();
 	const skipDrainId = useId();
-	const batchSizeId = useId();
 	const state = recordLocksState(cluster);
-	const maxBatchSize = maxUpdateBatchSize(cluster);
 	// The rest outlives `open` so the dialog keeps its wording while it animates closed.
 	const [confirming, setConfirming] = useState<Confirming>({ open: false, target: true, resume: false });
 	const [skipDrain, setSkipDrain] = useState(false);
-	const [chosenBatchSize, setBatchSize] = useState(1);
-	// A cluster read since the choice can lower the maximum under it.
-	const batchSize = Math.min(chosenBatchSize, maxBatchSize);
 	const confirm = (target: boolean, resume: boolean) => {
 		setSkipDrain(false);
-		setBatchSize(1);
 		setConfirming({ open: true, target, resume });
 	};
 	const saved = usePendingSave(cluster.id);
@@ -175,7 +167,7 @@ export function RecordLocksSettings({ cluster, organizationId, canUpdate }: {
 
 	const send = (recordLocks: boolean, skipGtmWait: boolean) => {
 		reset();
-		mutate({ clusterId: cluster.id, organizationId, recordLocks, skipGtmWait, batchSize });
+		mutate({ clusterId: cluster.id, organizationId, recordLocks, skipGtmWait });
 	};
 
 	return (
@@ -196,7 +188,7 @@ export function RecordLocksSettings({ cluster, organizationId, canUpdate }: {
 						</h2>
 						<CardDescription>
 							Needs Harper {RECORD_LOCKS_MIN_VERSION}{' '}
-							or later. Changing it restarts the cluster's instances, one at a time unless you choose more.
+							or later. Changing it restarts the cluster's instances one at a time.
 						</CardDescription>
 					</div>
 					<div className="flex shrink-0 items-center gap-3">
@@ -220,7 +212,7 @@ export function RecordLocksSettings({ cluster, organizationId, canUpdate }: {
 							<AlertDescription>
 								{state.total === 0
 									? 'Central manager is recording the setting for instances added later.'
-									: 'Central manager is restarting the instances, and the cluster shows as updating until they are all back.'}
+									: 'Central manager is restarting the instances one at a time, and the cluster shows as updating until they are all back.'}
 								{' '}
 								{state.enabled === enabled && state.total > 0 && `${state.done} of ${state.total} done.`}
 							</AlertDescription>
@@ -287,14 +279,11 @@ export function RecordLocksSettings({ cluster, organizationId, canUpdate }: {
 										<p>
 											Central manager restarts {confirming.resume
 												? 'the instances that still need it'
-												: `the cluster's ${state.total === 1 ? 'instance' : `${state.total} instances`}`}{' '}
-											{batchSize > 1 ? `${batchSize} at a time` : 'one at a time'}. {skipDrain
+												: `the cluster's ${state.total === 1 ? 'instance' : `${state.total} instances`}`} one at a time.
+											{' '}
+											{skipDrain
 												? 'Each one restarts right away, while it still takes traffic.'
-												: `Each ${
-													batchSize > 1 ? 'batch' : 'one'
-												} is drained of traffic first, so it can take several minutes per ${
-													batchSize > 1 ? 'batch' : 'instance'
-												}.`}{' '}
+												: 'Each one is drained of traffic first, so it can take several minutes per instance.'}{' '}
 											The cluster shows as updating until they are all back, and can't take other changes until then.
 										</p>
 									)}
@@ -325,9 +314,6 @@ export function RecordLocksSettings({ cluster, organizationId, canUpdate }: {
 								it receives while restarting can fail).
 							</p>
 						</div>
-					)}
-					{restartsSomething && (
-						<UpdateBatchSizeSelect id={batchSizeId} max={maxBatchSize} value={batchSize} onChange={setBatchSize} />
 					)}
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>

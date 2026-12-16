@@ -210,48 +210,6 @@ describe('RecordLocksSettings', () => {
 		await waitFor(() => expect(put).toHaveBeenCalledWith('/Cluster/clu-1', { recordLocks: true, skipGtmWait: true }));
 	});
 
-	it('restarts a large enough cluster several at a time when asked, up to half its running instances', async () => {
-		put.mockReturnValue(new Promise(() => {}));
-		setup(cluster({ instances: ['ins-1', 'ins-2', 'ins-3', 'ins-4'].map((id) => instance({ id })) }));
-		await act(async () => {
-			fireEvent.click(recordLocksSwitch());
-		});
-		const dialog = await screen.findByRole('alertdialog');
-		expect(dialog.textContent).toContain('4 instances one at a time');
-
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('combobox', { name: 'Instances at a time' }));
-		});
-		expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['1', '2']);
-		await act(async () => {
-			fireEvent.click(screen.getByRole('option', { name: '2' }));
-		});
-		expect(dialog.textContent).toContain('4 instances 2 at a time');
-		expect(dialog.textContent).toContain('Each batch is drained of traffic first');
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on' }));
-		});
-
-		await waitFor(() => expect(put).toHaveBeenCalledWith('/Cluster/clu-1', { recordLocks: true, batchSize: 2 }));
-	});
-
-	it('offers no batch size on a cluster too small or sharded, and sends none', async () => {
-		put.mockReturnValue(new Promise(() => {}));
-		setup(cluster({
-			instances: ['ins-1', 'ins-2', 'ins-3', 'ins-4'].map((id, shard) => instance({ id, shard: shard % 2 })),
-		}));
-		await act(async () => {
-			fireEvent.click(recordLocksSwitch());
-		});
-		const dialog = await screen.findByRole('alertdialog');
-		expect(within(dialog).queryByRole('combobox', { name: 'Instances at a time' })).toBeNull();
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on' }));
-		});
-
-		await waitFor(() => expect(put).toHaveBeenCalledWith('/Cluster/clu-1', { recordLocks: true }));
-	});
-
 	it('starts every confirmation with the drain on', async () => {
 		setup(cluster());
 		await act(async () => {

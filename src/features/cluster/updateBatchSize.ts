@@ -1,7 +1,7 @@
 import type { Cluster } from '@/integrations/api/api.patch';
 
 /**
- * The widest batch central manager admits for a version or record-lock update: half the cluster's RUNNING instances,
+ * The widest batch central manager admits for a version update: half the cluster's RUNNING instances,
  * and one on a sharded cluster, where a batch could hold every owner of a shard. Central manager decides again when
  * the update starts, so this only keeps the choice to values it should take.
  */
