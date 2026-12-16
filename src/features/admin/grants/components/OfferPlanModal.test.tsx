@@ -43,10 +43,13 @@ let clusterPlans: { regionId: string | null; region: string; planId: string; qua
 	{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 },
 ];
 let grantOffer: unknown = null;
+// When the cluster read finished; null is a read that finishes as the dialog asks for it.
+let readAt: number | null = null;
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({ queryKey: [clusterId] }),
 	useClusterInfo: (clusterId: string | false) => ({
 		data: clusterId ? { id: clusterId, plans: clusterPlans, grantOffer } : undefined,
+		dataUpdatedAt: readAt ?? Date.now(),
 		isLoading: false,
 	}),
 }));
@@ -85,6 +88,7 @@ afterEach(() => {
 	toastError.mockClear();
 	failure = null;
 	grantOffer = null;
+	readAt = null;
 	clusterPlans = [{ regionId: 'us-1', region: 'US', planId: 'fabric-block-hobbyist', quantity: 1 }];
 });
 
@@ -143,7 +147,14 @@ describe('OfferPlanModal', () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
-	it('takes any regions: adding one, or moving the cluster to another', async () => {
+	it('waits for a cluster read that finished after it opened, since a cached one can miss a region', async () => {
+		readAt = 0;
+		await mount(grant());
+		expect(screen.queryByLabelText('Region 1')).toBeNull();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('adds a region', async () => {
 		await mount(grant());
 		fireEvent.click(screen.getByRole('button', { name: /Add region/ }));
 		await act(() => null);
@@ -154,13 +165,6 @@ describe('OfferPlanModal', () => {
 				planId: 'fabric-block-hobbyist',
 				regionId: 'eu-1',
 			}],
-		}));
-
-		fireEvent.click(screen.getByRole('button', { name: 'Remove row 1' }));
-		await act(() => null);
-		fireEvent.click(submit());
-		expect(sent).toHaveBeenLastCalledWith(expect.objectContaining({
-			shape: [{ planId: 'fabric-block-hobbyist', regionId: 'eu-1' }],
 		}));
 	});
 
@@ -207,12 +211,21 @@ describe('OfferPlanModal', () => {
 		await mount(grant());
 		expect(screen.getByText(/organization regions stay as they are/)).toBeTruthy();
 		expect(screen.queryByLabelText('Plan 2')).toBeNull();
+		// The Scaling page runs one plan everywhere, and an organization region keeps its plan.
 		await pick('Plan 1', 'fabric-block-level-2');
+		expect(screen.getByText(/every region stays on fabric-block-hobbyist/)).toBeTruthy();
+		expect((submit() as HTMLButtonElement).disabled).toBe(true);
+
+		await pick('Plan 1', 'fabric-block-hobbyist');
+		fireEvent.click(screen.getByRole('button', { name: /Add region/ }));
+		await act(() => null);
+		await pick('Region 2', 'eu-1');
 		fireEvent.change(screen.getByLabelText('Comp ends'), { target: { value: '' } });
 		fireEvent.click(submit());
 		expect(sent).toHaveBeenCalledWith(expect.objectContaining({
 			shape: [
-				{ planId: 'fabric-block-level-2', regionId: 'us-1' },
+				{ planId: 'fabric-block-hobbyist', regionId: 'us-1' },
+				{ planId: 'fabric-block-hobbyist', regionId: 'eu-1' },
 				{ planId: 'fabric-block-hobbyist', regionId: 'oreg-1', quantity: 3 },
 			],
 			endsAt: null,

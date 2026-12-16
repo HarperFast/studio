@@ -49,10 +49,13 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	const queryClient = useQueryClient();
 	const grant = offering?.grant ?? null;
 	const isTrial = grant?.source === 'trial';
-	const { data: cluster, isLoading: clusterLoading, isFetching: clusterFetching, isError: clusterFailed } =
-		useClusterInfo(
-			open && (grant?.clusterId ?? false),
-		);
+	const {
+		data: cluster,
+		dataUpdatedAt: clusterReadAt,
+		isLoading: clusterLoading,
+		isFetching: clusterFetching,
+		isError: clusterFailed,
+	} = useClusterInfo(open && (grant?.clusterId ?? false));
 	const { mutate: sendOffer, isPending: sending } = useOfferGrantMutation();
 	const { mutate: withdraw, isPending: withdrawing } = useWithdrawGrantOfferMutation();
 	const isPending = sending || withdrawing;
@@ -71,9 +74,10 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		defaultValues: { shape: [] },
 		mode: 'onChange',
 	});
-	// Seeded once per opening, from the read this opening fetched rather than a cached one, so a later refetch never
-	// discards staff's rows.
+	// Seeded once per opening, from a read finished after it opened: a cached copy can miss a region, and a later refetch
+	// never discards staff's rows.
 	const seeded = useRef(false);
+	const openedAt = useRef(0);
 	const [endsAt, setEndsAt] = useState('');
 	const [reason, setReason] = useState('');
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -82,22 +86,26 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 	useEffect(() => {
 		if (!open) { seeded.current = false; }
 		if (open) {
+			openedAt.current = Date.now();
+			if (grant?.clusterId) {
+				void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(grant.clusterId).queryKey });
+			}
 			// A trial's end is the trial's, not the comp's.
 			setEndsAt(isTrial ? '' : toLocalInput(grant?.endsAt));
 			setReason(offering?.reason ?? '');
 			setRefusal(null);
 		}
-	}, [open, offering, grant?.endsAt, isTrial]);
+	}, [open, offering, grant?.endsAt, grant?.clusterId, isTrial, queryClient]);
 
 	useEffect(() => {
-		if (!open || !cluster || clusterFetching || seeded.current) { return; }
+		if (!open || !cluster || clusterFetching || clusterReadAt < openedAt.current || seeded.current) { return; }
 		seeded.current = true;
 		form.reset({
 			shape: (cluster.plans ?? [])
 				.filter((plan) => plan.regionId && !isOrganizationRegionId(plan.regionId))
 				.map((plan): ShapeRow => ({ planId: plan.planId, regionId: plan.regionId! })),
 		});
-	}, [open, cluster, clusterFetching, form]);
+	}, [open, cluster, clusterFetching, clusterReadAt, form]);
 
 	const rows = form.watch('shape');
 	const shape: ShapeEntry[] = [
@@ -105,8 +113,10 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 		...organizationRows,
 	];
 	const rowsComplete = rows.every((row) => row.planId && row.regionId);
-	// The Scaling page picks a comp with a form that runs one plan in every region it adds or keeps.
-	const onePlan = new Set(rows.map((row) => row.planId)).size <= 1;
+	// The Scaling page applies a comp with a form that runs one plan in every region, organization regions included,
+	// and those keep their plan.
+	const onePlan = new Set([...rows, ...organizationRows].map((row) => row.planId)).size <= 1;
+	const organizationPlanId = organizationRows[0]?.planId;
 	const runsAlready = shapeKey(shape) === shapeKey(regions.map((plan) => ({
 		planId: plan.planId,
 		regionId: plan.regionId ?? null,
@@ -228,7 +238,9 @@ export function OfferPlanModal({ open, onOpenChange, offering }: {
 					)}
 					{!onePlan && (
 						<p className="text-xs text-destructive">
-							Use one plan for every region: that is how the cluster is scaled to the comp.
+							{organizationPlanId
+								? `Organization regions keep their plan, so every region stays on ${organizationPlanId}.`
+								: 'Use one plan for every region: that is how the cluster is scaled to the comp.'}
 						</p>
 					)}
 					{cluster && !selfHosted && runsAlready && (

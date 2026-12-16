@@ -577,7 +577,10 @@ export function ClusterForm({
 	// A pending comp staff withdrew or replaced since it was picked: drop the id, so the form neither skips billing
 	// for it nor sends it.
 	useEffect(function dropVanishedComp() {
-		if (clusterId && selectedGrantId && !selectedGrant) { form.setValue('grantId', ''); }
+		if (clusterId && selectedGrantId && !selectedGrant) {
+			form.setValue('grantId', '');
+			toast.info('The pending comp was withdrawn or replaced. Check the plan and regions before saving.');
+		}
 	}, [clusterId, form, selectedGrantId, selectedGrant]);
 	const grantPrefill = useMemo(() => prefillFromGrant(selectedGrant, planTypes), [selectedGrant, planTypes]);
 	const lockedByGrant = grantPrefill != null;

@@ -835,9 +835,11 @@ describe('ClusterForm — picking a pending comp on the scaling page', () => {
 		);
 		await act(() => null);
 		await act(() => null);
+		const info = vi.spyOn(toast, 'info');
 		await pick('Available grants', /cgr-offer/);
 		await act(async () => withdraw());
 		await waitFor(() => expect(screen.getByRole('button', { name: /Confirm Payment Details/ })).toBeTruthy());
+		expect(info).toHaveBeenCalledWith(expect.stringMatching(/pending comp was withdrawn or replaced/));
 	});
 
 	it('shows no picker without a pending comp', async () => {
