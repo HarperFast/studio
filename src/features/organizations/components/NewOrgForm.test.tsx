@@ -95,3 +95,12 @@ describe('NewOrgForm', () => {
 		expect(submittedPayload()).toEqual({ name: 'My Organization', subdomain: 'my-organization' });
 	});
 });
+
+describe('NewOrgForm — cluster addresses', () => {
+	it('previews no cluster address, since central manager assigns each one on create', () => {
+		renderForm();
+		expect(screen.queryByRole('region', { name: 'Address preview' })).toBeNull();
+		expect(screen.queryByText(/harperfabric\.com/)).toBeNull();
+		expect(screen.getByText('Each Harper-hosted cluster is given its own address when you create it.')).toBeTruthy();
+	});
+});

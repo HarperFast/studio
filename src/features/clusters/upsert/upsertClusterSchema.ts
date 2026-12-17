@@ -3,14 +3,6 @@ import { maxPortNumber, minPortNumber } from '@/lib/types/portNumbers';
 import { z } from 'zod';
 import { MAX_REGION_PLAN_QUANTITY } from './lib/regionLookup';
 
-export const specifiedAbbreviatedName = z
-	.string()
-	.max(20, 'Must be at most 20 characters long.')
-	.regex(
-		/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/,
-		'Can only contain lowercase letters, numbers and dashes. Must not start or end with a dash.',
-	);
-
 /** `quantity` applies only to an organization's custom region (`oreg-…`). */
 const RegionPlanEntrySchema = z.object({
 	regionId: z.string().nonempty('Please select a region.'),
@@ -22,11 +14,6 @@ export const UpsertClusterSchema = z.object({
 	clusterName: z.string()
 		.nonempty('Please enter a cluster name.')
 		.max(255, 'Cluster name cannot be longer than 255 characters long.'),
-	abbreviatedName: z.union([
-		z.literal(''),
-		z.undefined(),
-		specifiedAbbreviatedName,
-	]).optional(),
 	fqdn: z
 		.string()
 		.regex(hostNameRegex, 'Please enter a valid host name without the port or any path.')

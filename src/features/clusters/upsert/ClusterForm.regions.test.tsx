@@ -94,7 +94,6 @@ function renderForm(
 				currentRegions={currentRegions}
 				defaultValues={{
 					clusterName: 'Preview',
-					abbreviatedName: '',
 					version: '5.2.13',
 					deploymentDescription: 'Colocated',
 					performanceDescription: 'Medium tier',
@@ -436,7 +435,6 @@ describe('ClusterForm — two labels of one deployment type', () => {
 					currentRegions={[]}
 					defaultValues={{
 						clusterName: 'Preview',
-						abbreviatedName: 'preview',
 						version: '5.2.13',
 						deploymentDescription: 'Dedicated',
 						performanceDescription: 'High',
@@ -507,7 +505,6 @@ describe('ClusterForm — a label the catalogue no longer lists', () => {
 					currentRegions={[]}
 					defaultValues={{
 						clusterName: 'Preview',
-						abbreviatedName: '',
 						version: '5.2.13',
 						deploymentDescription: '',
 						performanceDescription: '',

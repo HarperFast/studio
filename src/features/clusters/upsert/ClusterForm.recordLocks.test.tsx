@@ -103,7 +103,6 @@ function renderForm(
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const values = {
 		clusterName: 'Locks',
-		abbreviatedName: '',
 		version: '5.3.0',
 		deploymentDescription: 'Colocated',
 		performanceDescription: 'Free tier',

@@ -719,6 +719,12 @@ export interface ClusterSyncSummary {
 	progress?: number;
 }
 
+/** `POST /Cluster`'s answer: the create's own fields, never the cluster as `GET /Cluster/:id` returns it. */
+export type ClusterCreated = Pick<Cluster, 'id' | 'fqdn' | 'status' | 'resetPassword' | 'workflowId'> & {
+	/** A trial create handed a cluster built ahead of time: running, waiting for its first admin. */
+	claimed?: boolean;
+};
+
 // Every cluster renews; central manager ignores `autoRenew`, so it is never sent.
 export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans' | 'autoRenew'> {
 	/**

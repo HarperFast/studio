@@ -85,7 +85,6 @@ function Harness(
 		mode: 'onChange',
 		defaultValues: {
 			clusterName: 'Test Cluster',
-			abbreviatedName: 'test',
 			version: '4.6.0',
 			deploymentDescription: 'Colocated',
 			performanceDescription: HOBBYIST.performanceDescription!,
@@ -109,7 +108,6 @@ async function mountEditor(overrides: Partial<Parameters<typeof ClusterDetails>[
 			>
 				{(form) => (
 					<ClusterDetails
-						calculatedNames={{ suggestedAbbreviatedName: 'test', fullHostName: 'test.example' }}
 						deploymentToPerformanceToPlan={CATALOGUE}
 						form={form}
 						harperVersions={{ value: [{ name: 'current', version: '4.6.0' }] } as never}

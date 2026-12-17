@@ -16,10 +16,10 @@ import { UpsertClusterSchemaType } from './upsertClusterSchema';
 // One shared spy that never settles, so the in-flight guard is what stands between two clicks.
 const createCluster = vi.fn();
 vi.mock('@/features/clusters/hooks/useCreateNewCluster', () => ({
-	useCreateNewClusterMutation: () => ({ mutate: createCluster, isPending: false }),
+	useCreateNewClusterMutation: () => ({ mutate: createCluster, isPending: false, reset: vi.fn() }),
 }));
 vi.mock('@/features/clusters/hooks/useUpdateCluster', () => ({
-	useEditClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
+	useEditClusterMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }),
 }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -53,7 +53,6 @@ const COMPED = {
 
 const defaults = {
 	clusterName: 'Test Cluster',
-	abbreviatedName: 'test',
 	version: '4.6.0',
 	deploymentDescription: 'Colocated',
 	performanceDescription: HOBBYIST.performanceDescription!,

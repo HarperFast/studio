@@ -6,10 +6,10 @@ import { SubmitErrorMessage } from '@/features/auth/components/SubmitErrorMessag
 import { RECORD_LOCKS_MIN_VERSION, supportsRecordLocks } from '@/features/cluster/recordLocks/recordLocksState';
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { SubmitPendingNote } from '@/features/clusters/upsert/components/SubmitPendingNote';
-import { ClusterAbbreviatedName } from '@/features/clusters/upsert/fields/ClusterAbbreviatedName';
 import { ClusterDeploymentDescription } from '@/features/clusters/upsert/fields/ClusterDeploymentDescription';
 import { ClusterFQDN } from '@/features/clusters/upsert/fields/ClusterFQDN';
 import { ClusterGrantId } from '@/features/clusters/upsert/fields/ClusterGrantId';
+import { ClusterHostName } from '@/features/clusters/upsert/fields/ClusterHostName';
 import { ClusterName } from '@/features/clusters/upsert/fields/ClusterName';
 import { ClusterPerformanceDescription } from '@/features/clusters/upsert/fields/ClusterPerformanceDescription';
 import { ClusterPreset } from '@/features/clusters/upsert/fields/ClusterPreset';
@@ -36,8 +36,8 @@ import { UpsertClusterSchemaType } from './upsertClusterSchema';
 
 interface ClusterDetailsProps {
 	priceSummary?: ReactNode;
-	calculatedNames: { suggestedAbbreviatedName: string; fullHostName: string };
 	clusterId?: string;
+	currentHostName?: string;
 	deploymentToPerformanceToPlan: Record<string, Record<string, SchemaPlan>>;
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	harperVersions: HarperVersionsResponse | undefined;
@@ -87,8 +87,8 @@ interface ClusterDetailsProps {
 
 export function ClusterDetails({
 	priceSummary,
-	calculatedNames,
 	clusterId,
+	currentHostName,
 	deploymentToPerformanceToPlan,
 	form,
 	harperVersions,
@@ -387,7 +387,7 @@ export function ClusterDetails({
 
 							{isSelfManaged
 								? <ClusterFQDN form={form} disabled={!!clusterId} />
-								: <ClusterAbbreviatedName form={form} calculatedNames={calculatedNames} disabled={!!clusterId} />}
+								: <ClusterHostName creating={!clusterId} hostName={currentHostName} />}
 							{!clusterId && !isSelfManaged && supportsRecordLocks(selectedVersion) && (
 								<ClusterRecordLocks
 									className="col-span-3 md:col-span-6"

@@ -1,4 +1,3 @@
-import { HostnamePreview } from '@/components/HostnamePreview';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Form } from '@/components/ui/form/Form';
@@ -48,17 +47,10 @@ export function NewOrgForm() {
 
 	const defaultName = defaultOrganizationName(user?.firstname, user?.lastname);
 	const subdomainSource = watch('name') || defaultSubdomainSource(user?.firstname, user?.lastname);
-	const subdomain = watch('subdomain');
-	const calculatedNames = useMemo(() => {
-		const suggestedSubdomain = collapseKebabsToMaxLength(
-			toKebabCase(subdomainSource),
-			specifiedSubdomain.maxLength!,
-		);
-		return {
-			suggestedSubdomain,
-			fullHostName: `my-cluster.${subdomain || suggestedSubdomain}.harperfabric.com`,
-		};
-	}, [subdomainSource, subdomain]);
+	const suggestedSubdomain = useMemo(
+		() => collapseKebabsToMaxLength(toKebabCase(subdomainSource), specifiedSubdomain.maxLength!),
+		[subdomainSource],
+	);
 
 	const { mutate: submitNewOrganizationData, isPending } = useCreateNewOrganizationMutation();
 	const queryClient = useQueryClient();
@@ -66,7 +58,7 @@ export function NewOrgForm() {
 	const submitForm = useCallback(async (formData: z.infer<typeof NewOrganizationSchema>) => {
 		submitNewOrganizationData({
 			name: formData.name || defaultName,
-			subdomain: formData.subdomain || calculatedNames.suggestedSubdomain,
+			subdomain: formData.subdomain || suggestedSubdomain,
 		}, {
 			onSuccess: (newOrg) => {
 				queryClient.invalidateQueries({ queryKey: currentUserQueryKey, refetchType: 'active' });
@@ -74,7 +66,7 @@ export function NewOrgForm() {
 				void navigate({ to: `/${newOrg.id}` });
 			},
 		});
-	}, [calculatedNames.suggestedSubdomain, queryClient, submitNewOrganizationData, defaultName, navigate]);
+	}, [suggestedSubdomain, queryClient, submitNewOrganizationData, defaultName, navigate]);
 
 	return (
 		<>
@@ -129,7 +121,7 @@ export function NewOrgForm() {
 											className="bg-background/60"
 											maxLength={specifiedSubdomain.maxLength!}
 											autoCapitalize="none"
-											placeholder={calculatedNames.suggestedSubdomain}
+											placeholder={suggestedSubdomain}
 											{...field}
 										/>
 										<FormDescription>
@@ -156,18 +148,7 @@ export function NewOrgForm() {
 								<h2 id="org-address-heading" className="text-base font-semibold">Your cluster addresses</h2>
 							</div>
 							<p className="text-muted-foreground">
-								Your subdomain is part of the address for Harper-hosted clusters you create in this organization.
-							</p>
-						</div>
-						<div className="space-y-2">
-							<p id="org-address-preview-label" className="font-medium">Address preview</p>
-							<HostnamePreview
-								hostname={calculatedNames.fullHostName}
-								labelledBy="org-address-preview-label"
-								testId="org-hostname-preview"
-							/>
-							<p className="text-muted-foreground">
-								You’ll choose the cluster name when you create your first cluster.
+								Each Harper-hosted cluster is given its own address when you create it.
 							</p>
 						</div>
 						<div className="mt-auto border-t border-primary/15 pt-5">

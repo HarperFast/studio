@@ -15,7 +15,7 @@ import { ClusterForm } from './ClusterForm';
 import { UpsertClusterSchemaType } from './upsertClusterSchema';
 
 vi.mock('@/features/clusters/hooks/useCreateNewCluster', () => ({
-	useCreateNewClusterMutation: () => ({ mutate: vi.fn(), isPending: false }),
+	useCreateNewClusterMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }),
 }));
 const editCluster = vi.fn();
 vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOriginal) => ({
@@ -34,7 +34,7 @@ vi.mock('@/features/clusters/queries/getRegionLocationsQuery', async (importOrig
 	}),
 }));
 vi.mock('@/features/clusters/hooks/useUpdateCluster', () => ({
-	useEditClusterMutation: () => ({ mutate: editCluster, isPending: false }),
+	useEditClusterMutation: () => ({ mutate: editCluster, isPending: false, reset: vi.fn() }),
 }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -84,7 +84,6 @@ const COMPED_SA = comped('cgr-2', 'south-america-1', LEVEL_1.id);
 // the pickers (the trial, first region) and the voucher pre-selected — index.tsx:241.
 const defaults: UpsertClusterSchemaType = {
 	clusterName: 'Test Cluster',
-	abbreviatedName: 'test',
 	version: '4.6.0',
 	deploymentDescription: 'Colocated',
 	performanceDescription: TRIAL.performanceDescription!,
