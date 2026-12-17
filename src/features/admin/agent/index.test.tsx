@@ -78,7 +78,6 @@ const SETTINGS: Array<{ name: string; description: string | null; value: unknown
 	{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap', value: 1, superUserOnly: false },
 	{ name: 'GRAFANA_LOKI_URL', description: 'Loki', value: '', superUserOnly: true },
 	{ name: 'AGENT_SLACK_CONFIDENCE_FLOOR', description: null, value: null, superUserOnly: false },
-	{ name: 'AGENT_SLACK_CHANNEL', description: null, value: '#old', superUserOnly: false },
 	{ name: 'MAINTENANCE_BANNER', description: 'Not the agent', value: '', superUserOnly: false },
 ];
 
@@ -490,14 +489,13 @@ describe('AgentAdminIndex — settings', () => {
 		expect(input().value).toBe('5');
 	});
 
-	it("shows only the agent's live Configuration rows, locks a super-user-only key, and shows each description", async () => {
+	it("shows only the agent's Configuration rows, locks a super-user-only key, and shows each description", async () => {
 		renderPage();
 		openTab('Settings');
 		const form = await screen.findByRole('form', { name: 'Agent settings' });
 		expect((within(form).getByLabelText('GRAFANA_LOKI_URL') as HTMLInputElement).disabled).toBe(true);
 		expect(within(form).getByText('Global kill switch')).toBeTruthy();
 		expect(within(form).queryByText('MAINTENANCE_BANNER')).toBeNull();
-		expect(within(form).queryByText(/AGENT_SLACK_CHANNEL/)).toBeNull();
 		expect(within(form).getByText('Switches')).toBeTruthy();
 		expect(within(form).getByText('Data sources')).toBeTruthy();
 	});

@@ -3,7 +3,6 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { StrictMode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -77,15 +76,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function renderMuted(canWrite = true, strict = false) {
+function renderMuted(canWrite = true) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const tree = (
+	render(
 		<QueryClientProvider client={client}>
 			<MutedClusters canWrite={canWrite} />
-		</QueryClientProvider>
+		</QueryClientProvider>,
 	);
-	render(strict ? <StrictMode>{tree}</StrictMode> : tree);
-	return client;
 }
 
 // hidden: an open dialog marks the page behind it aria-hidden.
@@ -175,87 +172,6 @@ describe('MutedClusters', () => {
 		expect(save().disabled).toBe(false);
 	});
 
-	it('refuses to save over a mute someone else changed since the dialog opened', async () => {
-		renderMuted();
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		const reason = await within(dialog).findByLabelText('Reason (optional)');
-		const unmutedElsewhere = { ...MUTED_ROW, muted: false, mutedBy: null, mutedAt: null, reason: null };
-		const before = get.getMockImplementation()!;
-		get.mockImplementation(async (url: string) =>
-			url === '/Admin/ClusterAgentMute/clu-9' ? { data: unmutedElsewhere } : before(url)
-		);
-		fireEvent.change(reason, { target: { value: 'still investigating' } });
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
-		});
-		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
-		expect(post).not.toHaveBeenCalled();
-		expect(within(dialog).getByText('The agent investigates it on its own.')).toBeTruthy();
-	});
-
-	it('refuses to save over a reason someone else changed, though it stayed muted', async () => {
-		renderMuted();
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		const reason = await within(dialog).findByLabelText('Reason (optional)');
-		const before = get.getMockImplementation()!;
-		get.mockImplementation(async (url: string) =>
-			url === '/Admin/ClusterAgentMute/clu-9' ? { data: { ...MUTED_ROW, reason: 'ticket 42' } } : before(url)
-		);
-		fireEvent.change(reason, { target: { value: 'mine' } });
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
-		});
-		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
-		expect((within(dialog).getByLabelText('Reason (optional)') as HTMLTextAreaElement).value).toBe('ticket 42');
-		expect(post).not.toHaveBeenCalled();
-	});
-
-	it('does not save when the check before saving fails', async () => {
-		renderMuted();
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		const reason = await within(dialog).findByLabelText('Reason (optional)');
-		const before = get.getMockImplementation()!;
-		get.mockImplementation(async (url: string) => {
-			if (url === '/Admin/ClusterAgentMute/clu-9') { throw new Error('502'); }
-			return before(url);
-		});
-		fireEvent.change(reason, { target: { value: 'mine' } });
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
-		});
-		expect(await within(dialog).findByText(/Could not check the mute before saving/)).toBeTruthy();
-		expect(post).not.toHaveBeenCalled();
-	});
-
-	it('does not save once the dialog is dismissed during the check', async () => {
-		renderMuted();
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		const reason = await within(dialog).findByLabelText('Reason (optional)');
-		let answer: (value: unknown) => void = () => undefined;
-		const before = get.getMockImplementation()!;
-		get.mockImplementation((url: string) =>
-			url === '/Admin/ClusterAgentMute/clu-9' ? new Promise((resolve) => (answer = resolve)) : before(url)
-		);
-		fireEvent.change(reason, { target: { value: 'mine' } });
-		fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
-		fireEvent.keyDown(dialog, { key: 'Escape' });
-		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-		await act(async () => answer({ data: MUTED_ROW }));
-		expect(post).not.toHaveBeenCalled();
-	});
-
 	it('shows a new mute in the list before the re-read answers', async () => {
 		listed = [];
 		renderMuted();
@@ -283,65 +199,6 @@ describe('MutedClusters', () => {
 		});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(await within(section()).findByText('prod-api')).toBeTruthy();
-	});
-
-	it('refuses a save after a refetch shows a newer mute than the one being edited', async () => {
-		const client = renderMuted();
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		const reason = await within(dialog).findByLabelText('Reason (optional)');
-		fireEvent.change(reason, { target: { value: 'my draft' } });
-		const before = get.getMockImplementation()!;
-		get.mockImplementation(async (url: string) =>
-			url === '/Admin/ClusterAgentMute/clu-9' ? { data: { ...MUTED_ROW, reason: 'ticket 42' } } : before(url)
-		);
-		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent-mute', 'cluster', 'clu-9'] }));
-		expect(await within(dialog).findByText('Reason: ticket 42')).toBeTruthy();
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
-		});
-		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
-		expect(post).not.toHaveBeenCalled();
-	});
-
-	it('follows a refetch until the operator starts editing', async () => {
-		const client = renderMuted();
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		await within(dialog).findByLabelText('Reason (optional)');
-		const before = get.getMockImplementation()!;
-		get.mockImplementation(async (url: string) =>
-			url === '/Admin/ClusterAgentMute/clu-9'
-				? { data: { ...MUTED_ROW, muted: false, mutedBy: null, mutedAt: null, reason: null } }
-				: before(url)
-		);
-		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent-mute', 'cluster', 'clu-9'] }));
-		expect(await within(dialog).findByRole('button', { name: 'Mute the agent' })).toBeTruthy();
-		expect(within(dialog).queryByRole('button', { name: 'Unmute' })).toBeNull();
-		expect((within(dialog).getByLabelText('Reason (optional)') as HTMLTextAreaElement).value).toBe('');
-	});
-
-	it('saves under Strict Mode, which runs effects twice in development', async () => {
-		renderMuted(true, true);
-		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
-		});
-		const dialog = screen.getByRole('dialog');
-		fireEvent.change(await within(dialog).findByLabelText('Reason (optional)'), { target: { value: 'changed' } });
-		await act(async () => {
-			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
-		});
-		await waitFor(() =>
-			expect(post).toHaveBeenCalledWith('/Admin/ClusterAgentMute/', {
-				clusterId: 'clu-9',
-				muted: true,
-				reason: 'changed',
-			})
-		);
 	});
 
 	it('leaves a list that never loaded unloaded after a mute', async () => {

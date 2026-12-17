@@ -24,7 +24,7 @@ import { formatTime } from '@/features/admin/monitoring/formatTime';
 import { ColumnDef } from '@/lib/table';
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOffIcon } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	const { data, isError } = useQuery(agentMutedClustersQueryOptions());
@@ -200,76 +200,18 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	mutation: ReturnType<typeof useSetAgentMuteMutation>;
 	onClose: () => void;
 }) {
-	const queryClient = useQueryClient();
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
+	// null until edited: the field shows the reason on record.
 	const [reason, setReason] = useState<string | null>(null);
-	// The mute the operator is editing from: it follows the server until they edit or save, then holds, so a
-	// refetch on focus cannot make the check below compare a newer write with itself.
-	const [pinned, setPinned] = useState<ClusterAgentMute | null>(null);
-	const baseline = pinned ?? state ?? null;
-	const [refusal, setRefusal] = useState<string | null>(null);
-	const [checking, setChecking] = useState(false);
-	const checkingNow = useRef(false);
 	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
-	const mounted = useRef(false);
-	useEffect(() => {
-		mounted.current = true;
-		return () => {
-			mounted.current = false;
-		};
-	}, []);
 	const reasonId = useId();
-	const shownReason = reason ?? baseline?.reason ?? '';
-	const busy = writing || checking;
-	const unchanged = baseline?.muted === true && shownReason.trim() === (baseline.reason ?? '');
-
-	// The write is unconditional, so re-read first and refuse a save over a change made since the baseline.
-	const write = async (muted: boolean) => {
-		if (!baseline || checkingNow.current || queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) {
-			return;
-		}
-		checkingNow.current = true;
-		setPinned(baseline);
-		const unpinUnedited = () => {
-			if (mounted.current && reason === null) { setPinned(null); }
-		};
-		setChecking(true);
-		let fresh: ClusterAgentMute;
-		try {
-			await queryClient.cancelQueries({ queryKey: clusterAgentMuteQueryOptions(clusterId).queryKey });
-			if (!mounted.current) { return; }
-			fresh = await queryClient.fetchQuery({
-				...clusterAgentMuteQueryOptions(clusterId),
-				staleTime: 0,
-				networkMode: 'always',
-			});
-		} catch {
-			unpinUnedited();
-			if (mounted.current) {
-				setRefusal('Could not check the mute before saving. Try again.');
-			}
-			return;
-		} finally {
-			checkingNow.current = false;
-			if (mounted.current) { setChecking(false); }
-		}
-		if (!mounted.current) { return; }
-		if (fresh.muted !== baseline.muted || fresh.mutedAt !== baseline.mutedAt || fresh.reason !== baseline.reason) {
-			setPinned(null);
-			setReason(null);
-			setRefusal('Someone changed this mute since you opened it. This is the mute on record now.');
-			return;
-		}
-		setRefusal(null);
-		if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) {
-			unpinUnedited();
-			return;
-		}
+	const shownReason = reason ?? state?.reason ?? '';
+	const unchanged = state?.muted === true && shownReason.trim() === (state.reason ?? '');
+	const write = (muted: boolean) =>
 		mutation.mutate(
 			muted ? { clusterId, muted: true, reason: shownReason.trim() } : { clusterId, muted: false },
-			{ onSuccess: onClose, onError: unpinUnedited },
+			{ onSuccess: onClose },
 		);
-	};
 
 	return (
 		<>
@@ -292,7 +234,6 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 							</p>
 							{state.muted && state.reason && <p className="mt-1 whitespace-pre-wrap">{`Reason: ${state.reason}`}</p>}
 							{isError && <p className="mt-2 text-destructive">Could not refresh it; this is the last state loaded.</p>}
-							{refusal && <p className="mt-2 text-destructive">{refusal}</p>}
 						</div>
 						{canWrite && (
 							<div className="space-y-2">
@@ -300,13 +241,10 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 								<Textarea
 									id={reasonId}
 									maxLength={AGENT_MUTE_REASON_MAX}
-									disabled={busy}
+									disabled={writing}
 									placeholder="e.g. known disk issue, ticket open"
 									value={shownReason}
-									onChange={(event) => {
-										if (!pinned && state) { setPinned(state); }
-										setReason(event.target.value);
-									}}
+									onChange={(event) => setReason(event.target.value)}
 								/>
 							</div>
 						)}
@@ -314,12 +252,12 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 				)}
 			<DialogFooter>
 				<Button variant="outline" disabled={mutation.isPending} onClick={onClose}>Close</Button>
-				{canWrite && baseline?.muted && (
-					<Button variant="outline" disabled={busy} onClick={() => void write(false)}>Unmute</Button>
+				{canWrite && state?.muted && (
+					<Button variant="outline" disabled={writing} onClick={() => write(false)}>Unmute</Button>
 				)}
-				{canWrite && baseline && (
-					<Button variant="submit" disabled={busy || unchanged} onClick={() => void write(true)}>
-						{busy ? 'Saving…' : baseline.muted ? 'Save reason' : 'Mute the agent'}
+				{canWrite && state && (
+					<Button variant="submit" disabled={writing || unchanged} onClick={() => write(true)}>
+						{mutation.isPending ? 'Saving…' : state.muted ? 'Save reason' : 'Mute the agent'}
 					</Button>
 				)}
 			</DialogFooter>

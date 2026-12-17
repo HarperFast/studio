@@ -310,10 +310,7 @@ export function agentOverviewQueryOptions() {
 
 /** The data sources the agent reads; every other agent setting is named `AGENT_…`. */
 const AGENT_DATA_SOURCE_KEYS = ['GRAFANA_LOKI_URL', 'GRAFANA_MIMIR_URL', 'HARPER_EYE_URL'];
-/** Central Manager refuses writes to these, but their rows stay in each environment's database. */
-const RETIRED_AGENT_KEYS = ['AGENT_SLACK_CHANNEL'];
-const isAgentSetting = (name: string) =>
-	(name.startsWith('AGENT_') && !RETIRED_AGENT_KEYS.includes(name)) || AGENT_DATA_SOURCE_KEYS.includes(name);
+const isAgentSetting = (name: string) => name.startsWith('AGENT_') || AGENT_DATA_SOURCE_KEYS.includes(name);
 
 const agentSettingsOf = (rows: AdminConfigurationEntry[]) => rows.filter((row) => isAgentSetting(row.name));
 

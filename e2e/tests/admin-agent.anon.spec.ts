@@ -111,8 +111,6 @@ const settings = [
 		value: 'high',
 		superUserOnly: false,
 	},
-	// Retired: central manager refuses writes to it, but the row stays.
-	{ name: 'AGENT_SLACK_CHANNEL', description: 'The channel the webhook posts to.', value: '', superUserOnly: false },
 	{ name: 'GRAFANA_LOKI_URL', description: 'Loki base URL.', value: 'https://loki.example', superUserOnly: true },
 ];
 
@@ -197,7 +195,6 @@ for (const width of [1440, 390]) {
 		await page.getByRole('tab', { name: 'Settings' }).click();
 		const form = page.getByRole('form', { name: 'Agent settings' });
 		await expect(form.getByText('AGENT_SLACK_CONFIDENCE_FLOOR')).toBeVisible();
-		await expect(form.getByText('AGENT_SLACK_CHANNEL')).toHaveCount(0);
 		await page.screenshot({ path: testInfo.outputPath(`agent-settings-${width}.png`), fullPage: true });
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		const formBox = (await form.boundingBox())!;
