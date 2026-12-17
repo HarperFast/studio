@@ -32,16 +32,16 @@ describe('settings form logic', () => {
 		const settings = [
 			entry('AGENT_ENABLED', false),
 			entry('AGENT_RUN_BUDGET_USD', 1),
-			entry('AGENT_SLACK_CHANNEL', 'a'),
+			entry('AGENT_SLACK_CONFIDENCE_FLOOR', 'a'),
 		];
 		const { changes, errors } = changedSettings(settings, {
 			AGENT_ENABLED: { text: true, expected: false },
 			AGENT_RUN_BUDGET_USD: { text: '1', expected: 1 },
-			AGENT_SLACK_CHANNEL: { text: 'b', expected: 'a' },
+			AGENT_SLACK_CONFIDENCE_FLOOR: { text: 'b', expected: 'a' },
 		});
 		expect(changes).toEqual([
 			{ name: 'AGENT_ENABLED', value: true, expected: false },
-			{ name: 'AGENT_SLACK_CHANNEL', value: 'b', expected: 'a' },
+			{ name: 'AGENT_SLACK_CONFIDENCE_FLOOR', value: 'b', expected: 'a' },
 		]);
 		expect(errors).toEqual({});
 	});

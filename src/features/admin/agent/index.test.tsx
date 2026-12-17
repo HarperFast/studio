@@ -77,7 +77,9 @@ const SETTINGS: Array<{ name: string; description: string | null; value: unknown
 	{ name: 'AGENT_ENABLED', description: 'Global kill switch', value: true, superUserOnly: false },
 	{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap', value: 1, superUserOnly: false },
 	{ name: 'GRAFANA_LOKI_URL', description: 'Loki', value: '', superUserOnly: true },
-	{ name: 'AGENT_SLACK_CHANNEL', description: null, value: null, superUserOnly: false },
+	{ name: 'AGENT_SLACK_CONFIDENCE_FLOOR', description: null, value: null, superUserOnly: false },
+	// Retired: Central Manager refuses writes to it, but the row stays.
+	{ name: 'AGENT_SLACK_CHANNEL', description: null, value: '#old', superUserOnly: false },
 	{ name: 'MAINTENANCE_BANNER', description: 'Not the agent', value: '', superUserOnly: false },
 ];
 
@@ -116,6 +118,7 @@ beforeEach(() => {
 	get.mockImplementation(async (url: string) => {
 		if (url === '/Admin/AgentOverview/') { return { data: overview }; }
 		if (url === '/Admin/Configuration/') { return { data: settingsRows }; }
+		if (url === '/Admin/ClusterAgentMute/') { return { data: [] }; }
 		if (url.startsWith('/Admin/Investigation/?status=active')) { return { data: activeRuns }; }
 		if (url.startsWith('/Admin/Investigation/?')) { return pastAnswer(); }
 		if (url.startsWith('/Admin/Configuration/')) {
@@ -153,6 +156,23 @@ function openTab(name: string) {
 	fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
 	fireEvent.click(tab);
 }
+
+describe('AgentAdminIndex — muted clusters', () => {
+	it('lists the clusters the agent is muted on for staff with cluster:read', async () => {
+		granted.add('cluster:read');
+		renderPage();
+		openTab('Muted clusters');
+		expect(await screen.findByText('The agent is not muted on any cluster.')).toBeTruthy();
+		expect(screen.getByRole('button', { name: /Mute the agent on a cluster/ })).toBeTruthy();
+	});
+
+	it('names the missing permission instead of reading the list without cluster:read', async () => {
+		renderPage();
+		openTab('Muted clusters');
+		expect(await screen.findByText(/needs the cluster:read permission/)).toBeTruthy();
+		expect(get.mock.calls.some(([url]) => url === '/Admin/ClusterAgentMute/')).toBe(false);
+	});
+});
 
 describe('AgentAdminIndex — activity', () => {
 	it('shows an open run on top with its cluster, trigger, step and a Cancel action', async () => {
@@ -471,13 +491,14 @@ describe('AgentAdminIndex — settings', () => {
 		expect(input().value).toBe('5');
 	});
 
-	it("shows only the agent's Configuration rows, locks a super-user-only key, and shows each description", async () => {
+	it("shows only the agent's live Configuration rows, locks a super-user-only key, and shows each description", async () => {
 		renderPage();
 		openTab('Settings');
 		const form = await screen.findByRole('form', { name: 'Agent settings' });
 		expect((within(form).getByLabelText('GRAFANA_LOKI_URL') as HTMLInputElement).disabled).toBe(true);
 		expect(within(form).getByText('Global kill switch')).toBeTruthy();
 		expect(within(form).queryByText('MAINTENANCE_BANNER')).toBeNull();
+		expect(within(form).queryByText(/AGENT_SLACK_CHANNEL/)).toBeNull();
 		expect(within(form).getByText('Switches')).toBeTruthy();
 		expect(within(form).getByText('Data sources')).toBeTruthy();
 	});
@@ -681,11 +702,11 @@ describe('AgentAdminIndex — review regressions', () => {
 		const client = renderPage();
 		openTab('Settings');
 		const form = await screen.findByRole('form', { name: 'Agent settings' });
-		const channel = () => within(form).getByLabelText('AGENT_SLACK_CHANNEL (JSON)');
-		fireEvent.change(channel(), { target: { value: '"#ops"' } });
+		const floor = () => within(form).getByLabelText('AGENT_SLACK_CONFIDENCE_FLOOR (JSON)');
+		fireEvent.change(floor(), { target: { value: '"medium"' } });
 		patch.mockImplementationOnce(async (url: string) => {
 			// It lands, but the list reads keep answering the old row until the replica catches up.
-			stored.AGENT_SLACK_CHANNEL = '#ops';
+			stored.AGENT_SLACK_CONFIDENCE_FLOOR = 'medium';
 			throw Object.assign(new Error('timeout of 60000ms exceeded'), {
 				isAxiosError: true,
 				code: 'ECONNABORTED',
@@ -696,17 +717,19 @@ describe('AgentAdminIndex — review regressions', () => {
 		await waitFor(() => expect(String(toastError.mock.calls[0]?.[0])).toMatch(/unknown/i));
 		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save 1 change' })).toBeTruthy());
 		// Typed on before the landing shows, so the draft is not the landed value and is kept.
-		fireEvent.change(channel(), { target: { value: '"#ops-2"' } });
-		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_SLACK_CHANNEL' ? { ...row, value: '#ops' } : row));
+		fireEvent.change(floor(), { target: { value: '"low"' } });
+		settingsRows = SETTINGS.map((
+			row,
+		) => (row.name === 'AGENT_SLACK_CONFIDENCE_FLOOR' ? { ...row, value: 'medium' } : row));
 		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
 		expect(await within(form).findByText(/may have landed/)).toBeTruthy();
 
-		fireEvent.change(channel(), { target: { value: '"#ops-3"' } });
+		fireEvent.change(floor(), { target: { value: '"high"' } });
 		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
-		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_SLACK_CHANNEL', {
-			value: '#ops-3',
-			expected: '#ops',
+		expect(patch).toHaveBeenLastCalledWith('/Admin/Configuration/AGENT_SLACK_CONFIDENCE_FLOOR', {
+			value: 'high',
+			expected: 'medium',
 		});
 	});
 

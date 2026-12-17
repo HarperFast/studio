@@ -4,6 +4,7 @@ import { agentOverviewQueryOptions, agentSettingsQueryOptions } from '@/features
 import { ActiveRuns, PastRuns, useActiveRunChanges } from '@/features/admin/agent/components/Activity';
 import { LoadFailed } from '@/features/admin/agent/components/AgentBits';
 import { AgentSettingsForm, useAgentSettingsEditor } from '@/features/admin/agent/components/AgentSettingsForm';
+import { MutedClusters } from '@/features/admin/agent/components/MutedClusters';
 import { SpendPanel } from '@/features/admin/agent/components/SpendAndWatches';
 import { StartRunButton } from '@/features/admin/agent/components/StartRun';
 import { RefreshFailed } from '@/features/admin/workflows/components/WorkflowBits';
@@ -22,7 +23,7 @@ export function switchedOffReason(
 	return null;
 }
 
-/** Staff page for the investigation agent. AdminShell gates it on agent:read; Investigate and Cancel need agent:run; Settings gates itself. */
+/** Staff page for the investigation agent. AdminShell gates it on agent:read; Investigate, Cancel and muting need agent:run; Settings and Muted clusters gate themselves. */
 function SettingsTab(props: Omit<ComponentProps<typeof AgentSettingsForm>, 'settings'>) {
 	const settings = useQuery(agentSettingsQueryOptions());
 	return settings.isLoading
@@ -43,6 +44,7 @@ function SettingsTab(props: Omit<ComponentProps<typeof AgentSettingsForm>, 'sett
 
 export function AgentAdminIndex() {
 	const canRun = useStaffPermission('agent:run');
+	const canReadClusters = useStaffPermission('cluster:read');
 	const canReadConfig = useStaffPermission('config:read');
 	const canWriteConfig = useStaffPermission('config:write');
 	const { user } = useCloudAuth();
@@ -92,11 +94,21 @@ export function AgentAdminIndex() {
 			<Tabs defaultValue="activity" className="mt-6">
 				<TabsList className="mb-2 w-full justify-start gap-5 rounded-none border-b bg-transparent p-0 dark:bg-transparent [&>button]:rounded-none [&>button]:border-0 [&>button]:border-b-2 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:px-0 [&>button]:py-3 [&>button]:flex-none [&>button[data-state=active]]:border-foreground [&>button[data-state=active]]:bg-transparent [&>button[data-state=active]]:shadow-none">
 					<TabsTrigger value="activity">Activity</TabsTrigger>
+					<TabsTrigger value="muted">Muted clusters</TabsTrigger>
 					<TabsTrigger value="settings">Settings</TabsTrigger>
 				</TabsList>
 				<TabsContent value="activity" className="mt-4">
 					<ActiveRuns canCancel={canRun} />
 					<PastRuns />
+				</TabsContent>
+				<TabsContent value="muted" className="mt-4">
+					{canReadClusters
+						? <MutedClusters canWrite={canRun} />
+						: (
+							<p className="text-sm text-muted-foreground">
+								Seeing which clusters the agent is muted on needs the cluster:read permission.
+							</p>
+						)}
 				</TabsContent>
 				<TabsContent value="settings" className="mt-4">
 					{canReadConfig
