@@ -212,6 +212,7 @@ describe('MutedClusters', () => {
 			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
 		});
 		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
+		expect((within(dialog).getByLabelText('Reason (optional)') as HTMLTextAreaElement).value).toBe('ticket 42');
 		expect(post).not.toHaveBeenCalled();
 	});
 
@@ -296,7 +297,6 @@ describe('MutedClusters', () => {
 		get.mockImplementation(async (url: string) =>
 			url === '/Admin/ClusterAgentMute/clu-9' ? { data: { ...MUTED_ROW, reason: 'ticket 42' } } : before(url)
 		);
-		// As a refetch on window focus would.
 		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent-mute', 'cluster', 'clu-9'] }));
 		expect(await within(dialog).findByText('Reason: ticket 42')).toBeTruthy();
 		await act(async () => {

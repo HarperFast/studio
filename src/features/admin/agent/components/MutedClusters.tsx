@@ -42,7 +42,6 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 				canWrite,
 				writing,
 				onUnmute: (clusterId: string) => {
-					// Two clicks inside one render would otherwise both send.
 					if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) === 0) {
 						setMute({ clusterId, muted: false });
 					}
@@ -210,6 +209,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const baseline = pinned ?? state ?? null;
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
+	const checkingNow = useRef(false);
 	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
 	const mounted = useRef(false);
 	useEffect(() => {
@@ -223,14 +223,16 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const busy = writing || checking;
 	const unchanged = baseline?.muted === true && shownReason.trim() === (baseline.reason ?? '');
 
-	// The write is unconditional, so re-read first: a save must not undo a mute or unmute made since this opened.
+	// The write is unconditional, so re-read first: a save must not undo a change made since the baseline.
 	const write = async (muted: boolean) => {
-		if (!baseline || queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) { return; }
+		if (!baseline || checkingNow.current || queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) {
+			return;
+		}
+		checkingNow.current = true;
 		setPinned(baseline);
 		setChecking(true);
 		let fresh: ClusterAgentMute;
 		try {
-			// A detail read paused offline would otherwise be joined, and never answer.
 			await queryClient.cancelQueries({ queryKey: clusterAgentMuteQueryOptions(clusterId).queryKey });
 			if (!mounted.current) { return; }
 			fresh = await queryClient.fetchQuery({
@@ -239,14 +241,20 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 				networkMode: 'always',
 			});
 		} catch {
-			if (mounted.current) { setRefusal('Could not check the mute before saving. Try again.'); }
+			if (mounted.current) {
+				if (reason === null) { setPinned(null); }
+				setRefusal('Could not check the mute before saving. Try again.');
+			}
 			return;
 		} finally {
+			checkingNow.current = false;
 			if (mounted.current) { setChecking(false); }
 		}
 		if (!mounted.current) { return; }
 		if (fresh.muted !== baseline.muted || fresh.mutedAt !== baseline.mutedAt || fresh.reason !== baseline.reason) {
-			setPinned(fresh);
+			// Start again from the newer mute, so a second Save is a decision about it, not the old draft.
+			setPinned(null);
+			setReason(null);
 			setRefusal('Someone changed this mute since you opened it. Check it, then save again.');
 			return;
 		}
