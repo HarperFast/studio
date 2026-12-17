@@ -203,7 +203,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const queryClient = useQueryClient();
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
 	const [reason, setReason] = useState<string | null>(null);
-	// The mute the operator is editing from. It follows the server until they start editing, then holds, so a
+	// The mute the operator is editing from: it follows the server until they edit or save, then holds, so a
 	// refetch on focus cannot make the check below compare a newer write with itself.
 	const [pinned, setPinned] = useState<ClusterAgentMute | null>(null);
 	const baseline = pinned ?? state ?? null;
@@ -223,13 +223,16 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const busy = writing || checking;
 	const unchanged = baseline?.muted === true && shownReason.trim() === (baseline.reason ?? '');
 
-	// The write is unconditional, so re-read first: a save must not undo a change made since the baseline.
+	// The write is unconditional, so re-read first and refuse a save over a change made since the baseline.
 	const write = async (muted: boolean) => {
 		if (!baseline || checkingNow.current || queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) {
 			return;
 		}
 		checkingNow.current = true;
 		setPinned(baseline);
+		const unpinUnedited = () => {
+			if (mounted.current && reason === null) { setPinned(null); }
+		};
 		setChecking(true);
 		let fresh: ClusterAgentMute;
 		try {
@@ -241,8 +244,8 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 				networkMode: 'always',
 			});
 		} catch {
+			unpinUnedited();
 			if (mounted.current) {
-				if (reason === null) { setPinned(null); }
 				setRefusal('Could not check the mute before saving. Try again.');
 			}
 			return;
@@ -252,17 +255,19 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 		}
 		if (!mounted.current) { return; }
 		if (fresh.muted !== baseline.muted || fresh.mutedAt !== baseline.mutedAt || fresh.reason !== baseline.reason) {
-			// Start again from the newer mute, so a second Save is a decision about it, not the old draft.
 			setPinned(null);
 			setReason(null);
-			setRefusal('Someone changed this mute since you opened it. Check it, then save again.');
+			setRefusal('Someone changed this mute since you opened it. This is the mute on record now.');
 			return;
 		}
 		setRefusal(null);
-		if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) { return; }
+		if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) {
+			unpinUnedited();
+			return;
+		}
 		mutation.mutate(
 			muted ? { clusterId, muted: true, reason: shownReason.trim() } : { clusterId, muted: false },
-			{ onSuccess: onClose },
+			{ onSuccess: onClose, onError: unpinUnedited },
 		);
 	};
 

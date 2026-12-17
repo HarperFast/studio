@@ -39,6 +39,7 @@ export function clusterAgentMuteQueryOptions(clusterId: string) {
 		retry: false,
 		// Offline it fails at once, so the check before a save never waits on a paused read.
 		networkMode: 'always',
+		refetchOnReconnect: true,
 		meta: { reportsOwnFailure: true },
 		queryFn: async () => {
 			const { data } = await apiClient.get(`${BASE}${encodeURIComponent(clusterId)}` as '/Cluster/{id}');
