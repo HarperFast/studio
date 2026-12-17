@@ -33,7 +33,7 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	const [dialogCluster, setDialogCluster] = useState<string | null | undefined>(undefined);
 
 	const { mutate: setMute } = unmute;
-	// Any write to a mute, including one this tab started before it was last unmounted.
+	// Includes a write this tab started before it was last unmounted.
 	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
 	const columns = useMemo(
 		() =>
@@ -199,23 +199,33 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
 	// null until edited: the field shows the reason on record, so re-muting keeps it by default.
 	const [reason, setReason] = useState<string | null>(null);
+	// What the operator is editing from; a refetch on focus must not move it, or the check below compares a
+	// newer write with itself.
+	const [baseline, setBaseline] = useState<ClusterAgentMute | null>(null);
+	if (state && !baseline) { setBaseline(state); }
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
-	const mounted = useRef(true);
-	useEffect(() => () => {
-		mounted.current = false;
+	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
 	}, []);
 	const reasonId = useId();
-	const shownReason = reason ?? state?.reason ?? '';
-	const busy = mutation.isPending || checking;
-	const unchanged = state?.muted === true && shownReason.trim() === (state.reason ?? '');
+	const shownReason = reason ?? baseline?.reason ?? '';
+	const busy = writing || checking;
+	const unchanged = baseline?.muted === true && shownReason.trim() === (baseline.reason ?? '');
 
 	// The write is unconditional, so re-read first: a save must not undo a mute or unmute made since this opened.
 	const write = async (muted: boolean) => {
-		if (!state) { return; }
+		if (!baseline || queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) { return; }
 		setChecking(true);
 		let fresh: ClusterAgentMute;
 		try {
+			// A detail read paused offline would otherwise be joined, and never answer.
+			await queryClient.cancelQueries({ queryKey: clusterAgentMuteQueryOptions(clusterId).queryKey });
 			fresh = await queryClient.fetchQuery({
 				...clusterAgentMuteQueryOptions(clusterId),
 				staleTime: 0,
@@ -227,9 +237,9 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 		} finally {
 			if (mounted.current) { setChecking(false); }
 		}
-		// Dismissed while checking: the operator gave up on this save.
 		if (!mounted.current) { return; }
-		if (fresh.muted !== state.muted || fresh.mutedAt !== state.mutedAt || fresh.reason !== state.reason) {
+		if (fresh.muted !== baseline.muted || fresh.mutedAt !== baseline.mutedAt || fresh.reason !== baseline.reason) {
+			setBaseline(fresh);
 			setRefusal('Someone changed this mute since you opened it. Check it, then save again.');
 			return;
 		}
@@ -259,6 +269,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 									? `Muted by ${state.mutedBy ?? 'unknown'} on ${formatTime(state.mutedAt)}.`
 									: 'The agent investigates it on its own.'}
 							</p>
+							{state.muted && state.reason && <p className="mt-1 whitespace-pre-wrap">{`Reason: ${state.reason}`}</p>}
 							{isError && <p className="mt-2 text-destructive">Could not refresh it; this is the last state loaded.</p>}
 							{refusal && <p className="mt-2 text-destructive">{refusal}</p>}
 						</div>
@@ -278,13 +289,13 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 					</div>
 				)}
 			<DialogFooter>
-				<Button variant="outline" disabled={busy} onClick={onClose}>Close</Button>
-				{canWrite && state?.muted && (
+				<Button variant="outline" disabled={mutation.isPending} onClick={onClose}>Close</Button>
+				{canWrite && baseline?.muted && (
 					<Button variant="outline" disabled={busy} onClick={() => void write(false)}>Unmute</Button>
 				)}
-				{canWrite && state && (
+				{canWrite && baseline && (
 					<Button variant="submit" disabled={busy || unchanged} onClick={() => void write(true)}>
-						{busy ? 'Saving…' : state.muted ? 'Save reason' : 'Mute the agent'}
+						{busy ? 'Saving…' : baseline.muted ? 'Save reason' : 'Mute the agent'}
 					</Button>
 				)}
 			</DialogFooter>

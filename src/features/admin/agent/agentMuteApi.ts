@@ -19,7 +19,6 @@ export const AGENT_MUTE_REASON_MAX = 500;
 const BASE = '/Admin/ClusterAgentMute/';
 const agentMuteQueryKey = ['fabric-admin', 'agent-mute'] as const;
 const mutedListKey = [...agentMuteQueryKey, 'muted'] as const;
-/** Every write shares it, so a control can stand down while any write to a mute is in flight. */
 export const setAgentMuteMutationKey = [...agentMuteQueryKey, 'set'] as const;
 
 export function agentMutedClustersQueryOptions() {
@@ -58,13 +57,13 @@ export function useSetAgentMuteMutation() {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAgentMute;
 		},
-		// The answer shows at once; the list is then re-read to confirm it. Reads already in flight are
-		// cancelled so one sent before the write cannot stand in for that re-read, and nothing here is
-		// awaited, so a hung re-read cannot keep the write pending.
+		// Not awaited, so a hung re-read cannot keep the write pending.
 		onSuccess: (row) => {
 			queryClient.setQueryData(clusterAgentMuteQueryOptions(row.clusterId).queryKey, row);
 			queryClient.setQueryData<ClusterAgentMute[]>(mutedListKey, (rows) => {
-				const others = (rows ?? []).filter((other) => other.clusterId !== row.clusterId);
+				// A list that never loaded stays unloaded rather than becoming this one row.
+				if (!rows) { return rows; }
+				const others = rows.filter((other) => other.clusterId !== row.clusterId);
 				return row.muted ? [row, ...others] : others;
 			});
 		},

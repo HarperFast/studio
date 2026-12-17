@@ -3,6 +3,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -76,13 +77,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function renderMuted(canWrite = true) {
+function renderMuted(canWrite = true, strict = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(
+	const tree = (
 		<QueryClientProvider client={client}>
 			<MutedClusters canWrite={canWrite} />
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+	return client;
 }
 
 // hidden: an open dialog marks the page behind it aria-hidden.
@@ -279,6 +282,74 @@ describe('MutedClusters', () => {
 		});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(await within(section()).findByText('prod-api')).toBeTruthy();
+	});
+
+	it('refuses a save after a refetch shows a newer mute than the one being edited', async () => {
+		const client = renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		const reason = await within(dialog).findByLabelText('Reason (optional)');
+		fireEvent.change(reason, { target: { value: 'my draft' } });
+		const before = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) =>
+			url === '/Admin/ClusterAgentMute/clu-9' ? { data: { ...MUTED_ROW, reason: 'ticket 42' } } : before(url)
+		);
+		// As a refetch on window focus would.
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent-mute', 'cluster', 'clu-9'] }));
+		expect(await within(dialog).findByText('Reason: ticket 42')).toBeTruthy();
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
+		});
+		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('saves under Strict Mode, which runs effects twice in development', async () => {
+		renderMuted(true, true);
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		fireEvent.change(await within(dialog).findByLabelText('Reason (optional)'), { target: { value: 'changed' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
+		});
+		await waitFor(() =>
+			expect(post).toHaveBeenCalledWith('/Admin/ClusterAgentMute/', {
+				clusterId: 'clu-9',
+				muted: true,
+				reason: 'changed',
+			})
+		);
+	});
+
+	it('leaves a list that never loaded unloaded after a mute', async () => {
+		const before = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) => {
+			if (url === '/Admin/ClusterAgentMute/') { throw new Error('502'); }
+			return before(url);
+		});
+		renderMuted();
+		await within(section()).findByText('Could not load the muted clusters.');
+		await act(async () => {
+			fireEvent.click(within(section()).getByRole('button', { name: /Mute the agent on a cluster/ }));
+		});
+		await act(async () => {
+			fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Cluster'), { target: { value: 'prod' } });
+		});
+		await act(async () => {
+			fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: /prod-api/ }));
+		});
+		const dialog = screen.getByRole('dialog');
+		await within(dialog).findByText('The agent investigates it on its own.');
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Mute the agent' }));
+		});
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(within(section()).getByText('Could not load the muted clusters.')).toBeTruthy();
+		expect(within(section()).queryByText('prod-api')).toBeNull();
 	});
 
 	it('unmutes from the dialog without sending a reason', async () => {
