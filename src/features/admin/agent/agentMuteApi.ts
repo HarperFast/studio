@@ -57,16 +57,18 @@ export function useSetAgentMuteMutation() {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAgentMute;
 		},
-		// Not awaited, so a hung re-read cannot keep the write pending.
-		onSuccess: (row) => {
-			queryClient.setQueryData(clusterAgentMuteQueryOptions(row.clusterId).queryKey, row);
+		onSuccess: async (row) => {
+			const detailKey = clusterAgentMuteQueryOptions(row.clusterId).queryKey;
+			// A detail read sent before the write would otherwise land after this and put the old mute back.
+			await queryClient.cancelQueries({ queryKey: detailKey });
+			queryClient.setQueryData(detailKey, row);
 			queryClient.setQueryData<ClusterAgentMute[]>(mutedListKey, (rows) => {
-				// A list that never loaded stays unloaded rather than becoming this one row.
 				if (!rows) { return rows; }
 				const others = rows.filter((other) => other.clusterId !== row.clusterId);
 				return row.muted ? [row, ...others] : others;
 			});
 		},
+		// Not awaited, so a hung re-read cannot keep the write pending.
 		onSettled: (_row, error) => {
 			const queryKey = error ? agentMuteQueryKey : mutedListKey;
 			void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));

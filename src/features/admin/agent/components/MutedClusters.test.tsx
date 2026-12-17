@@ -306,6 +306,25 @@ describe('MutedClusters', () => {
 		expect(post).not.toHaveBeenCalled();
 	});
 
+	it('follows a refetch until the operator starts editing', async () => {
+		const client = renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		await within(dialog).findByLabelText('Reason (optional)');
+		const before = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) =>
+			url === '/Admin/ClusterAgentMute/clu-9'
+				? { data: { ...MUTED_ROW, muted: false, mutedBy: null, mutedAt: null, reason: null } }
+				: before(url)
+		);
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'agent-mute', 'cluster', 'clu-9'] }));
+		expect(await within(dialog).findByRole('button', { name: 'Mute the agent' })).toBeTruthy();
+		expect(within(dialog).queryByRole('button', { name: 'Unmute' })).toBeNull();
+		expect((within(dialog).getByLabelText('Reason (optional)') as HTMLTextAreaElement).value).toBe('');
+	});
+
 	it('saves under Strict Mode, which runs effects twice in development', async () => {
 		renderMuted(true, true);
 		await act(async () => {

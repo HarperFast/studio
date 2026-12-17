@@ -32,6 +32,7 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	// undefined: no dialog; null: searching for a cluster; a string: that cluster's form.
 	const [dialogCluster, setDialogCluster] = useState<string | null | undefined>(undefined);
 
+	const queryClient = useQueryClient();
 	const { mutate: setMute } = unmute;
 	// Includes a write this tab started before it was last unmounted.
 	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
@@ -40,10 +41,15 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 			buildColumns({
 				canWrite,
 				writing,
-				onUnmute: (clusterId: string) => setMute({ clusterId, muted: false }),
+				onUnmute: (clusterId: string) => {
+					// Two clicks inside one render would otherwise both send.
+					if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) === 0) {
+						setMute({ clusterId, muted: false });
+					}
+				},
 				onEdit: setDialogCluster,
 			}),
-		[canWrite, writing, setMute],
+		[canWrite, writing, setMute, queryClient],
 	);
 
 	return (
@@ -197,12 +203,11 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 }) {
 	const queryClient = useQueryClient();
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
-	// null until edited: the field shows the reason on record, so re-muting keeps it by default.
 	const [reason, setReason] = useState<string | null>(null);
-	// What the operator is editing from; a refetch on focus must not move it, or the check below compares a
-	// newer write with itself.
-	const [baseline, setBaseline] = useState<ClusterAgentMute | null>(null);
-	if (state && !baseline) { setBaseline(state); }
+	// The mute the operator is editing from. It follows the server until they start editing, then holds, so a
+	// refetch on focus cannot make the check below compare a newer write with itself.
+	const [pinned, setPinned] = useState<ClusterAgentMute | null>(null);
+	const baseline = pinned ?? state ?? null;
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
 	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
@@ -221,11 +226,13 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	// The write is unconditional, so re-read first: a save must not undo a mute or unmute made since this opened.
 	const write = async (muted: boolean) => {
 		if (!baseline || queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) { return; }
+		setPinned(baseline);
 		setChecking(true);
 		let fresh: ClusterAgentMute;
 		try {
 			// A detail read paused offline would otherwise be joined, and never answer.
 			await queryClient.cancelQueries({ queryKey: clusterAgentMuteQueryOptions(clusterId).queryKey });
+			if (!mounted.current) { return; }
 			fresh = await queryClient.fetchQuery({
 				...clusterAgentMuteQueryOptions(clusterId),
 				staleTime: 0,
@@ -239,11 +246,12 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 		}
 		if (!mounted.current) { return; }
 		if (fresh.muted !== baseline.muted || fresh.mutedAt !== baseline.mutedAt || fresh.reason !== baseline.reason) {
-			setBaseline(fresh);
+			setPinned(fresh);
 			setRefusal('Someone changed this mute since you opened it. Check it, then save again.');
 			return;
 		}
 		setRefusal(null);
+		if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) { return; }
 		mutation.mutate(
 			muted ? { clusterId, muted: true, reason: shownReason.trim() } : { clusterId, muted: false },
 			{ onSuccess: onClose },
@@ -282,7 +290,10 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 									disabled={busy}
 									placeholder="e.g. known disk issue, ticket open"
 									value={shownReason}
-									onChange={(event) => setReason(event.target.value)}
+									onChange={(event) => {
+										if (!pinned && state) { setPinned(state); }
+										setReason(event.target.value);
+									}}
 								/>
 							</div>
 						)}
