@@ -7,20 +7,14 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { ClusterAbbreviatedName } from './ClusterAbbreviatedName';
+import { ClusterHostName } from './ClusterHostName';
 import { ClusterName } from './ClusterName';
 
-function ClusterNameFields() {
-	const form = useForm<z.infer<typeof UpsertClusterSchema>>({
-		defaultValues: { clusterName: '', abbreviatedName: '' },
-	});
+function ClusterNameField() {
+	const form = useForm<z.infer<typeof UpsertClusterSchema>>({ defaultValues: { clusterName: '' } });
 	return (
 		<Form {...form}>
 			<ClusterName className="" form={form} />
-			<ClusterAbbreviatedName
-				form={form}
-				calculatedNames={{ suggestedAbbreviatedName: 'my-cluster', fullHostName: 'my-cluster.example.com' }}
-			/>
 		</Form>
 	);
 }
@@ -29,7 +23,7 @@ afterEach(cleanup);
 
 describe('ClusterName', () => {
 	it('stops the cluster name at the 255 characters the form accepts, and says so there', () => {
-		render(<ClusterNameFields />);
+		render(<ClusterNameField />);
 		const name = screen.getByLabelText('Cluster Name') as HTMLInputElement;
 		expect(name.maxLength).toBe(255);
 
@@ -38,13 +32,23 @@ describe('ClusterName', () => {
 	});
 });
 
-describe('ClusterAbbreviatedName', () => {
-	it('stops the host name at the 20 characters the form accepts, and says so there', () => {
-		render(<ClusterNameFields />);
-		const hostName = screen.getByLabelText('Host Name') as HTMLInputElement;
-		expect(hostName.maxLength).toBe(20);
+describe('ClusterHostName', () => {
+	it('says a new cluster is given its host name when it is created, and offers nothing to type', () => {
+		const { container } = render(<ClusterHostName creating hostName={undefined} />);
+		expect(screen.getByText('Assigned when the cluster is created.')).toBeTruthy();
+		expect(container.querySelector('input')).toBeNull();
+	});
 
-		fireEvent.change(hostName, { target: { value: 'h'.repeat(20) } });
-		expect(screen.getByText('Maximum 20 characters reached.')).toBeTruthy();
+	it.each([
+		['the organization-subdomain shape', 'prod.acme.harperfabric.com'],
+		['a single generated label', 'brave-otter.harperfabric.com'],
+	])('shows an existing cluster’s host name as central manager has it, in %s', (_, hostName) => {
+		render(<ClusterHostName creating={false} hostName={hostName} />);
+		expect(screen.getByRole('region', { name: 'Host Name' }).textContent).toBe(hostName);
+	});
+
+	it('shows nothing for an existing cluster without a host name', () => {
+		const { container } = render(<ClusterHostName creating={false} hostName={undefined} />);
+		expect(container.innerHTML).toBe('');
 	});
 });

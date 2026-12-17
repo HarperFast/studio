@@ -23,17 +23,21 @@ import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingSte
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { useIsOrganizationAdmin } from '@/hooks/usePermissions';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant, ClusterUpsertRegionPlan, Organization, OrganizationRegion } from '@/integrations/api/api.patch';
+import {
+	ClusterCreated,
+	ClusterGrant,
+	ClusterUpsertRegionPlan,
+	Organization,
+	OrganizationRegion,
+} from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
-import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
 import { stringsShareAPrefix } from '@/lib/string/stringsShareAPrefix';
-import { toKebabCase } from '@/lib/string/to-kebab-case';
 import { isPositive } from '@/lib/types/isPositive';
 import { invalidateEntityQueries } from '@/react-query/invalidateEntityQueries';
-import { describeError } from '@/react-query/queryClient';
+import { describeError, errorHandler } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
@@ -49,7 +53,9 @@ import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clus
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
 import { findRegionWithRoom } from './lib/findRegionWithRoom';
+import { legacyAbbreviatedName } from './lib/legacyAbbreviatedName';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
+import { readyOnCreate } from './lib/readyOnCreate';
 import {
 	buildRegionLookup,
 	isOrganizationRegionId,
@@ -58,7 +64,7 @@ import {
 	regionCohortKey,
 } from './lib/regionLookup';
 import { PriceDisplay } from './PriceDisplay';
-import { specifiedAbbreviatedName, UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
+import { UpsertClusterSchema, UpsertClusterSchemaType } from './upsertClusterSchema';
 
 /** The catalog regions central-manager reports room in for one more cluster on a colocated plan; absent while unknown. */
 interface PlanRoom {
@@ -94,6 +100,7 @@ interface ClusterFormProps {
 	regionDefaultedByForm?: boolean;
 	/** What the cluster runs today — kept selectable even when its tier is otherwise not offered. */
 	currentPlanId?: string;
+	currentHostName?: string;
 	/** Lowest planLevel central-manager accepts for this cluster; unset when creating or self-hosted. */
 	planLevelFloor?: number;
 	/** The cluster's live grant when editing, so an unchanged free plan reads as the trial or comp it is. */
@@ -130,6 +137,7 @@ export function ClusterForm({
 	regionSetFrozen,
 	regionDefaultedByForm = false,
 	currentPlanId,
+	currentHostName,
 	planLevelFloor,
 	currentGrant,
 	planEnded = false,
@@ -147,9 +155,12 @@ export function ClusterForm({
 	const cloudProvider = organization?.channel === 'Akamai' ? 'linode' : undefined;
 
 	const queryClient = useQueryClient();
-	const { mutate: submitNewClusterData, isPending: isCreatePending } = useCreateNewClusterMutation();
-	const { mutate: submitEditClusterData, isPending: isEditPending, error: editError } = useEditClusterMutation();
-	const editFailure = editError ? describeError(editError).message : undefined;
+	const { mutate: submitNewClusterData, isPending: isCreatePending, error: createError, reset: resetCreate } =
+		useCreateNewClusterMutation();
+	const { mutate: submitEditClusterData, isPending: isEditPending, error: editError, reset: resetEdit } =
+		useEditClusterMutation();
+	const submitError = editError ?? createError;
+	const submitFailure = submitError ? describeError(submitError).message : undefined;
 	// The button disables on isPending, but that flips a tick after the click; a second submit in
 	// that tick would send the same create or plan change twice, and the server admits both.
 	const submitInFlight = useRef(false);
@@ -447,8 +458,6 @@ export function ClusterForm({
 		}
 	}, [defaultValues, firstTime, setSavedClusterState]);
 
-	const clusterName = form.watch('clusterName');
-	const abbreviatedName = form.watch('abbreviatedName');
 	const selectedVersion = form.watch('version');
 	const selectedDeployment = form.watch('deploymentDescription');
 	const selectedDeploymentType = deploymentTypeOf(selectedDeployment, deploymentToPerformanceToPlan);
@@ -494,9 +503,6 @@ export function ClusterForm({
 			return;
 		}
 		if (selectedDeploymentType === 'self-hosted') {
-			if (values.abbreviatedName) {
-				form.setValue('abbreviatedName', '');
-			}
 			if (values.regionPlans.length) {
 				form.setValue('regionPlans', []);
 			}
@@ -526,18 +532,6 @@ export function ClusterForm({
 		}
 	}, [clusterId, form, planTypes, regionLocations, selectedDeploymentType]);
 
-	const calculatedNames = useMemo(() => {
-		const suggestedAbbreviatedName = collapseKebabsToMaxLength(
-			toKebabCase(clusterName),
-			specifiedAbbreviatedName.maxLength!,
-		);
-		return {
-			suggestedAbbreviatedName,
-			fullHostName: `${abbreviatedName || suggestedAbbreviatedName}.${
-				organization.subdomain || 'your-org'
-			}.harperfabric.com`,
-		};
-	}, [clusterName, abbreviatedName, organization]);
 	const selectedPlan = useMemo(() => deploymentToPerformanceToPlan?.[selectedDeployment]?.[selectedPerformance], [
 		deploymentToPerformanceToPlan,
 		selectedDeployment,
@@ -853,6 +847,7 @@ export function ClusterForm({
 		skipGtmWait,
 		paidFrom,
 		paidStarted,
+		created,
 	}: {
 		clusterId: string;
 		sourceClusterId: string | undefined;
@@ -862,6 +857,7 @@ export function ClusterForm({
 		skipGtmWait?: boolean;
 		paidFrom?: Date;
 		paidStarted?: boolean;
+		created?: ClusterCreated;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
 		// update that fails straight away already shows as FAILED.
@@ -892,8 +888,12 @@ export function ClusterForm({
 			});
 			return;
 		}
+		const ready = creating && readyOnCreate(created) ? created : null;
 		if (isSelfManaged) {
 			void navigate({ to: `/${organizationId}/${clusterId}/instances` });
+		} else if (ready) {
+			// Its home sends whoever may set it up to first-time setup, once every instance is running.
+			void navigate({ to: `/${organizationId}/${clusterId}` });
 		} else if (creating) {
 			void navigate({ to: `/${organizationId}/${clusterId}/starting-up` });
 		} else {
@@ -907,9 +907,13 @@ export function ClusterForm({
 			id: toastId,
 			description: isSelfManaged
 				? undefined
-				: creating
-				? 'It is being provisioned now.'
-				: 'The updates are being provisioned now.',
+				: !creating
+				? 'The updates are being provisioned now.'
+				: ready
+				? `${ready.fqdn} has been created.`
+				: created?.fqdn
+				? `${created.fqdn} is being provisioned now.`
+				: 'It is being provisioned now.',
 			duration: 5_000,
 		});
 	}, [queryClient, router, navigate, organizationId, form]);
@@ -981,77 +985,82 @@ export function ClusterForm({
 				});
 			}
 		}
-		setSavedClusterState(null);
 		const toastId = onStartSaving({ creating: !clusterId, dedicated: deploymentType === 'dedicated' });
 		const clearToast = () => toast.dismiss(toastId);
 		const release = () => {
 			submitInFlight.current = false;
 		};
-		if (clusterId) {
-			// Immediate restart is a version-upgrade choice; the scaling editor does not offer it.
-			const skipGtmWait = mode === 'version' ? formData.skipGtmWait : undefined;
-			submitEditClusterData(
-				mode === 'version'
-					? { id: clusterId, version: formData.version, skipGtmWait }
-					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
-				{
-					onSuccess: (data) =>
-						onClusterSavedCallback({
+		try {
+			if (clusterId) {
+				// Immediate restart is a version-upgrade choice; the scaling editor does not offer it.
+				const skipGtmWait = mode === 'version' ? formData.skipGtmWait : undefined;
+				submitEditClusterData(
+					mode === 'version'
+						? { id: clusterId, version: formData.version, skipGtmWait }
+						: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
+					{
+						onSuccess: (data) =>
+							onClusterSavedCallback({
+								clusterId: data.id,
+								sourceClusterId: formData.sourceClusterId,
+								isSelfManaged,
+								creating: false,
+								toastId,
+								skipGtmWait,
+								paidFrom: keepPlanFrom,
+								paidStarted: data.continueAsPaid?.converted,
+							}),
+						onError: clearToast,
+						onSettled: release,
+					},
+				);
+			} else {
+				const presetToRecord = !isSelfManaged && harperSupportsPresets(formData.version) ? formData.preset : undefined;
+				submitNewClusterData({
+					abbreviatedName: isSelfManaged ? undefined : legacyAbbreviatedName(formData.clusterName),
+					fqdn: isSelfManaged && formData.fqdn || undefined,
+					name: formData.clusterName,
+					version: formData.version,
+					organizationId,
+					regionPlans: plans,
+					// Omitted unless one was entered: the server claims a grant only when asked to.
+					grantId: formData.grantId?.trim() || undefined,
+					// Only where central manager accepts it: a box touched before switching to self-hosted or an
+					// older version stays in the form, hidden, and must not turn into a 400. Explicit false
+					// overrides central manager's 5.4+ default.
+					...(!isSelfManaged && supportsRecordLocks(formData.version)
+						? { recordLocks: Boolean(formData.recordLocks) }
+						: {}),
+					// Recorded so the cluster keeps its job wherever it is opened (a central-manager that predates the
+					// field drops it, which is why the browser remembers it too).
+					preset: presetToRecord,
+				}, {
+					onSuccess: (data) => {
+						// Remembered before the cluster exists to sign in to; FinishSetup picks it up once its admin does.
+						if (presetToRecord) {
+							rememberPendingPresetSetup(data.id, presetToRecord);
+						}
+						return onClusterSavedCallback({
 							clusterId: data.id,
 							sourceClusterId: formData.sourceClusterId,
 							isSelfManaged,
-							creating: false,
+							creating: true,
 							toastId,
-							skipGtmWait,
-							paidFrom: keepPlanFrom,
-							paidStarted: data.continueAsPaid?.converted,
-						}),
+							created: data,
+						});
+					},
 					onError: clearToast,
 					onSettled: release,
-				},
-			);
-		} else {
-			const presetToRecord = !isSelfManaged && harperSupportsPresets(formData.version) ? formData.preset : undefined;
-			submitNewClusterData({
-				abbreviatedName: isSelfManaged
-					? undefined
-					: (formData.abbreviatedName || calculatedNames.suggestedAbbreviatedName),
-				fqdn: isSelfManaged && formData.fqdn || undefined,
-				name: formData.clusterName,
-				version: formData.version,
-				organizationId,
-				regionPlans: plans,
-				// Omitted unless one was entered: the server claims a grant only when asked to.
-				grantId: formData.grantId?.trim() || undefined,
-				// Only where central manager accepts it: a box touched before switching to self-hosted or an
-				// older version stays in the form, hidden, and must not turn into a 400. Explicit false
-				// overrides central manager's 5.4+ default.
-				...(!isSelfManaged && supportsRecordLocks(formData.version)
-					? { recordLocks: Boolean(formData.recordLocks) }
-					: {}),
-				// Recorded so the cluster keeps its job wherever it is opened (a central-manager that predates the
-				// field drops it, which is why the browser remembers it too).
-				preset: presetToRecord,
-			}, {
-				onSuccess: (data) => {
-					// Remembered before the cluster exists to sign in to; FinishSetup picks it up once its admin does.
-					if (presetToRecord) {
-						rememberPendingPresetSetup(data.id, presetToRecord);
-					}
-					return onClusterSavedCallback({
-						clusterId: data.id,
-						sourceClusterId: formData.sourceClusterId,
-						isSelfManaged,
-						creating: true,
-						toastId,
-					});
-				},
-				onError: clearToast,
-				onSettled: release,
-			});
+				});
+			}
+			// Only once the request is out: a create that never left keeps its draft.
+			setSavedClusterState(null);
+		} catch (error) {
+			clearToast();
+			release();
+			errorHandler(error);
 		}
 	}, [
-		calculatedNames.suggestedAbbreviatedName,
 		clusterId,
 		selectedGrant,
 		deploymentToPerformanceToPlan,
@@ -1069,11 +1078,14 @@ export function ClusterForm({
 
 	const submitClusterDetailsForm = useCallback(() => {
 		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant })) {
+			// A refusal answered what was sent before; the billing step is about to send something new.
+			resetCreate();
+			resetEdit();
 			setConfirmingPaymentDetails(true);
 			return;
 		}
 		return executeChangesToCluster();
-	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant]);
+	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant, resetCreate, resetEdit]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
 		setSavedClusterState(
@@ -1184,8 +1196,8 @@ export function ClusterForm({
 							>
 								<ClusterDetails
 									priceSummary={priceSummary}
-									calculatedNames={calculatedNames}
 									clusterId={clusterId}
+									currentHostName={currentHostName}
 									deploymentToPerformanceToPlan={deploymentToPerformanceToPlan}
 									form={form}
 									isPending={isCreatePending || isEditPending}
@@ -1220,7 +1232,7 @@ export function ClusterForm({
 									selectedDeployment={selectedDeployment}
 									selectedPerformance={selectedPerformance}
 									selectedPlan={selectedPlan}
-									submitError={editFailure}
+									submitError={submitFailure}
 									totalPrice={totalPrice}
 									isEnterprise={isEnterprise}
 									cloudProvider={cloudProvider}
@@ -1239,7 +1251,7 @@ export function ClusterForm({
 							organizationId={organizationId}
 							paidFrom={keepPlanFrom}
 							selectedPlan={selectedPlan}
-							submitError={editFailure}
+							submitError={submitFailure}
 						/>
 					)}
 			</Form>

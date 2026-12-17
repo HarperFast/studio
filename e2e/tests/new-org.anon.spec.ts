@@ -20,13 +20,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		await page.goto('/#/new-org');
 		await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 		await expect(page.getByRole('heading', { name: 'Create an organization' })).toBeVisible();
-		const preview = page.getByRole('region', { name: 'Address preview', exact: true });
-		await expect(preview).toBeVisible();
-		await preview.focus();
-		await expect(preview).toBeFocused();
-		await expect(page.getByTestId('org-hostname-preview')).toHaveText(
-			'my-cluster.taylor-river-org.harperfabric.com',
-		);
+		await expect(page.getByText('Each Harper-hosted cluster is given its own address when you create it.'))
+			.toBeVisible();
+		await expect(page.getByRole('region', { name: 'Address preview', exact: true })).toHaveCount(0);
 		await page.screenshot({ path: testInfo.outputPath(`new-org-${colorScheme}.png`), fullPage: true });
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.getByLabel('Subdomain', { exact: true }).fill('a'.repeat(62));
@@ -35,7 +31,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
 				page.getByLabel('Name', { exact: true }),
 				page.getByLabel('Subdomain', { exact: true }),
 				page.getByRole('button', { name: 'Create organization', exact: true }),
-				page.getByTestId('org-hostname-preview'),
 			]
 		) {
 			await expect(target).toBeVisible();
@@ -64,9 +59,8 @@ for (const custom of [false, true]) {
 		await page.goto('/#/new-org');
 		if (custom) {
 			await page.getByLabel('Name', { exact: true }).fill('Test Team');
-			await expect(page.getByTestId('org-hostname-preview')).toContainText('.test-team.harperfabric.com');
+			await expect(page.getByLabel('Subdomain', { exact: true })).toHaveAttribute('placeholder', 'test-team');
 			await page.getByLabel('Subdomain', { exact: true }).fill('team-custom');
-			await expect(page.getByTestId('org-hostname-preview')).toContainText('.team-custom.harperfabric.com');
 		}
 		await page.getByRole('button', { name: 'Create organization', exact: true }).click();
 		await expect(page.getByRole('button', { name: 'Creating organization…' })).toBeDisabled();

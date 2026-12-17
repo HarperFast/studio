@@ -43,60 +43,6 @@ describe('UpsertClusterSchema', () => {
 		});
 	});
 
-	describe('abbreviatedName', () => {
-		const validateAbbreviated = (name: string | undefined) =>
-			UpsertClusterSchema.safeParse({ ...validBase, abbreviatedName: name });
-
-		it('validates correct abbreviated names', () => {
-			const validNames = ['a', 'z', '0', '9', 'a1', '1a', 'a-b', 'a-1-b', 'my-cluster-123'];
-			for (const name of validNames) {
-				const result = validateAbbreviated(name);
-				expect(result.success, `Expected "${name}" to be valid`).toBe(true);
-			}
-		});
-
-		it('invalidates names starting with a dash', () => {
-			const result = validateAbbreviated('-abc');
-			expect(result.success).toBe(false);
-		});
-
-		it('invalidates names ending with a dash', () => {
-			const result = validateAbbreviated('abc-');
-			expect(result.success).toBe(false);
-		});
-
-		it('invalidates names with uppercase letters', () => {
-			const result = validateAbbreviated('Abc');
-			expect(result.success).toBe(false);
-		});
-
-		it('invalidates names with invalid characters', () => {
-			const invalidNames = ['abc.def', 'abc_def', 'abc!def', 'abc def'];
-			for (const name of invalidNames) {
-				const result = validateAbbreviated(name);
-				expect(result.success, `Expected "${name}" to be invalid`).toBe(false);
-			}
-		});
-
-		it('invalidates names longer than 20 characters', () => {
-			const result = validateAbbreviated('a'.repeat(21));
-			expect(result.success).toBe(false);
-			if (!result.success) {
-				expect(result.error.issues[0].message).toBe('Must be at most 20 characters long.');
-			}
-		});
-
-		it('allows it to be optional (undefined)', () => {
-			const result = validateAbbreviated(undefined);
-			expect(result.success).toBe(true);
-		});
-
-		it('allows it to be optional (empty string)', () => {
-			const result = validateAbbreviated('');
-			expect(result.success).toBe(true);
-		});
-	});
-
 	describe('fqdn', () => {
 		it('validates a correct fqdn', () => {
 			const result = UpsertClusterSchema.safeParse({ ...validBase, fqdn: 'cluster.example.com' });

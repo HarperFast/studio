@@ -226,7 +226,6 @@ export function UpsertCluster() {
 						values: {
 							...savedClusterState,
 							clusterName: savedClusterState.clusterName || '',
-							abbreviatedName: savedClusterState.abbreviatedName || '',
 							version: savedClusterState.version,
 							deploymentDescription: savedClusterState.deploymentDescription || '',
 							performanceDescription: savedClusterState.performanceDescription || '',
@@ -296,7 +295,6 @@ export function UpsertCluster() {
 			values: {
 				sourceClusterId: clusterToLoad?.id,
 				clusterName: clusterToLoad?.name ?? '',
-				abbreviatedName: clusterToLoad?.abbreviatedName ?? '',
 				version,
 				deploymentDescription: selectedPlan?.deploymentDescription
 					?? runsDeployment?.deploymentDescription
@@ -444,7 +442,9 @@ export function UpsertCluster() {
 
 	return (
 		<UpsertClusterLayout isEdit={!!clusterId} className="w-full max-w-6xl mx-auto">
+			{/* A form, and the refusal it shows, belong to one organization; the route reuses it across a switch. */}
 			<ClusterForm
+				key={organizationId}
 				alreadyUsingFree={alreadyUsingFree}
 				clusterId={clusterId}
 				currentRegions={currentRegions}
@@ -466,6 +466,7 @@ export function UpsertCluster() {
 				regionSetFrozen={regionSetFrozen}
 				regionDefaultedByForm={defaultsResult?.regionDefaultedByForm}
 				currentPlanId={cluster?.plans?.[0]?.planId}
+				currentHostName={currentCluster?.fqdn}
 				planLevelFloor={planLevelFloor}
 				currentGrant={cluster?.grant?.isActive ? cluster.grant : null}
 				planEnded={planEnded}

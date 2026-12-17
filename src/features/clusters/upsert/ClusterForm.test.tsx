@@ -65,7 +65,6 @@ function versionForm(
 				currentRegions={[]}
 				defaultValues={{
 					clusterName: 'my-cluster',
-					abbreviatedName: '',
 					version,
 					deploymentDescription: 'Shared',
 					performanceDescription: 'Basic',
@@ -204,7 +203,6 @@ describe('ClusterForm — payment review', () => {
 					currentRegions={[{ key: 'oreg-1', name: 'EU edge' }]}
 					defaultValues={{
 						clusterName: 'my-cluster',
-						abbreviatedName: '',
 						version: '5.0.2',
 						deploymentDescription: 'Shared',
 						performanceDescription: 'Basic',
@@ -305,7 +303,6 @@ describe('ClusterForm — region rows', () => {
 					currentRegions={[]}
 					defaultValues={{
 						clusterName: 'my-cluster',
-						abbreviatedName: '',
 						version: '5.0.2',
 						deploymentDescription: 'Shared',
 						performanceDescription,

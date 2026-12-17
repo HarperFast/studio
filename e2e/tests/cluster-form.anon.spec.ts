@@ -115,6 +115,36 @@ test('paid creation preserves its values through billing and submits once', asyn
 	expect(payloads).toHaveLength(1);
 });
 
+test('a create answered with a cluster built ahead of time goes from the form to first-time setup', async ({ page }) => {
+	const trial = {
+		...cluster,
+		id: 'clu-trial',
+		name: 'Trial Cluster',
+		fqdn: 'brave-otter.fixture.example.test',
+		resetPassword: true,
+		workflowId: null,
+		instances: [{ id: 'ins-trial', status: 'RUNNING', version: '5.2.13' }],
+	};
+	let creates = 0;
+	await page.route('**/Cluster/', route => {
+		creates++;
+		const { id, name, fqdn } = trial;
+		return route.fulfill({ json: { id, name, fqdn, instanceIds: ['ins-trial'], claimed: true } });
+	});
+	await page.route('**/Cluster/clu-trial*', route => route.fulfill({ json: trial }));
+	await page.route(
+		'**/Organization/org-fixture',
+		route => route.fulfill({ json: creates ? organizationWith(trial) : organizationWith(cluster) }),
+	);
+	await page.goto('/#/org-fixture/new-cluster');
+	await page.getByLabel('Cluster Name', { exact: true }).fill('Trial Cluster');
+	await page.getByRole('button', { name: 'Confirm Payment Details' }).click();
+	await page.getByRole('button', { name: 'Create New Cluster' }).click();
+	await expect(page).toHaveURL(/#\/org-fixture\/clu-trial\/finish-setup$/);
+	await expect(page.getByText('brave-otter.fixture.example.test has been created.')).toBeVisible();
+	expect(creates).toBe(1);
+});
+
 test('partial version upgrade can resubmit without changing fields', async ({ page }) => {
 	let payload: unknown;
 	await page.route('**/Cluster/clu-fixture', route => {
@@ -174,12 +204,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		for (const route of ['new-cluster', 'clu-fixture/edit']) {
 			await page.goto(`/#/org-fixture/${route}`);
 			await expect(page.getByLabel('Cluster Name', { exact: true })).toBeVisible();
-			const preview = page.getByRole('region', { name: 'Full Host Name', exact: true });
-			await expect(preview).toBeVisible();
-			await preview.focus();
-			await expect(preview).toBeFocused();
-			if (route === 'new-cluster') { await page.getByLabel('Cluster Name', { exact: true }).fill('Preview Cluster'); }
-			else { await expect(page.getByLabel('Cluster Name', { exact: true })).toBeDisabled(); }
+			await expect(page.getByRole('textbox', { name: 'Host Name', exact: true })).toHaveCount(0);
+			if (route === 'new-cluster') {
+				await expect(page.getByText('Assigned when the cluster is created.')).toBeVisible();
+				await page.getByLabel('Cluster Name', { exact: true }).fill('Preview Cluster');
+			} else {
+				const hostName = page.getByRole('region', { name: 'Host Name', exact: true });
+				await expect(hostName).toHaveText(cluster.fqdn);
+				await hostName.focus();
+				await expect(hostName).toBeFocused();
+				await expect(page.getByLabel('Cluster Name', { exact: true })).toBeDisabled();
+			}
 			for (const width of [1440, 1024, 390]) {
 				await page.setViewportSize({ width, height: 1000 });
 				expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -202,7 +237,7 @@ test('self-hosted creation keeps instance connection settings and skips billing'
 	await page.getByLabel('Cluster Name', { exact: true }).fill('Self Hosted');
 	await page.getByRole('combobox').filter({ hasText: 'Colocated' }).click();
 	await page.getByRole('option', { name: /Self-Hosted/ }).click();
-	await expect(page.getByTestId('cluster-hostname-preview')).toHaveCount(0);
+	await expect(page.getByText('Assigned when the cluster is created.')).toHaveCount(0);
 	await page.getByLabel('Optional Cluster Load Balancer Host Name').fill('cluster.example.test');
 	await page.getByLabel('Host Name', { exact: true }).fill('node.example.test');
 	await page.getByLabel('Operations API Port').fill('9925');
@@ -233,7 +268,7 @@ test('hosted editing retains its restricted identity and submits only capacity c
 		return route.fulfill({ status: 409, json: { message: 'Fixture rejection' } });
 	});
 	await page.goto('/#/org-fixture/clu-fixture/edit');
-	await expect(page.getByLabel('Host Name', { exact: true })).toBeDisabled();
+	await expect(page.getByRole('region', { name: 'Host Name', exact: true })).toHaveText(cluster.fqdn);
 	await page.getByRole('combobox').filter({ hasText: 'Medium' }).click();
 	await page.getByRole('option', { name: /Large/ }).click();
 	await page.getByRole('button', { name: 'Confirm Payment Details' }).click();

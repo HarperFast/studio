@@ -50,7 +50,6 @@ function Harness({ organizationRegions, canUseCustomRegions, grantRegionIds, can
 	const form = useForm<UpsertClusterSchemaType>({
 		defaultValues: {
 			clusterName: 'c',
-			abbreviatedName: '',
 			deploymentDescription: 'Shared',
 			performanceDescription: 'Basic',
 			regionPlans: [{ regionId: '' }],
