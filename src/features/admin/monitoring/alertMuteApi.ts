@@ -48,12 +48,10 @@ export function useSetAlertMuteMutation() {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAlertMute;
 		},
-		// Cancelled first, so a read sent before the write cannot answer for it; not awaited, so a hung
-		// refetch never holds the dialog closed.
-		onSettled: () => {
-			void queryClient.cancelQueries({ queryKey: alertMuteQueryKey }).then(() =>
-				queryClient.invalidateQueries({ queryKey: alertMuteQueryKey })
-			);
+		// Cancelled first, so a read sent before the write cannot stand in for the re-read after it.
+		onSettled: async () => {
+			await queryClient.cancelQueries({ queryKey: alertMuteQueryKey });
+			await queryClient.invalidateQueries({ queryKey: alertMuteQueryKey });
 		},
 	});
 }

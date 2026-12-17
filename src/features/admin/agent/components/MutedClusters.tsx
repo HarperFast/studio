@@ -16,14 +16,15 @@ import {
 	agentMutedClustersQueryOptions,
 	ClusterAgentMute,
 	clusterAgentMuteQueryOptions,
+	setAgentMuteMutationKey,
 	useSetAgentMuteMutation,
 } from '@/features/admin/agent/agentMuteApi';
 import { ClusterSearch } from '@/features/admin/components/ClusterSearch';
 import { formatTime } from '@/features/admin/monitoring/formatTime';
 import { ColumnDef } from '@/lib/table';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOffIcon } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	const { data, isError } = useQuery(agentMutedClustersQueryOptions());
@@ -31,16 +32,18 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	// undefined: no dialog; null: searching for a cluster; a string: that cluster's form.
 	const [dialogCluster, setDialogCluster] = useState<string | null | undefined>(undefined);
 
-	const { isPending: unmuting, mutate: setMute } = unmute;
+	const { mutate: setMute } = unmute;
+	// Any write to a mute, including one this tab started before it was last unmounted.
+	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
 	const columns = useMemo(
 		() =>
 			buildColumns({
 				canWrite,
-				unmuting,
+				writing,
 				onUnmute: (clusterId: string) => setMute({ clusterId, muted: false }),
 				onEdit: setDialogCluster,
 			}),
-		[canWrite, unmuting, setMute],
+		[canWrite, writing, setMute],
 	);
 
 	return (
@@ -51,7 +54,12 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 					start still run. This is separate from muting a cluster&rsquo;s usage alerts.
 				</p>
 				{canWrite && (
-					<Button variant="outline" onClick={() => setDialogCluster(null)} className="shrink-0 self-start">
+					<Button
+						variant="outline"
+						disabled={writing}
+						onClick={() => setDialogCluster(null)}
+						className="shrink-0 self-start"
+					>
 						<BellOffIcon />
 						Mute the agent on a cluster
 					</Button>
@@ -86,9 +94,9 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	);
 }
 
-function buildColumns({ canWrite, unmuting, onUnmute, onEdit }: {
+function buildColumns({ canWrite, writing, onUnmute, onEdit }: {
 	canWrite: boolean;
-	unmuting: boolean;
+	writing: boolean;
 	onUnmute: (clusterId: string) => void;
 	onEdit: (clusterId: string) => void;
 }): ColumnDef<ClusterAgentMute>[] {
@@ -135,7 +143,7 @@ function buildColumns({ canWrite, unmuting, onUnmute, onEdit }: {
 						<Button
 							variant="outline"
 							size="sm"
-							disabled={unmuting}
+							disabled={writing}
 							aria-label={`Edit the mute on ${row.original.clusterName ?? row.original.clusterId}`}
 							onClick={() => onEdit(row.original.clusterId)}
 						>
@@ -144,7 +152,7 @@ function buildColumns({ canWrite, unmuting, onUnmute, onEdit }: {
 						<Button
 							variant="outline"
 							size="sm"
-							disabled={unmuting}
+							disabled={writing}
 							aria-label={`Unmute the agent on ${row.original.clusterName ?? row.original.clusterId}`}
 							onClick={() => onUnmute(row.original.clusterId)}
 						>
@@ -191,8 +199,12 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
 	// null until edited: the field shows the reason on record, so re-muting keeps it by default.
 	const [reason, setReason] = useState<string | null>(null);
-	const [changed, setChanged] = useState(false);
+	const [refusal, setRefusal] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
+	const mounted = useRef(true);
+	useEffect(() => () => {
+		mounted.current = false;
+	}, []);
 	const reasonId = useId();
 	const shownReason = reason ?? state?.reason ?? '';
 	const busy = mutation.isPending || checking;
@@ -202,18 +214,26 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	const write = async (muted: boolean) => {
 		if (!state) { return; }
 		setChecking(true);
+		let fresh: ClusterAgentMute;
 		try {
-			const fresh = await queryClient.fetchQuery({ ...clusterAgentMuteQueryOptions(clusterId), staleTime: 0 });
-			if (fresh.muted !== state.muted) {
-				setChanged(true);
-				return;
-			}
+			fresh = await queryClient.fetchQuery({
+				...clusterAgentMuteQueryOptions(clusterId),
+				staleTime: 0,
+				networkMode: 'always',
+			});
 		} catch {
-			// Unread, the write goes ahead as it would have without the check.
+			if (mounted.current) { setRefusal('Could not check the mute before saving. Try again.'); }
+			return;
 		} finally {
-			setChecking(false);
+			if (mounted.current) { setChecking(false); }
 		}
-		setChanged(false);
+		// Dismissed while checking: the operator gave up on this save.
+		if (!mounted.current) { return; }
+		if (fresh.muted !== state.muted || fresh.mutedAt !== state.mutedAt || fresh.reason !== state.reason) {
+			setRefusal('Someone changed this mute since you opened it. Check it, then save again.');
+			return;
+		}
+		setRefusal(null);
 		mutation.mutate(
 			muted ? { clusterId, muted: true, reason: shownReason.trim() } : { clusterId, muted: false },
 			{ onSuccess: onClose },
@@ -240,11 +260,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 									: 'The agent investigates it on its own.'}
 							</p>
 							{isError && <p className="mt-2 text-destructive">Could not refresh it; this is the last state loaded.</p>}
-							{changed && (
-								<p className="mt-2 text-destructive">
-									Someone changed this mute since you opened it. Check it, then save again.
-								</p>
-							)}
+							{refusal && <p className="mt-2 text-destructive">{refusal}</p>}
 						</div>
 						{canWrite && (
 							<div className="space-y-2">

@@ -193,6 +193,94 @@ describe('MutedClusters', () => {
 		expect(within(dialog).getByText('The agent investigates it on its own.')).toBeTruthy();
 	});
 
+	it('refuses to save over a reason someone else changed, though it stayed muted', async () => {
+		renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		const reason = await within(dialog).findByLabelText('Reason (optional)');
+		const before = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) =>
+			url === '/Admin/ClusterAgentMute/clu-9' ? { data: { ...MUTED_ROW, reason: 'ticket 42' } } : before(url)
+		);
+		fireEvent.change(reason, { target: { value: 'mine' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
+		});
+		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('does not save when the check before saving fails', async () => {
+		renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		const reason = await within(dialog).findByLabelText('Reason (optional)');
+		const before = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) => {
+			if (url === '/Admin/ClusterAgentMute/clu-9') { throw new Error('502'); }
+			return before(url);
+		});
+		fireEvent.change(reason, { target: { value: 'mine' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
+		});
+		expect(await within(dialog).findByText(/Could not check the mute before saving/)).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('does not save once the dialog is dismissed during the check', async () => {
+		renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		const reason = await within(dialog).findByLabelText('Reason (optional)');
+		let answer: (value: unknown) => void = () => undefined;
+		const before = get.getMockImplementation()!;
+		get.mockImplementation((url: string) =>
+			url === '/Admin/ClusterAgentMute/clu-9' ? new Promise((resolve) => (answer = resolve)) : before(url)
+		);
+		fireEvent.change(reason, { target: { value: 'mine' } });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
+		fireEvent.keyDown(dialog, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await act(async () => answer({ data: MUTED_ROW }));
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it('shows a new mute in the list before the re-read answers', async () => {
+		listed = [];
+		renderMuted();
+		await within(section()).findByText('The agent is not muted on any cluster.');
+		await act(async () => {
+			fireEvent.click(within(section()).getByRole('button', { name: /Mute the agent on a cluster/ }));
+		});
+		await act(async () => {
+			fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Cluster'), { target: { value: 'prod' } });
+		});
+		await act(async () => {
+			fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: /prod-api/ }));
+		});
+		const dialog = screen.getByRole('dialog');
+		await within(dialog).findByText('The agent investigates it on its own.');
+		const before = get.getMockImplementation()!;
+		get.mockImplementation((url: string) =>
+			url === '/Admin/ClusterAgentMute/' ? new Promise(() => undefined) : before(url)
+		);
+		post.mockResolvedValueOnce({
+			data: { ...UNMUTED, muted: true, mutedBy: 'me', mutedAt: '2026-12-17T10:00:00.000Z', reason: null },
+		});
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Mute the agent' }));
+		});
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(await within(section()).findByText('prod-api')).toBeTruthy();
+	});
+
 	it('unmutes from the dialog without sending a reason', async () => {
 		renderMuted();
 		await act(async () => {
