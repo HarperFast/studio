@@ -228,6 +228,23 @@ describe('MutedClusters', () => {
 		expect(within(section()).queryByText('prod-api')).toBeNull();
 	});
 
+	it('sends one write for two quick clicks, before the buttons have disabled', async () => {
+		renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		await within(dialog).findByLabelText('Reason (optional)');
+		post.mockImplementation(() => new Promise(() => {}));
+		const unmuteButton = within(dialog).getByRole('button', { name: 'Unmute' });
+		fireEvent.click(unmuteButton);
+		fireEvent.click(unmuteButton);
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(post).toHaveBeenCalledTimes(1);
+	});
+
 	it('unmutes from the dialog without sending a reason', async () => {
 		renderMuted();
 		await act(async () => {

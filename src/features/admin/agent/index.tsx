@@ -41,7 +41,7 @@ function SettingsTab(props: Omit<ComponentProps<typeof AgentSettingsForm>, 'sett
 		: <LoadFailed what="settings" error={settings.error} />;
 }
 
-/** Staff page for the investigation agent. AdminShell gates it on agent:read; Investigate, Cancel and muting need agent:run; Settings and Muted clusters gate themselves. */
+/** Staff page for the investigation agent; AdminShell gates it on agent:read. */
 export function AgentAdminIndex() {
 	const canRun = useStaffPermission('agent:run');
 	const canReadClusters = useStaffPermission('cluster:read');

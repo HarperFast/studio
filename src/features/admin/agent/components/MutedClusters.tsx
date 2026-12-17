@@ -200,18 +200,21 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	mutation: ReturnType<typeof useSetAgentMuteMutation>;
 	onClose: () => void;
 }) {
+	const queryClient = useQueryClient();
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
-	// null until edited: the field shows the reason on record.
 	const [reason, setReason] = useState<string | null>(null);
 	const writing = useIsMutating({ mutationKey: setAgentMuteMutationKey }) > 0;
 	const reasonId = useId();
 	const shownReason = reason ?? state?.reason ?? '';
 	const unchanged = state?.muted === true && shownReason.trim() === (state.reason ?? '');
-	const write = (muted: boolean) =>
+	const write = (muted: boolean) => {
+		// The buttons disable only after a render, so two quick clicks would otherwise both send.
+		if (queryClient.isMutating({ mutationKey: setAgentMuteMutationKey }) > 0) { return; }
 		mutation.mutate(
 			muted ? { clusterId, muted: true, reason: shownReason.trim() } : { clusterId, muted: false },
 			{ onSuccess: onClose },
 		);
+	};
 
 	return (
 		<>
