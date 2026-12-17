@@ -87,7 +87,6 @@ function renderMuted(canWrite = true) {
 
 // hidden: an open dialog marks the page behind it aria-hidden.
 const section = () => screen.getByRole('region', { name: 'Muted clusters', hidden: true });
-const listReads = () => get.mock.calls.filter(([url]) => url === '/Admin/ClusterAgentMute/').length;
 
 describe('MutedClusters', () => {
 	it('lists each muted cluster with who muted it and why, and unmutes one', async () => {
@@ -95,12 +94,15 @@ describe('MutedClusters', () => {
 		await within(section()).findByText('backup');
 		expect(within(section()).getByText('quiet-staff')).toBeTruthy();
 		expect(within(section()).getByText('known disk issue')).toBeTruthy();
-		const reads = listReads();
+		post.mockImplementationOnce(async () => {
+			listed = [];
+			return { data: { ...MUTED_ROW, muted: false, mutedBy: null, mutedAt: null, reason: null } };
+		});
 		await act(async () => {
-			fireEvent.click(within(section()).getByRole('button', { name: 'Unmute' }));
+			fireEvent.click(within(section()).getByRole('button', { name: 'Unmute the agent on backup' }));
 		});
 		expect(post).toHaveBeenCalledWith('/Admin/ClusterAgentMute/', { clusterId: 'clu-9', muted: false });
-		await waitFor(() => expect(listReads()).toBe(reads + 1));
+		expect(await within(section()).findByText('The agent is not muted on any cluster.')).toBeTruthy();
 	});
 
 	it('says so when the agent is muted nowhere', async () => {
@@ -121,7 +123,6 @@ describe('MutedClusters', () => {
 		await act(async () => {
 			fireEvent.click(await within(searchDialog).findByRole('button', { name: /prod-api/ }));
 		});
-		// Picking a cluster remounts the dialog on it.
 		const dialog = screen.getByRole('dialog');
 		expect(await within(dialog).findByText('The agent investigates it on its own.')).toBeTruthy();
 		fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), { target: { value: '  load test  ' } });
@@ -139,7 +140,7 @@ describe('MutedClusters', () => {
 	it("edits a muted cluster's reason, starting from the one on record", async () => {
 		renderMuted();
 		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit' }));
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
 		});
 		const dialog = screen.getByRole('dialog');
 		const reason = (await within(dialog).findByLabelText('Reason (optional)')) as HTMLTextAreaElement;
@@ -156,10 +157,46 @@ describe('MutedClusters', () => {
 		});
 	});
 
+	it('offers no save until the reason differs from the one on record', async () => {
+		renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		const reason = await within(dialog).findByLabelText('Reason (optional)');
+		const save = () => within(dialog).getByRole('button', { name: 'Save reason' }) as HTMLButtonElement;
+		expect(save().disabled).toBe(true);
+		fireEvent.change(reason, { target: { value: ' known disk issue ' } });
+		expect(save().disabled).toBe(true);
+		fireEvent.change(reason, { target: { value: 'known disk issue, ticket 42' } });
+		expect(save().disabled).toBe(false);
+	});
+
+	it('refuses to save over a mute someone else changed since the dialog opened', async () => {
+		renderMuted();
+		await act(async () => {
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
+		});
+		const dialog = screen.getByRole('dialog');
+		const reason = await within(dialog).findByLabelText('Reason (optional)');
+		const unmutedElsewhere = { ...MUTED_ROW, muted: false, mutedBy: null, mutedAt: null, reason: null };
+		const before = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) =>
+			url === '/Admin/ClusterAgentMute/clu-9' ? { data: unmutedElsewhere } : before(url)
+		);
+		fireEvent.change(reason, { target: { value: 'still investigating' } });
+		await act(async () => {
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Save reason' }));
+		});
+		expect(await within(dialog).findByText(/Someone changed this mute since you opened it/)).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+		expect(within(dialog).getByText('The agent investigates it on its own.')).toBeTruthy();
+	});
+
 	it('unmutes from the dialog without sending a reason', async () => {
 		renderMuted();
 		await act(async () => {
-			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit' }));
+			fireEvent.click(await within(section()).findByRole('button', { name: 'Edit the mute on backup' }));
 		});
 		const dialog = screen.getByRole('dialog');
 		await within(dialog).findByLabelText('Reason (optional)');

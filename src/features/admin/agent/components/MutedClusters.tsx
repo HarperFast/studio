@@ -21,11 +21,10 @@ import {
 import { ClusterSearch } from '@/features/admin/components/ClusterSearch';
 import { formatTime } from '@/features/admin/monitoring/formatTime';
 import { ColumnDef } from '@/lib/table';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOffIcon } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
-/** The clusters the agent is muted on. Listing and the cluster search need cluster:read; muting needs agent:run. */
 export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 	const { data, isError } = useQuery(agentMutedClustersQueryOptions());
 	const unmute = useSetAgentMuteMutation();
@@ -46,13 +45,13 @@ export function MutedClusters({ canWrite }: { canWrite: boolean }) {
 
 	return (
 		<section aria-label="Muted clusters">
-			<div className="flex items-start justify-between gap-4">
+			<div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
 				<p className="text-sm text-muted-foreground max-w-3xl">
 					On these clusters the agent starts no investigation of its own, until someone unmutes it. Investigations staff
 					start still run. This is separate from muting a cluster&rsquo;s usage alerts.
 				</p>
 				{canWrite && (
-					<Button variant="outline" onClick={() => setDialogCluster(null)} className="shrink-0">
+					<Button variant="outline" onClick={() => setDialogCluster(null)} className="shrink-0 self-start">
 						<BellOffIcon />
 						Mute the agent on a cluster
 					</Button>
@@ -133,13 +132,20 @@ function buildColumns({ canWrite, unmuting, onUnmute, onEdit }: {
 			cell: ({ row }) =>
 				canWrite && (
 					<div className="flex justify-end gap-2">
-						<Button variant="outline" size="sm" onClick={() => onEdit(row.original.clusterId)}>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={unmuting}
+							aria-label={`Edit the mute on ${row.original.clusterName ?? row.original.clusterId}`}
+							onClick={() => onEdit(row.original.clusterId)}
+						>
 							Edit
 						</Button>
 						<Button
 							variant="outline"
 							size="sm"
 							disabled={unmuting}
+							aria-label={`Unmute the agent on ${row.original.clusterName ?? row.original.clusterId}`}
 							onClick={() => onUnmute(row.original.clusterId)}
 						>
 							Unmute
@@ -181,13 +187,38 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 	mutation: ReturnType<typeof useSetAgentMuteMutation>;
 	onClose: () => void;
 }) {
+	const queryClient = useQueryClient();
 	const { data: state, isError } = useQuery(clusterAgentMuteQueryOptions(clusterId));
 	// null until edited: the field shows the reason on record, so re-muting keeps it by default.
 	const [reason, setReason] = useState<string | null>(null);
+	const [changed, setChanged] = useState(false);
+	const [checking, setChecking] = useState(false);
 	const reasonId = useId();
 	const shownReason = reason ?? state?.reason ?? '';
-	const mute = () => mutation.mutate({ clusterId, muted: true, reason: shownReason.trim() }, { onSuccess: onClose });
-	const unmute = () => mutation.mutate({ clusterId, muted: false }, { onSuccess: onClose });
+	const busy = mutation.isPending || checking;
+	const unchanged = state?.muted === true && shownReason.trim() === (state.reason ?? '');
+
+	// The write is unconditional, so re-read first: a save must not undo a mute or unmute made since this opened.
+	const write = async (muted: boolean) => {
+		if (!state) { return; }
+		setChecking(true);
+		try {
+			const fresh = await queryClient.fetchQuery({ ...clusterAgentMuteQueryOptions(clusterId), staleTime: 0 });
+			if (fresh.muted !== state.muted) {
+				setChanged(true);
+				return;
+			}
+		} catch {
+			// Unread, the write goes ahead as it would have without the check.
+		} finally {
+			setChecking(false);
+		}
+		setChanged(false);
+		mutation.mutate(
+			muted ? { clusterId, muted: true, reason: shownReason.trim() } : { clusterId, muted: false },
+			{ onSuccess: onClose },
+		);
+	};
 
 	return (
 		<>
@@ -209,6 +240,11 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 									: 'The agent investigates it on its own.'}
 							</p>
 							{isError && <p className="mt-2 text-destructive">Could not refresh it; this is the last state loaded.</p>}
+							{changed && (
+								<p className="mt-2 text-destructive">
+									Someone changed this mute since you opened it. Check it, then save again.
+								</p>
+							)}
 						</div>
 						{canWrite && (
 							<div className="space-y-2">
@@ -216,6 +252,7 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 								<Textarea
 									id={reasonId}
 									maxLength={AGENT_MUTE_REASON_MAX}
+									disabled={busy}
 									placeholder="e.g. known disk issue, ticket open"
 									value={shownReason}
 									onChange={(event) => setReason(event.target.value)}
@@ -225,13 +262,13 @@ function MuteForm({ clusterId, canWrite, mutation, onClose }: {
 					</div>
 				)}
 			<DialogFooter>
-				<Button variant="outline" disabled={mutation.isPending} onClick={onClose}>Close</Button>
+				<Button variant="outline" disabled={busy} onClick={onClose}>Close</Button>
 				{canWrite && state?.muted && (
-					<Button variant="outline" disabled={mutation.isPending} onClick={unmute}>Unmute</Button>
+					<Button variant="outline" disabled={busy} onClick={() => void write(false)}>Unmute</Button>
 				)}
 				{canWrite && state && (
-					<Button variant="submit" disabled={mutation.isPending} onClick={mute}>
-						{mutation.isPending ? 'Saving…' : state.muted ? 'Save reason' : 'Mute the agent'}
+					<Button variant="submit" disabled={busy || unchanged} onClick={() => void write(true)}>
+						{busy ? 'Saving…' : state.muted ? 'Save reason' : 'Mute the agent'}
 					</Button>
 				)}
 			</DialogFooter>

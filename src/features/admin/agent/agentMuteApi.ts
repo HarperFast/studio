@@ -43,7 +43,7 @@ export function clusterAgentMuteQueryOptions(clusterId: string) {
 	});
 }
 
-export type SetAgentMute = { clusterId: string; muted: true; reason?: string } | { clusterId: string; muted: false };
+type SetAgentMute = { clusterId: string; muted: true; reason?: string } | { clusterId: string; muted: false };
 
 export function useSetAgentMuteMutation() {
 	const queryClient = useQueryClient();
@@ -54,6 +54,12 @@ export function useSetAgentMuteMutation() {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAgentMute;
 		},
-		onSettled: () => queryClient.invalidateQueries({ queryKey: agentMuteQueryKey }),
+		// Cancelled first, so a read sent before the write cannot answer for it; not awaited, so a hung
+		// refetch never holds the dialog closed.
+		onSettled: () => {
+			void queryClient.cancelQueries({ queryKey: agentMuteQueryKey }).then(() =>
+				queryClient.invalidateQueries({ queryKey: agentMuteQueryKey })
+			);
+		},
 	});
 }

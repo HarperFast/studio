@@ -78,7 +78,6 @@ const SETTINGS: Array<{ name: string; description: string | null; value: unknown
 	{ name: 'AGENT_RUN_BUDGET_USD', description: 'Per-run cap', value: 1, superUserOnly: false },
 	{ name: 'GRAFANA_LOKI_URL', description: 'Loki', value: '', superUserOnly: true },
 	{ name: 'AGENT_SLACK_CONFIDENCE_FLOOR', description: null, value: null, superUserOnly: false },
-	// Retired: Central Manager refuses writes to it, but the row stays.
 	{ name: 'AGENT_SLACK_CHANNEL', description: null, value: '#old', superUserOnly: false },
 	{ name: 'MAINTENANCE_BANNER', description: 'Not the agent', value: '', superUserOnly: false },
 ];
