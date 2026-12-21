@@ -159,6 +159,14 @@ function selectFor(labelText: RegExp): HTMLButtonElement {
 	return trigger as HTMLButtonElement;
 }
 
+async function pick(labelText: RegExp, option: RegExp) {
+	fireEvent.keyDown(selectFor(labelText), { key: 'ArrowDown' });
+	await act(() => null);
+	fireEvent.keyDown(screen.getByRole('option', { name: option }), { key: 'Enter' });
+	await act(() => null);
+	await act(() => null);
+}
+
 const lockLine = (lock: SizeLock = 'scale-up') =>
 	screen.queryByText((_text, node) => node?.textContent === `${SIZE_LOCK_TEXT[lock]} View schedule`);
 
@@ -232,6 +240,41 @@ describe('ClusterForm — a scheduled scale-up holds the size', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 		expect(await screen.findByRole('heading', { name: 'Cluster Configuration' })).toBeTruthy();
 		expect(lockLine()).toBeTruthy();
+	});
+
+	describe('with a pending comp to pick', () => {
+		const offer = (shape: { planId: string; regionId: string }[]) => ({ id: 'cgr-offer', shape, endsAt: null });
+
+		it('still saves a comp that names the size the cluster runs, sending its id with those plans', async () => {
+			put.mockResolvedValue({ data: { id: 'clu-1' } });
+			await mountEditor({ locked: true, grantOffer: offer([{ planId: HOBBYIST.id, regionId: 'south-america-1' }]) });
+			await pick(/Available grants/, /cgr-offer/);
+			const save = await screen.findByRole('button', { name: /Edit Cluster/ }) as HTMLButtonElement;
+			await waitFor(() => expect(save.disabled).toBe(false));
+			await act(async () => fireEvent.click(save));
+			await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+			expect(put.mock.calls[0][1]).toEqual({
+				regionPlans: [{ planId: HOBBYIST.id, regionId: 'south-america-1' }],
+				grantId: 'cgr-offer',
+			});
+		});
+
+		it('sends nothing for a comp that would add a region, and says why beside the save', async () => {
+			await mountEditor({
+				locked: true,
+				grantOffer: offer([
+					{ planId: HOBBYIST.id, regionId: 'south-america-1' },
+					{ planId: HOBBYIST.id, regionId: 'us-1' },
+				]),
+			});
+			await pick(/Available grants/, /cgr-offer/);
+			expect(
+				(screen.getByRole('button', { name: /Edit Cluster|Confirm Payment Details/ }) as HTMLButtonElement).disabled,
+			)
+				.toBe(true);
+			expect(lockLine()).toBeTruthy();
+			expect(put).not.toHaveBeenCalled();
+		});
 	});
 
 	it('explains a save the control plane refused for a schedule it had not shown, keeping what was chosen', async () => {
