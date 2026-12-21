@@ -1,5 +1,6 @@
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { ClusterGrant, GrantShapeEntry } from '@/integrations/api/api.patch';
+import { isOrganizationRegionId } from '@/lib/organizationRegionId';
 import { UpsertClusterSchemaType } from '../upsertClusterSchema';
 
 export interface GrantPrefill {
@@ -33,7 +34,11 @@ export function prefillFromGrant(
 	const otherPlanIds = [...new Set(shape.map((entry) => entry.planId).filter((id) => id !== plan.id))];
 	const regionPlans: GrantPrefill['regionPlans'] = shape
 		.filter((entry) => entry.planId === plan.id && entry.regionId != null)
-		.map((entry) => ({ regionId: entry.regionId!, ...(entry.quantity ? { quantity: entry.quantity } : {}) }));
+		// central-manager records an organization region's quantity only above one.
+		.map((entry) => {
+			const quantity = entry.quantity ?? (isOrganizationRegionId(entry.regionId) ? 1 : undefined);
+			return { regionId: entry.regionId!, ...(quantity ? { quantity } : {}) };
+		});
 	return {
 		deploymentDescription: plan.deploymentDescription,
 		performanceDescription: plan.performanceDescription,

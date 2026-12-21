@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form/Form';
 import { isFailed } from '@/components/ui/utils/badgeStatus';
 import { defaultOperationsApiPort } from '@/config/constants';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import {
 	defaultsRecordLocksOn,
 	RECORD_LOCKS_MIN_VERSION,
@@ -24,9 +25,16 @@ import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingSte
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { useIsOrganizationAdmin } from '@/hooks/usePermissions';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant, ClusterUpsertRegionPlan, Organization, OrganizationRegion } from '@/integrations/api/api.patch';
+import {
+	ClusterGrant,
+	ClusterGrantOffer,
+	ClusterUpsertRegionPlan,
+	Organization,
+	OrganizationRegion,
+} from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
+import { offerAsGrant } from '@/lib/grantOffer';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
@@ -108,6 +116,7 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
+	grantOffer?: ClusterGrantOffer | null;
 }
 
 export function ClusterForm({
@@ -141,6 +150,7 @@ export function ClusterForm({
 	startOffOnBilling,
 	keepPlanRequested = false,
 	currentInstances = [],
+	grantOffer = null,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -553,19 +563,26 @@ export function ClusterForm({
 	]);
 
 	// A scoped grant is the request: its plan and regions fill the form and the pickers lock, since
-	// central-manager refuses a claim that does not match the grant exactly. Create only — an
-	// existing cluster's grant is already bound.
+	// central-manager refuses a claim that does not match the grant exactly. Creating, that is one of the
+	// organization's unclaimed grants; scaling, the comp Harper staff created for this cluster, if any.
+	const availableGrants = useMemo(
+		() => (clusterId ? (grantOffer ? [offerAsGrant(grantOffer)] : []) : organization?.unboundGrants ?? []),
+		[clusterId, grantOffer, organization?.unboundGrants],
+	);
 	const selectedGrantId = form.watch('grantId');
 	const selectedGrant = useMemo(
-		() => organization?.unboundGrants?.find((grant) => grant.id === selectedGrantId) ?? null,
-		[organization?.unboundGrants, selectedGrantId],
+		() => availableGrants.find((grant) => grant.id === selectedGrantId) ?? null,
+		[availableGrants, selectedGrantId],
 	);
-	const grantPrefill = useMemo(
-		() => (clusterId
-			? null
-			: prefillFromGrant(selectedGrant, planTypes)),
-		[clusterId, selectedGrant, planTypes],
-	);
+	// A pending comp staff withdrew or replaced since it was picked: drop the id, so the form neither skips billing
+	// for it nor sends it.
+	useEffect(function dropVanishedComp() {
+		if (clusterId && selectedGrantId && !selectedGrant) {
+			form.setValue('grantId', '');
+			toast.info('The pending comp was withdrawn or replaced. Check the plan and regions before saving.');
+		}
+	}, [clusterId, form, selectedGrantId, selectedGrant]);
+	const grantPrefill = useMemo(() => prefillFromGrant(selectedGrant, planTypes), [selectedGrant, planTypes]);
 	const lockedByGrant = grantPrefill != null;
 	// A trial voucher's allow-lists narrow the pickers: central-manager refuses a claim outside them.
 	const scope = useMemo(() => (clusterId ? null : trialScope(selectedGrant)), [clusterId, selectedGrant]);
@@ -949,7 +966,7 @@ export function ClusterForm({
 		const isSelfManaged = deploymentType === 'self-hosted';
 		// A comp is claimed with its shape, not with what the pickers show: the server admits the claim
 		// only when the pairs match exactly, and the pickers can carry one plan where a shape may carry two.
-		const shape = !clusterId ? selectedGrant?.shape ?? [] : [];
+		const shape = selectedGrant?.shape ?? [];
 		if (!plan && !shape.length && mode !== 'version') {
 			submitInFlight.current = false;
 			toast.error('The selected performance tier is no longer available. Please choose another.');
@@ -1006,7 +1023,16 @@ export function ClusterForm({
 						skipGtmWait,
 						...batchSizeField(Math.min(formData.batchSize ?? 1, maxBatchSize)),
 					}
-					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
+					: {
+						id: clusterId,
+						regionPlans: plans,
+						// central-manager takes a grant id with the plans and nothing else.
+						...(selectedGrant
+							? { grantId: selectedGrant.id }
+							: keepPlanFrom
+							? { continueAsPaid: true as const }
+							: {}),
+					},
 				{
 					onSuccess: (data) =>
 						onClusterSavedCallback({
@@ -1016,10 +1042,16 @@ export function ClusterForm({
 							creating: false,
 							toastId,
 							skipGtmWait,
-							paidFrom: keepPlanFrom,
+							paidFrom: selectedGrant ? undefined : keepPlanFrom,
 							paidStarted: data.continueAsPaid?.converted,
 						}),
-					onError: clearToast,
+					onError: () => {
+						clearToast();
+						// A pending comp staff withdrew or replaced since leaves the picker rather than being offered again.
+						if (selectedGrant) {
+							void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
+						}
+					},
 					onSettled: release,
 				},
 			);
@@ -1066,6 +1098,7 @@ export function ClusterForm({
 	}, [
 		calculatedNames.suggestedAbbreviatedName,
 		clusterId,
+		queryClient,
 		selectedGrant,
 		deploymentToPerformanceToPlan,
 		form,
@@ -1082,12 +1115,19 @@ export function ClusterForm({
 	]);
 
 	const submitClusterDetailsForm = useCallback(() => {
-		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant })) {
+		// The update sends the comp's own plans, so a comp the pickers cannot show is never sent behind them.
+		if (clusterId && selectedGrant && !grantPrefill) {
+			form.setError('grantId', {
+				message: "This comp's plan can't be shown here. Choose “Don't use a grant”, or ask Harper support.",
+			});
+			return;
+		}
+		if (needsBillingStep({ mode, totalPrice, grantId: selectedGrant?.id, coveredByGrant })) {
 			setConfirmingPaymentDetails(true);
 			return;
 		}
 		return executeChangesToCluster();
-	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant]);
+	}, [mode, executeChangesToCluster, totalPrice, coveredByGrant, selectedGrant, clusterId, grantPrefill, form]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
 		setSavedClusterState(
@@ -1215,7 +1255,7 @@ export function ClusterForm({
 									regionSetFrozen={regionSetFrozen}
 									currentPlanId={currentPlanId}
 									planLevelFloor={planLevelFloor}
-									unboundGrants={organization?.unboundGrants}
+									unboundGrants={availableGrants}
 									promoCodeOrganizationId={mayRedeemPromoCode ? organizationId : undefined}
 									lockedByGrant={lockedByGrant}
 									deploymentLockedByGrant={deploymentLockedByGrant}

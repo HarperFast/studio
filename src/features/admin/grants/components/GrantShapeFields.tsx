@@ -22,12 +22,16 @@ interface ShapeFieldValues {
  * and converts the cluster to paid on any later change, so this editor is the whole of what a comp
  * covers. A self-hosted plan has no region: its row is the plan alone, one row per instance.
  */
-export function GrantShapeFields({ enabled, disabled = false, disabledNote }: {
-	enabled: boolean;
-	/** A comp bound to a cluster keeps its shape; the server answers 409 to any change. */
-	disabled?: boolean;
-	disabledNote?: string;
-}) {
+export function GrantShapeFields(
+	{ enabled, disabled = false, disabledNote, label = 'Cluster shape (required)', hint }: {
+		enabled: boolean;
+		label?: string;
+		hint?: string;
+		/** A comp bound to a cluster keeps its shape; the server answers 409 to any change. */
+		disabled?: boolean;
+		disabledNote?: string;
+	},
+) {
 	const { control, watch, setValue, trigger } = useFormContext<ShapeFieldValues>();
 	const rows = useFieldArray({ control, name: 'shape' });
 	const plansQuery = useQuery({ ...getPlansQueryOptions(), enabled });
@@ -50,10 +54,10 @@ export function GrantShapeFields({ enabled, disabled = false, disabledNote }: {
 				name="shape"
 				render={() => (
 					<FormItem>
-						<FormLabel>Cluster shape (required)</FormLabel>
+						<FormLabel>{label}</FormLabel>
 						<p className="text-xs text-muted-foreground">
-							One row per region the cluster runs in. The cluster must be created exactly like this to claim the comp,
-							and any later change converts it to paid.
+							{hint
+								?? 'One row per region the cluster runs in. The cluster must be created exactly like this to claim the comp, and any later change converts it to paid.'}
 						</p>
 						<FormMessage />
 					</FormItem>

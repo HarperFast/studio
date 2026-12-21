@@ -682,6 +682,13 @@ export interface ExpiryStageDue {
 	applied: boolean;
 }
 
+/** A comp offer as the organization sees it (central-manager `offerForCustomer`): no staff fields. */
+export interface ClusterGrantOffer {
+	id: string;
+	shape: { planId: string; regionId: string | null; quantity?: number }[];
+	endsAt: string | null;
+}
+
 export type ExpiryStage = 'AWAITING_PLAN' | 'WARNED' | 'FINAL_WARNING' | 'GRACE' | 'SHUTDOWN' | 'DELETED';
 
 export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
@@ -691,6 +698,11 @@ export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
 	instances?: Instance[];
 	/** The governing grant, or null for a cluster that never had one (self-hosted, or pre-grant). */
 	grant?: ClusterGrant | null;
+	/**
+	 * A comp Harper staff offered against the live grant: accepted by an edit that sends exactly its plans with
+	 * `grantId` set to its id. Null when none is open or it can no longer be accepted; absent on an older central manager.
+	 */
+	grantOffer?: ClusterGrantOffer | null;
 	/** `purchased` once staff move this cluster of an unrestricted organization onto paid terms (central-manager#890). */
 	commercialSource?: string | null;
 	/** PLAN_ENDED or PAYMENT_FAILED once service was deliberately withdrawn. Distinguishes that stop from a user stop. */
@@ -740,8 +752,9 @@ export interface ClusterUpsert extends Omit<SchemaClusterUpsert, 'regionPlans' |
 	batchSize?: number;
 	version?: string;
 	/**
-	 * Unbound grant to claim for the new cluster, binding it in place of a payment method. Accepted
-	 * by POST /Cluster (validation.js) but absent from the generated spec. Create only.
+	 * Create: an unbound grant to claim for the new cluster, binding it in place of a payment method. Edit: the
+	 * cluster's `grantOffer` id to accept, with `regionPlans` exactly its shape and nothing else. Absent from the
+	 * generated spec.
 	 */
 	grantId?: string;
 	preset?: string;

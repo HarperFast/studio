@@ -20,7 +20,7 @@ import { ClusterSkipGtmWait } from '@/features/clusters/upsert/fields/ClusterSki
 import { ClusterVersion } from '@/features/clusters/upsert/fields/ClusterVersion';
 import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingStep';
 import { SchemaCloudInstanceTypes, SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant } from '@/integrations/api/api.patch';
+import { PickableGrant } from '@/lib/grantOffer';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, Layers3, Loader2, Server, Sparkles } from 'lucide-react';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
@@ -56,8 +56,8 @@ interface ClusterDetailsProps {
 	regionSetFrozen?: boolean;
 	currentPlanId?: string;
 	planLevelFloor?: number;
-	/** The organization's unclaimed vouchers, offered on create. */
-	unboundGrants?: ClusterGrant[];
+	/** The grants to pick from: the organization's unclaimed ones on create, the cluster's pending comp on edit. */
+	unboundGrants?: PickableGrant[];
 	/** Set when this user may redeem a promo code for the organization from the create form. */
 	promoCodeOrganizationId?: string;
 	/** A scoped grant is selected: its plan and regions are the request, so those pickers lock. */
@@ -410,15 +410,13 @@ export function ClusterDetails({
 							<CardDescription>Choose your infrastructure and the capacity your workload needs.</CardDescription>
 						</CardHeader>
 						<CardContent className="grid min-w-0 grid-cols-3 items-start gap-6 py-6 text-foreground md:grid-cols-6">
-							{!clusterId && (
-								<ClusterGrantId
-									className="col-span-3 md:col-span-6"
-									form={form}
-									unboundGrants={unboundGrants}
-									planNameById={planNameById}
-									regionNameById={regionNameById}
-								/>
-							)}
+							<ClusterGrantId
+								className="col-span-3 md:col-span-6"
+								form={form}
+								unboundGrants={unboundGrants}
+								planNameById={planNameById}
+								regionNameById={regionNameById}
+							/>
 							{!clusterId && promoCodeOrganizationId && (
 								<ClusterPromoCode
 									className="col-span-3 md:col-span-6"
@@ -451,7 +449,7 @@ export function ClusterDetails({
 									<ClusterRegions
 										disabled={regionSetFrozen || lockedByGrant}
 										disabledReason={lockedByGrant
-											? 'Set by the grant chosen above. Choose None there to pick your own regions.'
+											? "Set by the grant chosen above. Choose “Don't use a grant” there to pick your own regions."
 											: undefined}
 										form={form}
 										regionLocations={regionLocations}
