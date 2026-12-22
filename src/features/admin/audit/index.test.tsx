@@ -303,6 +303,21 @@ describe('AuditAdminIndex — filters', () => {
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
+	it('refuses a day past 9999 rather than dropping it', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		// Browsers accept a five-digit year in a date input; jsdom sanitizes it away, so it goes in as text.
+		const to = screen.getByLabelText('To (UTC, included)') as HTMLInputElement;
+		to.setAttribute('type', 'text');
+		fireEvent.change(to, { target: { value: '20266-12-01' } });
+		const form = screen.getByRole('form', { name: 'Filters' }) as HTMLFormElement;
+		// The browser's own check stops Apply first; the page's check covers a submit that skips it.
+		expect(form.checkValidity()).toBe(false);
+		fireEvent.submit(form);
+		expect(screen.getByRole('alert').textContent).toBe('Pick days up to 9999-12-31.');
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
 	it('clears every filter', async () => {
 		route.search = { table: 'Plan' };
 		renderPage();
@@ -354,6 +369,35 @@ describe('AuditAdminIndex — paging', () => {
 		route.search = { table: 'Plan' };
 		rerender();
 		await waitFor(() => expect(requested().at(-1)).toBe('/Admin/Audit/?table=Plan&limit(0,101)'));
+	});
+
+	it('never pairs a fresh first page with an older page cached by an earlier visit', async () => {
+		answer = async () => {
+			const url = requested().at(-1)!;
+			return { data: url.includes('limit(0,101)') ? page(0, 101) : page(100, 3) };
+		};
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const tree = () => (
+			<QueryClientProvider client={client}>
+				<AuditAdminIndex />
+			</QueryClientProvider>
+		);
+		const pageOlder = async () => {
+			expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+			fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+			expect(await screen.findByText('Entries 101–103')).toBeTruthy();
+		};
+		const firstVisit = render(tree());
+		await pageOlder();
+		firstVisit.unmount();
+		render(tree());
+		await pageOlder();
+		expect(requested()).toEqual([
+			'/Admin/Audit/?limit(0,101)',
+			'/Admin/Audit/?limit(100,201)',
+			'/Admin/Audit/?limit(0,101)',
+			'/Admin/Audit/?limit(100,201)',
+		]);
 	});
 
 	it('holds an open page still when the window regains focus, and reads afresh when reopened', async () => {

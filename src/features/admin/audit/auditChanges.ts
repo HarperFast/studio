@@ -9,7 +9,6 @@ const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|apikey|privatekey|cre
 const LAST_WORD_ABOUT = new Set(['id', 'ids', 'at']);
 const MEASURE_WORD = new Set(['count', 'max', 'min', 'limit', 'length', 'size']);
 
-/** Whether an attribute's name says it holds a credential: `tempPassword`, `cloneToken`, `STRIPE_SECRET_KEY`. */
 export function isCredentialName(name: string): boolean {
 	const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 	return CREDENTIAL_NAME.test(words.join(''))
@@ -32,7 +31,7 @@ export function hideCredentials(value: unknown, name?: string): unknown {
 	return value;
 }
 
-export interface ChangeRow {
+interface ChangeRow {
 	attribute: string;
 	before?: unknown;
 	after?: unknown;
@@ -40,7 +39,6 @@ export interface ChangeRow {
 
 export type ChangeColumn = 'before' | 'after';
 
-// An OPERATION shows a before column only when its endpoint recorded one.
 export function changeColumns(entry: Pick<AuditRow, 'action' | 'from'>): ChangeColumn[] {
 	switch (entry.action) {
 		case 'CREATE':

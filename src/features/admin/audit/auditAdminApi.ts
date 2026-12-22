@@ -53,7 +53,7 @@ export function auditQueryString(filters: AuditSearch, start: number, pageSize =
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export interface AuditPage {
+interface AuditPage {
 	rows: AuditRow[];
 	hasNext: boolean;
 }
@@ -66,15 +66,15 @@ export async function getAuditPage(filters: AuditSearch, start: number): Promise
 }
 
 /**
- * An open page never refetches: offsets count from the newest entry, so a refetch after new writes would shift the rows
- * under the reader. Opening the page again reads afresh.
+ * A page never refetches: offsets count from the newest entry, so a refetch after new writes would shift the rows under
+ * the reader. `visit` gives each opening of the page its own pages, because one cached by an earlier visit beside a
+ * fresher first page would skip the entries written in between.
  */
-export function auditPageQueryOptions(filters: AuditSearch, start = 0) {
+export function auditPageQueryOptions(filters: AuditSearch, start: number, visit: number) {
 	return queryOptions({
-		queryKey: ['fabric-admin', 'audit', filters, start],
+		queryKey: ['fabric-admin', 'audit', filters, start, visit],
 		queryFn: () => getAuditPage(filters, start),
 		staleTime: Infinity,
-		refetchOnMount: 'always',
 		retry: false,
 		meta: { quietErrors: true },
 	});

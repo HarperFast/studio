@@ -22,6 +22,7 @@ import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
 import { FormEvent, Fragment, ReactNode, useState } from 'react';
 
 const ANY = 'any';
+let visits = 0;
 
 const ACTION_BADGE: Record<AuditAction, 'success' | 'secondary' | 'destructive' | 'warning'> = {
 	CREATE: 'success',
@@ -222,6 +223,11 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 			setProblem('Filter by ids, not e-mail addresses.');
 			return;
 		}
+		// A date input accepts years past 9999, which no bound can carry.
+		if ((draft.from && !next.from) || (draft.to && !next.to)) {
+			setProblem('Pick days up to 9999-12-31.');
+			return;
+		}
 		if (next.from && next.to && next.from > next.to) {
 			setProblem('The first day is after the last.');
 			return;
@@ -271,11 +277,21 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 				</div>
 				<label className="flex flex-col gap-1.5">
 					<span className="text-xs font-medium text-muted-foreground">From (UTC)</span>
-					<Input type="date" value={draft.from ?? ''} onChange={(event) => update({ from: event.target.value })} />
+					<Input
+						type="date"
+						max="9999-12-31"
+						value={draft.from ?? ''}
+						onChange={(event) => update({ from: event.target.value })}
+					/>
 				</label>
 				<label className="flex flex-col gap-1.5">
 					<span className="text-xs font-medium text-muted-foreground">To (UTC, included)</span>
-					<Input type="date" value={draft.to ?? ''} onChange={(event) => update({ to: event.target.value })} />
+					<Input
+						type="date"
+						max="9999-12-31"
+						value={draft.to ?? ''}
+						onChange={(event) => update({ to: event.target.value })}
+					/>
 				</label>
 				<div className="flex items-end gap-2">
 					<Button type="submit" size="sm">Apply</Button>
@@ -292,6 +308,7 @@ export function AuditAdminIndex() {
 	const search = validateAuditSearch(useSearch({ strict: false }) as Record<string, unknown>);
 	const navigate = useNavigate();
 	const searchKey = JSON.stringify(search);
+	const [visit] = useState(() => ++visits);
 	const [start, setStart] = useState(0);
 	const [pagedKey, setPagedKey] = useState(searchKey);
 	if (pagedKey !== searchKey) {
@@ -300,7 +317,7 @@ export function AuditAdminIndex() {
 	}
 	// This render still holds the old page; asking for it under the new filters would cache a page nobody reads.
 	const pageStart = pagedKey === searchKey ? start : 0;
-	const { data, error, isLoading } = useQuery(auditPageQueryOptions(search, pageStart));
+	const { data, error, isLoading } = useQuery(auditPageQueryOptions(search, pageStart, visit));
 	const rows = data?.rows ?? [];
 
 	return (
