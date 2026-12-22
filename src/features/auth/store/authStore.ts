@@ -520,10 +520,7 @@ class AuthStore {
 		return this.signInRevisions.get(id) ?? 0;
 	}
 
-	/**
-	 * Moves on a sign-in over no user, which drops the entity's reads (`removeEntityQueries`) and always replaces its
-	 * connection, so the router runs its loads again.
-	 */
+	/** Moves on every sign-in over no user, which always replaces the entity's connection, so the router runs its loads again. */
 	public getSignInSweepGeneration(id: EntityIds): number {
 		return this.signInSweeps.get(id) ?? 0;
 	}

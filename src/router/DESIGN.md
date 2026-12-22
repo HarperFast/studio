@@ -26,8 +26,8 @@
   guards' redirect after a sign-out, and after a sign-in [`AppRouted`](../AppRouted.tsx)'s `router.invalidate()`,
   which drops the in-flight loader and runs it again with an instance client built after the sign-in. A retry inside
   the helper would reuse the old client. Nothing else replaces the load, so only a change that reaches the router's
-  authentication context may be abandoned: a sign-in counts only when it swept
-  (`authStore.getSignInSweepGeneration`), which it does only over no user, so its connection always changes. A
+  authentication context may be abandoned: a sign-in counts only over no user
+  (`authStore.getSignInSweepGeneration`), which always changes its connection. A
   swept hover preload is abandoned too; the invalidation drops it before or after its click adopts it.
   [`firstSignInRouteCancellation.test.ts`](__tests__/firstSignInRouteCancellation.test.ts) pins it on the real route
   tree.

@@ -55,7 +55,7 @@ export async function ensureRouteQueryData<
 	}
 }
 
-/** Whether the app or an entity the key names has signed out, or a sign-in swept what the key names, since this call. */
+/** Whether, since this call, the app or an entity the key names has signed out, or such an entity signed in over no user. */
 function authChangeWatch(queryKey: QueryKey): () => boolean {
 	const appSignOut = authStore.getSignOutGeneration(OverallAppSignIn);
 	const entities: { id: string; signOut: number; sweep: number }[] = [];
