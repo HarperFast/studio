@@ -330,31 +330,52 @@ describe('downloadComponentArchive', () => {
 		}
 	});
 
-	it('times out a silence on schedule, however the system clock moves', async () => {
+	const DAYS_30 = 30 * 24 * 60 * 60 * 1000;
+
+	function streamOnFakeTimers() {
+		const state: { archive?: ReturnType<typeof streamedArchive> } = {};
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((_url: string, init: RequestInit) => {
+				state.archive = streamedArchive(init);
+				return Promise.resolve(state.archive.response);
+			}),
+		);
+		return state;
+	}
+
+	it('times out a silence on schedule after the system clock moves back', async () => {
 		vi.useFakeTimers();
 		try {
-			let archive!: ReturnType<typeof streamedArchive>;
-			vi.stubGlobal(
-				'fetch',
-				vi.fn((_url: string, init: RequestInit) => {
-					archive = streamedArchive(init);
-					return Promise.resolve(archive.response);
-				}),
-			);
-			const back = downloadComponentArchive(args).catch((caught: unknown) => caught);
-			await vi.waitFor(() => expect(archive).toBeDefined());
+			const state = streamOnFakeTimers();
+			const download = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.waitFor(() => expect(state.archive).toBeDefined());
 			await vi.advanceTimersByTimeAsync(1);
-			vi.setSystemTime(Date.now() - 30 * 24 * 60 * 60 * 1000);
-			await vi.advanceTimersByTimeAsync(300_000);
-			expect(await back).toMatchObject({ name: 'TimeoutError' });
 
-			const forward = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			vi.setSystemTime(Date.now() - DAYS_30);
+			await vi.advanceTimersByTimeAsync(300_000);
+
+			expect(await download).toMatchObject({ name: 'TimeoutError' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('keeps a download that is still arriving when the system clock moves forward', async () => {
+		vi.useFakeTimers();
+		try {
+			const state = streamOnFakeTimers();
+			const download = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.waitFor(() => expect(state.archive).toBeDefined());
 			await vi.advanceTimersByTimeAsync(200_000);
-			vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
-			archive.send('still arriving');
+			state.archive!.send('still arriving');
+			await vi.advanceTimersByTimeAsync(1);
+
+			vi.setSystemTime(Date.now() + DAYS_30);
 			await vi.advanceTimersByTimeAsync(200_000);
-			archive.end();
-			expect(await (await forward as Blob).text()).toBe('still arriving');
+			state.archive!.end();
+
+			expect(await (await download as Blob).text()).toBe('still arriving');
 		} finally {
 			vi.useRealTimers();
 		}
