@@ -4,12 +4,21 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { measureProjectPackage, packageCaution } from '@/features/instance/applications/lib/projectPackageSize';
-import { usePackageComponentMutation } from '@/integrations/api/instance/applications/packageComponent';
+import {
+	ArchiveNotStreamedError,
+	downloadComponentArchive,
+	supportsStreamedPackage,
+	usePackageComponentMutation,
+} from '@/integrations/api/instance/applications/packageComponent';
+import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
+import { triggerBlobDownload } from '@/lib/download';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { humanFileSize } from '@/lib/humanFileSize';
+import { useQuery } from '@tanstack/react-query';
 import { AlertTriangleIcon, DownloadIcon } from 'lucide-react';
 import { ChangeEvent, MouseEvent, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -19,9 +28,8 @@ import { toast } from 'sonner';
  *
  * Allocates once and fills in a loop rather than `Uint8Array.from(str, c => c.charCodeAt(0))`,
  * which runs a JS callback per byte — hundreds of millions of them for a large application,
- * all on the main thread. This is still O(n) memory on top of the `atob` copy; the real fix is
- * a streamed archive (HarperFast/harper#2150). Until then the modal warns first — see
- * `measureProjectPackage`.
+ * all on the main thread. This is still O(n) memory on top of the `atob` copy, which is why the
+ * modal warns before taking this path — see `packageCaution`.
  */
 function decodeArchive(payload: string): Uint8Array<ArrayBuffer> {
 	const binary = atob(payload);
@@ -34,13 +42,48 @@ function decodeArchive(payload: string): Uint8Array<ArrayBuffer> {
 	return bytes;
 }
 
+type SaveFilePicker = (options: {
+	suggestedName: string;
+	types: { description: string; accept: Record<string, string[]> }[];
+}) => Promise<FileSystemFileHandle>;
+
+/** Chromium's File System Access picker, the one sink that takes the archive as it arrives. */
+function saveFilePicker(): SaveFilePicker | undefined {
+	const picker = (window as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
+	return typeof picker === 'function' ? picker.bind(window) : undefined;
+}
+
+const ARCHIVE_TYPES = [{ description: 'Gzipped tar archive', accept: { 'application/gzip': ['.gz'] } }];
+
+function archiveFileName(project: string): string {
+	return `${project}.tar.gz`;
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * How the archive reaches disk. `file` writes Harper's stream into a picked file as it arrives; `blob` streams it into
+ * a Blob the browser holds whole before saving; `buffered` is the base64 JSON every Harper answers.
+ */
+type Transport = 'file' | 'blob' | 'buffered';
+
 export function DownloadApplicationModal() {
 	const { value: isModalOpen, trigger } = useWatchedValue('ShowDownloadApplicationModal', false);
 
 	const instanceParams = useInstanceClientIdParams();
 	const { openedEntry, rootEntries } = useEditorView();
-	const { mutate: packageComponent, isPending, isSuccess } = usePackageComponentMutation();
+	const { mutate: packageComponent, isPending: isPackaging, isSuccess } = usePackageComponentMutation();
+	const [isStreaming, setIsStreaming] = useState(false);
+	const isPending = isPackaging || isStreaming;
 	const actionStatus = isSuccess ? `Downloaded` : isPending ? `Downloading` : 'Download';
+
+	// Fabric Connect relays JSON, so only a direct connection can carry the stream.
+	const { data: registration } = useQuery({ ...getRegistrationInfoQueryOptions(instanceParams), enabled: isModalOpen });
+	const streams = supportsStreamedPackage(registration?.version)
+		&& authStore.isDirectConnection(instanceParams.entityId);
+	const transport: Transport = !streams ? 'buffered' : saveFilePicker() ? 'file' : 'blob';
 
 	const [includeNodeModules, setIncludeNodeModules] = useState(false);
 
@@ -50,7 +93,7 @@ export function DownloadApplicationModal() {
 		() => measureProjectPackage(rootEntries, openedEntry?.project),
 		[rootEntries, openedEntry?.project],
 	);
-	const caution = packageCaution(measured, includeNodeModules);
+	const caution = transport === 'file' ? undefined : packageCaution(measured, includeNodeModules);
 
 	const includeNodeModulesChanged = useCallback((e: ChangeEvent<HTMLInputElement>) => {
 		setIncludeNodeModules(e.target.checked);
@@ -60,20 +103,11 @@ export function DownloadApplicationModal() {
 		setWatchedValue('ShowDownloadApplicationModal', false);
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
-	const onClickYes = useCallback((e: MouseEvent) => {
-		e.preventDefault();
-		if (!openedEntry) {
-			return;
-		}
-		closeModal();
+
+	const downloadBuffered = useCallback((project: string, packageName: string | undefined, skipNodeModules: boolean) => {
 		const toastId = toast.loading('Packaging...');
 		packageComponent(
-			{
-				packageName: openedEntry.package,
-				project: openedEntry.project,
-				skipNodeModules: !includeNodeModules,
-				...instanceParams,
-			},
+			{ packageName, project, skipNodeModules, ...instanceParams },
 			{
 				onSuccess: (response) => {
 					// Decoding can fail on its own once the archive is big enough — a payload past
@@ -84,7 +118,7 @@ export function DownloadApplicationModal() {
 						file = new Blob([decodeArchive(response.payload)], { type: 'application/gzip' });
 					} catch (error) {
 						toast.error(
-							`${openedEntry.project} was packaged, but is too large for the browser to save. `
+							`${project} was packaged, but is too large for the browser to save. `
 								+ `Copy it off the host directly instead.`,
 							{ id: toastId },
 						);
@@ -92,22 +126,91 @@ export function DownloadApplicationModal() {
 						return;
 					}
 					toast.success('Download ready!', { id: toastId });
-
-					const element = document.createElement('a');
-					element.setAttribute('class', 'invisible absolute top-0');
-					element.href = URL.createObjectURL(file);
-					element.download = `${openedEntry.project}.gz`;
-					document.body.appendChild(element);
-					element.click();
-					document.body.removeChild(element);
+					triggerBlobDownload(file, archiveFileName(project));
 				},
 				onError: (error) => {
 					// Previously unhandled, which left the loading toast spinning with no verdict.
-					toast.error(`Could not package ${openedEntry.project}: ${error.message}`, { id: toastId });
+					toast.error(`Could not package ${project}: ${error.message}`, { id: toastId });
 				},
 			},
 		);
-	}, [openedEntry, packageComponent, includeNodeModules, instanceParams, closeModal]);
+	}, [packageComponent, instanceParams]);
+
+	const downloadStreamed = useCallback(async (
+		project: string,
+		packageName: string | undefined,
+		skipNodeModules: boolean,
+		file: FileSystemFileHandle | undefined,
+	) => {
+		const toastId = toast.loading('Packaging...');
+		setIsStreaming(true);
+		try {
+			const archive = await downloadComponentArchive({
+				connection: { id: instanceParams.entityId },
+				project,
+				skipNodeModules,
+				file,
+			});
+			toast.success(file ? `Saved ${file.name}` : 'Download ready!', { id: toastId });
+			if (archive) {
+				triggerBlobDownload(archive, archiveFileName(project));
+			}
+		} catch (error) {
+			// The node that answered doesn't stream, and its answer is the one #1591 crashed decoding: going ahead is
+			// the user's call, made with the warning the streamed path skipped.
+			if (error instanceof ArchiveNotStreamedError) {
+				toast.warning(`This instance can’t stream ${project}`, {
+					id: toastId,
+					description: 'Downloading it anyway means holding the whole archive in browser memory, '
+						+ 'so a large application may crash the tab.',
+					action: {
+						label: 'Download anyway',
+						onClick: () => downloadBuffered(project, packageName, skipNodeModules),
+					},
+					cancel: { label: 'Cancel', onClick: () => undefined },
+					duration: Infinity,
+				});
+				return;
+			}
+			console.error('[harper] failed to download application archive', error);
+			toast.error(`Could not download ${project}: ${messageOf(error)}`, { id: toastId });
+		} finally {
+			setIsStreaming(false);
+		}
+	}, [instanceParams.entityId, downloadBuffered]);
+
+	const onClickYes = useCallback((e: MouseEvent) => {
+		e.preventDefault();
+		if (!openedEntry) {
+			return;
+		}
+		const { project, package: packageName } = openedEntry;
+		const skipNodeModules = !includeNodeModules;
+		if (transport === 'buffered') {
+			closeModal();
+			downloadBuffered(project, packageName, skipNodeModules);
+			return;
+		}
+		const picker = transport === 'file' ? saveFilePicker() : undefined;
+		if (!picker) {
+			closeModal();
+			void downloadStreamed(project, packageName, skipNodeModules, undefined);
+			return;
+		}
+		// Opened before anything is awaited: the picker needs this click's user activation.
+		picker({ suggestedName: archiveFileName(project), types: ARCHIVE_TYPES }).then(
+			(file) => {
+				closeModal();
+				return downloadStreamed(project, packageName, skipNodeModules, file);
+			},
+			(error: unknown) => {
+				if (error instanceof DOMException && error.name === 'AbortError') {
+					return;
+				}
+				toast.error(`Could not open the save dialog: ${messageOf(error)}`);
+			},
+		);
+	}, [openedEntry, includeNodeModules, transport, closeModal, downloadBuffered, downloadStreamed]);
 
 	return (
 		<Dialog onOpenChange={closeModal} open={isModalOpen}>

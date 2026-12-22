@@ -7,12 +7,13 @@
  * `node_modules`, which makes the total an exact match for the modal's default
  * (`skip_node_modules: true`) and a floor for the include-node_modules case.
  *
- * Why it matters: `package_component` returns the whole archive as base64 inside JSON, and
- * decoding that costs roughly 5x the archive size in the renderer (response text, the parsed
+ * Why it matters: by default `package_component` returns the whole archive as base64 inside JSON,
+ * and decoding that costs roughly 5x the archive size in the renderer (response text, the parsed
  * string, the `atob` copy, the byte array, the Blob). Past a few hundred MB Chrome kills the
  * tab mid-download with a generic "Aw, Snap!" and no explanation — HarperFast/studio#1591.
- * Streaming the archive instead is HarperFast/harper#2150; until that lands (and for older
- * instances after it does) the honest fix is to tell the user the size up front.
+ * The modal skips the caution only when it can write Harper's streamed archive straight to a
+ * picked file (`DownloadApplicationModal`'s `file` transport); every other transport holds the
+ * whole archive before saving it.
  */
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
