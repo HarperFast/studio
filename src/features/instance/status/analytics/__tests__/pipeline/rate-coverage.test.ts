@@ -21,7 +21,6 @@ const chart = (spec: MetricSpec, rows: AnalyticsDataPoint[], window: TimeRange, 
 
 const pointsOf = (data: SeriesData, key: string): SeriesPoint[] => data.series.find((s) => s.key === key)!.points;
 
-/** Point values to 1e-9, clear of float noise. */
 const ys = (points: SeriesPoint[]) => points.map((p) => (p.y === null ? null : Math.round(p.y * 1e9) / 1e9));
 
 /** A window around `at` on a `bucketMs` lattice, wide enough that `at`'s bucket is whole. */
@@ -159,6 +158,17 @@ describe('a point covering a series active in part of it', () => {
 		expect(total(chart(bytesSentSpec, rows, window))).toBeCloseTo(2, 9);
 	});
 
+	it('keeps nodes Harper names by number apart', () => {
+		// Harper sends the numeric node id when it cannot look up the hostname.
+		const T = 1000 * 2 * MIN;
+		const byId = (row: AnalyticsDataPoint, id: number) => ({ ...row, node: id as unknown as string });
+		const rows = placeBucketedRows([
+			byId(bucketRow(T - MIN, { bytesPerRow: 60_000, bucketRows: 2 }), 1),
+			byId(bucketRow(T, { bytesPerRow: 60_000, bucketRows: 1 }), 2),
+		], MIN);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([1500]);
+	});
+
 	it('keeps an over-packed bucket of one path from diluting another in a coarser point', () => {
 		// 1-minute buckets on a 2-minute lattice; the one for /a folded two rows.
 		const T = 1000 * 2 * MIN;
@@ -171,7 +181,7 @@ describe('a point covering a series active in part of it', () => {
 
 	it('takes a rate field over only the rows that carry it', () => {
 		// Two 1-minute buckets, each folding two rows, in one 2-minute point; only
-		// the second wrote to disk.
+		// the second has a disk-write figure.
 		const T = 1000 * 2 * MIN;
 		const row = (bucket: number, fsWrite?: number): AnalyticsDataPoint => ({
 			id: bucket,
@@ -184,9 +194,12 @@ describe('a point covering a series active in part of it', () => {
 			voluntaryContextSwitches: 0,
 			involuntaryContextSwitches: 0,
 		});
-		const out = chart(resourceUsageSpec, placeBucketedRows([row(T - MIN), row(T, 6000)], MIN), around(T, 2 * MIN));
-		expect(ys(pointsOf(out, 'fsWrite'))).toEqual([100]);
-		expect(ys(pointsOf(out, 'majorPageFault'))).toEqual([10]);
+		for (const missing of [undefined, Number.NaN]) {
+			const rows = placeBucketedRows([row(T - MIN, missing), row(T, 6000)], MIN);
+			const out = chart(resourceUsageSpec, rows, around(T, 2 * MIN));
+			expect(ys(pointsOf(out, 'fsWrite')), String(missing)).toEqual([100]);
+			expect(ys(pointsOf(out, 'majorPageFault'))).toEqual([10]);
+		}
 	});
 });
 
@@ -238,6 +251,12 @@ describe('a series active throughout', () => {
 		const T = 1000 * 2 * MIN;
 		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 60_000, bucketRows: 3 })], 2 * MIN);
 		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([1000]);
+	});
+
+	it('never reads above the rate while active when two runs land in one minute', () => {
+		const T = 1000 * HOUR;
+		const rows = [storedRow(T - 20_000, 60_000), storedRow(T + 20_000, 60_000)];
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, MIN)), 'http'))).toEqual([1000]);
 	});
 
 	it('reads a complete bucket one row short as active for that share of it', () => {
@@ -366,5 +385,13 @@ describe('a row without a usable period', () => {
 			const points = pointsOf(chart(bytesSentSpec, rows, around(T, 10 * MIN)), 'http');
 			expect(ys(points), `period ${period}`).toEqual([100]);
 		}
+	});
+});
+
+describe('without the window fold', () => {
+	it('keeps a stored row on its period, a rate over that period', () => {
+		const T = 1000 * HOUR;
+		const out = runPipeline(bytesSentSpec, [storedRow(T + 500, 60_000)], around(T, MIN), [], { snapToPeriod: true });
+		expect(pointsOf(out, 'http')).toEqual([expect.objectContaining({ x: T, y: 1000 })]);
 	});
 });

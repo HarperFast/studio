@@ -27,8 +27,7 @@ function requestRateSeries(
 				: null;
 		},
 		(r) => (typeof r.period === 'number' && Number.isFinite(r.period) && r.period > 0 ? r.period : 60000),
-		window ?? UNBOUNDED,
-		window && renderBucketMs(window),
+		{ window: window ?? UNBOUNDED, latticeMs: window && renderBucketMs(window), snap: false },
 	);
 	const buckets = new Map<string, Map<number, { rate: number; count: number }>>();
 	for (let i = 0; i < records.length; i++) {

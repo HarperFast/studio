@@ -217,9 +217,9 @@ interface RatePlacementOptions {
 	snapToPeriod: boolean;
 }
 
-/** A rate field's value for each record, NaN where it has none, and where it is
- *  drawn: the amount of the stored rows a record stands for over the time its
- *  chart point covers (ratePoints.ts). */
+/** Each record's rate-field value, NaN where it has none, and where it is
+ *  drawn: the amount of the stored rows it stands for over the time its chart
+ *  point covers (ratePoints.ts). */
 function rateValues(
 	spec: MetricSpec,
 	fieldSpec: FieldSpec,
@@ -228,7 +228,7 @@ function rateValues(
 	{ window, latticeMs, snapToPeriod }: RatePlacementOptions,
 	include: (record: AnalyticsDataPoint) => boolean,
 ): { x: Float64Array; values: Float64Array } {
-	const amounts = new Float64Array(records.length);
+	const values = new Float64Array(records.length);
 	const { x, durationMs } = placeRateRows(
 		records,
 		(i) => {
@@ -236,19 +236,18 @@ function rateValues(
 			const time = resolvedTimes[i];
 			if (time === null || !include(r)) { return null; }
 			const raw = fieldValue(fieldSpec, r);
-			if (raw === null) { return null; }
-			amounts[i] = raw * foldedRowCount(r);
-			return snapToPeriod ? snapToBucketTime(spec, r, time) : time;
+			if (raw === null || !Number.isFinite(raw)) { return null; }
+			values[i] = raw * foldedRowCount(r);
+			return time;
 		},
 		(r) => resolvePeriod(spec, r),
-		window,
-		latticeMs,
+		{ window, latticeMs, snap: snapToPeriod },
 	);
 	const transform = fieldSpec.transform ?? { kind: 'raw' };
-	const values = new Float64Array(records.length).fill(Number.NaN);
 	for (let i = 0; i < records.length; i++) {
-		if (Number.isNaN(durationMs[i])) { continue; }
-		values[i] = runTransform(transform, amounts[i], durationMs[i]) ?? Number.NaN;
+		values[i] = Number.isNaN(durationMs[i])
+			? Number.NaN
+			: runTransform(transform, values[i], durationMs[i]) ?? Number.NaN;
 	}
 	return { x, values };
 }

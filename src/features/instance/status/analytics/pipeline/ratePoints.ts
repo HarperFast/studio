@@ -8,6 +8,7 @@
 //
 // Only where the window cuts a point does a series that fills the cut span to
 // within one row count as active throughout: the newest row may not be written.
+// A series idle in that last row's time reads up to one row high there.
 import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import type { AnalyticsDataPoint, TimeRange } from '../types/analytics';
 
@@ -15,22 +16,23 @@ import type { AnalyticsDataPoint, TimeRange } from '../types/analytics';
 // buckets by (SERIES_ATTRIBUTES in harper resources/analytics/read.ts).
 const SERIES_ATTRIBUTES = ['metric', 'path', 'method', 'type', 'thread', 'database', 'table', 'log', 'series'];
 
+// Harper stamps every row of one aggregation run with the same time, and runs
+// are half a period or more apart. Rows of one run that the attributes above
+// cannot tell apart cover the same time, so it counts once.
+const SAME_RUN_MS = 1000;
+
+/** Per record, where it is drawn and the time (ms) its amount is a rate over;
+ *  `durationMs` is NaN for a record left out. */
 export interface RatePlacement {
-	/** Where each record is drawn; NaN for one left out. */
 	x: Float64Array;
-	/** The time (ms) each record's amount is a rate over; NaN for one left out. */
 	durationMs: Float64Array;
 }
 
 interface Group {
 	start: number;
 	end: number;
-	/** Time claimed at the group's first slot, and at any other. Rows sharing a
-	 *  slot count once: one aggregation run, should the series attributes not
-	 *  tell its rows apart. */
-	slot: number;
-	claim: number;
-	otherSlots?: Map<number, number>;
+	runTimes: number[];
+	runClaims: number[];
 	slack: number;
 	durationMs: number;
 }
@@ -39,18 +41,18 @@ interface Group {
  * Places each record on its chart point. With `latticeMs` (the chart's render
  * bucket), a row Harper bucketed keeps its own bucket unless the lattice is
  * coarser, and any other row moves to the nearest lattice point, where the
- * window fold would put it. Without it, a stored row stays put and is a rate
- * over its own period. `timeOf` returns null to leave a record out.
+ * window fold would put it. Without it, a stored row stays put (on its period
+ * when `snap`) and is a rate over its own period. `timeOf` returns null to
+ * leave a record out.
  */
 export function placeRateRows(
 	records: readonly AnalyticsDataPoint[],
 	timeOf: (index: number) => number | null,
 	periodOf: (record: AnalyticsDataPoint) => number,
-	window: TimeRange,
-	latticeMs: number | undefined,
+	{ window, latticeMs, snap }: { window: TimeRange; latticeMs: number | undefined; snap: boolean },
 ): RatePlacement {
 	const lattice = typeof latticeMs === 'number' && Number.isFinite(latticeMs) && latticeMs > 0 ? latticeMs : 0;
-	const x = new Float64Array(records.length).fill(Number.NaN);
+	const x = new Float64Array(records.length);
 	const durationMs = new Float64Array(records.length).fill(Number.NaN);
 	const groupOf: (Group | undefined)[] = [];
 	const groups = new Map<string, Group>();
@@ -68,33 +70,36 @@ export function placeRateRows(
 			durationMs[i] = Math.max(claim, spanInWindow(time, time + bucketMs, period, window));
 			continue;
 		}
+		const slot = bucketed ? time : Math.round(time / period) * period;
 		if (!lattice) {
-			x[i] = time;
+			x[i] = snap && typeof record.bucketRows !== 'number' ? slot : time;
 			durationMs[i] = claim;
 			continue;
 		}
-		const slot = bucketed ? time : Math.round(time / period) * period;
 		const at = Math.round(slot / lattice) * lattice;
 		x[i] = at;
-		const key = `${at}\0${typeof record.node === 'string' ? record.node : ''}${seriesKey(record)}`;
+		const node = record.node;
+		const nodeKey = typeof node === 'string' || typeof node === 'number' ? String(node) : '';
+		const key = `${at}\0${nodeKey}${seriesKey(record)}`;
 		let group = groups.get(key);
 		if (!group) {
-			group = { start: at - lattice / 2, end: at + lattice / 2, slot, claim, slack: period, durationMs: 0 };
+			group = {
+				start: at - lattice / 2,
+				end: at + lattice / 2,
+				runTimes: [],
+				runClaims: [],
+				slack: period,
+				durationMs: 0,
+			};
 			groups.set(key, group);
-		} else if (slot === group.slot) {
-			group.claim = Math.max(group.claim, claim);
-		} else {
-			group.otherSlots ??= new Map();
-			group.otherSlots.set(slot, Math.max(group.otherSlots.get(slot) ?? 0, claim));
 		}
+		claimRun(group, time, claim);
 		group.slack = Math.min(group.slack, period);
 		groupOf[i] = group;
 	}
 	for (const group of groups.values()) {
-		let covered = group.claim;
-		if (group.otherSlots) {
-			for (const claim of group.otherSlots.values()) { covered += claim; }
-		}
+		let covered = 0;
+		for (const claim of group.runClaims) { covered += claim; }
 		group.durationMs = Math.max(covered, spanInWindow(group.start, group.end, group.slack, window));
 	}
 	for (let i = 0; i < groupOf.length; i++) {
@@ -104,7 +109,18 @@ export function placeRateRows(
 	return { x, durationMs };
 }
 
-/** `[start, end)` inside the window, less `slack` where the window cuts it. */
+function claimRun(group: Group, time: number, claim: number): void {
+	const { runTimes, runClaims } = group;
+	for (let j = 0; j < runTimes.length; j++) {
+		if (Math.abs(runTimes[j] - time) < SAME_RUN_MS) {
+			runClaims[j] = Math.max(runClaims[j], claim);
+			return;
+		}
+	}
+	runTimes.push(time);
+	runClaims.push(claim);
+}
+
 function spanInWindow(start: number, end: number, slack: number, window: TimeRange): number {
 	if (start >= window.startTime && end <= window.endTime) { return end - start; }
 	return Math.min(end, window.endTime) - Math.max(start, window.startTime) - slack;
