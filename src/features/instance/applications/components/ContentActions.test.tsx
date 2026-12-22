@@ -7,6 +7,7 @@ const operations = vi.hoisted(() => ({
 	denied: new Set<string>(),
 	deploymentsAvailable: false,
 	componentPages: [] as PlacedExtensionPage[],
+	canManage: true,
 }));
 
 vi.mock('@/config/useInstanceClient', () => ({
@@ -45,6 +46,10 @@ vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
 	useApplicationExtensionPages: (project: string | undefined) =>
 		operations.componentPages.filter((page) => (page.application ?? page.component) === project),
 }));
+vi.mock('@/hooks/usePermissions', async (importOriginal) => ({
+	...await importOriginal<typeof import('@/hooks/usePermissions')>(),
+	useInstanceManagePermission: () => operations.canManage,
+}));
 vi.mock('./PrivateDatabaseCopy/PrivateCopyIndicator', () => ({ PrivateCopyIndicator: () => null }));
 vi.mock('@/features/instance/config/previews/usePreviewsAvailable', () => ({ usePreviewsProject: () => undefined }));
 vi.mock('@/features/instance/config/deployFromGitHub/useDeployFromGitHubAvailable', () => ({
@@ -66,6 +71,7 @@ afterEach(() => {
 	operations.denied.clear();
 	operations.deploymentsAvailable = false;
 	operations.componentPages = [];
+	operations.canManage = true;
 });
 
 async function openApplicationMenu() {
@@ -167,6 +173,25 @@ describe('ContentActions component pages', () => {
 		expect(screen.getByRole('menuitem', { name: 'catalog (not available to your role)' }).getAttribute('href'))
 			.toBe('/org/clu/ext/anvils.catalog');
 		expect(screen.getByRole('menuitem', { name: "sql (Studio can't show it)" })).toBeTruthy();
+	});
+
+	it("disables a locked Config page for a role that can't manage the instance, since Config would send it away", async () => {
+		operations.canManage = false;
+		const locked = { allowed: false, missing: ['the vault table'] };
+		operations.componentPages = [
+			placed('anvils', 'catalog', { application: 'anvils', verdict: locked }),
+			placed('anvils', 'rules', { application: 'anvils', placement: 'config', verdict: locked }),
+			placed('anvils', 'hits', { application: 'anvils', placement: 'config' }),
+		];
+		await openComponentPages();
+
+		const rules = screen.getByRole('menuitem', { name: 'rules (Config, not available to your role)' });
+		expect(rules.getAttribute('aria-disabled')).toBe('true');
+		expect(rules.getAttribute('href')).toBeNull();
+		expect(screen.getByRole('menuitem', { name: 'catalog (not available to your role)' }).getAttribute('href'))
+			.toBe('/org/clu/ext/anvils.catalog');
+		expect(screen.getByRole('menuitem', { name: 'hits (Config)' }).getAttribute('href'))
+			.toBe('/org/clu/config/ext/anvils.hits');
 	});
 
 	it('offers the Application menu for an app with pages even when nothing else in it applies', async () => {
