@@ -220,7 +220,6 @@ function rateValues(
 	placement: RatePlacementOptions,
 	include: (record: AnalyticsDataPoint) => boolean,
 ): { x: Float64Array; values: Float64Array } {
-	const values = new Float64Array(records.length);
 	const { x, durationMs } = placeRateRows(
 		records,
 		(i) => {
@@ -228,20 +227,18 @@ function rateValues(
 			const time = resolvedTimes[i];
 			if (time === null || !include(r)) { return null; }
 			const raw = fieldValue(fieldSpec, r);
-			if (raw === null || !Number.isFinite(raw)) { return null; }
-			values[i] = raw * foldedRowCount(r);
-			return time;
+			return raw === null || !Number.isFinite(raw) ? null : time;
 		},
 		(r) => resolvePeriod(spec, r),
 		placement,
 	);
 	const transform = fieldSpec.transform ?? { kind: 'raw' };
 	for (let i = 0; i < records.length; i++) {
-		values[i] = Number.isNaN(durationMs[i])
-			? Number.NaN
-			: runTransform(transform, values[i], durationMs[i]) ?? Number.NaN;
+		if (Number.isNaN(durationMs[i])) { continue; }
+		const amount = fieldValue(fieldSpec, records[i])! * foldedRowCount(records[i]);
+		durationMs[i] = runTransform(transform, amount, durationMs[i]) ?? Number.NaN;
 	}
-	return { x, values };
+	return { x, values: durationMs };
 }
 
 /** Harper sends a numeric node id when its hostname lookup misses. */

@@ -24,6 +24,7 @@ function requestRateSeries(
 		(i) => {
 			const r = records[i];
 			return typeof r.path === 'string' && r.path && typeof r.time === 'number' && Number.isFinite(r.time)
+					&& typeof r.count === 'number' && Number.isFinite(r.count)
 				? r.time
 				: null;
 		},
@@ -34,7 +35,7 @@ function requestRateSeries(
 	for (let i = 0; i < records.length; i++) {
 		if (Number.isNaN(durationMs[i])) { continue; }
 		const r = records[i];
-		const count = (typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0) * foldedRowCount(r);
+		const count = (r.count as number) * foldedRowCount(r);
 		const key = seriesOf(r, r.path as string);
 		let perTime = buckets.get(key);
 		if (!perTime) {

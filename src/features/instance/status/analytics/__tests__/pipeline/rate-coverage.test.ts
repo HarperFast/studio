@@ -89,7 +89,6 @@ describe('a point covering a series active in part of it', () => {
 	it('spreads one busy minute over the hour of a bucketed row', () => {
 		const T = 1000 * HOUR;
 		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 3600, bucketRows: 1 })], HOUR);
-		// 3600 B in one minute is 60 B/s while active, 1 B/s over the hour.
 		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, HOUR)), 'http'))).toEqual([1]);
 	});
 
@@ -395,6 +394,16 @@ describe('request rate', () => {
 		expect(ys(series.points)).toEqual([1.1]);
 	});
 
+	it('leaves a row without a count out of the time its point covers', () => {
+		const T = 1000 * 2 * HOUR;
+		const rows = placeBucketedRows([
+			{ ...requests(T - MIN, 'a', 0, 2), count: undefined },
+			requests(T, 'a', 60, 1),
+		], MIN);
+		const [series] = recomputeRequestRate(rows, around(T, 2 * MIN), []).series;
+		expect(ys(series.points)).toEqual([0.5]);
+	});
+
 	it('counts rows of one run that the series attributes cannot tell apart as one minute', () => {
 		const T = 1000 * HOUR;
 		const row = (time: number, port: number) => ({
@@ -461,7 +470,6 @@ describe('hiding a series', () => {
 		const shown = pointsOf(chart(bytesSentSpec, rows, window), 'a');
 		const alone = pointsOf(chart(bytesSentSpec, rows.filter((r) => r.type === 'a'), window), 'a');
 		expect(ys(alone)).toEqual(ys(shown));
-		// 120 kB over the 10 minutes.
 		expect(ys(shown)).toEqual([200]);
 	});
 
