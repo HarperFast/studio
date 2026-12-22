@@ -1,0 +1,74 @@
+// Central manager's staff write history, `GET /Admin/Audit/` (central-manager#1023, src/resources/admin/Audit.js),
+// hand-typed: the generated SDK does not carry the path, so the URL is cast as elsewhere.
+import { apiClient } from '@/config/apiClient';
+import { AUDIT_TEXT_FILTERS, AuditAction, AuditSearch } from '@/features/admin/audit/auditSearch';
+import { queryOptions } from '@tanstack/react-query';
+
+/**
+ * One staff write. `from`/`to` hold only the attributes that changed: a CREATE's `from` and a DELETE's `to` are null,
+ * a DELETE's `from` describes the deleted record, and an OPERATION's `to` is the request it was started with.
+ */
+export interface AuditRow {
+	id: string;
+	createdAt: string;
+	userId: string;
+	/** Set when the write was made with a staff API token. */
+	apiTokenId?: string | null;
+	endpoint: string;
+	action: AuditAction | string;
+	table: string | null;
+	recordId: string | null;
+	from: unknown;
+	to: unknown;
+}
+
+/** Central manager answers 100 rows when asked for none and at most 500. */
+export const AUDIT_PAGE_SIZE = 100;
+
+function dayAfter(day: string): string {
+	const date = new Date(`${day}T00:00:00.000Z`);
+	date.setUTCDate(date.getUTCDate() + 1);
+	return date.toISOString().slice(0, 10);
+}
+
+/**
+ * The list request's query string: one row past the page, so a next page is known to exist. Days go as bare dates,
+ * which Harper reads as UTC midnight; a value holding `:` would be read as a type prefix by its comparison syntax.
+ */
+export function auditQueryString(filters: AuditSearch, start: number, pageSize = AUDIT_PAGE_SIZE): string {
+	const params: string[] = [];
+	for (const name of AUDIT_TEXT_FILTERS) {
+		const value = filters[name]?.trim();
+		if (value) { params.push(`${name}=${encodeURIComponent(value)}`); }
+	}
+	if (filters.action) { params.push(`action=${filters.action}`); }
+	if (filters.from) { params.push(`createdAt=ge=${filters.from}`); }
+	if (filters.to) { params.push(`createdAt=lt=${dayAfter(filters.to)}`); }
+	params.push(`limit(${start},${start + pageSize + 1})`);
+	return params.join('&');
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export interface AuditPage {
+	rows: AuditRow[];
+	hasNext: boolean;
+}
+
+export async function getAuditPage(filters: AuditSearch, start: number): Promise<AuditPage> {
+	const { data } = await apiClient.get(`/Admin/Audit/?${auditQueryString(filters, start)}` as '/Admin/Region/');
+	if (!Array.isArray(data)) { throw new Error('Central manager did not answer with a list of audit entries.'); }
+	const rows = (data as unknown[]).filter((row): row is AuditRow => isObject(row) && typeof row.id === 'string');
+	return { rows: rows.slice(0, AUDIT_PAGE_SIZE), hasNext: data.length > AUDIT_PAGE_SIZE };
+}
+
+/** Read once per filter and page: the history only grows, and live updates are out of scope (#1999). */
+export function auditPageQueryOptions(filters: AuditSearch, start = 0) {
+	return queryOptions({
+		queryKey: ['fabric-admin', 'audit', filters, start],
+		queryFn: () => getAuditPage(filters, start),
+		retry: false,
+		meta: { quietErrors: true },
+	});
+}

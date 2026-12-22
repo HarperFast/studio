@@ -1,0 +1,328 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { get, navigate, route } = vi.hoisted(() => ({
+	get: vi.fn(),
+	navigate: vi.fn(),
+	route: { search: {} as Record<string, unknown> },
+}));
+
+vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ to, params, children }: { to: string; params?: Record<string, string>; children: React.ReactNode }) => (
+		<a href={Object.entries(params ?? {}).reduce((href, [name, value]) => href.replace(`$${name}`, value), to)}>
+			{children}
+		</a>
+	),
+	useNavigate: () => navigate,
+	useSearch: () => route.search,
+}));
+
+import { AuditAdminIndex } from './index';
+
+const ENTRIES = [
+	{
+		id: 'aud-update',
+		createdAt: '2026-12-20T10:00:00.000Z',
+		userId: 'usr-staff',
+		apiTokenId: 'sat-1',
+		endpoint: 'Admin/Plan',
+		action: 'UPDATE',
+		table: 'Plan',
+		recordId: 'pln-1',
+		from: { priceUsd: 10, status: 'ACTIVE' },
+		to: { priceUsd: 12, status: 'INACTIVE' },
+	},
+	{
+		id: 'aud-create',
+		createdAt: '2026-12-19T10:00:00.000Z',
+		userId: 'usr-staff',
+		endpoint: 'Admin/Region',
+		action: 'CREATE',
+		table: 'Region',
+		recordId: 'reg-1',
+		from: null,
+		to: { region: 'us-east', instanceCount: 3 },
+	},
+	{
+		id: 'aud-delete',
+		createdAt: '2026-12-18T10:00:00.000Z',
+		userId: 'usr-other',
+		endpoint: 'Admin/UpgradeBlackout',
+		action: 'DELETE',
+		table: 'UpgradeBlackout',
+		recordId: 'ubo-1',
+		from: { reason: 'Holiday freeze' },
+		to: null,
+	},
+	{
+		id: 'aud-operation',
+		createdAt: '2026-12-17T10:00:00.000Z',
+		userId: 'usr-staff',
+		endpoint: 'Admin/User',
+		action: 'OPERATION',
+		table: 'hdb_user',
+		recordId: 'usr-target',
+		from: { role: 'fabric_readonly' },
+		to: { role: 'fabric_staff' },
+	},
+	{
+		id: 'aud-fleet',
+		createdAt: '2026-12-16T10:00:00.000Z',
+		userId: 'usr-staff',
+		endpoint: 'Admin/UpdateClusters',
+		action: 'OPERATION',
+		table: null,
+		recordId: null,
+		from: null,
+		to: { dryRun: false, clusterIdsToUpdate: ['clu-1', 'clu-2'] },
+	},
+	{
+		id: 'aud-secret',
+		createdAt: '2026-12-15T10:00:00.000Z',
+		userId: 'usr-staff',
+		endpoint: 'Admin/Cluster',
+		action: 'UPDATE',
+		table: 'Cluster',
+		recordId: 'clu-1',
+		from: { tempPassword: 'old-hunter2', name: 'a' },
+		to: { tempPassword: 'new-hunter2', name: 'b' },
+	},
+];
+
+let answer: () => Promise<unknown>;
+
+beforeAll(() => {
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.setPointerCapture ??= () => undefined;
+	Element.prototype.releasePointerCapture ??= () => undefined;
+	Element.prototype.scrollIntoView ??= () => undefined;
+});
+
+beforeEach(() => {
+	route.search = {};
+	answer = async () => ({ data: ENTRIES });
+	get.mockReset();
+	navigate.mockReset();
+	get.mockImplementation(async (url: string) => {
+		if (url.startsWith('/Admin/Audit/?')) { return answer(); }
+		throw new Error(`unexpected GET ${url}`);
+	});
+});
+afterEach(cleanup);
+
+function renderPage() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(
+		<QueryClientProvider client={client}>
+			<AuditAdminIndex />
+		</QueryClientProvider>,
+	);
+	const rerender = () =>
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<AuditAdminIndex />
+			</QueryClientProvider>,
+		);
+	return { rerender };
+}
+
+const requested = () => get.mock.calls.map(([url]) => url as string);
+
+function expand(id: string) {
+	fireEvent.click(screen.getByRole('button', { name: `Show changes for ${id}` }));
+	return screen.getByRole('region', { name: `Changes for ${id}` });
+}
+
+const headers = (changes: HTMLElement) => within(changes).getAllByRole('columnheader').map((th) => th.textContent);
+
+describe('AuditAdminIndex — list', () => {
+	it('lists entries as central manager orders them, with who, where, what and which record', async () => {
+		renderPage();
+		expect(await screen.findByText('Admin/Plan')).toBeTruthy();
+		expect(requested()).toEqual(['/Admin/Audit/?limit(0,101)']);
+		const rows = screen.getAllByRole('button', { name: /^Show changes for / }).map((button) =>
+			button.getAttribute('aria-label')
+		);
+		expect(rows).toEqual(ENTRIES.map((entry) => `Show changes for ${entry.id}`));
+		expect(screen.getByText('sat-1').parentElement?.textContent).toBe('via API token sat-1');
+		expect(within(screen.getByRole('table')).getAllByText('OPERATION')).toHaveLength(2);
+	});
+
+	it('links a record id to its admin page where one exists', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		expect(screen.getByRole('link', { name: 'usr-target' }).getAttribute('href')).toBe('/admin/users/usr-target');
+		expect(screen.queryByRole('link', { name: 'pln-1' })).toBeNull();
+		expect(screen.getByText('pln-1')).toBeTruthy();
+	});
+
+	it('names the missing permission when central manager refuses', async () => {
+		answer = async () => Promise.reject(Object.assign(new Error('Forbidden'), { response: { status: 403 } }));
+		renderPage();
+		expect(await screen.findByText(/This needs audit:read\./)).toBeTruthy();
+	});
+
+	it('says so when nothing matches', async () => {
+		answer = async () => ({ data: [] });
+		renderPage();
+		expect(await screen.findByText('No entry matches these filters.')).toBeTruthy();
+	});
+});
+
+describe('AuditAdminIndex — changes', () => {
+	it('shows an update as before → after', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		const changes = expand('aud-update');
+		expect(headers(changes)).toEqual(['Attribute', 'Before', 'After']);
+		const price = within(changes).getByText('priceUsd').closest('tr')!;
+		expect([...price.querySelectorAll('td')].map((td) => td.textContent)).toEqual(['priceUsd', '10', '12']);
+	});
+
+	it('shows a created record only as written, and a deleted one only as it was', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		const created = expand('aud-create');
+		expect(headers(created)).toEqual(['Attribute', 'Value']);
+		expect(within(created).getByText('us-east')).toBeTruthy();
+		const deleted = expand('aud-delete');
+		expect(headers(deleted)).toEqual(['Attribute', 'Value']);
+		expect(within(deleted).getByText('Holiday freeze')).toBeTruthy();
+		expect(within(deleted).getByText('The record as it was deleted')).toBeTruthy();
+	});
+
+	it('shows an operation as the request it was started with, beside what it replaced when recorded', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		const fleet = expand('aud-fleet');
+		expect(headers(fleet)).toEqual(['Attribute', 'Requested']);
+		expect(within(fleet).getByText('Started with this request')).toBeTruthy();
+		expect(within(fleet).getByText(/"clu-2"/)).toBeTruthy();
+		const role = expand('aud-operation');
+		expect(headers(role)).toEqual(['Attribute', 'Before', 'Requested']);
+		expect(within(role).getByText('fabric_staff')).toBeTruthy();
+	});
+
+	it('never renders a credential-named value', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		const changes = expand('aud-secret');
+		expect(within(changes).getAllByText('hidden')).toHaveLength(2);
+		expect(document.body.textContent).not.toContain('hunter2');
+	});
+
+	it('collapses an entry again', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		expand('aud-update');
+		fireEvent.click(screen.getByRole('button', { name: 'Hide changes for aud-update' }));
+		expect(screen.queryByRole('region', { name: 'Changes for aud-update' })).toBeNull();
+	});
+});
+
+describe('AuditAdminIndex — filters', () => {
+	it('reads its filters from the URL and sends each to central manager', async () => {
+		route.search = { table: 'Plan', recordId: 'pln-1', action: 'UPDATE', from: '2026-12-01', to: '2026-12-20' };
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		expect(requested()).toEqual([
+			'/Admin/Audit/?table=Plan&recordId=pln-1&action=UPDATE&createdAt=ge=2026-12-01&createdAt=lt=2026-12-21&limit(0,101)',
+		]);
+		expect((screen.getByLabelText('Record id') as HTMLInputElement).value).toBe('pln-1');
+	});
+
+	it('sends nothing it cannot filter on, though the router passes unknown params through', async () => {
+		route.search = { action: 'update', sort: 'createdAt', from: 'yesterday', limit: 500 };
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		expect(requested()).toEqual(['/Admin/Audit/?limit(0,101)']);
+	});
+
+	it('puts applied filters in the URL, not in the request until the URL changes', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		fireEvent.change(screen.getByLabelText('Staff member'), { target: { value: ' usr-staff ' } });
+		fireEvent.change(screen.getByLabelText('From (UTC)'), { target: { value: '2026-12-01' } });
+		expect(navigate).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(navigate).toHaveBeenCalledWith({ to: '.', search: { userId: 'usr-staff', from: '2026-12-01' } });
+		expect(requested()).toHaveLength(1);
+	});
+
+	it('picks an action', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		fireEvent.keyDown(screen.getByLabelText('Action'), { key: 'ArrowDown' });
+		await act(() => null);
+		fireEvent.click(screen.getByRole('option', { name: 'DELETE' }));
+		await act(() => null);
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(navigate).toHaveBeenCalledWith({ to: '.', search: { action: 'DELETE' } });
+	});
+
+	it('refuses an e-mail address, which would land in the page URL', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		fireEvent.change(screen.getByLabelText('Staff member'), { target: { value: 'someone@example.com' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(screen.getByRole('alert').textContent).toBe('Filter by ids, not e-mail addresses.');
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it('refuses a range that ends before it starts', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		fireEvent.change(screen.getByLabelText('From (UTC)'), { target: { value: '2026-12-10' } });
+		fireEvent.change(screen.getByLabelText('To (UTC, included)'), { target: { value: '2026-12-01' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(screen.getByRole('alert').textContent).toBe('The first day is after the last.');
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it('clears every filter', async () => {
+		route.search = { table: 'Plan' };
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+		expect(navigate).toHaveBeenCalledWith({ to: '.', search: {} });
+	});
+
+	it('shows filters that arrive by a link while the page is open', async () => {
+		const { rerender } = renderPage();
+		await screen.findByText('Admin/Plan');
+		route.search = { recordId: 'usr-target' };
+		rerender();
+		expect((screen.getByLabelText('Record id') as HTMLInputElement).value).toBe('usr-target');
+		await waitFor(() => expect(requested().at(-1)).toBe('/Admin/Audit/?recordId=usr-target&limit(0,101)'));
+	});
+});
+
+describe('AuditAdminIndex — paging', () => {
+	const page = (start: number, length: number) =>
+		Array.from({ length }, (_, n) => ({ ...ENTRIES[0], id: `aud-${start + n}` }));
+
+	it('pages older and newer by the endpoint limits, and starts over when the filters change', async () => {
+		answer = async () => {
+			const url = requested().at(-1)!;
+			return { data: url.includes('limit(0,101)') ? page(0, 101) : page(100, 3) };
+		};
+		const { rerender } = renderPage();
+		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Show changes for aud-100' })).toBeNull();
+		expect((screen.getByRole('button', { name: 'Newer' }) as HTMLButtonElement).disabled).toBe(true);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+		expect(await screen.findByText('Entries 101–103')).toBeTruthy();
+		expect(requested().at(-1)).toBe('/Admin/Audit/?limit(100,201)');
+		expect((screen.getByRole('button', { name: 'Older' }) as HTMLButtonElement).disabled).toBe(true);
+
+		route.search = { table: 'Plan' };
+		rerender();
+		await waitFor(() => expect(requested().at(-1)).toBe('/Admin/Audit/?table=Plan&limit(0,101)'));
+	});
+});

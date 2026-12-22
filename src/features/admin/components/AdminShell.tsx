@@ -7,6 +7,7 @@ import {
 	BotIcon,
 	CreditCardIcon,
 	GlobeIcon,
+	HistoryIcon,
 	KeyRoundIcon,
 	LayersIcon,
 	ReceiptTextIcon,
@@ -47,6 +48,8 @@ const items: Array<
 		ssoAccountOnly: true,
 		needsPermissionsField: true,
 	},
+	// A central manager that predates staffPermissions predates the audit history too.
+	{ to: '/admin/audit', label: 'Audit', icon: HistoryIcon, permission: 'audit:read', needsPermissionsField: true },
 	// Reads the fleet through the org collection, so org:read is the gate that actually matters.
 	{ to: '/admin/billing', label: 'Billing', icon: CreditCardIcon, permission: 'org:read' },
 	// Gated on write, not read: every staff role can read Configuration, but the page is for editing it.

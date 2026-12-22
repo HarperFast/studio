@@ -39,6 +39,7 @@ describe('admin section routes', () => {
 		['/admin/api-token', '/api-token'],
 		['/admin/workflows', '/workflows'],
 		['/admin/workflows/wf-1', '/workflows/$workflowId'],
+		['/admin/audit', '/audit'],
 	])('%s resolves to its own route', (path, expectedId) => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
 	});
@@ -84,5 +85,44 @@ describe('monitoring muteCluster search param', () => {
 		['12345678901234567890', '12345678901234567890'],
 	])('?muteCluster=%s → %s', (value, expected) => {
 		expect(searchAt(`/admin/monitoring?muteCluster=${value}`)).toEqual({ muteCluster: expected });
+	});
+});
+
+describe('audit search params', () => {
+	const searchAt = (path: string) => {
+		const router = createRouter({
+			routeTree: rootRouteTree,
+			history: createMemoryHistory({ initialEntries: [path] }),
+			context: { queryClient: new QueryClient(), authentication: {} },
+			parseSearch,
+			stringifySearch,
+		});
+		return router.matchRoutes(router.state.location).at(-1)!.search;
+	};
+
+	it('keeps the filters a History link carries', () => {
+		expect(searchAt('/admin/audit?table=Plan&recordId=pln-1&action=UPDATE&from=2026-12-01')).toEqual({
+			table: 'Plan',
+			recordId: 'pln-1',
+			action: 'UPDATE',
+			from: '2026-12-01',
+		});
+	});
+
+	it('round-trips an id that reads as JSON through a link the router built', () => {
+		const router = createRouter({
+			routeTree: rootRouteTree,
+			history: createMemoryHistory({ initialEntries: ['/admin'] }),
+			context: { queryClient: new QueryClient(), authentication: {} },
+			parseSearch,
+			stringifySearch,
+		});
+		const href = router.buildLocation({ to: '/admin/audit', search: { recordId: '12345678901234567890' } }).href;
+		expect(searchAt(href)).toEqual({ recordId: '12345678901234567890' });
+	});
+
+	// The router merges the raw params under the validated ones, which is why the page validates them again.
+	it('reads a hand-typed numeric id back as the string it names', () => {
+		expect(searchAt('/admin/audit?recordId=42')).toMatchObject({ recordId: '42' });
 	});
 });
