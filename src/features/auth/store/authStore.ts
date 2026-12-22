@@ -397,9 +397,9 @@ class AuthStore {
 	): void {
 		if (user) {
 			if (!this.allConnections[id]?.user) {
-				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 				// A page mounted at the sign-out kept its reads past that sweep; they are inactive by now.
 				removeEntityQueries(queryClient, id);
+				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
 			this.holdSignInCluster(id, clusterId);
@@ -521,8 +521,8 @@ class AuthStore {
 	}
 
 	/**
-	 * Moves when a sign-in drops what was read before it (`removeEntityQueries`): one over no user, which always replaces
-	 * the entity's connection and so reaches the router.
+	 * Moves on a sign-in over no user, which drops the entity's reads (`removeEntityQueries`) and always replaces its
+	 * connection, so the router runs its loads again.
 	 */
 	public getSignInSweepGeneration(id: EntityIds): number {
 		return this.signInSweeps.get(id) ?? 0;

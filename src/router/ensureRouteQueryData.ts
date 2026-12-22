@@ -57,11 +57,16 @@ export async function ensureRouteQueryData<
 
 /** Whether the app or an entity the key names has signed out, or a sign-in swept what the key names, since this call. */
 function authChangeWatch(queryKey: QueryKey): () => boolean {
-	const keyIds = queryKey.filter((part) => typeof part === 'string');
-	const signOutIds = [OverallAppSignIn, ...keyIds];
-	const signOuts = signOutIds.map((id) => authStore.getSignOutGeneration(id));
-	const sweeps = keyIds.map((id) => authStore.getSignInSweepGeneration(id));
+	const appSignOut = authStore.getSignOutGeneration(OverallAppSignIn);
+	const entities: { id: string; signOut: number; sweep: number }[] = [];
+	for (const id of queryKey) {
+		if (typeof id === 'string') {
+			entities.push({ id, signOut: authStore.getSignOutGeneration(id), sweep: authStore.getSignInSweepGeneration(id) });
+		}
+	}
 	return () =>
-		signOutIds.some((id, index) => authStore.getSignOutGeneration(id) !== signOuts[index])
-		|| keyIds.some((id, index) => authStore.getSignInSweepGeneration(id) !== sweeps[index]);
+		authStore.getSignOutGeneration(OverallAppSignIn) !== appSignOut
+		|| entities.some(({ id, signOut, sweep }) =>
+			authStore.getSignOutGeneration(id) !== signOut || authStore.getSignInSweepGeneration(id) !== sweep
+		);
 }

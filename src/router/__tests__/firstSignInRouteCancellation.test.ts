@@ -54,6 +54,15 @@ async function openDeepLink() {
 		erroredMatches.push(...router.state.matches.filter((match) => match.status === 'error').map(({ error }) => error));
 	});
 	loadedAuthStore = authStore;
+	// Settles the app's own check first, so only the cluster's sign-in can invalidate the router mid-load.
+	await new Promise<void>((resolve) => {
+		const stop = authStore.listenToAllEntities((connection, id) => {
+			if (id === OverallAppSignIn && connection.user) {
+				stop?.();
+				resolve();
+			}
+		});
+	});
 	authStore.listenToAllEntities(() => void router.invalidate());
 	void router.load();
 	return { authStore, router, erroredMatches };
