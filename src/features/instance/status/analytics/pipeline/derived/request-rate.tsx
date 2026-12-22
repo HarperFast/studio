@@ -2,6 +2,7 @@ import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics'
 import { renderBucketMs } from '../../context/timePresets';
 import { PerPathRateRenderer } from '../../primitives/PerPathRateRenderer';
 import type { AnalyticsDataPoint, DerivedMetricSpec, Series, SeriesData, TimeRange } from '../../types/analytics';
+import { nodeName } from '../pipeline';
 import { placeRateRows } from '../ratePoints';
 
 const UNBOUNDED: TimeRange = { startTime: -Infinity, endTime: Infinity };
@@ -59,7 +60,6 @@ function requestRateSeries(
 	}));
 }
 
-/** Request rate per path, nodes summed. */
 export function recomputeRequestRate(
 	records: AnalyticsDataPoint[],
 	window: TimeRange,
@@ -78,7 +78,7 @@ function computeForRenderer(
 	const selected = selectedPath ? records.filter((r) => r.path === selectedPath) : records;
 	if (perNode && selectedPath) {
 		return {
-			series: requestRateSeries(selected, timeRange, (r) => (typeof r.node === 'string' ? r.node : '_no_node')),
+			series: requestRateSeries(selected, timeRange, (r) => nodeName(r)),
 		};
 	}
 	return { series: requestRateSeries(selected, timeRange, (_r, path) => path) };

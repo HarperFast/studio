@@ -178,6 +178,24 @@ describe('a point covering a series active in part of it', () => {
 		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([1500]);
 	});
 
+	it('takes nodes Harper names by number as separate nodes', () => {
+		const T = 1000 * MIN;
+		const row = (node: number): AnalyticsDataPoint => ({
+			id: T,
+			time: T,
+			node: node as unknown as string,
+			period: MIN,
+			bucketRows: 1,
+			fsWrite: 6000,
+			majorPageFault: 600,
+			voluntaryContextSwitches: 0,
+			involuntaryContextSwitches: 0,
+		});
+		const out = chart(resourceUsageSpec, placeBucketedRows([row(1), row(2)], MIN), around(T, MIN));
+		expect(ys(pointsOf(out, 'fsWrite'))).toEqual([200]);
+		expect(ys(pointsOf(out, 'majorPageFault'))).toEqual([10]);
+	});
+
 	it('keeps an over-packed bucket of one path from diluting another in a coarser point', () => {
 		// 1-minute buckets on a 2-minute lattice; the one for /a folded two rows.
 		const T = 1000 * 2 * MIN;
@@ -332,6 +350,21 @@ describe('request rate', () => {
 		const [series] = recomputeRequestRate(rows, around(T, MIN), []).series;
 		// GET 120 requests over its two rows' 2 minutes, POST 6 over 1 minute.
 		expect(ys(series.points)).toEqual([1.1]);
+	});
+
+	it('counts rows of one run that the series attributes cannot tell apart as one minute', () => {
+		const T = 1000 * HOUR;
+		const row = (time: number, port: number) => ({
+			time,
+			node: 'a',
+			path: '/dogs',
+			method: 'GET',
+			port,
+			count: 60,
+			period: MIN,
+		});
+		const [series] = recomputeRequestRate([row(T + 3, 80), row(T + 8, 443)], around(T, MIN), []).series;
+		expect(ys(series.points)).toEqual([2]);
 	});
 
 	it('counts methods written a few milliseconds apart as one minute', () => {

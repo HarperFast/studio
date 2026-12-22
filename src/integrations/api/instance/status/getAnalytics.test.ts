@@ -56,8 +56,7 @@ describe('getRawAnalytics row cap', () => {
 
 		expect(buckets(post)).toEqual([MIN, 2 * MIN]);
 		expect(rows).toHaveLength(MAX_ROWS / 2 + 1);
-		// The oldest bucket survives, placed at its start and stamped with the
-		// bucket it came back at, which a rate is taken over.
+		// The oldest bucket survives, placed at its start and stamped with its size.
 		expect(rows[0]).toMatchObject({ id: 0, time: 0, bucketMs: 2 * MIN });
 	});
 
