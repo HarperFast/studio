@@ -1,16 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const connection = vi.hoisted(() => ({ mode: 'direct' as 'direct' | 'proxy' }));
+const connection = vi.hoisted(() => ({ mode: 'direct' as 'direct' | 'proxy', token: 't' }));
 
 vi.mock('@/integrations/api/sse/resolveInstanceConnection', () => ({
 	resolveInstanceConnection: () => ({
 		url: 'https://host:9925/',
-		headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: 'Bearer t' },
+		headers: {
+			'Content-Type': 'application/json',
+			Accept: 'text/event-stream',
+			Authorization: `Bearer ${connection.token}`,
+		},
 		credentials: 'same-origin' as RequestCredentials,
 		mode: connection.mode,
 	}),
 }));
 
+import { authStore } from '@/features/auth/store/authStore';
 import {
 	ArchiveNotStreamedError,
 	downloadComponentArchive,
@@ -20,7 +25,9 @@ import {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	connection.mode = 'direct';
+	connection.token = 't';
 });
 
 const args = { connection: { id: 'clu-1' as const }, project: 'web', skipNodeModules: true };
@@ -136,7 +143,7 @@ describe('supportsStreamedPackage', () => {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** A streamed archive whose chunks the test sends, which errors as a real fetch body does when its request aborts. */
+// Errors as a real fetch body does when its request aborts.
 function streamedArchive(init: RequestInit) {
 	let source!: ReadableStreamDefaultController<Uint8Array>;
 	const cancel = vi.fn();
@@ -180,6 +187,7 @@ describe('downloadComponentArchive', () => {
 		const archive = await downloadComponentArchive(args);
 
 		expect(await archive?.text()).toBe('gzip-bytes');
+		expect(archive?.type).toBe('application/gzip');
 		const init = fetchMock.mock.calls[0][1] as RequestInit & { headers: Record<string, string> };
 		expect(JSON.parse(init.body as string)).toEqual({
 			operation: 'package_component',
@@ -189,6 +197,20 @@ describe('downloadComponentArchive', () => {
 		});
 		expect(init.headers.Accept).toBe('application/gzip, application/json');
 		expect(init.headers.Authorization).toBe('Bearer t');
+	});
+
+	it.each([
+		['Application/Gzip', 'archive'],
+		['Application/JSON; charset=utf-8', 'json'],
+	])('reads a %s content type case-insensitively', async (type, expected) => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { headers: { 'content-type': type } })));
+
+		const outcome = await downloadComponentArchive(args).then(
+			() => 'archive',
+			(caught: unknown) => caught instanceof ArchiveNotStreamedError ? 'json' : caught,
+		);
+
+		expect(outcome).toBe(expected);
 	});
 
 	it('writes the archive into the picked file and commits it', async () => {
@@ -216,8 +238,7 @@ describe('downloadComponentArchive', () => {
 		expect(createWritable).not.toHaveBeenCalled();
 	});
 
-	// A cluster address can reach a node older than the one whose version was read. Decoding its answer is what
-	// crashed the tab in #1591, and the modal showed no caution for it.
+	// A cluster address can reach a node older than the one whose version was read.
 	it('refuses to read a base64 JSON answer', async () => {
 		const response = new Response('{"payload":"…"}', { headers: { 'content-type': 'application/json' } });
 		const cancel = vi.spyOn(response.body!, 'cancel');
@@ -316,5 +337,64 @@ describe('downloadComponentArchive', () => {
 
 		await expect(downloadComponentArchive(args)).rejects.toThrow('needs a direct connection');
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('an expired operation token', () => {
+	const archiveResponse = () => new Response('gzip-bytes', { headers: { 'content-type': 'application/gzip' } });
+
+	it('is recovered once, and the request sent again with the new token', async () => {
+		vi.spyOn(authStore, 'getConnectionGeneration').mockReturnValue(3);
+		const recover = vi.spyOn(authStore, 'recoverExpiredOperationToken').mockImplementation(async () => {
+			connection.token = 'fresh';
+			return 'fresh';
+		});
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(new Response('token expired', { status: 403 }))
+			.mockResolvedValueOnce(archiveResponse());
+		vi.stubGlobal('fetch', fetchMock);
+
+		const archive = await downloadComponentArchive(args);
+
+		expect(await archive?.text()).toBe('gzip-bytes');
+		expect(recover).toHaveBeenCalledWith('clu-1');
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect((fetchMock.mock.calls[1][1] as { headers: Record<string, string> }).headers.Authorization).toBe(
+			'Bearer fresh',
+		);
+	});
+
+	it('is not recovered for a 403 that refuses the operation itself', async () => {
+		const recover = vi.spyOn(authStore, 'recoverExpiredOperationToken');
+		const fetchMock = vi.fn().mockResolvedValue(new Response('{"error":"Not permitted"}', { status: 403 }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(downloadComponentArchive(args)).rejects.toMatchObject({
+			name: 'HarperRefusalError',
+			message: 'Not permitted',
+		});
+		expect(recover).not.toHaveBeenCalled();
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it('is not replayed on a connection that changed while it was recovered', async () => {
+		vi.spyOn(authStore, 'getConnectionGeneration').mockReturnValueOnce(3).mockReturnValueOnce(3).mockReturnValue(4);
+		vi.spyOn(authStore, 'recoverExpiredOperationToken').mockResolvedValue('fresh');
+		const fetchMock = vi.fn().mockResolvedValueOnce(new Response('', { status: 401 })).mockResolvedValue(
+			archiveResponse(),
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(fetchComponentArchive(args)).rejects.toThrow("Harper couldn't package web (status 401).");
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it('rejects as before when no new token can be had', async () => {
+		vi.spyOn(authStore, 'recoverExpiredOperationToken').mockResolvedValue(null);
+		const fetchMock = vi.fn().mockResolvedValue(new Response('token expired', { status: 403 }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(downloadComponentArchive(args)).rejects.toMatchObject({ message: 'token expired' });
+		expect(fetchMock).toHaveBeenCalledOnce();
 	});
 });

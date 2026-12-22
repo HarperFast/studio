@@ -1,5 +1,7 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { HarperRefusalError, readResponseRefusal } from '@/integrations/api/readResponseRefusal';
+import { isDroppedTokenUserResponse, isExpiredTokenResponse } from '@/integrations/api/retryExpiredOperationToken';
 import {
 	ResolvedInstanceConnection,
 	resolveInstanceConnection,
@@ -73,12 +75,14 @@ interface ComponentArchiveParams {
 /** As long as the buffered `package_component` above is given, since a retry builds the whole archive again. */
 const ARCHIVE_TIMEOUT_MS = 300_000;
 
-async function requestArchive(
+type ArchiveRequest = Pick<ComponentArchiveParams, 'project' | 'skipNodeModules'>;
+
+function postArchiveRequest(
 	{ url, headers, credentials }: ResolvedInstanceConnection,
-	{ project, skipNodeModules }: Pick<ComponentArchiveParams, 'project' | 'skipNodeModules'>,
+	{ project, skipNodeModules }: ArchiveRequest,
 	signal: AbortSignal,
 ): Promise<Response> {
-	const response = await fetch(url, {
+	return fetch(url, {
 		method: 'POST',
 		// JSON too: offered only binary, Harper answers a refusal or the base64 shape with a bare 406 Not Acceptable.
 		headers: { ...headers, Accept: 'application/gzip, application/json' },
@@ -91,15 +95,55 @@ async function requestArchive(
 		}),
 		signal,
 	});
+}
+
+function parseRefusalBody(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+}
+
+/**
+ * The instance client's `curryRecoverExpiredOperationToken`, for `fetch`: a Bearer token Harper refuses as expired,
+ * or as a dropped user's, is recovered and the request sent once more, only on the connection it was sent under.
+ */
+async function requestArchive(
+	connection: ResolveInstanceConnectionParams,
+	resolved: ResolvedInstanceConnection,
+	archive: ArchiveRequest,
+	signal: AbortSignal,
+): Promise<Response> {
+	const id = connection.id ?? OverallAppSignIn;
+	const generation = authStore.getConnectionGeneration(id);
+	let response = await postArchiveRequest(resolved, archive, signal);
+	const token = resolved.headers.Authorization?.match(/^Bearer (.+)$/)?.[1];
+	if (token && (response.status === 401 || response.status === 403)) {
+		const refused = { status: response.status, data: parseRefusalBody(await response.clone().text().catch(() => '')) };
+		const recoverable = isExpiredTokenResponse(refused) || isDroppedTokenUserResponse(refused, token);
+		if (
+			recoverable
+			&& generation === authStore.getConnectionGeneration(id)
+			&& await authStore.recoverExpiredOperationToken(id)
+			&& generation === authStore.getConnectionGeneration(id)
+		) {
+			const renewed = resolveInstanceConnection(connection);
+			if (renewed.mode === 'direct') {
+				await response.body?.cancel().catch(() => {});
+				response = await postArchiveRequest(renewed, archive, signal);
+			}
+		}
+	}
 	if (!response.ok) {
 		const refusal = await readResponseRefusal(response);
-		throw new HarperRefusalError(refusal ?? `Harper couldn't package ${project} (status ${response.status}).`);
+		throw new HarperRefusalError(refusal ?? `Harper couldn't package ${archive.project} (status ${response.status}).`);
 	}
 	return response;
 }
 
 function contentType(response: Response): string {
-	return response.headers.get('content-type') ?? '';
+	return (response.headers.get('content-type') ?? '').toLowerCase();
 }
 
 /**
@@ -119,7 +163,7 @@ export async function fetchComponentArchive({
 	const deadline = timeoutSignal(ARCHIVE_TIMEOUT_MS);
 	const combined = anySignal([signal, deadline.signal]);
 	try {
-		const response = await requestArchive(resolved, { project, skipNodeModules }, combined.signal);
+		const response = await requestArchive(connection, resolved, { project, skipNodeModules }, combined.signal);
 		if (contentType(response).includes('application/json')) {
 			await response.body?.cancel().catch(() => {});
 			throw new ArchiveNotStreamedError(project);
@@ -131,20 +175,30 @@ export async function fetchComponentArchive({
 	}
 }
 
-/** Aborts once `ms` pass without a `touch`. */
+// `touch` runs per chunk, so it only stamps the time; the one timer re-arms itself for the time left.
 function idleTimeout(ms: number): { signal: AbortSignal; touch: () => void; cleanup: () => void } {
 	const controller = new AbortController();
+	let lastActivity = Date.now();
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const touch = () => {
-		clearTimeout(timer);
-		timer = setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+	const check = () => {
+		const idle = Date.now() - lastActivity;
+		if (idle >= ms) {
+			controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+		} else {
+			timer = setTimeout(check, ms - idle);
+		}
 	};
-	touch();
-	return { signal: controller.signal, touch, cleanup: () => clearTimeout(timer) };
+	timer = setTimeout(check, ms);
+	return {
+		signal: controller.signal,
+		touch: () => {
+			lastActivity = Date.now();
+		},
+		cleanup: () => clearTimeout(timer),
+	};
 }
 
 interface ComponentArchiveDownloadParams extends Omit<ComponentArchiveParams, 'signal'> {
-	/** Written as the archive arrives, and opened only once Harper has started sending one. */
 	file?: FileSystemFileHandle;
 }
 
@@ -152,8 +206,9 @@ interface ComponentArchiveDownloadParams extends Omit<ComponentArchiveParams, 's
  * Download `project`'s streamed archive into `file`, or as a Blob when there is none. The timeout is for a silence
  * rather than the whole download, which can run far longer than packaging alone.
  *
- * `file` is committed only once the whole archive is written: any failure aborts its writable, which leaves an
- * existing file as it was.
+ * `file` gets the archive whole or not at all: a failure aborts its writable before it commits. That keeps no earlier
+ * contents, because Chromium's save picker already created or emptied the file (`CreateAndTruncateFile` in
+ * `content/browser/file_system_access/file_system_access_manager_impl.cc`).
  */
 export async function downloadComponentArchive({
 	connection,
@@ -167,7 +222,7 @@ export async function downloadComponentArchive({
 	}
 	const idle = idleTimeout(ARCHIVE_TIMEOUT_MS);
 	try {
-		const response = await requestArchive(resolved, { project, skipNodeModules }, idle.signal);
+		const response = await requestArchive(connection, resolved, { project, skipNodeModules }, idle.signal);
 		const type = contentType(response);
 		if (type.includes('application/json')) {
 			await response.body?.cancel().catch(() => {});
@@ -187,7 +242,7 @@ export async function downloadComponentArchive({
 			}),
 		);
 		if (!file) {
-			return await new Response(body).blob();
+			return await new Response(body, { headers: { 'content-type': 'application/gzip' } }).blob();
 		}
 		let writable: FileSystemWritableFileStream;
 		try {
