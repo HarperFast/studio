@@ -72,7 +72,6 @@ export function getRawAnalyticsQueryOptions(params: GetRawAnalyticsParams) {
 	});
 }
 
-/** The window a getRawAnalyticsQueryOptions key asks for; null for any other key. */
 export function analyticsKeyWindow(queryKey: QueryKey): TimeRange | null {
 	const [prefix, , , startTime, endTime] = queryKey;
 	if (prefix !== ANALYTICS_QUERY_KEY_PREFIX || typeof startTime !== 'number' || typeof endTime !== 'number') {

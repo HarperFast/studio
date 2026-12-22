@@ -360,8 +360,7 @@ describe('useAnalyticsRecords', () => {
 		const DAY = 24 * HOUR;
 		const NOW = 60 * DAY;
 
-		/** Responses wait for `release()`; each is one row recording the width
-		 *  of the window it answers, so a test can tell whose rows it sees. */
+		/** `span` is the width of the window a row answers. */
 		function heldClient() {
 			const waiting: (() => void)[] = [];
 			const post = vi.fn((_url: string, body: { start_time: number; end_time: number }) =>
@@ -436,7 +435,6 @@ describe('useAnalyticsRecords', () => {
 		});
 
 		it('drops held rows once a second change makes the window too wide for them', async () => {
-			// 7 d rows held for a 1 h window; 30 d is more than twice 7 d, so
 			// React Query must not reuse the placeholder it computed for 1 h.
 			const { result, rerender } = await showing(7 * DAY);
 			rerender({ widthMs: HOUR });

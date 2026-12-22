@@ -59,10 +59,8 @@ const EMPTY: readonly AnalyticsDataPoint[] = Object.freeze([]);
  *  last 0.6%), so the panel shows its loading skeleton instead. */
 const MAX_PLACEHOLDER_WIDENING = 2;
 
-/** `placeholderData` for the window [startTime, endTime]: the rows of the last
- *  window that loaded, unless this one is more than MAX_PLACEHOLDER_WIDENING
- *  times wider. React Query reuses a placeholder for as long as the function
- *  passed is the same one, so each window needs its own. */
+/** React Query reuses a placeholder for as long as the function passed is the
+ *  same one, so each window needs its own. */
 function previousWindowRows(startTime: number, endTime: number) {
 	return (
 		previousRows: AnalyticsDataPoint[] | undefined,
