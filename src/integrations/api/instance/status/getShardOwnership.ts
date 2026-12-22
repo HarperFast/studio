@@ -37,7 +37,7 @@ export interface DatabaseSharding {
 		| { kind: 'installed'; version?: number; shards: ShardOwnership[]; nodesOwningNoSlots: string[] };
 }
 
-export interface ShardingReport {
+interface ShardingReport {
 	/** `node_name`: every list here is that one node's view. */
 	nodeName: string | null;
 	databases: DatabaseSharding[];
@@ -62,7 +62,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isText(value: unknown): value is string {
-	return typeof value === 'string' && value !== '';
+	return typeof value === 'string' && value.trim() !== '';
 }
 
 function isTextArray(value: unknown): value is string[] {

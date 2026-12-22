@@ -142,6 +142,7 @@ describe('readSharding', () => {
 	it.each([
 		['owners that are not names', { shards: [{ shard: 0, slots: 5, owners: ['node-a', 5] }] }],
 		['an owner with an empty name', { shards: [{ shard: 0, slots: 5, owners: [''] }] }],
+		['an owner with a blank name', { shards: [{ shard: 0, slots: 5, owners: [' '] }] }],
 		['owners missing', { shards: [{ shard: 0, slots: 5 }] }],
 		['a shard without a slot count', { shards: [{ shard: 0, slots: 'many', owners: [] }] }],
 		['a shard that isn’t an object', { shards: [null] }],
@@ -181,16 +182,16 @@ describe('readSharding', () => {
 		expect(readSharding(null)).toEqual({ nodeName: null, databases: [] });
 	});
 
-	it('drops empty strings, which would render as blank text', () => {
+	it('drops empty and blank strings, which would render as blank text', () => {
 		const report = readSharding({
-			node_name: '',
+			node_name: ' ',
 			sharding: {
 				orders: {
 					...ORDERS,
 					state: '',
-					errors: ['', 'real error'],
-					recovery: { phase: '' },
-					waitingOrigins: [{ origin: '' }, { origin: 'node-b', missingSource: '' }],
+					errors: ['', ' ', 'real error'],
+					recovery: { phase: '\t' },
+					waitingOrigins: [{ origin: '' }, { origin: 'node-b', missingSource: ' ' }],
 				},
 			},
 		});
