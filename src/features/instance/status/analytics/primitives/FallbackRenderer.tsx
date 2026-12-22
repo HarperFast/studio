@@ -9,7 +9,7 @@ const RESERVED_FIELDS = new Set([
 	'id',
 	'period',
 	'metric',
-	// Bucketing metadata getRawAnalytics adds to rows Harper bucketed.
+	// Bucketing metadata on the rows Harper bucketed.
 	'bucketRows',
 	'bucketMs',
 	// Dimensional / metadata fields that should not be rendered as numeric
