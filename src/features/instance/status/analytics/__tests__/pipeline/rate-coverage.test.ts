@@ -61,7 +61,6 @@ const storedRow = (time: number, bytes: number, node = 'a', path = '/a'): Analyt
 describe('a point covering a series active in part of it', () => {
 	it('reads the issue example as 2 B/s, not 3: two paths in a 2-minute bucket', () => {
 		// Path A sends 120 B in the first minute only; path B 60 B in each minute.
-		// 240 B over 120 s.
 		const T = 1000 * 2 * MIN;
 		const rows = placeBucketedRows([
 			bucketRow(T, { path: '/a', bytesPerRow: 120, bucketRows: 1, time: T + 1000 }),
@@ -195,7 +194,6 @@ describe('a point covering a series active in part of it', () => {
 	});
 
 	it('keeps an over-packed bucket of one path from diluting another in a coarser point', () => {
-		// 1-minute buckets on a 2-minute lattice; the one for /a folded two rows.
 		const T = 1000 * 2 * MIN;
 		const rows = placeBucketedRows([
 			bucketRow(T - MIN, { path: '/a', bytesPerRow: 60_000, bucketRows: 2 }),
@@ -205,8 +203,6 @@ describe('a point covering a series active in part of it', () => {
 	});
 
 	it('takes a rate field over only the rows that carry it', () => {
-		// Two 1-minute buckets, each folding two rows, in one 2-minute point; only
-		// the second has a disk-write figure.
 		const T = 1000 * 2 * MIN;
 		const row = (bucket: number, fsWrite?: number): AnalyticsDataPoint => ({
 			id: bucket,

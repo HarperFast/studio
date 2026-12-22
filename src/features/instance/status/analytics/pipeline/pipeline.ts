@@ -220,6 +220,7 @@ function rateValues(
 	placement: RatePlacementOptions,
 	include: (record: AnalyticsDataPoint) => boolean,
 ): { x: Float64Array; values: Float64Array } {
+	const amounts = new Float64Array(records.length);
 	const { x, durationMs } = placeRateRows(
 		records,
 		(i) => {
@@ -227,7 +228,9 @@ function rateValues(
 			const time = resolvedTimes[i];
 			if (time === null || !include(r)) { return null; }
 			const raw = fieldValue(fieldSpec, r);
-			return raw === null || !Number.isFinite(raw) ? null : time;
+			if (raw === null || !Number.isFinite(raw)) { return null; }
+			amounts[i] = raw * foldedRowCount(r);
+			return time;
 		},
 		(r) => resolvePeriod(spec, r),
 		placement,
@@ -235,8 +238,7 @@ function rateValues(
 	const transform = fieldSpec.transform ?? { kind: 'raw' };
 	for (let i = 0; i < records.length; i++) {
 		if (Number.isNaN(durationMs[i])) { continue; }
-		const amount = fieldValue(fieldSpec, records[i])! * foldedRowCount(records[i]);
-		durationMs[i] = runTransform(transform, amount, durationMs[i]) ?? Number.NaN;
+		durationMs[i] = runTransform(transform, amounts[i], durationMs[i]) ?? Number.NaN;
 	}
 	return { x, values: durationMs };
 }
