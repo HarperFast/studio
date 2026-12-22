@@ -26,11 +26,11 @@ const organization = (clusters: Array<{ id: string; name: string; status?: strin
 	clusters,
 });
 
-function renderModal(client = new QueryClient(), onConfirm = vi.fn()) {
+function renderModal(client = new QueryClient(), onConfirm = vi.fn(), organizationId = ORG) {
 	render(
 		<QueryClientProvider client={client}>
 			<DeleteOrganizationModal
-				organizationId={ORG}
+				organizationId={organizationId}
 				organizationName="Acme"
 				onClose={vi.fn()}
 				onConfirm={onConfirm}
@@ -133,6 +133,14 @@ describe(DeleteOrganizationModal, () => {
 	it('leaves the delete to central manager while offline, rather than checking forever', () => {
 		onlineManager.setOnline(false);
 		renderModal();
+
+		expect(get).not.toHaveBeenCalled();
+		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();
+		expect(deleteButton().disabled).toBe(false);
+	});
+
+	it('does not check forever for an organization id it cannot read', () => {
+		renderModal(new QueryClient(), vi.fn(), 'undefined');
 
 		expect(get).not.toHaveBeenCalled();
 		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();

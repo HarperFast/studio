@@ -25,6 +25,7 @@ export function DeleteOrganizationModal({ organizationId, organizationName, onCl
 	pending: boolean;
 }) {
 	const [openedAt] = useState(Date.now);
+	const readable = isValidOrganizationId(organizationId);
 	const { data, isError, fetchStatus } = useQuery({
 		...getOrganizationQueryOptions(organizationId),
 		// Its own key: the shared entry's cached data, or a request already in flight when this opened, may predate a
@@ -32,12 +33,12 @@ export function DeleteOrganizationModal({ organizationId, organizationName, onCl
 		queryKey: [organizationId, 'delete-check', String(openedAt)],
 		gcTime: 0,
 		// Paused while the delete runs: a poll landing after it would read a deleted organization.
-		enabled: !pending && isValidOrganizationId(organizationId),
+		enabled: !pending && readable,
 	});
 	const checked = !!data;
-	// A read that failed, or that is paused offline, doesn't hold the delete: central manager still refuses it, and its
-	// refusal says why.
-	const readFailed = !checked && (isError || fetchStatus === 'paused');
+	// A read that failed, is paused offline, or can't be made doesn't hold the delete: central manager still refuses it,
+	// and its refusal says why.
+	const readFailed = !checked && (!readable || isError || fetchStatus === 'paused');
 	const blockers = checked ? clustersBlockingDelete(data.clusters) : [];
 
 	const confirmBlockedBy = !checked && !readFailed
