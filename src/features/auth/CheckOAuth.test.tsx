@@ -514,6 +514,32 @@ describe('CheckOAuth after the page is left', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 		consoleDebug.mockRestore();
 	});
+
+	it('redeems a different code a later visit brings, and a visit after that waits for the newest redeem', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValueOnce('code-1').mockReturnValueOnce('code-2');
+		const first = deferred<undefined>();
+		const second = deferred<undefined>();
+		redeemOAuthHandoff.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		fetchCurrentUser.mockResolvedValue(user);
+		const firstVisit = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+		firstVisit.unmount();
+		const secondVisit = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenLastCalledWith('code-2'));
+		secondVisit.unmount();
+
+		first.resolve(undefined);
+		await settle();
+		render(<CheckOAuth />);
+		await settle();
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+
+		second.resolve(undefined);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(2);
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe('CheckOAuth under StrictMode', () => {

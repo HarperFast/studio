@@ -13,11 +13,11 @@ import { useCompleteCloudSignIn } from './hooks/useCloudSignIn';
 import { redeemOAuthHandoff } from './redeemOAuthHandoff';
 
 /**
- * The handoff redeem in flight. It outlives a check whose page was left, and the code is already gone from the URL, so
- * a later visit's check waits for the session it makes. A code is single-use, so a check whose URL still holds one (its
- * clear threw) waits for the redeem in flight rather than presenting the code again.
+ * The latest handoff redeem, and its code. It outlives a check whose page was left, and the code is already gone from
+ * the URL, so a later visit's check waits for the session it makes. A code is single-use, so a check whose URL still
+ * holds the same one (its clear threw) waits for that redeem rather than presenting it again.
  */
-let redeeming: Promise<void> | null = null;
+let redeeming: { code: string; done: Promise<void> } | null = null;
 
 export function CheckOAuth() {
 	const navigate = useNavigate();
@@ -69,14 +69,19 @@ export function CheckOAuth() {
 				} catch (error) {
 					console.debug('Failed to clear the OAuth handoff code from the URL, carrying on:', error);
 				}
-				redeeming ??= redeemOAuthHandoff(handoffCode).catch((error) => {
-					console.debug('OAuth sign-in handoff failed, checking for a session anyway:', error);
-				}).finally(() => {
-					redeeming = null;
-				});
+				if (redeeming?.code !== handoffCode) {
+					const done: Promise<void> = redeemOAuthHandoff(handoffCode).catch((error) => {
+						console.debug('OAuth sign-in handoff failed, checking for a session anyway:', error);
+					}).finally(() => {
+						if (redeeming?.done === done) {
+							redeeming = null;
+						}
+					});
+					redeeming = { code: handoffCode, done };
+				}
 			}
 			if (redeeming) {
-				await redeeming;
+				await redeeming.done;
 				if (!stillCurrent()) {
 					return;
 				}
