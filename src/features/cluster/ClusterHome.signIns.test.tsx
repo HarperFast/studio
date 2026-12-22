@@ -44,7 +44,7 @@ vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 }));
 
 // Fresh modules, because the store reads the remembered sign-in from storage when it is built.
-async function renderOverview(status: string) {
+async function renderOverview(status: string, { resetModules = true } = {}) {
 	cluster = {
 		id: 'clu-1',
 		name: 'prod-east',
@@ -53,7 +53,9 @@ async function renderOverview(status: string) {
 		instances: [{ id: 'ins-1' }],
 		status,
 	} as Cluster;
-	vi.resetModules();
+	if (resetModules) {
+		vi.resetModules();
+	}
 	const { ClusterHome } = await import('./ClusterHome');
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(['clu-1'], cluster);
@@ -95,6 +97,36 @@ describe('the overview of a cluster with a remembered sign-in', () => {
 	});
 });
 
+describe("the overview's sign-out", () => {
+	it('posts no logout for a cluster reached through the Fabric Connect proxy, and still disconnects it (#1974)', async () => {
+		vi.resetModules();
+		const { authStore } = await import('@/features/auth/store/authStore');
+		authStore.flagForFabricConnect('clu-1', true);
+		await renderOverview('RUNNING', { resetModules: false });
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }));
+
+		expect(await screen.findByRole('button', { name: 'Direct sign-in' })).toBeTruthy();
+		expect(onInstanceLogoutSubmit).not.toHaveBeenCalled();
+		expect(authStore.checkForFabricConnect('clu-1')).toBe(false);
+		expect(authStore.getConnectionById('clu-1').user).toBeNull();
+		expect(storedSignInMarkers()['clu-1']).toBeUndefined();
+	});
+
+	it('still logs a direct sign-in out of the cluster', async () => {
+		onInstanceLogoutSubmit.mockResolvedValue({ message: 'Logout successful' });
+		await renderOverview('RUNNING');
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Direct sign out' }));
+
+		expect(await screen.findByRole('button', { name: 'Direct sign-in' })).toBeTruthy();
+		expect(onInstanceLogoutSubmit).toHaveBeenCalledTimes(1);
+		expect(onInstanceLogoutSubmit).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'clu-1' }));
+		expect(onInstanceLogoutSubmit.mock.calls[0][0].instanceClient.defaults.baseURL)
+			.toBe('https://clu-1.example.com:9925/');
+	});
+});
+
 describe('the self-hosted overview', () => {
 	it('signs out of an instance central manager now lists without an address (#2021)', async () => {
 		seedSignInMarkers({ 'ins-1': 'https://node-1.example.com:9925/' });
@@ -128,5 +160,35 @@ describe('the self-hosted overview', () => {
 		expect(authStore.getConnectionById('ins-1').user).toBeNull();
 		expect(storedSignInMarkers()['ins-1']).toBeUndefined();
 		expect(authStore.checkForBasicAuth('ins-1')).toBeUndefined();
+	});
+
+	it('posts no logout for an instance reached through the Fabric Connect proxy, and still signs it out (#1974)', async () => {
+		seedSignInMarkers({ 'ins-1': 'https://node-1.example.com:9925/' });
+		cluster = {
+			id: 'clu-1',
+			name: 'on-prem',
+			organizationId: 'org-1',
+			status: 'RUNNING',
+			plans: [{ planId: 'self-hosted-free' }],
+			instances: [{ id: 'ins-1', name: 'node-1', status: 'RUNNING', instanceFqdn: 'node-1.example.com' }],
+		} as Cluster;
+		vi.resetModules();
+		const { authStore } = await import('@/features/auth/store/authStore');
+		authStore.flagForFabricConnect('ins-1', true);
+		const { ClusterHome } = await import('./ClusterHome');
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(['clu-1'], cluster);
+		render(
+			<QueryClientProvider client={client}>
+				<ClusterHome />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Direct sign out' }));
+
+		expect(await screen.findByRole('button', { name: 'Direct sign-in' })).toBeTruthy();
+		expect(onInstanceLogoutSubmit).not.toHaveBeenCalled();
+		expect(authStore.checkForFabricConnect('ins-1')).toBe(false);
+		expect(storedSignInMarkers()['ins-1']).toBeUndefined();
 	});
 });

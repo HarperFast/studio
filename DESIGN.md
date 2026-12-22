@@ -239,18 +239,20 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   an expired session — and let still-mounted pages rebuild their queries after the sign-out's cache clear and fetch
   again on the dead session. The guard redirects every signed-out dashboard load, so the spinner only covers the moment
   before it does (`endedSessionRouteFailures.test.tsx`, HarperFast/studio#1546).
-- **App sign-out, cluster removal and a cluster's Direct Sign Out post `logout` only to an instance that holds a
-  credential of the user's.** `buildLogoutClient`, shared by the app sign-out sweep and by `signOutEntities` (cluster
-  removal, and the cluster card's Direct Sign Out for the cluster's members), returns no client for a sign-in that
-  `connectsThroughProxy` (the Disconnect button and `signOutOfInstance` still post one, HarperFast/studio#1974): the
-  central manager hands a proxied operation to the host manager, which calls the instance over its socket with no
-  cookie or token, so Harper's `logout` has no session of the user's to end and answers 500 (RUM: 16 of 24 proxied
-  logouts at app sign-out in the 30 days to 2026-10-15, each a round trip `/Logout/` waited on). The Fabric Connect
+- **No sign-out posts `logout` through the Fabric Connect proxy.** `buildLogoutClient`, shared by the app sign-out
+  sweep, `signOutEntities` (cluster removal, and the cluster card's Direct Sign Out for the cluster's members) and
+  `logOutUnlessProxied` (the cluster overview's Disconnect and Direct sign out, an instance's Direct Sign Out), returns
+  no client for a sign-in that `connectsThroughProxy`: the central manager hands a proxied operation to the host
+  manager, which calls the instance over its socket with no cookie or token, so Harper's `logout` has no session of
+  the user's to end and answers 500 (RUM: 16 of 24 proxied logouts at app sign-out in the 30 days to 2026-10-15, each
+  a round trip `/Logout/` waited on). The Fabric Connect
   flag outlives the tab while the direct token does not, so a second tab sees another tab's direct sign-in as proxied
   and would post the same doomed logout. On app sign-out the central-manager `/Logout/` ends the only session that
-  path has; on the other two there was never one to end. Direct, basic-auth
-  and cookie sign-ins still get their `logout` on every path (`signOutFromPotentiallyAuthenticatedInstances.test.ts`,
-  `signOutEntities.test.ts`, `ClusterCard.signOut.test.tsx`). The card must not only forget a member: that erases the
+  path has; on the others there was never one to end. An instance's Direct Sign Out uses that instance's own
+  connection, never the page's: on the cluster's pages that is the cluster's, whose credential or proxy can't end the
+  instance's session (HarperFast/studio#1974). Direct, basic-auth and cookie sign-ins still get their `logout` on every
+  path (`signOutFromPotentiallyAuthenticatedInstances.test.ts`, `signOutEntities.test.ts`, `ClusterCard.signOut.test.tsx`,
+  `ClusterHome.signIns.test.tsx`, `InstanceLogInCell.test.tsx`). The card must not only forget a member: that erases the
   marker app sign-out would log out, and nothing else reaches the member (HarperFast/studio#2185). A stored Basic
   Auth credential goes only to the URL it was entered for, which the sign-in stores with it; the logout to any other
   URL the entity is marked at carries that host's cookies instead (`crossTabMarkers.test.ts`, HarperFast/studio#1971).
