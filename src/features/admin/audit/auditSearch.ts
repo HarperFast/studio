@@ -24,10 +24,8 @@ export function isUtcDay(value: unknown): value is string {
 	return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
 }
 
-// The router parses each search value as JSON, so `?recordId=42` arrives as a number.
 function filterText(value: unknown): string | undefined {
-	const raw = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
-	return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+	return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 export function validateAuditSearch(search: Record<string, unknown>): AuditSearch {

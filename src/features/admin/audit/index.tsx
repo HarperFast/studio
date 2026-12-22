@@ -13,7 +13,9 @@ import {
 	validateAuditSearch,
 } from '@/features/admin/audit/auditSearch';
 import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
+import { adminRedirectFor } from '@/features/admin/components/AdminShell';
 import { Timestamp } from '@/features/admin/workflows/components/WorkflowBits';
+import { useCloudAuth } from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
@@ -32,24 +34,25 @@ function ActionBadge({ action }: { action: string }) {
 	return <Badge variant={ACTION_BADGE[action as AuditAction] ?? 'outline'}>{action}</Badge>;
 }
 
-/** The admin page a record's id opens, for the tables that have one. */
-function recordLink(table: string | null, recordId: string): ReactNode {
+function RecordId({ table, recordId }: { table: string | null; recordId: string }): ReactNode {
+	const { user } = useCloudAuth();
 	const className = 'underline underline-offset-2';
-	switch (table) {
-		case 'User':
-		case 'hdb_user':
-			return <Link to="/admin/users/$userId" params={{ userId: recordId }} className={className}>{recordId}</Link>;
-		case 'Workflow':
-			return (
-				<Link to="/admin/workflows/$workflowId" params={{ workflowId: recordId }} className={className}>
-					{recordId}
-				</Link>
-			);
-		case 'AgentRun':
-			return <Link to="/admin/agent/$runId" params={{ runId: recordId }} className={className}>{recordId}</Link>;
-		default:
-			return recordId;
+	// Linked only where the viewer may open the page; the admin guard would bounce them, filters lost.
+	const opens = (path: string) => adminRedirectFor(user, path) === null;
+	if ((table === 'User' || table === 'hdb_user') && opens('/admin/users')) {
+		return <Link to="/admin/users/$userId" params={{ userId: recordId }} className={className}>{recordId}</Link>;
 	}
+	if (table === 'Workflow' && opens('/admin/workflows')) {
+		return (
+			<Link to="/admin/workflows/$workflowId" params={{ workflowId: recordId }} className={className}>
+				{recordId}
+			</Link>
+		);
+	}
+	if (table === 'AgentRun' && opens('/admin/agent')) {
+		return <Link to="/admin/agent/$runId" params={{ runId: recordId }} className={className}>{recordId}</Link>;
+	}
+	return recordId;
 }
 
 function ChangeValue({ present, value }: { present: boolean; value: unknown }) {
@@ -174,7 +177,11 @@ function AuditTable({ rows }: { rows: AuditRow[] }) {
 									</TableCell>
 									<TableCell>
 										{row.table && <div>{row.table}</div>}
-										{row.recordId && <div className="mt-1 font-mono">{recordLink(row.table, row.recordId)}</div>}
+										{row.recordId && (
+											<div className="mt-1 font-mono">
+												<RecordId table={row.table} recordId={row.recordId} />
+											</div>
+										)}
 										{!row.table && !row.recordId && <span className="text-muted-foreground">—</span>}
 									</TableCell>
 								</TableRow>
@@ -223,6 +230,13 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 		onApply(next);
 	};
 
+	// The form remounts when the URL's filters change, but clearing an unfiltered page leaves the URL as it was.
+	const clear = () => {
+		setDraft({});
+		setProblem(null);
+		onApply({});
+	};
+
 	return (
 		<form
 			onSubmit={submit}
@@ -265,7 +279,7 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 				</label>
 				<div className="flex items-end gap-2">
 					<Button type="submit" size="sm">Apply</Button>
-					<Button type="button" size="sm" variant="outline" onClick={() => onApply({})}>Clear</Button>
+					<Button type="button" size="sm" variant="outline" onClick={clear}>Clear</Button>
 				</div>
 			</div>
 			{problem && <p role="alert" className="mt-3 text-sm text-destructive">{problem}</p>}
@@ -273,7 +287,6 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 	);
 }
 
-/** Staff write history from central manager; AdminShell gates it on audit:read. */
 export function AuditAdminIndex() {
 	// Validated again: the router keeps unknown and invalid params beside the ones the route validated.
 	const search = validateAuditSearch(useSearch({ strict: false }) as Record<string, unknown>);
@@ -285,7 +298,9 @@ export function AuditAdminIndex() {
 		setPagedKey(searchKey);
 		setStart(0);
 	}
-	const { data, error, isLoading } = useQuery(auditPageQueryOptions(search, start));
+	// This render still holds the old page; asking for it under the new filters would cache a page nobody reads.
+	const pageStart = pagedKey === searchKey ? start : 0;
+	const { data, error, isLoading } = useQuery(auditPageQueryOptions(search, pageStart));
 	const rows = data?.rows ?? [];
 
 	return (

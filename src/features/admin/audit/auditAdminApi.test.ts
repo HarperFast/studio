@@ -27,12 +27,15 @@ describe('auditQueryString', () => {
 		expect(auditQueryString({ userId: 'usr-1', endpoint: 'Admin/Plan', action: 'DELETE', table: 'Plan' }, 0))
 			.toBe('userId=usr-1&endpoint=Admin%2FPlan&table=Plan&action=DELETE&limit(0,101)');
 		expect(auditQueryString({ recordId: 'a&b=c|d' }, 0)).toBe('recordId=a%26b%3Dc%7Cd&limit(0,101)');
+		// Harper reads a bare `=!` as an operator.
+		expect(auditQueryString({ recordId: '!abc' }, 0)).toBe('recordId=%21abc&limit(0,101)');
 	});
 
 	it('bounds the day range as whole UTC days, the last one included', () => {
 		expect(auditQueryString({ from: '2026-10-01', to: '2026-10-31' }, 0))
 			.toBe('createdAt=ge=2026-10-01&createdAt=lt=2026-11-01&limit(0,101)');
 		expect(auditQueryString({ to: '2026-12-31' }, 0)).toBe('createdAt=lt=2027-01-01&limit(0,101)');
+		expect(auditQueryString({ to: '9999-12-31' }, 0)).toBe('limit(0,101)');
 	});
 
 	it('never sends a colon in a comparison value, which Harper would read as a type prefix', () => {

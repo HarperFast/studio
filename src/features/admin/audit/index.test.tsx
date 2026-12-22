@@ -1,17 +1,27 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, navigate, route } = vi.hoisted(() => ({
+const { auth, get, navigate, route } = vi.hoisted(() => ({
+	auth: { user: null as unknown },
 	get: vi.fn(),
 	navigate: vi.fn(),
 	route: { search: {} as Record<string, unknown> },
 }));
 
+const ADMIN = {
+	fabricRole: 'fabric_admin',
+	staffPermissions: ['audit:read', 'user:status', 'user:read', 'cluster:read', 'workflow:read', 'agent:read'],
+};
+
 vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
+vi.mock('@/hooks/useAuth', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
+	useCloudAuth: () => ({ isLoading: false, user: auth.user }),
+}));
 vi.mock('@tanstack/react-router', () => ({
 	Link: ({ to, params, children }: { to: string; params?: Record<string, string>; children: React.ReactNode }) => (
 		<a href={Object.entries(params ?? {}).reduce((href, [name, value]) => href.replace(`$${name}`, value), to)}>
@@ -104,6 +114,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+	auth.user = ADMIN;
 	route.search = {};
 	answer = async () => ({ data: ENTRIES });
 	get.mockReset();
@@ -159,6 +170,14 @@ describe('AuditAdminIndex — list', () => {
 		expect(screen.getByRole('link', { name: 'usr-target' }).getAttribute('href')).toBe('/admin/users/usr-target');
 		expect(screen.queryByRole('link', { name: 'pln-1' })).toBeNull();
 		expect(screen.getByText('pln-1')).toBeTruthy();
+	});
+
+	it('leaves a record id unlinked when the viewer cannot open its page', async () => {
+		auth.user = { fabricRole: 'fabric_readonly', staffPermissions: ['audit:read'] };
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		expect(screen.queryByRole('link', { name: 'usr-target' })).toBeNull();
+		expect(screen.getByText('usr-target')).toBeTruthy();
 	});
 
 	it('names the missing permission when central manager refuses', async () => {
@@ -292,6 +311,17 @@ describe('AuditAdminIndex — filters', () => {
 		expect(navigate).toHaveBeenCalledWith({ to: '.', search: {} });
 	});
 
+	it('clears what was typed and its alert on a page with no filters applied', async () => {
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		fireEvent.change(screen.getByLabelText('Staff member'), { target: { value: 'someone@example.com' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(screen.getByRole('alert')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+		expect((screen.getByLabelText('Staff member') as HTMLInputElement).value).toBe('');
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
 	it('shows filters that arrive by a link while the page is open', async () => {
 		const { rerender } = renderPage();
 		await screen.findByText('Admin/Plan');
@@ -324,5 +354,35 @@ describe('AuditAdminIndex — paging', () => {
 		route.search = { table: 'Plan' };
 		rerender();
 		await waitFor(() => expect(requested().at(-1)).toBe('/Admin/Audit/?table=Plan&limit(0,101)'));
+	});
+
+	it('holds an open page still when the window regains focus, and reads afresh when reopened', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const other = vi.fn(async () => 'other');
+		// Proves a focus refetch fires in this setup at all.
+		function Other() {
+			useQuery({ queryKey: ['other'], queryFn: other });
+			return null;
+		}
+		const tree = () => (
+			<QueryClientProvider client={client}>
+				<Other />
+				<AuditAdminIndex />
+			</QueryClientProvider>
+		);
+		const view = render(tree());
+		await screen.findByText('Admin/Plan');
+		await waitFor(() => expect(other).toHaveBeenCalledTimes(1));
+		act(() => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+		});
+		await waitFor(() => expect(other).toHaveBeenCalledTimes(2));
+		expect(requested()).toHaveLength(1);
+		focusManager.setFocused(undefined);
+
+		view.unmount();
+		render(tree());
+		await waitFor(() => expect(requested()).toHaveLength(2));
 	});
 });

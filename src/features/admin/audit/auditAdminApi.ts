@@ -12,7 +12,6 @@ export interface AuditRow {
 	id: string;
 	createdAt: string;
 	userId: string;
-	/** Set when the write was made with a staff API token. */
 	apiTokenId?: string | null;
 	endpoint: string;
 	action: AuditAction | string;
@@ -25,10 +24,11 @@ export interface AuditRow {
 /** Central manager answers 100 rows when asked for none and at most 500. */
 export const AUDIT_PAGE_SIZE = 100;
 
-function dayAfter(day: string): string {
+// Past year 9999 a date needs a six-digit year, and no entry is that new.
+function dayAfter(day: string): string | undefined {
 	const date = new Date(`${day}T00:00:00.000Z`);
 	date.setUTCDate(date.getUTCDate() + 1);
-	return date.toISOString().slice(0, 10);
+	return date.getUTCFullYear() > 9999 ? undefined : date.toISOString().slice(0, 10);
 }
 
 /**
@@ -39,11 +39,13 @@ export function auditQueryString(filters: AuditSearch, start: number, pageSize =
 	const params: string[] = [];
 	for (const name of AUDIT_TEXT_FILTERS) {
 		const value = filters[name]?.trim();
-		if (value) { params.push(`${name}=${encodeURIComponent(value)}`); }
+		// Harper reads `=!` as an operator, so a value starting with `!` has to arrive encoded.
+		if (value) { params.push(`${name}=${encodeURIComponent(value).replaceAll('!', '%21')}`); }
 	}
 	if (filters.action) { params.push(`action=${filters.action}`); }
 	if (filters.from) { params.push(`createdAt=ge=${filters.from}`); }
-	if (filters.to) { params.push(`createdAt=lt=${dayAfter(filters.to)}`); }
+	const before = filters.to && dayAfter(filters.to);
+	if (before) { params.push(`createdAt=lt=${before}`); }
 	params.push(`limit(${start},${start + pageSize + 1})`);
 	return params.join('&');
 }
@@ -63,11 +65,16 @@ export async function getAuditPage(filters: AuditSearch, start: number): Promise
 	return { rows: rows.slice(0, AUDIT_PAGE_SIZE), hasNext: data.length > AUDIT_PAGE_SIZE };
 }
 
-/** Read once per filter and page: the history only grows, and live updates are out of scope (#1999). */
+/**
+ * An open page never refetches: offsets count from the newest entry, so a refetch after new writes would shift the rows
+ * under the reader. Opening the page again reads afresh.
+ */
 export function auditPageQueryOptions(filters: AuditSearch, start = 0) {
 	return queryOptions({
 		queryKey: ['fabric-admin', 'audit', filters, start],
 		queryFn: () => getAuditPage(filters, start),
+		staleTime: Infinity,
+		refetchOnMount: 'always',
 		retry: false,
 		meta: { quietErrors: true },
 	});

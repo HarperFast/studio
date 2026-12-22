@@ -24,6 +24,10 @@ describe('isCredentialName', () => {
 		'Authorization',
 		'cookie',
 		'passphrase',
+		'token_pat',
+		'cookieSid',
+		'secretFormat',
+		'APIToken',
 	])('%s holds a credential', (name) => {
 		expect(isCredentialName(name)).toBe(true);
 	});
@@ -34,6 +38,11 @@ describe('isCredentialName', () => {
 		'expiresAt',
 		'revokedAt',
 		'passwordResetAt',
+		'apiTokenID',
+		'tokenExpiresAt',
+		'tokenCount',
+		'maxTokens',
+		'PASSWORD_MIN_LENGTH',
 		'priceUsd',
 		'HOST_SSH_KEYS',
 		'AGENT_SLACK_CONFIDENCE_FLOOR',
@@ -69,6 +78,10 @@ describe('hideCredentials', () => {
 			maxTokens: 4096,
 			token: null,
 		});
+	});
+
+	it('hides a credential that happens to be a number', () => {
+		expect(hideCredentials({ apiKey: 123456, port: 9925 })).toEqual({ apiKey: HIDDEN, port: 9925 });
 	});
 });
 
@@ -126,5 +139,16 @@ describe('changeRows', () => {
 			changeRows({ table: 'Configuration', recordId: 'TRIAL_DURATION_DAYS', from: { value: 14 }, to: { value: 30 } }),
 		)
 			.toEqual([{ attribute: 'value', before: 14, after: 30 }]);
+		expect(changeRows({ ...secretKey, from: null, to: 'sk_raw' })).toEqual([{ attribute: WHOLE_VALUE, after: HIDDEN }]);
+		expect(changeRows({ ...secretKey, from: { value: null }, to: { value: 'sk_new' } })).toEqual([
+			{ attribute: 'value', before: null, after: HIDDEN },
+		]);
+	});
+
+	it('reads only the attributes an entry carries, never inherited ones', () => {
+		expect(changeRows({ ...owner, from: { toString: 'v1' }, to: {} })).toEqual([{
+			attribute: 'toString',
+			before: 'v1',
+		}]);
 	});
 });

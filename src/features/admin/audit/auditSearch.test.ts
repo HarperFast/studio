@@ -27,15 +27,11 @@ describe('validateAuditSearch', () => {
 			userId: '   ',
 			action: 'update',
 			table: { nested: true },
+			recordId: 42,
 			from: '2026-10-1',
 			to: '2026-02-30',
 			sort: 'createdAt',
 		})).toEqual({});
-	});
-
-	it('reads back an id the router parsed as a number, unless digits were lost', () => {
-		expect(validateAuditSearch({ recordId: 42 })).toEqual({ recordId: '42' });
-		expect(validateAuditSearch({ recordId: Number('12345678901234567890') })).toEqual({});
 	});
 });
 

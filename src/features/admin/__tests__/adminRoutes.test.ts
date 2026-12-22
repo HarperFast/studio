@@ -121,8 +121,8 @@ describe('audit search params', () => {
 		expect(searchAt(href)).toEqual({ recordId: '12345678901234567890' });
 	});
 
-	// The router merges the raw params under the validated ones, which is why the page validates them again.
-	it('reads a hand-typed numeric id back as the string it names', () => {
-		expect(searchAt('/admin/audit?recordId=42')).toMatchObject({ recordId: '42' });
+	it('reads a hand-typed id that looks like JSON as the text typed', () => {
+		expect(searchAt('/admin/audit?recordId=1e5')).toEqual({ recordId: '1e5' });
+		expect(searchAt('/admin/audit?userId=true&table=null')).toEqual({ userId: 'true', table: 'null' });
 	});
 });
