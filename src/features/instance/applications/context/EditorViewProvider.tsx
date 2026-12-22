@@ -16,6 +16,7 @@ import {
 	isRenaming,
 } from '@/features/instance/applications/lib/editorSaveInterlock';
 import { parseReadMe } from '@/features/instance/applications/lib/parseReadMe';
+import { invalidateComponentSchemas, isSchemaFile } from '@/features/instance/databases/functions/schemaRelationships';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useSessionStorage } from '@/hooks/useSessionStorage';
 import {
@@ -127,6 +128,8 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 		if (signedOut()) {
 			throw refusal();
 		}
+		// Callers reload after changing files, which Browse reads its schemas from.
+		void invalidateComponentSchemas(queryClient, instanceParams.entityId);
 		const tree = await queryClient.fetchQuery({ ...getComponentsQueryOptions(instanceParams), networkMode: 'online' });
 		if (signedOut()) {
 			throw refusal();
@@ -267,6 +270,9 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 				}) as GetComponentFileResponse,
 		);
 		discardEditorFileContentIfSaved(editorFileContentKey(entityId, `${project}/${file}`), payload);
+		if (isSchemaFile(file)) {
+			void invalidateComponentSchemas(queryClient, entityId);
+		}
 		const savedKey = savedEntryKeyOf(saved);
 		if (openedEntryKeyRef.current === savedKey) {
 			// '' included: an emptied file is loaded, not unknown.

@@ -497,4 +497,25 @@ describe('EditorViewProvider openedEntryContents', () => {
 		expect(onSecond).toEqual(new Set([undefined, OTHER_SCRIPT]));
 		expect(buffer.content).toBe(DRAFT);
 	});
+
+	it("marks Browse's schemas stale once a schema file's save lands, and leaves them for any other file", async () => {
+		renderProvider();
+		const schemaKeys = ['component-schemas', 'schema-relationships', 'schema-table-files'].map(name => [
+			'instance-1',
+			name,
+		]);
+		schemaKeys.forEach(schemaKey => queryClient.setQueryData(schemaKey, {}));
+		const stale = () => schemaKeys.map(schemaKey => queryClient.getQueryState(schemaKey)?.isInvalidated);
+		await openEntry(script, SCRIPT);
+		await startSave(SAVED_SCRIPT)();
+		expect(stale()).toEqual([false, false, false]);
+
+		await openEntry(newSchema, '');
+		const finishSave = startSave(DRAFT);
+		await act(async () => {});
+		expect(stale()).toEqual([false, false, false]);
+		await finishSave();
+
+		expect(stale()).toEqual([true, true, true]);
+	});
 });

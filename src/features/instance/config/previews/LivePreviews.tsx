@@ -3,6 +3,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { APIDirectoryEntry } from '@/integrations/api/instance/applications/getComponents';
 import {
 	LivePreview,
@@ -144,6 +145,7 @@ export function LivePreviews(
 			setOutcome({ project, failure: describeError(error).message, unanswered: !shouldToastOwnFailure(error) });
 		} finally {
 			setTarget(undefined);
+			void invalidateComponentSchemas(queryClient, entityId);
 			await queryClient.invalidateQueries({ queryKey: [entityId, 'get_components'] });
 		}
 	};

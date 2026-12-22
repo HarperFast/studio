@@ -1,10 +1,12 @@
 import { templates } from '@/features/instance/applications/components/NewApplication/templates';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { addComponent } from '@/integrations/api/instance/applications/addComponent';
 import { restartInstance } from '@/integrations/api/instance/status/restartInstance';
 import { RestartUnconfirmedError } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { findBy } from '@/lib/arrays/findBy';
 import { emitToListeners } from '@/lib/events/listener';
 import { toKebabCase } from '@/lib/string/to-kebab-case';
+import { queryClient } from '@/react-query/queryClient';
 import { inputSchema } from '@harperfast/agent-tools/tools/createApp/inputSchema';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -46,6 +48,7 @@ export async function execute(
 		};
 	}
 
+	void invalidateComponentSchemas(queryClient, instanceClientParams.entityId);
 	emitToListeners('ReloadApplicationRootEntries', true);
 
 	toast.loading(`Created successfully!`, {

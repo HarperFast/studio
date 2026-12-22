@@ -10,7 +10,7 @@ import {
 } from '@/features/instance/applications/lib/schema/types';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { APIDirectoryEntry, APIFileEntry, getComponents } from '@/integrations/api/instance/applications/getComponents';
-import { queryOptions } from '@tanstack/react-query';
+import { type Query, type QueryClient, queryOptions } from '@tanstack/react-query';
 
 /**
  * Relationship declared in a component's `schema.graphql`.
@@ -112,6 +112,29 @@ export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig &
 	});
 }
 
+const SCHEMA_QUERIES: ReadonlySet<unknown> = new Set([
+	'component-schemas',
+	'schema-relationships',
+	'schema-table-files',
+]);
+
+/**
+ * Call after Studio changes `entityId`'s component files. The maps read the schemas through `fetchQuery`, which would
+ * hand back schemas still fresh by their `staleTime`, so all three go stale together. A read in flight was sent before
+ * the change, so it is cancelled rather than left to land as current.
+ */
+export async function invalidateComponentSchemas(queryClient: QueryClient, entityId: string | undefined) {
+	const filters = {
+		predicate: ({ queryKey }: Query) => queryKey[0] === entityId && SCHEMA_QUERIES.has(queryKey[1]),
+	};
+	await queryClient.cancelQueries(filters);
+	return queryClient.invalidateQueries(filters);
+}
+
+export function isSchemaFile(file: string) {
+	return file.endsWith('.graphql');
+}
+
 function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ project: string; file: string }> {
 	const files: Array<{ project: string; file: string }> = [];
 	for (const component of root?.entries ?? []) {
@@ -122,7 +145,7 @@ function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ proje
 			for (const entry of entries) {
 				if ('entries' in entry) {
 					walk(entry.entries, `${prefix}${entry.name}/`);
-				} else if (entry.name.endsWith('.graphql')) {
+				} else if (isSchemaFile(entry.name)) {
 					files.push({ project: component.name, file: `${prefix}${entry.name}` });
 				}
 			}
