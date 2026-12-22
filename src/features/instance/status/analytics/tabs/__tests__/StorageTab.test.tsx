@@ -163,6 +163,34 @@ describe('StorageTab', () => {
 		expect(screen.getByLabelText(/Download table-size-trend as PNG/i)).toBeTruthy();
 	});
 
+	it('hides the export actions on both cards while previous-window rows are shown', () => {
+		mockHook.mockReturnValue({
+			data: makeTableSizeRows() as unknown as AnalyticsDataPoint[],
+			isLoading: false,
+			isError: false,
+			error: null,
+			isEmpty: false,
+			fieldKeys: new Set(['size', 'database', 'table']),
+			missingFields: [],
+			isSuccess: true,
+			isPlaceholderData: true,
+			refetch: vi.fn(),
+		});
+		render(
+			<AnalyticsTestWrapper>
+				<StorageTab />
+			</AnalyticsTestWrapper>,
+		);
+
+		expect(screen.getByText('Table size — snapshot')).toBeTruthy();
+		expect(screen.getByText(/Growth of .* over the selected window/)).toBeTruthy();
+		for (const slug of ['table-size-snapshot', 'table-size-trend']) {
+			expect(screen.queryByLabelText(`Expand ${slug}`)).toBeNull();
+			expect(screen.queryByLabelText(`Copy ${slug} chart to clipboard`)).toBeNull();
+			expect(screen.queryByLabelText(`Download ${slug} as PNG`)).toBeNull();
+		}
+	});
+
 	it('updates the trend description when a table is pinned via chip click', async () => {
 		setHookResult(makeTableSizeRows());
 		render(

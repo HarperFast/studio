@@ -164,6 +164,8 @@ function TableSizePanels() {
 			)
 	);
 
+	// Placeholder rows belong to the previous window, so an export would save
+	// them under the new window's name: hide the actions until they settle.
 	return (
 		<div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
 			<PanelCard
@@ -171,7 +173,7 @@ function TableSizePanels() {
 				description="Bytes per table, per node. Click a segment to pin the trend below."
 				expandDescription="Bytes per table, per node."
 				exportSlug="table-size-snapshot"
-				canExport
+				canExport={!isPlaceholderData}
 				renderChart={renderSnapshot}
 			>
 				{renderSnapshot()}
@@ -182,7 +184,7 @@ function TableSizePanels() {
 					? `Growth of ${effectiveSelection} over the selected window.`
 					: 'Pick a table to see its trend.'}
 				exportSlug="table-size-trend"
-				canExport={Boolean(effectiveSelection)}
+				canExport={Boolean(effectiveSelection) && !isPlaceholderData}
 				renderChart={renderTrend}
 			>
 				{renderTrend()}
