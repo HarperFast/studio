@@ -2,6 +2,7 @@ import {
 	isDirectOperationsUrl,
 	isProxiedOperationsPath,
 	proxiedOperationsPath,
+	sendsThroughProxy,
 } from '@/lib/urls/isDirectOperationsUrl';
 import { describe, expect, it } from 'vitest';
 
@@ -41,5 +42,17 @@ describe('proxiedOperationsPath', () => {
 
 	it('has no path for an id the proxy does not serve', () => {
 		expect(proxiedOperationsPath('local')).toBeUndefined();
+	});
+});
+
+describe('sendsThroughProxy', () => {
+	it("reads the route from the client's base URL", () => {
+		expect(sendsThroughProxy({ defaults: { baseURL: 'https://ins-1.example.com:9925/' } })).toBe(false);
+		expect(sendsThroughProxy({ defaults: { baseURL: 'https://cm.example.com/HDBInstance/ins-1/operation' } }))
+			.toBe(true);
+	});
+
+	it('counts a base URL it cannot read as proxied', () => {
+		expect(sendsThroughProxy({ defaults: { baseURL: 'http://[' } })).toBe(true);
 	});
 });

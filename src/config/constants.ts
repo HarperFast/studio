@@ -32,8 +32,16 @@ export const defaultClusterUsername = 'HDB_ADMIN';
 export const defaultInstanceRoute = '/';
 export const defaultInstanceRouteUpOne = '../';
 
-export const maxUploadFileSize = 1024 /* mb */ * 1024 /* kb */ * 1024 /* b */;
-export const maxFabricConnectUploadFileSize = 100 /* mb */ * 1024 /* kb */ * 1024 /* b */;
+/**
+ * The largest operations API request body, in bytes, an instance accepts by default: Harper's
+ * `operationsApi.network.maxRequestBodySize`, inheriting `http.maxRequestBodySize`, falls back to 1 GiB.
+ */
+export const harperMaxRequestBodySize = 1024 * 1024 * 1024;
+/**
+ * The longest operation, in JSON characters, central manager relays through Fabric's proxy. It refuses a longer one
+ * with a 400, "Fabric Connect body size must be less than 2MB" (`handleProxiedOperation`).
+ */
+export const fabricProxyMaxRequestBodySize = 1024 * 1024;
 
 // The self-serve conversion target: what an expiring trial upgrades to. Studio otherwise picks
 // plans by catalogue description, but this one is named in the flow itself, so the id is pinned
