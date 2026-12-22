@@ -97,7 +97,7 @@ function postArchiveRequest(
 	});
 }
 
-// Reading a body swallows its abort, which would otherwise read as Harper's refusal.
+// Both refusal reads turn an abort into empty text, which would otherwise pass for Harper's refusal.
 function throwIfAborted(signal: AbortSignal): void {
 	if (signal.aborted) {
 		throw signal.reason;
@@ -185,25 +185,25 @@ export async function fetchComponentArchive({
 	}
 }
 
-// `touch` runs per chunk, so it only stamps the time; the one timer re-arms itself for the time left.
+// `touch` runs per chunk, so it only stamps the time; the one timer re-arms itself for the time left. The time is
+// `performance.now()`, which a system clock change doesn't move.
 function idleTimeout(ms: number): { signal: AbortSignal; touch: () => void; cleanup: () => void } {
 	const controller = new AbortController();
-	let lastActivity = Date.now();
+	let lastActivity = performance.now();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const check = () => {
-		const idle = Date.now() - lastActivity;
+		const idle = performance.now() - lastActivity;
 		if (idle >= ms) {
 			controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
 		} else {
-			// At most `ms`, should the clock move back.
-			timer = setTimeout(check, Math.min(ms, ms - idle));
+			timer = setTimeout(check, ms - idle);
 		}
 	};
 	timer = setTimeout(check, ms);
 	return {
 		signal: controller.signal,
 		touch: () => {
-			lastActivity = Date.now();
+			lastActivity = performance.now();
 		},
 		cleanup: () => clearTimeout(timer),
 	};

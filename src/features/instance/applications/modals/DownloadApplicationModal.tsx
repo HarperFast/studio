@@ -58,7 +58,6 @@ function archiveFileName(project: string): string {
 	return `${project}.tar.gz`;
 }
 
-// Chromium's save picker creates or empties the picked file before Studio requests anything.
 function emptyFileNote(file: FileSystemFileHandle | undefined): { description?: string } {
 	return file ? { description: `${file.name} was left empty.` } : {};
 }

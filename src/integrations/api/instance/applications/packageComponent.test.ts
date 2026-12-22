@@ -330,7 +330,7 @@ describe('downloadComponentArchive', () => {
 		}
 	});
 
-	it('waits one idle window, not a spin of overflowing timers, when the clock moves back', async () => {
+	it('times out a silence on schedule, however the system clock moves', async () => {
 		vi.useFakeTimers();
 		try {
 			let archive!: ReturnType<typeof streamedArchive>;
@@ -341,17 +341,20 @@ describe('downloadComponentArchive', () => {
 					return Promise.resolve(archive.response);
 				}),
 			);
-			const download = downloadComponentArchive(args);
+			const back = downloadComponentArchive(args).catch((caught: unknown) => caught);
 			await vi.waitFor(() => expect(archive).toBeDefined());
 			await vi.advanceTimersByTimeAsync(1);
-			const armed = vi.spyOn(globalThis, 'setTimeout');
-
 			vi.setSystemTime(Date.now() - 30 * 24 * 60 * 60 * 1000);
-			await vi.advanceTimersByTimeAsync(300_100);
-			archive.end();
-			await download;
+			await vi.advanceTimersByTimeAsync(300_000);
+			expect(await back).toMatchObject({ name: 'TimeoutError' });
 
-			expect(armed.mock.calls.length).toBeLessThan(5);
+			const forward = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.advanceTimersByTimeAsync(200_000);
+			vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
+			archive.send('still arriving');
+			await vi.advanceTimersByTimeAsync(200_000);
+			archive.end();
+			expect(await (await forward as Blob).text()).toBe('still arriving');
 		} finally {
 			vi.useRealTimers();
 		}
