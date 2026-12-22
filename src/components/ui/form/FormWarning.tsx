@@ -1,9 +1,9 @@
 import { TriangleAlertIcon } from 'lucide-react';
-import { ComponentProps, ReactNode } from 'react';
+import { ComponentProps } from 'react';
 
 // Always rendered, so screen readers already track the live region when the message arrives.
 export function FormWarning(
-	{ message, ...props }: Omit<ComponentProps<'p'>, 'children' | 'className'> & { message: ReactNode },
+	{ message, ...props }: Omit<ComponentProps<'p'>, 'children' | 'className'> & { message: string | null },
 ) {
 	return (
 		<p
