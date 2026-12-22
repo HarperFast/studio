@@ -95,6 +95,7 @@ class AuthStore {
 	private readonly unremovedSignInMarkers = new Map<string, string | null>();
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
+	private readonly signInSweeps = new Map<EntityIds, number>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
@@ -334,11 +335,6 @@ class AuthStore {
 		return !!this.checkedAuthentication[id] && !!connection && !connection.isLoading && !connection.user;
 	}
 
-	/** Whether this tab holds a user for `id`. Unlike `getConnectionById`, it never creates the connection. */
-	public hasUser(id: EntityIds): boolean {
-		return !!this.allConnections[id]?.user;
-	}
-
 	public listenToAllEntities(
 		listener: (connection: AuthenticatedConnection, id: EntityIds) => void,
 	): AuthStoreListenerCleanup | undefined {
@@ -400,7 +396,8 @@ class AuthStore {
 		{ clusterId }: SignInOptions = {},
 	): void {
 		if (user) {
-			if (!this.hasUser(id)) {
+			if (!this.allConnections[id]?.user) {
+				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 				// A page mounted at the sign-out kept its reads past that sweep; they are inactive by now.
 				removeEntityQueries(queryClient, id);
 			}
@@ -521,6 +518,14 @@ class AuthStore {
 	/** Advances at every sign-in, so an answer fetched before one can tell it is about a session that ended. */
 	public getSignInRevision(id: EntityIds): number {
 		return this.signInRevisions.get(id) ?? 0;
+	}
+
+	/**
+	 * Moves when a sign-in drops what was read before it (`removeEntityQueries`): one over no user, which always replaces
+	 * the entity's connection and so reaches the router.
+	 */
+	public getSignInSweepGeneration(id: EntityIds): number {
+		return this.signInSweeps.get(id) ?? 0;
 	}
 
 	/**

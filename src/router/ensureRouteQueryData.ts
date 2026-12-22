@@ -55,15 +55,13 @@ export async function ensureRouteQueryData<
 	}
 }
 
-/**
- * Whether, since this was called, the app or an entity the key names has signed out, or one of them that had no user
- * has signed in.
- */
+/** Whether the app or an entity the key names has signed out, or a sign-in swept what the key names, since this call. */
 function authChangeWatch(queryKey: QueryKey): () => boolean {
-	const ids = [OverallAppSignIn, ...queryKey.filter((part) => typeof part === 'string')];
-	const generations = ids.map((id) => authStore.getSignOutGeneration(id));
-	const signedOut = ids.filter((id) => !authStore.hasUser(id));
+	const keyIds = queryKey.filter((part) => typeof part === 'string');
+	const signOutIds = [OverallAppSignIn, ...keyIds];
+	const signOuts = signOutIds.map((id) => authStore.getSignOutGeneration(id));
+	const sweeps = keyIds.map((id) => authStore.getSignInSweepGeneration(id));
 	return () =>
-		ids.some((id, index) => authStore.getSignOutGeneration(id) !== generations[index])
-		|| signedOut.some((id) => authStore.hasUser(id));
+		signOutIds.some((id, index) => authStore.getSignOutGeneration(id) !== signOuts[index])
+		|| keyIds.some((id, index) => authStore.getSignInSweepGeneration(id) !== sweeps[index]);
 }

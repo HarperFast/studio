@@ -26,9 +26,11 @@
   guards' redirect after a sign-out, and after a sign-in [`AppRouted`](../AppRouted.tsx)'s `router.invalidate()`,
   which drops the in-flight loader and runs it again with an instance client built after the sign-in. A retry inside
   the helper would reuse the old client. Nothing else replaces the load, so only a change that reaches the router's
-  authentication context may be abandoned: a sign-in counts only when the entity had no user, which always replaces
-  its connection. [`firstSignInRouteCancellation.test.ts`](__tests__/firstSignInRouteCancellation.test.ts) pins
-  it on the real route tree.
+  authentication context may be abandoned: a sign-in counts only when it swept
+  (`authStore.getSignInSweepGeneration`), which it does only over no user, so its connection always changes. A
+  swept hover preload is abandoned too; the invalidation drops it before or after its click adopts it.
+  [`firstSignInRouteCancellation.test.ts`](__tests__/firstSignInRouteCancellation.test.ts) pins it on the real route
+  tree.
 - **Preloads never claim, so no failure goes unreported** (but for the refusal above). A navigation
   runs `beforeLoad` again and claims a read its preload left in flight. It does not run a `loader` its preload has in flight —
   it adopts it — so that one failure is still reported twice (toast and console, then the boundary).

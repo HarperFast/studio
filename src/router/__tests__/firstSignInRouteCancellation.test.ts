@@ -90,7 +90,7 @@ describe("a cluster's first sign-in while its page's registration-info read is o
 	it('loads the page from a read built after the sign-in, never showing the cancellation as its error', async () => {
 		const signedInAtBuild: boolean[] = [];
 		registrationInfoBuilt.mockImplementation((entityId) => {
-			const signedIn = loadedAuthStore.hasUser(entityId);
+			const signedIn = loadedAuthStore.getSignInRevision(entityId) > 0;
 			signedInAtBuild.push(signedIn);
 			return () => signedIn ? Promise.resolve({ version: '5.2.0' }) : new Promise(() => undefined);
 		});
@@ -98,7 +98,6 @@ describe("a cluster's first sign-in while its page's registration-info read is o
 		const { authStore, router, erroredMatches } = await openDeepLink();
 		await vi.waitFor(() => expect(signedInAtBuild).toContain(false));
 
-		// A sign-in form, or the overview's Fabric Connect, signing the cluster in.
 		authStore.setUserForIdAndKey(CLUSTER_ID, CLUSTER_URL, { username: 'admin' } as never);
 
 		await vi.waitFor(() => expect(router.state.status).toBe('idle'));
