@@ -1,10 +1,7 @@
 import { authStore, EntityIds } from '@/features/auth/store/authStore';
 import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
 
-/**
- * Posts `logout` over the entity's own connection, except through the Fabric Connect proxy, which holds no session of
- * the user's to end (root DESIGN.md). Never rejects: callers clear local state whatever the answer.
- */
+/** Never rejects: callers clear local state whatever the answer. */
 export async function logOutUnlessProxied(entityId: EntityIds, operationsUrl?: string | null): Promise<void> {
 	const instanceClient = authStore.buildLogoutClient(entityId, operationsUrl ?? undefined);
 	if (!instanceClient) {

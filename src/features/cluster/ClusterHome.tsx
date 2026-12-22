@@ -171,13 +171,9 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 
 	const onDisconnect = useCallback(async () => {
 		await logOutUnlessProxied(cluster.id);
-		authStore.setUserForEntity(cluster, null);
-		// The logout clears these persisted flags only when it is posted and succeeds; a failed or skipped one would
-		// otherwise leave the Fabric Connect flag and Basic Auth credentials behind in localStorage.
-		authStore.flagForFabricConnect(cluster.id, false);
-		authStore.flagForBasicAuth(cluster.id, null);
+		authStore.signOutLocally(cluster.id);
 		await router.invalidate();
-	}, [cluster, router]);
+	}, [cluster.id, router]);
 
 	const isFabricConnect = authStore.checkForFabricConnect(cluster.id);
 	const connected = !!user;

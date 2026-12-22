@@ -110,6 +110,7 @@ describe("the overview's sign-out", () => {
 		expect(onInstanceLogoutSubmit).not.toHaveBeenCalled();
 		expect(authStore.checkForFabricConnect('clu-1')).toBe(false);
 		expect(authStore.getConnectionById('clu-1').user).toBeNull();
+		expect(storedSignInMarkers()['clu-1']).toBeUndefined();
 	});
 
 	it('still logs a direct sign-in out of the cluster', async () => {
