@@ -16,6 +16,7 @@ import { fabricProxyMaxRequestBodySize } from '@/config/constants';
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { EditorViewContext, EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
 import { maxFileSizeForBody, v8MaxStringLength32Bit } from '@/features/instance/applications/lib/uploadLimit';
+import { addCommasToNumbers } from '@/lib/addCommasToNumbers';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -110,7 +111,7 @@ function fileInFolder(relativePath: string, contents: string) {
 	return file;
 }
 
-/** The browser's size for a file whose contents the test keeps small; only the size check reads it. */
+/** A file that reports `size` bytes while holding one, so a test can cross the limit without allocating it. */
 function fileOfSize(name: string, size: number) {
 	const file = new File(['x'], name, { type: 'application/octet-stream' });
 	Object.defineProperty(file, 'size', { value: size });
@@ -204,7 +205,9 @@ describe('DropTarget upload size', () => {
 			expect(mocks.toast.error).toHaveBeenCalledWith(
 				'Rejected uploads',
 				expect.objectContaining({
-					description: "routes/too-big.bin is 201,314,293 bytes. Files over 201 MB can't be uploaded through Studio.",
+					description: `routes/too-big.bin is ${
+						addCommasToNumbers(201_314_293)
+					} bytes. Files over 201 MB can't be uploaded through Studio.`,
 				}),
 			)
 		);
@@ -222,15 +225,16 @@ describe('DropTarget upload size', () => {
 			expect(mocks.toast.error).toHaveBeenCalledWith(
 				'Rejected uploads',
 				expect.objectContaining({
-					description:
-						"routes/bundle.js is 774,145 bytes. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
+					description: `routes/bundle.js is ${
+						addCommasToNumbers(774_145)
+					} bytes. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.`,
 				}),
 			)
 		);
 		expect(mocks.setComponentFile).not.toHaveBeenCalled();
 	});
 
-	it("names the instance's limit for a file it refuses with a 413, and goes on to the next file", async () => {
+	it("reports a 413 as the server's limit, and goes on to the next file", async () => {
 		mocks.setComponentFile.mockRejectedValueOnce(httpError(413));
 		mount();
 

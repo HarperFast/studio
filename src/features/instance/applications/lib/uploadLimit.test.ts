@@ -5,6 +5,7 @@ import {
 	uploadLimitFor,
 	v8MaxStringLength32Bit,
 } from '@/features/instance/applications/lib/uploadLimit';
+import { addCommasToNumbers } from '@/lib/addCommasToNumbers';
 import { describe, expect, it } from 'vitest';
 
 const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
@@ -49,10 +50,12 @@ describe('uploadLimitFor', () => {
 describe('tooLargeMessage', () => {
 	it('shows the bytes of a file that would read as the same size as the limit', () => {
 		expect(tooLargeMessage('a.bin', 774_145, { maxFileSize: 774_144, proxied: true })).toBe(
-			"a.bin is 774,145 bytes. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
+			`a.bin is ${
+				addCommasToNumbers(774_145)
+			} bytes. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.`,
 		);
 		expect(tooLargeMessage('a.bin', 201_314_293, { maxFileSize: 201_314_292, proxied: false })).toBe(
-			"a.bin is 201,314,293 bytes. Files over 201 MB can't be uploaded through Studio.",
+			`a.bin is ${addCommasToNumbers(201_314_293)} bytes. Files over 201 MB can't be uploaded through Studio.`,
 		);
 	});
 

@@ -1,4 +1,5 @@
 import { fabricProxyMaxRequestBodySize, harperMaxRequestBodySize } from '@/config/constants';
+import { addCommasToNumbers } from '@/lib/addCommasToNumbers';
 import { determineUnits, scaleValueToUnits } from '@/lib/units';
 import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
 
@@ -6,8 +7,8 @@ import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
 const requestEnvelopeAllowance = 16 * 1024;
 /**
  * V8's longest string on a 32-bit build (`String::kMaxLength`; 64-bit allows twice this). Chromium holds the file's
- * base64 data URL and the JSON body carrying it as one string each, so this is the largest body every Chromium can
- * build, and it bounds the memory those copies take.
+ * base64 data URL and the JSON body carrying it as one string each, so this is the longest body every Chromium can
+ * build. It bounds string length, not memory: an upload holds several copies of the file at once.
  */
 export const v8MaxStringLength32Bit = (1 << 28) - 16;
 
@@ -28,16 +29,16 @@ export function uploadLimitFor(instanceClient: { defaults: { baseURL?: string } 
 	return { maxFileSize: maxFileSizeForBody(bodyLimit), proxied };
 }
 
-/** The limit rounds down, so it is never overstated; a file that would then read as the same size shows its bytes. */
+/** The limit rounds down so it is never overstated. */
 export function tooLargeMessage(filePath: string, size: number, { maxFileSize, proxied }: UploadLimit): string {
 	const limit = formatSize(maxFileSize, Math.floor);
 	const rounded = formatSize(size, Math.round);
-	const shown = rounded === limit ? `${new Intl.NumberFormat().format(size)} bytes` : rounded;
+	const shown = rounded === limit ? `${addCommasToNumbers(size)} bytes` : rounded;
 	return `${filePath} is ${shown}. Files over ${limit} can't be uploaded `
 		+ `${proxied ? "while the instance is reached through Fabric's proxy" : 'through Studio'}.`;
 }
 
 function formatSize(bytes: number, round: (value: number) => number): string {
 	const units = determineUnits('bytes', bytes);
-	return `${new Intl.NumberFormat().format(round(scaleValueToUnits(bytes, 'bytes', units)))} ${units}`;
+	return `${addCommasToNumbers(round(scaleValueToUnits(bytes, 'bytes', units)))} ${units}`;
 }
