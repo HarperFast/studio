@@ -878,6 +878,7 @@ export function ClusterForm({
 		skipGtmWait,
 		paidFrom,
 		paidStarted,
+		workflowId,
 	}: {
 		clusterId: string;
 		sourceClusterId: string | undefined;
@@ -887,6 +888,7 @@ export function ClusterForm({
 		skipGtmWait?: boolean;
 		paidFrom?: Date;
 		paidStarted?: boolean;
+		workflowId?: string;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
 		// update that fails straight away already shows as FAILED.
@@ -924,20 +926,25 @@ export function ClusterForm({
 		} else {
 			void navigate({
 				to: `/${organizationId}/${clusterId}/scaling`,
-				search: skipGtmWait ? { immediate: true } : undefined,
+				search: skipGtmWait || workflowId
+					? { ...(skipGtmWait ? { immediate: true } : {}), ...(workflowId ? { workflow: workflowId } : {}) }
+					: undefined,
 			});
 		}
 		form.reset();
-		toast.success(creating ? 'Cluster Created' : 'Cluster Updated', {
+		const title = creating ? 'Cluster Created' : isSelfManaged ? 'Cluster Updated' : 'Cluster Update Started';
+		toast.success(title, {
 			id: toastId,
 			description: isSelfManaged
 				? undefined
 				: creating
 				? 'It is being provisioned now.'
-				: 'The updates are being provisioned now.',
+				: mode === 'version'
+				? 'Instances are upgraded in turn.'
+				: 'Plans and billing change once the update completes.',
 			duration: 5_000,
 		});
-	}, [queryClient, router, navigate, organizationId, form]);
+	}, [queryClient, router, navigate, organizationId, form, mode]);
 
 	const executeChangesToCluster = useCallback(async () => {
 		if (submitInFlight.current) { return; }
@@ -1044,6 +1051,7 @@ export function ClusterForm({
 							skipGtmWait,
 							paidFrom: selectedGrant ? undefined : keepPlanFrom,
 							paidStarted: data.continueAsPaid?.converted,
+							workflowId: data.workflowId,
 						}),
 					onError: () => {
 						clearToast();
