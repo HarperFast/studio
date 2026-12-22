@@ -360,13 +360,12 @@ describe('useAnalyticsRecords', () => {
 		const DAY = 24 * HOUR;
 		const NOW = 60 * DAY;
 
-		/** `span` is the width of the window a row answers. */
 		function heldClient() {
 			const waiting: (() => void)[] = [];
 			const post = vi.fn((_url: string, body: { start_time: number; end_time: number }) =>
 				new Promise((resolve) => {
 					waiting.push(() =>
-						resolve({ data: [{ time: body.end_time, node: 'n1', span: body.end_time - body.start_time }] })
+						resolve({ data: [{ time: body.end_time, node: 'n1', windowWidthMs: body.end_time - body.start_time }] })
 					);
 				})
 			);
@@ -397,7 +396,7 @@ describe('useAnalyticsRecords', () => {
 				{ wrapper: Wrapper, initialProps: { widthMs } },
 			);
 			release();
-			await waitFor(() => expect(view.result.current.data[0]?.span).toBe(widthMs));
+			await waitFor(() => expect(view.result.current.data[0]?.windowWidthMs).toBe(widthMs));
 			return { ...view, release };
 		}
 
@@ -408,7 +407,7 @@ describe('useAnalyticsRecords', () => {
 			expect(result.current.isPlaceholderData).toBe(false);
 			expect(result.current.data).toEqual([]);
 			release();
-			await waitFor(() => expect(result.current.data[0]?.span).toBe(7 * DAY));
+			await waitFor(() => expect(result.current.data[0]?.windowWidthMs).toBe(7 * DAY));
 		});
 
 		it('shows the loading state for the narrowest preset widening, 6 hours to 24 hours', async () => {
@@ -423,7 +422,7 @@ describe('useAnalyticsRecords', () => {
 			rerender({ widthMs: 2 * HOUR });
 			expect(result.current.isLoading).toBe(false);
 			expect(result.current.isPlaceholderData).toBe(true);
-			expect(result.current.data[0]?.span).toBe(HOUR);
+			expect(result.current.data[0]?.windowWidthMs).toBe(HOUR);
 		});
 
 		it('keeps the old rows when the window narrows', async () => {
@@ -431,7 +430,7 @@ describe('useAnalyticsRecords', () => {
 			rerender({ widthMs: HOUR });
 			expect(result.current.isLoading).toBe(false);
 			expect(result.current.isPlaceholderData).toBe(true);
-			expect(result.current.data[0]?.span).toBe(7 * DAY);
+			expect(result.current.data[0]?.windowWidthMs).toBe(7 * DAY);
 		});
 
 		it('drops held rows once a second change makes the window too wide for them', async () => {
