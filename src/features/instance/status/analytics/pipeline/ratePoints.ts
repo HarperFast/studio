@@ -31,23 +31,22 @@ export interface RatePlacement {
 
 export interface RatePlacementOptions {
 	window: TimeRange;
-	/** The chart's render bucket; absent to keep full resolution. */
 	latticeMs: number | undefined;
-	/** Without a lattice, draw a stored row on its period. */
 	snap: boolean;
-	/** Per-record series keys, filled on first use, to share across rate fields. */
-	seriesKeys?: (string | undefined)[];
 }
 
 interface Group {
 	start: number;
 	end: number;
-	covered: number;
-	runTime: number;
-	runClaim: number;
+	times: number[];
+	claims: number[];
 	slack: number;
 	durationMs: number;
 }
+
+// Records are not mutated once fetched, and each renderer runs the pipeline
+// over the same ones, so a record's key is built once.
+const seriesKeys = new WeakMap<AnalyticsDataPoint, string>();
 
 /**
  * Places each record on its chart point. With a lattice, a row Harper bucketed
@@ -60,7 +59,7 @@ export function placeRateRows(
 	records: readonly AnalyticsDataPoint[],
 	timeOf: (index: number) => number | null,
 	periodOf: (record: AnalyticsDataPoint) => number,
-	{ window, latticeMs, snap, seriesKeys = [] }: RatePlacementOptions,
+	{ window, latticeMs, snap }: RatePlacementOptions,
 ): RatePlacement {
 	const lattice = typeof latticeMs === 'number' && Number.isFinite(latticeMs) && latticeMs > 0 ? latticeMs : 0;
 	const x = new Float64Array(records.length);
@@ -90,7 +89,7 @@ export function placeRateRows(
 		}
 		const at = Math.round(slot / lattice) * lattice;
 		x[i] = at;
-		const key = seriesKeys[i] ??= seriesKey(record);
+		const key = seriesKeyOf(record);
 		let atPoint = groupsAt.get(at);
 		if (!atPoint) {
 			atPoint = new Map();
@@ -103,9 +102,8 @@ export function placeRateRows(
 			groups.push({
 				start: at - lattice / 2,
 				end: at + lattice / 2,
-				covered: 0,
-				runTime: time,
-				runClaim: claim,
+				times: [time],
+				claims: [claim],
 				slack: period,
 				durationMs: 0,
 			});
@@ -113,17 +111,12 @@ export function placeRateRows(
 		}
 		groupIndex[i] = index;
 		const group = groups[index];
-		if (Math.abs(time - group.runTime) < SAME_RUN_MS) {
-			group.runClaim = Math.max(group.runClaim, claim);
-		} else {
-			group.covered += group.runClaim;
-			group.runTime = time;
-			group.runClaim = claim;
-		}
+		group.times.push(time);
+		group.claims.push(claim);
 		group.slack = Math.min(group.slack, period);
 	}
 	for (const group of groups) {
-		const covered = group.covered + group.runClaim;
+		const covered = coveredTime(group.times, group.claims);
 		group.durationMs = Math.max(covered, spanInWindow(group.start, group.end, group.slack, window));
 	}
 	for (let i = 0; i < records.length; i++) {
@@ -132,17 +125,46 @@ export function placeRateRows(
 	return { x, durationMs };
 }
 
+/** Each run's largest claim, summed: rows stamped within SAME_RUN_MS of a
+ *  run's first row belong to it, in whatever order they arrive. */
+function coveredTime(times: number[], claims: number[]): number {
+	let order: number[] | undefined;
+	for (let j = 1; j < times.length; j++) {
+		if (times[j] < times[j - 1]) {
+			order = times.map((_, k) => k).sort((a, b) => times[a] - times[b]);
+			break;
+		}
+	}
+	let covered = 0;
+	let runStart = Number.NEGATIVE_INFINITY;
+	let runClaim = 0;
+	for (let j = 0; j < times.length; j++) {
+		const k = order ? order[j] : j;
+		if (times[k] - runStart < SAME_RUN_MS) {
+			runClaim = Math.max(runClaim, claims[k]);
+			continue;
+		}
+		covered += runClaim;
+		runStart = times[k];
+		runClaim = claims[k];
+	}
+	return covered + runClaim;
+}
+
 function spanInWindow(start: number, end: number, slack: number, window: TimeRange): number {
 	if (start >= window.startTime && end <= window.endTime) { return end - start; }
 	return Math.min(end, window.endTime) - Math.max(start, window.startTime) - slack;
 }
 
-function seriesKey(record: AnalyticsDataPoint): string {
-	const node = record.node;
+function seriesKeyOf(record: AnalyticsDataPoint): string {
+	const known = seriesKeys.get(record);
+	if (known !== undefined) { return known; }
+	const node: unknown = record.node;
 	let key = typeof node === 'string' || typeof node === 'number' ? String(node) : '';
 	for (let i = 0; i < SERIES_ATTRIBUTES.length; i++) {
 		const value = record[SERIES_ATTRIBUTES[i]];
 		if (value !== undefined) { key += `\0${i}${String(value)}`; }
 	}
+	seriesKeys.set(record, key);
 	return key;
 }

@@ -284,6 +284,7 @@ describe('a series active throughout', () => {
 		const T = 1000 * HOUR;
 		const rows = [storedRow(T - 20_000, 60_000), storedRow(T + 20_000, 60_000)];
 		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, MIN)), 'http'))).toEqual([1000]);
+		expect(ys(pointsOf(chart(bytesSentSpec, [...rows].reverse(), around(T, MIN)), 'http'))).toEqual([1000]);
 	});
 
 	it('reads a complete bucket one row short as active for that share of it', () => {
@@ -364,6 +365,24 @@ describe('request rate', () => {
 			period: MIN,
 		});
 		const [series] = recomputeRequestRate([row(T + 3, 80), row(T + 8, 443)], around(T, MIN), []).series;
+		expect(ys(series.points)).toEqual([2]);
+	});
+
+	it('counts rows of one run once whatever order they arrive in', () => {
+		// Two series the attributes cannot tell apart, each grouped together: a
+		// point on the 2-minute lattice spans the minute either side of it.
+		const T = 1000 * 2 * MIN;
+		const row = (time: number, port: number) => ({
+			time,
+			node: 'a',
+			path: '/dogs',
+			method: 'GET',
+			port,
+			count: 60,
+			period: MIN,
+		});
+		const rows = [row(T - MIN + 3, 80), row(T + 3, 80), row(T - MIN + 8, 443), row(T + 8, 443)];
+		const [series] = recomputeRequestRate(rows, around(T, 2 * MIN), []).series;
 		expect(ys(series.points)).toEqual([2]);
 	});
 

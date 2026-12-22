@@ -490,7 +490,6 @@ function runFieldSpecs(
 	// Timestamps don't depend on the field — resolve (and summary-warn) once,
 	// not once per field.
 	const resolvedTimes = resolveTimes('runFieldSpecs', spec, records);
-	const sharedPlacement: RatePlacementOptions = { ...placement, seriesKeys: [] };
 	const seriesArrays: Series[][] = fields.map((f) => {
 		const tempAgg = f.aggregator?.temporal ?? spec.aggregator.temporal;
 		const crossAgg = f.aggregator?.crossNode ?? spec.aggregator.crossNode;
@@ -503,7 +502,7 @@ function runFieldSpecs(
 		// node → raw (pre-snap) observation instants; see runGroupBy.
 		const observationTimes = carryForward ? new Map<string, number[]>() : null;
 		const rates = isRateTransform(f.transform)
-			? rateValues(spec, f, records, resolvedTimes, sharedPlacement, () => true)
+			? rateValues(spec, f, records, resolvedTimes, placement, () => true)
 			: null;
 		for (let i = 0; i < records.length; i++) {
 			const r = records[i];
