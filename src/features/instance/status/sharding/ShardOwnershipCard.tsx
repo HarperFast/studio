@@ -22,11 +22,7 @@ interface Props {
 	className?: string;
 }
 
-/**
- * Which nodes own each shard of every sharded database, as one node's `cluster_status` reports it (harper-pro#1319).
- * Read-only: Fabric manages shard settings. Renders nothing for a role other than super user, a Harper before
- * {@link reportsShardOwners}, or a cluster with no sharded database.
- */
+/** Which nodes own each shard of every sharded database, as one node's `cluster_status` reports it (harper-pro#1319). */
 export function ShardOwnershipCard({ instanceParams, className }: Props) {
 	const superUser = useInstanceAuth(instanceParams.entityId).user?.role?.permission?.super_user === true;
 	const { data: registration } = useQuery({ ...getRegistrationInfoQueryOptions(instanceParams), enabled: superUser });
