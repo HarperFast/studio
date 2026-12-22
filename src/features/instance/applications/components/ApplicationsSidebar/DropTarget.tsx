@@ -1,4 +1,3 @@
-import { maxFabricConnectUploadFileSize, maxUploadFileSize } from '@/config/constants';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { useDraggingHook } from '@/features/instance/applications/components/ApplicationsSidebar/useDraggingHook';
@@ -6,13 +5,14 @@ import { isDirectory } from '@/features/instance/applications/context/isDirector
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { forgetReplacedPath } from '@/features/instance/applications/lib/editorPathState';
 import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
+import { uploadLimitFor } from '@/features/instance/applications/lib/uploadLimit';
 import { confirmOverwrite } from '@/features/instance/applications/modals/confirmOverwrite';
+import { errorStatus } from '@/lib/errorStatus';
 import { humanFileSize } from '@/lib/humanFileSize';
 import { pluralize } from '@/lib/pluralize';
 import { readAsDataURL } from '@/lib/storage/readAsDataURL';
 import { errorHandler } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
 import { cx } from 'class-variance-authority';
 import { useCallback, useState } from 'react';
 import { FileRejection, FileWithPath, useDropzone } from 'react-dropzone';
@@ -20,7 +20,6 @@ import { toast } from 'sonner';
 
 export function DropTarget() {
 	const [uploading, setUploading] = useState('');
-	const { clusterId }: { clusterId?: string } = useParams({ strict: false });
 	const { openedEntry, restrictPackageModification, reloadRootEntries, entryExists } = useEditorView();
 	const canUpload = !!openedEntry && !openedEntry.package && !restrictPackageModification;
 	const instanceParams = useInstanceClientIdParams();
@@ -67,6 +66,9 @@ export function DropTarget() {
 		// collect them and ask once whether to overwrite (uploading a folder over an existing
 		// one this way merges it — only the colliding files are replaced).
 		const collisions: { file: FileWithPath; path: string }[] = [];
+		const { maxFileSize, proxied } = uploadLimitFor(instanceParams.instanceClient);
+		const sizeLimit = `Files over ${humanFileSize(maxFileSize)} can't be uploaded`
+			+ (proxied ? " while the instance is reached through Fabric's proxy." : ' through Studio.');
 
 		for (const file of rawAcceptedFiles) {
 			const filePath = getFilePath(targetPath, file);
@@ -79,6 +81,11 @@ export function DropTarget() {
 							code: 'dot-ignored',
 						},
 					],
+				});
+			} else if (file.size > maxFileSize) {
+				filesRejected.push({
+					file,
+					errors: [{ message: `${filePath} is ${humanFileSize(file.size)}. ${sizeLimit}`, code: 'file-too-large' }],
 				});
 			} else if (entryExists(`${targetProject}/${filePath}`)) {
 				collisions.push({ file, path: `${targetProject}/${filePath}` });
@@ -155,21 +162,33 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 				if (encodingIndex === -1) {
 					throw new Error(`Invalid data URL format for file: ${file.name}`);
 				}
-				const sent = await setComponentFileHeld({
+				const outcome = await setComponentFileHeld({
 					...instanceParams,
 					file: filePath,
 					project: targetProject,
 					encoding: 'base64',
 					payload: dataURLResult.slice(encodingIndex + demarcation.length),
-				}, { signal: cancellation.signal, signOutGeneration }).then(() => true, (error: unknown) => {
+				}, { signal: cancellation.signal, signOutGeneration }).then(() => 'sent' as const, (error: unknown) => {
 					if (error === cancellation.signal.reason) {
-						return false;
+						return 'cancelled' as const;
+					}
+					// The instance's own limit is lower than the default the check above assumes.
+					if (errorStatus(error) === 413) {
+						return 'too-large' as const;
 					}
 					throw error;
 				});
-				if (sent) {
+				if (outcome === 'sent') {
 					forgetReplacedPath(queryClient, instanceParams.entityId, `${targetProject}/${filePath}`);
 					uploadedBytes += file.size;
+				} else if (outcome === 'too-large') {
+					filesRejected.push({
+						file,
+						errors: [{
+							message: `${filePath} is larger than this instance accepts (operationsApi.network.maxRequestBodySize).`,
+							code: 'file-too-large',
+						}],
+					});
 				} else {
 					cancelled();
 				}
@@ -224,10 +243,8 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 		}
 	}, [dragTarget, canUpload, currentProject, currentPath, entryExists, instanceParams, queryClient, reloadRootEntries]);
 
-	const isFabricConnect = !!clusterId && authStore.checkForFabricConnect(clusterId);
 	const { getRootProps, getInputProps } = useDropzone({
 		multiple: true,
-		maxSize: isFabricConnect ? maxFabricConnectUploadFileSize : maxUploadFileSize,
 		onDrop: onUploadDrop,
 	});
 

@@ -33,3 +33,16 @@ export function proxiedOperationsPath(id: string): string | undefined {
 export function isProxiedOperationsPath(pathname: string): boolean {
 	return /\/(hdbinstance|cluster)/i.test(pathname);
 }
+
+/**
+ * Whether a client's requests go through Fabric's proxy, read from its own `baseURL`, which is where they actually go.
+ * A missing or relative one resolves against the page: production Local Studio is served by the instance it talks to.
+ * One that can't be read counts as proxied.
+ */
+export function sendsThroughProxy(client: { defaults: { baseURL?: string } }): boolean {
+	try {
+		return isProxiedOperationsPath(new URL(client.defaults.baseURL ?? '', globalThis.location?.href).pathname);
+	} catch {
+		return true;
+	}
+}

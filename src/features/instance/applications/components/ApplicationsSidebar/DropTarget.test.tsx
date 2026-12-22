@@ -12,10 +12,13 @@
  * These tests drive the real hook through the hidden file input, so file-selector's actual
  * output is what gets asserted.
  */
+import { fabricProxyMaxRequestBodySize, harperMaxRequestBodySize } from '@/config/constants';
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { EditorViewContext, EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
+import { maxFileSizeForBody } from '@/features/instance/applications/lib/uploadLimit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -27,14 +30,18 @@ const mocks = vi.hoisted(() => ({
 		dismiss: vi.fn(),
 	},
 	errorHandler: vi.fn(),
+	instanceClient: { defaults: { baseURL: 'https://ins-1.example.com:9925/' } },
 }));
 
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({}) }));
 vi.mock('@/config/useInstanceClient', () => ({
-	useInstanceClientIdParams: () => ({ entityId: 'instance-1', entityType: 'instance' }),
+	useInstanceClientIdParams: () => ({
+		entityId: 'instance-1',
+		entityType: 'instance',
+		instanceClient: mocks.instanceClient,
+	}),
 }));
 vi.mock('@/features/auth/store/authStore', () => ({
-	authStore: { checkForFabricConnect: () => false, getSignOutGeneration: () => 0 },
+	authStore: { getSignOutGeneration: () => 0 },
 }));
 vi.mock('@/integrations/api/instance/applications/setComponentFile', () => ({
 	setComponentFile: mocks.setComponentFile,
@@ -103,9 +110,28 @@ function fileInFolder(relativePath: string, contents: string) {
 	return file;
 }
 
+/** The browser's size for a file whose contents the test keeps small; only the size check reads it. */
+function fileOfSize(name: string, size: number) {
+	const file = new File(['x'], name, { type: 'application/octet-stream' });
+	Object.defineProperty(file, 'size', { value: size });
+	return file;
+}
+
+function httpError(status: number) {
+	const config = { headers: new AxiosHeaders() };
+	return new AxiosError(`Request failed with status code ${status}`, AxiosError.ERR_BAD_REQUEST, config, undefined, {
+		status,
+		statusText: '',
+		headers: {},
+		config,
+		data: {},
+	});
+}
+
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	mocks.instanceClient.defaults.baseURL = 'https://ins-1.example.com:9925/';
 });
 
 describe('DropTarget uploads', () => {
@@ -164,5 +190,77 @@ describe('DropTarget uploads', () => {
 			)
 		);
 		expect(mocks.setComponentFile).not.toHaveBeenCalled();
+	});
+});
+
+describe('DropTarget upload size', () => {
+	it('refuses a file whose base64 body would exceed the instance limit, and sends one that fits', async () => {
+		const max = maxFileSizeForBody(harperMaxRequestBodySize);
+		mount();
+
+		pickFiles([fileOfSize('fits.bin', max), fileOfSize('too-big.bin', max + 1)]);
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				'Rejected uploads',
+				expect.objectContaining({
+					description: "routes/too-big.bin is 805 MB. Files over 805 MB can't be uploaded through Studio.",
+				}),
+			)
+		);
+		expect(mocks.setComponentFile).toHaveBeenCalledTimes(1);
+		expect(mocks.setComponentFile).toHaveBeenCalledWith(expect.objectContaining({ file: 'routes/fits.bin' }));
+	});
+
+	it("holds an upload through Fabric's proxy to central manager's much smaller limit", async () => {
+		mocks.instanceClient.defaults.baseURL = 'https://cm.example.com/HDBInstance/instance-1/operation';
+		mount();
+
+		pickFiles([fileOfSize('bundle.js', maxFileSizeForBody(fabricProxyMaxRequestBodySize) + 1)]);
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				'Rejected uploads',
+				expect.objectContaining({
+					description:
+						"routes/bundle.js is 774 KB. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
+				}),
+			)
+		);
+		expect(mocks.setComponentFile).not.toHaveBeenCalled();
+	});
+
+	it("names the instance's limit for a file it refuses with a 413, and goes on to the next file", async () => {
+		mocks.setComponentFile.mockRejectedValueOnce(httpError(413));
+		mount();
+
+		pickFiles([new File(['a'], 'first.js'), new File(['b'], 'second.js')]);
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				'Rejected uploads',
+				expect.objectContaining({
+					description:
+						'routes/first.js is larger than this instance accepts (operationsApi.network.maxRequestBodySize).',
+				}),
+			)
+		);
+		expect(mocks.setComponentFile.mock.calls.map(([request]) => request.file)).toEqual([
+			'routes/first.js',
+			'routes/second.js',
+		]);
+		expect(mocks.errorHandler).not.toHaveBeenCalled();
+	});
+
+	it('still reports any other failure as an error', async () => {
+		const failure = httpError(500);
+		mocks.setComponentFile.mockRejectedValueOnce(failure);
+		mount();
+
+		pickFiles([new File(['a'], 'first.js'), new File(['b'], 'second.js')]);
+
+		await waitFor(() => expect(mocks.errorHandler).toHaveBeenCalledWith(failure));
+		expect(mocks.setComponentFile).toHaveBeenCalledTimes(1);
+		expect(mocks.toast.error).not.toHaveBeenCalled();
 	});
 });
