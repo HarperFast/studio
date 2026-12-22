@@ -103,8 +103,7 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 
 /**
  * For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it, or answer with the
- * map it reverts to. Such a read is asked again, in the same session only. One cancelled for another reason, such as a
- * sign-out clearing the cache, is not. Each extra read needs another change during the last one, so the loop ends.
+ * map it reverts to. Each extra read needs another change during the last one, so the loop ends.
  */
 export async function fetchSchemaRelationships(queryClient: QueryClient, params: InstanceClientIdConfig) {
 	const options = getSchemaRelationshipsQueryOptions(params);
