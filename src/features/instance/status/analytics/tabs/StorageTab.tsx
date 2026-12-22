@@ -164,8 +164,9 @@ function TableSizePanels() {
 			)
 	);
 
-	// Placeholder rows belong to the previous window, so an export would save
-	// them under the new window's name: hide the actions until they settle.
+	// Unlike MetricPanel, canExport ignores placeholder rows: hiding the actions
+	// unmounts ChartExpandButton, which would close an open dialog at every
+	// window slide.
 	return (
 		<div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
 			<PanelCard
@@ -173,7 +174,7 @@ function TableSizePanels() {
 				description="Bytes per table, per node. Click a segment to pin the trend below."
 				expandDescription="Bytes per table, per node."
 				exportSlug="table-size-snapshot"
-				canExport={!isPlaceholderData}
+				canExport
 				renderChart={renderSnapshot}
 			>
 				{renderSnapshot()}
@@ -184,7 +185,7 @@ function TableSizePanels() {
 					? `Growth of ${effectiveSelection} over the selected window.`
 					: 'Pick a table to see its trend.'}
 				exportSlug="table-size-trend"
-				canExport={Boolean(effectiveSelection) && !isPlaceholderData}
+				canExport={Boolean(effectiveSelection)}
 				renderChart={renderTrend}
 			>
 				{renderTrend()}

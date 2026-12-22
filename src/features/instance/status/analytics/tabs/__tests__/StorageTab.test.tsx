@@ -44,7 +44,7 @@ function makeTableSizeRows() {
 	return rows;
 }
 
-function setHookResult(rows: ReturnType<typeof makeTableSizeRows>) {
+function setHookResult(rows: ReturnType<typeof makeTableSizeRows>, isPlaceholderData = false) {
 	mockHook.mockReturnValue({
 		data: rows as unknown as AnalyticsDataPoint[],
 		isLoading: false,
@@ -54,7 +54,7 @@ function setHookResult(rows: ReturnType<typeof makeTableSizeRows>) {
 		fieldKeys: new Set(['size', 'database', 'table']),
 		missingFields: [],
 		isSuccess: true,
-		isPlaceholderData: false,
+		isPlaceholderData,
 		refetch: vi.fn(),
 	});
 }
@@ -163,33 +163,28 @@ describe('StorageTab', () => {
 		expect(screen.getByLabelText(/Download table-size-trend as PNG/i)).toBeTruthy();
 	});
 
-	it('hides the export actions on both cards while previous-window rows are shown', () => {
-		mockHook.mockReturnValue({
-			data: makeTableSizeRows() as unknown as AnalyticsDataPoint[],
-			isLoading: false,
-			isError: false,
-			error: null,
-			isEmpty: false,
-			fieldKeys: new Set(['size', 'database', 'table']),
-			missingFields: [],
-			isSuccess: true,
-			isPlaceholderData: true,
-			refetch: vi.fn(),
-		});
-		render(
-			<AnalyticsTestWrapper>
-				<StorageTab />
-			</AnalyticsTestWrapper>,
-		);
+	it.each(['table-size-snapshot', 'table-size-trend'])(
+		'keeps the open %s dialog open when the window slides',
+		(slug) => {
+			setHookResult(makeTableSizeRows());
+			const { rerender } = render(
+				<AnalyticsTestWrapper>
+					<StorageTab />
+				</AnalyticsTestWrapper>,
+			);
+			fireEvent.click(screen.getByLabelText(`Expand ${slug}`));
+			expect(screen.getByRole('dialog')).toBeTruthy();
 
-		expect(screen.getByText('Table size — snapshot')).toBeTruthy();
-		expect(screen.getByText(/Growth of .* over the selected window/)).toBeTruthy();
-		for (const slug of ['table-size-snapshot', 'table-size-trend']) {
-			expect(screen.queryByLabelText(`Expand ${slug}`)).toBeNull();
-			expect(screen.queryByLabelText(`Copy ${slug} chart to clipboard`)).toBeNull();
-			expect(screen.queryByLabelText(`Download ${slug} as PNG`)).toBeNull();
-		}
-	});
+			// A slide keys a new query, and keepPreviousData holds the old rows.
+			setHookResult(makeTableSizeRows(), true);
+			rerender(
+				<AnalyticsTestWrapper>
+					<StorageTab />
+				</AnalyticsTestWrapper>,
+			);
+			expect(screen.getByRole('dialog')).toBeTruthy();
+		},
+	);
 
 	it('updates the trend description when a table is pinned via chip click', async () => {
 		setHookResult(makeTableSizeRows());
