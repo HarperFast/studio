@@ -72,7 +72,6 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-/** Every mock here settles at once, so the check is done once a macrotask has run. */
 async function settle() {
 	await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
@@ -404,19 +403,66 @@ describe('CheckOAuth after the page is left', () => {
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
-	it('hands the check in flight to a page that comes back before it settles', async () => {
+	it('does nothing when the page goes while a handoff is redeemed', async () => {
 		stubLocation('');
-		const session = deferred<typeof user | null>();
-		fetchCurrentUser.mockReturnValue(session.promise);
+		readOAuthHandoffCodeFromUrl.mockReturnValue('code-1');
+		const redeem = deferred<undefined>();
+		redeemOAuthHandoff.mockReturnValue(redeem.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+
+		unmount();
+		redeem.resolve(undefined);
+		await settle();
+
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it('starts a fresh check for a later visit, which reads its own URL, and the left one stays silent', async () => {
+		stubLocation('');
+		const first = deferred<typeof user | null>();
+		fetchCurrentUser.mockReturnValueOnce(first.promise);
 		const { unmount } = render(<CheckOAuth />);
 		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
 		unmount();
-		render(<CheckOAuth />);
+		await settle();
 
-		session.resolve(null);
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		render(<CheckOAuth />);
+		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/sign-in' }));
+
+		first.resolve(null);
+		await settle();
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+			'Verify your email address before signing in with this provider.',
+			{ duration: 10_000 },
+		);
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps the newer visit’s check held when the left one settles late', async () => {
+		stubLocation('');
+		const first = deferred<typeof user | null>();
+		const second = deferred<typeof user | null>();
+		fetchCurrentUser.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
+		unmount();
+		await settle();
+		const { rerender } = render(<CheckOAuth />);
+		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(2));
+
+		first.resolve(null);
+		await settle();
+		// A new key remounts within one commit, as StrictMode does, so it holds the check in flight if it is still the lock.
+		rerender(<CheckOAuth key="remounted" />);
+		second.resolve(null);
 		await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
 		await settle();
-		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(2);
 		expect(toast.error).toHaveBeenCalledTimes(1);
 		expect(navigate).toHaveBeenCalledTimes(1);
 	});

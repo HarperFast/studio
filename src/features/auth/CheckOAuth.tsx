@@ -15,8 +15,9 @@ import { redeemOAuthHandoff } from './redeemOAuthHandoff';
 type Check = { mounts: number };
 
 /**
- * The check in flight. Every mount adopts it rather than starting another, StrictMode's synthetic remount included,
- * and it acts only while one holds it: a page left mid-check must not toast, navigate or sign in on the next one.
+ * StrictMode remounts within one commit, so its second effect holds the first one's check instead of starting another.
+ * A page gone past that releases its check for good: no mount can hold it again, so it never acts again, and a later
+ * visit starts its own.
  */
 let checking: Check | null = null;
 
@@ -24,6 +25,11 @@ function hold(check: Check) {
 	check.mounts++;
 	return () => {
 		check.mounts--;
+		queueMicrotask(() => {
+			if (check.mounts === 0 && checking === check) {
+				checking = null;
+			}
+		});
 	};
 }
 
@@ -84,6 +90,9 @@ export function CheckOAuth() {
 					await redeemOAuthHandoff(handoffCode).catch((error) => {
 						console.debug('OAuth sign-in handoff failed, checking for a session anyway:', error);
 					});
+					if (!stillCurrent()) {
+						return;
+					}
 				}
 
 				const user = await fetchCurrentUser().catch(() => null);
@@ -105,7 +114,9 @@ export function CheckOAuth() {
 					await navigate({ to: '/sign-in' });
 				}
 			} finally {
-				checking = null;
+				if (checking === check) {
+					checking = null;
+				}
 			}
 		}).catch((error) => {
 			// console.debug, not console.error: the RUM SDK promotes console.error to an
