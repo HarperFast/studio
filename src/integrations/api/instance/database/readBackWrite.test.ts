@@ -269,7 +269,6 @@ describe('reading back on a connection replaced while the write waited', () => {
 		vi.restoreAllMocks();
 	});
 
-	// The cluster reconnects as another Fabric Connect identity: the generation moves and the token changes.
 	function directConnection() {
 		const connection = { token: 'jwt-alice', generation: 1 };
 		vi.spyOn(authStore, 'checkForBasicAuth').mockReturnValue(undefined);
@@ -296,6 +295,7 @@ describe('reading back on a connection replaced while the write waited', () => {
 		const read = held();
 		const reads: string[] = [];
 		const sent = vi.fn();
+		let readDropped = false;
 		instanceClient.defaults.adapter = async (config) => {
 			const { operation } = JSON.parse(String(config.data)) as { operation: string };
 			if (operation === 'delete') {
@@ -305,6 +305,9 @@ describe('reading back on a connection replaced while the write waited', () => {
 			}
 			reads.push(String(config.headers.Authorization));
 			await read.released;
+			if (readDropped) {
+				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
+			}
 			return { data: [], status: 200, statusText: 'OK', headers: {}, config };
 		};
 		const settled = settleByReadBack(
@@ -323,7 +326,11 @@ describe('reading back on a connection replaced while the write waited', () => {
 			),
 			COPY,
 		).catch((caught: unknown) => caught);
-		return { settled, reads, sent, timeOut: write.release, answerRead: read.release };
+		const dropRead = () => {
+			readDropped = true;
+			read.release();
+		};
+		return { settled, reads, sent, timeOut: write.release, answerRead: read.release, dropRead };
 	}
 
 	it('confirms a timed-out delete from an empty read on the same connection', async () => {
@@ -367,6 +374,37 @@ describe('reading back on a connection replaced while the write waited', () => {
 		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
 		expect(isUnknownWriteOutcome(error)).toBe(true);
 		expect(readBackFailed(error)).toBe(false);
+	});
+
+	it('still refreshes the grid when the read fails after the connection is replaced', async () => {
+		const { instanceClient, reconnect } = directConnection();
+		const { settled, reads, sent, timeOut, dropRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		timeOut();
+		await vi.waitFor(() => expect(reads).toHaveLength(1));
+		reconnect();
+		dropRead();
+
+		const error = await settled;
+		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
+		expect(readBackFailed(error)).toBe(false);
+		expect(refreshesTableAfter(error)).toBe(true);
+	});
+
+	it('marks a read that fails on the same connection, so the grid does not refetch', async () => {
+		const { instanceClient } = directConnection();
+		const { settled, reads, sent, timeOut, dropRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		timeOut();
+		await vi.waitFor(() => expect(reads).toHaveLength(1));
+		dropRead();
+
+		const error = await settled;
+		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
+		expect(readBackFailed(error)).toBe(true);
+		expect(refreshesTableAfter(error)).toBe(false);
 	});
 });
 

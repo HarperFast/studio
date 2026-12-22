@@ -157,8 +157,9 @@ export function refreshesOpenRecordAfter(error: unknown): boolean {
  * reached the node that answered: Harper answers a write once it has finished it. Otherwise the write may still land
  * or replicate. Runs inside the mutation so the verdict reaches the global error toast after the caller unmounts.
  *
- * Only on the connection the write went out on. One that replaced it may be another identity, whose view of the
- * records says nothing about the write: an empty one would confirm a delete.
+ * Only while the client's connection generation holds: a Fabric Connect reconnect moves it and may be another
+ * identity, whose view of the records says nothing about the write, and an empty one would confirm a delete. A
+ * session cookie replaced from another tab moves no generation.
  */
 export async function settleByReadBack<T>(
 	write: () => Promise<T>,
@@ -177,7 +178,8 @@ export async function settleByReadBack<T>(
 		try {
 			verdict = await readBack.read();
 		} catch {
-			if (typeof error === 'object' && error !== null) {
+			// A read lost to a replaced connection isn't Harper failing one, so the grid still refetches.
+			if (readBack.connectionGeneration() === generation && typeof error === 'object' && error !== null) {
 				failedReadBacks.add(error);
 			}
 			throw error;
