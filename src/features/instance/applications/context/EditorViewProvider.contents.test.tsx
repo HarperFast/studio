@@ -518,4 +518,26 @@ describe('EditorViewProvider openedEntryContents', () => {
 
 		expect(stale()).toEqual([true, true, true]);
 	});
+
+	it("marks Browse's schemas stale after a schema file's save fails, since it may still have been written", async () => {
+		renderProvider();
+		queryClient.setQueryData(['instance-1', 'component-schemas'], []);
+		await openEntry(newSchema, '');
+		let failWrite!: () => void;
+		server.writes.pending = new Promise((
+			_,
+			reject,
+		) => (failWrite = () => reject(new Error('timeout of 300000ms exceeded'))));
+		act(() =>
+			editorView.saveFile({ ...server.current.params, file: 'schemas/thing.graphql', payload: DRAFT, project: 'punch' })
+		);
+		await waitFor(() => expect(editorView.isSavingFile).toBe(true));
+
+		await act(async () => failWrite());
+
+		await waitFor(() => expect(editorView.isSavingFile).toBe(false));
+		await waitFor(() =>
+			expect(queryClient.getQueryState(['instance-1', 'component-schemas'])?.isInvalidated).toBe(true)
+		);
+	});
 });

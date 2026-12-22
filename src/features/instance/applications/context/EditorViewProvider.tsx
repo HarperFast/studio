@@ -128,7 +128,6 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 		if (signedOut()) {
 			throw refusal();
 		}
-		// Callers reload after changing files, which Browse reads its schemas from.
 		void invalidateComponentSchemas(queryClient, instanceParams.entityId);
 		const tree = await queryClient.fetchQuery({ ...getComponentsQueryOptions(instanceParams), networkMode: 'online' });
 		if (signedOut()) {
@@ -270,9 +269,6 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 				}) as GetComponentFileResponse,
 		);
 		discardEditorFileContentIfSaved(editorFileContentKey(entityId, `${project}/${file}`), payload);
-		if (isSchemaFile(file)) {
-			void invalidateComponentSchemas(queryClient, entityId);
-		}
 		const savedKey = savedEntryKeyOf(saved);
 		if (openedEntryKeyRef.current === savedKey) {
 			// '' included: an emptied file is loaded, not unknown.
@@ -289,7 +285,13 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 			return holdForSave(
 				request.entityId,
 				`${request.project}/${request.file}`,
-				async () => sessionEnded() ? notSent : setComponentFile(request),
+				async () =>
+					sessionEnded() ? notSent : setComponentFile(request).finally(() => {
+						// Answered or not: a save whose answer was lost may still have been written.
+						if (isSchemaFile(request.file)) {
+							void invalidateComponentSchemas(queryClient, request.entityId);
+						}
+					}),
 			);
 		},
 		onSuccess: settleSave,

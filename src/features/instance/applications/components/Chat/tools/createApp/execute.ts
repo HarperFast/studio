@@ -41,6 +41,8 @@ export async function execute(
 			template: template.npm || template.githubUrl,
 		});
 	} catch (err) {
+		// An add whose answer was lost may still have created the app.
+		void invalidateComponentSchemas(queryClient, instanceClientParams.entityId);
 		toastToolFailure(toastId, err);
 		return {
 			success: false,
@@ -48,7 +50,6 @@ export async function execute(
 		};
 	}
 
-	void invalidateComponentSchemas(queryClient, instanceClientParams.entityId);
 	emitToListeners('ReloadApplicationRootEntries', true);
 
 	toast.loading(`Created successfully!`, {
@@ -62,6 +63,9 @@ export async function execute(
 			...instanceClientParams,
 			operation: 'restart_service',
 			replicated: instanceClientParams.entityType === 'cluster',
+		}).finally(() => {
+			// Once the restart settles: a reread during it could fail, and a failed read is cached as no schemas.
+			void invalidateComponentSchemas(queryClient, instanceClientParams.entityId);
 		});
 	} catch (err) {
 		toastToolFailure(toastId, err);

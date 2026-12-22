@@ -146,6 +146,10 @@ export function LivePreviews(
 		} finally {
 			setTarget(undefined);
 			void invalidateComponentSchemas(queryClient, entityId);
+			if (clusterId && clusterId !== entityId) {
+				// The drop was replicated, so the cluster's own Browse read the preview too.
+				void invalidateComponentSchemas(queryClient, clusterId);
+			}
 			await queryClient.invalidateQueries({ queryKey: [entityId, 'get_components'] });
 		}
 	};

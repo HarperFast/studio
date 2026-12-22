@@ -31,4 +31,13 @@ describe("the assistant's setComponentFile tool", () => {
 		await expect(write('app/schemas/thing.graphql')).resolves.toMatchObject({ success: true });
 		await vi.waitFor(() => expect(queryClient.getQueryState(schemasKey)?.isInvalidated).toBe(true));
 	});
+
+	it("marks Browse's schemas stale after a schema write fails, since it may still land", async () => {
+		vi.mocked(setComponentFile).mockRejectedValue(new Error('timeout of 300000ms exceeded'));
+		queryClient.setQueryData(schemasKey, []);
+
+		await expect(write('app/schemas/thing.graphql')).resolves.toMatchObject({ success: false });
+
+		await vi.waitFor(() => expect(queryClient.getQueryState(schemasKey)?.isInvalidated).toBe(true));
+	});
 });

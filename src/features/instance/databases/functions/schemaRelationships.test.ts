@@ -2,6 +2,7 @@ import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+	fetchSchemaRelationships,
 	getSchemaRelationshipsQueryOptions,
 	getSchemaTableFilesQueryOptions,
 	invalidateComponentSchemas,
@@ -185,7 +186,6 @@ describe('invalidateComponentSchemas', () => {
 }
 `;
 
-	// One application whose files are read as each read reaches the server, and whose reads can be held there.
 	function instanceServing(files: Record<string, string>) {
 		const reads: { held?: Promise<void> } = {};
 		const post = vi.fn(async (_url: string, body: { operation: string; file?: string }) => {
@@ -206,7 +206,6 @@ describe('invalidateComponentSchemas', () => {
 		unsubscribes.splice(0).forEach((unsubscribe) => unsubscribe());
 	});
 
-	// As Browse reads them: both maps observed, so both refetch once they go stale.
 	function browse(queryClient: QueryClient, params: InstanceClientIdConfig) {
 		const relationships = new QueryObserver(queryClient, getSchemaRelationshipsQueryOptions(params));
 		const tableFiles = new QueryObserver(queryClient, getSchemaTableFilesQueryOptions(params));
@@ -255,6 +254,22 @@ describe('invalidateComponentSchemas', () => {
 
 		expect(maps.relationships()?.data.Review).toBeDefined();
 		expect(maps.tableFiles()?.data.Review).toBeDefined();
+	});
+
+	it('reads again for a caller outside a query whose read a change cancelled', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await invalidateComponentSchemas(queryClient, 'instance-1');
+		answerReads();
+
+		expect((await exported).data.Review).toBeDefined();
 	});
 
 	it("leaves another instance's schemas alone", async () => {

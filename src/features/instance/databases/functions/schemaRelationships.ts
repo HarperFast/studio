@@ -10,7 +10,7 @@ import {
 } from '@/features/instance/applications/lib/schema/types';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { APIDirectoryEntry, APIFileEntry, getComponents } from '@/integrations/api/instance/applications/getComponents';
-import { type Query, type QueryClient, queryOptions } from '@tanstack/react-query';
+import { isCancelledError, type Query, type QueryClient, queryOptions } from '@tanstack/react-query';
 
 /**
  * Relationship declared in a component's `schema.graphql`.
@@ -98,6 +98,19 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 				(await client.fetchQuery(getComponentSchemasQueryOptions(params))).flatMap(({ tables }) => tables),
 			),
 	});
+}
+
+/** For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it. */
+export async function fetchSchemaRelationships(queryClient: QueryClient, params: InstanceClientIdConfig) {
+	const options = getSchemaRelationshipsQueryOptions(params);
+	try {
+		return await queryClient.fetchQuery(options);
+	} catch (error) {
+		if (!isCancelledError(error)) {
+			throw error;
+		}
+		return queryClient.fetchQuery(options);
+	}
 }
 
 export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig & { enabled?: boolean }) {
