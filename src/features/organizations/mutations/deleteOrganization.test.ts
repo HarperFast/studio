@@ -1,17 +1,35 @@
 /** @vitest-environment jsdom */
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
+import { describeError } from '@/react-query/queryClient';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
+import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { createElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get, del } = vi.hoisted(() => ({ get: vi.fn(), del: vi.fn() }));
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, delete: del } }));
 
-import { useDeleteOrganizationMutation } from './deleteOrganization';
+import {
+	onDeleteOrganization,
+	OrganizationHasClustersError,
+	useDeleteOrganizationMutation,
+} from './deleteOrganization';
 
 const DELETED = 'org-deleted';
+const ACTIVE = 'Cannot delete organization with active clusters';
 const KEPT = 'org-kept';
+
+function refusal(status: number, data: unknown) {
+	const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
+	return new AxiosError(`Request failed with status code ${status}`, 'ERR_BAD_REQUEST', config, undefined, {
+		status,
+		statusText: '',
+		headers: {},
+		config,
+		data,
+	});
+}
 
 function deferred() {
 	let resolve!: (value: { data: unknown }) => void;
@@ -85,5 +103,40 @@ describe('useDeleteOrganizationMutation', () => {
 
 		expect(client.getQueryData([DELETED])).toBeDefined();
 		expect(client.getQueryData([DELETED, 'roles'])).toBeDefined();
+	});
+});
+
+describe(onDeleteOrganization, () => {
+	beforeEach(() => {
+		del.mockReset();
+	});
+
+	it.each([
+		['a problem-details body', { type: 'about:blank', code: 'ClientError', title: ACTIVE, status: 403 }],
+		['an error body', { error: ACTIVE }],
+		['a plain-text body', ACTIVE],
+	])('says to terminate the clusters first when central manager refuses with %s', async (_shape, body) => {
+		const refused = refusal(403, body);
+		del.mockRejectedValue(refused);
+
+		const error = await onDeleteOrganization('org-a').catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(OrganizationHasClustersError);
+		expect((error as Error).cause).toBe(refused);
+		expect(describeError(error)).toMatchObject({
+			title: 'Error',
+			description:
+				"Terminate this organization's clusters first. It can't be deleted until every one of them has finished terminating.",
+		});
+	});
+
+	it.each([
+		['a permission refusal', refusal(403, { title: 'Not allowed', status: 403 })],
+		['another status with the same words', refusal(409, { title: ACTIVE })],
+		['a failure with no answer', new AxiosError('Network Error', 'ERR_NETWORK')],
+	])('passes %s through unchanged', async (_which, failure) => {
+		del.mockRejectedValue(failure);
+
+		await expect(onDeleteOrganization('org-a')).rejects.toBe(failure);
 	});
 });

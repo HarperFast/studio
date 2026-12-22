@@ -23,6 +23,7 @@ import {
 	isStartBlocked,
 	upgradeSearch,
 } from '@/features/clusters/lib/grantExpiry';
+import { terminateRefusal } from '@/features/clusters/lib/terminateRefusal';
 import { describeTermination, useTerminateClusterMutation } from '@/features/clusters/mutations/terminateCluster';
 import { useClusterPreset } from '@/features/clusters/presets/usePresetSetup';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
@@ -136,6 +137,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 		[cluster.status],
 	);
 	const isTerminating = cluster.status === 'TERMINATING';
+	const terminateRefused = terminateRefusal(cluster.status);
 	const clusterHasFailed = useMemo(
 		() => !!(cluster.status && isFailed(cluster.status)),
 		[cluster.status],
@@ -392,9 +394,16 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 		!isTerminated && remove && {
 			key: 'remove',
 			onClick: onTerminateClick,
+			disabled: !!terminateRefused,
 			className: 'focus:bg-red/70 focus:text-white',
 			icon: <TrashIcon className="text-red-300" />,
 			label: isSelfManaged ? 'Remove' : 'Terminate',
+		},
+		!isTerminated && remove && !!terminateRefused && {
+			type: 'label' as const,
+			key: 'remove-refused',
+			className: 'max-w-56 pt-0 text-xs font-normal text-muted-foreground',
+			label: terminateRefused,
 		},
 	].filter(excludeFalsy);
 

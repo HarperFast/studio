@@ -1,0 +1,121 @@
+/** @vitest-environment jsdom */
+import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
+import type { Organization } from '@/integrations/api/api.patch';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DeleteOrganizationModal } from './DeleteOrganizationModal';
+
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
+vi.mock('@tanstack/react-router', () => ({
+	Link: ({ children, to, ...props }: { children: ReactNode; to: string }) => <a href={to} {...props}>{children}</a>,
+}));
+
+afterEach(() => {
+	cleanup();
+	get.mockReset();
+});
+
+const ORG = 'org-a';
+const organization = (clusters: Array<{ id: string; name: string; status?: string }>) => ({
+	id: ORG,
+	name: 'Acme',
+	clusters,
+});
+
+function renderModal(client = new QueryClient(), onConfirm = vi.fn()) {
+	render(
+		<QueryClientProvider client={client}>
+			<DeleteOrganizationModal
+				organizationId={ORG}
+				organizationName="Acme"
+				onClose={vi.fn()}
+				onConfirm={onConfirm}
+				pending={false}
+			/>
+		</QueryClientProvider>,
+	);
+	return onConfirm;
+}
+
+const deleteButton = () => screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
+
+describe(DeleteOrganizationModal, () => {
+	it('names the clusters central manager would refuse the delete over, and refuses it here', async () => {
+		get.mockResolvedValue({
+			data: organization([
+				{ id: 'c1', name: 'Production', status: 'RUNNING' },
+				{ id: 'c2', name: 'Staging', status: 'TERMINATING' },
+				{ id: 'c3', name: 'Retired', status: 'TERMINATED' },
+			]),
+		});
+		renderModal();
+
+		expect(await screen.findByText("Terminate this organization's clusters first")).toBeTruthy();
+		const listed = screen.getAllByRole('listitem').map((item) => item.textContent);
+		expect(listed).toEqual(['Production · Running', 'Staging · Terminating']);
+		expect(deleteButton().disabled).toBe(true);
+		expect(screen.queryByText('Warning')).toBeNull();
+		expect(screen.getByRole('link', { name: "Go to this organization's clusters" }).getAttribute('href')).toBe(
+			`/${ORG}`,
+		);
+		expect(get).toHaveBeenCalledWith(`/Organization/${ORG}`);
+	});
+
+	it('allows the delete once every cluster is terminated', async () => {
+		get.mockResolvedValue({ data: organization([{ id: 'c3', name: 'Retired', status: 'TERMINATED' }]) });
+		const onConfirm = renderModal();
+
+		await vi.waitFor(() => expect(deleteButton().disabled).toBe(false));
+		expect(screen.getByText('Warning')).toBeTruthy();
+		fireEvent.click(deleteButton());
+		expect(onConfirm).toHaveBeenCalledOnce();
+	});
+
+	it('holds the delete while it checks', () => {
+		get.mockReturnValue(new Promise(() => {}));
+		renderModal();
+
+		expect(screen.getByText("Checking this organization's clusters…")).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+	});
+
+	it('checks again rather than trusting clusters read before it opened', async () => {
+		const client = new QueryClient();
+		client.setQueryData(getOrganizationQueryOptions(ORG).queryKey, organization([]) as unknown as Organization, {
+			updatedAt: Date.now() - 60_000,
+		});
+		let answer!: (value: unknown) => void;
+		get.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		renderModal(client);
+
+		expect(screen.getByText("Checking this organization's clusters…")).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+
+		answer({ data: organization([{ id: 'c1', name: 'Production', status: 'PROVISIONING' }]) });
+		expect(await screen.findByText('Production')).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+	});
+
+	it('does not let a read that failed before it opened release the delete', async () => {
+		const client = new QueryClient();
+		get.mockRejectedValueOnce(new Error('Request failed with status code 500'));
+		await client.fetchQuery(getOrganizationQueryOptions(ORG)).catch(() => undefined);
+		await new Promise((resolve) => setTimeout(resolve, 2));
+		get.mockReturnValue(new Promise(() => {}));
+		renderModal(client);
+
+		expect(screen.getByText("Checking this organization's clusters…")).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+	});
+
+	it('leaves the delete to central manager when the clusters cannot be read', async () => {
+		get.mockRejectedValue(new Error('Request failed with status code 500'));
+		renderModal();
+
+		await vi.waitFor(() => expect(deleteButton().disabled).toBe(false));
+		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();
+	});
+});

@@ -170,6 +170,45 @@ describe('ClusterStateMenu', () => {
 		);
 	});
 
+	it.each([
+		['PROVISIONING', 'Available once provisioning finishes.'],
+		['UPDATING', 'Available once the update finishes.'],
+		['STARTING', 'Available once the cluster has started.'],
+		['STOPPING', 'Available once the cluster has stopped.'],
+		['RESTARTING', 'Available once the restart finishes.'],
+	])('disables Terminate while the cluster is %s, which central manager refuses, and says when it returns', (
+		status,
+		reason,
+	) => {
+		state.user = member('admin', { update: true, delete: true });
+		render(<ClusterStateMenu cluster={cluster({ status })} />);
+		openMenu();
+
+		expect(isDisabled('Terminate')).toBe(true);
+		expect(screen.getByText(reason)).toBeTruthy();
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+		expect(screen.queryByRole('button', { name: 'Confirm terminate' })).toBeNull();
+	});
+
+	it('keeps Terminate on a cluster already terminating, since another delete finishes an abandoned one', () => {
+		state.user = member('admin', { update: true, delete: true });
+		render(<ClusterStateMenu cluster={cluster({ status: 'TERMINATING' })} />);
+		openMenu();
+
+		expect(isDisabled('Terminate')).toBe(false);
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+		expect(screen.getByRole('button', { name: 'Confirm terminate' })).toBeTruthy();
+	});
+
+	it('gives no status reason to someone who cannot terminate the cluster anyway', () => {
+		state.user = member('developers', { update: true, delete: false });
+		render(<ClusterStateMenu cluster={cluster({ status: 'UPDATING' })} />);
+		openMenu();
+
+		expect(isDisabled('Terminate')).toBe(true);
+		expect(screen.queryByText('Available once the update finishes.')).toBeNull();
+	});
+
 	it('renders nothing for a member who can only view the cluster', () => {
 		state.user = member('viewers', { update: false, delete: false });
 		render(<ClusterStateMenu cluster={cluster()} />);

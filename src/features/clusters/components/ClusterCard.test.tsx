@@ -168,6 +168,35 @@ describe('ClusterCard', () => {
 		expect(screen.getByRole('button', { name: 'Confirm terminate' }).dataset.typedName).toBe('Production');
 	});
 
+	it.each([
+		['Terminate', 'PROVISIONING', 'shared', 'Available once provisioning finishes.'],
+		['Terminate', 'UPDATING', 'shared', 'Available once the update finishes.'],
+		['Terminate', 'RESTARTING', 'shared', 'Available once the restart finishes.'],
+		['Remove', 'UPDATING', 'self-hosted', 'Available once the update finishes.'],
+	])('disables %s while the cluster is %s (%s), which central manager refuses, and says when it returns', (
+		action,
+		status,
+		planId,
+		reason,
+	) => {
+		render(<ClusterCard cluster={cluster({ status, plans: [{ planId, region: 'US East' }] })} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+
+		const item = screen.getByRole('menuitem', { name: action });
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+		expect(screen.getByText(reason)).toBeTruthy();
+		fireEvent.click(item);
+		expect(screen.queryByRole('button', { name: 'Confirm terminate' })).toBeNull();
+	});
+
+	it('offers Terminate on a failed cluster, which central manager admits', () => {
+		render(<ClusterCard cluster={cluster({ status: 'FAILED' })} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+
+		expect(screen.getByRole('menuitem', { name: 'Terminate' }).getAttribute('aria-disabled')).toBeNull();
+		expect(screen.queryByText(/^Available once/)).toBeNull();
+	});
+
 	it('leaves a right-click inside the delete dialog to the browser, not the card menu', () => {
 		render(<ClusterCard cluster={cluster()} />);
 		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });

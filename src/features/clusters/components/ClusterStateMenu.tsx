@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ClusterContainerOpModals } from '@/features/clusters/components/ClusterContainerOpModals';
 import { SafeModeConfirmDialog } from '@/features/clusters/components/SafeModeConfirmDialog';
 import { isStartBlocked } from '@/features/clusters/lib/grantExpiry';
+import { terminateRefusal } from '@/features/clusters/lib/terminateRefusal';
 import { describeTermination, useTerminateClusterMutation } from '@/features/clusters/mutations/terminateCluster';
 import { useClusterContainerOps } from '@/hooks/useClusterContainerOps';
 import { useContainerOpsPermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
@@ -55,6 +56,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 	const startBlocked = isStartBlocked(cluster);
 	// Hidden only when the group would be a heading over nothing.
 	const blockedAndDown = startBlocked && !isRunning && !isPartial;
+	const terminateRefused = terminateRefusal(cluster.status);
 
 	const onTerminate = useCallback(() => {
 		terminateCluster(cluster.id, {
@@ -151,9 +153,18 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 							<DropdownMenuSeparator />
 						</>
 					)}
-					<DropdownMenuItem variant="destructive" disabled={!remove} onClick={() => setTerminateOpen(true)}>
+					<DropdownMenuItem
+						variant="destructive"
+						disabled={!remove || !!terminateRefused}
+						onClick={() => setTerminateOpen(true)}
+					>
 						<TrashIcon /> Terminate
 					</DropdownMenuItem>
+					{remove && terminateRefused && (
+						<DropdownMenuLabel className="pt-0 text-xs font-normal text-muted-foreground">
+							{terminateRefused}
+						</DropdownMenuLabel>
+					)}
 				</DropdownMenuContent>
 			</DropdownMenu>
 

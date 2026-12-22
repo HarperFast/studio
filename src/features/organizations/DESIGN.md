@@ -13,3 +13,10 @@ The help card can be minimized to its title row and expanded again. `SectionRail
 Organization overview controls operate on one complete membership projection, including OAuth-locked entries. Summaries count that unfiltered projection; onboarding guards also read it so filters cannot trigger organization creation. Role filters exclude locked roles, whose API payload has no role name. Staff directory and pasted-ID results retain server ordering/pagination and suppress client-only controls and membership totals. Card actions preserve existing permissions and provider links; no cluster counts or health claims are derived from membership data.
 
 Membership summaries are hidden below the small-screen breakpoint so mobile discovery begins with controls and cards.
+
+Deleting an organization is refused while any of its clusters is not TERMINATED, the condition central manager's
+`Organization.delete` refuses on without `force` (`lib/organizationDeleteBlockers.ts`). Studio never sends `force`,
+which would tear down every cluster. `DeleteOrganizationModal` reads the organization when it opens and is rendered only
+while open, so it trusts only a read made after opening: a cluster list cached earlier never releases the delete. A read
+that fails does release it, because central manager still refuses, and `onDeleteOrganization` turns that 403 into the
+same instruction. The card's Delete itself stays ungated, since the list renders from membership data alone.

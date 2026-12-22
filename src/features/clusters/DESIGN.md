@@ -20,6 +20,11 @@ it again across an `await`, from a render that never saw it.
 
 SystemStatus notices have no cluster association and remain in the cloud-wide notification banner/center. Per-cluster monitoring incidents and scheduled maintenance need a scoped backend contract before the list can attribute them. The UI preserves ClusterCard's permission checks and lifecycle actions.
 
+Terminate (Remove, on a self-hosted cluster) is disabled in exactly the statuses central manager's `assertDeletable`
+refuses a delete in, PROVISIONING, UPDATING and the three in-flight container ops, with the reason shown under the item
+rather than in a tooltip, which keyboard and touch users never see (`lib/terminateRefusal.ts`, read by the card and by
+`ClusterStateMenu`). TERMINATING is not one of them: a repeated delete is how an abandoned one is finished.
+
 # Cluster configuration
 
 The upsert page keeps a single form owner for create, edit, and version-only flows. Details submit remains inside the HTML form; payment review uses its existing click handler outside that form. The shared price summary uses the existing price calculations on both steps and follows the fields on narrow screens. `cluster-form.anon.spec.ts` pins request payloads, partial-upgrade retry, billing transitions, and responsive bounds.
