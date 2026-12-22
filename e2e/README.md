@@ -205,8 +205,8 @@ What remains a skip is only the case where the environment genuinely cannot run 
 test account (`PLAYWRIGHT_USER_*`) or no Mailosaur config. Those are absence-of-configuration, not
 ambiguity, and they are visible as `skipped` in the report.
 
-Neither automated lane reports such a run as passing, so a deleted or renamed credential fails the
-lane instead of leaving the authed specs quietly skipped (a wrong password already fails
+Neither credentialed lane reports such a run as passing, so a deleted or renamed credential fails
+the lane instead of leaving the authed specs quietly skipped (a wrong password already fails
 `auth.setup.ts` at login):
 
 - **Post-deploy check** — `judge()` in `.github/actions/studio-e2e/postDeploy.ts` counts every
@@ -216,5 +216,7 @@ lane instead of leaving the authed specs quietly skipped (a wrong password alrea
   without `PLAYWRIGHT_USER_EMAIL` / `PLAYWRIGHT_USER_PASSWORD`, and fails a run whose skipped count
   exceeds `STUDIO_E2E_MAX_SKIPPED` (default 0).
 
-A local `pnpm test` still exits 0 with them, which is what lets the anon specs run without a test
-account.
+Two runs still pass with skipped specs. The harness's PR lane injects no credentials, so its authed
+specs always skip; it is experimental and off unless `PR_LANE_EXPERIMENTAL=1`, and its green
+verifies almost nothing. A local `pnpm test` also exits 0 with skipped specs, which is what lets
+the anon specs run without a test account.
