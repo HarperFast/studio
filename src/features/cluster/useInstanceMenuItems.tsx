@@ -1,6 +1,6 @@
 import type { EntityMenuItem } from '@/components/ui/entityMenu';
 import { isOperationsProxyRefused } from '@/components/ui/utils/badgeStatus';
-import { useInstanceClient, useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { containerActionsForStatus } from '@/features/cluster/containerActionsForStatus';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
@@ -65,7 +65,6 @@ export function useInstanceMenuItems(
 	const instanceHref = buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId: instance.id });
 	const signInHref = buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId: instance.id }, 'sign-in');
 	const operationsUrl = useMemo(() => getOperationsUrlForInstance(instance), [instance]);
-	const instanceClient = useInstanceClient({ operationsUrl });
 	const { update: canManage } = useOrganizationClusterInstancePermissions();
 	const canReadOnlyConnect = useStaffPermission('cluster:connectReadOnly');
 	const canRunContainerOps = useContainerOpsPermission();
@@ -99,8 +98,8 @@ export function useInstanceMenuItems(
 	const [onCopyFqdn, onCopyApiUrl] = useCopyToClipboard(fqdn ?? '', apiUrl);
 
 	const onSignOut = useCallback(async () => {
-		await signOutOfInstance({ instance, instanceClient });
-	}, [instance, instanceClient]);
+		await signOutOfInstance({ instance });
+	}, [instance]);
 
 	const isReady = !!operationsUrl && !!instance.status && READY_STATUSES.includes(instance.status);
 	const isDirectlyLoggedIn = !!instanceUser && !isFabricConnect;

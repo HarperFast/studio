@@ -2,7 +2,6 @@ import { SubNavMenu } from '@/components/SubNavMenu';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
 import { activeClusterStatuses, deletedClusterStatuses, isDeletedCluster } from '@/config/clusterStatuses';
-import { getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { allClusterInstancesRunning } from '@/features/cluster/allInstancesRunning';
 import { ClusterCustomRegions } from '@/features/cluster/components/ClusterCustomRegions';
@@ -11,6 +10,7 @@ import { ClusterPageLayout } from '@/features/cluster/components/ClusterPageLayo
 import { ClusterTerminated } from '@/features/cluster/components/ClusterTerminated';
 import { ClusterUsageCard } from '@/features/cluster/components/ClusterUsageCard';
 import { PendingOwnerSetup } from '@/features/cluster/components/PendingOwnerSetup';
+import { logOutUnlessProxied } from '@/features/cluster/logOutUnlessProxied';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMenu';
 import {
@@ -31,7 +31,6 @@ import {
 } from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
-import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
 import { byInstanceFqdnThenPort } from '@/lib/arrays/sort/byInstanceFqdnThenPort';
 import { getOperationsUrlForCluster } from '@/lib/urls/getOperationsUrlForCluster';
 import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInstance';
@@ -171,15 +170,10 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 	}, [base, cluster, navigate]);
 
 	const onDisconnect = useCallback(async () => {
-		try {
-			await onInstanceLogoutSubmit({ instanceClient: getInstanceClient({ id: cluster.id }), entityId: cluster.id });
-		} catch {
-			// Ignore: we're clearing local state regardless of the server response.
-		}
+		await logOutUnlessProxied(cluster.id);
 		authStore.setUserForEntity(cluster, null);
-		// Clear the persisted connection flags too, and do it even if the logout POST above failed —
-		// onInstanceLogoutSubmit clears them on success, but a swallowed error would otherwise leave the
-		// Fabric Connect flag and Basic Auth credentials behind in localStorage.
+		// The logout clears these persisted flags only when it is posted and succeeds; a failed or skipped one would
+		// otherwise leave the Fabric Connect flag and Basic Auth credentials behind in localStorage.
 		authStore.flagForFabricConnect(cluster.id, false);
 		authStore.flagForBasicAuth(cluster.id, null);
 		await router.invalidate();
@@ -362,17 +356,7 @@ function SelfHostedClusterHome({ cluster }: { cluster: Cluster }) {
 
 	const onDisconnect = useCallback(async () => {
 		if (!firstInstance) { return; }
-		try {
-			await onInstanceLogoutSubmit({
-				instanceClient: getInstanceClient({
-					id: firstInstance.id,
-					operationsUrl: getOperationsUrlForInstance(firstInstance),
-				}),
-				entityId: firstInstance.id,
-			});
-		} catch {
-			// Ignore: we're clearing local state regardless of the server response.
-		}
+		await logOutUnlessProxied(firstInstance.id, getOperationsUrlForInstance(firstInstance));
 		authStore.signOutLocally(firstInstance.id);
 		await router.invalidate();
 	}, [firstInstance, router]);
