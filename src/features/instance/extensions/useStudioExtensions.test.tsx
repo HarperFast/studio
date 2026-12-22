@@ -148,31 +148,26 @@ describe('useVisibleExtensionPages', () => {
 	});
 });
 
-const PROTOTYPE_MODULES = {
-	data: '@/features/instance/extensions/prototype/demoDataSource',
-	extensions: '@/features/instance/extensions/prototype/demoExtensions',
-	state: '@/features/instance/extensions/prototype/prototypeState',
-};
-
 describe('the dev prototype', () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
-		for (const module of Object.values(PROTOTYPE_MODULES)) {
-			vi.doUnmock(module);
-		}
+		vi.doUnmock('@/features/instance/extensions/prototype/demoDataSource');
+		vi.doUnmock('@/features/instance/extensions/prototype/demoExtensions');
+		vi.doUnmock('@/features/instance/extensions/prototype/prototypeState');
 	});
 
 	// A fresh copy of the hooks, evaluated as the given build would: the prototype is chosen at module load.
 	async function prototypeModulesLoadedWhen(dev: boolean) {
 		const loaded: string[] = [];
+		const recordLoad = (name: string) => (importOriginal: () => Promise<unknown>) => {
+			loaded.push(name);
+			return importOriginal();
+		};
 		vi.stubEnv('DEV', dev);
 		vi.resetModules();
-		for (const [name, module] of Object.entries(PROTOTYPE_MODULES)) {
-			vi.doMock(module, (importOriginal) => {
-				loaded.push(name);
-				return importOriginal();
-			});
-		}
+		vi.doMock('@/features/instance/extensions/prototype/demoDataSource', recordLoad('data'));
+		vi.doMock('@/features/instance/extensions/prototype/demoExtensions', recordLoad('extensions'));
+		vi.doMock('@/features/instance/extensions/prototype/prototypeState', recordLoad('state'));
 		await import('@/features/instance/extensions/useStudioExtensions');
 		return loaded.sort();
 	}

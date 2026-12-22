@@ -107,15 +107,16 @@ function isVitest(sourceCode, node) {
 	return true;
 }
 
-function isViModuleCall(node) {
+/** @returns {string | null} the method, for a `vi` call that names a module */
+function viModuleMethod(node) {
 	const { callee } = node;
 	if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier' || callee.object.name !== 'vi') {
-		return false;
+		return null;
 	}
 	const name = callee.computed
 		? stringValue(callee.property)
 		: callee.property.type === 'Identifier' && callee.property.name;
-	return VI_MODULE_CALLS.has(name);
+	return VI_MODULE_CALLS.has(name) ? name : null;
 }
 
 const rule = {
@@ -134,6 +135,8 @@ const rule = {
 			internal: "'{{specifier}}' is internal to the {{feature}} feature. Use one of its public modules, "
 				+ "promote this one to src/lib or src/components, or add '{{module}}' to {{feature}}'s public list "
 				+ 'in .oxlintrc.json.',
+			unreadable: "Give vi.{{method}} its module path as a string literal or import('…'), so this rule can check "
+				+ 'it. A path held in a variable or built at runtime is never checked.',
 		},
 	},
 	create(context) {
@@ -161,7 +164,7 @@ const rule = {
 			}
 		};
 		// A string naming another feature's module by alias is a module path wherever it sits, so a path
-		// kept in a map or a constant for a `vi.doMock` loop is checked too.
+		// handed to a helper that mocks or imports it is checked too.
 		const checkAliasString = (node) => stringValue(node)?.startsWith(FEATURE_ALIAS) && check(node);
 		return {
 			ImportDeclaration: (node) => check(node.source),
@@ -170,11 +173,18 @@ const rule = {
 			ImportExpression: (node) => check(node.source),
 			TSImportType: (node) => check(node.source ?? node.argument?.literal),
 			CallExpression(node) {
-				if (!isViModuleCall(node)) {
+				const method = viModuleMethod(node);
+				if (!method) {
 					return;
 				}
 				if (isVitest(context.sourceCode, node.callee.object)) {
-					check(node.arguments[0]);
+					const [path] = node.arguments;
+					// `import()` is checked as an import.
+					if (path && path.type !== 'ImportExpression' && stringValue(path) === null) {
+						context.report({ node: path, messageId: 'unreadable', data: { method } });
+					} else {
+						check(path);
+					}
 				} else {
 					// Visited before its arguments, so marking them keeps a local `vi`'s strings out of the alias check.
 					node.arguments.forEach((argument) => checked.add(argument));

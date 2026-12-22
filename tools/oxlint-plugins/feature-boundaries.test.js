@@ -89,6 +89,15 @@ const FIXTURES = {
 		"const PUBLIC_PATH = '@/features/auth/store/authStore'; // ok",
 		"const note = 'see @/features/auth/x'; // ok",
 		"import { up } from '..'; // ok",
+		"const RELATIVE = '../auth/private'; // ok",
+		'vi.mock(RELATIVE); // bad',
+		"const JOINED = '@/features/auth/hooks/' + name; // ok",
+		'vi.doMock(JOINED); // bad',
+		'vi.importActual(`@/features/auth/hooks/${name}`); // bad',
+		"vi.mock(import('../auth/imported')); // bad",
+		"vi.mock(import('@/features/auth/store/authStore')); // ok",
+		'{ const vi = { mock() {} }; vi.mock(RELATIVE); } // ok',
+		'vi.unmock(); // ok',
 		'export const used = [a, b, i, j, k, l, m, n, o, r, up];',
 	],
 	'src/features/instance/imported.test.ts': [
@@ -162,6 +171,14 @@ describe('feature-boundaries/no-internal-imports under oxlint', () => {
 			"'@/features/auth/store/internal' is internal to the auth feature. Use one of its public modules, "
 				+ "promote this one to src/lib or src/components, or add 'store/internal' to auth's public list "
 				+ 'in .oxlintrc.json.',
+		);
+	});
+
+	it('asks for a literal path where a mock names its module some other way', () => {
+		const line = FIXTURES['src/features/instance/page.ts'].indexOf('vi.doMock(JOINED); // bad') + 1;
+		expect(reports.find((report) => report.at === `src/features/instance/page.ts:${line}`)?.message).toBe(
+			"Give vi.doMock its module path as a string literal or import('…'), so this rule can check it. A path "
+				+ 'held in a variable or built at runtime is never checked.',
 		);
 	});
 });
