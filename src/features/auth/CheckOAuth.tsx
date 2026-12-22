@@ -12,7 +12,20 @@ import { getOAuthErrorMessage, OAUTH_GENERIC_ERROR_MESSAGE } from './getOAuthErr
 import { useCompleteCloudSignIn } from './hooks/useCloudSignIn';
 import { redeemOAuthHandoff } from './redeemOAuthHandoff';
 
-let checking: Promise<void> | null = null;
+type Check = { mounts: number };
+
+/**
+ * The check in flight. Every mount adopts it rather than starting another, StrictMode's synthetic remount included,
+ * and it acts only while one holds it: a page left mid-check must not toast, navigate or sign in on the next one.
+ */
+let checking: Check | null = null;
+
+function hold(check: Check) {
+	check.mounts++;
+	return () => {
+		check.mounts--;
+	};
+}
 
 export function CheckOAuth() {
 	const navigate = useNavigate();
@@ -22,13 +35,17 @@ export function CheckOAuth() {
 
 	useEffect(() => {
 		if (checking) {
-			return;
+			return hold(checking);
 		}
-		// Promise.resolve().then(...), not a plain async IIFE: guarantees `checking` is
-		// assigned before the body runs, so a synchronous throw inside can't run `finally`
-		// on a not-yet-assigned lock.
-		checking = Promise.resolve().then(async () => {
+		const check: Check = { mounts: 0 };
+		checking = check;
+		const stillCurrent = () => check.mounts > 0;
+		// Promise.resolve().then(...), not a plain async IIFE: the body must not run before `hold` below counts this mount.
+		void Promise.resolve().then(async () => {
 			try {
+				if (!stillCurrent()) {
+					return;
+				}
 				// Hash router: `useSearch` only sees the hash's own query string, so the
 				// plugin's pre-hash error/reason params need `window.location.search` directly.
 				const params = new URLSearchParams(window.location.search);
@@ -70,6 +87,9 @@ export function CheckOAuth() {
 				}
 
 				const user = await fetchCurrentUser().catch(() => null);
+				if (!stillCurrent()) {
+					return;
+				}
 				if (!user) {
 					toast.error(OAUTH_GENERIC_ERROR_MESSAGE, {
 						duration: 10_000,
@@ -79,7 +99,8 @@ export function CheckOAuth() {
 				}
 				const superseded = authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration
 					|| authStore.getSignInRevision(OverallAppSignIn) !== signInRevision;
-				if (superseded || !(await completeSignIn(user))) {
+				const entered = !superseded && await completeSignIn(user, { stillCurrent });
+				if (!entered && stillCurrent()) {
 					// Without `redirect`: whoever this tab belongs to now never resumes this callback's authorization.
 					await navigate({ to: '/sign-in' });
 				}
@@ -91,6 +112,7 @@ export function CheckOAuth() {
 			// Error Tracking event (authStore.ts's reportLogoutFailure, #1658, same reason).
 			console.debug('OAuth sign-in check failed, carrying on:', error);
 		});
+		return hold(check);
 		// We only want this to fire once.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
