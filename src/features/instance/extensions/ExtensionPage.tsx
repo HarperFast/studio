@@ -74,7 +74,6 @@ function AllowedExtensionPage({ page }: { page: PlacedExtensionPage }) {
 	);
 }
 
-/** The app the page belongs to and, for a plugin's page, the plugin that declared it, linking back to the app. */
 function PageSource({ page }: { page: PlacedExtensionPage }) {
 	const editorPath = useApplicationsEditorPath();
 	const application = pageApplication(page);

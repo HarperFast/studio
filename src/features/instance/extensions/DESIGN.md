@@ -52,9 +52,9 @@ unchanged.
   or their component's when one app holds both.
 - **App and plugin**: a page's header names its app, or for a plugin's page the plugin chain and the app
   that loads it, linked to that app in Applications; the Applications editor's Application menu lists the
-  pages an app adds under the app or plugin declaring each, a lock on those the role can't open. `plugins`
-  is kept only when it and `application` spell out the component (`parsePlugins`), so a label never names
-  a plugin the key doesn't. Without `application` (a Harper before 5.4.0-beta.4), the component is the app
+  pages an app adds under the app or plugin declaring each, a lock on those the role can't open. `application`
+  is kept only when the component starts with it, and `plugins` only when the two spell out the component
+  (`parsePlugins`), so a label never names an app or plugin the key doesn't. Without `application` (a Harper before 5.4.0-beta.4), the component is the app
   (`pageApplication`). The link back needs `get_components` and a cluster that doesn't hide Applications
   (`useApplicationsEditorPath`), or it would land on Databases or the landing page.
 - **Access**: `role`, `tables`, `operations`, `reads`, checked like the built-in pages check. The

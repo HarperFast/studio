@@ -123,6 +123,13 @@ describe('parseStudioConfiguration', () => {
 		expect(parsePage({ application: 'a b' }).application).toBeUndefined();
 	});
 
+	it('ignores an application the component does not start with, keeping the page', () => {
+		const applicationOf = (component: string, application: string) => parsePage({ component, application }).application;
+		expect(applicationOf('alpha', 'shop')).toBeUndefined();
+		expect(applicationOf('shopfront.cache', 'shop')).toBeUndefined();
+		expect(applicationOf('shop', 'shop')).toBe('shop');
+	});
+
 	it('names the plugins between an app and the page, a nested plugin as its chain', () => {
 		expect(
 			parsePage({ component: 'shop.@harperfast/redirector', application: 'shop', plugins: ['@harperfast/redirector'] }),

@@ -208,6 +208,7 @@ function parsePage(raw: unknown, capabilities: ReadonlySet<string>): ResolvedExt
 		return undefined;
 	}
 	const application = typeof raw.application === 'string' && NAVIGATION_KEY.test(raw.application)
+			&& (component === raw.application || component.startsWith(`${raw.application}.`))
 		? raw.application
 		: undefined;
 	const plugins = application === undefined ? undefined : parsePlugins(raw.plugins, application, component);
@@ -228,7 +229,7 @@ function parsePage(raw: unknown, capabilities: ReadonlySet<string>): ResolvedExt
 
 /**
  * Kept only when the app and the plugins spell out the component, as Harper builds it, so a page never
- * names a plugin its key doesn't.
+ * names a plugin its key doesn't. `application` is held to the same rule, as the component's first part.
  */
 function parsePlugins(raw: unknown, application: string, component: string): string[] | undefined {
 	const plugins = stringArray(raw);

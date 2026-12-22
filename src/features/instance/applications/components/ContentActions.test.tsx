@@ -141,16 +141,16 @@ describe('ContentActions component pages', () => {
 		await openComponentPages();
 
 		const submenu = screen.getAllByRole('menu').at(-1)!;
-		expect([...submenu.children].map((child) => child.textContent)).toEqual([
+		expect([...submenu.children].map((child) => child.getAttribute('aria-label') ?? child.textContent)).toEqual([
 			'anvils',
 			'catalog',
 			'@harperfast/redirector',
-			'rules',
+			'rules (Config)',
 			'hits',
 		]);
 		const href = (name: string) => screen.getByRole('menuitem', { name }).getAttribute('href');
 		expect(href('catalog')).toBe('/org/clu/ext/anvils.catalog');
-		expect(href('rules')).toBe('/org/clu/config/ext/anvils.%40harperfast%2Fredirector.rules');
+		expect(href('rules (Config)')).toBe('/org/clu/config/ext/anvils.%40harperfast%2Fredirector.rules');
 		expect(screen.queryByRole('menuitem', { name: 'orders' })).toBeNull();
 	});
 
