@@ -74,7 +74,8 @@ export async function execute(
 		}
 		return {
 			success: false,
-			message: `Error: ${describeToolError(err)}`,
+			message: `Error: App "${name}" was created, but restarting the HTTP service to load it failed: `
+				+ describeToolError(err),
 		};
 	}
 
