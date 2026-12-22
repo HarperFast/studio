@@ -330,6 +330,33 @@ describe('downloadComponentArchive', () => {
 		}
 	});
 
+	it('waits one idle window, not a spin of overflowing timers, when the clock moves back', async () => {
+		vi.useFakeTimers();
+		try {
+			let archive!: ReturnType<typeof streamedArchive>;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((_url: string, init: RequestInit) => {
+					archive = streamedArchive(init);
+					return Promise.resolve(archive.response);
+				}),
+			);
+			const download = downloadComponentArchive(args);
+			await vi.waitFor(() => expect(archive).toBeDefined());
+			await vi.advanceTimersByTimeAsync(1);
+			const armed = vi.spyOn(globalThis, 'setTimeout');
+
+			vi.setSystemTime(Date.now() - 30 * 24 * 60 * 60 * 1000);
+			await vi.advanceTimersByTimeAsync(300_100);
+			archive.end();
+			await download;
+
+			expect(armed.mock.calls.length).toBeLessThan(5);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('refuses Fabric Connect before any request', async () => {
 		connection.mode = 'proxy';
 		const fetchMock = vi.fn();
@@ -387,6 +414,78 @@ describe('an expired operation token', () => {
 
 		await expect(fetchComponentArchive(args)).rejects.toThrow("Harper couldn't package web (status 401).");
 		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
+	it('is not recovered once the request has timed out', async () => {
+		vi.useFakeTimers();
+		try {
+			const recover = vi.spyOn(authStore, 'recoverExpiredOperationToken');
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((_url: string, init: RequestInit) => {
+					const stalled = new ReadableStream<Uint8Array>({
+						start(controller) {
+							init.signal?.addEventListener('abort', () => controller.error(init.signal?.reason));
+						},
+					});
+					return Promise.resolve(new Response(stalled, { status: 401 }));
+				}),
+			);
+
+			const outcome = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.advanceTimersByTimeAsync(300_000);
+
+			expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+			expect(recover).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('is not replayed once the request times out during recovery', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.spyOn(authStore, 'recoverExpiredOperationToken').mockImplementation(() =>
+				new Promise((resolve) => setTimeout(() => resolve('fresh'), 400_000))
+			);
+			const fetchMock = vi.fn().mockResolvedValueOnce(new Response('', { status: 401 })).mockResolvedValue(
+				archiveResponse(),
+			);
+			vi.stubGlobal('fetch', fetchMock);
+
+			const outcome = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.advanceTimersByTimeAsync(400_000);
+
+			expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+			expect(fetchMock).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('reports a timeout, not a refusal, when a refusal body stalls', async () => {
+		connection.token = '';
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((_url: string, init: RequestInit) => {
+					const stalled = new ReadableStream<Uint8Array>({
+						start(controller) {
+							init.signal?.addEventListener('abort', () => controller.error(init.signal?.reason));
+						},
+					});
+					return Promise.resolve(new Response(stalled, { status: 500 }));
+				}),
+			);
+
+			const outcome = fetchComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.advanceTimersByTimeAsync(300_000);
+
+			expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('rejects as before when no new token can be had', async () => {

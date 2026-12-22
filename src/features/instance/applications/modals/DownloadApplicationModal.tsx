@@ -58,6 +58,11 @@ function archiveFileName(project: string): string {
 	return `${project}.tar.gz`;
 }
 
+// Chromium's save picker creates or empties the picked file before Studio requests anything.
+function emptyFileNote(file: FileSystemFileHandle | undefined): { description?: string } {
+	return file ? { description: `${file.name} was left empty.` } : {};
+}
+
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -114,11 +119,12 @@ export function DownloadApplicationModal() {
 		file?: FileSystemFileHandle,
 	) => {
 		const toastId = toast.loading('Packaging...');
+		const leftEmpty = emptyFileNote(file);
 		let payload: string;
 		try {
 			({ payload } = await packageComponent({ packageName, project, skipNodeModules, ...instanceParams }));
 		} catch (error) {
-			toast.error(`Could not package ${project}: ${messageOf(error)}`, { id: toastId });
+			toast.error(`Could not package ${project}: ${messageOf(error)}`, { id: toastId, ...leftEmpty });
 			return;
 		}
 		// A payload past V8's ~512 MB string cap throws here rather than in transport.
@@ -129,7 +135,7 @@ export function DownloadApplicationModal() {
 			toast.error(
 				`${project} was packaged, but is too large for the browser to save. `
 					+ `Copy it off the host directly instead.`,
-				{ id: toastId },
+				{ id: toastId, ...leftEmpty },
 			);
 			console.error('[harper] failed to decode downloaded application archive', error);
 			return;
@@ -149,7 +155,7 @@ export function DownloadApplicationModal() {
 				throw error;
 			}
 		} catch (error) {
-			toast.error(`Could not save ${file.name}: ${messageOf(error)}`, { id: toastId });
+			toast.error(`Could not save ${file.name}: ${messageOf(error)}`, { id: toastId, ...leftEmpty });
 			return;
 		}
 		toast.success(`Saved ${file.name}`, { id: toastId });
@@ -179,7 +185,8 @@ export function DownloadApplicationModal() {
 				toast.warning(`This instance can’t stream ${project}`, {
 					id: toastId,
 					description: 'Downloading it anyway means holding the whole archive in browser memory, '
-						+ 'so a large application may crash the tab.',
+						+ 'so a large application may crash the tab.'
+						+ (file ? ` Until then, ${file.name} is empty.` : ''),
 					action: {
 						label: 'Download anyway',
 						onClick: () => void downloadBuffered(project, packageName, skipNodeModules, file),
@@ -190,10 +197,7 @@ export function DownloadApplicationModal() {
 				return;
 			}
 			console.error('[harper] failed to download application archive', error);
-			toast.error(`Could not download ${project}: ${messageOf(error)}`, {
-				id: toastId,
-				...(file && { description: `${file.name} was left empty.` }),
-			});
+			toast.error(`Could not download ${project}: ${messageOf(error)}`, { id: toastId, ...emptyFileNote(file) });
 		} finally {
 			setIsStreaming(false);
 		}

@@ -97,6 +97,13 @@ function postArchiveRequest(
 	});
 }
 
+// Reading a body swallows its abort, which would otherwise read as Harper's refusal.
+function throwIfAborted(signal: AbortSignal): void {
+	if (signal.aborted) {
+		throw signal.reason;
+	}
+}
+
 function parseRefusalBody(text: string): unknown {
 	try {
 		return JSON.parse(text);
@@ -121,6 +128,7 @@ async function requestArchive(
 	const token = resolved.headers.Authorization?.match(/^Bearer (.+)$/)?.[1];
 	if (token && (response.status === 401 || response.status === 403)) {
 		const refused = { status: response.status, data: parseRefusalBody(await response.clone().text().catch(() => '')) };
+		throwIfAborted(signal);
 		const recoverable = isExpiredTokenResponse(refused) || isDroppedTokenUserResponse(refused, token);
 		if (
 			recoverable
@@ -128,6 +136,7 @@ async function requestArchive(
 			&& await authStore.recoverExpiredOperationToken(id)
 			&& generation === authStore.getConnectionGeneration(id)
 		) {
+			throwIfAborted(signal);
 			const renewed = resolveInstanceConnection(connection);
 			if (renewed.mode === 'direct') {
 				await response.body?.cancel().catch(() => {});
@@ -137,6 +146,7 @@ async function requestArchive(
 	}
 	if (!response.ok) {
 		const refusal = await readResponseRefusal(response);
+		throwIfAborted(signal);
 		throw new HarperRefusalError(refusal ?? `Harper couldn't package ${archive.project} (status ${response.status}).`);
 	}
 	return response;
@@ -185,7 +195,8 @@ function idleTimeout(ms: number): { signal: AbortSignal; touch: () => void; clea
 		if (idle >= ms) {
 			controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
 		} else {
-			timer = setTimeout(check, ms - idle);
+			// At most `ms`, should the clock move back.
+			timer = setTimeout(check, Math.min(ms, ms - idle));
 		}
 	};
 	timer = setTimeout(check, ms);

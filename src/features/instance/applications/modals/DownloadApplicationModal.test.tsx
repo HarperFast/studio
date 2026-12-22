@@ -383,6 +383,7 @@ describe('DownloadApplicationModal transport', () => {
 
 		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
 		expect(warningAction().description).toContain('browser memory');
+		expect(warningAction().description).toContain('my-app.tar.gz is empty');
 		expect(mocks.packaged).not.toHaveBeenCalled();
 
 		warningAction().action.onClick();
@@ -397,6 +398,24 @@ describe('DownloadApplicationModal transport', () => {
 		expect((writable.write.mock.calls[0][0] as Blob).size).toBe('gzip-bytes'.length);
 		expect(writable.close).toHaveBeenCalledOnce();
 		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
+	});
+
+	it('says the picked file was left empty when the buffered download fails too', async () => {
+		offerSavePicker();
+		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
+		mocks.packaged.mockRejectedValue(new Error('Project not found'));
+		mount([file('index.js', 1_000)]);
+
+		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
+		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
+		warningAction().action.onClick();
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith('Could not package my-app: Project not found', {
+				id: 'toast-1',
+				description: 'my-app.tar.gz was left empty.',
+			})
+		);
 	});
 
 	it('still saves the buffered download when the warning is answered after the modal is gone', async () => {
