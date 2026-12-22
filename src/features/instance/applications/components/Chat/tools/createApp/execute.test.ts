@@ -32,7 +32,6 @@ describe("the assistant's createApp tool", () => {
 
 		const created = create();
 		await vi.waitFor(() => expect(restartInstance).toHaveBeenCalled());
-		// What a reread during the restart caches: it couldn't reach the instance.
 		queryClient.setQueryData(schemasKey, []);
 		expect(isStale()).toBe(false);
 

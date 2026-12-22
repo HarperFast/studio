@@ -100,16 +100,23 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 	});
 }
 
-/** For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it. */
+const SCHEMA_READS = 3;
+
+/**
+ * For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it. A read cancelled
+ * for any other reason, such as a sign-out clearing the cache, is not asked again.
+ */
 export async function fetchSchemaRelationships(queryClient: QueryClient, params: InstanceClientIdConfig) {
 	const options = getSchemaRelationshipsQueryOptions(params);
-	try {
-		return await queryClient.fetchQuery(options);
-	} catch (error) {
-		if (!isCancelledError(error)) {
-			throw error;
+	for (let reads = 1;; reads++) {
+		const changesBefore = schemaChanges;
+		try {
+			return await queryClient.fetchQuery(options);
+		} catch (error) {
+			if (!isCancelledError(error) || schemaChanges === changesBefore || reads === SCHEMA_READS) {
+				throw error;
+			}
 		}
-		return queryClient.fetchQuery(options);
 	}
 }
 
@@ -125,6 +132,8 @@ export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig &
 	});
 }
 
+let schemaChanges = 0;
+
 const SCHEMA_QUERIES: ReadonlySet<unknown> = new Set([
 	'component-schemas',
 	'schema-relationships',
@@ -139,6 +148,7 @@ const SCHEMA_QUERIES: ReadonlySet<unknown> = new Set([
  * is cancelled rather than left to land as current.
  */
 export async function invalidateComponentSchemas(queryClient: QueryClient) {
+	schemaChanges += 1;
 	const filters = { predicate: ({ queryKey }: Query) => SCHEMA_QUERIES.has(queryKey[1]) };
 	await queryClient.cancelQueries(filters);
 	return queryClient.invalidateQueries(filters);

@@ -287,7 +287,6 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 				`${request.project}/${request.file}`,
 				async () =>
 					sessionEnded() ? notSent : setComponentFile(request).finally(() => {
-						// Answered or not: a save whose answer was lost may still have been written.
 						if (isSchemaFile(request.file)) {
 							void invalidateComponentSchemas(queryClient);
 						}

@@ -41,7 +41,6 @@ export async function execute(
 			template: template.npm || template.githubUrl,
 		});
 	} catch (err) {
-		// An add whose answer was lost may still have created the app.
 		void invalidateComponentSchemas(queryClient);
 		toastToolFailure(toastId, err);
 		return {

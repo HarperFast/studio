@@ -1,7 +1,9 @@
 import { useInstanceClientParams } from '@/config/useInstanceClient';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { useAddComponentMutation } from '@/integrations/api/instance/applications/addComponent';
 import { findBy } from '@/lib/arrays/findBy';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -13,6 +15,7 @@ export function useCreateFromTemplate(
 ) {
 	const { mutate, isPending: isCreatingFromTemplate } = useAddComponentMutation();
 	const instanceParams = useInstanceClientParams();
+	const queryClient = useQueryClient();
 	const { reloadRootEntries, setFocusedItem, setExpandedItems, setSelectedItems } = useEditorView();
 	const callback = useCallback(({
 		contents,
@@ -50,8 +53,21 @@ export function useCreateFromTemplate(
 				setSelectedItems([project]);
 				setExpandedItems([project]);
 			},
+			onError: () => {
+				// The template may have been installed though its answer was lost; success reloads the tree, which covers it.
+				void invalidateComponentSchemas(queryClient);
+			},
 		});
-	}, [mutate, instanceParams, setIsReloading, reloadRootEntries, setFocusedItem, setExpandedItems, setSelectedItems]);
+	}, [
+		mutate,
+		instanceParams,
+		queryClient,
+		setIsReloading,
+		reloadRootEntries,
+		setFocusedItem,
+		setExpandedItems,
+		setSelectedItems,
+	]);
 
 	return useMemo(() => ({
 		isCreatingFromTemplate,

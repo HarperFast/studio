@@ -1,5 +1,5 @@
 import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { isCancelledError, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	fetchSchemaRelationships,
@@ -270,6 +270,40 @@ describe('invalidateComponentSchemas', () => {
 		answerReads();
 
 		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('keeps reading through changes that overlap the read it asked again', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		await invalidateComponentSchemas(queryClient);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(4));
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await invalidateComponentSchemas(queryClient);
+		answerReads();
+
+		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('does not read again when a sign-out clears the cache, which changed no schema', async () => {
+		const { reads, params } = instanceServing({ 'schema.graphql': anvilsSchema });
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		queryClient.clear();
+		answerReads();
+
+		await expect(exported.catch(isCancelledError)).resolves.toBe(true);
+		expect(params.instanceClient.post).toHaveBeenCalledTimes(2);
+		expect(queryClient.getQueryCache().getAll()).toEqual([]);
 	});
 
 	it("marks every instance's and cluster's schemas stale, since a replicated write changes each member's files, and nothing else", async () => {

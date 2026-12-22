@@ -17,7 +17,7 @@ export async function execute(
 		const project = parts.shift()!;
 		const file = parts.join('/');
 		const data = await dropComponent({ ...instanceClientParams, file, project }).finally(() => {
-			// After it settles, either way: a drop whose answer was lost may still have happened.
+			// After it settles, either way: a drop whose answer was lost may still have removed the application.
 			void invalidateComponentSchemas(queryClient);
 			if (!file) {
 				void invalidateApplicationConfiguration(queryClient, instanceClientParams.entityId);
