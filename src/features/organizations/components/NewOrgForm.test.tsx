@@ -35,7 +35,6 @@ function submittedPayload() {
 	return mutate.mock.calls[0][0];
 }
 
-// Found through the name input's accessible description, so the test also proves the input points at it.
 function similarNameWarning() {
 	const ids = screen.getByLabelText('Name').getAttribute('aria-describedby')?.split(' ') ?? [];
 	const live = ids.map(id => document.getElementById(id))
