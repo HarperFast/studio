@@ -138,7 +138,6 @@ describe('a point covering a series active in part of it', () => {
 			involuntaryContextSwitches: 0,
 		});
 		const out = chart(resourceUsageSpec, placeBucketedRows([row('a', 30), row('b', 60)], HOUR), around(T, HOUR));
-		// 6000 B per minute is 100 B/s while active: a 50 + b 100.
 		expect(ys(pointsOf(out, 'fsWrite'))).toEqual([150]);
 		expect(ys(pointsOf(out, 'majorPageFault'))).toEqual([10]);
 	});
@@ -390,7 +389,6 @@ describe('request rate', () => {
 		const T = 1000 * MIN;
 		const rows = placeBucketedRows([requests(T, 'a', 60, 2), { ...requests(T, 'a', 6, 1), method: 'POST' }], MIN);
 		const [series] = recomputeRequestRate(rows, around(T, MIN), []).series;
-		// GET 120 requests over its two rows' 2 minutes, POST 6 over 1 minute.
 		expect(ys(series.points)).toEqual([1.1]);
 	});
 
