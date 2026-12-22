@@ -30,8 +30,8 @@ const around = (at: number, bucketMs: number): TimeRange => ({
 	bucketMs,
 });
 
-/** What Harper 5.5 returns for one (bucket, node, path) of bytes-sent: the
- *  per-row mean of `count` and `mean`, and how many rows it folded. */
+/** What Harper 5.5 returns for one (bucket, node, path) of bytes-sent: `count`
+ *  averaged per row, `mean` per request, and how many rows it folded. */
 const bucketRow = (
 	bucket: number,
 	fields: { node?: string; path?: string; bytesPerRow: number; bucketRows: number; time?: number },
@@ -68,6 +68,15 @@ describe('a point covering a series active in part of it', () => {
 			bucketRow(T, { path: '/b', bytesPerRow: 60, bucketRows: 2, time: T + MIN + 1000 }),
 		], 2 * MIN);
 		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([2]);
+	});
+
+	it('reads the bytes of a bucket whose rows carried different request counts', () => {
+		// Harper folds rows (1 request of 100 kB) and (99 of 100 B): `count` per
+		// row, `mean` per request (harper resources/analytics/read.ts, foldIntoBucket).
+		const T = 1000 * 2 * MIN;
+		const row = { ...bucketRow(T, { bytesPerRow: 0, bucketRows: 2 }), count: 50, mean: (100_000 + 99 * 100) / 100 };
+		const points = pointsOf(chart(bytesSentSpec, placeBucketedRows([row], 2 * MIN), around(T, 2 * MIN)), 'http');
+		expect(points[0].y).toBeCloseTo(109_900 / 120, 9);
 	});
 
 	it('reads the same traffic from stored rows as 2 B/s', () => {
