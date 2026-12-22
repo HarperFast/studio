@@ -64,7 +64,7 @@ export function placeRateRows(
 	const lattice = typeof latticeMs === 'number' && Number.isFinite(latticeMs) && latticeMs > 0 ? latticeMs : 0;
 	const x = new Float64Array(records.length);
 	const durationMs = new Float64Array(records.length).fill(Number.NaN);
-	const groupIndex = new Int32Array(records.length).fill(-1);
+	let groupIndex: Int32Array | undefined;
 	const groups: Group[] = [];
 	const groupsAt = new Map<number, Map<string, number>>();
 	for (let i = 0; i < records.length; i++) {
@@ -89,6 +89,7 @@ export function placeRateRows(
 		}
 		const at = Math.round(slot / lattice) * lattice;
 		x[i] = at;
+		groupIndex ??= new Int32Array(records.length).fill(-1);
 		const key = seriesKeyOf(record);
 		let atPoint = groupsAt.get(at);
 		if (!atPoint) {
@@ -99,9 +100,13 @@ export function placeRateRows(
 		if (index === undefined) {
 			atPoint.set(key, groups.length);
 			groupIndex[i] = groups.length;
+			// The stamps that round to `at`: whole rows, each a bucket from its
+			// start or a period around its rounded stamp.
+			const step = bucketed ? bucketMs : period;
+			const offset = bucketed ? 0 : -period / 2;
 			groups.push({
-				start: at - lattice / 2,
-				end: at + lattice / 2,
+				start: Math.ceil((at - lattice / 2) / step) * step + offset,
+				end: Math.ceil((at + lattice / 2) / step) * step + offset,
 				times: [time],
 				claims: [claim],
 				slack: period,
@@ -119,8 +124,10 @@ export function placeRateRows(
 		const covered = coveredTime(group.times, group.claims);
 		group.durationMs = Math.max(covered, spanInWindow(group.start, group.end, group.slack, window));
 	}
-	for (let i = 0; i < records.length; i++) {
-		if (groupIndex[i] >= 0) { durationMs[i] = groups[groupIndex[i]].durationMs; }
+	if (groupIndex) {
+		for (let i = 0; i < records.length; i++) {
+			if (groupIndex[i] >= 0) { durationMs[i] = groups[groupIndex[i]].durationMs; }
+		}
 	}
 	return { x, durationMs };
 }

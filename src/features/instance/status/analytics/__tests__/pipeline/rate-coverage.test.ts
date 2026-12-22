@@ -287,6 +287,21 @@ describe('a series active throughout', () => {
 		expect(ys(pointsOf(chart(bytesSentSpec, [...rows].reverse(), around(T, MIN)), 'http'))).toEqual([1000]);
 	});
 
+	it('keeps the newest point at its rate when 2-minute buckets meet a coarser lattice', () => {
+		// The point at T holds the buckets from T − 4 min to T + 4 min; the last
+		// has its first minute 5 min 30 s in.
+		const T = 1000 * 10 * MIN;
+		const end = T + 5 * MIN + 30_000;
+		const window = { startTime: end - HOUR, endTime: end, bucketMs: 10 * MIN };
+		const buckets: AnalyticsDataPoint[] = [];
+		for (let b = Math.ceil(window.startTime / (2 * MIN)) * 2 * MIN; b <= T + 4 * MIN; b += 2 * MIN) {
+			buckets.push(bucketRow(b, { bytesPerRow: 60_000, bucketRows: b < T + 4 * MIN ? 2 : 1 }));
+		}
+		const points = pointsOf(chart(bytesSentSpec, placeBucketedRows(buckets, 2 * MIN), window), 'http');
+		expect(points.at(-1)!.x).toBe(T);
+		expect(ys(points)).toEqual(points.map(() => 1000));
+	});
+
 	it('reads a complete bucket one row short as active for that share of it', () => {
 		const T = 1000 * 5 * MIN;
 		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 60_000, bucketRows: 4 })], 5 * MIN);
@@ -303,19 +318,46 @@ describe('a series active throughout', () => {
 	});
 
 	for (const id of ['6h', '24h', '7d'] as const) {
-		it(`${id}: every point from stored rows stays 1000 B/s`, () => {
-			const preset = getPreset(id);
-			const end = 7_000 * preset.bucketMs + 10 * MIN + 2000;
-			const window = { startTime: end - preset.durationMs, endTime: end, bucketMs: preset.bucketMs };
-			const rows: AnalyticsDataPoint[] = [];
-			for (let t = Math.ceil(window.startTime / MIN) * MIN + 500; t <= end; t += MIN) {
-				rows.push(storedRow(t, 60_000));
-			}
-			const points = pointsOf(chart(bytesSentSpec, rows, window), 'http');
-			expect(points.length).toBeGreaterThan(20);
-			for (const p of points) { expect(p.y, `bucket ${p.x}`).toBeCloseTo(1000, 6); }
-		});
+		for (const second of [0.5, 31, 59.5]) {
+			it(`${id}: every point from stored rows stamped ${second} s past the minute stays 1000 B/s`, () => {
+				const preset = getPreset(id);
+				const end = 7_000 * preset.bucketMs + 10 * MIN + 2000;
+				const window = { startTime: end - preset.durationMs, endTime: end, bucketMs: preset.bucketMs };
+				const rows: AnalyticsDataPoint[] = [];
+				for (let t = Math.ceil((window.startTime - second * 1000) / MIN) * MIN + second * 1000; t <= end; t += MIN) {
+					rows.push(storedRow(t, 60_000));
+				}
+				const points = pointsOf(chart(bytesSentSpec, rows, window), 'http');
+				expect(points.length).toBeGreaterThan(20);
+				for (const p of points) { expect(p.y, `bucket ${p.x}`).toBeCloseTo(1000, 6); }
+			});
+		}
 	}
+
+	it('keeps the oldest point at its rate when its first row falls just before the window', () => {
+		const T = 1000 * 2 * MIN;
+		const window = { startTime: T - 70_000, endTime: T + 10 * MIN, bucketMs: 2 * MIN };
+		const rows: AnalyticsDataPoint[] = [];
+		for (let t = T - MIN + 31_000; t <= window.endTime; t += MIN) { rows.push(storedRow(t, 60_000)); }
+		const points = pointsOf(chart(bytesSentSpec, rows, window), 'http');
+		expect(points[0].x).toBe(T);
+		expect(ys(points)).toEqual(points.map(() => 1000));
+	});
+
+	it('keeps the newest point at its rate when minute buckets meet a coarser lattice', () => {
+		// The point at T holds the buckets from T − 2 min to T + 2 min, and the
+		// last of them is not written 40 s in.
+		const T = 1000 * 5 * MIN;
+		const end = T + 2 * MIN + 40_000;
+		const window = { startTime: end - HOUR, endTime: end, bucketMs: 5 * MIN };
+		const buckets: AnalyticsDataPoint[] = [];
+		for (let b = Math.ceil(window.startTime / MIN) * MIN; b < T + 2 * MIN; b += MIN) {
+			buckets.push(bucketRow(b, { bytesPerRow: 60_000, bucketRows: 1 }));
+		}
+		const points = pointsOf(chart(bytesSentSpec, placeBucketedRows(buckets, MIN), window), 'http');
+		expect(points.at(-1)!.x).toBe(T);
+		expect(ys(points)).toEqual(points.map(() => 1000));
+	});
 });
 
 describe('request rate', () => {
