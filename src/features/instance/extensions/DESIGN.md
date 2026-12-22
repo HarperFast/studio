@@ -50,6 +50,13 @@ unchanged.
   so a navigation entry can always name it. A link encodes it as one route segment
   (`extensionPagePath`). Pages that would share a name in one placement get their app's name after it,
   or their component's when one app holds both.
+- **App and plugin**: a page's header names its app, or for a plugin's page the plugin chain and the app
+  that loads it, linked to that app in Applications; the Applications editor's Application menu lists the
+  pages an app adds under the app or plugin declaring each, a lock on those the role can't open. `plugins`
+  is kept only when it and `application` spell out the component (`parsePlugins`), so a label never names
+  a plugin the key doesn't. Without `application` (a Harper before 5.4.0-beta.4), the component is the app
+  (`pageApplication`). The link back needs `get_components` and a cluster that doesn't hide Applications
+  (`useApplicationsEditorPath`), or it would land on Databases or the landing page.
 - **Access**: `role`, `tables`, `operations`, `reads`, checked like the built-in pages check. The
   viewer's role must meet all of it to see the page, and it bounds everything the page's sections send.
   `operations` are what actions send, only when the viewer asks; `reads` (`operation-data`, below) are
@@ -337,10 +344,9 @@ sees neither the lock nor the marks; the deploy record catches its partial and r
 
 ## Open
 
-1. **The server sides are unmerged.** Until central-manager#1047 is deployed, the job lives only in the
-   creating browser's localStorage (`pendingPresetSetup.ts`); until harper#3656 ships, every cluster reads
-   as plain Studio; until harper#4079 does, only apps declare pages and only the root config sets
-   navigation. Studio already reads the answer #4079 adds.
+1. **Until central-manager#1047 is deployed**, the job lives only in the creating browser's localStorage
+   (`pendingPresetSetup.ts`). harper#3656 shipped in Harper 5.4.0-beta.3 and #4079 in 5.4.0-beta.4; a Harper
+   older than both reads as plain Studio.
 2. **The preset packages are placeholders** (`@harperfast/redirects`, `@harperfast/prerender`), which
    is why `VITE_CLUSTER_PRESETS` is off by default.
 3. **Content's shape lives only in `manifest.ts`.** Harper's app schema (`config-app.schema.json`) leaves

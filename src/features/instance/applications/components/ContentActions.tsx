@@ -22,6 +22,7 @@ import {
 } from '@/features/instance/applications/hooks/useSupportsDeploymentSSE';
 import { useDeployFromGitHubProject } from '@/features/instance/config/deployFromGitHub/useDeployFromGitHubAvailable';
 import { usePreviewsProject } from '@/features/instance/config/previews/usePreviewsAvailable';
+import { useApplicationExtensionPages } from '@/features/instance/extensions/useStudioExtensions';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useRestartInstanceClick } from '@/hooks/useRestartInstanceClick';
 import { emitToListeners, useEmitToListeners } from '@/lib/events/listener';
@@ -54,6 +55,7 @@ import {
 } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { newApplication } from './ApplicationsSidebar/specialItems';
+import { ComponentPagesSubmenu } from './ComponentPagesSubmenu';
 import {
 	CASE_TRANSFORM_COMMANDS,
 	EDIT_MENU_SECTIONS,
@@ -168,8 +170,11 @@ export function ContentActions({
 	const deploymentsProject = canViewDeployments && openedEntry?.project ? openedEntry.project : undefined;
 	const previewsProject = usePreviewsProject(openedEntry?.project);
 	const deployFromGitHubProject = useDeployFromGitHubProject(openedEntry?.project);
-	const showApplicationMenu = canDownload || canRestart || canRedeploy || canChangePrivateCopy || !!deploymentsProject
+	const componentPages = useApplicationExtensionPages(openedEntry?.project);
+	const showApplicationActions = canDownload || canRestart || canRedeploy || canChangePrivateCopy
+		|| !!deploymentsProject
 		|| !!previewsProject || !!deployFromGitHubProject;
+	const showApplicationMenu = showApplicationActions || componentPages.length > 0;
 	// The "File" menu acts on whatever is selected, so name it for that thing.
 	const fileMenuLabel = openedEntry && isDirectory(openedEntry) ? 'Directory' : 'File';
 
@@ -480,6 +485,12 @@ export function ContentActions({
 										<WorkflowIcon />
 										Deploy from GitHub
 									</DropdownMenuItem>
+								)}
+								{componentPages.length > 0 && (
+									<>
+										{showApplicationActions && <DropdownMenuSeparator />}
+										<ComponentPagesSubmenu pages={componentPages} />
+									</>
 								)}
 							</DropdownMenuContent>
 						</DropdownMenu>

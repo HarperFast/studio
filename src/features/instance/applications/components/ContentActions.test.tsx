@@ -1,8 +1,13 @@
 /** @vitest-environment jsdom */
+import type { PlacedExtensionPage } from '@/features/instance/extensions/useStudioExtensions';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const operations = vi.hoisted(() => ({ denied: new Set<string>(), deploymentsAvailable: false }));
+const operations = vi.hoisted(() => ({
+	denied: new Set<string>(),
+	deploymentsAvailable: false,
+	componentPages: [] as PlacedExtensionPage[],
+}));
 
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({ entityId: 'ins-1', instanceClient: {} }),
@@ -29,7 +34,17 @@ vi.mock('@/hooks/useInstanceOperationPermission', () => ({
 vi.mock('@/hooks/useRestartInstanceClick', () => ({
 	useRestartInstanceClick: () => ({ onRestartClick: vi.fn(), isRestartPending: false }),
 }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
+vi.mock('@tanstack/react-router', () => ({
+	useNavigate: () => vi.fn(),
+	useParams: () => ({ organizationId: 'org', clusterId: 'clu' }),
+	Link: ({ to, children, ...props }: { to: string; children: React.ReactNode }) => (
+		<a href={to} {...props}>{children}</a>
+	),
+}));
+vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
+	useApplicationExtensionPages: (project: string | undefined) =>
+		operations.componentPages.filter((page) => (page.application ?? page.component) === project),
+}));
 vi.mock('./PrivateDatabaseCopy/PrivateCopyIndicator', () => ({ PrivateCopyIndicator: () => null }));
 vi.mock('@/features/instance/config/previews/usePreviewsAvailable', () => ({ usePreviewsProject: () => undefined }));
 vi.mock('@/features/instance/config/deployFromGitHub/useDeployFromGitHubAvailable', () => ({
@@ -50,6 +65,7 @@ afterEach(() => {
 	cleanup();
 	operations.denied.clear();
 	operations.deploymentsAvailable = false;
+	operations.componentPages = [];
 });
 
 async function openApplicationMenu() {
@@ -88,5 +104,85 @@ describe('ContentActions Application menu', () => {
 		await openApplicationMenu();
 
 		expect(screen.queryByRole('menuitem', { name: /View Deployments/ })).toBeNull();
+	});
+});
+
+describe('ContentActions component pages', () => {
+	const placed = (component: string, id: string, extra: Partial<PlacedExtensionPage> = {}): PlacedExtensionPage => ({
+		key: `${component}.${id}`,
+		component,
+		id,
+		name: id,
+		icon: 'puzzle',
+		placement: 'tab',
+		content: { kind: 'sections', sections: [] },
+		verdict: { allowed: true, missing: [] },
+		...extra,
+	});
+
+	async function openComponentPages() {
+		await openApplicationMenu();
+		await act(async () => {
+			fireEvent.keyDown(screen.getByRole('menuitem', { name: /Component Pages/ }), { key: 'ArrowRight' });
+		});
+	}
+
+	it('lists the pages the open app adds under the app or the plugin declaring each, linking to each', async () => {
+		operations.componentPages = [
+			placed('anvils', 'catalog', { application: 'anvils' }),
+			placed('anvils.@harperfast/redirector', 'rules', {
+				application: 'anvils',
+				plugins: ['@harperfast/redirector'],
+				placement: 'config',
+			}),
+			placed('anvils.@harperfast/redirector', 'hits', { application: 'anvils', plugins: ['@harperfast/redirector'] }),
+			placed('shop', 'orders', { application: 'shop' }),
+		];
+		await openComponentPages();
+
+		const submenu = screen.getAllByRole('menu').at(-1)!;
+		expect([...submenu.children].map((child) => child.textContent)).toEqual([
+			'anvils',
+			'catalog',
+			'@harperfast/redirector',
+			'rules',
+			'hits',
+		]);
+		const href = (name: string) => screen.getByRole('menuitem', { name }).getAttribute('href');
+		expect(href('catalog')).toBe('/org/clu/ext/anvils.catalog');
+		expect(href('rules')).toBe('/org/clu/config/ext/anvils.%40harperfast%2Fredirector.rules');
+		expect(screen.queryByRole('menuitem', { name: 'orders' })).toBeNull();
+	});
+
+	it("marks a page the viewer's role can't open, and still links to it, since the page says why", async () => {
+		operations.componentPages = [
+			placed('anvils', 'catalog', { application: 'anvils', verdict: { allowed: false, missing: ['the vault table'] } }),
+			placed('anvils', 'sql', {
+				application: 'anvils',
+				verdict: { allowed: false, missing: [], problem: "It lists sql, one of Harper's own operations." },
+			}),
+		];
+		await openComponentPages();
+
+		expect(screen.getByRole('menuitem', { name: 'catalog (not available to your role)' }).getAttribute('href'))
+			.toBe('/org/clu/ext/anvils.catalog');
+		expect(screen.getByRole('menuitem', { name: "sql (Studio can't show it)" })).toBeTruthy();
+	});
+
+	it('offers the Application menu for an app with pages even when nothing else in it applies', async () => {
+		for (const operation of ['restart_service', 'list_deployments', 'package_component']) {
+			operations.denied.add(operation);
+		}
+		operations.componentPages = [placed('anvils', 'catalog', { application: 'anvils' })];
+		await openComponentPages();
+
+		expect(screen.getByRole('menuitem', { name: 'catalog' })).toBeTruthy();
+	});
+
+	it('offers no Component Pages for an app that adds none', async () => {
+		operations.componentPages = [placed('shop', 'orders', { application: 'shop' })];
+		await openApplicationMenu();
+
+		expect(screen.queryByRole('menuitem', { name: /Component Pages/ })).toBeNull();
 	});
 });

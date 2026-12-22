@@ -1,7 +1,8 @@
 import { Badge } from '@/components/ui/badge';
+import { useApplicationsEditorPath } from '@/features/instance/applications/useApplicationsEditorPath';
 import { SectionsContent, UnsupportedNoticeCard } from '@/features/instance/extensions/content/SectionsContent';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
-import type { ResolvedExtensionPage } from '@/features/instance/extensions/manifest';
+import { pageApplication, type ResolvedExtensionPage } from '@/features/instance/extensions/manifest';
 import {
 	PlacedExtensionPage,
 	useExtensionDataSource,
@@ -9,7 +10,7 @@ import {
 	useExtensionPermission,
 } from '@/features/instance/extensions/useStudioExtensions';
 import { cn } from '@/lib/cn';
-import { useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { LockIcon, PackageXIcon } from 'lucide-react';
 
 export function ExtensionPage({ placement }: { placement: ResolvedExtensionPage['placement'] }) {
@@ -54,7 +55,7 @@ function AllowedExtensionPage({ page }: { page: PlacedExtensionPage }) {
 					<h1 className="text-xl font-semibold">{page.name}</h1>
 					{page.description && <p className="text-sm text-muted-foreground">{page.description}</p>}
 				</div>
-				<Badge variant="outline" title="The component that added this page">{page.component}</Badge>
+				<PageSource page={page} />
 			</header>
 			{page.content.kind === 'unsupported'
 				? <UnsupportedNoticeCard notice={page.content} subject="page" />
@@ -70,6 +71,38 @@ function AllowedExtensionPage({ page }: { page: PlacedExtensionPage }) {
 					/>
 				)}
 		</>
+	);
+}
+
+/** The app the page belongs to and, for a plugin's page, the plugin that declared it, linking back to the app. */
+function PageSource({ page }: { page: PlacedExtensionPage }) {
+	const editorPath = useApplicationsEditorPath();
+	const application = pageApplication(page);
+	const appLink = (children: React.ReactNode, className?: string) =>
+		editorPath
+			? (
+				<Link
+					to={editorPath}
+					search={{ open: application }}
+					className={className}
+					title={`Open ${application} in Applications`}
+				>
+					{children}
+				</Link>
+			)
+			: children;
+	if (!page.plugins) {
+		return (
+			<Badge variant="outline" asChild={!!editorPath} title="The application that added this page">
+				{appLink(page.component)}
+			</Badge>
+		);
+	}
+	return (
+		<div className="flex flex-col items-end gap-1 text-xs text-muted-foreground">
+			<Badge variant="outline" title="The plugin that added this page">{page.plugins.join(' › ')}</Badge>
+			<span>Loaded by {appLink(application, 'underline underline-offset-2 hover:text-foreground')}</span>
+		</div>
 	);
 }
 

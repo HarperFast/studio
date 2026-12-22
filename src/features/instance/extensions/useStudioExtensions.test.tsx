@@ -1,5 +1,9 @@
 /** @vitest-environment jsdom */
-import { useStudioConfiguration, useVisibleExtensionPages } from '@/features/instance/extensions/useStudioExtensions';
+import {
+	useApplicationExtensionPages,
+	useStudioConfiguration,
+	useVisibleExtensionPages,
+} from '@/features/instance/extensions/useStudioExtensions';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -145,6 +149,59 @@ describe('useVisibleExtensionPages', () => {
 			'shop.cache.hits',
 			'shop-admin.orders',
 		]);
+	});
+});
+
+describe('useApplicationExtensionPages', () => {
+	const declared = (component: string, id: string, extra: Record<string, unknown> = {}) => ({
+		component,
+		id,
+		name: id,
+		placement: 'tab',
+		...extra,
+	});
+
+	it("lists an app's own pages first, then each plugin's, in both placements, and no other app's", async () => {
+		harper.pages = [
+			declared('shop.redirector', 'rules', { application: 'shop', plugins: ['redirector'], placement: 'config' }),
+			declared('shop-admin', 'orders', { application: 'shop-admin' }),
+			declared('shop.cache', 'purges', { application: 'shop', plugins: ['cache'] }),
+			declared('shop', 'catalog', { application: 'shop' }),
+			declared('shop.cache', 'hits', { application: 'shop', plugins: ['cache'] }),
+			declared('blog.cache', 'purges', { application: 'blog', plugins: ['cache'] }),
+		];
+		const { result } = renderWithQueries(() => useApplicationExtensionPages('shop'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current.map((page) => page.key)).toEqual([
+			'shop.catalog',
+			'shop.cache.purges',
+			'shop.cache.hits',
+			'shop.redirector.rules',
+		]);
+	});
+
+	it("reads a page without an application, from a Harper before plugin pages, as its component's", async () => {
+		harper.pages = [declared('shop', 'catalog'), declared('shop.cache', 'hits')];
+		const { result } = renderWithQueries(() => useApplicationExtensionPages('shop'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current.map((page) => page.key)).toEqual(['shop.catalog']);
+	});
+
+	it("keeps a page the viewer's role can't open, judged so", async () => {
+		harper.pages = [declared('shop', 'catalog', { application: 'shop', access: { operations: ['sql'] } })];
+		const { result } = renderWithQueries(() => useApplicationExtensionPages('shop'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current[0].verdict.allowed).toBe(false);
+	});
+
+	it('lists nothing when no app is open', async () => {
+		harper.pages = [declared('shop', 'catalog', { application: 'shop' })];
+		const { result } = renderWithQueries(() => ({
+			none: useApplicationExtensionPages(undefined),
+			shop: useApplicationExtensionPages('shop'),
+		}));
+		await waitFor(() => expect(result.current.shop).not.toEqual([]));
+		expect(result.current.none).toEqual([]);
 	});
 });
 
