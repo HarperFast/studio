@@ -334,6 +334,11 @@ class AuthStore {
 		return !!this.checkedAuthentication[id] && !!connection && !connection.isLoading && !connection.user;
 	}
 
+	/** Whether this tab holds a user for `id`. Unlike `getConnectionById`, it never creates the connection. */
+	public hasUser(id: EntityIds): boolean {
+		return !!this.allConnections[id]?.user;
+	}
+
 	public listenToAllEntities(
 		listener: (connection: AuthenticatedConnection, id: EntityIds) => void,
 	): AuthStoreListenerCleanup | undefined {
@@ -395,7 +400,7 @@ class AuthStore {
 		{ clusterId }: SignInOptions = {},
 	): void {
 		if (user) {
-			if (!this.allConnections[id]?.user) {
+			if (!this.hasUser(id)) {
 				// A page mounted at the sign-out kept its reads past that sweep; they are inactive by now.
 				removeEntityQueries(queryClient, id);
 			}

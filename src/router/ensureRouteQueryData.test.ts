@@ -10,6 +10,8 @@ vi.mock('@/integrations/api/instance/status/getRegistrationInfo', () => ({
 
 import { authStore } from '@/features/auth/store/authStore';
 import { registrationInfoLoader } from '@/features/instance/registrationInfoLoader';
+import type { LocalUser } from '@/integrations/api/api.patch';
+import { queryClient as appQueryClient } from '@/react-query/queryClient';
 import { removeEntityQueries } from '@/react-query/removeEntityQueries';
 import { isClaimedByRoute } from '@/react-query/routeQueryClaims';
 import { isCancelledError, QueryCache, QueryClient } from '@tanstack/react-query';
@@ -81,6 +83,105 @@ describe('ensureRouteQueryData', () => {
 		removeEntityQueries(queryClient, 'clu-gone');
 
 		await expect(outcome(load)).resolves.toBe('pending');
+	});
+
+	describe("an entity's first sign-in during the load (#2213)", () => {
+		const signIn = (id: string) =>
+			authStore.setUserForIdAndKey(id, `https://${id}.example.com:9925/`, { username: 'u' } as LocalUser);
+
+		beforeEach(() => {
+			// The sign-in sweeps the app's client, so the load has to read through it.
+			queryClient = appQueryClient;
+			return () => appQueryClient.clear();
+		});
+
+		it('leaves a load whose read the sign-in dropped for the router to run again', async () => {
+			const fetchData = vi.fn(() => new Promise<string>(() => undefined));
+			const load = ensureRouteQueryData(routeLoad(), {
+				queryKey: ['registration_info', 'clu-signing-in'],
+				queryFn: fetchData,
+			});
+			await flush();
+
+			signIn('clu-signing-in');
+
+			await expect(outcome(load)).resolves.toBe('pending');
+			expect(fetchData).toHaveBeenCalledTimes(1);
+		});
+
+		it("rethrows a cancellation when only an entity its key doesn't name signed in", async () => {
+			const load = ensureRouteQueryData(routeLoad(), {
+				queryKey: ['registration_info', 'clu-not-signing-in'],
+				queryFn: () => new Promise(() => undefined),
+			});
+			await flush();
+
+			signIn('clu-elsewhere-signing-in');
+			queryClient.getQueryCache().clear();
+
+			expect(isCancelledError(await outcome(load))).toBe(true);
+		});
+
+		it('rethrows a cancellation when the entity it names already had a user, so its sign-in swept nothing', async () => {
+			signIn('clu-signed-in');
+			const load = ensureRouteQueryData(routeLoad(), {
+				queryKey: ['registration_info', 'clu-signed-in'],
+				queryFn: () => new Promise(() => undefined),
+			});
+			await flush();
+
+			signIn('clu-signed-in');
+			queryClient.getQueryCache().clear();
+
+			expect(isCancelledError(await outcome(load))).toBe(true);
+		});
+
+		it('rethrows a real failure even after a first sign-in', async () => {
+			const failure = new Error('Request failed with status code 500');
+			const load = ensureRouteQueryData(routeLoad(), {
+				queryKey: ['registration_info', 'clu-failing'],
+				queryFn: () => Promise.reject(failure),
+				retry: false,
+				// Out of the sweep's reach, so the failure is what reaches the catch.
+				meta: { keptOnEntitySignOut: true },
+			});
+
+			signIn('clu-failing');
+
+			await expect(outcome(load)).resolves.toBe(failure);
+		});
+
+		it('renders the read the router runs again after the sign-in, and never an error', async () => {
+			const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()();
+			const dataRoute = createRoute({
+				getParentRoute: () => rootRoute,
+				path: 'data',
+				loader: (opts) => {
+					// Like `registrationInfoLoader`, which builds the instance client its read closes over per run.
+					const builtSignedIn = authStore.hasUser('clu-route');
+					return ensureRouteQueryData(opts, {
+						queryKey: ['registration_info', 'clu-route'],
+						queryFn: () => builtSignedIn ? Promise.resolve('signed-in read') : new Promise<string>(() => undefined),
+					});
+				},
+			});
+			const router = createRouter({
+				routeTree: rootRoute.addChildren([dataRoute]),
+				history: createMemoryHistory({ initialEntries: ['/data'] }),
+				context: { queryClient },
+			});
+			void router.load();
+			await flush();
+
+			signIn('clu-route');
+			await flush();
+			expect(router.state.matches.filter((match) => match.status === 'error')).toEqual([]);
+
+			// What `AppRouted` does when the sign-in reaches the router's authentication context.
+			await expect(outcome(router.invalidate())).resolves.toBe('resolved');
+			expect(router.state.matches.at(-1)?.loaderData).toBe('signed-in read');
+			expect(router.state.matches.filter((match) => match.status === 'error')).toEqual([]);
+		});
 	});
 
 	it("rethrows a cancellation when only an entity its key doesn't name signed out", async () => {
