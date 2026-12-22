@@ -1,0 +1,303 @@
+// Rates of additive counters over a chart point (#2278).
+//
+// Harper stores a row only for a period with activity, so a row's value over
+// its own period is the rate while the series was active. A point is the amount
+// its rows carry over the time the point covers: a path busy for one minute of
+// an hour drew that minute's rate for the whole hour, and two nodes busy in
+// different hours of one bucket read as both busy at once.
+import { placeBucketedRows } from '@/integrations/api/instance/status/getAnalytics';
+import { describe, expect, it } from 'vitest';
+import { getPreset } from '../../context/timePresets';
+import { recomputeRequestRate } from '../../pipeline/derived/request-rate';
+import { runPipeline } from '../../pipeline/pipeline';
+import { resourceUsageSpec } from '../../pipeline/resource-usage';
+import { wrapperMetrics } from '../../pipeline/wrapperMetrics';
+import type { AnalyticsDataPoint, MetricSpec, SeriesData, SeriesPoint, TimeRange } from '../../types/analytics';
+
+const bytesSentSpec = wrapperMetrics['bytes-sent'].spec;
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+const chart = (spec: MetricSpec, rows: AnalyticsDataPoint[], window: TimeRange, perNode = false): SeriesData =>
+	runPipeline(spec, rows, window, [], { snapToPeriod: true, downsampleToWindow: true, perNode });
+
+const pointsOf = (data: SeriesData, key: string): SeriesPoint[] => data.series.find((s) => s.key === key)!.points;
+
+/** Point values to 1e-9, clear of float noise. */
+const ys = (points: SeriesPoint[]) => points.map((p) => (p.y === null ? null : Math.round(p.y * 1e9) / 1e9));
+
+/** A window around `at` on a `bucketMs` lattice, wide enough that `at`'s bucket is whole. */
+const around = (at: number, bucketMs: number): TimeRange => ({
+	startTime: at - 4 * bucketMs,
+	endTime: at + 4 * bucketMs,
+	bucketMs,
+});
+
+/** What Harper 5.5 returns for one (bucket, node, path) of bytes-sent: the
+ *  per-row mean of `count` and `mean`, and how many rows it folded. */
+const bucketRow = (
+	bucket: number,
+	fields: { node?: string; path?: string; bytesPerRow: number; bucketRows: number; time?: number },
+): AnalyticsDataPoint => ({
+	id: bucket,
+	time: fields.time ?? bucket,
+	node: fields.node ?? 'a',
+	type: 'http',
+	path: fields.path ?? '/a',
+	count: 1,
+	mean: fields.bytesPerRow,
+	period: MIN,
+	bucketRows: fields.bucketRows,
+});
+
+/** One stored row from Harper before 5.5. */
+const storedRow = (time: number, bytes: number, node = 'a', path = '/a'): AnalyticsDataPoint => ({
+	time,
+	node,
+	type: 'http',
+	path,
+	count: 1,
+	mean: bytes,
+	period: MIN,
+});
+
+describe('a point covering a series active in part of it', () => {
+	it('reads the issue example as 2 B/s, not 3: two paths in a 2-minute bucket', () => {
+		// Path A sends 120 B in the first minute only; path B 60 B in each minute.
+		// 240 B over 120 s.
+		const T = 1000 * 2 * MIN;
+		const rows = placeBucketedRows([
+			bucketRow(T, { path: '/a', bytesPerRow: 120, bucketRows: 1, time: T + 1000 }),
+			bucketRow(T, { path: '/b', bytesPerRow: 60, bucketRows: 2, time: T + MIN + 1000 }),
+		], 2 * MIN);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([2]);
+	});
+
+	it('reads the same traffic from stored rows as 2 B/s', () => {
+		const T = 1000 * 2 * MIN;
+		// A point on a 2-minute lattice spans the minute either side of it.
+		const rows = [storedRow(T - MIN, 120, 'a', '/a'), storedRow(T - MIN, 60, 'a', '/b'), storedRow(T, 60, 'a', '/b')];
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([2]);
+	});
+
+	it('spreads one busy minute over the hour of a bucketed row', () => {
+		const T = 1000 * HOUR;
+		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 3600, bucketRows: 1 })], HOUR);
+		// 3600 B in one minute is 60 B/s while active, 1 B/s over the hour.
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, HOUR)), 'http'))).toEqual([1]);
+	});
+
+	it('spreads one busy minute over the hour when older Harper returns stored rows', () => {
+		const T = 1000 * HOUR;
+		const rows = [storedRow(T, 3600)];
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, HOUR)), 'http'))).toEqual([1]);
+	});
+
+	it('takes each node over the whole bucket before summing nodes', () => {
+		// Node a serves 1 B/s in the first hour of a 2-hour bucket, node b in the
+		// second. The cluster never moved more than 1 B/s.
+		const T = 1000 * 2 * HOUR;
+		const rows = placeBucketedRows([
+			{ ...bucketRow(T, { node: 'a', bytesPerRow: 60, bucketRows: 60 }), time: T + HOUR - MIN },
+			{ ...bucketRow(T, { node: 'b', bytesPerRow: 60, bucketRows: 60 }), time: T + 2 * HOUR - MIN },
+		], 2 * HOUR);
+		const window = around(T, 2 * HOUR);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, window), 'http'))).toEqual([1]);
+		const perNode = chart(bytesSentSpec, rows, window, true).series;
+		expect(perNode.map((s) => [s.node, ys(s.points)])).toEqual([['a', [0.5]], ['b', [0.5]]]);
+	});
+
+	it('uses the bucket Harper actually returned when it was coarser than the pick', () => {
+		// getAnalytics fetches a coarser bucket when a response overflows; a row
+		// active for one hour of its 2-hour bucket is half its active rate.
+		const T = 1000 * 2 * HOUR;
+		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 60, bucketRows: 60 })], 2 * HOUR);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, HOUR)), 'http'))).toEqual([0.5]);
+	});
+
+	it('applies to field-mode specs and to a max across nodes', () => {
+		// resource-usage: node a reported for the first half of the hour only
+		// (restarted), node b all hour. Disk writes sum the nodes; page faults
+		// take the busiest node.
+		const T = 1000 * HOUR;
+		const row = (node: string, bucketRows: number): AnalyticsDataPoint => ({
+			id: T,
+			time: T,
+			node,
+			period: MIN,
+			bucketRows,
+			cpuUtilization: 0.5,
+			fsWrite: 6000,
+			majorPageFault: 600,
+			voluntaryContextSwitches: 0,
+			involuntaryContextSwitches: 0,
+		});
+		const out = chart(resourceUsageSpec, placeBucketedRows([row('a', 30), row('b', 60)], HOUR), around(T, HOUR));
+		// 6000 B per minute is 100 B/s while active: a 50 + b 100.
+		expect(ys(pointsOf(out, 'fsWrite'))).toEqual([150]);
+		expect(ys(pointsOf(out, 'majorPageFault'))).toEqual([10]);
+	});
+});
+
+describe('a series active throughout', () => {
+	/** Harper 5.5 rows for a steady 1000 B/s over `window`: one bucketed row per
+	 *  bucket, folding the minutes of it inside the window. */
+	function steadyBucketedRows(window: TimeRange, bucketMs: number): AnalyticsDataPoint[] {
+		const rows: AnalyticsDataPoint[] = [];
+		for (
+			let bucket = Math.floor(window.startTime / bucketMs) * bucketMs;
+			bucket <= window.endTime;
+			bucket += bucketMs
+		) {
+			// Stored rows land each minute on the minute; count the ones inside the window.
+			const first = Math.max(bucket, Math.ceil(window.startTime / MIN) * MIN);
+			const last = Math.min(bucket + bucketMs - MIN, Math.floor(window.endTime / MIN) * MIN);
+			if (last < first) { continue; }
+			const bucketRows = (last - first) / MIN + 1;
+			rows.push(bucketRow(bucket, { bytesPerRow: 60_000, bucketRows, time: last }));
+		}
+		return placeBucketedRows(rows, bucketMs);
+	}
+
+	for (const id of ['1h', '6h', '24h', '7d', '30d'] as const) {
+		it(`${id}: every bucketed point stays 1000 B/s, the window's partial first and newest included`, () => {
+			const preset = getPreset(id);
+			// A live window: `now` is 10 minutes and 2 seconds past a bucket edge.
+			const end = 7_000 * preset.bucketMs + 10 * MIN + 2000;
+			const window = { startTime: end - preset.durationMs, endTime: end, bucketMs: preset.bucketMs };
+			const points = pointsOf(chart(bytesSentSpec, steadyBucketedRows(window, preset.bucketMs), window), 'http');
+			expect(points.length).toBeGreaterThan(20);
+			for (const p of points) { expect(p.y, `bucket ${p.x}`).toBeCloseTo(1000, 6); }
+		});
+	}
+
+	it('keeps the newest minute bucket at its rate two seconds into the minute', () => {
+		const end = 7_000 * HOUR + 2000;
+		const window = { startTime: end - HOUR, endTime: end, bucketMs: MIN };
+		const rows = placeBucketedRows(
+			[bucketRow(end - 2000, { bytesPerRow: 60_000, bucketRows: 1, time: end - 1000 })],
+			MIN,
+		);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, window), 'http'))).toEqual([1000]);
+	});
+
+	it('never reads above the rate while active when an irregular cadence packs extra rows into a bucket', () => {
+		// Harper's aggregation runs on a half-period timer, so a 2-minute bucket
+		// can fold three 60 s rows.
+		const T = 1000 * 2 * MIN;
+		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 60_000, bucketRows: 3 })], 2 * MIN);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([1000]);
+	});
+
+	it('reads one row short of a bucket as active throughout', () => {
+		// One row slipped into the next bucket: 4 rows in a 5-minute bucket.
+		const T = 1000 * 5 * MIN;
+		const rows = placeBucketedRows([bucketRow(T, { bytesPerRow: 60_000, bucketRows: 4 })], 5 * MIN);
+		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 5 * MIN)), 'http'))).toEqual([1000]);
+	});
+
+	for (const id of ['6h', '24h', '7d'] as const) {
+		it(`${id}: every point from stored rows stays 1000 B/s`, () => {
+			const preset = getPreset(id);
+			const end = 7_000 * preset.bucketMs + 10 * MIN + 2000;
+			const window = { startTime: end - preset.durationMs, endTime: end, bucketMs: preset.bucketMs };
+			const rows: AnalyticsDataPoint[] = [];
+			for (let t = Math.ceil(window.startTime / MIN) * MIN + 500; t <= end; t += MIN) {
+				rows.push(storedRow(t, 60_000));
+			}
+			const points = pointsOf(chart(bytesSentSpec, rows, window), 'http');
+			expect(points.length).toBeGreaterThan(20);
+			for (const p of points) { expect(p.y, `bucket ${p.x}`).toBeCloseTo(1000, 6); }
+		});
+	}
+});
+
+describe('request rate', () => {
+	const requests = (bucket: number, node: string, perRow: number, bucketRows: number): AnalyticsDataPoint => ({
+		id: bucket,
+		time: bucket,
+		node,
+		path: '/dogs',
+		method: 'GET',
+		type: 'rest',
+		count: perRow,
+		period: MIN,
+		bucketRows,
+	});
+
+	it('takes each node over the whole bucket before summing nodes', () => {
+		const T = 1000 * 2 * HOUR;
+		const rows = placeBucketedRows([requests(T, 'a', 60, 60), requests(T, 'b', 60, 60)], 2 * HOUR);
+		const [series] = recomputeRequestRate(rows, around(T, 2 * HOUR), []).series;
+		expect(ys(series.points)).toEqual([1]);
+	});
+
+	it('spreads one busy minute over the hour', () => {
+		const T = 1000 * HOUR;
+		const rows = placeBucketedRows([requests(T, 'a', 3600, 1)], HOUR);
+		const [series] = recomputeRequestRate(rows, around(T, HOUR), []).series;
+		expect(ys(series.points)).toEqual([1]);
+	});
+
+	it('counts methods written a few milliseconds apart as one minute', () => {
+		// Stored rows of one aggregation run carry their own last-entry times.
+		const T = 1000 * HOUR;
+		const stored = (time: number, method: string) => ({
+			time,
+			node: 'a',
+			path: '/dogs',
+			method,
+			count: 60,
+			period: MIN,
+		});
+		const rows = [stored(T + 3, 'GET'), stored(T + 8, 'PUT')];
+		const [series] = recomputeRequestRate(rows, around(T, MIN), []).series;
+		expect(ys(series.points)).toEqual([2]);
+	});
+});
+
+describe('hiding a series', () => {
+	// Type b reports 9 of the 10 minutes of a point, type a one. Were a point's
+	// time worked out per node, b's rows would decide a's rate, and hiding b
+	// would move a.
+	const T = 1000 * 10 * MIN;
+	const rows = [
+		{ ...storedRow(T, 60_000, 'n1'), type: 'a' },
+		{ ...storedRow(T, 60_000, 'n2'), type: 'a' },
+		...Array.from({ length: 9 }, (_, i) => ({ ...storedRow(T - 4 * MIN + i * MIN, 60_000, 'n1'), type: 'b' })),
+	];
+	const window = around(T, 10 * MIN);
+
+	it('leaves the series still shown where they were, for a type chip', () => {
+		const shown = pointsOf(chart(bytesSentSpec, rows, window), 'a');
+		const alone = pointsOf(chart(bytesSentSpec, rows.filter((r) => r.type === 'a'), window), 'a');
+		expect(ys(alone)).toEqual(ys(shown));
+		// 120 kB over the 10 minutes.
+		expect(ys(shown)).toEqual([200]);
+	});
+
+	it('leaves the node still shown where it was, for a node chip', () => {
+		const n1 = chart(bytesSentSpec, rows, window, true).series.find((s) => s.node === 'n1' && s.dim === 'a')!;
+		const withoutN2 = rows.filter((r) => r.node !== 'n2');
+		expect(ys(pointsOf(chart(bytesSentSpec, withoutN2, window), 'a'))).toEqual(ys(n1.points));
+	});
+
+	it('leaves a request path where it was when another is selected away', () => {
+		const requests = rows.map((r) => ({ ...r, path: r.type === 'a' ? '/a' : '/b', count: 60 }));
+		const both = recomputeRequestRate(requests, window, []).series.find((s) => s.key === '/a')!;
+		const alone = recomputeRequestRate(requests.filter((r) => r.path === '/a'), window, []).series[0];
+		expect(ys(alone.points)).toEqual(ys(both.points));
+		expect(ys(both.points)).toEqual([0.2]);
+	});
+});
+
+describe('a row without a usable period', () => {
+	it("is taken over the spec's fallback period, never read as an infinite rate", () => {
+		const T = 1000 * 10 * MIN;
+		for (const period of [0, -1, Number.NaN, undefined]) {
+			const rows = [{ ...storedRow(T, 60_000), period }] as AnalyticsDataPoint[];
+			const points = pointsOf(chart(bytesSentSpec, rows, around(T, 10 * MIN)), 'http');
+			expect(ys(points), `period ${period}`).toEqual([100]);
+		}
+	});
+});

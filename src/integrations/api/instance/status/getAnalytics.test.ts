@@ -56,8 +56,9 @@ describe('getRawAnalytics row cap', () => {
 
 		expect(buckets(post)).toEqual([MIN, 2 * MIN]);
 		expect(rows).toHaveLength(MAX_ROWS / 2 + 1);
-		// The oldest bucket survives, placed at its start.
-		expect(rows[0]).toMatchObject({ id: 0, time: 0 });
+		// The oldest bucket survives, placed at its start and stamped with the
+		// bucket it came back at, which a rate is taken over.
+		expect(rows[0]).toMatchObject({ id: 0, time: 0, bucketMs: 2 * MIN });
 	});
 
 	it('keeps the newest rows of a raw response and asks for nothing coarser', async () => {
@@ -88,6 +89,7 @@ describe('getRawAnalytics coarser fetches', () => {
 
 		expect(buckets(post)).toEqual([MIN, 5 * MIN, 10 * MIN]);
 		expect(rows).toHaveLength(MAX_ROWS / 2);
+		expect(rows[0].bucketMs).toBe(10 * MIN);
 	});
 
 	it('steps past a coarser bucket that gains nothing, as for series reporting every 2 minutes', async () => {

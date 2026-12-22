@@ -235,7 +235,7 @@ describe('useAnalyticsRecords', () => {
 			{ wrapper: Wrapper },
 		);
 		await waitFor(() => expect(result.current.data).toHaveLength(1));
-		expect(result.current.data[0]).toEqual({ ...rows[0], time: 120_000 });
+		expect(result.current.data[0]).toEqual({ ...rows[0], time: 120_000, bucketMs: 60_000 });
 	});
 
 	it('only console.warn-s on empty result when missingFields signals real schema drift', async () => {

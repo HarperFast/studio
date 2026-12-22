@@ -1,51 +1,75 @@
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
+import { renderBucketMs } from '../../context/timePresets';
 import { PerPathRateRenderer } from '../../primitives/PerPathRateRenderer';
 import type { AnalyticsDataPoint, DerivedMetricSpec, Series, SeriesData, TimeRange } from '../../types/analytics';
+import { bucketMsOf, placeRateRows, type RateRow } from '../ratePoints';
 
 /**
- * Derived: request-rate per (path, time) bucket. Reads raw `count` and `period`
- * columns directly — does NOT delegate to runPipeline / FieldSpec aggregator.
- *
- * Per-bucket rate = Σcount / (period/1000). Across nodes, rates add (sum), so
- * we accumulate `sumCount` over (path, time) across all (method, type, node)
- * records that share the bucket.
+ * Requests per second, one series per `seriesOf` key. Reads raw `count` and
+ * `period` columns directly — does NOT delegate to runPipeline / FieldSpec
+ * aggregator. Each row's requests count over its chart point's duration
+ * (ratePoints.ts), per (node, path), so rates add across nodes, methods and
+ * types. With no window a row is a rate over its own period.
  */
-export function recomputeRequestRate(
+function requestRateSeries(
 	records: AnalyticsDataPoint[],
-	_window: TimeRange,
-	_nodes: string[],
-): SeriesData {
-	const buckets = new Map<string, Map<number, { sumCount: number; period: number }>>();
+	window: TimeRange | undefined,
+	seriesOf: (record: AnalyticsDataPoint, path: string) => string,
+): Series[] {
+	const kept: { key: string; count: number }[] = [];
+	const rows: RateRow[] = [];
 	for (const r of records) {
 		const path = typeof r.path === 'string' ? r.path : null;
 		if (!path) { continue; }
 		if (typeof r.time !== 'number' || !Number.isFinite(r.time)) { continue; }
 		const count = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0;
-		const period = typeof r.period === 'number' && r.period > 0 ? r.period : 60000;
-		let perTime = buckets.get(path);
-		if (!perTime) {
-			perTime = new Map();
-			buckets.set(path, perTime);
-		}
-		let entry = perTime.get(r.time);
-		if (!entry) {
-			entry = { sumCount: 0, period };
-			perTime.set(r.time, entry);
-		}
-		entry.sumCount += count;
-		// Period assumed identical per-(path, time); first record wins.
+		const folded = foldedRowCount(r);
+		kept.push({ key: seriesOf(r, path), count: count * folded });
+		rows.push({
+			time: r.time,
+			period: typeof r.period === 'number' && Number.isFinite(r.period) && r.period > 0 ? r.period : 60000,
+			rows: folded,
+			node: typeof r.node === 'string' ? r.node : '_no_node',
+			series: path,
+			bucketMs: bucketMsOf(r, window),
+		});
 	}
 
-	const series: Series[] = [...buckets.entries()].map(([path, perTime]) => {
-		const sortedTimes = [...perTime.keys()].sort((a, b) => a - b);
-		const points = sortedTimes.map((t) => {
-			const e = perTime.get(t)!;
-			const periodSec = e.period / 1000;
-			const y = periodSec > 0 ? e.sumCount / periodSec : null;
-			return { x: t, y, count: e.sumCount };
-		});
-		return { key: path, label: path, points };
+	const placed = placeRateRows(rows, window, window && renderBucketMs(window));
+	const buckets = new Map<string, Map<number, { rate: number; count: number }>>();
+	kept.forEach(({ key, count }, i) => {
+		const { x, durationMs } = placed[i]!;
+		let perTime = buckets.get(key);
+		if (!perTime) {
+			perTime = new Map();
+			buckets.set(key, perTime);
+		}
+		let entry = perTime.get(x);
+		if (!entry) {
+			entry = { rate: 0, count: 0 };
+			perTime.set(x, entry);
+		}
+		entry.rate += (count / durationMs) * 1000;
+		entry.count += count;
 	});
-	return { series };
+
+	return [...buckets.entries()].map(([key, perTime]) => ({
+		key,
+		label: key,
+		points: [...perTime.keys()].sort((a, b) => a - b).map((x) => {
+			const e = perTime.get(x)!;
+			return { x, y: e.rate, count: e.count };
+		}),
+	}));
+}
+
+/** Request rate per path, nodes summed. */
+export function recomputeRequestRate(
+	records: AnalyticsDataPoint[],
+	window: TimeRange,
+	_nodes: string[],
+): SeriesData {
+	return { series: requestRateSeries(records, window, (_r, path) => path) };
 }
 
 /** Per-node + chip-selectable variant. Selected path → one series per
@@ -53,48 +77,15 @@ export function recomputeRequestRate(
  *  (cluster aggregate; the original behavior). */
 function computeForRenderer(
 	records: AnalyticsDataPoint[],
-	{ perNode, selectedPath }: { perNode: boolean; selectedPath: string | null },
+	{ perNode, selectedPath, timeRange }: { perNode: boolean; selectedPath: string | null; timeRange?: TimeRange },
 ): SeriesData {
+	const selected = selectedPath ? records.filter((r) => r.path === selectedPath) : records;
 	if (perNode && selectedPath) {
-		// Bucket by (node, time) for the selected path only.
-		const buckets = new Map<string, Map<number, { sumCount: number; period: number }>>();
-		for (const r of records) {
-			if (r.path !== selectedPath) { continue; }
-			if (typeof r.time !== 'number' || !Number.isFinite(r.time)) { continue; }
-			const node = typeof r.node === 'string' ? r.node : '_no_node';
-			const count = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0;
-			const period = typeof r.period === 'number' && r.period > 0 ? r.period : 60000;
-			let perTime = buckets.get(node);
-			if (!perTime) {
-				perTime = new Map();
-				buckets.set(node, perTime);
-			}
-			let entry = perTime.get(r.time);
-			if (!entry) {
-				entry = { sumCount: 0, period };
-				perTime.set(r.time, entry);
-			}
-			entry.sumCount += count;
-		}
-		const series: Series[] = [...buckets.entries()].map(([node, perTime]) => {
-			const sortedTimes = [...perTime.keys()].sort((a, b) => a - b);
-			const points = sortedTimes.map((t) => {
-				const e = perTime.get(t)!;
-				const periodSec = e.period / 1000;
-				const y = periodSec > 0 ? e.sumCount / periodSec : null;
-				return { x: t, y, count: e.sumCount };
-			});
-			return { key: node, label: node, points };
-		});
-		return { series };
+		return {
+			series: requestRateSeries(selected, timeRange, (r) => (typeof r.node === 'string' ? r.node : '_no_node')),
+		};
 	}
-
-	// Aggregate path: filter to selected (or use all), produce per-path
-	// series (the recomputeRequestRate behavior).
-	const filtered = selectedPath
-		? records.filter((r) => r.path === selectedPath)
-		: records;
-	return recomputeRequestRate(filtered, { startTime: 0, endTime: Number.MAX_SAFE_INTEGER }, []);
+	return { series: requestRateSeries(selected, timeRange, (_r, path) => path) };
 }
 
 export const requestRateDerived: DerivedMetricSpec = {
@@ -104,9 +95,9 @@ export const requestRateDerived: DerivedMetricSpec = {
 	tab: 'requests',
 	sourceMetric: 'duration',
 	recompute: recomputeRequestRate,
-	// req/s is a rate, so the fold's default 'mean' is correct — no
-	// downsampleAggregator needed. fillParent is forwarded so the expand dialog
-	// fills the canvas.
+	// Points already sit on the render lattice, one per series, so the fold's
+	// default 'mean' leaves them as they are. fillParent is forwarded so the
+	// expand dialog fills the canvas.
 	Renderer: ({ records, timeRange, nodes, viewMode, fillParent }) => (
 		<PerPathRateRenderer
 			records={records}
