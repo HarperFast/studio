@@ -139,7 +139,6 @@ describe('CheckOAuth', () => {
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
-	// A rejected navigate must not leave every later mount a permanent no-op.
 	it('lets a later mount run the check again after an awaited call rejects', async () => {
 		stubLocation('');
 		fetchCurrentUser.mockResolvedValue(null);
@@ -487,6 +486,33 @@ describe('CheckOAuth after the page is left', () => {
 		expect(order).toEqual(['redeemed', 'fetchCurrentUser']);
 		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
 		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('does not redeem a code twice when its clear threw and a later visit reads it again', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValue('code-1');
+		clearOAuthHandoffCodeFromUrl.mockImplementation(() => {
+			throw new Error('replaceState throttled');
+		});
+		const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+		const redeem = deferred<undefined>();
+		redeemOAuthHandoff.mockReturnValue(redeem.promise);
+		fetchCurrentUser.mockResolvedValue(user);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+		unmount();
+		render(<CheckOAuth />);
+		await settle();
+		expect(clearOAuthHandoffCodeFromUrl).toHaveBeenCalledTimes(2);
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+
+		redeem.resolve(undefined);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+		expect(toast.error).not.toHaveBeenCalled();
+		consoleDebug.mockRestore();
 	});
 });
 

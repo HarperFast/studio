@@ -14,8 +14,8 @@ import { redeemOAuthHandoff } from './redeemOAuthHandoff';
 
 /**
  * The handoff redeem in flight. It outlives a check whose page was left, and the code is already gone from the URL, so
- * a later visit's check waits for the session it makes. A code arrives only with the CM's redirect, a fresh page load,
- * so a page never has two.
+ * a later visit's check waits for the session it makes. A code is single-use, so a check whose URL still holds one (its
+ * clear threw) waits for the redeem in flight rather than presenting the code again.
  */
 let redeeming: Promise<void> | null = null;
 
@@ -69,7 +69,7 @@ export function CheckOAuth() {
 				} catch (error) {
 					console.debug('Failed to clear the OAuth handoff code from the URL, carrying on:', error);
 				}
-				redeeming = redeemOAuthHandoff(handoffCode).catch((error) => {
+				redeeming ??= redeemOAuthHandoff(handoffCode).catch((error) => {
 					console.debug('OAuth sign-in handoff failed, checking for a session anyway:', error);
 				}).finally(() => {
 					redeeming = null;
