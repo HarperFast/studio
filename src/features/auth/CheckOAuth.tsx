@@ -15,7 +15,8 @@ import { redeemOAuthHandoff } from './redeemOAuthHandoff';
 /**
  * The latest handoff redeem, and its code. It outlives a check whose page was left, and the code is already gone from
  * the URL, so a later visit's check waits for the session it makes. A code is single-use, so a check whose URL still
- * holds the same one (its clear threw) waits for that redeem rather than presenting it again.
+ * holds the same one (its clear threw) waits for that redeem rather than presenting it again. A different code is
+ * redeemed after it, so the newest code sets the session cookie last.
  */
 let redeeming: { code: string; done: Promise<void> } | null = null;
 
@@ -70,13 +71,14 @@ export function CheckOAuth() {
 					console.debug('Failed to clear the OAuth handoff code from the URL, carrying on:', error);
 				}
 				if (redeeming?.code !== handoffCode) {
-					const done: Promise<void> = redeemOAuthHandoff(handoffCode).catch((error) => {
-						console.debug('OAuth sign-in handoff failed, checking for a session anyway:', error);
-					}).finally(() => {
-						if (redeeming?.done === done) {
-							redeeming = null;
-						}
-					});
+					const done: Promise<void> = (redeeming?.done ?? Promise.resolve()).then(() => redeemOAuthHandoff(handoffCode))
+						.catch((error) => {
+							console.debug('OAuth sign-in handoff failed, checking for a session anyway:', error);
+						}).finally(() => {
+							if (redeeming?.done === done) {
+								redeeming = null;
+							}
+						});
 					redeeming = { code: handoffCode, done };
 				}
 			}

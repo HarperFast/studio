@@ -64,11 +64,15 @@ function stubLocation(search: string, hash = '#/check-oauth') {
 
 const withStillCurrent = { stillCurrent: expect.any(Function) };
 
+// A handoff redeem left pending would hold CheckOAuth's module-level marker into every later test.
+const unsettled: Array<() => void> = [];
+
 function deferred<T>() {
 	let resolve!: (value: T) => void;
 	const promise = new Promise<T>((settle) => {
 		resolve = settle;
 	});
+	unsettled.push(() => resolve(undefined as T));
 	return { promise, resolve };
 }
 
@@ -90,7 +94,11 @@ beforeEach(() => {
 	(toast.error as ReturnType<typeof vi.fn>).mockClear();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	for (const release of unsettled.splice(0)) {
+		release();
+	}
+	await settle();
 	vi.unstubAllGlobals();
 });
 
@@ -515,7 +523,7 @@ describe('CheckOAuth after the page is left', () => {
 		consoleDebug.mockRestore();
 	});
 
-	it('redeems a different code a later visit brings, and a visit after that waits for the newest redeem', async () => {
+	it('redeems a different code a later visit brings after the left one, and a visit after that waits for it', async () => {
 		stubLocation('');
 		readOAuthHandoffCodeFromUrl.mockReturnValueOnce('code-1').mockReturnValueOnce('code-2');
 		const first = deferred<undefined>();
@@ -526,11 +534,12 @@ describe('CheckOAuth after the page is left', () => {
 		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
 		firstVisit.unmount();
 		const secondVisit = render(<CheckOAuth />);
-		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenLastCalledWith('code-2'));
+		await settle();
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
 		secondVisit.unmount();
 
 		first.resolve(undefined);
-		await settle();
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenLastCalledWith('code-2'));
 		render(<CheckOAuth />);
 		await settle();
 		expect(fetchCurrentUser).not.toHaveBeenCalled();
