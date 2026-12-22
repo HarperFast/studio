@@ -49,9 +49,9 @@ features. Code outside `src/features` isn't checked, and some of it does use fea
 
 The rule is a local JS plugin (`tools/oxlint-plugins/feature-boundaries.js`). It covers relative
 paths, `import type`, re-exports, `import()` and `vi.mock`, so mocking another feature's internal
-counts too. A `vi.mock`-family call in a feature must name its module with a string literal or
-`import('…')`, since a path held in a variable or built at runtime can't be checked: write one
-`vi.doMock` per module rather than a loop over a map of paths. It also checks any other string that
+counts too. A `vi.mock`-family call in a feature must name its module with a string literal
+(`vi.mock(import('…'))` works too), since a path held in a variable or built at runtime can't be
+checked: write one `vi.doMock` per module rather than a loop over a map of paths. It also checks any other string that
 starts with `@/features/`, such as a path handed to a helper.
 
 When `pnpm lint` reports a new reach-in, choose one:

@@ -107,7 +107,6 @@ function isVitest(sourceCode, node) {
 	return true;
 }
 
-/** @returns {string | null} the method, for a `vi` call that names a module */
 function viModuleMethod(node) {
 	const { callee } = node;
 	if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier' || callee.object.name !== 'vi') {
@@ -135,8 +134,8 @@ const rule = {
 			internal: "'{{specifier}}' is internal to the {{feature}} feature. Use one of its public modules, "
 				+ "promote this one to src/lib or src/components, or add '{{module}}' to {{feature}}'s public list "
 				+ 'in .oxlintrc.json.',
-			unreadable: "Give vi.{{method}} its module path as a string literal or import('…'), so this rule can check "
-				+ 'it. A path held in a variable or built at runtime is never checked.',
+			unreadable: 'Give vi.{{method}} its module path as a string literal, so this rule can check it. A path '
+				+ 'held in a variable or built at runtime is never checked.',
 		},
 	},
 	create(context) {
@@ -179,11 +178,11 @@ const rule = {
 				}
 				if (isVitest(context.sourceCode, node.callee.object)) {
 					const [path] = node.arguments;
-					// `import()` is checked as an import.
-					if (path && path.type !== 'ImportExpression' && stringValue(path) === null) {
+					const specifier = path?.type === 'ImportExpression' ? path.source : path;
+					if (specifier && stringValue(specifier) === null) {
 						context.report({ node: path, messageId: 'unreadable', data: { method } });
 					} else {
-						check(path);
+						check(specifier);
 					}
 				} else {
 					// Visited before its arguments, so marking them keeps a local `vi`'s strings out of the alias check.

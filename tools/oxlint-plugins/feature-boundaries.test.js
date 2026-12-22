@@ -96,6 +96,8 @@ const FIXTURES = {
 		'vi.importActual(`@/features/auth/hooks/${name}`); // bad',
 		"vi.mock(import('../auth/imported')); // bad",
 		"vi.mock(import('@/features/auth/store/authStore')); // ok",
+		'vi.mock(import(RELATIVE)); // bad',
+		'vi.doMock(import(`../auth/${name}`)); // bad',
 		'{ const vi = { mock() {} }; vi.mock(RELATIVE); } // ok',
 		'vi.unmock(); // ok',
 		'export const used = [a, b, i, j, k, l, m, n, o, r, up];',
@@ -177,8 +179,8 @@ describe('feature-boundaries/no-internal-imports under oxlint', () => {
 	it('asks for a literal path where a mock names its module some other way', () => {
 		const line = FIXTURES['src/features/instance/page.ts'].indexOf('vi.doMock(JOINED); // bad') + 1;
 		expect(reports.find((report) => report.at === `src/features/instance/page.ts:${line}`)?.message).toBe(
-			"Give vi.doMock its module path as a string literal or import('…'), so this rule can check it. A path "
-				+ 'held in a variable or built at runtime is never checked.',
+			'Give vi.doMock its module path as a string literal, so this rule can check it. A path held in a '
+				+ 'variable or built at runtime is never checked.',
 		);
 	});
 });
