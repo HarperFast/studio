@@ -395,6 +395,30 @@ describe('ClusterWorkflowNotice', () => {
 			expect(await screen.findByText('The last cluster update didn’t complete')).toBeTruthy();
 		});
 
+		it('does not report an earlier undone update when a later one releases the cluster', async () => {
+			customerSees(undone, { heldBy: null, clusterInstances: running });
+			const view = renderNotice(null);
+			await screen.findByText('The last cluster update didn’t complete');
+
+			customerSees({ ...undone, id: 'wf-2', status: 'RUNNING' }, { heldBy: 'wf-2', clusterInstances: running });
+			view.rerender(noticeTree('wf-2'));
+			await screen.findByText('Cluster update in progress');
+
+			let answer: (value: unknown) => void = () => {};
+			mockedGet.mockImplementation((url: string) =>
+				isCustomerRead(url)
+					? new Promise((resolve) => (answer = resolve))
+					: Promise.resolve({ data: { id: 'clu-1', workflowId: null, instances: running } })
+			);
+			view.rerender(noticeTree(null));
+			await waitFor(() => expect(screen.queryByText('Cluster update in progress')).toBeNull());
+			expect(screen.queryByText('The last cluster update didn’t complete')).toBeNull();
+
+			answer({ data: { ...stopped, ...undone, id: 'wf-2', status: 'SUCCEEDED' } });
+			await waitFor(() => expect(mockedGet.mock.calls.filter(([url]) => isCustomerRead(url)).length).toBe(3));
+			expect(screen.queryByText('The last cluster update didn’t complete')).toBeNull();
+		});
+
 		it('keeps one cluster’s dismissal when another cluster’s update is dismissed', async () => {
 			window.localStorage.setItem('studio.dismissedClusterUpdate.clu-2', 'wf-7');
 			customerSees(undone, { heldBy: null, clusterInstances: running });

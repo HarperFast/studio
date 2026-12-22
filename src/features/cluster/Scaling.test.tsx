@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Stub the TanStack Router hooks so we can drive search state in tests
@@ -321,6 +321,18 @@ describe('Scaling an update central manager runs in the background', () => {
 		mount();
 		await waitFor(() => screen.getByText("Your cluster's update was stopped"));
 		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('shows the failed cluster’s own screen, not its last update’s outcome', async () => {
+		clusterStatus = 'FAILED';
+		clusterInstances = settled;
+		lastWorkflow = scale('UNDONE');
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update didn't finish"));
+		// The outcome read lands after the first paint, and must not replace the screen.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(screen.queryByText("Your cluster's update didn't complete")).toBeNull();
+		expect(screen.getByText("Your cluster's update didn't finish")).toBeTruthy();
 	});
 
 	it('says an upgrade that was undone didn’t finish, and points at Version', async () => {

@@ -15,6 +15,7 @@ import {
 	isOrganizationRegionId,
 } from '@/features/clusters/upsert/lib/regionLookup';
 import { Organization } from '@/integrations/api/api.patch';
+import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useRouteContext, useSearch } from '@tanstack/react-router';
 import { CloudAlertIcon } from 'lucide-react';
@@ -65,7 +66,10 @@ export function Scaling() {
 		// A workflow can start and end between two cluster reads, so the hold alone can't drive the poll.
 		refetchInterval: heldBy
 			? workflowOptions.refetchInterval
-			: (query) => (query.state.data && !ENDED.includes(query.state.data.status) ? WORKFLOW_POLL_MS : false),
+			: (query) =>
+				pollUnlessForbidden(
+					query.state.data && !ENDED.includes(query.state.data.status) ? WORKFLOW_POLL_MS : false,
+				)(query),
 	});
 	const workflow = latest && (!startedWorkflowId || latest.id === startedWorkflowId) ? latest : undefined;
 	// A cached outcome may be an earlier update's, so the first read since this page opened is waited for.
@@ -105,7 +109,9 @@ export function Scaling() {
 	}
 
 	// The cluster reads the same after an undone update as after a finished one, so a missing answer is not a success.
-	if (!heldBy && outcomeUnknown) {
+	// A cluster that is FAILED now gets its own screen below, whatever its last update's record says.
+	const reportsOutcome = !heldBy && !isFailed(status);
+	if (reportsOutcome && outcomeUnknown) {
 		return (
 			<ClusterContentWithSubNavMenu className="flex justify-center">
 				<div className="center w-2xl flex flex-col gap-4 items-center">
@@ -124,7 +130,7 @@ export function Scaling() {
 	}
 
 	// Staff can stop an update before or after its changes applied, and the read doesn't say which.
-	if (!heldBy && workflow?.status === 'ABANDONED') {
+	if (reportsOutcome && workflow?.status === 'ABANDONED') {
 		return (
 			<ClusterContentWithSubNavMenu className="flex justify-center">
 				<div className="center w-2xl flex flex-col gap-4 items-center">
@@ -143,7 +149,7 @@ export function Scaling() {
 		);
 	}
 
-	if (!heldBy && workflow?.type === 'UPDATE_HARPER_VERSION' && workflow.status === 'UNDONE') {
+	if (reportsOutcome && workflow?.type === 'UPDATE_HARPER_VERSION' && workflow.status === 'UNDONE') {
 		return (
 			<ClusterContentWithSubNavMenu className="flex justify-center">
 				<div className="center w-2xl flex flex-col gap-4 items-center">
@@ -161,7 +167,7 @@ export function Scaling() {
 		);
 	}
 
-	if (!heldBy && workflow?.type === 'SCALE_CLUSTER' && workflow.status === 'UNDONE') {
+	if (reportsOutcome && workflow?.type === 'SCALE_CLUSTER' && workflow.status === 'UNDONE') {
 		return (
 			<ClusterContentWithSubNavMenu className="flex justify-center">
 				<div className="center w-2xl flex flex-col gap-4 items-center">

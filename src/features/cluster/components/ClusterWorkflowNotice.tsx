@@ -57,10 +57,18 @@ export function ClusterWorkflowNotice(
 ) {
 	const held = !!workflowId;
 	const canReadWorkflows = useStaffPermission('workflow:read');
-	const { data: latest } = useQuery({
+	const { data: latest, dataUpdatedAt: latestReadAt } = useQuery({
 		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
 		enabled: !!clusterId && (!held || !canReadWorkflows),
 	});
+	// A hold that just cleared brings back the read cached before it, which describes an earlier update.
+	const [wasHeld, setWasHeld] = useState(held);
+	const [releasedAt, setReleasedAt] = useState(0);
+	if (wasHeld !== held) {
+		setWasHeld(held);
+		if (!held) { setReleasedAt(Date.now()); }
+	}
+	const latestIsCurrent = latestReadAt >= releasedAt;
 	const missedIds = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
 		? latest.failedInstanceIds
 		: NONE;
@@ -121,7 +129,10 @@ export function ClusterWorkflowNotice(
 			);
 		}
 		// Only UNDONE: staff can abandon a scale after its plans applied, and the read doesn't say which.
-		if (latest?.type === 'SCALE_CLUSTER' && latest.status === 'UNDONE' && !onScalingPage && dismissed !== latest.id) {
+		if (
+			latestIsCurrent && latest?.type === 'SCALE_CLUSTER' && latest.status === 'UNDONE' && !onScalingPage
+			&& dismissed !== latest.id
+		) {
 			const dismiss = () => {
 				try {
 					window.localStorage.setItem(dismissedKey(clusterId), latest.id);
