@@ -30,7 +30,7 @@ export async function execute(
 					// Answered or not, since a write whose answer was lost may still land. The assistant also runs on Browse,
 					// where no editor hears the reload below.
 					if (isSchemaFile(file)) {
-						void invalidateComponentSchemas(queryClient, instanceClientParams.entityId);
+						void invalidateComponentSchemas(queryClient);
 					}
 				});
 			return { data };

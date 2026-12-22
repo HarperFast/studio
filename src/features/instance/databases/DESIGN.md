@@ -198,8 +198,10 @@ That read counts as fresh for a minute, so a write to component files marks it s
 Applications tree (which uploads, new files, deletes, renames, templates and imports end with), a
 redeploy, the assistant's file tools, and dropping a preview. Activating a release goes through
 `invalidateEntityQueries`, which covers every query of the instance. A new write path calls it too,
-also when the write fails, since a write whose answer was lost may still have landed. Invalidating a
-map alone does nothing, because the map rebuilds from the schemas `fetchQuery` still counts as fresh.
+also when the write fails, since a write whose answer was lost may still have landed. It marks every
+instance's and cluster's read stale, because a replicated write changes each member's files and the
+write site doesn't know which cached entities those are. Invalidating a map alone does nothing,
+because the map rebuilds from the schemas `fetchQuery` still counts as fresh.
 It cancels a read in flight, so a caller awaiting a map outside a query (the CSV export) reads through
 `fetchSchemaRelationships`, which asks again when cancelled.
 

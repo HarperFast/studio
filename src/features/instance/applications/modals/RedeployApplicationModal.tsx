@@ -144,7 +144,7 @@ export function RedeployApplicationModal() {
 			refetchType: 'active',
 		});
 		void invalidateApplicationConfiguration(queryClient, instanceParams.entityId);
-		void invalidateComponentSchemas(queryClient, instanceParams.entityId);
+		void invalidateComponentSchemas(queryClient);
 	}, [queryClient, instanceParams.entityId]);
 
 	const redeployWithProgress = useCallback(

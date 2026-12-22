@@ -230,7 +230,7 @@ describe('invalidateComponentSchemas', () => {
 		expect(maps.relationships()?.data.Review).toBeUndefined();
 		expect(maps.tableFiles()?.data.Review).toBeUndefined();
 
-		await invalidateComponentSchemas(queryClient, 'instance-1');
+		await invalidateComponentSchemas(queryClient);
 
 		expect(maps.relationships()?.data.Review).toEqual([
 			{ attribute: 'product', relatedTableName: 'Product', isToMany: false, from: 'productId', to: undefined },
@@ -248,7 +248,7 @@ describe('invalidateComponentSchemas', () => {
 		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
 
 		files['schema.graphql'] = anvilsSchema + reviewSchema;
-		const invalidated = invalidateComponentSchemas(queryClient, 'instance-1');
+		const invalidated = invalidateComponentSchemas(queryClient);
 		answerReads();
 		await invalidated;
 
@@ -266,24 +266,27 @@ describe('invalidateComponentSchemas', () => {
 		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
 
 		files['schema.graphql'] = anvilsSchema + reviewSchema;
-		await invalidateComponentSchemas(queryClient, 'instance-1');
+		await invalidateComponentSchemas(queryClient);
 		answerReads();
 
 		expect((await exported).data.Review).toBeDefined();
 	});
 
-	it("leaves another instance's schemas alone", async () => {
+	it("marks every instance's and cluster's schemas stale, since a replicated write changes each member's files, and nothing else", async () => {
 		const queryClient = new QueryClient();
-		for (const name of ['component-schemas', 'schema-relationships', 'schema-table-files']) {
-			queryClient.setQueryData(['instance-1', name], {});
-			queryClient.setQueryData(['instance-2', name], {});
+		for (const entity of ['cluster-1', 'member-1']) {
+			for (const name of ['component-schemas', 'schema-relationships', 'schema-table-files', 'get_components']) {
+				queryClient.setQueryData([entity, name], {});
+			}
 		}
 
-		await invalidateComponentSchemas(queryClient, 'instance-1');
+		await invalidateComponentSchemas(queryClient);
 
-		for (const name of ['component-schemas', 'schema-relationships', 'schema-table-files']) {
-			expect(queryClient.getQueryState(['instance-1', name])?.isInvalidated).toBe(true);
-			expect(queryClient.getQueryState(['instance-2', name])?.isInvalidated).toBe(false);
+		for (const entity of ['cluster-1', 'member-1']) {
+			for (const name of ['component-schemas', 'schema-relationships', 'schema-table-files']) {
+				expect(queryClient.getQueryState([entity, name])?.isInvalidated).toBe(true);
+			}
+			expect(queryClient.getQueryState([entity, 'get_components'])?.isInvalidated).toBe(false);
 		}
 	});
 });

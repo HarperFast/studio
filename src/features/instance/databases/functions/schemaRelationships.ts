@@ -132,14 +132,14 @@ const SCHEMA_QUERIES: ReadonlySet<unknown> = new Set([
 ]);
 
 /**
- * Call after Studio changes `entityId`'s component files. The maps read the schemas through `fetchQuery`, which would
- * hand back schemas still fresh by their `staleTime`, so all three go stale together. A read in flight was sent before
- * the change, so it is cancelled rather than left to land as current.
+ * Call after Studio changes component files. Every instance's and cluster's schemas go stale, not only the page's: a
+ * replicated write changes the files of each member, and which cached entities those are isn't known here. Only a read
+ * Browse is observing runs again at once. The maps read the schemas through `fetchQuery`, which would hand back schemas
+ * still fresh by their `staleTime`, so all three go stale together. A read in flight was sent before the change, so it
+ * is cancelled rather than left to land as current.
  */
-export async function invalidateComponentSchemas(queryClient: QueryClient, entityId: string | undefined) {
-	const filters = {
-		predicate: ({ queryKey }: Query) => queryKey[0] === entityId && SCHEMA_QUERIES.has(queryKey[1]),
-	};
+export async function invalidateComponentSchemas(queryClient: QueryClient) {
+	const filters = { predicate: ({ queryKey }: Query) => SCHEMA_QUERIES.has(queryKey[1]) };
 	await queryClient.cancelQueries(filters);
 	return queryClient.invalidateQueries(filters);
 }

@@ -128,7 +128,7 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 		if (signedOut()) {
 			throw refusal();
 		}
-		void invalidateComponentSchemas(queryClient, instanceParams.entityId);
+		void invalidateComponentSchemas(queryClient);
 		const tree = await queryClient.fetchQuery({ ...getComponentsQueryOptions(instanceParams), networkMode: 'online' });
 		if (signedOut()) {
 			throw refusal();
@@ -289,7 +289,7 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 					sessionEnded() ? notSent : setComponentFile(request).finally(() => {
 						// Answered or not: a save whose answer was lost may still have been written.
 						if (isSchemaFile(request.file)) {
-							void invalidateComponentSchemas(queryClient, request.entityId);
+							void invalidateComponentSchemas(queryClient);
 						}
 					}),
 			);
