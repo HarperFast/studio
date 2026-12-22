@@ -61,12 +61,14 @@ list keeps paging by the table count.
 Past the last record of a full unfiltered page, the row editor's Next doesn't go by that count. It
 probes the next page, and an empty answer proves the page it came from is the last (`knownLastPage`
 in [`DatabaseTableView`](components/DatabaseTableView.tsx)). The proof is about how many records the
-table holds, so it carries a count: the one the step set out with, replaced by each count the proof
-survives. A count that grows from it retires the proof (#1940). A count that first arrives, or
-shrinks, keeps it only when it is exact and leaves no room for a record past the proven page
-([`lastPageProofHolds`](functions/lastPageProof.ts), #1963): an arriving count must equal the records
-through that page, which is what the probe found, and a shrinking one must not exceed them. Keeping
-it on any count that arrives or shrinks would leave Next disabled with records past the page: a count
+table holds, so it carries a count and whether that count is an estimate: the one the step set out
+with, replaced by each count the proof survives. A count that grows from it retires the proof
+(#1940). A count that first arrives, or shrinks, keeps it only when it is exact and leaves no room
+for a record past the proven page ([`lastPageProofHolds`](functions/lastPageProof.ts), #1963): an
+arriving count must equal the records through that page, which is what the probe found, and a
+shrinking one must not exceed them. An exact count that replaces an estimate is judged as one that
+arrives, even at the estimate's number: Harper rounds an estimate, so a match says nothing about
+records past the page (#2153). Keeping it on any count that arrives or shrinks would leave Next disabled with records past the page: a count
 that arrives can already include records added after the probe, and one that shrinks from a stale
 count above the page's end can still be above it. Keeping the step's count instead of the latest would let that stale count shrink and then
 grow back to match it. A window-focus refetch or an import's refresh reads the count
@@ -76,7 +78,7 @@ its answer only on the same terms. A step that turns the page first drops the ta
 that aren't on screen, so it reads the next page afresh rather than trust a copy, or join a read,
 older than the page on screen (the probe's empty answer among them). Where `describe_table` only
 estimates the count, growth that leaves the estimate unchanged keeps the proof until Refresh, and an
-estimate that moves at all costs one more probe.
+estimate that moves at all, or replaces an exact count, costs one more probe.
 
 ## Export CSV writes the file itself, from JSON
 
