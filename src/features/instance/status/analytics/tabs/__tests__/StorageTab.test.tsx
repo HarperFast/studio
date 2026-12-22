@@ -14,7 +14,11 @@ import { AnalyticsTestWrapper } from './testHelpers';
 const mockHook = vi.mocked(useAnalyticsRecords);
 
 afterEach(cleanup);
-beforeEach(() => mockHook.mockReset());
+// Block body: a function returned from beforeEach runs as its cleanup, and
+// mockReset() returns the mock.
+beforeEach(() => {
+	mockHook.mockReset();
+});
 
 /** Synthesize a table-size response: per-(node, table, time) record with
  *  `id` as the bucket timestamp (StorageTab filters out rows where id is
@@ -117,7 +121,38 @@ describe('StorageTab', () => {
 		expect(screen.getByText('Table size — snapshot')).toBeTruthy();
 	});
 
-	it('exposes a download (PNG export) button on the snapshot card', () => {
+	it('shows the table-size failure with a Retry that refetches the table-size window', () => {
+		const tableSizeRefetch = vi.fn();
+		const otherRefetch = vi.fn();
+		mockHook.mockImplementation((args) => {
+			const failing = args.metric === 'table-size' && args.bucketMs !== undefined;
+			return {
+				data: [],
+				isLoading: false,
+				isError: failing,
+				error: failing ? new Error('table-size query failed') : null,
+				isEmpty: true,
+				fieldKeys: new Set(),
+				missingFields: [],
+				isSuccess: !failing,
+				isPlaceholderData: false,
+				refetch: failing ? tableSizeRefetch : otherRefetch,
+			};
+		});
+		render(
+			<AnalyticsTestWrapper>
+				<StorageTab />
+			</AnalyticsTestWrapper>,
+		);
+
+		expect(screen.getByText('Table sizes')).toBeTruthy();
+		expect(screen.getByText('Failed to load: table-size query failed')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(tableSizeRefetch).toHaveBeenCalledTimes(1);
+		expect(otherRefetch).not.toHaveBeenCalled();
+	});
+
+	it('exposes a download (PNG export) button on the snapshot and trend cards', () => {
 		setHookResult(makeTableSizeRows());
 		render(
 			<AnalyticsTestWrapper>
@@ -125,6 +160,7 @@ describe('StorageTab', () => {
 			</AnalyticsTestWrapper>,
 		);
 		expect(screen.getByLabelText(/Download table-size-snapshot as PNG/i)).toBeTruthy();
+		expect(screen.getByLabelText(/Download table-size-trend as PNG/i)).toBeTruthy();
 	});
 
 	it('updates the trend description when a table is pinned via chip click', async () => {

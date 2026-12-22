@@ -1,10 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { TableSizeSnapshot } from '../charts/TableSizeSnapshot';
 import { TableSizeTrend } from '../charts/TableSizeTrend';
-import { ChartCopyButton } from '../components/ChartCopyButton';
-import { ChartExpandButton } from '../components/ChartExpandButton';
-import { ChartExportButton } from '../components/ChartExportButton';
 import { useAnalyticsContext } from '../context/AnalyticsContext';
 import { useAnalyticsRecords } from '../hooks/useAnalyticsRecords';
 import { useNewestRows } from '../hooks/useNewestRows';
@@ -12,6 +9,7 @@ import { buildDerived, type RankBy, type TableSizeDerived } from '../lib/tableSi
 import type { AnalyticsDataPoint, TableSizeRecord } from '../types/analytics';
 import { MetricPanel } from './MetricPanel';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
+import { PanelCard, PanelStateOrChart } from './PanelShell';
 
 // Some Harper builds emit the bucket timestamp as `id`, others as `time`.
 // Accept either, but synthesize `id` from `time` so downstream
@@ -61,7 +59,7 @@ export function StorageTab() {
 
 function TableSizePanels() {
 	const { timeRange, bucketMs, instanceParams } = useAnalyticsContext();
-	const { data, isLoading, isError, isPlaceholderData, isSuccess } = useAnalyticsRecords({
+	const { data, isLoading, isError, error, isPlaceholderData, isSuccess, refetch } = useAnalyticsRecords({
 		metric: 'table-size',
 		startTime: timeRange.startTime,
 		endTime: timeRange.endTime,
@@ -93,27 +91,16 @@ function TableSizePanels() {
 	// no-op, leaving dead toggle UI).
 	const [rankBy, setRankBy] = useState<RankBy>('bytes');
 	const [selected, setSelected] = useState<string | null>(null);
-	const snapshotCardRef = useRef<HTMLDivElement>(null);
-	const trendCardRef = useRef<HTMLDivElement>(null);
 	const effectiveSelection = useMemo(() => {
 		if (selected && derived.snapshot.tableSet.includes(selected)) { return selected; }
 		return derived.defaultSelection(rankBy);
 	}, [selected, derived, rankBy]);
 
-	if (isLoading || newest.isLoading) {
-		return (
-			<Card>
-				<CardHeader>
-					<CardTitle>Table sizes</CardTitle>
-				</CardHeader>
-				<CardContent>
-					<div className="h-64 rounded-md bg-muted/30 animate-pulse" aria-label="Loading" />
-				</CardContent>
-			</Card>
-		);
-	}
-
-	if (isError) {
+	const loading = isLoading || newest.isLoading;
+	const upstreamEmpty = derived.emptyCause === 'upstream-empty';
+	if (loading || isError || upstreamEmpty) {
+		// One card until there are tables to show: the snapshot and trend cards
+		// read the same fetch, so each would repeat the same state.
 		return (
 			<Card>
 				<CardHeader>
@@ -121,25 +108,16 @@ function TableSizePanels() {
 					<CardDescription>Per-table storage breakdown.</CardDescription>
 				</CardHeader>
 				<CardContent>
-					<div className="h-32 rounded-md border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive flex items-center justify-center">
-						Failed to load table-size data. Try a different time window or refresh.
-					</div>
-				</CardContent>
-			</Card>
-		);
-	}
-
-	if (derived.emptyCause === 'upstream-empty') {
-		return (
-			<Card>
-				<CardHeader>
-					<CardTitle>Table sizes</CardTitle>
-					<CardDescription>Per-table storage breakdown.</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<div className="h-32 rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground flex items-center justify-center">
-						No table-size data in the selected window.
-					</div>
+					<PanelStateOrChart
+						isLoading={loading}
+						isError={isError}
+						error={error}
+						isEmpty={upstreamEmpty}
+						emptyMessage="No table-size data in the selected window."
+						onRetry={refetch}
+					>
+						{null}
+					</PanelStateOrChart>
 				</CardContent>
 			</Card>
 		);
@@ -188,56 +166,27 @@ function TableSizePanels() {
 
 	return (
 		<div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-			<Card ref={snapshotCardRef}>
-				<CardHeader className="flex flex-row items-start justify-between gap-2">
-					<div className="flex-1 min-w-0">
-						<CardTitle>Table size — snapshot</CardTitle>
-						<CardDescription>
-							Bytes per table, per node. Click a segment to pin the trend below.
-						</CardDescription>
-					</div>
-					<div className="flex items-center gap-1 shrink-0">
-						<ChartExpandButton
-							exportSlug="table-size-snapshot"
-							title="Table size — snapshot"
-							description="Bytes per table, per node."
-							renderChart={renderSnapshot}
-						/>
-						<ChartCopyButton captureRef={snapshotCardRef} exportSlug="table-size-snapshot" />
-						<ChartExportButton captureRef={snapshotCardRef} exportSlug="table-size-snapshot" />
-					</div>
-				</CardHeader>
-				<CardContent>
-					{renderSnapshot()}
-				</CardContent>
-			</Card>
-			<Card ref={trendCardRef}>
-				<CardHeader className="flex flex-row items-start justify-between gap-2">
-					<div className="flex-1 min-w-0">
-						<CardTitle>Table size — trend</CardTitle>
-						<CardDescription>
-							{effectiveSelection
-								? `Growth of ${effectiveSelection} over the selected window.`
-								: 'Pick a table to see its trend.'}
-						</CardDescription>
-					</div>
-					{effectiveSelection && (
-						<div className="flex items-center gap-1 shrink-0">
-							<ChartExpandButton
-								exportSlug="table-size-trend"
-								title={`Table size — trend: ${effectiveSelection}`}
-								description={`Growth of ${effectiveSelection} over the selected window.`}
-								renderChart={renderTrend}
-							/>
-							<ChartCopyButton captureRef={trendCardRef} exportSlug="table-size-trend" />
-							<ChartExportButton captureRef={trendCardRef} exportSlug="table-size-trend" />
-						</div>
-					)}
-				</CardHeader>
-				<CardContent>
-					{renderTrend()}
-				</CardContent>
-			</Card>
+			<PanelCard
+				title="Table size — snapshot"
+				description="Bytes per table, per node. Click a segment to pin the trend below."
+				expandDescription="Bytes per table, per node."
+				exportSlug="table-size-snapshot"
+				canExport
+				renderChart={renderSnapshot}
+			>
+				{renderSnapshot()}
+			</PanelCard>
+			<PanelCard
+				title="Table size — trend"
+				description={effectiveSelection
+					? `Growth of ${effectiveSelection} over the selected window.`
+					: 'Pick a table to see its trend.'}
+				exportSlug="table-size-trend"
+				canExport={Boolean(effectiveSelection)}
+				renderChart={renderTrend}
+			>
+				{renderTrend()}
+			</PanelCard>
 		</div>
 	);
 }
