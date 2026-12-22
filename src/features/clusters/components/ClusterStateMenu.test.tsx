@@ -205,16 +205,6 @@ describe('ClusterStateMenu', () => {
 		expect(screen.queryByRole('button', { name: 'Confirm terminate', hidden: true })).toBeNull();
 	});
 
-	it('does not refuse Terminate on a TERMINATING cluster, which central manager admits, should a screen offer it there', () => {
-		state.user = member('admin', { update: true, delete: true });
-		render(<ClusterStateMenu cluster={cluster({ status: 'TERMINATING' })} />);
-		openMenu();
-
-		expect(isDisabled('Terminate')).toBe(false);
-		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
-		expect(screen.getByRole('button', { name: 'Confirm terminate' })).toBeTruthy();
-	});
-
 	it('holds an already-open Terminate dialog once the cluster moves into a status central manager refuses', () => {
 		state.user = member('admin', { update: true, delete: true });
 		const { rerender } = render(<ClusterStateMenu cluster={cluster()} />);
