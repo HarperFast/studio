@@ -1,4 +1,5 @@
 import type { InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { connectionGenerationOf } from '@/integrations/api/connectionGeneration';
 import {
 	isUnknownWriteOutcome,
 	ReadBackInconclusiveError,
@@ -19,7 +20,10 @@ export type ReadBackVerdict =
 	| { kind: 'notApplied'; sameNode?: boolean }
 	| { kind: 'inconclusive'; message?: string; storedUnchanged?: boolean };
 
-export type ReadBack = () => Promise<ReadBackVerdict>;
+export interface ReadBack {
+	read: () => Promise<ReadBackVerdict>;
+	connectionGeneration: () => number | undefined;
+}
 
 export interface ReadBackOption {
 	/** Omitted when the written keys can't be looked up, and then the unknown outcome stands. */
@@ -115,10 +119,13 @@ export function readBackByKeys(
 	if (!read) {
 		return undefined;
 	}
-	const { entityType } = target;
-	return async () => {
-		const verdict = judge(await read());
-		return verdict.kind === 'notApplied' ? { kind: 'notApplied', sameNode: entityType === 'instance' } : verdict;
+	const { entityType, instanceClient } = target;
+	return {
+		read: async () => {
+			const verdict = judge(await read());
+			return verdict.kind === 'notApplied' ? { kind: 'notApplied', sameNode: entityType === 'instance' } : verdict;
+		},
+		connectionGeneration: () => connectionGenerationOf(instanceClient),
 	};
 }
 
@@ -149,25 +156,33 @@ export function refreshesOpenRecordAfter(error: unknown): boolean {
  * Unchanged records mean the write didn't apply only after an answer Studio couldn't read, and only when the read
  * reached the node that answered: Harper answers a write once it has finished it. Otherwise the write may still land
  * or replicate. Runs inside the mutation so the verdict reaches the global error toast after the caller unmounts.
+ *
+ * Only on the connection the write went out on. One that replaced it may be another identity, whose view of the
+ * records says nothing about the write: an empty one would confirm a delete.
  */
 export async function settleByReadBack<T>(
 	write: () => Promise<T>,
 	readBack: ReadBack | undefined,
 	notApplied: NotAppliedCopy,
 ): Promise<ReadBackSettled<T>> {
+	// Before the write: the read-back is a new request, stamped with whatever connection is current when it starts.
+	const generation = readBack?.connectionGeneration();
 	try {
 		return await write();
 	} catch (error) {
-		if (!readBack || !isUnknownWriteOutcome(error)) {
+		if (!readBack || !isUnknownWriteOutcome(error) || readBack.connectionGeneration() !== generation) {
 			throw error;
 		}
 		let verdict: ReadBackVerdict;
 		try {
-			verdict = await readBack();
+			verdict = await readBack.read();
 		} catch {
 			if (typeof error === 'object' && error !== null) {
 				failedReadBacks.add(error);
 			}
+			throw error;
+		}
+		if (readBack.connectionGeneration() !== generation) {
 			throw error;
 		}
 		if (verdict.kind === 'applied') {
