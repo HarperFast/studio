@@ -2,6 +2,7 @@ import { templates } from '@/features/instance/applications/components/NewApplic
 import { addComponent } from '@/integrations/api/instance/applications/addComponent';
 import { restartInstance } from '@/integrations/api/instance/status/restartInstance';
 import { RestartUnconfirmedError } from '@/integrations/api/instance/status/restartUnconfirmed';
+import { ReplicationFailedError } from '@/integrations/api/replication';
 import { findBy } from '@/lib/arrays/findBy';
 import { emitToListeners } from '@/lib/events/listener';
 import { toKebabCase } from '@/lib/string/to-kebab-case';
@@ -40,6 +41,10 @@ export async function execute(
 		});
 	} catch (err) {
 		toastToolFailure(toastId, err);
+		if (err instanceof ReplicationFailedError) {
+			// The node Studio reached has the app now.
+			emitToListeners('ReloadApplicationRootEntries', true);
+		}
 		return {
 			success: false,
 			message: `Error: ${describeToolError(err)}`,
@@ -74,7 +79,7 @@ export async function execute(
 		}
 		return {
 			success: false,
-			message: `Error: App "${name}" was created, but restarting the HTTP service to load it failed: `
+			message: `Error: App "${name}" was created, but the restart that loads it didn't complete cleanly: `
 				+ describeToolError(err),
 		};
 	}

@@ -2,6 +2,7 @@
 import { getInstanceClient } from '@/config/getInstanceClient';
 import { ReplicationFailedError } from '@/integrations/api/replication';
 import { UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
+import { emitToListeners } from '@/lib/events/listener';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +15,7 @@ vi.mock('sonner', () => ({
 	toast: { loading: vi.fn(() => 'tool-toast'), error: vi.fn(), success: vi.fn() },
 }));
 
+const CREATED_BUT_RESTART = 'Error: App "my-app" was created, but the restart that loads it didn\'t complete cleanly:';
 const PEER_FAILURE = 'Failed to replicate to 1 of 2 peer nodes:\nnode-3: Error: Operation timed out';
 
 beforeEach(() => {
@@ -43,7 +45,7 @@ describe('describeToolError', () => {
 });
 
 describe('a chat tool whose write failed to replicate, through a real instance client', () => {
-	type Answer = { status: number; data: unknown };
+	type Answer = { status: number; data: unknown } | ((config: InternalAxiosRequestConfig) => never);
 
 	function clusterClient(answers: Record<string, Answer>) {
 		const operations: string[] = [];
@@ -55,7 +57,7 @@ describe('a chat tool whose write failed to replicate, through a real instance c
 			if (!answer) {
 				throw new Error(`unexpected ${operation}`);
 			}
-			return { ...answer, statusText: 'OK', headers: {}, config };
+			return typeof answer === 'function' ? answer(config) : { ...answer, statusText: 'OK', headers: {}, config };
 		};
 		const params: ExecuteParams<{ name: string; type: 'vanilla' }> = {
 			input: { name: 'My App', type: 'vanilla' },
@@ -88,6 +90,7 @@ describe('a chat tool whose write failed to replicate, through a real instance c
 
 		expect(output).toEqual({ success: false, message: `Error: ${PEER_FAILURE}\n${REPLICATION_FAILED_ADVICE}` });
 		expect(operations).toEqual(['add_component']);
+		expect(emitToListeners).toHaveBeenCalledWith('ReloadApplicationRootEntries', true);
 		expect(toast.error).toHaveBeenCalledOnce();
 		expect(toast.error).toHaveBeenCalledWith('Failed to replicate to 1 of 2 peer nodes', {
 			id: 'tool-toast',
@@ -106,9 +109,22 @@ describe('a chat tool whose write failed to replicate, through a real instance c
 
 		expect(output).toEqual({
 			success: false,
-			message: 'Error: App "my-app" was created, but restarting the HTTP service to load it failed: '
-				+ `${PEER_FAILURE}\n${REPLICATION_FAILED_ADVICE}`,
+			message: `${CREATED_BUT_RESTART} ${PEER_FAILURE}\n${REPLICATION_FAILED_ADVICE}`,
 		});
+		expect(operations).toEqual(['add_component', 'restart_service']);
+	});
+
+	it('never calls a restart that got no answer failed, and still says the app was created', async () => {
+		const { operations, params } = clusterClient({
+			add_component: applied('Successfully added project: my-app'),
+			restart_service: config => {
+				throw new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, config);
+			},
+		});
+
+		const output = await createApp(params);
+
+		expect(output).toEqual({ success: false, message: `${CREATED_BUT_RESTART} ${UNANSWERED_WRITE_MESSAGE}` });
 		expect(operations).toEqual(['add_component', 'restart_service']);
 	});
 });
