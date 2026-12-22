@@ -348,10 +348,102 @@ describe('useAnalyticsRecords', () => {
 			},
 		);
 		await waitFor(() => expect(result.current.data.length).toBe(1));
-		// Swap to a different range. With keepPreviousData the data slot
+		// Slide to a window of the same width. The placeholder
 		// retains the prior rows during the new fetch (we don't observe the
 		// transient `undefined` that a non-placeholder hook would expose).
 		rerender({ startTime: 100_000, endTime: 110_000 });
 		expect(result.current.data.length).toBe(1);
+	});
+
+	describe('when the time range changes', () => {
+		const HOUR = 3_600_000;
+		const DAY = 24 * HOUR;
+		const NOW = 60 * DAY;
+
+		/** Responses wait for `release()`; each is one row recording the width
+		 *  of the window it answers, so a test can tell whose rows it sees. */
+		function heldClient() {
+			const waiting: (() => void)[] = [];
+			const post = vi.fn((_url: string, body: { start_time: number; end_time: number }) =>
+				new Promise((resolve) => {
+					waiting.push(() =>
+						resolve({ data: [{ time: body.end_time, node: 'n1', span: body.end_time - body.start_time }] })
+					);
+				})
+			);
+			const instanceParams: InstanceClientIdConfig & InstanceTypeConfig = {
+				instanceClient: { post } as never,
+				entityId: 'inst-A' as never,
+				entityType: 'instance',
+			};
+			return {
+				instanceParams,
+				release: () => {
+					for (const respond of waiting.splice(0)) { respond(); }
+				},
+			};
+		}
+
+		async function showing(widthMs: number) {
+			const { Wrapper } = wrapper();
+			const { instanceParams, release } = heldClient();
+			const view = renderHook(
+				(args: { widthMs: number }) =>
+					useAnalyticsRecords({
+						metric: 'cpu-usage',
+						startTime: NOW - args.widthMs,
+						endTime: NOW,
+						instanceParams,
+					}),
+				{ wrapper: Wrapper, initialProps: { widthMs } },
+			);
+			release();
+			await waitFor(() => expect(view.result.current.data[0]?.span).toBe(widthMs));
+			return { ...view, release };
+		}
+
+		it('shows the loading state instead of rescaling 1 hour of rows onto 7 days', async () => {
+			const { result, rerender, release } = await showing(HOUR);
+			rerender({ widthMs: 7 * DAY });
+			expect(result.current.isLoading).toBe(true);
+			expect(result.current.isPlaceholderData).toBe(false);
+			expect(result.current.data).toEqual([]);
+			release();
+			await waitFor(() => expect(result.current.data[0]?.span).toBe(7 * DAY));
+		});
+
+		it('shows the loading state for the narrowest preset widening, 6 hours to 24 hours', async () => {
+			const { result, rerender } = await showing(6 * HOUR);
+			rerender({ widthMs: DAY });
+			expect(result.current.isLoading).toBe(true);
+			expect(result.current.data).toEqual([]);
+		});
+
+		it('keeps the old rows for a window up to twice as wide', async () => {
+			const { result, rerender } = await showing(HOUR);
+			rerender({ widthMs: 2 * HOUR });
+			expect(result.current.isLoading).toBe(false);
+			expect(result.current.isPlaceholderData).toBe(true);
+			expect(result.current.data[0]?.span).toBe(HOUR);
+		});
+
+		it('keeps the old rows when the window narrows', async () => {
+			const { result, rerender } = await showing(7 * DAY);
+			rerender({ widthMs: HOUR });
+			expect(result.current.isLoading).toBe(false);
+			expect(result.current.isPlaceholderData).toBe(true);
+			expect(result.current.data[0]?.span).toBe(7 * DAY);
+		});
+
+		it('drops held rows once a second change makes the window too wide for them', async () => {
+			// 7 d rows held for a 1 h window; 30 d is more than twice 7 d, so
+			// React Query must not reuse the placeholder it computed for 1 h.
+			const { result, rerender } = await showing(7 * DAY);
+			rerender({ widthMs: HOUR });
+			expect(result.current.isPlaceholderData).toBe(true);
+			rerender({ widthMs: 30 * DAY });
+			expect(result.current.isLoading).toBe(true);
+			expect(result.current.data).toEqual([]);
+		});
 	});
 });

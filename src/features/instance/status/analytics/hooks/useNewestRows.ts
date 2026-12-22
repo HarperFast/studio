@@ -58,7 +58,7 @@ interface NewestRows {
  *  rows decide nothing for another instance or bucket size (rows bucketed at
  *  1 hour still show folding while the 1 minute window is on its way). While
  *  either read is a placeholder this returns its last result: for the same
- *  instance and bucket size, as keepPreviousData does for every panel; for a
+ *  instance and bucket size, as every panel holds its old rows; for a
  *  new one, until its window settles, since the caller still draws the old
  *  window. Then a new one loads. */
 export function useNewestRows({

@@ -1,7 +1,7 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { BUCKET_SIZES } from '@/features/instance/status/analytics/context/timePresets';
-import type { AnalyticsDataPoint } from '@/features/instance/status/analytics/types/analytics';
-import { queryOptions } from '@tanstack/react-query';
+import type { AnalyticsDataPoint, TimeRange } from '@/features/instance/status/analytics/types/analytics';
+import { type QueryKey, queryOptions } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 
 // Analytics query feeding the spec-driven pipeline. Returns rows as Harper sent
@@ -70,6 +70,15 @@ export function getRawAnalyticsQueryOptions(params: GetRawAnalyticsParams) {
 		] as const,
 		queryFn: ({ signal }) => getRawAnalytics(params, signal),
 	});
+}
+
+/** The window a getRawAnalyticsQueryOptions key asks for; null for any other key. */
+export function analyticsKeyWindow(queryKey: QueryKey): TimeRange | null {
+	const [prefix, , , startTime, endTime] = queryKey;
+	if (prefix !== ANALYTICS_QUERY_KEY_PREFIX || typeof startTime !== 'number' || typeof endTime !== 'number') {
+		return null;
+	}
+	return { startTime, endTime };
 }
 
 /** Whether Harper bucketed `row`: it carries `bucketRows`, and its `id` is a

@@ -1,6 +1,14 @@
 import type { AnalyticsDataPoint } from '@/features/instance/status/analytics/types/analytics';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { coarserBucketMs, foldedRowCount, getRawAnalytics, MAX_ROWS } from './getAnalytics';
+import {
+	ANALYTICS_QUERY_KEY_PREFIX,
+	analyticsKeyWindow,
+	coarserBucketMs,
+	foldedRowCount,
+	getRawAnalytics,
+	getRawAnalyticsQueryOptions,
+	MAX_ROWS,
+} from './getAnalytics';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -168,5 +176,24 @@ describe('foldedRowCount', () => {
 		expect(foldedRowCount({ time: 0, node: 'a' })).toBe(1);
 		expect(foldedRowCount({ time: 0, node: 'a', bucketRows: 0 })).toBe(1);
 		expect(foldedRowCount({ time: 0, node: 'a', bucketRows: Number.NaN })).toBe(1);
+	});
+});
+
+describe('analyticsKeyWindow', () => {
+	it('reads the window from a key getRawAnalyticsQueryOptions built', () => {
+		const { queryKey } = getRawAnalyticsQueryOptions({
+			metric: 'duration',
+			startTime: 1_000,
+			endTime: 5_000,
+			instanceParams: client(() => []).params,
+			bucketMs: MIN,
+			conditions: [{ attribute: 'path', value: '/x' }],
+		});
+		expect(analyticsKeyWindow(queryKey)).toEqual({ startTime: 1_000, endTime: 5_000 });
+	});
+
+	it('is null for any other key', () => {
+		expect(analyticsKeyWindow(['get_status', 'inst-A', 'duration', 1_000, 5_000])).toBeNull();
+		expect(analyticsKeyWindow([ANALYTICS_QUERY_KEY_PREFIX, 'inst-A'])).toBeNull();
 	});
 });
