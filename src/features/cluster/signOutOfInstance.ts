@@ -10,8 +10,7 @@ import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInsta
  * signed in would hit a "Must login" error whenever the balancer routes it to the node we just
  * logged out of (#1320). Sibling instances hold their own sessions and stay signed in.
  *
- * The logout goes over the instance's own connection, not the page's: on the cluster's pages that is the cluster's, whose
- * credential or proxy can't end this instance's session (HarperFast/studio#1974).
+ * The logout uses the instance's own connection: the page's, on the cluster's pages, is the cluster's (HarperFast/studio#1974).
  */
 export async function signOutOfInstance({ instance }: { instance: Instance }): Promise<void> {
 	await logOutUnlessProxied(instance.id, getOperationsUrlForInstance(instance));

@@ -239,13 +239,13 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   an expired session — and let still-mounted pages rebuild their queries after the sign-out's cache clear and fetch
   again on the dead session. The guard redirects every signed-out dashboard load, so the spinner only covers the moment
   before it does (`endedSessionRouteFailures.test.tsx`, HarperFast/studio#1546).
-- **No sign-out posts `logout` through the Fabric Connect proxy.** `buildLogoutClient`,
-  shared by the app sign-out sweep and by `signOutEntities` (cluster removal, and the cluster card's Direct Sign Out for
-  the cluster's members), returns no client for a sign-in that `connectsThroughProxy`, and `logOutUnlessProxied` (the
-  cluster overview's Disconnect and Direct sign out, an instance's Direct Sign Out) posts nothing for one: the
-  central manager hands a proxied operation to the host manager, which calls the instance over its socket with no
-  cookie or token, so Harper's `logout` has no session of the user's to end and answers 500 (RUM: 16 of 24 proxied
-  logouts at app sign-out in the 30 days to 2026-10-15, each a round trip `/Logout/` waited on). The Fabric Connect
+- **No sign-out posts `logout` through the Fabric Connect proxy.** `buildLogoutClient`, shared by the app sign-out
+  sweep, `signOutEntities` (cluster removal, and the cluster card's Direct Sign Out for the cluster's members) and
+  `logOutUnlessProxied` (the cluster overview's Disconnect and Direct sign out, an instance's Direct Sign Out), returns
+  no client for a sign-in that `connectsThroughProxy`: the central manager hands a proxied operation to the host
+  manager, which calls the instance over its socket with no cookie or token, so Harper's `logout` has no session of
+  the user's to end and answers 500 (RUM: 16 of 24 proxied logouts at app sign-out in the 30 days to 2026-10-15, each
+  a round trip `/Logout/` waited on). The Fabric Connect
   flag outlives the tab while the direct token does not, so a second tab sees another tab's direct sign-in as proxied
   and would post the same doomed logout. On app sign-out the central-manager `/Logout/` ends the only session that
   path has; on the others there was never one to end. An instance's Direct Sign Out uses that instance's own

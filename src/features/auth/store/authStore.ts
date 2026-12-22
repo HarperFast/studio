@@ -813,7 +813,11 @@ class AuthStore {
 		await Promise.all(logouts);
 	}
 
-	private buildLogoutClient(entityId: EntityIds, operationsUrl?: string): ReturnType<typeof getInstanceClient> | null {
+	/**
+	 * A client for one best-effort `logout`: a short timeout, no retries, and a stored credential only for its own URL.
+	 * Null for the app sign-in, for a sign-in reached through the proxy, or when building one fails. Never throws.
+	 */
+	public buildLogoutClient(entityId: EntityIds, operationsUrl?: string): ReturnType<typeof getInstanceClient> | null {
 		if (entityId === OverallAppSignIn) {
 			return null;
 		}
