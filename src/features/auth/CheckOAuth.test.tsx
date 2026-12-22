@@ -139,9 +139,8 @@ describe('CheckOAuth', () => {
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
-	// `checking` is a module-level lock; it must release even when navigate rejects, or every later mount is a
-	// permanent no-op.
-	it('releases the lock when an awaited call rejects, so a later mount runs the check again', async () => {
+	// A rejected navigate must not leave every later mount a permanent no-op.
+	it('lets a later mount run the check again after an awaited call rejects', async () => {
 		stubLocation('');
 		fetchCurrentUser.mockResolvedValue(null);
 		const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -351,7 +350,7 @@ describe('CheckOAuth sign-in handoff', () => {
 });
 
 describe('CheckOAuth after the page is left', () => {
-	it('does nothing when the page goes before the check starts, and frees the next mount to check', async () => {
+	it('does nothing when the page goes before the check starts, and the next mount still checks', async () => {
 		stubLocation('?error=access_denied&reason=email_not_verified');
 		const { unmount } = render(<CheckOAuth />);
 		unmount();
@@ -442,33 +441,74 @@ describe('CheckOAuth after the page is left', () => {
 		expect(navigate).toHaveBeenCalledTimes(1);
 	});
 
-	it('keeps the newer visit’s check held when the left one settles late', async () => {
+	it('runs its own check for a remount within one commit, which reads its own URL', async () => {
 		stubLocation('');
 		const first = deferred<typeof user | null>();
-		const second = deferred<typeof user | null>();
-		fetchCurrentUser.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-		const { unmount } = render(<CheckOAuth />);
-		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
-		unmount();
-		await settle();
+		fetchCurrentUser.mockReturnValueOnce(first.promise);
 		const { rerender } = render(<CheckOAuth />);
-		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
+
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		rerender(<CheckOAuth key="remounted" />);
+		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/sign-in' }));
 
 		first.resolve(null);
 		await settle();
-		// A new key remounts within one commit, as StrictMode does, so it holds the check in flight if it is still the lock.
-		rerender(<CheckOAuth key="remounted" />);
-		second.resolve(null);
-		await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
-		await settle();
-
-		expect(fetchCurrentUser).toHaveBeenCalledTimes(2);
-		expect(toast.error).toHaveBeenCalledTimes(1);
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+			'Verify your email address before signing in with this provider.',
+			{ duration: 10_000 },
+		);
 		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('makes a later visit wait for a left visit’s redeem before reading the session', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValueOnce('code-1');
+		const redeem = deferred<undefined>();
+		const order: string[] = [];
+		redeemOAuthHandoff.mockImplementation(() =>
+			redeem.promise.then(() => {
+				order.push('redeemed');
+			})
+		);
+		fetchCurrentUser.mockImplementation(async () => {
+			order.push('fetchCurrentUser');
+			return user;
+		});
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+		unmount();
+		render(<CheckOAuth />);
+		await settle();
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+
+		redeem.resolve(undefined);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		expect(order).toEqual(['redeemed', 'fetchCurrentUser']);
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		expect(toast.error).not.toHaveBeenCalled();
 	});
 });
 
 describe('CheckOAuth under StrictMode', () => {
+	it('reads and clears the error params once, and shows their message once', async () => {
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		render(
+			<StrictMode>
+				<CheckOAuth />
+			</StrictMode>,
+		);
+
+		await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+		await settle();
+		expect(clearOAuthErrorParamsFromUrl).toHaveBeenCalledTimes(1);
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+			'Verify your email address before signing in with this provider.',
+			{ duration: 10_000 },
+		);
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
 	it('checks once and sends the user back once', async () => {
 		stubLocation('');
 		fetchCurrentUser.mockResolvedValue(null);
