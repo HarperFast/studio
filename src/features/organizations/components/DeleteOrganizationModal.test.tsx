@@ -2,7 +2,7 @@
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import type { Organization } from '@/integrations/api/api.patch';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeleteOrganizationModal } from './DeleteOrganizationModal';
@@ -147,11 +147,45 @@ describe(DeleteOrganizationModal, () => {
 		expect(deleteButton().disabled).toBe(false);
 	});
 
-	it('leaves the delete to central manager when the clusters cannot be read', async () => {
-		get.mockRejectedValue(new Error('Request failed with status code 500'));
-		renderModal();
+	it('does not show a check that is not running while another delete is pending', () => {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<DeleteOrganizationModal organizationId={ORG} onClose={vi.fn()} onConfirm={vi.fn()} pending />
+			</QueryClientProvider>,
+		);
+
+		expect(get).not.toHaveBeenCalled();
+		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();
+	});
+
+	it('stops holding the delete on clusters it can no longer read', async () => {
+		const client = new QueryClient();
+		get.mockResolvedValueOnce({ data: organization([{ id: 'c2', name: 'Staging', status: 'TERMINATING' }]) });
+		renderModal(client);
+		expect(await screen.findByText('Staging')).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+
+		get.mockRejectedValueOnce(new Error('Request failed with status code 403'));
+		await act(() => client.refetchQueries({ queryKey: [ORG] }));
+
+		await vi.waitFor(() => expect(screen.queryByText('Staging')).toBeNull());
+		expect(deleteButton().disabled).toBe(false);
+		expect(get).toHaveBeenCalledTimes(2);
+	});
+
+	it('leaves the delete to central manager when the clusters cannot be read, while it reads again', async () => {
+		const client = new QueryClient();
+		get.mockRejectedValueOnce(new Error('Request failed with status code 500'));
+		renderModal(client);
 
 		await vi.waitFor(() => expect(deleteButton().disabled).toBe(false));
 		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();
+
+		get.mockReturnValue(new Promise(() => {}));
+		void client.refetchQueries({ queryKey: [ORG] });
+		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();
+		expect(deleteButton().disabled).toBe(false);
 	});
 });

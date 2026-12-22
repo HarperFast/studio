@@ -131,6 +131,16 @@ describe('ClusterStateMenu', () => {
 		);
 	});
 
+	it('runs nothing from a disabled container op, even on a dispatched click', () => {
+		state.user = member('operators', { update: true, delete: true });
+		render(<ClusterStateMenu cluster={cluster()} />);
+		openMenu();
+		for (const name of CONTAINER_OPS) { fireEvent.click(screen.getByRole('menuitem', { name })); }
+
+		expect(state.run).not.toHaveBeenCalled();
+		expect(screen.queryByText('Restart dialog')).toBeNull();
+	});
+
 	it('enables the ops that fit the cluster status for an org admin', () => {
 		state.user = member('admin', { update: true, delete: true });
 		render(<ClusterStateMenu cluster={cluster()} />);
@@ -195,7 +205,7 @@ describe('ClusterStateMenu', () => {
 		expect(screen.queryByRole('button', { name: 'Confirm terminate', hidden: true })).toBeNull();
 	});
 
-	it('keeps Terminate on a cluster already terminating, since another delete finishes an abandoned one', () => {
+	it('does not refuse Terminate on a TERMINATING cluster, which central manager admits, should a screen offer it there', () => {
 		state.user = member('admin', { update: true, delete: true });
 		render(<ClusterStateMenu cluster={cluster({ status: 'TERMINATING' })} />);
 		openMenu();

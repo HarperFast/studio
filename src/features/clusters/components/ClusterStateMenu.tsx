@@ -123,29 +123,29 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 							>
 								<DropdownMenuItem
 									disabled={opsDisabled || startBlocked || !(isStopped || isPartial)}
-									onClick={() => void runClusterOp('start', { safeMode: false, strategy: 'parallel' })}
+									onSelect={() => void runClusterOp('start', { safeMode: false, strategy: 'parallel' })}
 								>
 									<PlayIcon /> Start
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									disabled={opsDisabled || startBlocked || !isStopped}
-									onClick={() => setSafeModeAction('start')}
+									onSelect={() => setSafeModeAction('start')}
 								>
 									<LifeBuoyIcon /> Start in safe mode
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									disabled={opsDisabled || !(isRunning || isPartial)}
-									onClick={() => setRestartOpen(true)}
+									onSelect={() => setRestartOpen(true)}
 								>
 									<RotateCwIcon /> Restart
 								</DropdownMenuItem>
-								<DropdownMenuItem disabled={opsDisabled || !isRunning} onClick={() => setSafeModeAction('restart')}>
+								<DropdownMenuItem disabled={opsDisabled || !isRunning} onSelect={() => setSafeModeAction('restart')}>
 									<LifeBuoyIcon /> Restart in safe mode
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									variant="destructive"
 									disabled={opsDisabled || !(isRunning || isPartial)}
-									onClick={() => setStopOpen(true)}
+									onSelect={() => setStopOpen(true)}
 								>
 									<SquareIcon /> Stop
 								</DropdownMenuItem>
