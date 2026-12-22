@@ -940,7 +940,7 @@ export function ClusterForm({
 				: creating
 				? 'It is being provisioned now.'
 				: mode === 'version'
-				? 'Instances are upgraded one at a time.'
+				? 'Instances are upgraded in turn.'
 				: 'Plans and billing change once the update completes.',
 			duration: 5_000,
 		});
