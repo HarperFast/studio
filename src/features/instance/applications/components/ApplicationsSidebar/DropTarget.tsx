@@ -5,7 +5,7 @@ import { isDirectory } from '@/features/instance/applications/context/isDirector
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { forgetReplacedPath } from '@/features/instance/applications/lib/editorPathState';
 import { setComponentFileHeld } from '@/features/instance/applications/lib/holdForWrite';
-import { uploadLimitFor } from '@/features/instance/applications/lib/uploadLimit';
+import { tooLargeMessage, uploadLimitFor } from '@/features/instance/applications/lib/uploadLimit';
 import { confirmOverwrite } from '@/features/instance/applications/modals/confirmOverwrite';
 import { errorStatus } from '@/lib/errorStatus';
 import { humanFileSize } from '@/lib/humanFileSize';
@@ -66,9 +66,7 @@ export function DropTarget() {
 		// collect them and ask once whether to overwrite (uploading a folder over an existing
 		// one this way merges it — only the colliding files are replaced).
 		const collisions: { file: FileWithPath; path: string }[] = [];
-		const { maxFileSize, proxied } = uploadLimitFor(instanceParams.instanceClient);
-		const sizeLimit = `Files over ${humanFileSize(maxFileSize)} can't be uploaded`
-			+ (proxied ? " while the instance is reached through Fabric's proxy." : ' through Studio.');
+		const uploadLimit = uploadLimitFor(instanceParams.instanceClient);
 
 		for (const file of rawAcceptedFiles) {
 			const filePath = getFilePath(targetPath, file);
@@ -82,10 +80,10 @@ export function DropTarget() {
 						},
 					],
 				});
-			} else if (file.size > maxFileSize) {
+			} else if (file.size > uploadLimit.maxFileSize) {
 				filesRejected.push({
 					file,
-					errors: [{ message: `${filePath} is ${humanFileSize(file.size)}. ${sizeLimit}`, code: 'file-too-large' }],
+					errors: [{ message: tooLargeMessage(filePath, file.size, uploadLimit), code: 'file-too-large' }],
 				});
 			} else if (entryExists(`${targetProject}/${filePath}`)) {
 				collisions.push({ file, path: `${targetProject}/${filePath}` });
@@ -118,6 +116,21 @@ export function DropTarget() {
 		const toastOKAction = {
 			label: 'OK',
 			onClick: () => undefined,
+		};
+		const showRejections = () => {
+			// Note: this console.log is deliberate. It lets developers know all the files that were rejected.
+			console.log(filesRejected);
+			const anyCancelled = filesRejected.some(rejected => rejected.errors.some(error => error.code === 'cancelled'));
+			toast.error(anyCancelled ? 'Cancelled uploads' : 'Rejected uploads', {
+				id,
+				action: toastOKAction,
+				descriptionClassName: 'whitespace-pre-line overflow-y-auto',
+				description: filesRejected
+					.slice(0, 5)
+					.map(r => r.errors.map(e => e.message).join('\n'))
+					.join('\n')
+					+ (filesRejected?.length > 5 ? '\nCheck the console for the full list.' : ''),
+			});
 		};
 
 		setUploading(`Uploading ${pluralize(filesToUpload.length, 'file', 'files')}...`);
@@ -217,26 +230,16 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 					toast.dismiss(id);
 				}
 			} else {
-				// Note: this console.log is deliberate. It lets developers know all the files that were rejected.
-				console.log(filesRejected);
-				const anyCancelled = filesRejected.some(rejected => rejected.errors.some(error => error.code === 'cancelled'));
-				toast.error(anyCancelled ? 'Cancelled uploads' : 'Rejected uploads', {
-					id,
-					action: toastOKAction,
-					descriptionClassName: 'whitespace-pre-line overflow-y-auto',
-					description: filesRejected
-						.slice(0, 5)
-						.map(r => r.errors.map(e => e.message).join('\n'))
-						.join('\n')
-						+ (filesRejected?.length > 5 ? '\nCheck the console for the full list.' : ''),
-				});
+				showRejections();
 			}
 		} catch (error) {
-			// An upload (or the reload) threw — e.g. the API rejected an oversized
-			// payload ("body size must be less than 2MB"). Without this, the loading
-			// toast lingers forever and the user never sees why it failed. Replace it
-			// with the real error.
-			toast.dismiss(id);
+			// An upload (or the reload) threw. Without this, the loading toast lingers forever and the user never
+			// sees why it failed. Replace it with the files refused so far, if any, and report the real error.
+			if (filesRejected.length > 0) {
+				showRejections();
+			} else {
+				toast.dismiss(id);
+			}
 			errorHandler(error);
 		} finally {
 			setUploading('');
