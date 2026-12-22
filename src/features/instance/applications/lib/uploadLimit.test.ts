@@ -1,9 +1,9 @@
 import { fabricProxyMaxRequestBodySize, harperMaxRequestBodySize } from '@/config/constants';
 import {
-	browserMaxStringLength,
 	maxFileSizeForBody,
 	tooLargeMessage,
 	uploadLimitFor,
+	v8MaxStringLength32Bit,
 } from '@/features/instance/applications/lib/uploadLimit';
 import { describe, expect, it } from 'vitest';
 
@@ -11,7 +11,7 @@ const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
 const envelopeAllowance = 16 * 1024;
 
 describe('maxFileSizeForBody', () => {
-	it.each([harperMaxRequestBodySize, browserMaxStringLength, fabricProxyMaxRequestBodySize, envelopeAllowance + 7])(
+	it.each([harperMaxRequestBodySize, v8MaxStringLength32Bit, fabricProxyMaxRequestBodySize, envelopeAllowance + 7])(
 		'returns the largest file whose base64 leaves the envelope allowance free in a %i body',
 		(bodyLimit) => {
 			const max = maxFileSizeForBody(bodyLimit);
@@ -26,10 +26,10 @@ describe('maxFileSizeForBody', () => {
 });
 
 describe('uploadLimitFor', () => {
-	it("holds a direct connection to the browser's longest string, below the instance default", () => {
-		expect(browserMaxStringLength).toBeLessThan(harperMaxRequestBodySize);
+	it("holds a direct connection to a 32-bit V8's longest string, below the instance default", () => {
+		expect(v8MaxStringLength32Bit).toBeLessThan(harperMaxRequestBodySize);
 		expect(uploadLimitFor({ defaults: { baseURL: 'https://ins-1.example.com:9925/' } })).toEqual({
-			maxFileSize: maxFileSizeForBody(browserMaxStringLength),
+			maxFileSize: maxFileSizeForBody(v8MaxStringLength32Bit),
 			proxied: false,
 		});
 	});
@@ -47,12 +47,21 @@ describe('uploadLimitFor', () => {
 });
 
 describe('tooLargeMessage', () => {
-	it('never shows a file one byte over the limit as the same size as the limit', () => {
+	it('shows the bytes of a file that would read as the same size as the limit', () => {
 		expect(tooLargeMessage('a.bin', 774_145, { maxFileSize: 774_144, proxied: true })).toBe(
-			"a.bin is 775 KB. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
+			"a.bin is 774,145 bytes. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
 		);
-		expect(tooLargeMessage('a.bin', 402_640_879, { maxFileSize: 402_640_878, proxied: false })).toBe(
-			"a.bin is 403 MB. Files over 402 MB can't be uploaded through Studio.",
+		expect(tooLargeMessage('a.bin', 201_314_293, { maxFileSize: 201_314_292, proxied: false })).toBe(
+			"a.bin is 201,314,293 bytes. Files over 201 MB can't be uploaded through Studio.",
+		);
+	});
+
+	it('rounds the limit down and the file to the nearest unit otherwise', () => {
+		expect(tooLargeMessage('a.bin', 1_000_001, { maxFileSize: 774_144, proxied: true })).toBe(
+			"a.bin is 1 MB. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
+		);
+		expect(tooLargeMessage('a.bin', 201_900_000, { maxFileSize: 201_314_292, proxied: false })).toBe(
+			"a.bin is 202 MB. Files over 201 MB can't be uploaded through Studio.",
 		);
 	});
 });

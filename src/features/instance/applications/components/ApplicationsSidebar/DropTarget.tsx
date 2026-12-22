@@ -185,7 +185,7 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 					if (error === cancellation.signal.reason) {
 						return 'cancelled' as const;
 					}
-					// The instance's own limit is lower than the default the check above assumes.
+					// A limit below the default the check above assumes: the instance's own, or a proxy's in front of it.
 					if (errorStatus(error) === 413) {
 						return 'too-large' as const;
 					}
@@ -198,7 +198,8 @@ ${humanFileSize(uploadedBytes)} of ${humanFileSize(totalBytes)}`,
 					filesRejected.push({
 						file,
 						errors: [{
-							message: `${filePath} is larger than this instance accepts (operationsApi.network.maxRequestBodySize).`,
+							message:
+								`${filePath} is larger than the server accepts. Check the instance's operationsApi.network.maxRequestBodySize and any proxy in front of it.`,
 							code: 'file-too-large',
 						}],
 					});

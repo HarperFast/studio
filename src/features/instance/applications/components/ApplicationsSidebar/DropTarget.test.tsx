@@ -15,7 +15,7 @@
 import { fabricProxyMaxRequestBodySize } from '@/config/constants';
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { EditorViewContext, EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
-import { browserMaxStringLength, maxFileSizeForBody } from '@/features/instance/applications/lib/uploadLimit';
+import { maxFileSizeForBody, v8MaxStringLength32Bit } from '@/features/instance/applications/lib/uploadLimit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -195,7 +195,7 @@ describe('DropTarget uploads', () => {
 
 describe('DropTarget upload size', () => {
 	it('refuses a file whose base64 body would exceed the instance limit, and sends one that fits', async () => {
-		const max = maxFileSizeForBody(browserMaxStringLength);
+		const max = maxFileSizeForBody(v8MaxStringLength32Bit);
 		mount();
 
 		pickFiles([fileOfSize('fits.bin', max), fileOfSize('too-big.bin', max + 1)]);
@@ -204,7 +204,7 @@ describe('DropTarget upload size', () => {
 			expect(mocks.toast.error).toHaveBeenCalledWith(
 				'Rejected uploads',
 				expect.objectContaining({
-					description: "routes/too-big.bin is 403 MB. Files over 402 MB can't be uploaded through Studio.",
+					description: "routes/too-big.bin is 201,314,293 bytes. Files over 201 MB can't be uploaded through Studio.",
 				}),
 			)
 		);
@@ -223,7 +223,7 @@ describe('DropTarget upload size', () => {
 				'Rejected uploads',
 				expect.objectContaining({
 					description:
-						"routes/bundle.js is 775 KB. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
+						"routes/bundle.js is 774,145 bytes. Files over 774 KB can't be uploaded while the instance is reached through Fabric's proxy.",
 				}),
 			)
 		);
@@ -241,7 +241,7 @@ describe('DropTarget upload size', () => {
 				'Rejected uploads',
 				expect.objectContaining({
 					description:
-						'routes/first.js is larger than this instance accepts (operationsApi.network.maxRequestBodySize).',
+						"routes/first.js is larger than the server accepts. Check the instance's operationsApi.network.maxRequestBodySize and any proxy in front of it.",
 				}),
 			)
 		);
@@ -263,7 +263,8 @@ describe('DropTarget upload size', () => {
 		expect(mocks.toast.error).toHaveBeenCalledWith(
 			'Rejected uploads',
 			expect.objectContaining({
-				description: 'routes/first.js is larger than this instance accepts (operationsApi.network.maxRequestBodySize).',
+				description:
+					"routes/first.js is larger than the server accepts. Check the instance's operationsApi.network.maxRequestBodySize and any proxy in front of it.",
 			}),
 		);
 	});
