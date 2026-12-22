@@ -66,7 +66,13 @@ export function renderEntityMenuItems(items: EntityMenuItem[], variant: 'dropdow
 			return <Label key={item.key} className={item.className}>{item.label}</Label>;
 		}
 		const node = (
-			<Item className={item.className} onClick={item.onClick} disabled={item.disabled} variant={item.variant}>
+			<Item
+				className={item.className}
+				// Radix runs a disabled item's onClick, and only CSS keeps the pointer off it.
+				onClick={item.disabled ? undefined : item.onClick}
+				disabled={item.disabled}
+				variant={item.variant}
+			>
 				{item.icon}
 				{item.label}
 			</Item>

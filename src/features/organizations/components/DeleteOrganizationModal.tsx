@@ -16,10 +16,7 @@ import { Link } from '@tanstack/react-router';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 
-/**
- * Confirms an organization delete, refusing it while the organization has clusters central manager would refuse it
- * over. Render it only while open: the clusters it checks must be read after it opened, not served from the cache.
- */
+/** Render it only while open: each opening reads the organization afresh. */
 export function DeleteOrganizationModal({ organizationId, organizationName, onClose, onConfirm, pending }: {
 	organizationId: string;
 	organizationName?: string;
@@ -28,14 +25,19 @@ export function DeleteOrganizationModal({ organizationId, organizationName, onCl
 	pending: boolean;
 }) {
 	const [openedAt] = useState(Date.now);
-	// Paused while the delete runs: a poll landing after it would read a deleted organization.
-	const { data, dataUpdatedAt, errorUpdatedAt } = useQuery({
+	const { data, isError, fetchStatus } = useQuery({
 		...getOrganizationQueryOptions(organizationId),
+		// Its own key: the shared entry's cached data, or a request already in flight when this opened, may predate a
+		// cluster that blocks the delete.
+		queryKey: [organizationId, 'delete-check', String(openedAt)],
+		gcTime: 0,
+		// Paused while the delete runs: a poll landing after it would read a deleted organization.
 		enabled: !pending && isValidOrganizationId(organizationId),
 	});
-	const checked = !!data && dataUpdatedAt >= openedAt;
-	// A failed read doesn't hold the delete: central manager still refuses it, and its refusal says why.
-	const readFailed = !checked && errorUpdatedAt >= openedAt;
+	const checked = !!data;
+	// A read that failed, or that is paused offline, doesn't hold the delete: central manager still refuses it, and its
+	// refusal says why.
+	const readFailed = !checked && (isError || fetchStatus === 'paused');
 	const blockers = checked ? clustersBlockingDelete(data.clusters) : [];
 
 	const confirmBlockedBy = !checked && !readFailed

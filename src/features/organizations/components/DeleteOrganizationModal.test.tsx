@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import type { Organization } from '@/integrations/api/api.patch';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 afterEach(() => {
 	cleanup();
 	get.mockReset();
+	onlineManager.setOnline(true);
 });
 
 const ORG = 'org-a';
@@ -82,11 +83,9 @@ describe(DeleteOrganizationModal, () => {
 		expect(deleteButton().disabled).toBe(true);
 	});
 
-	it('checks again rather than trusting clusters read before it opened', async () => {
-		const client = new QueryClient();
-		client.setQueryData(getOrganizationQueryOptions(ORG).queryKey, organization([]) as unknown as Organization, {
-			updatedAt: Date.now() - 60_000,
-		});
+	it('checks again rather than trusting clusters cached before it opened, however fresh', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
+		client.setQueryData(getOrganizationQueryOptions(ORG).queryKey, organization([]) as unknown as Organization);
 		let answer!: (value: unknown) => void;
 		get.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		renderModal(client);
@@ -95,6 +94,26 @@ describe(DeleteOrganizationModal, () => {
 		expect(deleteButton().disabled).toBe(true);
 
 		answer({ data: organization([{ id: 'c1', name: 'Production', status: 'PROVISIONING' }]) });
+		expect(await screen.findByText('Production')).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+	});
+
+	it('does not trust a read that was already in flight when it opened', async () => {
+		const client = new QueryClient();
+		let answerEarlier!: (value: unknown) => void;
+		get.mockReturnValueOnce(new Promise((resolve) => (answerEarlier = resolve)));
+		const earlier = client.fetchQuery(getOrganizationQueryOptions(ORG));
+		let answerOwn!: (value: unknown) => void;
+		get.mockReturnValueOnce(new Promise((resolve) => (answerOwn = resolve)));
+		renderModal(client);
+
+		answerEarlier({ data: organization([]) });
+		await earlier;
+		expect(get).toHaveBeenCalledTimes(2);
+		expect(screen.getByText("Checking this organization's clusters…")).toBeTruthy();
+		expect(deleteButton().disabled).toBe(true);
+
+		answerOwn({ data: organization([{ id: 'c1', name: 'Production', status: 'RUNNING' }]) });
 		expect(await screen.findByText('Production')).toBeTruthy();
 		expect(deleteButton().disabled).toBe(true);
 	});
@@ -109,6 +128,15 @@ describe(DeleteOrganizationModal, () => {
 
 		expect(screen.getByText("Checking this organization's clusters…")).toBeTruthy();
 		expect(deleteButton().disabled).toBe(true);
+	});
+
+	it('leaves the delete to central manager while offline, rather than checking forever', () => {
+		onlineManager.setOnline(false);
+		renderModal();
+
+		expect(get).not.toHaveBeenCalled();
+		expect(screen.queryByText("Checking this organization's clusters…")).toBeNull();
+		expect(deleteButton().disabled).toBe(false);
 	});
 
 	it('leaves the delete to central manager when the clusters cannot be read', async () => {

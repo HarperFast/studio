@@ -114,6 +114,7 @@ describe(onDeleteOrganization, () => {
 	it.each([
 		['a problem-details body', { type: 'about:blank', code: 'ClientError', title: ACTIVE, status: 403 }],
 		['an error body', { error: ACTIVE }],
+		['a problem-details body with a generic title', { title: 'Forbidden', detail: ACTIVE, status: 403 }],
 		['a plain-text body', ACTIVE],
 	])('says to terminate the clusters first when central manager refuses with %s', async (_shape, body) => {
 		const refused = refusal(403, body);

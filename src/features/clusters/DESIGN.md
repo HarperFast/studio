@@ -23,7 +23,8 @@ SystemStatus notices have no cluster association and remain in the cloud-wide no
 Terminate (Remove, on a self-hosted cluster) is disabled in exactly the statuses central manager's `assertDeletable`
 refuses a delete in, PROVISIONING, UPDATING and the three in-flight container ops, with the reason shown under the item
 rather than in a tooltip, which keyboard and touch users never see (`lib/terminateRefusal.ts`, read by the card and by
-`ClusterStateMenu`). TERMINATING is not one of them: a repeated delete is how an abandoned one is finished.
+`ClusterStateMenu`). A Terminate dialog already open when the cluster moves into one of them holds its confirm the same
+way. TERMINATING is not one of them: a repeated delete is how an abandoned one is finished.
 
 # Cluster configuration
 

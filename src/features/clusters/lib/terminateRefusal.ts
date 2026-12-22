@@ -9,7 +9,6 @@ const REFUSED = new Map([
 	['RESTARTING', 'Available once the restart finishes.'],
 ]);
 
-/** Why Terminate (Remove, for a self-hosted cluster) is unavailable in this status, or undefined when it is offered. */
 export function terminateRefusal(status: string | undefined): string | undefined {
 	return status ? REFUSED.get(status) : undefined;
 }

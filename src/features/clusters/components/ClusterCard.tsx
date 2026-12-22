@@ -565,6 +565,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 				setIsModalOpen={(isOpen: boolean) => setIsTerminateClusterModalOpen(isOpen)}
 				deletionConfirmed={handleTerminatedCluster}
 				deletionPending={isTerminateClusterPending}
+				confirmBlockedBy={terminateRefused}
 			/>
 
 			<ClusterContainerOpModals

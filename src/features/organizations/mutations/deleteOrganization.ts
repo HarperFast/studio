@@ -10,7 +10,6 @@ import { AxiosError } from 'axios';
 // Central manager's refusal (`Organization.delete`) carries no machine-readable code, so its sentence is the contract.
 const HAS_CLUSTERS = /^Cannot delete organization with active clusters\b/;
 
-/** Central manager refused the delete because the organization still has clusters that aren't terminated. */
 export class OrganizationHasClustersError extends Error {
 	constructor(options?: ErrorOptions) {
 		super(`${TERMINATE_CLUSTERS_FIRST}. ${UNTIL_CLUSTERS_TERMINATED}`, options);
@@ -21,11 +20,10 @@ export class OrganizationHasClustersError extends Error {
 function refusedForClusters(error: unknown): boolean {
 	if (!(error instanceof AxiosError) || error.response?.status !== 403) { return false; }
 	const data: unknown = error.response.data;
-	const body = data && typeof data === 'object' ? data as { title?: unknown; error?: unknown; message?: unknown } : {};
-	const said = typeof data === 'string'
-		? data
-		: errorText(body.title) ?? errorText(body.error) ?? errorText(body.message);
-	return !!said && HAS_CLUSTERS.test(said);
+	if (typeof data === 'string') { return HAS_CLUSTERS.test(data); }
+	if (!data || typeof data !== 'object') { return false; }
+	const body = data as Record<string, unknown>;
+	return [body.title, body.detail, body.error, body.message].some((field) => HAS_CLUSTERS.test(errorText(field) ?? ''));
 }
 
 export async function onDeleteOrganization(orgId: string) {

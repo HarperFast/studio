@@ -16,7 +16,7 @@ Membership summaries are hidden below the small-screen breakpoint so mobile disc
 
 Deleting an organization is refused while any of its clusters is not TERMINATED, the condition central manager's
 `Organization.delete` refuses on without `force` (`lib/organizationDeleteBlockers.ts`). Studio never sends `force`,
-which would tear down every cluster. `DeleteOrganizationModal` reads the organization when it opens and is rendered only
-while open, so it trusts only a read made after opening: a cluster list cached earlier never releases the delete. A read
-that fails does release it, because central manager still refuses, and `onDeleteOrganization` turns that 403 into the
+which would tear down every cluster. `DeleteOrganizationModal` is rendered only while open and reads the organization under its
+own key for each opening, so neither a cluster list cached earlier nor a request already in flight releases the delete.
+A read that fails, or is paused offline, does release it, because central manager still refuses, and `onDeleteOrganization` turns that 403 into the
 same instruction. The card's Delete itself stays ungated, since the list renders from membership data alone.

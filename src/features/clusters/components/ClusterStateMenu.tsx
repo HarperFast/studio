@@ -156,7 +156,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 					<DropdownMenuItem
 						variant="destructive"
 						disabled={!remove || !!terminateRefused}
-						onClick={() => setTerminateOpen(true)}
+						onSelect={() => setTerminateOpen(true)}
 					>
 						<TrashIcon /> Terminate
 					</DropdownMenuItem>
@@ -207,6 +207,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 				setIsModalOpen={setTerminateOpen}
 				deletionConfirmed={onTerminate}
 				deletionPending={isTerminatePending}
+				confirmBlockedBy={terminateRefused}
 			/>
 		</>
 	);
