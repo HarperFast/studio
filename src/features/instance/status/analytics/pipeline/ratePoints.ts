@@ -81,9 +81,10 @@ export function placeRateRows(
 			durationMs[i] = Math.max(claim, spanInWindow(time, time + bucketMs, period, window));
 			continue;
 		}
-		const slot = bucketed ? time : Math.round(time / period) * period;
+		const snapped = snap && !bucketed && typeof record.bucketRows !== 'number';
+		const slot = snapped ? Math.round(time / period) * period : time;
 		if (!lattice) {
-			x[i] = snap && typeof record.bucketRows !== 'number' ? slot : time;
+			x[i] = slot;
 			durationMs[i] = claim;
 			continue;
 		}
@@ -100,13 +101,13 @@ export function placeRateRows(
 		if (index === undefined) {
 			atPoint.set(key, groups.length);
 			groupIndex[i] = groups.length;
-			// The stamps that round to `at`: whole rows, each a bucket from its
-			// start or a period around its rounded stamp.
-			const step = bucketed ? bucketMs : period;
-			const offset = bucketed ? 0 : -period / 2;
+			// The stamps that round to `at`: whole buckets from their start, or
+			// whole periods around a snapped stamp.
+			const step = bucketed ? bucketMs : snapped ? period : 0;
+			const offset = snapped ? -period / 2 : 0;
 			groups.push({
-				start: Math.ceil((at - lattice / 2) / step) * step + offset,
-				end: Math.ceil((at + lattice / 2) / step) * step + offset,
+				start: firstStepFrom(at - lattice / 2, step) + offset,
+				end: firstStepFrom(at + lattice / 2, step) + offset,
 				times: [time],
 				claims: [claim],
 				slack: period,
@@ -130,6 +131,10 @@ export function placeRateRows(
 		}
 	}
 	return { x, durationMs };
+}
+
+function firstStepFrom(time: number, step: number): number {
+	return step ? Math.ceil(time / step) * step : time;
 }
 
 /** Each run's largest claim, summed: rows stamped within SAME_RUN_MS of a

@@ -80,7 +80,6 @@ describe('a point covering a series active in part of it', () => {
 
 	it('reads the same traffic from stored rows as 2 B/s', () => {
 		const T = 1000 * 2 * MIN;
-		// A point on a 2-minute lattice spans the minute either side of it.
 		const rows = [storedRow(T - MIN, 120, 'a', '/a'), storedRow(T - MIN, 60, 'a', '/b'), storedRow(T, 60, 'a', '/b')];
 		expect(ys(pointsOf(chart(bytesSentSpec, rows, around(T, 2 * MIN)), 'http'))).toEqual([2]);
 	});
@@ -193,6 +192,22 @@ describe('a point covering a series active in part of it', () => {
 		expect(ys(pointsOf(out, 'majorPageFault'))).toEqual([10]);
 	});
 
+	it('draws a rate field where the fold draws the rest of its row when nothing snaps', () => {
+		const T = 1000 * 2 * MIN;
+		const row: AnalyticsDataPoint = {
+			time: T + 40_000,
+			node: 'a',
+			period: MIN,
+			cpuUtilization: 0.5,
+			fsWrite: 6000,
+			majorPageFault: 600,
+			voluntaryContextSwitches: 0,
+			involuntaryContextSwitches: 0,
+		};
+		const out = runPipeline(resourceUsageSpec, [row], around(T, 2 * MIN), [], { downsampleToWindow: true });
+		expect(pointsOf(out, 'fsWrite').map((p) => p.x)).toEqual(pointsOf(out, 'cpuUtilization').map((p) => p.x));
+	});
+
 	it('keeps an over-packed bucket of one path from diluting another in a coarser point', () => {
 		const T = 1000 * 2 * MIN;
 		const rows = placeBucketedRows([
@@ -247,7 +262,6 @@ describe('a series active throughout', () => {
 	for (const id of ['1h', '6h', '24h', '7d', '30d'] as const) {
 		it(`${id}: every bucketed point stays 1000 B/s, the window's partial first and newest included`, () => {
 			const preset = getPreset(id);
-			// A live window: `now` is 10 minutes and 2 seconds past a bucket edge.
 			const end = 7_000 * preset.bucketMs + 10 * MIN + 2000;
 			const window = { startTime: end - preset.durationMs, endTime: end, bucketMs: preset.bucketMs };
 			const points = pointsOf(chart(bytesSentSpec, steadyBucketedRows(window, preset.bucketMs), window), 'http');
@@ -303,7 +317,7 @@ describe('a series active throughout', () => {
 	});
 
 	it('reads the newest bucket at its rate before its last row is written', () => {
-		// 4 min 50 s into a 5-minute bucket, its fifth minute has no row yet.
+		// The bucket's fifth minute has no row yet.
 		const bucket = 7_000 * 5 * MIN;
 		const end = bucket + 4 * MIN + 50_000;
 		const window = { startTime: end - 24 * HOUR, endTime: end, bucketMs: 5 * MIN };
@@ -414,8 +428,7 @@ describe('request rate', () => {
 	});
 
 	it('counts rows of one run once whatever order they arrive in', () => {
-		// Two series the attributes cannot tell apart, each grouped together: a
-		// point on the 2-minute lattice spans the minute either side of it.
+		// Two series the attributes cannot tell apart, one's rows all before the other's.
 		const T = 1000 * 2 * MIN;
 		const row = (time: number, port: number) => ({
 			time,
