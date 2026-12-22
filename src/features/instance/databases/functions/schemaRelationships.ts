@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { authStore } from '@/features/auth/store/authStore';
 import { parseSchema } from '@/features/instance/applications/lib/schema/parseSchema';
 import {
 	baseTypeName,
@@ -100,22 +101,28 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 	});
 }
 
-const SCHEMA_READS = 3;
-
 /**
- * For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it. A read cancelled
- * for any other reason, such as a sign-out clearing the cache, is not asked again.
+ * For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it, or answer with the
+ * map it reverts to. Such a read is asked again, in the same session only. One cancelled for another reason, such as a
+ * sign-out clearing the cache, is not. Each extra read needs another change during the last one, so the loop ends.
  */
 export async function fetchSchemaRelationships(queryClient: QueryClient, params: InstanceClientIdConfig) {
 	const options = getSchemaRelationshipsQueryOptions(params);
-	for (let reads = 1;; reads++) {
+	const signOutGeneration = authStore.getSignOutGeneration(params.entityId);
+	for (;;) {
 		const changesBefore = schemaChanges;
 		try {
-			return await queryClient.fetchQuery(options);
+			const map = await queryClient.fetchQuery(options);
+			if (schemaChanges === changesBefore) {
+				return map;
+			}
 		} catch (error) {
-			if (!isCancelledError(error) || schemaChanges === changesBefore || reads === SCHEMA_READS) {
+			if (!isCancelledError(error) || schemaChanges === changesBefore) {
 				throw error;
 			}
+		}
+		if (authStore.getSignOutGeneration(params.entityId) !== signOutGeneration) {
+			throw new Error('The session ended before the schemas were read.');
 		}
 	}
 }

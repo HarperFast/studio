@@ -13,7 +13,7 @@ import { templates } from './templates';
 export function useCreateFromTemplate(
 	setIsReloading: (isReloading: boolean) => void,
 ) {
-	const { mutate, isPending: isCreatingFromTemplate } = useAddComponentMutation();
+	const { mutateAsync, isPending: isCreatingFromTemplate } = useAddComponentMutation();
 	const instanceParams = useInstanceClientParams();
 	const queryClient = useQueryClient();
 	const { reloadRootEntries, setFocusedItem, setExpandedItems, setSelectedItems } = useEditorView();
@@ -36,7 +36,7 @@ export function useCreateFromTemplate(
 				id: toastId,
 			});
 		}
-		mutate({
+		void mutateAsync({
 			project,
 			template: template.npm || template.githubUrl,
 			...instanceParams,
@@ -53,13 +53,12 @@ export function useCreateFromTemplate(
 				setSelectedItems([project]);
 				setExpandedItems([project]);
 			},
-			onError: () => {
-				// The template may have been installed though its answer was lost; success reloads the tree, which covers it.
-				void invalidateComponentSchemas(queryClient);
-			},
+		}).catch(() => undefined).finally(() => {
+			// Here, not in a callback React Query drops once the form unmounts. The mutation cache reports a failure.
+			void invalidateComponentSchemas(queryClient);
 		});
 	}, [
-		mutate,
+		mutateAsync,
 		instanceParams,
 		queryClient,
 		setIsReloading,

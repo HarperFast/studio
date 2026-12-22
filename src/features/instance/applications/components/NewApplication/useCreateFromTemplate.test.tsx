@@ -3,7 +3,7 @@
  */
 import { addComponent } from '@/integrations/api/instance/applications/addComponent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useCreateFromTemplate } from './useCreateFromTemplate';
@@ -22,30 +22,46 @@ vi.mock('@/features/instance/applications/hooks/useEditorView', () => ({
 		setSelectedItems: vi.fn(),
 	}),
 }));
-vi.mock('@/integrations/api/instance/applications/addComponent', async (importOriginal) => ({
-	...await importOriginal<typeof import('@/integrations/api/instance/applications/addComponent')>(),
-	addComponent: vi.fn(),
-}));
+vi.mock('@/integrations/api/instance/applications/addComponent', async () => {
+	const { useMutation } = await import('@tanstack/react-query');
+	const addComponent = vi.fn();
+	return { addComponent, useAddComponentMutation: () => useMutation({ mutationFn: addComponent }) };
+});
+
+type Added = Awaited<ReturnType<typeof addComponent>>;
+interface Install {
+	resolve: (added: Added) => void;
+	reject: (error: Error) => void;
+}
 
 afterEach(() => {
 	vi.clearAllMocks();
 });
 
 describe('useCreateFromTemplate', () => {
-	it("marks Browse's schemas stale when the add fails, since the template may still have been installed", async () => {
-		vi.mocked(addComponent).mockRejectedValue(new Error('timeout of 300000ms exceeded'));
+	it.each([
+		['answered', (install: Install) => install.resolve({ message: 'Successfully added project: shop' })],
+		['failed', (install: Install) => install.reject(new Error('timeout of 300000ms exceeded'))],
+	])("marks Browse's schemas stale once an install is %s, though the form is gone by then", async (_, settle) => {
+		const install = {} as Install;
+		vi.mocked(addComponent).mockReturnValue(
+			new Promise<Added>((resolve, reject) => Object.assign(install, { resolve, reject })),
+		);
 		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 		queryClient.setQueryData(['ins-1', 'component-schemas'], []);
 		const wrapper = ({ children }: PropsWithChildren) => (
 			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 		);
-		const { result } = renderHook(() => useCreateFromTemplate(vi.fn()), { wrapper });
+		const { result, unmount } = renderHook(() => useCreateFromTemplate(vi.fn()), { wrapper });
+		act(() => {
+			result.current.createFromTemplate(
+				{ contents: { id: 'vanilla' }, project: 'shop' } as Parameters<typeof result.current.createFromTemplate>[0],
+			);
+		});
+		await vi.waitFor(() => expect(addComponent).toHaveBeenCalled());
 
-		result.current.createFromTemplate(
-			{ contents: { id: 'vanilla' }, project: 'shop' } as Parameters<
-				typeof result.current.createFromTemplate
-			>[0],
-		);
+		unmount();
+		settle(install);
 
 		await vi.waitFor(() => expect(queryClient.getQueryState(['ins-1', 'component-schemas'])?.isInvalidated).toBe(true));
 		expect(reloadRootEntries).not.toHaveBeenCalled();

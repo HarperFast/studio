@@ -202,9 +202,9 @@ It marks every instance's and cluster's read stale, because a replicated write c
 files and the write site doesn't know which cached entities those are. Invalidating a map alone does
 nothing, because the map rebuilds from the schemas `fetchQuery` still counts as fresh. It cancels a
 read in flight, so a caller awaiting a map outside a query (the CSV export) reads through
-`fetchSchemaRelationships`, which asks again only when a schema change cancelled its read: a
-sign-out also cancels by clearing the cache, and asking again then would cache the old session's
-schemas.
+`fetchSchemaRelationships`, which asks again while schema changes overlap its read, and only in
+the same session: a sign-out also cancels by clearing the cache, and asking again then would cache
+the old session's schemas.
 
 ## Browse asks in a Studio dialog, and a question belongs to where it was asked
 

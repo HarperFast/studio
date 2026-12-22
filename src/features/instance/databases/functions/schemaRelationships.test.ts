@@ -1,4 +1,5 @@
 import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { authStore } from '@/features/auth/store/authStore';
 import { isCancelledError, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -272,7 +273,7 @@ describe('invalidateComponentSchemas', () => {
 		expect((await exported).data.Review).toBeDefined();
 	});
 
-	it('keeps reading through changes that overlap the read it asked again', async () => {
+	it('keeps reading through changes that overlap the read it asked again, such as an upload of several schemas', async () => {
 		const files = { 'schema.graphql': anvilsSchema };
 		const { reads, params } = instanceServing(files);
 		let answerReads!: () => void;
@@ -281,13 +282,50 @@ describe('invalidateComponentSchemas', () => {
 		const exported = fetchSchemaRelationships(queryClient, params);
 		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
 
-		await invalidateComponentSchemas(queryClient);
-		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(4));
+		for (const sent of [4, 6]) {
+			await invalidateComponentSchemas(queryClient);
+			await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(sent));
+		}
 		files['schema.graphql'] = anvilsSchema + reviewSchema;
 		await invalidateComponentSchemas(queryClient);
 		answerReads();
 
 		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('reads again when a change answers it with the map it reverts to, from before the change', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		const queryClient = new QueryClient();
+		await fetchSchemaRelationships(queryClient, params);
+		await queryClient.invalidateQueries({ queryKey: ['instance-1'] });
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(4));
+
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await invalidateComponentSchemas(queryClient);
+		answerReads();
+
+		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('does not read again once the session ended, though a change cancelled the read', async () => {
+		const { reads, params } = instanceServing({ 'schema.graphql': anvilsSchema });
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		const changed = invalidateComponentSchemas(queryClient);
+		authStore.signOutAllLocally();
+		await changed;
+		answerReads();
+
+		await expect(exported).rejects.toThrow('The session ended before the schemas were read.');
+		expect(params.instanceClient.post).toHaveBeenCalledTimes(2);
 	});
 
 	it('does not read again when a sign-out clears the cache, which changed no schema', async () => {
