@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { account, mockAccount, refusal } from './mockCentralManager';
-import { addCardButton, clientSecret, mockRedirectingStripe } from './mockStripe';
+import { addCardButton, mockRedirectingStripe, newClientSecret, newSetupIntent } from './mockStripe';
 import { cluster, organization } from './mockStudio';
 
 const id = '86b2f0a4-3c1e-4f7d-9b0e-2a6d5c8e1f43';
@@ -42,10 +42,11 @@ test('a change an agent prepared is approved at the price shown, on a first card
 				return refusal(409, 'Stripe account already exists for this organization');
 			}
 			stripeId = 'cus_fixture';
-			return { json: { organizationId, userId: account.id, stripeCustomerId: stripeId, clientSecret } };
+			return {
+				json: { organizationId, userId: account.id, stripeCustomerId: stripeId, clientSecret: newClientSecret() },
+			};
 		},
-		'POST /Payment/': ({ organizationId }) =>
-			organizationId === organization.id ? { json: { clientSecret } } : refusal(403, 'Forbidden'),
+		'POST /Payment/': newSetupIntent,
 		'PUT /Payment/': () => {
 			billing = { paymentMethod: { brand: 'visa', last4: '4242', status: 'pass', expMonth: 12, expYear: 2030 } };
 			return { status: 204 };

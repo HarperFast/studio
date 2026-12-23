@@ -48,7 +48,7 @@ export const staff = (fabricRole: string, ...staffPermissions: string[]) => ({
 
 export const password = 'made-up passphrase';
 
-/** A page deep enough that landing on it can only come from having asked for it, and what it lists. */
+/** A page deep enough that landing on it can only come from having asked for it. */
 export const instancesPath = `/${organization.id}/${cluster.id}/instances`;
 export const instances = (page: Page) => page.getByRole('list', { name: 'Cluster instances' });
 
@@ -68,13 +68,12 @@ type Answer = { status?: number; json?: unknown; headers?: Record<string, string
 /** By method and path; add the query where another one must not get the same answer. */
 export type Answers = Record<string, (body: Body) => Answer | Promise<Answer>>;
 
-/** How central manager refuses: a problem document. */
 export const refusal = (status: number, title: string, code = 'ClientError'): Answer => ({
 	status,
 	json: { type: `error:${code}`, code, title, status },
 });
 
-/** What the account asks about itself. Signing in answers with less. */
+/** Signing in answers with less than this. */
 export const currentUser = (user: object): Answer => ({
 	json: { fabricRole: 'least_privileged', staffPermissions: [], oauthConfigId: null, ...user },
 });
@@ -155,7 +154,6 @@ export function centralManager(
 	return server;
 }
 
-/** Opens Studio signed in as `user`, on `answers` as in `centralManager`. Returns its `writes`. */
 export async function mockAccount(page: Page, answers: Answers = {}, user = account) {
 	const server = centralManager({ signedIn: true, user, answers });
 	await server.serve(page);

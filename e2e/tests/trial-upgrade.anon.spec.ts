@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mockAccount, refusal } from './mockCentralManager';
-import { addCardButton, clientSecret, mockRedirectingStripe } from './mockStripe';
+import { addCardButton, mockRedirectingStripe, newSetupIntent } from './mockStripe';
 import { cluster, clusterPath, organization } from './mockStudio';
 
 const plan = (id: string, performanceDescription: string, priceUsd: number) => ({
@@ -75,7 +75,7 @@ test('a trial about to end becomes a paid plan, on a first card that its bank mu
 		'GET /Region/': () => ({ json: [{ id: 'us-1', region: 'US', latencyDescription: '83ms', instanceCount: 1 }] }),
 		'GET /OrganizationRegion/': () => ({ json: [] }),
 		'GET /HarperVersions/': () => ({ json: { value: [{ name: 'stable', version: '5.4.0' }] } }),
-		'POST /Payment/': () => ({ json: { clientSecret } }),
+		'POST /Payment/': newSetupIntent,
 		'PUT /Payment/': () => {
 			billing = { paymentMethod: { brand: 'visa', last4: '4242', status: 'pass', expMonth: 12, expYear: 2030 } };
 			return { status: 204 };

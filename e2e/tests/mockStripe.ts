@@ -1,14 +1,21 @@
 import { expect, type Page, test } from '@playwright/test';
+import { refusal } from './mockCentralManager';
+import { organization } from './mockStudio';
 
-export const clientSecret = 'seti_fixture_secret_fixture';
+export const newClientSecret = () => `seti_${crypto.randomUUID()}`;
+
+/** Answers `POST /Payment/`: a new setup intent every time, so only the one that was confirmed has the card. */
+export const newSetupIntent = ({ organizationId }: Record<string, unknown>) =>
+	organizationId === organization.id ? { json: { clientSecret: newClientSecret() } } : refusal(403, 'Forbidden');
 
 /** Stripe, for a card whose bank must authorize it: confirming leaves Studio, and the bank sends the person back. */
 export const mockRedirectingStripe = (page: Page) =>
-	page.addInitScript((knownSecret) => {
+	page.addInitScript(() => {
 		const element = { mount() {}, on() {}, off() {}, update() {}, destroy() {} };
 		const stripe = {
 			elements: () => ({ create: () => element, update() {}, submit: async () => ({}) }),
 			confirmSetup({ clientSecret, confirmParams }: { clientSecret: string; confirmParams: { return_url: string } }) {
+				sessionStorage.setItem('confirmed setup intent', clientSecret);
 				const back = new URL(confirmParams.return_url);
 				back.searchParams.set('setup_intent', 'seti_fixture');
 				back.searchParams.set('setup_intent_client_secret', clientSecret);
@@ -17,7 +24,7 @@ export const mockRedirectingStripe = (page: Page) =>
 				return new Promise(() => {});
 			},
 			retrieveSetupIntent: async (secret: string) => ({
-				setupIntent: secret === knownSecret
+				setupIntent: secret === sessionStorage.getItem('confirmed setup intent')
 					? { status: 'succeeded', payment_method: 'pm_fixture' }
 					: { status: 'requires_payment_method', payment_method: null },
 			}),
@@ -26,9 +33,8 @@ export const mockRedirectingStripe = (page: Page) =>
 			confirmCardPayment() {},
 		};
 		Object.assign(window, { Stripe: Object.assign(() => stripe, { version: 'endive' }) });
-	}, clientSecret);
+	});
 
-/** The button that adds a card. A local build without a Stripe key leaves payment out, which skips the test. */
 export async function addCardButton(page: Page) {
 	const button = page.getByRole('button', { name: 'Add Payment Method' });
 	const leftOut = page.getByText(/^Stripe is not configured/);
