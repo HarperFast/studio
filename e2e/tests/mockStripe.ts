@@ -14,7 +14,10 @@ export const mockRedirectingStripe = (page: Page) =>
 		const element = { mount() {}, on() {}, off() {}, update() {}, destroy() {} };
 		const stripe = {
 			elements: () => ({ create: () => element, update() {}, submit: async () => ({}) }),
-			confirmSetup({ clientSecret, confirmParams }: { clientSecret: string; confirmParams: { return_url: string } }) {
+			confirmSetup({ clientSecret, confirmParams }: { clientSecret?: string; confirmParams: { return_url: string } }) {
+				if (!clientSecret?.startsWith('seti_')) {
+					throw new Error('Not the secret of a setup intent');
+				}
 				sessionStorage.setItem('confirmed setup intent', clientSecret);
 				const back = new URL(confirmParams.return_url);
 				back.searchParams.set('setup_intent', 'seti_fixture');
