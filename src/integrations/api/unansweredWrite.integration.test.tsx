@@ -113,7 +113,6 @@ describe('a write that got no verdict, through a real instance client', () => {
 			result.current.mutateAsync({
 				project: 'app',
 				instanceClient: client,
-				entityId: 'ins-1',
 				isSignInCurrent: () => true,
 			}),
 		);

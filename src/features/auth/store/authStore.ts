@@ -86,6 +86,7 @@ class AuthStore {
 	private readonly basicAuthKeyPrefix = 'Studio:BasicAuth:';
 	private readonly fabricConnectKeyPrefix = 'Studio:FabricConnect:';
 	private readonly lastConnectModeKeyPrefix = 'Studio:LastConnectMode:';
+	private readonly signInStampKeyPrefix = 'Studio:SignInStamp:';
 	// Storage can refuse a removal yet still answer reads, so a credential it kept belongs to the session
 	// that ended. This tab reads such a key as absent until a write replaces it.
 	private readonly unremovedKeys = new Set<string>();
@@ -402,6 +403,7 @@ class AuthStore {
 				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
+			this.stampSignIn(id);
 			this.holdSignInCluster(id, clusterId);
 			this.flagKeyAsSignedIn(id, key);
 			this.updateConnectionIfChanged(id, false, user);
@@ -955,8 +957,8 @@ class AuthStore {
 
 	/**
 	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once `id`
-	 * or the app is signed out in any tab, `id` is signed in again here, or another tab replaces its stored credential. A
-	 * refreshed token is still the same sign-in.
+	 * or the app is signed out, or `id` is signed in again, in any tab. A refreshed token, or another tab's own Fabric
+	 * Connect connection, is still the same sign-in.
 	 */
 	public captureSignIn(id: EntityIds): () => boolean {
 		const current = () =>
@@ -964,11 +966,26 @@ class AuthStore {
 				this.signInSnapshot(id),
 				this.getSignOutGeneration(id),
 				this.getSignInRevision(id),
-				// The one count other tabs move too. A cookie sign-in leaves nothing else to compare.
+				// These two are what other tabs move: the first when they sign out, the second when they sign in.
 				this.getExplorerAuthEpoch(id),
+				localStorage.getItem(this.signInStampKeyPrefix + id),
 			]);
 		const captured = current();
 		return () => current() === captured;
+	}
+
+	/**
+	 * Tells the other tabs of a sign-in, since a cookie replaced with no sign-out changes nothing else they can read. Not of
+	 * a Fabric Connect one, which any tab makes by itself on opening the entity.
+	 */
+	private stampSignIn(id: EntityIds): void {
+		try {
+			if (!this.checkForFabricConnect(id)) {
+				localStorage.setItem(this.signInStampKeyPrefix + id, `${Date.now()}:${Math.random()}`);
+			}
+		} catch (error) {
+			console.debug('Could not tell the other tabs about this sign-in', error);
+		}
 	}
 
 	private clearSignIn(id: EntityIds): void {

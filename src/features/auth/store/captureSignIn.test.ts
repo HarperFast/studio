@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
 import type { LocalUser } from '@/integrations/api/api.patch';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const ID = 'ins-capture' as EntityIds;
 const URL = 'https://ins-capture.example.com:9925/';
@@ -56,6 +56,22 @@ describe('captureSignIn', () => {
 			JSON.stringify({ ...generations, [ID]: (generations[ID] ?? 0) + 1 }),
 		);
 		expect(isCurrent()).toBe(false);
+	});
+
+	it.each([
+		['a cookie', false],
+		['Fabric Connect, which each tab does by itself', true],
+	])('sees a sign-in another tab makes without a sign-out, with %s', async (_with, throughFabric) => {
+		if (throughFabric) { authStore.flagForFabricConnect(ID, true); }
+		authStore.setUserForIdAndKey(ID, URL, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID);
+
+		vi.resetModules();
+		const { authStore: otherTab } = await import('@/features/auth/store/authStore');
+		expect(otherTab).not.toBe(authStore);
+		otherTab.setUserForIdAndKey(ID, URL, user('bo'));
+
+		expect(isCurrent()).toBe(throughFabric);
 	});
 
 	it('ends when another tab replaces the stored credential', () => {

@@ -1,4 +1,4 @@
-import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { HarperRefusalError, readResponseRefusal } from '@/integrations/api/readResponseRefusal';
 import { isDroppedTokenUserResponse, isExpiredTokenResponse } from '@/integrations/api/retryExpiredOperationToken';
@@ -11,10 +11,11 @@ import { anySignal, timeoutSignal } from '@/lib/abortSignals';
 import { waitUntilReachable } from '@/lib/restart/restartTracker';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
+import axios from 'axios';
 
 export class SignInChangedError extends Error {
 	constructor() {
-		super('your sign-in to this instance changed before the request was sent. Download it again.');
+		super('your sign-in to this instance changed. Download it again.');
 		this.name = 'SignInChangedError';
 	}
 }
@@ -51,25 +52,42 @@ async function packageComponent({
 	skipNodeModules,
 	skipSymlinks,
 	instanceClient,
-	entityId,
 	isSignInCurrent,
-}: PackageComponentParams & InstanceClientIdConfig): Promise<PackageResponse> {
+}: PackageComponentParams & InstanceClientConfig): Promise<PackageResponse> {
 	assertSignInCurrent(isSignInCurrent);
-	await waitUntilReachable(entityId, { proxied: !authStore.isDirectConnection(entityId) });
-	assertSignInCurrent(isSignInCurrent);
-	const { data } = await instanceClient.post(
-		'/',
-		{
-			operation: 'package_component',
-			package: packageName,
-			project,
-			skip_node_modules: skipNodeModules,
-			skip_symlinks: skipSymlinks,
-		},
-		// A read, but every attempt builds the whole archive again.
-		{ timeout: 300_000, skipGatewayRetry: true },
-	);
-	return data;
+	try {
+		const { data } = await instanceClient.post(
+			'/',
+			{
+				operation: 'package_component',
+				package: packageName,
+				project,
+				skip_node_modules: skipNodeModules,
+				skip_symlinks: skipSymlinks,
+			},
+			{
+				timeout: 300_000,
+				// A read, but every attempt builds the whole archive again.
+				skipGatewayRetry: true,
+				// axios runs these as each request goes out: after the client's restart gate, and again after its token recovery.
+				transformRequest: [
+					(body: unknown) => {
+						assertSignInCurrent(isSignInCurrent);
+						return body;
+					},
+					...[axios.defaults.transformRequest ?? []].flat(),
+				],
+			},
+		);
+		return data;
+	} catch (error) {
+		// Signing out also ends a held request or a token recovery, which fails as a cancellation or the refused token.
+		const ended = axios.isCancel(error) || (axios.isAxiosError(error) && isExpiredTokenResponse(error.response));
+		if (ended) {
+			assertSignInCurrent(isSignInCurrent);
+		}
+		throw error;
+	}
 }
 
 /**
@@ -140,40 +158,49 @@ function parseRefusalBody(text: string): unknown {
 	}
 }
 
+interface Resend extends SignInBound {
+	/** Resolves once the instance can be reached. */
+	whenReachable: () => Promise<void>;
+}
+
 /**
  * The instance client's `curryRecoverExpiredOperationToken`, for `fetch`: a Bearer token Harper refuses as expired,
  * or as a dropped user's, is recovered and the request sent once more, only on the connection it was sent under.
- * With `isSignInCurrent`, the second request waits for a restart and checks the sign-in as the first one did.
+ * With `resend`, the second request waits for a restart and checks the sign-in as the first one did.
  */
 async function requestArchive(
 	connection: ResolveInstanceConnectionParams,
 	resolved: ResolvedInstanceConnection,
 	archive: ArchiveRequest,
 	signal: AbortSignal,
-	isSignInCurrent?: () => boolean,
+	resend?: Resend,
 ): Promise<Response> {
 	const id = connection.id ?? OverallAppSignIn;
 	const generation = authStore.getConnectionGeneration(id);
+	const onSameConnection = () => generation === authStore.getConnectionGeneration(id);
 	let response = await postArchiveRequest(resolved, archive, signal);
 	const token = resolved.headers.Authorization?.match(/^Bearer (.+)$/)?.[1];
 	if (token && (response.status === 401 || response.status === 403)) {
 		const refused = { status: response.status, data: parseRefusalBody(await response.clone().text().catch(() => '')) };
 		throwIfAborted(signal);
-		const recoverable = isExpiredTokenResponse(refused) || isDroppedTokenUserResponse(refused, token);
-		if (
-			recoverable
-			&& generation === authStore.getConnectionGeneration(id)
-			&& await authStore.recoverExpiredOperationToken(id)
-			&& generation === authStore.getConnectionGeneration(id)
-		) {
-			throwIfAborted(signal);
-			if (isSignInCurrent) {
-				await waitUntilReachable(id, { proxied: false, signal });
-				assertSignInCurrent(isSignInCurrent);
+		if (isExpiredTokenResponse(refused) || isDroppedTokenUserResponse(refused, token)) {
+			if (resend) {
+				assertSignInCurrent(resend.isSignInCurrent);
+				// The restart gate refuses to mint a token while the instance is down.
+				await resend.whenReachable();
 			}
-			const renewed = resolveInstanceConnection(connection);
+			const recovered = onSameConnection() && await authStore.recoverExpiredOperationToken(id) && onSameConnection();
+			throwIfAborted(signal);
+			if (resend) {
+				assertSignInCurrent(resend.isSignInCurrent);
+				if (recovered) {
+					await resend.whenReachable();
+					assertSignInCurrent(resend.isSignInCurrent);
+				}
+			}
+			const renewed = recovered ? resolveInstanceConnection(connection) : undefined;
 			// Another tab may have stored a Basic credential meanwhile, which the resolver prefers to the recovered token.
-			if (renewed.mode === 'direct' && renewed.headers.Authorization?.startsWith('Bearer ')) {
+			if (renewed?.mode === 'direct' && renewed.headers.Authorization?.startsWith('Bearer ')) {
 				void response.body?.cancel().catch(() => {});
 				response = await postArchiveRequest(renewed, archive, signal);
 			}
@@ -222,7 +249,13 @@ export async function fetchComponentArchive({
 
 // `touch` runs per chunk, so it only stamps the time; the one timer re-arms itself for the time left. The time is
 // `performance.now()`, which a system clock change doesn't move.
-function idleTimeout(ms: number): { signal: AbortSignal; touch: () => void; cleanup: () => void } {
+function idleTimeout(ms: number): {
+	signal: AbortSignal;
+	touch: () => void;
+	/** Awaits something other than Harper, whose silence is timed afresh afterwards. */
+	hold: (wait: Promise<void>) => Promise<void>;
+	cleanup: () => void;
+} {
 	const controller = new AbortController();
 	let lastActivity = performance.now();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -239,6 +272,12 @@ function idleTimeout(ms: number): { signal: AbortSignal; touch: () => void; clea
 		signal: controller.signal,
 		touch: () => {
 			lastActivity = performance.now();
+		},
+		hold: async (wait) => {
+			clearTimeout(timer);
+			await wait;
+			lastActivity = performance.now();
+			timer = setTimeout(check, ms);
 		},
 		cleanup: () => clearTimeout(timer),
 	};
@@ -263,8 +302,9 @@ export async function downloadComponentArchive({
 	file,
 	isSignInCurrent,
 }: ComponentArchiveDownloadParams): Promise<Blob | undefined> {
+	const whenReachable = () => waitUntilReachable(connection.id ?? OverallAppSignIn, { proxied: false });
 	assertSignInCurrent(isSignInCurrent);
-	await waitUntilReachable(connection.id ?? OverallAppSignIn, { proxied: false });
+	await whenReachable();
 	assertSignInCurrent(isSignInCurrent);
 	const resolved = resolveInstanceConnection(connection);
 	if (resolved.mode === 'proxy') {
@@ -277,7 +317,7 @@ export async function downloadComponentArchive({
 			resolved,
 			{ project, skipNodeModules },
 			idle.signal,
-			isSignInCurrent,
+			{ isSignInCurrent, whenReachable: () => idle.hold(whenReachable()) },
 		);
 		const type = contentType(response);
 		if (type.includes('application/json')) {

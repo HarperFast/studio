@@ -1,10 +1,20 @@
 /** @vitest-environment jsdom */
-/** The replay after an expired token, against the real auth store and connection resolver. */
+/** Requests sent late or again, against the real auth store, connection resolver and instance client. */
+import { getInstanceClient } from '@/config/getInstanceClient';
 import { authStore, EntityIds } from '@/features/auth/store/authStore';
 import type { LocalUser } from '@/integrations/api/api.patch';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { downloadComponentArchive, fetchComponentArchive, SignInChangedError } from './packageComponent';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook } from '@testing-library/react';
+import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { createElement, type PropsWithChildren } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	downloadComponentArchive,
+	fetchComponentArchive,
+	SignInChangedError,
+	usePackageComponentMutation,
+} from './packageComponent';
 
 const mocks = vi.hoisted(() => ({
 	createInstanceAuthenticationTokens: vi.fn(),
@@ -28,6 +38,10 @@ function signInFromAnotherTab() {
 	expect(authStore.checkForBasicAuth(ID)?.username).toBe('bo');
 	expect(authStore.checkForFabricConnect(ID)).toBe(false);
 }
+
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+const signOutHere = () => authStore.signOutLocally(ID);
+const goDown = () => markRestarting([ID], { reach: 'down', ttlMs: 60_000 });
 
 beforeEach(async () => {
 	mocks.createInstanceAuthenticationTokens.mockResolvedValue({ operationToken: 'first', refreshToken: 'refresh' });
@@ -77,6 +91,59 @@ it("does not replay deploy's read with a credential another tab stored meanwhile
 	expect(sentAs()).toEqual(['Bearer first']);
 });
 
+it('reports a sign-out during the recovery as one, not as the expired token', async () => {
+	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
+		signOutHere();
+		return 'second';
+	});
+
+	await expect(downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) }))
+		.rejects.toBeInstanceOf(SignInChangedError);
+	expect(sentAs()).toEqual(['Bearer first']);
+});
+
+it('refuses a replay whose sign-in ended without waiting for a restart', async () => {
+	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
+		signInFromAnotherTab();
+		goDown();
+		return 'second';
+	});
+
+	await expect(downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) }))
+		.rejects.toBeInstanceOf(SignInChangedError);
+});
+
+it('recovers no token for a sign-in that ended before the refusal, even while the instance is down', async () => {
+	fetchMock.mockReset().mockImplementation(async () => {
+		signInFromAnotherTab();
+		goDown();
+		return new Response('', { status: 401 });
+	});
+
+	await expect(downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) }))
+		.rejects.toBeInstanceOf(SignInChangedError);
+	expect(mocks.refreshInstanceOperationToken).not.toHaveBeenCalled();
+});
+
+it('recovers the token only once an instance that went down with the request is back', async () => {
+	let release = () => {};
+	fetchMock.mockReset()
+		.mockImplementationOnce(async () => {
+			release = goDown();
+			return new Response('', { status: 401 });
+		})
+		.mockImplementation(async () => new Response('gzip-bytes', { headers: { 'content-type': 'application/gzip' } }));
+	const download = downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) });
+	await vi.waitFor(() => expect(sentAs()).toEqual(['Bearer first']));
+	await nextTask();
+	expect(mocks.refreshInstanceOperationToken).not.toHaveBeenCalled();
+
+	release();
+
+	expect(await (await download)?.text()).toBe('gzip-bytes');
+	expect(sentAs()).toEqual(['Bearer first', 'Bearer second']);
+});
+
 it('waits for a restart that began during the recovery before replaying', async () => {
 	let release = () => {};
 	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
@@ -92,4 +159,113 @@ it('waits for a restart that began during the recovery before replaying', async 
 
 	expect(await (await download)?.text()).toBe('gzip-bytes');
 	expect(sentAs()).toEqual(['Bearer first', 'Bearer second']);
+});
+
+it('does not replay once the sign-in ends during that wait', async () => {
+	let release = () => {};
+	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
+		release = goDown();
+		return 'second';
+	});
+	const download = downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) });
+	const rejected = expect(download).rejects.toBeInstanceOf(SignInChangedError);
+	await vi.waitFor(() => expect(authStore.getOperationToken(ID)).toBe('second'));
+	await nextTask();
+
+	signInFromAnotherTab();
+	release();
+
+	await rejected;
+	expect(sentAs()).toEqual(['Bearer first']);
+});
+
+describe('the buffered download', () => {
+	function packageBuffered(answer: (sent: number, config: InternalAxiosRequestConfig) => void = () => {}) {
+		const sent: unknown[] = [];
+		const instanceClient = getInstanceClient({ id: ID });
+		instanceClient.defaults.adapter = async (config) => {
+			sent.push(config.headers.get('Authorization'));
+			answer(sent.length, config);
+			return { status: 200, statusText: '', headers: {}, config, data: { payload: String(config.data) } };
+		};
+		const { result } = renderHook(() => usePackageComponentMutation(), {
+			wrapper: ({ children }: PropsWithChildren) =>
+				createElement(QueryClientProvider, { client: new QueryClient() }, children),
+		});
+		const packaged = result.current.mutateAsync({
+			project: 'web',
+			skipNodeModules: true,
+			instanceClient,
+			isSignInCurrent: authStore.captureSignIn(ID),
+		});
+		packaged.catch(() => {});
+		return { sent, packaged };
+	}
+
+	const expireFirst = (sent: number, config: InternalAxiosRequestConfig) => {
+		if (sent === 1) {
+			const response = { status: 401, statusText: '', headers: {}, config, data: '' };
+			throw new AxiosError('Request failed with status code 401', undefined, config, undefined, response);
+		}
+	};
+
+	it('sends the same JSON again with the recovered token', async () => {
+		const { sent, packaged } = packageBuffered(expireFirst);
+
+		expect(JSON.parse((await packaged).payload)).toEqual({
+			operation: 'package_component',
+			project: 'web',
+			skip_node_modules: true,
+		});
+		expect(sent).toEqual(['Bearer first', 'Bearer second']);
+	});
+
+	it.each([
+		['another tab', signInFromAnotherTab],
+		['this tab', signOutHere],
+	])('is not sent again when the sign-in ends in %s during the recovery', async (_where, end) => {
+		mocks.refreshInstanceOperationToken.mockImplementation(async () => {
+			end();
+			return 'second';
+		});
+		const { sent, packaged } = packageBuffered(expireFirst);
+
+		await expect(packaged).rejects.toBeInstanceOf(SignInChangedError);
+		expect(sent).toEqual(['Bearer first']);
+	});
+
+	it('keeps the refusal of a sign-in that is still current', async () => {
+		mocks.refreshInstanceOperationToken.mockRejectedValue(new Error('refused'));
+		mocks.createInstanceAuthenticationTokens.mockRejectedValue(new Error('refused'));
+		const { packaged } = packageBuffered(expireFirst);
+
+		await expect(packaged).rejects.toMatchObject({ response: { status: 401 } });
+	});
+
+	it('waits for a restarting instance', async () => {
+		const release = goDown();
+		const { sent, packaged } = packageBuffered();
+		await nextTask();
+		expect(sent).toEqual([]);
+
+		release();
+
+		await packaged;
+		expect(sent).toEqual(['Bearer first']);
+	});
+
+	it.each([
+		['another tab', signInFromAnotherTab],
+		['this tab', signOutHere],
+	])('is not sent when the sign-in ends in %s while a restart holds it', async (_where, end) => {
+		const release = goDown();
+		const { sent, packaged } = packageBuffered();
+		await nextTask();
+
+		end();
+		release();
+
+		await expect(packaged).rejects.toBeInstanceOf(SignInChangedError);
+		expect(sent).toEqual([]);
+	});
 });

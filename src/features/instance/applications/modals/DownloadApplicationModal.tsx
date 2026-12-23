@@ -64,6 +64,14 @@ function emptyFileNote(file: FileSystemFileHandle | undefined): { description?: 
 	return file ? { description: `${file.name} was left empty.` } : {};
 }
 
+async function hasContents(file: FileSystemFileHandle): Promise<boolean> {
+	try {
+		return (await file.getFile()).size > 0;
+	} catch {
+		return false;
+	}
+}
+
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -121,6 +129,13 @@ export function DownloadApplicationModal() {
 		file?: FileSystemFileHandle,
 	) => {
 		const toastId = toast.loading('Packaging...');
+		// The warning that offers this never expires, so a later download may have been saved to the same file.
+		if (file && await hasContents(file)) {
+			toast.error(`Could not download ${project}: ${file.name} is no longer empty, so it was left as it is.`, {
+				id: toastId,
+			});
+			return;
+		}
 		const leftEmpty = emptyFileNote(file);
 		let payload: string;
 		try {

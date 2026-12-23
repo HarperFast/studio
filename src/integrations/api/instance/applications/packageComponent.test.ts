@@ -552,6 +552,36 @@ describe('an expired operation token', () => {
 		}
 	});
 
+	it("does not count a restart's wait as Harper's silence", async () => {
+		vi.useFakeTimers();
+		try {
+			let release = () => {};
+			vi.spyOn(authStore, 'recoverExpiredOperationToken').mockImplementation(async () => {
+				release = markRestarting(['clu-1'], { reach: 'down', ttlMs: 900_000 });
+				return 'fresh';
+			});
+			const fetchMock = vi.fn((_url: string, init: RequestInit) =>
+				new Promise<Response>((_resolve, reject) => {
+					init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+				})
+			)
+				.mockResolvedValueOnce(new Response('', { status: 401 }));
+			vi.stubGlobal('fetch', fetchMock);
+
+			const outcome = downloadComponentArchive(args).catch((caught: unknown) => caught);
+			await vi.advanceTimersByTimeAsync(400_000);
+			release();
+			await vi.advanceTimersByTimeAsync(299_000);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			expect(fetchMock.mock.calls[1][1].signal?.aborted).toBe(false);
+
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('reports a timeout, not a refusal, when a refusal body stalls', async () => {
 		connection.token = '';
 		vi.useFakeTimers();

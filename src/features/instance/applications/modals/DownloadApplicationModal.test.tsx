@@ -16,7 +16,7 @@ import { HarperRefusalError } from '@/integrations/api/readResponseRefusal';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -397,7 +397,11 @@ describe('DownloadApplicationModal transport', () => {
 		const writable = { write: vi.fn(), close: vi.fn(), abort: vi.fn() };
 		offerSavePicker(
 			Promise.resolve(
-				{ name: 'my-app.tar.gz', createWritable: async () => writable } as unknown as FileSystemFileHandle,
+				{
+					name: 'my-app.tar.gz',
+					createWritable: async () => writable,
+					getFile: async () => new File([], 'my-app.tar.gz'),
+				} as unknown as FileSystemFileHandle,
 			),
 		);
 		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
@@ -518,6 +522,9 @@ describe('DownloadApplicationModal transport', () => {
 		try {
 			mount([file('index.js', 1_000)]);
 			clickDownload();
+			// Long enough for React Query to pause it.
+			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+			expect(mocks.toast.error).not.toHaveBeenCalled();
 			signOut();
 		} finally {
 			onlineManager.setOnline(true);
@@ -552,24 +559,25 @@ describe('DownloadApplicationModal transport', () => {
 		);
 	});
 
-	it('packages nothing when the sign-in is cleared while a restart holds the download', async () => {
-		harperVersion = '5.2.2';
-		const release = markRestarting(['instance-1'], { reach: 'down', ttlMs: 60_000 });
+	it('leaves a file alone that a later download has filled since the warning', async () => {
+		const createWritable = vi.fn();
+		const picked = { name: 'my-app.tar.gz', createWritable, getFile: async () => new File(['newer'], 'my-app.tar.gz') };
+		offerSavePicker(Promise.resolve(picked as unknown as FileSystemFileHandle));
+		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
 		mount([file('index.js', 1_000)]);
-		clickDownload();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(mocks.packaged).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
+		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
 
-		authStore.setUserForIdAndKey('instance-1' as EntityIds, 'https://instance-1.example.com:9925/', null);
-		release();
+		warningAction().action.onClick();
 
 		await waitFor(() =>
 			expect(mocks.toast.error).toHaveBeenCalledWith(
-				expect.stringContaining('your sign-in to this instance changed'),
+				'Could not download my-app: my-app.tar.gz is no longer empty, so it was left as it is.',
 				{ id: 'toast-1' },
 			)
 		);
 		expect(mocks.packaged).not.toHaveBeenCalled();
+		expect(createWritable).not.toHaveBeenCalled();
 	});
 
 	it('waits for the version before choosing a download, or warning about one', () => {

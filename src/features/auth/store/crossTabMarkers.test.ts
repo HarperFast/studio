@@ -95,13 +95,16 @@ describe('sign-in markers another tab added', () => {
 });
 
 describe("a sign-in's marker", () => {
-	it('is the only one its sign-in writes', () => {
+	it('is the only one its sign-in writes, after the stamp other tabs read', () => {
 		signInInAnotherTab('ins-other-tab');
 		const setItem = vi.spyOn(Storage.prototype, 'setItem');
 
 		signInHere('ins-here');
 
-		expect(setItem.mock.calls.map(([key]) => key)).toEqual([signInMarkerKey('ins-here')]);
+		expect(setItem.mock.calls.map(([key]) => key)).toEqual([
+			'Studio:SignInStamp:ins-here',
+			signInMarkerKey('ins-here'),
+		]);
 	});
 
 	it('is the only one its sign-out removes', () => {
