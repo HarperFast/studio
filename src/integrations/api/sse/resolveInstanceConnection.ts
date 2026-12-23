@@ -1,7 +1,6 @@
 import { apiClient } from '@/config/apiClient';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
-import { utf8ToBase64 } from '@/lib/utf8ToBase64';
 
 export interface ResolveInstanceConnectionParams {
 	id?: EntityIds;
@@ -23,6 +22,14 @@ export interface ResolvedInstanceConnection {
 	 * `text/event-stream`, so live streaming is not available on this connection.
 	 */
 	mode: 'direct' | 'proxy';
+}
+
+function utf8Binary(text: string): string {
+	let binary = '';
+	for (const byte of new TextEncoder().encode(text)) {
+		binary += String.fromCharCode(byte);
+	}
+	return binary;
 }
 
 /**
@@ -92,8 +99,8 @@ export function resolveInstanceConnection({
 	if (operationToken) {
 		headers.Authorization = `Bearer ${operationToken}`;
 	} else if (sendableBasicAuth && !fabricConnect) {
-		// As UTF-8, like axios.
-		headers.Authorization = `Basic ${utf8ToBase64(`${sendableBasicAuth.username}:${sendableBasicAuth.password}`)}`;
+		// The password as UTF-8 and the username as is, exactly as axios encodes them for the same credential.
+		headers.Authorization = `Basic ${btoa(`${sendableBasicAuth.username}:${utf8Binary(sendableBasicAuth.password)}`)}`;
 	}
 
 	return {

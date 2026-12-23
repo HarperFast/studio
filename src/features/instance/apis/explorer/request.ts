@@ -1,6 +1,5 @@
 import { fillPathTemplate } from '@/features/instance/apis/explorer/spec';
 import { FlatOperation, HttpMethod } from '@/features/instance/apis/explorer/types';
-import { utf8ToBase64 } from '@/lib/utf8ToBase64';
 
 /**
  * Auth the explorer applies to try-it-out requests. Every request is sent with
@@ -61,10 +60,21 @@ export function joinUrl(baseURL: string, path: string): string {
 	return `${baseURL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
 }
 
+// btoa only accepts Latin-1, so UTF-8 credentials (a password with an accent or emoji) must be
+// byte-encoded first — otherwise btoa throws a DOMException, which here would be during render.
+function base64(value: string): string {
+	const bytes = new TextEncoder().encode(value);
+	let binary = '';
+	for (const byte of bytes) {
+		binary += String.fromCharCode(byte);
+	}
+	return btoa(binary);
+}
+
 function authHeader(auth: ApiAuth): Record<string, string> {
 	switch (auth.type) {
 		case 'basic':
-			return { Authorization: `Basic ${utf8ToBase64(`${auth.username}:${auth.password}`)}` };
+			return { Authorization: `Basic ${base64(`${auth.username}:${auth.password}`)}` };
 		case 'bearer':
 			return { Authorization: `Bearer ${auth.token}` };
 		default:

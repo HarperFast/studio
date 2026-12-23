@@ -20,7 +20,9 @@ async function instance(config: InternalAxiosRequestConfig) {
 	const body = JSON.parse(config.data as string) as { operation: string; username?: string; password?: string };
 	sent.push(body.operation);
 	const respond = (status: number) => ({ status, statusText: String(status), data: {}, headers: {}, config });
-	if (config.auth?.password !== password) {
+	// Harper reads the UTF-8 that axios sends as Latin-1.
+	const received = config.auth && String.fromCharCode(...new TextEncoder().encode(config.auth.password));
+	if (received !== password) {
 		throw new AxiosError('refused', undefined, config, {}, respond(401));
 	}
 	if (body.operation === 'alter_user') {
@@ -110,10 +112,22 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(SECOND);
 	});
 
-	it.each(['pässword', 'пароль-€-🔑'])('keeps one outside ASCII or Latin-1: %s', async (chosen) => {
+	it.each(['pässword', 'пароль-€-🔑'])('stores %s, then ends the sign-in, since Harper refuses it', async (chosen) => {
 		await alterUser({ username: 'bob', password: chosen });
-
 		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual({ username: 'bob', password: chosen });
+
+		await expect(getInstanceClient({ id: CLUSTER_ID }).post('/', { operation: 'list_users' })).rejects.toThrow();
+		await vi.waitFor(() => expect(authStore.getConnectionById(CLUSTER_ID).user).toBeNull());
+	});
+
+	it('stores nothing from a client that sends no password, though an old one is stored', async () => {
+		authStore.flagForBasicAuth(CLUSTER_ID, FIRST);
+		const proxied = axios.create({ baseURL: 'https://manager.example.com/Cluster/clu-one/operation' });
+		proxied.defaults.adapter = async (config) => ({ status: 200, statusText: 'OK', data: {}, headers: {}, config });
+
+		await onAlterUser({ username: 'bob', password: 'second', entityId: CLUSTER_ID, instanceClient: proxied });
+
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(FIRST);
 	});
 
 	it('holds a credential stored without its URL to the one it was changed at', async () => {

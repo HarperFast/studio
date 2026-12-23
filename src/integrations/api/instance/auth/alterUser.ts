@@ -36,7 +36,8 @@ export async function onAlterUser({
 		});
 		return data as AlterUserResponse;
 	};
-	return entityId && username && password
+	// Only when this client sends that user's password: a proxied one never does, whatever is still stored.
+	return entityId && password && username && instanceClient.defaults.auth?.username === username
 		? authStore.changePassword(entityId, instanceClient.defaults.baseURL, { username, password }, alter)
 		: alter();
 }

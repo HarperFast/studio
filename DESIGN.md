@@ -148,7 +148,9 @@ or go to the sign-in page.
 - **Changing the password a sign-in sends keeps it.** `changePassword` stores the new one, every client sends what is
   stored for its user, and a recheck in this tab waits for the change to be answered, since Harper refuses the old one
   before that. Another tab doesn't know of the change, so its poll in that moment can still end it. A cookie
-  session needs nothing: Harper resolves it by username, with no password.
+  session needs nothing: Harper resolves it by username, with no password. A password outside ASCII ends the sign-in
+  all the same: Harper reads a Basic credential as Latin-1 (`atob`, `security/auth.ts`) and axios sends the password as
+  UTF-8, so Edit User warns before saving one.
 
 ## A write with no verdict never reads as failed
 

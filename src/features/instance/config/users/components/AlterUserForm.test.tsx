@@ -86,6 +86,17 @@ describe('AlterUserForm, on the user whose password this sign-in sends (#2117)',
 		);
 	});
 
+	it.each(['pässword1', 'пароль-123'])('warns that %s ends the sign-in, which Harper would refuse', (chosen) => {
+		renderForm('bob');
+		const field = screen.getByLabelText('Change Password');
+
+		fireEvent.change(field, { target: { value: chosen } });
+		expect(screen.getByText(NOTE).textContent).toContain("you'll be signed out");
+
+		fireEvent.change(field, { target: { value: SECOND_PASSWORD } });
+		expect(screen.getByText(NOTE).textContent).toContain('you stay signed in here');
+	});
+
 	it.each([
 		['another user', 'alice', () => undefined],
 		['a cookie session', 'bob', () => authStore.flagForBasicAuth(CLUSTER_ID, null)],
