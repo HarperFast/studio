@@ -1,21 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, Refusal } from './mockStudio';
-import { type Row, tablesInHarper } from './mockTables';
+import { productsTable, type Row, tablesInHarper, threePagesOfProducts } from './mockTables';
 import { monacoEditor, replaceEditorText } from './monaco';
-
-const productsTable = (rows: Row[]) =>
-	tablesInHarper({
-		shop: {
-			products: {
-				attributes: [
-					{ attribute: 'name', type: 'String', indexed: true },
-					{ attribute: 'stock', type: 'Int' },
-					{ attribute: 'note', type: 'String' },
-				],
-				rows,
-			},
-		},
-	});
 
 const anvil = { id: 'prod-01', name: 'Anvil', stock: 3, note: 'Heavy' };
 const bellows = { id: 'prod-02', name: 'Bellows', stock: 12 };
@@ -23,6 +9,7 @@ const chisel = { id: 'prod-03', name: 'Chisel', stock: 7 };
 const drill = { id: 'prod-04', name: 'Drill', stock: 9 };
 
 const productsPath = `${clusterPath}/databases/shop/products`;
+const shopWith = (products: Row[]) => tablesInHarper({ shop: { products: productsTable(products) } });
 const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
 const sent = (operations: Operation[], name: string) => operations.filter(({ operation }) => operation === name);
 
@@ -39,7 +26,7 @@ async function editAnvil(page: Page, text: string) {
 test.beforeEach(({ page }) => mockSignedInStudio(page));
 
 test('the Databases tab opens a table from the tree and lists its records', async ({ page }) => {
-	await connectToCluster(page, productsTable([anvil, bellows]));
+	await connectToCluster(page, shopWith([anvil, bellows]));
 	await page.goto(`${clusterPath}/databases`);
 	await page.getByRole('treeitem', { name: 'products' }).click();
 
@@ -50,7 +37,7 @@ test('the Databases tab opens a table from the tree and lists its records', asyn
 });
 
 test('saving an edited record sends only what changed', async ({ page }) => {
-	const operations = await connectToCluster(page, productsTable([anvil, bellows]));
+	const operations = await connectToCluster(page, shopWith([anvil, bellows]));
 	await page.goto(productsPath);
 	const dialog = await editAnvil(page, '[{ "id": "prod-01", "name": "Anvil", "stock": 4, "note": "Heavy" }]');
 
@@ -63,7 +50,7 @@ test('saving an edited record sends only what changed', async ({ page }) => {
 });
 
 test('removing an attribute replaces the record, since an update would keep it', async ({ page }) => {
-	const operations = await connectToCluster(page, productsTable([anvil, bellows]));
+	const operations = await connectToCluster(page, shopWith([anvil, bellows]));
 	await page.goto(productsPath);
 	await editAnvil(page, '[{ "id": "prod-01", "name": "Anvil", "stock": 3 }]');
 
@@ -79,7 +66,7 @@ test('removing an attribute replaces the record, since an update would keep it',
 });
 
 test('an edit that would lose the record is refused and nothing is sent', async ({ page }) => {
-	const operations = await connectToCluster(page, productsTable([anvil, bellows]));
+	const operations = await connectToCluster(page, shopWith([anvil, bellows]));
 	await page.goto(productsPath);
 	const dialog = await editAnvil(page, '[{ "id": "prod-01", "name": ');
 	await expect(page.getByText("This record isn't valid")).toBeVisible();
@@ -92,7 +79,7 @@ test('an edit that would lose the record is refused and nothing is sent', async 
 });
 
 test('adding records keeps the dialog open to name the ones Harper skipped', async ({ page }) => {
-	const operations = await connectToCluster(page, productsTable([anvil]));
+	const operations = await connectToCluster(page, shopWith([anvil]));
 	await page.goto(productsPath);
 	await page.getByRole('button', { name: 'Add New Record(s)' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Add New products' });
@@ -111,7 +98,7 @@ test('adding records keeps the dialog open to name the ones Harper skipped', asy
 });
 
 test('deleting selected records asks first and deletes only those', async ({ page }) => {
-	const operations = await connectToCluster(page, productsTable([anvil, bellows, chisel, drill]));
+	const operations = await connectToCluster(page, shopWith([anvil, bellows, chisel, drill]));
 	await page.goto(productsPath);
 	const select = (id: string) => page.getByRole('row', { name: id }).getByRole('checkbox', { name: 'Select record' });
 	// The drag goes one row too far and backs off, which must leave that row alone.
@@ -138,12 +125,7 @@ test('deleting selected records asks first and deletes only those', async ({ pag
 });
 
 test('paging asks Harper for each page of a longer table', async ({ page }) => {
-	const products = Array.from({ length: 45 }, (_, index) => ({
-		id: `prod-${String(index + 1).padStart(2, '0')}`,
-		name: `Product ${index + 1}`,
-		stock: index,
-	}));
-	await connectToCluster(page, productsTable(products));
+	await connectToCluster(page, shopWith(threePagesOfProducts()));
 	await page.goto(productsPath);
 	await expect(cell(page, 'prod-20')).toBeVisible();
 	await expect(cell(page, 'prod-21')).toHaveCount(0);
@@ -159,7 +141,7 @@ test('paging asks Harper for each page of a longer table', async ({ page }) => {
 test('a second click on a sortable header reverses the order', async ({ page }) => {
 	await connectToCluster(
 		page,
-		productsTable([bellows, anvil, chisel].map((product, index) => ({ ...product, id: `prod-${index}` }))),
+		shopWith([bellows, anvil, chisel].map((product, index) => ({ ...product, id: `prod-${index}` }))),
 	);
 	await page.goto(productsPath);
 	const firstRow = page.getByRole('row').nth(1);
@@ -172,10 +154,7 @@ test('a second click on a sortable header reverses the order', async ({ page }) 
 });
 
 test('a filter no index can answer asks before scanning the table', async ({ page }) => {
-	const operations = await connectToCluster(page, {
-		...productsTable([anvil, bellows, chisel]),
-		search_by_conditions: [bellows],
-	});
+	const operations = await connectToCluster(page, shopWith([anvil, bellows, chisel]));
 	await page.goto(productsPath);
 	await page.getByRole('button', { name: 'Show Filters' }).click();
 	await page.getByRole('textbox', { name: 'Filter stock' }).fill('>10');
@@ -198,7 +177,7 @@ test('a filter no index can answer asks before scanning the table', async ({ pag
 
 test('a refused read says why', async ({ page }) => {
 	await connectToCluster(page, {
-		...productsTable([anvil]),
+		...shopWith([anvil]),
 		search_by_value: new Refusal(500, 'Storage is unavailable'),
 	});
 	await page.goto(productsPath);

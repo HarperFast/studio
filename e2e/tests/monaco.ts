@@ -1,5 +1,8 @@
 import { expect, type Locator } from '@playwright/test';
 
+/** For the first wait on Monaco, the schema editor or the assistant: each is a large chunk of its own. */
+export const chunkLoads = { timeout: 30_000 };
+
 /** The Monaco editor inside `scope`. Its text is spread over positioned lines, so assert on it with `toContainText`. */
 export function monacoEditor(scope: Locator) {
 	return scope.locator('.monaco-editor').first();

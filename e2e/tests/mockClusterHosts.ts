@@ -37,11 +37,12 @@ type Sent = { to: string; operation: Operation; authorization?: string };
  */
 export async function mockClusterHosts(
 	page: Page,
-	{ reachable = true, signedIn = false, users = { 'cloud-admin': 'fixture-password' } }: {
+	{ reachable = true, signedIn = false, users = { 'cloud-admin': 'fixture-password' }, answers = {} }: {
 		reachable?: boolean;
 		signedIn?: boolean;
 		/** Passwords by username; every user is a super user. */
 		users?: Record<string, string>;
+		answers?: Record<string, Answer>;
 	} = {},
 ) {
 	/** Who is signed in, by the session that the browser's cookie names: one at each host. */
@@ -73,6 +74,7 @@ export async function mockClusterHosts(
 			delete users[String(username)];
 			return { message: `${username} successfully deleted` };
 		},
+		...answers,
 	};
 
 	const answerAs = async (username: string, operation: Operation) => {
