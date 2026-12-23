@@ -1,3 +1,5 @@
+import { getInstanceClient } from '@/config/getInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
 import {
 	isUnknownWriteOutcome,
 	ReadBackInconclusiveError,
@@ -7,10 +9,12 @@ import {
 import { fakeHarperClient } from '@/test/fakeHarperClient';
 import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { Decoder, Encoder } from 'cbor-x';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deleteTableRecords } from './deleteTableRecords';
 import {
 	CONFIRMED_BY_READ_BACK,
 	READ_BACK_TIMEOUT_MS,
+	type ReadBack,
 	readBackByKeys,
 	readBackFailed,
 	type ReadBackTarget,
@@ -27,27 +31,31 @@ function unanswered(): AxiosError {
 	return new AxiosError('Network Error', AxiosError.ERR_NETWORK, config as InternalAxiosRequestConfig);
 }
 
+function readingBack(read: ReadBack['read']): ReadBack {
+	return { read, connectionGeneration: () => 1 };
+}
+
 describe('settleByReadBack', () => {
 	it("passes Harper's answer through and never reads back when the write is answered", async () => {
-		const readBack = vi.fn();
+		const read = vi.fn();
 
-		await expect(settleByReadBack(async () => ({ update_hashes: [1] }), readBack, COPY)).resolves.toEqual({
+		await expect(settleByReadBack(async () => ({ update_hashes: [1] }), readingBack(read), COPY)).resolves.toEqual({
 			update_hashes: [1],
 		});
-		expect(readBack).not.toHaveBeenCalled();
+		expect(read).not.toHaveBeenCalled();
 	});
 
 	it('leaves an ordinary failure alone: it says what happened, so there is nothing to settle', async () => {
 		const refused = new Error('Harper refused the record');
-		const readBack = vi.fn();
+		const read = vi.fn();
 
-		await expect(settleByReadBack(() => Promise.reject(refused), readBack, COPY)).rejects.toBe(refused);
-		expect(readBack).not.toHaveBeenCalled();
+		await expect(settleByReadBack(() => Promise.reject(refused), readingBack(read), COPY)).rejects.toBe(refused);
+		expect(read).not.toHaveBeenCalled();
 	});
 
 	it('reports success when the stored records show a write whose answer never arrived', async () => {
 		await expect(
-			settleByReadBack(() => Promise.reject(unanswered()), async () => ({ kind: 'applied' }), COPY),
+			settleByReadBack(() => Promise.reject(unanswered()), readingBack(async () => ({ kind: 'applied' })), COPY),
 		).resolves.toBe(CONFIRMED_BY_READ_BACK);
 	});
 
@@ -56,7 +64,7 @@ describe('settleByReadBack', () => {
 
 		const error = await settleByReadBack(
 			() => Promise.reject(lost),
-			async () => ({ kind: 'notApplied', sameNode: true }),
+			readingBack(async () => ({ kind: 'notApplied', sameNode: true })),
 			COPY,
 		).catch((caught: unknown) => caught);
 
@@ -69,7 +77,11 @@ describe('settleByReadBack', () => {
 	it('keeps an unreadable answer unknown when the read may not have reached the node that answered', async () => {
 		const lost = new UnconfirmedWriteError("Harper's answer couldn't be read");
 
-		const error = await settleByReadBack(() => Promise.reject(lost), async () => ({ kind: 'notApplied' }), COPY)
+		const error = await settleByReadBack(
+			() => Promise.reject(lost),
+			readingBack(async () => ({ kind: 'notApplied' })),
+			COPY,
+		)
 			.catch((caught: unknown) => caught);
 
 		expect(error).toBeInstanceOf(ReadBackInconclusiveError);
@@ -79,7 +91,7 @@ describe('settleByReadBack', () => {
 	it('keeps an unknown outcome unknown when the stored records match neither side, in the verdict’s words', async () => {
 		const error = await settleByReadBack(
 			() => Promise.reject(unanswered()),
-			async () => ({ kind: 'inconclusive', message: '1 of 2 records are still stored.' }),
+			readingBack(async () => ({ kind: 'inconclusive', message: '1 of 2 records are still stored.' })),
 			COPY,
 		).catch((caught: unknown) => caught);
 
@@ -90,7 +102,7 @@ describe('settleByReadBack', () => {
 
 		const generic = await settleByReadBack(
 			() => Promise.reject(unanswered()),
-			async () => ({ kind: 'inconclusive' }),
+			readingBack(async () => ({ kind: 'inconclusive' })),
 			COPY,
 		).catch((caught: unknown) => caught);
 		expect((generic as Error).message).toBe(
@@ -100,7 +112,7 @@ describe('settleByReadBack', () => {
 
 		const unchanged = await settleByReadBack(
 			() => Promise.reject(unanswered()),
-			async () => ({ kind: 'inconclusive', storedUnchanged: true }),
+			readingBack(async () => ({ kind: 'inconclusive', storedUnchanged: true })),
 			COPY,
 		).catch((caught: unknown) => caught);
 		expect(unchanged).toMatchObject({ storedUnchanged: true });
@@ -109,7 +121,11 @@ describe('settleByReadBack', () => {
 	it('keeps it unknown when nothing landed but Harper never answered, since the write may still land', async () => {
 		const original = unanswered();
 
-		const error = await settleByReadBack(() => Promise.reject(original), async () => ({ kind: 'notApplied' }), COPY)
+		const error = await settleByReadBack(
+			() => Promise.reject(original),
+			readingBack(async () => ({ kind: 'notApplied' })),
+			COPY,
+		)
 			.catch((caught: unknown) => caught);
 
 		expect(error).toBeInstanceOf(ReadBackInconclusiveError);
@@ -122,7 +138,7 @@ describe('settleByReadBack', () => {
 
 		const error = await settleByReadBack(
 			() => Promise.reject(original),
-			() => Promise.reject(new Error('read failed too')),
+			readingBack(() => Promise.reject(new Error('read failed too'))),
 			COPY,
 		).catch((caught: unknown) => caught);
 
@@ -151,13 +167,13 @@ describe('readBackByKeys', () => {
 	const judge = () => ({ kind: 'applied' }) as const;
 
 	it('reads back the keys search_by_id can look up', () => {
-		expect(readBackByKeys(target, ['a', 1, 2.5, Number.MAX_SAFE_INTEGER], judge)).toBeTypeOf('function');
+		expect(readBackByKeys(target, ['a', 1, 2.5, Number.MAX_SAFE_INTEGER], judge)).toBeDefined();
 	});
 
 	it.each([undefined, 'ID', 'Id', 'String', 'string', 'Int', 'Long', 'Float'])(
 		'reads back a %s key',
 		(primaryKeyType) => {
-			expect(readBackByKeys({ ...target, primaryKeyType }, ['a'], judge)).toBeTypeOf('function');
+			expect(readBackByKeys({ ...target, primaryKeyType }, ['a'], judge)).toBeDefined();
 		},
 	);
 
@@ -195,7 +211,7 @@ describe('readBackByKeys', () => {
 					seen,
 				);
 
-				await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+				await expect(readBack?.read()).resolves.toEqual({ kind: 'applied' });
 				expect(seen).toHaveBeenCalledWith([{ id: key, name: 'Rex' }]);
 				expect(requests).toEqual([{
 					cbor: true,
@@ -226,7 +242,7 @@ describe('what a failed write refreshes', () => {
 	const unreadableFailedRead = async () =>
 		settleByReadBack(
 			() => Promise.reject(unanswered()),
-			() => Promise.reject(new Error('read failed')),
+			readingBack(() => Promise.reject(new Error('read failed'))),
 			COPY,
 		).catch((caught: unknown) => caught);
 
@@ -245,6 +261,150 @@ describe('what a failed write refreshes', () => {
 	])('%s', async (_case, error, table, openRecord) => {
 		const failure = await error();
 		expect([refreshesTableAfter(failure), refreshesOpenRecordAfter(failure)]).toEqual([table, openRecord]);
+	});
+});
+
+describe('reading back on a connection replaced while the write waited', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function directConnection() {
+		const connection = { token: 'jwt-alice', generation: 1 };
+		vi.spyOn(authStore, 'checkForBasicAuth').mockReturnValue(undefined);
+		vi.spyOn(authStore, 'getOperationsUrl').mockReturnValue('https://clu-1.example.com:9925/');
+		vi.spyOn(authStore, 'getOperationToken').mockImplementation(() => connection.token);
+		vi.spyOn(authStore, 'getConnectionGeneration').mockImplementation(() => connection.generation);
+		const reconnect = () => {
+			connection.token = 'jwt-bob';
+			connection.generation += 1;
+		};
+		return { reconnect, instanceClient: getInstanceClient({ id: 'clu-1' }) };
+	}
+
+	function held() {
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return { released, release };
+	}
+
+	function deleteHolding(instanceClient: ReturnType<typeof getInstanceClient>) {
+		const write = held();
+		const read = held();
+		const reads: string[] = [];
+		const sent = vi.fn();
+		let readDropped = false;
+		instanceClient.defaults.adapter = async (config) => {
+			const { operation } = JSON.parse(String(config.data)) as { operation: string };
+			if (operation === 'delete') {
+				sent();
+				await write.released;
+				throw new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, config);
+			}
+			reads.push(String(config.headers.Authorization));
+			await read.released;
+			if (readDropped) {
+				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
+			}
+			return { data: [], status: 200, statusText: 'OK', headers: {}, config };
+		};
+		const settled = settleByReadBack(
+			() => deleteTableRecords({ instanceClient, databaseName: 'dev', tableName: 'dog', hashValues: ['a'] }),
+			readBackByKeys(
+				{
+					instanceClient,
+					entityType: 'cluster',
+					databaseName: 'dev',
+					tableName: 'dog',
+					encoding: 'json',
+					primaryKeyType: 'ID',
+				},
+				['a'],
+				(answer) => (answer as unknown[]).length === 0 ? { kind: 'applied' } : { kind: 'notApplied' },
+			),
+			COPY,
+		).catch((caught: unknown) => caught);
+		const dropRead = () => {
+			readDropped = true;
+			read.release();
+		};
+		return { settled, reads, sent, timeOut: write.release, answerRead: read.release, dropRead };
+	}
+
+	it('confirms a timed-out delete from an empty read on the same connection', async () => {
+		const { instanceClient } = directConnection();
+		const { settled, reads, sent, timeOut, answerRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		timeOut();
+		answerRead();
+
+		await expect(settled).resolves.toBe(CONFIRMED_BY_READ_BACK);
+		expect(reads).toEqual(['Bearer jwt-alice']);
+	});
+
+	it("keeps the delete's outcome unknown and sends no read once the connection is replaced", async () => {
+		const { instanceClient, reconnect } = directConnection();
+		const { settled, reads, sent, timeOut, answerRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		reconnect();
+		timeOut();
+		answerRead();
+
+		const error = await settled;
+		expect(reads).toEqual([]);
+		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
+		expect(isUnknownWriteOutcome(error)).toBe(true);
+	});
+
+	it('keeps it unknown when the connection is replaced while the read is out', async () => {
+		const { instanceClient, reconnect } = directConnection();
+		const { settled, reads, sent, timeOut, answerRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		timeOut();
+		await vi.waitFor(() => expect(reads).toHaveLength(1));
+		reconnect();
+		answerRead();
+
+		const error = await settled;
+		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
+		expect(isUnknownWriteOutcome(error)).toBe(true);
+		expect(readBackFailed(error)).toBe(false);
+	});
+
+	it('still refreshes the grid when the read fails after the connection is replaced', async () => {
+		const { instanceClient, reconnect } = directConnection();
+		const { settled, reads, sent, timeOut, dropRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		timeOut();
+		await vi.waitFor(() => expect(reads).toHaveLength(1));
+		reconnect();
+		dropRead();
+
+		const error = await settled;
+		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
+		expect(readBackFailed(error)).toBe(false);
+		expect(refreshesTableAfter(error)).toBe(true);
+	});
+
+	it('marks a read that fails on the same connection, so the grid does not refetch', async () => {
+		const { instanceClient } = directConnection();
+		const { settled, reads, sent, timeOut, dropRead } = deleteHolding(instanceClient);
+
+		await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+		timeOut();
+		await vi.waitFor(() => expect(reads).toHaveLength(1));
+		dropRead();
+
+		const error = await settled;
+		expect(error).toMatchObject({ code: AxiosError.ECONNABORTED });
+		expect(readBackFailed(error)).toBe(true);
+		expect(refreshesTableAfter(error)).toBe(false);
 	});
 });
 
