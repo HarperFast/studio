@@ -18,7 +18,9 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
 	}),
 }));
 
-const { useInstanceOperationAccess, useInstanceOperationPermission } = await import('./useInstanceOperationPermission');
+const { useInstanceOperationAccess, useInstanceOperationPermission, useInstanceOperationsPermission } = await import(
+	'./useInstanceOperationPermission'
+);
 
 const can = (operation: string) => renderHook(() => useInstanceOperationAccess(operation)).result.current;
 const readOnly = { super_user: false, operations: ['read_log'] };
@@ -66,5 +68,28 @@ describe('useInstanceOperationPermission', () => {
 		session.versionFailed = false;
 
 		expect(renderHook(() => useInstanceOperationPermission('read_log')).result.current).toBe(false);
+	});
+});
+
+describe('useInstanceOperationsPermission', () => {
+	const canAll = (operations: [string, ...string[]]) =>
+		renderHook(() => useInstanceOperationsPermission(operations)).result.current;
+
+	beforeEach(() => {
+		session.permission = { super_user: false, operations: ['list_roles', 'alter_user'] };
+		session.version = '5.3.0';
+		session.versionFailed = false;
+	});
+
+	it('is true only when every operation is allowed', () => {
+		expect(canAll(['list_roles', 'alter_user'])).toBe(true);
+		expect(canAll(['list_roles', 'drop_user'])).toBe(false);
+		expect(canAll(['drop_user', 'list_roles'])).toBe(false);
+	});
+
+	it('reads an unknown answer as no', () => {
+		session.version = undefined;
+
+		expect(canAll(['list_roles', 'alter_user'])).toBe(false);
 	});
 });

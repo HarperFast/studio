@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const { alterUser, auth, instanceParams, probe, roles } = vi.hoisted(() => ({
 	alterUser: vi.fn(),
 	auth: { value: { user: null as LocalUser | null } },
-	instanceParams: { instanceClient: { defaults: {} }, entityType: 'cluster' },
+	instanceParams: { instanceClient: { defaults: {} }, entityId: 'cluster-1', entityType: 'cluster' },
 	probe: { fetch: async (): Promise<{ version: string }> => ({ version: '5.4.1' }) },
 	roles: { value: [] as LocalRole[] },
 }));
@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
-	useInstanceAuth: () => auth.value,
+	useInstanceAuth: (entityId?: string) => entityId === instanceParams.entityId ? auth.value : { user: null },
 }));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => instanceParams,
@@ -48,6 +48,7 @@ vi.mock('@/features/instance/config/roles/operations/useOperationsAllowlistSuppo
 	useOperationsAllowlistSupported: () => undefined,
 }));
 
+import { authStore } from '@/features/auth/store/authStore';
 import { EditUserModal } from './EditUserModal';
 
 beforeAll(() => {
@@ -91,7 +92,10 @@ beforeEach(() => {
 	client = new QueryClient();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	authStore.flagForFabricConnect(instanceParams.entityId, false);
+});
 
 async function versionSettled() {
 	await waitFor(() => expect(['success', 'error']).toContain(client.getQueryState(['registration_info'])?.status));
@@ -103,7 +107,6 @@ function renderModal(target: LocalUser, users: LocalUser[] = [viewer, target]) {
 			<EditUserModal
 				isModalOpen
 				closeModal={() => {}}
-				clusterId="cluster-1"
 				data={data}
 				users={list}
 				onUserDeleted={() => {}}
@@ -230,6 +233,13 @@ describe('EditUserModal active toggle', () => {
 		renderModal(viewer, [viewer, user('backup', true, superRole)]);
 
 		expect(activeSwitch()).toBeNull();
+	});
+
+	it('offers the switch on an account with your username when you connected through Fabric', () => {
+		authStore.flagForFabricConnect(instanceParams.entityId, true);
+		renderModal(viewer, [viewer, user('backup', true, superRole)]);
+
+		expect(activeSwitch()).not.toBeNull();
 	});
 
 	it('locks the switch on for the only active super user', async () => {
