@@ -21,7 +21,6 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { authStore } from '@/features/auth/store/authStore';
 import { RoleOperationsSummary } from '@/features/instance/config/roles/operations/RoleOperationsSummary';
 import { useRoleBlocksAssignment } from '@/features/instance/config/roles/operations/useRoleBlocksAssignment';
 import { LocalUser } from '@/integrations/api/api.patch';
@@ -86,10 +85,9 @@ export function AlterUserForm({
 	const demotesOnlyActiveSuperUser = onlyActiveSuperUser && selectedRole !== undefined
 		&& !selectedRole.permission?.super_user;
 
-	const changesOwnPassword = authStore.basicAuthInUse(instanceParams.entityId)?.username === data.username;
+	const sendsOwnPassword = instanceParams.instanceClient.defaults.auth?.username === data.username;
 
 	const onSubmitClick = useCallback((formData: z.infer<typeof AlterUserFormSchema>) => {
-		const signedInWith = authStore.basicAuthInUse(instanceParams.entityId);
 		const alterBody: AlterUserRequestBody = {
 			username: data.username,
 			role: formData.role,
@@ -107,9 +105,6 @@ export function AlterUserForm({
 			alterBody,
 			{
 				onSuccess: () => {
-					if (formData.newPassword && signedInWith?.username === data.username) {
-						authStore.replaceBasicAuthPassword(instanceParams.entityId, signedInWith, formData.newPassword);
-					}
 					alterForm.reset();
 					toast.success('User edited successfully!');
 					onUserUpdated();
@@ -237,7 +232,7 @@ export function AlterUserForm({
 											{...field}
 										/>
 									</FormControl>
-									{changesOwnPassword && (
+									{sendsOwnPassword && (
 										<FormDescription>
 											You're signed in with this password. If you change it, you stay signed in here, but anything else
 											that uses the old one stops working.

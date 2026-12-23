@@ -1,0 +1,115 @@
+/** @vitest-environment jsdom */
+import { getInstanceClient } from '@/config/getInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
+import { onAlterUser } from '@/integrations/api/instance/auth/alterUser';
+import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const CLUSTER_ID = 'clu-one';
+const CLUSTER_URL = 'https://one.example.com:9925/';
+const FIRST = { username: 'bob', password: 'first' };
+const SECOND = { username: 'bob', password: 'second' };
+
+const axiosAdapter = axios.defaults.adapter;
+/** The instance's password for bob, and what it runs between applying a new one and answering. */
+let password: string;
+let beforeAnswer: () => unknown;
+let sent: string[];
+
+async function instance(config: InternalAxiosRequestConfig) {
+	const body = JSON.parse(config.data as string) as { operation: string; username?: string; password?: string };
+	sent.push(body.operation);
+	const respond = (status: number) => ({ status, statusText: String(status), data: {}, headers: {}, config });
+	if (config.auth?.password !== password) {
+		throw new AxiosError('refused', undefined, config, {}, respond(401));
+	}
+	if (body.operation === 'alter_user') {
+		if (body.username === 'bob' && body.password) {
+			password = body.password;
+		}
+		await beforeAnswer();
+	}
+	return respond(200);
+}
+
+const alterUser = (change: { username: string; password?: string; role?: string }) =>
+	onAlterUser({ ...change, entityId: CLUSTER_ID, instanceClient: getInstanceClient({ id: CLUSTER_ID }) });
+const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+beforeEach(() => {
+	localStorage.clear();
+	password = FIRST.password;
+	beforeAnswer = () => undefined;
+	sent = [];
+	axios.defaults.adapter = instance;
+	authStore.flagForBasicAuth(CLUSTER_ID, { ...FIRST, url: CLUSTER_URL });
+	authStore.setUserForIdAndKey(CLUSTER_ID, CLUSTER_URL, { username: 'bob' } as never);
+	vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+	axios.defaults.adapter = axiosAdapter;
+	vi.restoreAllMocks();
+});
+
+describe('changing the password a direct sign-in sends (#2117)', () => {
+	it('stores the new one for the same URL, so the next request is accepted', async () => {
+		await alterUser({ username: 'bob', password: 'second' });
+
+		expect(authStore.basicAuthFor(CLUSTER_ID, CLUSTER_URL, { unscoped: 'withhold' })).toEqual(SECOND);
+		await expect(getInstanceClient({ id: CLUSTER_ID }).post('/', { operation: 'list_users' })).resolves.toBeTruthy();
+	});
+
+	it('is not taken for a refused sign-in by a poll that lands before the change is answered', async () => {
+		const client = getInstanceClient({ id: CLUSTER_ID });
+		beforeAnswer = async () => {
+			await expect(client.post('/', { operation: 'list_users' })).rejects.toThrow();
+			await settled();
+		};
+
+		await alterUser({ username: 'bob', password: 'second' });
+
+		expect(sent).toEqual(['alter_user', 'list_users']);
+		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(SECOND);
+	});
+
+	it('goes back to asking about a 401 once the change is answered, refused or not', async () => {
+		password = 'changed elsewhere';
+		await expect(alterUser({ username: 'bob', password: 'second' })).rejects.toThrow();
+		await expect(getInstanceClient({ id: CLUSTER_ID }).post('/', { operation: 'list_users' })).rejects.toThrow();
+		await settled();
+
+		expect(authStore.isKnownSignedOut(CLUSTER_ID)).toBe(true);
+	});
+
+	it.each([
+		['the role alone', { username: 'bob', role: 'super' }],
+		["another user's password", { username: 'alice', password: 'second' }],
+	])('leaves the stored password when it changes %s', async (_name, change) => {
+		await alterUser(change);
+
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(FIRST);
+	});
+
+	it.each([
+		['another user', { username: 'alice', password: 'pw', url: CLUSTER_URL }],
+		['the same credential for another URL', { ...FIRST, url: 'https://moved.example.com:9925/' }],
+	])('leaves a sign-in made since it was sent: %s', async (_name, newer) => {
+		beforeAnswer = () => authStore.flagForBasicAuth(CLUSTER_ID, newer);
+
+		await alterUser({ username: 'bob', password: 'second' });
+
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual({ username: newer.username, password: newer.password });
+	});
+
+	it('still succeeds when storage refuses the new one', async () => {
+		beforeAnswer = () => {
+			vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+				throw new DOMException('full', 'QuotaExceededError');
+			});
+		};
+
+		await expect(alterUser({ username: 'bob', password: 'second' })).resolves.toBeTruthy();
+	});
+});

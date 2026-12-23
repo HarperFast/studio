@@ -30,6 +30,7 @@ import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInsta
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
 import { queryClient } from '@/react-query/queryClient';
 import { removeEntityQueries } from '@/react-query/removeEntityQueries';
+import type { AxiosError, AxiosInstance } from 'axios';
 import {
 	migrateLegacySignInMarkers,
 	readSignInCluster,
@@ -98,6 +99,7 @@ class AuthStore {
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly signInSweeps = new Map<EntityIds, number>();
 	private readonly signInRechecks = new Set<EntityIds>();
+	private readonly passwordChanges = new Set<EntityIds>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
@@ -798,30 +800,51 @@ class AuthStore {
 		return value ? JSON.parse(atob(value)) : undefined;
 	}
 
-	/** The Basic Auth credential this entity's requests carry, or undefined when they go on a cookie or Fabric Connect. */
-	public basicAuthInUse(id: EntityIds): undefined | { username: string; password: string } {
-		return connectsThroughProxy(id)
-			? undefined
-			: this.basicAuthFor(id, this.getOperationsUrl(id), { unscoped: 'send' });
+	/** `sent`, with the password its user has since changed to. Never throws: a client goes on with what it was built with. */
+	public withCurrentPassword(
+		id: EntityIds,
+		url: string | undefined,
+		sent: { username: string; password: string },
+	): { username: string; password: string } {
+		try {
+			const stored = this.basicAuthFor(id, url, { unscoped: 'send' });
+			return stored?.username === sent.username ? stored : sent;
+		} catch {
+			return sent;
+		}
 	}
 
 	/**
-	 * After the signed-in user's own password changed: keeps the sign-in, whose every request sends the stored one. Only
-	 * over `previous`, the credential in use when the change was sent, so it can't overwrite a newer sign-in's.
+	 * Runs `change`, which sets `username`'s password on the instance at `url`. When that user is signed in there with
+	 * the old one, the new one is stored in its place, and every client sends what is stored, so the sign-in goes on.
 	 */
-	public replaceBasicAuthPassword(
+	public async changePassword<T>(
 		id: EntityIds,
-		previous: { username: string; password: string },
-		password: string,
-	): void {
+		url: string | undefined,
+		{ username, password }: { username: string; password: string },
+		change: () => Promise<T>,
+	): Promise<T> {
+		if (this.basicAuthFor(id, url, { unscoped: 'send' })?.username !== username) {
+			return change();
+		}
+		const key = this.basicAuthKeyPrefix + id;
+		const signedInWith = this.readStoredItem(key);
+		const stored = this.readBasicAuth(id);
+		this.passwordChanges.add(id);
 		try {
-			const stored = this.readBasicAuth(id);
-			if (stored?.username === previous.username && stored.password === previous.password) {
-				this.flagForBasicAuth(id, { ...stored, password });
+			const result = await change();
+			try {
+				// Anything else there by now is a newer sign-in's.
+				if (stored && this.readStoredItem(key) === signedInWith) {
+					this.flagForBasicAuth(id, { ...stored, password });
+				}
+			} catch (error) {
+				// The change itself worked. The old password stays stored, so the next request leads to the sign-in page.
+				console.debug('Could not store the changed password', error);
 			}
-		} catch (error) {
-			// The old password stays stored, so the next request's 401 leads to the sign-in page (`recheckSignIn`).
-			console.debug('Could not store the changed password', error);
+			return result;
+		} finally {
+			this.passwordChanges.delete(id);
 		}
 	}
 
@@ -898,34 +921,41 @@ class AuthStore {
 	}
 
 	/**
-	 * For a request on a direct sign-in that answered 401. It may have been refused on its own account (DESIGN.md), so
-	 * this asks the instance who is signed in, as a page load does, and forgets the sign-in only when that is refused
-	 * too. Never rejects.
+	 * For a 401 to a client on a direct sign-in. It may be about that one operation (DESIGN.md), so this asks the
+	 * instance who is signed in, with the same client, and ends the sign-in only when that is refused too. Never rejects.
+	 *
+	 * `signInRevision`: the one the client was built at.
 	 */
-	public async recheckSignIn(id: EntityIds): Promise<void> {
-		// With no user there is no sign-in to end: a sign-in attempt, or a check already under way, reports its own 401.
-		// The recheck's own 401 comes back here too. Outside Local Studio, the app's sign-in is central manager's.
+	public async recheckSignIn(id: EntityIds, instanceClient: AxiosInstance, signInRevision: number): Promise<void> {
 		if (
-			!this.allConnections[id]?.user || this.signInRechecks.has(id) || (id === OverallAppSignIn && !isLocalStudio)
+			// The recheck's own 401 comes back here, and so does a failed sign-in's, which has no user.
+			this.signInRechecks.has(id) || !this.allConnections[id]?.user
+			// Outside Local Studio, the app's sign-in is central manager's.
+			|| (id === OverallAppSignIn && !isLocalStudio)
+			// Harper refuses the old password before the change is answered.
+			|| this.passwordChanges.has(id)
+			|| this.getSignInRevision(id) !== signInRevision
+			|| instanceClient.defaults.baseURL !== this.getOperationsUrl(id)
 		) {
 			return;
 		}
 		this.signInRechecks.add(id);
 		try {
-			if (this.getOperationToken(id) || connectsThroughProxy(id)) {
+			const signOutGeneration = this.getSignOutGeneration(id);
+			const refusal = await getInstanceUserInfo({ instanceClient, skipGatewayRetry: true }).then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			if (
+				errorStatus(refusal) !== 401
+				|| this.getSignInRevision(id) !== signInRevision || this.getSignOutGeneration(id) !== signOutGeneration
+			) {
 				return;
 			}
-			const signInRevision = this.getSignInRevision(id);
-			const sentWith = this.signInSnapshot(id);
-			const refused = await getInstanceUserInfo({
-				instanceClient: getInstanceClient({ id }),
-				skipGatewayRetry: true,
-			}).then(() => false, (error: unknown) => errorStatus(error) === 401);
-			if (
-				refused && this.getSignInRevision(id) === signInRevision && this.signInSnapshot(id) === sentWith
-				&& !this.isSignedInElsewhere(id)
-			) {
+			if (this.isStoredSignIn(id, (refusal as AxiosError).config?.auth)) {
 				this.signOutLocally(id);
+			} else {
+				this.forgetReplacedSignIn(id);
 			}
 		} catch (error) {
 			console.debug('Could not recheck a sign-in', error instanceof Error ? error.message : error);
@@ -934,10 +964,30 @@ class AuthStore {
 		}
 	}
 
-	/** Another tab has since signed in at another URL, which what this tab's own was answered says nothing about. */
-	private isSignedInElsewhere(id: EntityIds): boolean {
-		const stored = this.readStoredItem(signInMarkerKey(id));
-		return !!stored && stored !== this.potentiallyAuthenticated[id];
+	/** Whether storage still holds this tab's sign-in, whose requests send `auth`, rather than one another tab made. */
+	private isStoredSignIn(id: EntityIds, auth: { username: string; password: string } | undefined): boolean {
+		const marker = this.readStoredItem(signInMarkerKey(id));
+		const stored = this.checkForBasicAuth(id);
+		return (!marker || marker === this.potentiallyAuthenticated[id]) && !this.checkForFabricConnect(id)
+			&& stored?.username === auth?.username && stored?.password === auth?.password;
+	}
+
+	/** Ends this tab's sign-in only. The stored one is another tab's, and the instance guard checks it as on a page load. */
+	private forgetReplacedSignIn(id: EntityIds): void {
+		this.bumpSignOutGeneration(id);
+		this.fabricConnectInFlight.delete(id);
+		this.fabricConnectAuth.delete(id);
+		this.bumpConnectionGeneration(id);
+		const marker = this.readStoredItem(signInMarkerKey(id));
+		if (marker) {
+			this.potentiallyAuthenticated[id] = marker;
+		} else {
+			delete this.potentiallyAuthenticated[id];
+		}
+		this.holdSignInCluster(id);
+		forgetEntitySettings(id);
+		this.updateConnectionIfChanged(id, false, null);
+		this.checkedAuthentication[id] = false;
 	}
 
 	/** Never throws: one id that fails to clear must not keep the rest, or fail the caller's own work. */
@@ -1333,6 +1383,10 @@ class AuthStore {
 	private async ensureUserIsLoaded(id: EntityIds): Promise<void> {
 		if (this.checkedAuthentication[id]) {
 			return;
+		}
+		if (this.checkedAuthentication[id] === false) {
+			// After `forgetReplacedSignIn`: what that sign-in read, inactive now that its page is gone.
+			removeEntityQueries(queryClient, id);
 		}
 		await this.reloadUser(id);
 	}

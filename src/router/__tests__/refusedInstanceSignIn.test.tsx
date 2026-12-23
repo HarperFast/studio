@@ -13,7 +13,7 @@ const PAGE = `/${ORGANIZATION_ID}/${CLUSTER_ID}/users`;
 const TOKEN = 'fabric-connect-token';
 
 const { routers } = vi.hoisted(() => ({
-	routers: new Set<{ history: { destroy: () => void } }>(),
+	routers: new Set<{ history: { destroy: () => void }; invalidate: () => Promise<void> }>(),
 }));
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }));
@@ -127,7 +127,7 @@ async function operationsApi(config: InternalAxiosRequestConfig) {
 		return respond(config, 200, { operation_token: TOKEN });
 	}
 	const as = presented(config);
-	const username = { [`bob:${password}`]: 'bob', [`Bearer ${TOKEN}`]: 'HDB_ADMIN' }[as];
+	const username = { [`bob:${password}`]: 'bob', 'alice:pw': 'alice', [`Bearer ${TOKEN}`]: 'HDB_ADMIN' }[as];
 	operations.push({ operation, as, status: username ? 200 : 401 });
 	if (!username) {
 		return respond(config, 401, { error: 'Login failed' });
@@ -241,5 +241,49 @@ describe('a direct instance sign-in the instance stops accepting (#2117)', () =>
 		operations = [];
 		await refetchPage(queryClient);
 		await waitFor(() => expect(operations).toEqual([{ operation: 'list_users', as: `Bearer ${TOKEN}`, status: 200 }]));
+	});
+
+	it('moves on to the user another tab has since signed in as', async () => {
+		const { authStore, queryClient } = await openUsersPage();
+
+		password = 'changed elsewhere';
+		authStore.flagForBasicAuth(CLUSTER_ID, { username: 'alice', password: 'pw', url: CLUSTER_URL });
+		await refetchPage(queryClient);
+
+		await screen.findByText('users read as alice');
+	});
+
+	it('moves on to the Fabric Connect sign-in another tab has since made', async () => {
+		cloudUser = {
+			id: 'usr_a',
+			email: 'a@example.com',
+			roles: { [ORGANIZATION_ID]: { permission: { super_user: true } } },
+		};
+		const { queryClient } = await openUsersPage();
+
+		password = 'changed elsewhere';
+		localStorage.removeItem(`Studio:BasicAuth:${CLUSTER_ID}`);
+		localStorage.setItem(`Studio:FabricConnect:${CLUSTER_ID}`, 'true');
+		await refetchPage(queryClient);
+
+		await screen.findByText('users read as HDB_ADMIN');
+	});
+
+	it('leaves nothing mounted on it once a new one takes over without signing out', async () => {
+		cloudUser = {
+			id: 'usr_a',
+			email: 'a@example.com',
+			roles: { [ORGANIZATION_ID]: { permission: { super_user: true } } },
+		};
+		await openUsersPage();
+
+		localStorage.removeItem(`Studio:BasicAuth:${CLUSTER_ID}`);
+		localStorage.setItem(`Studio:FabricConnect:${CLUSTER_ID}`, 'true');
+		await act(() => [...routers].at(-1)!.invalidate());
+
+		// The page's own client, not only new ones.
+		await waitFor(() =>
+			expect(operations).toContainEqual({ operation: 'list_users', as: `Bearer ${TOKEN}`, status: 200 })
+		);
 	});
 });

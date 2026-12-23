@@ -2,9 +2,9 @@
 import { Dialog } from '@/components/ui/dialog';
 import { authStore } from '@/features/auth/store/authStore';
 import type { LocalUser } from '@/integrations/api/api.patch';
-import type { AlterUserRequestBody } from '@/integrations/api/instance/auth/alterUser';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CLUSTER_ID = 'clu-one';
@@ -12,8 +12,6 @@ const CLUSTER_URL = 'https://one.example.com:9925/';
 const FIRST = { username: 'bob', password: 'First-password-1' };
 const SECOND_PASSWORD = 'Second-password-2';
 const NOTE = /You're signed in with this password/;
-
-const { alterUser } = vi.hoisted(() => ({ alterUser: vi.fn() }));
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
@@ -26,9 +24,6 @@ vi.mock('@/integrations/api/instance/auth/getListRoles', () => ({
 		queryFn: async () => [{ id: 'super', role: 'super', permission: { super_user: true } }],
 	}),
 }));
-vi.mock('@/integrations/api/instance/auth/alterUser', () => ({
-	useAlterUser: () => ({ mutate: alterUser, isPending: false }),
-}));
 vi.mock('@/features/instance/config/roles/operations/useRoleBlocksAssignment', () => ({
 	useRoleBlocksAssignment: () => false,
 }));
@@ -38,13 +33,16 @@ vi.mock('@/features/instance/config/roles/operations/RoleOperationsSummary', () 
 
 import { AlterUserForm } from './AlterUserForm';
 
+const axiosAdapter = axios.defaults.adapter;
+let answerChange: (() => void) | undefined;
+
 function renderForm(username: string) {
 	const data = {
 		username,
 		active: true,
 		role: { id: 'super', role: 'super', permission: { super_user: true } },
 	} as LocalUser;
-	render(
+	return render(
 		<QueryClientProvider client={new QueryClient()}>
 			<Dialog open>
 				<AlterUserForm data={data} activeToggle="hidden" onlyActiveSuperUser={false} onUserUpdated={() => undefined} />
@@ -53,84 +51,53 @@ function renderForm(username: string) {
 	);
 }
 
-/** Saves, answering the change once `beforeAnswer` has run. */
-async function save({ newPassword = '', beforeAnswer = () => undefined as void } = {}) {
-	alterUser.mockImplementation((_body: AlterUserRequestBody, { onSuccess }: { onSuccess: () => void }) => {
-		beforeAnswer();
-		onSuccess();
-	});
-	for (const label of ['Change Password', 'Confirm Password']) {
-		fireEvent.change(screen.getByLabelText(label), { target: { value: newPassword } });
-	}
-	fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }));
-	await waitFor(() => expect(alterUser).toHaveBeenCalledTimes(1));
-}
-
 beforeEach(() => {
 	localStorage.clear();
-	alterUser.mockReset();
+	answerChange = undefined;
+	axios.defaults.adapter = (config: InternalAxiosRequestConfig) =>
+		new Promise((resolve) => {
+			answerChange = () => resolve({ status: 200, statusText: 'OK', data: {}, headers: {}, config });
+		});
 	vi.spyOn(authStore, 'getOperationsUrl').mockReturnValue(CLUSTER_URL);
 	authStore.flagForBasicAuth(CLUSTER_ID, { ...FIRST, url: CLUSTER_URL });
 });
 
 afterEach(() => {
 	cleanup();
+	axios.defaults.adapter = axiosAdapter;
 	vi.restoreAllMocks();
 });
 
 describe('AlterUserForm, on the user whose password this sign-in sends (#2117)', () => {
-	it('says what changing it does, and stays signed in with the new one', async () => {
-		renderForm('bob');
+	it('says what changing it does, and stays signed in with the new one though closed before the answer', async () => {
+		const { unmount } = renderForm('bob');
 		expect(screen.getByText(NOTE)).toBeTruthy();
 
-		await save({ newPassword: SECOND_PASSWORD });
+		for (const label of ['Change Password', 'Confirm Password']) {
+			fireEvent.change(screen.getByLabelText(label), { target: { value: SECOND_PASSWORD } });
+		}
+		fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }));
+		await waitFor(() => expect(answerChange).toBeDefined());
+		unmount();
+		answerChange!();
 
-		expect(alterUser.mock.calls[0][0]).toMatchObject({ username: 'bob', password: SECOND_PASSWORD });
-		expect(authStore.basicAuthFor(CLUSTER_ID, CLUSTER_URL, { unscoped: 'withhold' }))
-			.toEqual({ username: 'bob', password: SECOND_PASSWORD });
-	});
-
-	it('leaves the stored password alone when only the role is saved', async () => {
-		renderForm('bob');
-
-		await save();
-
-		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(FIRST);
-	});
-
-	it('leaves a credential stored since the change was sent', async () => {
-		const newer = { username: 'alice', password: 'Alice-password-3' };
-		renderForm('bob');
-
-		await save({
-			newPassword: SECOND_PASSWORD,
-			beforeAnswer: () => authStore.flagForBasicAuth(CLUSTER_ID, { ...newer, url: CLUSTER_URL }),
-		});
-
-		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(newer);
-	});
-});
-
-describe('AlterUserForm, on a user whose password this sign-in does not send', () => {
-	it('says nothing for another user, and keeps the stored credential', async () => {
-		renderForm('alice');
-		expect(screen.queryByText(NOTE)).toBeNull();
-
-		await save({ newPassword: SECOND_PASSWORD });
-
-		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(FIRST);
+		await waitFor(() =>
+			expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual({ username: 'bob', password: SECOND_PASSWORD })
+		);
 	});
 
 	it.each([
-		['a cookie session', () => authStore.flagForBasicAuth(CLUSTER_ID, null)],
-		['Fabric Connect', () => authStore.flagForFabricConnect(CLUSTER_ID, true)],
+		['another user', 'alice', () => undefined],
+		['a cookie session', 'bob', () => authStore.flagForBasicAuth(CLUSTER_ID, null)],
+		['Fabric Connect', 'bob', () => authStore.flagForFabricConnect(CLUSTER_ID, true)],
 		[
 			'a credential entered for another URL',
+			'bob',
 			() => authStore.flagForBasicAuth(CLUSTER_ID, { ...FIRST, url: 'https://moved.example.com:9925/' }),
 		],
-	])('says nothing on %s', (_name, signIn) => {
+	])('says nothing on %s', (_name, username, signIn) => {
 		signIn();
-		renderForm('bob');
+		renderForm(username);
 
 		expect(screen.queryByText(NOTE)).toBeNull();
 	});
