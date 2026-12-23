@@ -150,8 +150,8 @@ test('deleting a user waits for their name to be typed', async ({ page }) => {
 	await expect(confirm).toBeDisabled();
 	await dialog.getByLabel('Confirm Username').fill('casey');
 	await confirm.click();
-	await expect(row(page, 'casey')).toHaveCount(0);
 	await expect(row(page, 'morgan')).toBeVisible();
+	await expect(row(page, 'casey')).toHaveCount(0);
 	expect(writes(operations)).toEqual([{ operation: 'drop_user', username: 'casey' }]);
 });
 

@@ -4,7 +4,6 @@ import { cluster, clusterPath, connectToCluster, mockSignedInStudio, type Operat
 
 type ClusterKey = ReturnType<typeof clusterKey>;
 
-/** A cluster's secrets key, able to open what the browser seals for it as Harper would (an `enc:v1` envelope). */
 function clusterKey() {
 	const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 	const fingerprint = createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
@@ -123,9 +122,16 @@ test('a new secret leaves the browser only as an envelope the cluster can open',
 
 test('a value sealed for a key that has rotated is sealed again for the new one', async ({ page }) => {
 	const [oldKey, newKey] = [clusterKey(), clusterKey()];
-	const keys = [oldKey, newKey];
-	await answerKeyReads(page, () => ({ json: (keys.length > 1 ? keys.shift()! : keys[0]).answer }));
-	const operations = await connectToCluster(page, secretStore(newKey));
+	const store = secretStore(newKey);
+	let handedOut = oldKey;
+	await answerKeyReads(page, () => ({ json: handedOut.answer }));
+	const operations = await connectToCluster(page, {
+		...store,
+		set_secret: (operation: Operation) => {
+			handedOut = newKey;
+			return store.set_secret(operation);
+		},
+	});
 	await page.goto(`${clusterPath}/config/secrets`);
 	const dialog = await addSecret(page, 'PAYMENTS_TOKEN', 'fixture-value');
 	await dialog.getByRole('button', { name: 'Add Secret' }).click();
@@ -220,8 +226,8 @@ test('deleting a secret asks for confirmation first', async ({ page }) => {
 	expect(sent(operations, 'delete_secret')).toEqual([]);
 
 	await confirm.press('Enter');
-	await expect(cell(page, 'PAYMENTS_TOKEN')).toBeHidden();
 	await expect(cell(page, 'WEB_TOKEN')).toBeVisible();
+	await expect(cell(page, 'PAYMENTS_TOKEN')).toBeHidden();
 	expect(sent(operations, 'delete_secret')).toEqual([{ operation: 'delete_secret', name: 'PAYMENTS_TOKEN' }]);
 });
 

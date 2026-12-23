@@ -60,7 +60,6 @@ export async function mockSignedInStudio(page: Page) {
 export type Operation = { operation: string } & Record<string, unknown>;
 type Answer = object | ((operation: Operation) => unknown);
 
-/** An answer that refuses the operation the way Harper does: a status and `{ error }`. */
 export class Refusal {
 	constructor(readonly status: number, readonly error: string) {}
 }
