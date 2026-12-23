@@ -3,7 +3,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { AUDIT_PAGE_SIZE, auditPageQueryOptions, AuditRow } from '@/features/admin/audit/auditAdminApi';
+import {
+	AUDIT_PAGE_SIZE,
+	auditPageQueryOptions,
+	AuditRow,
+	removeAuditPages,
+} from '@/features/admin/audit/auditAdminApi';
 import { ChangeColumn, changeColumns, changeRows, HIDDEN } from '@/features/admin/audit/auditChanges';
 import {
 	AUDIT_ACTIONS,
@@ -16,10 +21,10 @@ import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { adminRedirectFor } from '@/features/admin/components/AdminShell';
 import { Timestamp } from '@/features/admin/workflows/components/WorkflowBits';
 import { useCloudAuth } from '@/hooks/useAuth';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
-import { FormEvent, Fragment, ReactNode, useState } from 'react';
+import { FormEvent, Fragment, ReactNode, useEffect, useState } from 'react';
 
 const ANY = 'any';
 let visits = 0;
@@ -309,6 +314,8 @@ export function AuditAdminIndex() {
 	const navigate = useNavigate();
 	const searchKey = JSON.stringify(search);
 	const [visit] = useState(() => ++visits);
+	const queryClient = useQueryClient();
+	useEffect(() => () => removeAuditPages(queryClient, visit), [queryClient, visit]);
 	const [start, setStart] = useState(0);
 	const [pagedKey, setPagedKey] = useState(searchKey);
 	if (pagedKey !== searchKey) {

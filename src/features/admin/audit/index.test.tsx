@@ -400,6 +400,29 @@ describe('AuditAdminIndex — paging', () => {
 		]);
 	});
 
+	it('keeps the pages it read for as long as it is open, then drops them', async () => {
+		answer = async () => {
+			const url = requested().at(-1)!;
+			return { data: url.includes('limit(0,101)') ? page(0, 101) : page(100, 3) };
+		};
+		// A page nobody watches expires at once here, where the app's default gives it five minutes.
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+		const view = render(
+			<QueryClientProvider client={client}>
+				<AuditAdminIndex />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+		expect(await screen.findByText('Entries 101–103')).toBeTruthy();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		fireEvent.click(screen.getByRole('button', { name: 'Newer' }));
+		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+		expect(requested()).toHaveLength(2);
+		view.unmount();
+		expect(client.getQueryCache().getAll()).toEqual([]);
+	});
+
 	it('holds an open page still when the window regains focus, and reads afresh when reopened', async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const other = vi.fn(async () => 'other');

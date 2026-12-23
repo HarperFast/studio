@@ -2,7 +2,7 @@
 // hand-typed: the generated SDK does not carry the path, so the URL is cast as elsewhere.
 import { apiClient } from '@/config/apiClient';
 import { AUDIT_TEXT_FILTERS, AuditAction, AuditSearch } from '@/features/admin/audit/auditSearch';
-import { queryOptions } from '@tanstack/react-query';
+import { QueryClient, queryOptions } from '@tanstack/react-query';
 
 /**
  * One staff write. `from`/`to` hold only the attributes that changed: a CREATE's `from` and a DELETE's `to` are null,
@@ -67,15 +67,20 @@ export async function getAuditPage(filters: AuditSearch, start: number): Promise
 
 /**
  * A page never refetches: offsets count from the newest entry, so a refetch after new writes would shift the rows under
- * the reader. `visit` gives each opening of the page its own pages, because one cached by an earlier visit beside a
- * fresher first page would skip the entries written in between.
+ * the reader. An older page beside a fresher newer one would skip the entries written in between, so `visit` gives each
+ * opening of the page its own pages, and none of them expires while the page is open: the caller drops them on leaving.
  */
 export function auditPageQueryOptions(filters: AuditSearch, start: number, visit: number) {
 	return queryOptions({
-		queryKey: ['fabric-admin', 'audit', filters, start, visit],
+		queryKey: ['fabric-admin', 'audit', visit, filters, start],
 		queryFn: () => getAuditPage(filters, start),
 		staleTime: Infinity,
+		gcTime: Infinity,
 		retry: false,
 		meta: { quietErrors: true },
 	});
+}
+
+export function removeAuditPages(queryClient: QueryClient, visit: number): void {
+	queryClient.removeQueries({ queryKey: ['fabric-admin', 'audit', visit] });
 }
