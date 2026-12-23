@@ -83,6 +83,22 @@ describe('captureSignIn', () => {
 		expect(isCurrent()).toBe(throughFabric);
 	});
 
+	it.each([
+		['ends for Fabric Connect, which goes through the app', true],
+		['holds for a sign-in of its own', false],
+	])('%s when another tab signs in to the app without a sign-out', async (_what, throughFabric) => {
+		if (throughFabric) { authStore.flagForFabricConnect(ID, true); }
+		authStore.setUserForEntity(OverallAppSignIn, user('ana'));
+		authStore.setUserForIdAndKey(ID, URL, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID);
+
+		vi.resetModules();
+		const { authStore: otherTab } = await import('@/features/auth/store/authStore');
+		otherTab.setUserForEntity(OverallAppSignIn, user('bo'));
+
+		expect(isCurrent()).toBe(!throughFabric);
+	});
+
 	it('ends when another tab replaces the stored credential', () => {
 		signIn('ana');
 		const isCurrent = authStore.captureSignIn(ID);

@@ -957,20 +957,23 @@ class AuthStore {
 	}
 
 	/**
-	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once `id`
-	 * or the app is signed out, or `id` is signed in again, in any tab. A refreshed token, or another tab's own Fabric
-	 * Connect connection, is still the same sign-in.
+	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once Studio
+	 * records, in any tab, a sign-out of `id` or the app, or another sign-in to `id`. A refreshed token, or another tab's
+	 * own Fabric Connect connection, is still the same sign-in. A cookie replaced before its sign-in is recorded, or by one
+	 * to another instance on the same cookie domain, goes unseen.
 	 */
 	public captureSignIn(id: EntityIds): () => boolean {
-		const current = () =>
-			JSON.stringify([
-				this.signInSnapshot(id),
-				this.getSignOutGeneration(id),
-				this.getSignInRevision(id),
-				// These two are what other tabs move: the first when they sign out, the second when they sign in.
-				this.getExplorerAuthEpoch(id),
-				this.readSharedItem(this.signInStampKeyPrefix + id),
-			]);
+		const signIn = (of: EntityIds) => [
+			this.signInSnapshot(of),
+			this.getSignOutGeneration(of),
+			this.getSignInRevision(of),
+			// These two are what other tabs move: the first when they sign out, the second when they sign in.
+			this.getExplorerAuthEpoch(of),
+			this.readSharedItem(this.signInStampKeyPrefix + of),
+		];
+		// Fabric Connect goes through the central manager, as whoever is signed in to the app.
+		const throughApp = () => this.readSharedItem(this.fabricConnectKeyPrefix + id) === 'true';
+		const current = () => JSON.stringify([signIn(id), throughApp() ? signIn(OverallAppSignIn) : null]);
 		const captured = current();
 		return () => current() === captured;
 	}
