@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { mockAccount } from './mockCentralManager';
-import { clientSecret, mockRedirectingStripe } from './mockStripe';
+import { mockAccount, refusal } from './mockCentralManager';
+import { addCardButton, clientSecret, mockRedirectingStripe } from './mockStripe';
 import { cluster, clusterPath, organization } from './mockStudio';
 
 const plan = (id: string, performanceDescription: string, priceUsd: number) => ({
@@ -12,32 +12,55 @@ const plan = (id: string, performanceDescription: string, priceUsd: number) => (
 	planLimits: { expirationMonths: 1 },
 });
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
-const trial = {
-	id: 'gra-fixture',
-	source: 'trial',
+const paid = {
+	id: 'gra-paid',
+	source: 'purchased',
 	status: 'ACTIVE',
 	isActive: true,
+	startsAt: inDays(0),
+	endsAt: null as string | null,
+	expiryPolicy: 'none',
+	currentStage: null as string | null,
+	stageUpdatedAt: null as string | null,
+	allowedPlanIds: null,
+	allowedRegionIds: null,
+	timeline: null,
+};
+const trial = {
+	...paid,
+	id: 'gra-trial',
+	source: 'trial',
 	startsAt: inDays(-29),
 	endsAt: inDays(1),
 	expiryPolicy: 'consumer-trial',
 	currentStage: 'FINAL_WARNING',
 	stageUpdatedAt: inDays(-1),
-	allowedPlanIds: null,
-	allowedRegionIds: null,
-	timeline: null,
 };
-const onTrial = {
+const onPlan = (planId: string, grant: typeof paid) => ({
 	...cluster,
 	fqdn: 'production.example.test',
-	plans: [{ planId: 'fabric-block-trial', regionId: 'us-1' }],
+	plans: [{ planId, regionId: 'us-1' }],
 	deploymentType: 'colocated',
-	grant: trial,
+	grant,
 	conversionState: null,
+	workflowId: null as string | null,
+});
+/** The update that a plan change starts. It holds the cluster until it ends. */
+const update = {
+	id: 'wfl-fixture',
+	type: 'SCALE_CLUSTER',
+	status: 'RUNNING',
+	phase: 'run',
+	pause: null,
+	failedInstanceIds: [],
+	message: null,
+	command: null,
 };
 
 test('a trial about to end becomes a paid plan, on a first card that its bank must authorize', async ({ page }) => {
 	let billing: object | undefined;
-	let current: object = onTrial;
+	let current = onPlan('fabric-block-trial', trial);
+	let workflow: object | undefined;
 	const writes = await mockAccount(page, {
 		[`GET /Organization/${organization.id}`]: () => ({
 			json: { ...organization, clusters: [current], stripeId: 'cus_fixture', billing },
@@ -58,10 +81,21 @@ test('a trial about to end becomes a paid plan, on a first card that its bank mu
 			billing = { paymentMethod: { brand: 'visa', last4: '4242', status: 'pass', expMonth: 12, expYear: 2030 } };
 			return { status: 204 };
 		},
-		[`PUT /Cluster/${cluster.id}`]: () => {
-			current = { ...onTrial, conversionState: 'FAILED' };
-			return { json: { id: cluster.id, instancesUpdated: [] } };
+		[`PUT /Cluster/${cluster.id}`]: ({ regionPlans }) => {
+			workflow = update;
+			current = { ...current, status: 'UPDATING', workflowId: update.id };
+			return {
+				json: {
+					id: cluster.id,
+					regionPlans,
+					instancesAdded: [],
+					instancesUpdated: ['ins-one'],
+					instancesDeleted: [],
+					workflowId: update.id,
+				},
+			};
 		},
+		[`GET /Cluster/${cluster.id}/workflow`]: () => workflow ? { json: workflow } : refusal(404, 'Workflow not found'),
 	});
 	await mockRedirectingStripe(page);
 	await page.goto(`${clusterPath}/instances`);
@@ -69,13 +103,17 @@ test('a trial about to end becomes a paid plan, on a first card that its bank mu
 	await expect(page.getByRole('combobox').filter({ hasText: 'Hobbyist' })).toBeVisible();
 	await page.getByRole('button', { name: 'Confirm Payment Details' }).click();
 
+	const addCard = await addCardButton(page);
 	const back = page.waitForURL(({ searchParams }) => searchParams.has('setup_intent'));
-	await page.getByRole('button', { name: 'Add Payment Method' }).click();
+	await addCard.click();
 	await back;
 	await expect(page.getByText('VISA ending in 4242')).toBeVisible();
 	await page.getByRole('button', { name: 'Edit Cluster' }).click();
-	await expect(page.getByRole('heading', { name: 'Your upgrade did not go through' })).toBeVisible();
-	expect(writes.filter(({ request }) => request.startsWith('PUT'))).toEqual([
+	await expect(page.getByRole('heading', { name: 'Here we go!' })).toBeVisible();
+	workflow = { ...update, status: 'SUCCEEDED' };
+	current = onPlan('fabric-block-hobbyist', paid);
+	await expect(page.getByRole('heading', { name: 'All done!' })).toBeVisible();
+	expect(writes.filter(({ request }) => request !== 'POST /Payment/')).toEqual([
 		{ request: 'PUT /Payment/', body: { paymentMethodId: 'pm_fixture', organizationId: organization.id } },
 		{
 			request: `PUT /Cluster/${cluster.id}`,

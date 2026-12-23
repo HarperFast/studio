@@ -1,5 +1,13 @@
 import { expect, type Page, test } from '@playwright/test';
-import { account, centralManager, emailedLink, instances, instancesPath, refusal } from './mockCentralManager';
+import {
+	account,
+	botCheckLoads,
+	centralManager,
+	emailedLink,
+	instances,
+	instancesPath,
+	refusal,
+} from './mockCentralManager';
 import { rememberAppSignIn } from './signInMarkers';
 
 const token = 'fixture.reset.token';
@@ -28,6 +36,7 @@ test('a forgotten password is reset from the emailed link, and the new one opens
 	await page.goto(`/#${instancesPath}`);
 	await page.getByLabel('Email').fill(account.email);
 	await page.getByRole('link', { name: 'Forgot password?' }).click();
+	await botCheckLoads(page);
 	await page.getByRole('button', { name: 'Send Password Reset Email' }).click();
 	await expect(page.getByText('a password reset link will be sent')).toBeVisible();
 	const { flow } = server.writes[0].body as { flow: string };

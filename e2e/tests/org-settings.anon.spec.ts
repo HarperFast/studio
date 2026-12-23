@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { account, mockAccount } from './mockCentralManager';
+import { account, currentUser, mockAccount } from './mockCentralManager';
 import { organization } from './mockStudio';
 
 const okta = {
@@ -16,7 +16,7 @@ const okta = {
 test('only an admin who signed in through Okta can make it required, so nobody locks themselves out', async ({ page }) => {
 	let user: object = account;
 	await mockAccount(page, {
-		'GET /User/current': () => ({ json: user }),
+		'GET /User/current': () => currentUser(user),
 		[`GET /Organization/${organization.id}`]: () => ({
 			json: { ...organization, settings: { oauthConfigs: [okta] } },
 		}),

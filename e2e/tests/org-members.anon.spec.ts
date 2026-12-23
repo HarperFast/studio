@@ -146,10 +146,7 @@ test('the only admin cannot leave until someone else has the role', async ({ pag
 });
 
 test('a member who may only look at roles is offered no way to change them', async ({ page }) => {
-	await mockAccount(page, {
-		...membership(),
-		'GET /User/current': () => ({ json: member('viewer', { roles: { view: true } }) }),
-	});
+	await mockAccount(page, membership(), member('viewer', { roles: { view: true } }));
 	await page.goto(usersPath);
 	await expect(row(page, 'pending@example.test')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Resend invite' })).toHaveCount(0);

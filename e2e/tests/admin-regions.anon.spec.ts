@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mockAccount, staff } from './mockCentralManager';
 
-/** Offered to every customer. */
 const shared = {
 	id: 'us-ne-1',
 	region: 'US-NE',
@@ -13,7 +12,6 @@ const shared = {
 	active: true,
 	organizationIds: null,
 };
-/** Offered to Acme alone. */
 const acmeTerms = {
 	region: 'US-NE',
 	instanceCount: 2,

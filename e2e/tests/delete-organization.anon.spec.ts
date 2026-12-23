@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { account, member, mockAccount, refusal } from './mockCentralManager';
+import { account, currentUser, member, mockAccount, refusal } from './mockCentralManager';
 import { cluster, organization } from './mockStudio';
 
 test('an organization is deleted only once its clusters are, and Back does not bring it up again', async ({ page }) => {
@@ -7,9 +7,11 @@ test('an organization is deleted only once its clusters are, and Back does not b
 	let deleted = false;
 	const other = { id: 'org-other', name: 'Other' };
 	const writes = await mockAccount(page, {
-		'GET /User/current': () => ({
-			json: { ...account, roles: { ...(deleted ? {} : account.roles), ...member('developer', {}, other).roles } },
-		}),
+		'GET /User/current': () =>
+			currentUser({
+				...account,
+				roles: { ...(deleted ? {} : account.roles), ...member('developer', {}, other).roles },
+			}),
 		[`GET /Organization/${organization.id}`]: () =>
 			deleted ? refusal(403, 'Forbidden') : { json: { ...organization, clusters: [{ ...cluster, status }] } },
 		[`GET /Organization/${other.id}`]: () => ({ json: { ...other, subdomain: 'other', clusters: [] } }),

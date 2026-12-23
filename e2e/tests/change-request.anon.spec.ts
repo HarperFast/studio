@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { account, mockAccount, refusal } from './mockCentralManager';
-import { clientSecret, mockRedirectingStripe } from './mockStripe';
+import { addCardButton, clientSecret, mockRedirectingStripe } from './mockStripe';
 import { cluster, organization } from './mockStudio';
 
 const id = '86b2f0a4-3c1e-4f7d-9b0e-2a6d5c8e1f43';
@@ -71,20 +71,22 @@ test('a change an agent prepared is approved at the price shown, on a first card
 	const approve = page.getByRole('button', { name: 'Approve and pay' });
 	await page.goto(`/${change}`);
 	await expect(page.getByRole('complementary', { name: 'Price summary' })).toContainText('$240.00');
+	const addCard = await addCardButton(page);
 	await expect(page.getByText('Add a payment method to approve this change.')).toBeVisible();
 	await expect(approve).toBeDisabled();
 
 	const back = page.waitForURL(({ searchParams }) => searchParams.has('setup_intent'));
-	await page.getByRole('button', { name: 'Add Payment Method' }).click();
+	await addCard.click();
 	await back;
 	await expect(page.getByText('VISA ending in 4242')).toBeVisible();
 	await expect(page).toHaveURL(({ hash, search }) => hash === change && !search);
 
 	await approve.click();
 	await expect(page.getByRole('heading', { name: 'Your cluster is being created' })).toBeVisible();
-	// A page asks for a new client secret whenever it finds a billing account, and again if a poll does.
-	expect(writes.filter(({ request }) => request !== 'POST /Payment/')).toEqual([
-		{ request: 'POST /StripeAccount/', body: { organizationId: organization.id } },
+	expect(writes[0]).toEqual({ request: 'POST /StripeAccount/', body: { organizationId: organization.id } });
+	// The card form asks for its client secret again whenever it mounts, or finds a billing account.
+	const cardForm = ['POST /StripeAccount/', 'POST /Payment/'];
+	expect(writes.filter(({ request }) => !cardForm.includes(request))).toEqual([
 		{ request: 'PUT /Payment/', body: { paymentMethodId: 'pm_fixture', organizationId: organization.id } },
 		{ request: `POST /ClusterChangeRequest/${id}/approve`, body: { expectedMonthlyUsd: 240 } },
 	]);

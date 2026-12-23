@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { account, centralManager, emailedLink, password } from './mockCentralManager';
+import { account, botCheckLoads, centralManager, emailedLink, password } from './mockCentralManager';
 
 test('the link emailed after a sign-up signs the new customer in, with nothing more to type', async ({ context, page }) => {
 	const { id, email, firstname, lastname } = account;
@@ -32,6 +32,7 @@ test('the link emailed after a sign-up signs the new customer in, with nothing m
 	await page.getByLabel('Email').fill(email);
 	await page.getByLabel('Password', { exact: true }).fill(password);
 	await page.getByLabel('Confirm Password', { exact: true }).fill(password);
+	await botCheckLoads(page);
 	await page.getByRole('button', { name: 'Sign Up For Free' }).click();
 	await expect(page.getByRole('heading', { name: 'Check your email!' })).toBeVisible();
 	const link = await context.newPage();

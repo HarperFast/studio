@@ -213,8 +213,9 @@ it does not depend on what any runner happens to check:
 None of those variables is set by the automated lanes.
 
 What remains a skip is only the case where the environment genuinely cannot run a spec at all — no
-test account (`PLAYWRIGHT_USER_*`) or no Mailosaur config. Those are absence-of-configuration, not
-ambiguity, and they are visible as `skipped` in the report.
+test account (`PLAYWRIGHT_USER_*`), no Mailosaur config, or a local dev server that lacks what every
+deployed build has: files named by their hash, or a Stripe key (`VITE_PUBLIC_STRIPE_KEY`). Those are
+absence-of-configuration, not ambiguity, and they are visible as `skipped` in the report.
 
 Neither credentialed lane reports such a run as passing, so a deleted or renamed credential fails
 the lane instead of leaving the authed specs quietly skipped (a wrong password already fails

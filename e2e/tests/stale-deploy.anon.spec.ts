@@ -7,13 +7,17 @@ const search = (page: Page) => page.getByRole('button', { name: 'Search Studio' 
 /** A reload is a page load, which gets as long as any other. */
 const reloads = { timeout: 30_000 };
 
-/** Opens a page in a tab that counts how often it has loaded. */
 async function openTab(page: Page) {
 	const tab = { loads: 0 };
 	page.on('load', () => tab.loads++);
 	await mockSignedInStudio(page);
 	return tab;
 }
+
+test.beforeEach(async ({ request }) => {
+	const studio = await (await request.get('/')).text();
+	test.skip(studio.includes('/@vite/client'), 'A dev server names no file by its hash, so no deploy takes one away.');
+});
 
 test('a tab left open across a deploy reloads itself, and carries on where it was', async ({ page }) => {
 	const tab = await openTab(page);

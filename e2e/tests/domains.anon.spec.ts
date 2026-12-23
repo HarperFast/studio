@@ -35,7 +35,8 @@ test('binding a domain keeps the one already bound, and unbinding that one leave
 	await expect(row('shop.example.test').getByRole('checkbox')).toBeVisible();
 	await expect(row('blog.example.test').getByRole('button', { name: 'Unbind Domain' })).toBeVisible();
 	const request = `PUT /Cluster/${cluster.id}`;
-	expect(writes.filter((write) => write.request.startsWith('PUT'))).toEqual([
+	// Studio reads the instances' certificates through central manager, which takes only a POST for that.
+	expect(writes.filter((write) => !write.request.endsWith('/operation/'))).toEqual([
 		{ request, body: { domainIds: ['dom-shop', 'dom-blog'], generateDomainCerts: true } },
 		{ request, body: { domainIds: ['dom-blog'] } },
 	]);

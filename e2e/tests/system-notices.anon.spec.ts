@@ -16,9 +16,11 @@ test('a new notice appears by itself, and a dismissed one stays away until its d
 
 	const incident = { id: 'sta-incident', type: 'incident', message: 'Elevated errors in one region' };
 	notices.push(incident);
-	await expect.poll(() => sockets.length).toBe(1);
-	sockets[0].send(JSON.stringify({ type: 'put', id: incident.id, value: incident }));
-	await expect(banner).toContainText('Elevated errors in one region');
+	// Studio opens its socket when it is ready to. A dev build opens two, and closes the first.
+	await expect(async () => {
+		sockets.at(-1)?.send(JSON.stringify({ type: 'put', id: incident.id, value: incident }));
+		await expect(banner).toContainText('Elevated errors in one region', { timeout: 1_000 });
+	}).toPass();
 
 	await page.reload();
 	await expect(banner).toContainText('Elevated errors in one region');

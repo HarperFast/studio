@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 export const clientSecret = 'seti_fixture_secret_fixture';
 
@@ -27,3 +27,13 @@ export const mockRedirectingStripe = (page: Page) =>
 		};
 		Object.assign(window, { Stripe: Object.assign(() => stripe, { version: 'endive' }) });
 	}, clientSecret);
+
+/** The button that adds a card. A local build without a Stripe key leaves payment out, which skips the test. */
+export async function addCardButton(page: Page) {
+	const button = page.getByRole('button', { name: 'Add Payment Method' });
+	const leftOut = page.getByText(/^Stripe is not configured/);
+	// A dev build asks for a first card's form twice, is refused once, and has it after the next ten-second poll.
+	await expect(button.or(leftOut)).toBeVisible({ timeout: 20_000 });
+	test.skip(await leftOut.isVisible(), 'This local build has no Stripe key.');
+	return button;
+}

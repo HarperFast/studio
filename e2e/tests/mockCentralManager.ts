@@ -37,7 +37,6 @@ export const member = (
 	} as Record<string, object>,
 });
 
-/** Whom the specs sign in as, unless they say otherwise. */
 export const account = member('admin', { update: true, delete: true, roles: all, clusters: all });
 
 /** Someone at Harper, who belongs to no organization. */
@@ -76,6 +75,18 @@ export const refusal = (status: number, title: string, code = 'ClientError'): An
 	json: { type: `error:${code}`, code, title, status },
 });
 
+/** What the account asks about itself. Signing in answers with less. */
+export const currentUser = (user: object): Answer => ({
+	json: { fabricRole: 'least_privileged', staffPermissions: [], oauthConfigId: null, ...user },
+});
+
+const needsNoSession =
+	/^(GET \/SystemStatus|POST \/(ForgotPassword|Log(in|out)|ResendVerificationEmail|User)|PUT \/(ResetPassword|VerifyEmail))\/$/;
+
+/** Waits for the bot check on the builds that load one. After four seconds Studio sends a form without its proof. */
+export const botCheckLoads = (page: Page) =>
+	page.waitForFunction(() => !document.querySelector('script[src*="/recaptcha/"]') || 'grecaptcha' in window);
+
 /**
  * Central manager with one account, and the session all of a browser's tabs share: serve each of them. `answers` adds
  * to, or replaces, what a healthy one says. `writes` lists everything Studio sent it to do, in order.
@@ -93,9 +104,7 @@ export function centralManager(
 				? { json: user, signedIn: true }
 				: refusal(401, 'Invalid email or password'),
 		'POST /Logout/': () => ({ status: 204, signedIn: false }),
-		'GET /User/current': () => ({
-			json: { fabricRole: 'least_privileged', staffPermissions: [], oauthConfigId: null, ...user },
-		}),
+		'GET /User/current': () => currentUser(user),
 		[`GET /Organization/${organization.id}`]: () => ({ json: organization }),
 		[`GET /Cluster/${cluster.id}`]: () => ({ json: cluster }),
 		'GET /Region/': () => ({ json: [] }),
@@ -129,15 +138,17 @@ export function centralManager(
 				const body = route.request().postDataJSON() as Body | null;
 				if (!request.startsWith('GET')) {
 					server.writes.push({ request: request + search, body });
-				} else if (!server.signedIn && pathname !== '/SystemStatus/') {
+				}
+				if (!server.signedIn && !needsNoSession.test(request)) {
 					return route.fulfill(
 						pathname === '/User/current'
 							? refusal(401, 'Must login', 'AccessViolation')
 							: refusal(401, 'Authentication required'),
 					);
 				}
-				const answer = await (known[request + search] ?? known[request])?.(body ?? {}) ?? refusal(404, 'Not found');
-				server.signedIn = answer.signedIn ?? server.signedIn;
+				const { signedIn = server.signedIn, ...answer } =
+					await (known[request + search] ?? known[request])?.(body ?? {}) ?? refusal(404, 'Not found');
+				server.signedIn = signedIn;
 				await route.fulfill(answer);
 			});
 		},
