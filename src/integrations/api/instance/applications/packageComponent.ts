@@ -26,8 +26,8 @@ interface SignInBound {
 }
 
 /**
- * Call with nothing awaited between it and the request, which reads its credentials as it is sent and would otherwise
- * go out as whoever is signed in by then.
+ * The last call before a request needs nothing awaited after it: the request reads its credentials as it is sent, and
+ * would otherwise go out as whoever is signed in by then.
  */
 function assertSignInCurrent(isSignInCurrent: () => boolean): void {
 	if (!isSignInCurrent()) {
@@ -82,8 +82,8 @@ async function packageComponent({
 		return data;
 	} catch (error) {
 		// Signing out also ends a held request or a token recovery, which fails as a cancellation or the refused token.
-		const ended = axios.isCancel(error) || (axios.isAxiosError(error) && isExpiredTokenResponse(error.response));
-		if (ended) {
+		const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+		if (axios.isCancel(error) || status === 401 || status === 403) {
 			assertSignInCurrent(isSignInCurrent);
 		}
 		throw error;
@@ -159,7 +159,6 @@ function parseRefusalBody(text: string): unknown {
 }
 
 interface Resend extends SignInBound {
-	/** Resolves once the instance can be reached. */
 	whenReachable: () => Promise<void>;
 }
 
@@ -188,6 +187,7 @@ async function requestArchive(
 				assertSignInCurrent(resend.isSignInCurrent);
 				// The restart gate refuses to mint a token while the instance is down.
 				await resend.whenReachable();
+				assertSignInCurrent(resend.isSignInCurrent);
 			}
 			const recovered = onSameConnection() && await authStore.recoverExpiredOperationToken(id) && onSameConnection();
 			throwIfAborted(signal);

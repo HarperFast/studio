@@ -50,6 +50,8 @@ export async function onInstanceLoginSubmit({
 		username,
 		password,
 	});
+	// The shared cookie is the new user's from here on, before the sign-in itself is recorded.
+	authStore.stampSignIn(entityId);
 
 	if (!forceBasicAuth && !authStore.checkForBasicAuth(entityId)) {
 		// Attempt to use the login with session storage only.

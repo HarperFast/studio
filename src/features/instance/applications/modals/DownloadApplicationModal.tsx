@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { getInstanceClient } from '@/config/getInstanceClient';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
@@ -64,11 +65,26 @@ function emptyFileNote(file: FileSystemFileHandle | undefined): { description?: 
 	return file ? { description: `${file.name} was left empty.` } : {};
 }
 
-async function hasContents(file: FileSystemFileHandle): Promise<boolean> {
+class FileFilledError extends Error {
+	constructor() {
+		super('it is no longer empty, so it was left as it is.');
+		this.name = 'FileFilledError';
+	}
+}
+
+/** The "Download anyway" warning never expires, so a later download may have been saved to the file it picked. */
+async function assertStillEmpty(file: FileSystemFileHandle): Promise<void> {
+	let size = 0;
 	try {
-		return (await file.getFile()).size > 0;
-	} catch {
-		return false;
+		({ size } = await file.getFile());
+	} catch (error) {
+		// Deleted since, so there is nothing to overwrite.
+		if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
+			throw error;
+		}
+	}
+	if (size > 0) {
+		throw new FileFilledError();
 	}
 }
 
@@ -129,14 +145,20 @@ export function DownloadApplicationModal() {
 		file?: FileSystemFileHandle,
 	) => {
 		const toastId = toast.loading('Packaging...');
-		// The warning that offers this never expires, so a later download may have been saved to the same file.
-		if (file && await hasContents(file)) {
-			toast.error(`Could not download ${project}: ${file.name} is no longer empty, so it was left as it is.`, {
+		const leftEmpty = emptyFileNote(file);
+		const saveFailed = (error: unknown) =>
+			toast.error(`Could not save ${file?.name}: ${messageOf(error)}`, {
 				id: toastId,
+				...(error instanceof FileFilledError ? {} : leftEmpty),
 			});
+		try {
+			if (file) {
+				await assertStillEmpty(file);
+			}
+		} catch (error) {
+			saveFailed(error);
 			return;
 		}
-		const leftEmpty = emptyFileNote(file);
 		let payload: string;
 		try {
 			({ payload } = await packageComponent({
@@ -144,7 +166,8 @@ export function DownloadApplicationModal() {
 				project,
 				skipNodeModules,
 				isSignInCurrent,
-				...instanceParams,
+				// Not the page's client, which keeps the credential it was built with after another tab replaces it.
+				instanceClient: getInstanceClient({ id: instanceParams.entityId }),
 			}));
 		} catch (error) {
 			if (!(error instanceof SignInChangedError)) {
@@ -172,6 +195,8 @@ export function DownloadApplicationModal() {
 			return;
 		}
 		try {
+			// Packaging can take minutes, long enough for another download to the same file.
+			await assertStillEmpty(file);
 			const writable = await file.createWritable();
 			try {
 				await writable.write(archive);
@@ -181,11 +206,11 @@ export function DownloadApplicationModal() {
 				throw error;
 			}
 		} catch (error) {
-			toast.error(`Could not save ${file.name}: ${messageOf(error)}`, { id: toastId, ...leftEmpty });
+			saveFailed(error);
 			return;
 		}
 		toast.success(`Saved ${file.name}`, { id: toastId });
-	}, [packageComponent, instanceParams]);
+	}, [packageComponent, instanceParams.entityId]);
 
 	const downloadStreamed = useCallback(async (
 		project: string,

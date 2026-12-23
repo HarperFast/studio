@@ -939,18 +939,19 @@ class AuthStore {
 		return [...ids];
 	}
 
-	/** Read raw, not through `readStoredItem`, because another tab may have written them. */
+	/** Raw, unlike `readStoredItem`, because another tab may have written it. */
+	private readSharedItem(key: string): string | null {
+		try {
+			return localStorage.getItem(key);
+		} catch {
+			return null;
+		}
+	}
+
 	private signInSnapshot(id: EntityIds): string {
-		const stored = (key: string) => {
-			try {
-				return localStorage.getItem(key);
-			} catch {
-				return null;
-			}
-		};
 		return JSON.stringify([
-			stored(this.basicAuthKeyPrefix + id),
-			stored(this.fabricConnectKeyPrefix + id),
+			this.readSharedItem(this.basicAuthKeyPrefix + id),
+			this.readSharedItem(this.fabricConnectKeyPrefix + id),
 			this.getConnectionGeneration(id),
 		]);
 	}
@@ -968,7 +969,7 @@ class AuthStore {
 				this.getSignInRevision(id),
 				// These two are what other tabs move: the first when they sign out, the second when they sign in.
 				this.getExplorerAuthEpoch(id),
-				localStorage.getItem(this.signInStampKeyPrefix + id),
+				this.readSharedItem(this.signInStampKeyPrefix + id),
 			]);
 		const captured = current();
 		return () => current() === captured;
@@ -978,7 +979,7 @@ class AuthStore {
 	 * Tells the other tabs of a sign-in, since a cookie replaced with no sign-out changes nothing else they can read. Not of
 	 * a Fabric Connect one, which any tab makes by itself on opening the entity.
 	 */
-	private stampSignIn(id: EntityIds): void {
+	public stampSignIn(id: EntityIds): void {
 		try {
 			if (!this.checkForFabricConnect(id)) {
 				localStorage.setItem(this.signInStampKeyPrefix + id, `${Date.now()}:${Math.random()}`);

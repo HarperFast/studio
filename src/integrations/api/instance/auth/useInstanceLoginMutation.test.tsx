@@ -38,6 +38,24 @@ afterEach(() => {
 	localStorage.clear();
 });
 
+it('tells other tabs of the new cookie as soon as the login answers', async () => {
+	const isCurrent = authStore.captureSignIn(ENTITY);
+	let seen: boolean | undefined;
+	getInstanceUserInfo.mockImplementation(async () => {
+		seen = isCurrent();
+		return owner;
+	});
+
+	await onInstanceLoginSubmit({
+		username: 'owner@example.com',
+		password: 'secret',
+		instanceClient: clientSigningOutDuring(() => {}),
+		entityId: ENTITY,
+	});
+
+	expect(seen).toBe(false);
+});
+
 it('hands the cluster to a Fabric Connect fallback, which records it with the sign-in (#2200)', async () => {
 	getInstanceUserInfo.mockRejectedValue(new Error('no session'));
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);

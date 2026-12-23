@@ -144,6 +144,24 @@ it('recovers the token only once an instance that went down with the request is 
 	expect(sentAs()).toEqual(['Bearer first', 'Bearer second']);
 });
 
+it('recovers no token for a sign-in that ends while a restart holds the recovery', async () => {
+	let release = () => {};
+	fetchMock.mockReset().mockImplementation(async () => {
+		release = goDown();
+		return new Response('', { status: 401 });
+	});
+	const download = downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) });
+	const rejected = expect(download).rejects.toBeInstanceOf(SignInChangedError);
+	await vi.waitFor(() => expect(sentAs()).toEqual(['Bearer first']));
+	await nextTask();
+
+	signInFromAnotherTab();
+	release();
+
+	await rejected;
+	expect(mocks.refreshInstanceOperationToken).not.toHaveBeenCalled();
+});
+
 it('waits for a restart that began during the recovery before replaying', async () => {
 	let release = () => {};
 	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
@@ -232,6 +250,16 @@ describe('the buffered download', () => {
 
 		await expect(packaged).rejects.toBeInstanceOf(SignInChangedError);
 		expect(sent).toEqual(['Bearer first']);
+	});
+
+	it('reports a sign-out while the request was out as one, not as the 403 it got', async () => {
+		const { packaged } = packageBuffered((_sent, config) => {
+			signOutHere();
+			const response = { status: 403, statusText: '', headers: {}, config, data: { error: 'No role' } };
+			throw new AxiosError('Request failed with status code 403', undefined, config, undefined, response);
+		});
+
+		await expect(packaged).rejects.toBeInstanceOf(SignInChangedError);
 	});
 
 	it('keeps the refusal of a sign-in that is still current', async () => {

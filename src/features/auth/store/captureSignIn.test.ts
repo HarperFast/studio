@@ -18,6 +18,15 @@ afterEach(() => {
 });
 
 describe('captureSignIn', () => {
+	it('still answers when storage refuses to be read', () => {
+		const refused = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+			throw new DOMException('Access is denied', 'SecurityError');
+		});
+
+		expect(authStore.captureSignIn(ID)()).toBe(true);
+		refused.mockRestore();
+	});
+
 	it('holds while nothing about the sign-in changes', () => {
 		signIn('ana');
 		const isCurrent = authStore.captureSignIn(ID);
