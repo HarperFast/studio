@@ -61,12 +61,14 @@ list keeps paging by the table count.
 Past the last record of a full unfiltered page, the row editor's Next doesn't go by that count. It
 probes the next page, and an empty answer proves the page it came from is the last (`knownLastPage`
 in [`DatabaseTableView`](components/DatabaseTableView.tsx)). The proof is about how many records the
-table holds, so it carries a count: the one the step set out with, replaced by each count the proof
-survives. A count that grows from it retires the proof (#1940). A count that first arrives, or
-shrinks, keeps it only when it is exact and leaves no room for a record past the proven page
-([`lastPageProofHolds`](functions/lastPageProof.ts), #1963): an arriving count must equal the records
-through that page, which is what the probe found, and a shrinking one must not exceed them. Keeping
-it on any count that arrives or shrinks would leave Next disabled with records past the page: a count
+table holds, so it carries a count and whether that count is an estimate: the one the step set out
+with, replaced by each count the proof survives. A count that grows from it retires the proof
+(#1940). A count that first arrives, or shrinks, keeps it only when it is exact and leaves no room
+for a record past the proven page ([`lastPageProofHolds`](functions/lastPageProof.ts), #1963): an
+arriving count must equal the records through that page, which is what the probe found, and a
+shrinking one must not exceed them. An exact count that replaces an estimate is judged as one that
+arrives, even at the estimate's number: Harper rounds an estimate, so a match says nothing about
+records past the page (#2153). Keeping it on any count that arrives or shrinks would leave Next disabled with records past the page: a count
 that arrives can already include records added after the probe, and one that shrinks from a stale
 count above the page's end can still be above it. Keeping the step's count instead of the latest would let that stale count shrink and then
 grow back to match it. A window-focus refetch or an import's refresh reads the count
@@ -76,7 +78,7 @@ its answer only on the same terms. A step that turns the page first drops the ta
 that aren't on screen, so it reads the next page afresh rather than trust a copy, or join a read,
 older than the page on screen (the probe's empty answer among them). Where `describe_table` only
 estimates the count, growth that leaves the estimate unchanged keeps the proof until Refresh, and an
-estimate that moves at all costs one more probe.
+estimate that moves at all, or replaces an exact count, costs one more probe.
 
 ## Export CSV writes the file itself, from JSON
 
@@ -192,6 +194,19 @@ is withheld where the cluster hides Applications: its index then sends the user 
 and drops `?open=`. So it also waits for the cluster's Studio configuration, which says whether it does. One read of every component's schema files, parsed once
 (`getComponentSchemasQueryOptions` in [`schemaRelationships.ts`](functions/schemaRelationships.ts)),
 serves both the relationship map and the schema-file map.
+
+That read counts as fresh for a minute, so a write to component files marks it stale with
+`invalidateComponentSchemas` (#2222): the editor's save of a `.graphql` file, every reload of the
+Applications tree (which uploads, new files, deletes, renames, templates and imports end with), a
+redeploy, activating a release, the assistant's file tools, and dropping a preview. A new write path
+calls it too, also when the write fails, since a write whose answer was lost may still have landed.
+It marks every instance's and cluster's read stale, because a replicated write changes each member's
+files and the write site doesn't know which cached entities those are. Invalidating a map alone does
+nothing, because the map rebuilds from the schemas `fetchQuery` still counts as fresh. It cancels a
+read in flight, so a caller awaiting a map outside a query (the CSV export) reads through
+`fetchSchemaRelationships`, which asks again while schema changes overlap its read, and only in
+the same session: a sign-out also cancels by clearing the cache, and asking again then would cache
+the old session's schemas.
 
 ## Browse asks in a Studio dialog, and a question belongs to where it was asked
 

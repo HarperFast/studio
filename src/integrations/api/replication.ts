@@ -31,6 +31,12 @@ export interface ReplicatedResponseFailure {
 	statusCode?: number;
 }
 
+/**
+ * The node Studio reached reported success, but some of its peers didn't confirm the operation: the cluster may now
+ * disagree about it, and a peer that timed out may have applied it anyway.
+ */
+export class ReplicationFailedError extends Error {}
+
 /** Every write answer passes through here, so one that isn't a write acknowledgment must not throw. */
 export function replicationFailed(
 	response: ReplicatedResponse | null | undefined,
@@ -105,7 +111,7 @@ export function rejectReplicationFailures(
 			: `${failures.length} of ${pluralize(peerCount, 'peer node', 'peer nodes')}`;
 		const explanation = `Failed to replicate to ${failedPeers}:`;
 		const details = failures.map(f => `${f.node}: ${f.reason}`).join('\n');
-		return Promise.reject(explanation + '\n' + details);
+		return Promise.reject(new ReplicationFailedError(explanation + '\n' + details));
 	}
 	return response as AxiosResponse<ReplicatedResponse>;
 }

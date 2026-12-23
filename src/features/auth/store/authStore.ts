@@ -95,6 +95,7 @@ class AuthStore {
 	private readonly unremovedSignInMarkers = new Map<string, string | null>();
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
+	private readonly signInSweeps = new Map<EntityIds, number>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
@@ -398,6 +399,7 @@ class AuthStore {
 			if (!this.allConnections[id]?.user) {
 				// A page mounted at the sign-out kept its reads past that sweep; they are inactive by now.
 				removeEntityQueries(queryClient, id);
+				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
 			this.holdSignInCluster(id, clusterId);
@@ -516,6 +518,11 @@ class AuthStore {
 	/** Advances at every sign-in, so an answer fetched before one can tell it is about a session that ended. */
 	public getSignInRevision(id: EntityIds): number {
 		return this.signInRevisions.get(id) ?? 0;
+	}
+
+	/** Moves on every sign-in over no user, which always replaces the entity's connection, so the router runs its loads again. */
+	public getSignInSweepGeneration(id: EntityIds): number {
+		return this.signInSweeps.get(id) ?? 0;
 	}
 
 	/**
@@ -813,7 +820,11 @@ class AuthStore {
 		await Promise.all(logouts);
 	}
 
-	private buildLogoutClient(entityId: EntityIds, operationsUrl?: string): ReturnType<typeof getInstanceClient> | null {
+	/**
+	 * A client for one best-effort `logout`: a short timeout, no retries, and a stored credential only for its own URL.
+	 * Null for the app sign-in, for a sign-in reached through the proxy, or when building one fails. Never throws.
+	 */
+	public buildLogoutClient(entityId: EntityIds, operationsUrl?: string): ReturnType<typeof getInstanceClient> | null {
 		if (entityId === OverallAppSignIn) {
 			return null;
 		}

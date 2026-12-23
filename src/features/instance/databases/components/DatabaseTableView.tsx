@@ -320,7 +320,7 @@ export function DatabaseTableView({
 	// fetched: which end of it to open, plus the page to put the grid back on if that fetch brings
 	// nothing (an empty page, or a failed request -- both list queries are `retry: false`).
 	const [pendingRecordStep, setPendingRecordStep] = useState<
-		{ end: 'first' | 'last'; fromPage: number; totalRecords: number | undefined } | null
+		{ end: 'first' | 'last'; fromPage: number; totalRecords: number | undefined; isEstimated: boolean } | null
 	>(null);
 	// While that page loads, the open record is the one the user stepped away from -- so the editor
 	// shows nothing rather than a record its own header can no longer name.
@@ -640,12 +640,12 @@ export function DatabaseTableView({
 	const isEstimatedCount = exactCount === undefined && estimatedRange !== undefined;
 
 	// Kept at the step's count instead, a stale count could shrink and then grow back to match it.
-	if (knownLastPage && knownLastPage.totalRecords !== totalRecords) {
-		setKnownLastPage(
-			lastPageProofHolds(knownLastPage, { totalRecords, isEstimated: isEstimatedCount }, pageSize)
-				? { ...knownLastPage, totalRecords }
-				: null,
-		);
+	if (
+		knownLastPage
+		&& (knownLastPage.totalRecords !== totalRecords || knownLastPage.isEstimated !== isEstimatedCount)
+	) {
+		const count = { totalRecords, isEstimated: isEstimatedCount };
+		setKnownLastPage(lastPageProofHolds(knownLastPage, count, pageSize) ? { ...knownLastPage, ...count } : null);
 	}
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
@@ -1280,7 +1280,12 @@ export function DatabaseTableView({
 		// page on screen (the probe's empty answer among them), so the step reads it afresh.
 		queryClient.removeQueries({ queryKey: [instanceParams.entityId, databaseName, tableName], type: 'inactive' });
 		setPageIndex(targetPage);
-		setPendingRecordStep({ end: offset === 1 ? 'first' : 'last', fromPage: pageIndex, totalRecords });
+		setPendingRecordStep({
+			end: offset === 1 ? 'first' : 'last',
+			fromPage: pageIndex,
+			totalRecords,
+			isEstimated: isEstimatedCount,
+		});
 	}, [
 		openRowIndex,
 		pageRows,
@@ -1288,6 +1293,7 @@ export function DatabaseTableView({
 		pageIndex,
 		setPageIndex,
 		totalRecords,
+		isEstimatedCount,
 		queryClient,
 		instanceParams.entityId,
 		databaseName,
@@ -1328,11 +1334,16 @@ export function DatabaseTableView({
 			// An empty page forward is proof there is nothing past the page we came from -- the only
 			// proof available when that page was full. Backwards it means something else entirely
 			// (records disappeared behind us), so it must not mark that page as the last one.
-			const proof = { pageIndex: pendingRecordStep.fromPage, totalRecords: pendingRecordStep.totalRecords };
-			if (!lastPageProofHolds(proof, { totalRecords, isEstimated: isEstimatedCount }, pageSize)) {
+			const proof = {
+				pageIndex: pendingRecordStep.fromPage,
+				totalRecords: pendingRecordStep.totalRecords,
+				isEstimated: pendingRecordStep.isEstimated,
+			};
+			const count = { totalRecords, isEstimated: isEstimatedCount };
+			if (!lastPageProofHolds(proof, count, pageSize)) {
 				return;
 			}
-			setKnownLastPage({ ...proof, totalRecords });
+			setKnownLastPage({ ...proof, ...count });
 			toast.info('This is the last record');
 			return;
 		}

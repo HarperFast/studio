@@ -1,7 +1,7 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { BUCKET_SIZES } from '@/features/instance/status/analytics/context/timePresets';
-import type { AnalyticsDataPoint } from '@/features/instance/status/analytics/types/analytics';
-import { queryOptions } from '@tanstack/react-query';
+import type { AnalyticsDataPoint, TimeRange } from '@/features/instance/status/analytics/types/analytics';
+import { type QueryKey, queryOptions } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 
 // Analytics query feeding the spec-driven pipeline. Returns rows as Harper sent
@@ -72,6 +72,14 @@ export function getRawAnalyticsQueryOptions(params: GetRawAnalyticsParams) {
 	});
 }
 
+export function analyticsKeyWindow(queryKey: QueryKey): TimeRange | null {
+	const [prefix, , , startTime, endTime] = queryKey;
+	if (prefix !== ANALYTICS_QUERY_KEY_PREFIX || typeof startTime !== 'number' || typeof endTime !== 'number') {
+		return null;
+	}
+	return { startTime, endTime };
+}
+
 /** Whether Harper bucketed `row`: it carries `bucketRows`, and its `id` is a
  *  bucket start (a multiple of `bucketMs`). Rows from a build that ignored
  *  `bucket_ms` have no `bucketRows`. */
@@ -84,10 +92,9 @@ export function isBucketedRow(row: AnalyticsDataPoint, bucketMs: number): boolea
 
 /** Stored rows that `row` stands for: `bucketRows` when Harper bucketed it,
  *  otherwise 1. A bucketed row is the mean of those rows, so its per-period
- *  `count` or `total` times this is the bucket's total: the weight a
- *  count-weighted mean, an error ratio or a confidence gate needs. Rates still
- *  divide the mean by `period`, which reads high for a series idle in part of
- *  the bucket (HarperFast/studio#2278). */
+ *  `count`, `total` or other amount times this is the bucket's total: the
+ *  weight a count-weighted mean, an error ratio or a confidence gate needs, and
+ *  the amount a rate divides by the time its chart point covers. */
 export function foldedRowCount(row: AnalyticsDataPoint): number {
 	const rows = row.bucketRows;
 	return typeof rows === 'number' && Number.isFinite(rows) && rows > 0 ? rows : 1;
@@ -102,7 +109,9 @@ export function coarserBucketMs(bucketMs: number, rowCount: number): number {
 }
 
 /**
- * Moves each row Harper bucketed to its bucket's start.
+ * Moves each row Harper bucketed to its bucket's start, and stamps the bucket
+ * size on it as `bucketMs`: a response fetched coarser than the pick is drawn
+ * at the size it came back at, and a rate is taken over that bucket.
  *
  * A bucketed row's `id` is the bucket start (a multiple of `bucket_ms`), and it
  * carries `bucketRows`; its `time` is the newest folded row's, which differs by
@@ -114,7 +123,7 @@ export function coarserBucketMs(bucketMs: number, rowCount: number): number {
 export function placeBucketedRows(rows: AnalyticsDataPoint[], bucketMs: number): AnalyticsDataPoint[] {
 	const isBucketed = (row: AnalyticsDataPoint) => isBucketedRow(row, bucketMs);
 	if (!rows.some(isBucketed)) { return rows; }
-	return rows.map((row) => (isBucketed(row) ? { ...row, time: row.id as number } : row));
+	return rows.map((row) => (isBucketed(row) ? { ...row, time: row.id as number, bucketMs } : row));
 }
 
 /** The newest `limit` rows (they arrive oldest first) without keeping part of

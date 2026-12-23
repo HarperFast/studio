@@ -9,6 +9,8 @@ const RESERVED_FIELDS = new Set([
 	'id',
 	'period',
 	'metric',
+	'bucketRows',
+	'bucketMs',
 	// Dimensional / metadata fields that should not be rendered as numeric
 	// series even when they happen to be numeric (e.g. tls-reused.path = 9926).
 	'count',

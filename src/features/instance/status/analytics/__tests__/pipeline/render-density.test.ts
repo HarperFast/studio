@@ -143,18 +143,19 @@ describe('rate-transformed counters are NOT inflated', () => {
 	// The regression this design exists to avoid. bytes-sent is temporal 'sum'
 	// over a `rate`-transformed field: widening the *record* bucketing would sum
 	// per-second rates from different periods (measured 1000 B/s -> 3000 B/s on a
-	// 5 min lattice, and 60x at 30 d). Folding after aggregation must not.
-	const rateRows = (durationMs: number): AnalyticsDataPoint[] => {
+	// 5 min lattice, and 60x at 30 d). A rate is taken over each chart point
+	// instead (ratePoints.ts).
+	const rateRows = (durationMs: number, cadenceMs: number): AnalyticsDataPoint[] => {
 		const rows: AnalyticsDataPoint[] = [];
-		for (let t = 0; t < durationMs; t += CADENCE) {
+		for (let t = 0; t < durationMs; t += cadenceMs) {
 			// count x mean = 60_000 bytes over a 60 s period => 1000 B/s.
 			rows.push({ type: 'egress', node: 'a', time: T0 + t, count: 1, mean: 60_000, period: 60_000 });
 		}
 		return rows;
 	};
 
-	const egressPoints = (durationMs: number, downsample: boolean) =>
-		runPipeline(bytesSentSpec, rateRows(durationMs), windowFor(durationMs), [], {
+	const egressPoints = (durationMs: number, downsample: boolean, cadenceMs = 60_000) =>
+		runPipeline(bytesSentSpec, rateRows(durationMs, cadenceMs), windowFor(durationMs), [], {
 			snapToPeriod: true,
 			downsampleToWindow: downsample,
 		}).series.find((s) => s.key === 'egress')!.points;
@@ -174,12 +175,22 @@ describe('rate-transformed counters are NOT inflated', () => {
 		const preset = getPreset('24h');
 		const before = egressPoints(preset.durationMs, false);
 		const after = egressPoints(preset.durationMs, true);
-		// One node at 90 s over 24 h is 960 snapped points; the 5 min preset asks
-		// for 288 (+1 for the inclusive end bound).
-		expect(before.length).toBeGreaterThan(900);
-		expect(after.length).toBeLessThanOrEqual(289);
+		// One node at 60 s over 24 h is 1440 snapped points; the 10 min preset asks
+		// for 144 (+1 for the inclusive end bound).
+		expect(before.length).toBeGreaterThan(1400);
+		expect(after.length).toBeLessThanOrEqual(145);
 		expect(before.every((p) => Math.abs((p.y ?? 0) - 1000) < 1e-6)).toBe(true);
 		expect(after.every((p) => Math.abs((p.y ?? 0) - 1000) < 1e-6)).toBe(true);
+	});
+
+	it('24h: rows 90 s apart read their bytes over the time the chart covers, never above their rate', () => {
+		// Each row is stamped 60 s, so 1000 B/s is the most a point may read; 60 kB
+		// every 90 s is 667 B/s across the window.
+		const preset = getPreset('24h');
+		const points = egressPoints(preset.durationMs, true, CADENCE);
+		for (const p of points) { expect(p.y!, `bucket ${p.x}`).toBeLessThanOrEqual(1000 + 1e-6); }
+		const mean = points.reduce((sum, p) => sum + p.y!, 0) / points.length;
+		expect(mean).toBeCloseTo(60_000 / 90, -1);
 	});
 });
 

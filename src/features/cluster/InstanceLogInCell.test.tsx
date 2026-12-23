@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { authStore } from '@/features/auth/store/authStore';
 import type { Instance, User } from '@/integrations/api/api.patch';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -6,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InstanceLogInCell } from './InstanceLogInCell';
 
 const ORG = 'org-a';
-const state = vi.hoisted(() => ({ user: null as unknown }));
+const state = vi.hoisted(() => ({ user: null as unknown, instanceUser: undefined as unknown }));
+const { onInstanceLogoutSubmit } = vi.hoisted(() => ({ onInstanceLogoutSubmit: vi.fn() }));
+vi.mock('@/integrations/api/instance/auth/onInstanceLogoutSubmit', () => ({ onInstanceLogoutSubmit }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-a', clusterId: 'clu-b' }),
 	Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -16,13 +19,19 @@ vi.mock(
 	async importOriginal => ({
 		...await importOriginal<typeof import('@/hooks/useAuth')>(),
 		useCloudAuth: () => ({ user: state.user }),
-		useInstanceAuth: () => ({ user: undefined, isLoading: false }),
+		useInstanceAuth: () => ({ user: state.instanceUser, isLoading: false }),
 	}),
 );
-vi.mock('@/config/useInstanceClient', () => ({ useInstanceClient: () => ({}) }));
 vi.mock('@/hooks/useInstanceContainerOps', () => ({ useInstanceContainerOps: () => ({ run: vi.fn() }) }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	state.instanceUser = undefined;
+	onInstanceLogoutSubmit.mockReset();
+	for (const id of ['ins-c', 'clu-b']) {
+		authStore.signOutLocally(id);
+	}
+});
 
 const member = (update: boolean) =>
 	({
@@ -122,5 +131,32 @@ describe(InstanceLogInCell, () => {
 		renderCell('ERROR');
 		expect(help()).toBeNull();
 		expect(screen.getByText('—')).toBeTruthy();
+	});
+
+	it("signs out over the instance's own connection, not through the cluster's Fabric Connect proxy (#1974)", async () => {
+		state.user = member(true);
+		state.instanceUser = { username: 'admin' };
+		authStore.flagForFabricConnect('clu-b', true);
+		onInstanceLogoutSubmit.mockResolvedValue({ message: 'Logout successful' });
+		render(
+			<InstanceLogInCell
+				isSelfManaged={false}
+				instance={{
+					id: 'ins-c',
+					clusterId: 'clu-b',
+					name: 'primary',
+					status: 'RUNNING',
+					instanceFqdn: 'ins-c.example.com',
+				} as Instance}
+			/>,
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Sign out from primary instance' }));
+
+		await waitFor(() => expect(authStore.checkForFabricConnect('clu-b')).toBe(false));
+		expect(onInstanceLogoutSubmit.mock.calls.map(([{ entityId, instanceClient }]) => ({
+			entityId,
+			baseURL: instanceClient.defaults.baseURL,
+		}))).toEqual([{ entityId: 'ins-c', baseURL: 'https://ins-c.example.com/' }]);
 	});
 });

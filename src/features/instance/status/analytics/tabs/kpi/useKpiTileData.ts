@@ -115,7 +115,7 @@ export function useKpiTileData(def: KpiTileDef): KpiTileData {
 		));
 	}, [def, previous.data, previous.isLoading, previous.isError, prevStart, prevEnd]);
 
-	// keepPreviousData keeps isLoading false while `data` still holds the
+	// The placeholder keeps isLoading false while `data` still holds the
 	// OLDER window's rows during a window slide, so a delta computed then
 	// would pair mismatched windows (one side settles before the other) and
 	// flip the arrow through a bogus near-zero reading. Only compute a fresh

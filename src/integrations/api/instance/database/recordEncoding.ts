@@ -1,7 +1,7 @@
 import { connectionGenerationOf } from '@/integrations/api/connectionGeneration';
 import { isReadOperation } from '@/integrations/api/isReadOperation';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
-import { isProxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
+import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
 import { AxiosError, isAxiosError } from 'axios';
 import type {
 	AxiosInstance,
@@ -53,18 +53,10 @@ export function preloadRecordCodec(): void {
 
 /**
  * CBOR for a client that reaches the instance directly; JSON through Fabric's proxy, which is JSON past
- * central manager whatever Studio sends (host-manager `helpers/common.js` stringifies the body). Read from
- * the client's own `baseURL`, which is where its requests actually go. A missing or relative one resolves
- * against the page: production Local Studio is served by the instance it talks to.
+ * central manager whatever Studio sends (host-manager `helpers/common.js` stringifies the body).
  */
 export function recordEncodingFor(instanceClient: Pick<AxiosInstance, 'defaults'>): RecordEncoding {
-	let pathname: string;
-	try {
-		pathname = new URL(instanceClient.defaults.baseURL ?? '', globalThis.location?.href).pathname;
-	} catch {
-		return 'json';
-	}
-	return isProxiedOperationsPath(pathname) ? 'json' : 'cbor';
+	return sendsThroughProxy(instanceClient) ? 'json' : 'cbor';
 }
 
 /** POST an operation, encoded as asked. Never falls back to JSON on its own: a CBOR write may have landed. */

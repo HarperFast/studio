@@ -87,7 +87,7 @@ describe('MetricPanel', () => {
 	});
 
 	it('hides the export actions while placeholder (previous-window) rows are shown', () => {
-		// keepPreviousData keeps the old window's rows on screen (isLoading is
+		// The placeholder keeps the old window's rows on screen (isLoading is
 		// false) during a window change — exporting them would label old rows
 		// with the new window's filename/title.
 		setHookResult({ data: makeRows(), isEmpty: false, isPlaceholderData: true });

@@ -8,6 +8,7 @@ import {
 	CONFIRMED_BY_READ_BACK,
 	describeConfirmedByReadBack,
 	READ_BACK_TIMEOUT_MS,
+	type ReadBack,
 	settleByReadBack,
 } from '@/integrations/api/instance/database/readBackWrite';
 import {
@@ -593,19 +594,19 @@ describe('DatabaseTableView selection scope', () => {
 describe('DatabaseTableView a delete whose outcome is unknown', () => {
 	type Handlers = { onSuccess: (response: unknown) => void; onError: (error: unknown) => void };
 
-	function deleteSelected(keys: unknown[]): [{ readBack?: () => Promise<unknown> }, Handlers] {
+	function deleteSelected(keys: unknown[]): [{ readBack?: ReadBack }, Handlers] {
 		renderView();
 		act(() => tableViewSelection.current!.toggleAll(keys, true));
 		fireEvent.click(screen.getByRole('button', { name: /Delete Selected/ }));
 		answer('Delete');
-		return deleteRecords.mutate.mock.calls[0] as [{ readBack?: () => Promise<unknown> }, Handlers];
+		return deleteRecords.mutate.mock.calls[0] as [{ readBack?: ReadBack }, Handlers];
 	}
 
 	it('reads the deleted keys back, briefly, and says how many are left', async () => {
 		searchById.mockResolvedValueOnce({ data: [{ id: 'b' }] });
 		const [{ readBack }] = deleteSelected(['a', 'b']);
 
-		await expect(readBack?.()).resolves.toEqual({
+		await expect(readBack?.read()).resolves.toEqual({
 			kind: 'inconclusive',
 			message: "Harper didn't confirm the delete, and 1 of 2 records are still stored.",
 		});
@@ -660,7 +661,7 @@ describe('DatabaseTableView a delete whose outcome is unknown', () => {
 		const readBackFailedToo = () =>
 			settleByReadBack(
 				() => Promise.reject(new UnconfirmedWriteError("Harper's answer couldn't be read")),
-				() => Promise.reject(new Error('Network Error')),
+				{ read: () => Promise.reject(new Error('Network Error')), connectionGeneration: () => 1 },
 				{ title: '', message: '' },
 			).catch((caught: unknown) => caught);
 
@@ -675,17 +676,17 @@ describe('DatabaseTableView a delete whose outcome is unknown', () => {
 describe('DatabaseTableView an edit whose outcome is unknown', () => {
 	type Handlers = { onSuccess: (response: unknown) => void; onError: (error: unknown) => void };
 
-	function save(records: Record<string, unknown>[]): [{ readBack?: () => Promise<unknown> }, Handlers] {
+	function save(records: Record<string, unknown>[]): [{ readBack?: ReadBack }, Handlers] {
 		renderView();
 		act(() => editorProps.onSaveChanges!(records));
-		return updateRecords.mutate.mock.calls[0] as [{ readBack?: () => Promise<unknown> }, Handlers];
+		return updateRecords.mutate.mock.calls[0] as [{ readBack?: ReadBack }, Handlers];
 	}
 
 	it('reads the edited record back and judges it as a merge', async () => {
 		searchById.mockResolvedValueOnce({ data: [{ id: 'abc', name: 'Rex', breed: 'pug', __updatedtime__: 2 }] });
 		const [{ readBack }] = save([{ id: 'abc', name: 'Rex' }]);
 
-		await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+		await expect(readBack?.read()).resolves.toEqual({ kind: 'applied' });
 		expect(searchById).toHaveBeenCalledWith(
 			{},
 			expect.objectContaining({ databaseName: 'data', tableName: 'dog', ids: ['abc'] }),

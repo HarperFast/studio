@@ -19,6 +19,7 @@ vi.mock('sonner', () => ({
 
 import { addComponent } from '@/integrations/api/instance/applications/addComponent';
 import { restartInstance } from '@/integrations/api/instance/status/restartInstance';
+import { emitToListeners } from '@/lib/events/listener';
 
 function params<T>(input: T): ExecuteParams<T> {
 	return {
@@ -96,6 +97,7 @@ describe('createApp', () => {
 
 		expect(output.success).toBe(false);
 		expect(restartInstance).not.toHaveBeenCalled();
+		expect(emitToListeners).not.toHaveBeenCalled();
 		expect(toast.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: 'tool-toast' }));
 	});
 });
