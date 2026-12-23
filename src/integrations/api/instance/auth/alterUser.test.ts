@@ -119,6 +119,20 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		expect(authStore.basicAuthFor(CLUSTER_ID, CLUSTER_URL, { unscoped: 'withhold' })).toEqual(SECOND);
 	});
 
+	it('stores the last of two, sending the second only once the first is stored', async () => {
+		const client = getInstanceClient({ id: CLUSTER_ID });
+		beforeAnswer = settled;
+
+		await Promise.all(
+			['second', 'third'].map((chosen) =>
+				onAlterUser({ username: 'bob', password: chosen, entityId: CLUSTER_ID, instanceClient: client })
+			),
+		);
+
+		expect(password).toBe('third');
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual({ username: 'bob', password: 'third' });
+	});
+
 	it('is sent though the stored credential is unreadable', async () => {
 		const instanceClient = getInstanceClient({ id: CLUSTER_ID });
 		localStorage.setItem(`Studio:BasicAuth:${CLUSTER_ID}`, 'not base64!');

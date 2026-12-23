@@ -174,15 +174,16 @@ describe('a 401 answered to a direct instance sign-in', () => {
 		expect(localStorage.getItem(`Studio:BasicAuth:${CLUSTER_ID}`)).toBeNull();
 	});
 
-	it('does not reject when storage cannot be read', async () => {
+	it('ends when storage cannot be read', async () => {
 		const { authStore, getInstanceClient } = await signedIn({ basicAuth: false });
 		const client = getInstanceClient({ id: CLUSTER_ID });
 		vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
 			throw new DOMException('denied', 'SecurityError');
 		});
 
-		await expect(authStore.recheckSignIn(CLUSTER_ID, client, authStore.getSignInRevision(CLUSTER_ID)))
-			.resolves.toBeUndefined();
+		await authStore.recheckSignIn(CLUSTER_ID, client, authStore.getSignInRevision(CLUSTER_ID));
+
+		expect(authStore.getConnectionById(CLUSTER_ID).user).toBeNull();
 	});
 });
 

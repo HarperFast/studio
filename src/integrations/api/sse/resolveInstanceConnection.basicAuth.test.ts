@@ -45,6 +45,16 @@ describe('an SSE stream with a stored Basic Auth credential', () => {
 		expect(credentials).toBe('include');
 	});
 
+	it.each(['pässword', 'пароль-€-🔑'])('sends the password %s as UTF-8, as axios does', (password) => {
+		authStore.flagForBasicAuth(ID, { username: 'admin', password, url: AT });
+
+		const sent = resolveInstanceConnection({ id: ID }).headers.Authorization.replace('Basic ', '');
+
+		expect(new TextDecoder().decode(Uint8Array.from(atob(sent), (char) => char.charCodeAt(0)))).toBe(
+			`admin:${password}`,
+		);
+	});
+
 	it('sends one stored before its URL was recorded to any URL', () => {
 		authStore.flagForBasicAuth(ID, credential);
 

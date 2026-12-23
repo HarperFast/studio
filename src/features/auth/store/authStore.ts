@@ -99,7 +99,7 @@ class AuthStore {
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly signInSweeps = new Map<EntityIds, number>();
 	private readonly signInRechecks = new Set<EntityIds>();
-	private readonly passwordChanges = new Set<EntityIds>();
+	private readonly passwordChanges = new Map<EntityIds, Promise<void>>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
@@ -805,7 +805,6 @@ class AuthStore {
 		return value ? JSON.parse(atob(value)) : undefined;
 	}
 
-	/** `sent`, with the password its user has since changed to. Never throws: a client goes on with what it was built with. */
 	public withCurrentPassword(
 		id: EntityIds,
 		url: string | undefined,
@@ -815,20 +814,22 @@ class AuthStore {
 			const stored = this.basicAuthFor(id, url, { unscoped: 'send' });
 			return stored?.username === sent.username ? stored : sent;
 		} catch {
+			// An unreadable credential must not stop the request.
 			return sent;
 		}
 	}
 
-	/**
-	 * Runs `change`, which sets `username`'s password on the instance at `url`, and keeps a sign-in there that sends the
-	 * old one, by storing the new one in its place.
-	 */
 	public async changePassword<T>(
 		id: EntityIds,
 		url: string | undefined,
 		{ username, password }: { username: string; password: string },
 		change: () => Promise<T>,
 	): Promise<T> {
+		// One at a time: Harper refuses the old password as soon as it applies a change, before the answer that stores the
+		// new one.
+		while (this.passwordChanges.has(id)) {
+			await this.passwordChanges.get(id);
+		}
 		const key = this.basicAuthKeyPrefix + id;
 		let signedInWith: string | null = null;
 		let isOwn = false;
@@ -841,7 +842,8 @@ class AuthStore {
 		if (!isOwn) {
 			return change();
 		}
-		this.passwordChanges.add(id);
+		let settle = () => {};
+		this.passwordChanges.set(id, new Promise((resolve) => (settle = resolve)));
 		try {
 			const result = await change();
 			try {
@@ -856,6 +858,7 @@ class AuthStore {
 			return result;
 		} finally {
 			this.passwordChanges.delete(id);
+			settle();
 		}
 	}
 
@@ -933,7 +936,7 @@ class AuthStore {
 
 	/**
 	 * For a 401 to a client on a direct sign-in, built at `signInRevision`. It may be about that one operation
-	 * (DESIGN.md), so the sign-in ends only when asking who is signed in is refused too. Never rejects.
+	 * (DESIGN.md), so the sign-in ends only when asking who is signed in is refused too.
 	 */
 	public async recheckSignIn(id: EntityIds, instanceClient: AxiosInstance, signInRevision: number): Promise<void> {
 		if (
@@ -971,29 +974,26 @@ class AuthStore {
 			} else {
 				this.forgetReplacedSignIn(id);
 			}
-		} catch (error) {
-			console.debug('Could not recheck a sign-in', error instanceof Error ? error.message : error);
 		} finally {
 			this.signInRechecks.delete(id);
 		}
 	}
 
-	/** Whether storage still holds the sign-in whose requests send `auth`, rather than one another tab made since. */
 	private isStoredSignIn(id: EntityIds, auth: { username: string; password: string } | undefined): boolean {
-		const marker = this.readStoredItem(signInMarkerKey(id));
-		if ((marker && marker !== this.potentiallyAuthenticated[id]) || this.checkForFabricConnect(id)) {
-			return false;
-		}
 		try {
+			const marker = this.readStoredItem(signInMarkerKey(id));
+			if ((marker && marker !== this.potentiallyAuthenticated[id]) || this.checkForFabricConnect(id)) {
+				return false;
+			}
 			const stored = this.checkForBasicAuth(id);
 			return stored?.username === auth?.username && stored?.password === auth?.password;
 		} catch {
-			// Unreadable, so no tab's. Signing out removes it.
+			// Unreadable, so no tab can use it. Signing out removes it.
 			return true;
 		}
 	}
 
-	/** Ends this tab's sign-in only. The stored one is another tab's, and the instance guard checks it as on a page load. */
+	/** Leaves the stored sign-in, which is another tab's, for the instance guard to check as on a page load. */
 	private forgetReplacedSignIn(id: EntityIds): void {
 		const marker = this.readStoredItem(signInMarkerKey(id));
 		if (marker) {

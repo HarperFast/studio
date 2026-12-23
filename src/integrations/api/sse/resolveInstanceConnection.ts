@@ -1,6 +1,7 @@
 import { apiClient } from '@/config/apiClient';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
+import { utf8ToBase64 } from '@/lib/utf8ToBase64';
 
 export interface ResolveInstanceConnectionParams {
 	id?: EntityIds;
@@ -91,9 +92,8 @@ export function resolveInstanceConnection({
 	if (operationToken) {
 		headers.Authorization = `Bearer ${operationToken}`;
 	} else if (sendableBasicAuth && !fabricConnect) {
-		// btoa is Latin1-only; Harper credentials are ASCII in practice. axios handles
-		// UTF-8 internally — if non-ASCII creds ever surface, encode via TextEncoder here.
-		headers.Authorization = `Basic ${btoa(`${sendableBasicAuth.username}:${sendableBasicAuth.password}`)}`;
+		// As UTF-8, like axios.
+		headers.Authorization = `Basic ${utf8ToBase64(`${sendableBasicAuth.username}:${sendableBasicAuth.password}`)}`;
 	}
 
 	return {
