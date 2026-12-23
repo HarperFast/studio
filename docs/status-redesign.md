@@ -48,7 +48,7 @@ Series colors use analytics-viz's stable node/type palettes (`lib/nodeColors.ts`
 ## Reliability + Performance
 
 - **Error isolation:** every panel is wrapped in `PanelErrorBoundary` with a `resetKey` keyed to the time-range stamp, so changing the window automatically retries panels that errored on stale data.
-- **Refetch discipline:** `staleTime = refreshInterval`, `refetchOnWindowFocus: false`, `refetchOnReconnect: false`, `placeholderData: keepPreviousData`. Concurrent specs in one tab are jittered by 0–500 ms.
+- **Refetch discipline:** a window is a fixed snapshot in every panel's query key, so `staleTime: Infinity`, `refetchOnWindowFocus: false` and `refetchOnReconnect: false`; refresh slides the window to a new key instead of refetching. While a new window loads, a panel keeps the previous window's rows unless the new window is more than twice as wide, and then shows its loading skeleton (`hooks/useAnalyticsRecords.ts`).
 - **Aggregator safety:** `Math.max/min` on per-bucket samples uses a reducer instead of argument spread (the spread form `RangeError`s past ~125 k values on V8).
 - **PNG export:** `lib/chartExport.ts` captures only the chart body (not the title-bar action buttons) via `html-to-image`; backgrounds are resolved by walking up the DOM so dark-mode panels export as dark, not white.
 

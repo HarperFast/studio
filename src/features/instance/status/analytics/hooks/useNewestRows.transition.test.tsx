@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
-// Window rows keep the previous window's data while the next one loads
-// (keepPreviousData). Switching from 7 d at 1 h to 1 h at 1 min, the rows still
+// Window rows keep the previous window's data while a narrower one loads.
+// Switching from 7 d at 1 h to 1 h at 1 min, the rows still
 // on screen are 1 h buckets that folded 60 rows each; read as the new window's,
 // they would fetch raw rows the new window never needed.
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
