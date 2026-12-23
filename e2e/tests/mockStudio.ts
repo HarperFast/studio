@@ -12,11 +12,17 @@ export const cluster = {
 	instances: [{ id: 'ins-one', name: 'ins-one', status: 'RUNNING', version: '5.4.6' }],
 };
 
-const organization = { id: 'org-fixture', name: 'Fixture', subdomain: 'fixture', clusters: [cluster] };
+/** Central manager lists an organization's clusters without their instances. */
+export const organization = {
+	id: 'org-fixture',
+	name: 'Fixture',
+	subdomain: 'fixture',
+	clusters: [{ ...cluster, instances: undefined }],
+};
 
 export const clusterPath = `/#/${organization.id}/${cluster.id}`;
 
-async function mockApi(page: Page) {
+export async function mockApi(page: Page) {
 	const { origin } = new URL(test.info().project.use.baseURL!);
 	await page.route('**/*', route => {
 		if (['fetch', 'xhr'].includes(route.request().resourceType())) {
