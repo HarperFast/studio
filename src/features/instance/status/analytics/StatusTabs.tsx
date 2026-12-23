@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { JobsTab } from '../jobs/JobsTab';
+import { ShardOwnershipCard } from '../sharding/ShardOwnershipCard';
 import { type StatusSearch, type StatusTabId, validateStatusSearch } from '../statusSearch';
 import { AnalyticsOnboardingHint } from './components/AnalyticsOnboardingHint';
 import { TimeRangePicker } from './components/TimeRangePicker';
@@ -309,6 +310,8 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 				</TabsContent>
 				<TabsContent value="replication">
 					{chartBody(<ReplicationTab />)}
+					{/* Outside chartBody: it reads cluster_status, not get_analytics, and the time picker doesn't apply to it. */}
+					<ShardOwnershipCard instanceParams={instanceParams} className="mt-4" />
 				</TabsContent>
 				<TabsContent value="storage">
 					{chartBody(<StorageTab />)}
