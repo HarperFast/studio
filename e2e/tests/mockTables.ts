@@ -38,15 +38,18 @@ const attributesOf = ({ attributes, rows }: Table): Attribute[] => [
 
 const declares = (table: Table, name: string) => attributesOf(table).some(({ attribute }) => attribute === name);
 
-/** Only `'*'` brings the properties that a record has and its table doesn't declare. */
+/** An attribute that a record lacks reads as null. Only `'*'` brings the properties that its table doesn't declare. */
 function read(table: Table, rows: Row[], get_attributes: string[], searched = '*') {
 	const unknown = [searched, ...get_attributes].find(name => name !== '*' && !declares(table, name));
 	if (unknown) {
 		return new Refusal(400, `unknown attribute '${unknown}'`);
 	}
-	return get_attributes.includes('*')
-		? rows
-		: rows.map(row => Object.fromEntries(get_attributes.map(name => [name, row[name] ?? null])));
+	const everything = get_attributes.includes('*');
+	const names = everything ? attributesOf(table).map(({ attribute }) => attribute) : get_attributes;
+	return rows.map(row => ({
+		...Object.fromEntries(names.map(name => [name, row[name] ?? null])),
+		...(everything && row),
+	}));
 }
 
 /** What Harper 5.4.6 answers for `databases`, each holding tables by name. A write changes the tables passed in. */
