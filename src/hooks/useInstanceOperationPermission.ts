@@ -4,8 +4,7 @@ import { useInstanceAuth } from '@/hooks/useAuth';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { useQuery } from '@tanstack/react-query';
 
-/** `undefined` while the answer is loading, for a caller that must wait rather than deny. */
-export function useInstanceOperationAccess(operation: string): boolean | undefined {
+function useCheckInstanceOperation(): (operation: string) => boolean | undefined {
 	const instanceParams = useInstanceClientIdParams();
 	const { user } = useInstanceAuth(instanceParams.entityId);
 	const registrationInfo = useQuery(getRegistrationInfoQueryOptions(instanceParams));
@@ -14,10 +13,22 @@ export function useInstanceOperationAccess(operation: string): boolean | undefin
 		: registrationInfo.isError
 		? null
 		: undefined;
-	return checkInstanceOperationAllowed(user?.role?.permission, operation, version);
+	return (operation) => checkInstanceOperationAllowed(user?.role?.permission, operation, version);
 }
 
-/** False until the operation is known to be allowed, so it is safe as a query's `enabled`. */
+/** `undefined` while the answer is loading, for a caller that must wait rather than deny. */
+export function useInstanceOperationAccess(operation: string): boolean | undefined {
+	const checkOperation = useCheckInstanceOperation();
+	return checkOperation(operation);
+}
+
+/** False until every operation is known to be allowed, so it is safe as a query's `enabled`. */
+export function useInstanceOperationsPermission(operations: readonly string[]): boolean {
+	const checkOperation = useCheckInstanceOperation();
+	return operations.every((operation) => checkOperation(operation) === true);
+}
+
+/** {@link useInstanceOperationsPermission} for a single operation. */
 export function useInstanceOperationPermission(operation: string): boolean {
-	return useInstanceOperationAccess(operation) === true;
+	return useInstanceOperationsPermission([operation]);
 }
