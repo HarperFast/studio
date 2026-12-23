@@ -1,0 +1,22 @@
+import { expect, type Locator } from '@playwright/test';
+
+/** The Monaco editor inside `scope`. Its text is spread over positioned lines, so assert on it with `toContainText`. */
+export function monacoEditor(scope: Locator) {
+	return scope.locator('.monaco-editor').first();
+}
+
+/** Replaces everything a Monaco editor holds by pasting: typed text would gain the brackets Monaco closes by itself. */
+export async function replaceEditorText(editor: Locator, text: string) {
+	const { keyboard } = editor.page();
+	await editor.click();
+	// Never Meta: Monaco reads the platform from the user agent, which the config pins to Windows on every host.
+	await keyboard.press('Control+A');
+	await keyboard.press('Delete');
+	await expect(editor.locator('.view-lines')).toHaveText('');
+	await editor.getByRole('textbox').evaluate((element, pasted) => {
+		const clipboardData = new DataTransfer();
+		clipboardData.setData('text/plain', pasted);
+		element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+	}, text);
+	await expect(editor).toContainText(text.split('\n')[0].trim());
+}
