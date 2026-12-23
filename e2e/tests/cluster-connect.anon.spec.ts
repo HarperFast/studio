@@ -15,8 +15,11 @@ test('every visit to a cluster page connects through Fabric Connect, then reads 
 	// The token opens the cluster to whoever holds it, so a reload fetches another instead of finding it stored.
 	const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
 	expect(stored).not.toMatch(/fixture-(operation|refresh)-token/);
+	const connections = () => server.sentFor('create_authentication_tokens').length;
+	const before = connections();
 	await page.reload();
 	await expect(userCell(page, 'cloud-admin')).toBeVisible();
+	expect(connections()).toBeGreaterThan(before);
 	for (const read of server.sentFor('list_users')) {
 		expect(read).toMatchObject({ to: 'production', authorization: 'Bearer fixture-operation-token' });
 	}

@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, Refusal } from './mockStudio';
+import {
+	clusterPath,
+	connectToCluster,
+	mockSignedInStudio,
+	type Operation,
+	readOperation,
+	Refusal,
+} from './mockStudio';
 
 const KEPT = 'a1a1a1a1-0000-4000-8000-000000000001';
 const LIVE = 'b2b2b2b2-0000-4000-8000-000000000002';
@@ -59,7 +66,7 @@ test('a roll back makes the earlier release live on every node, and closing and 
 	});
 	const activations: Operation[] = [];
 	await page.route('**/fixture-operations/**', route => {
-		const operation = route.request().postDataJSON();
+		const operation = readOperation(route.request());
 		if (operation.operation !== 'deploy_component') {
 			return route.fallback();
 		}
@@ -86,7 +93,6 @@ test('a roll back makes the earlier release live on every node, and closing and 
 	await expect(releasePage).toContainText('Live on node-a.example.test.');
 	await expect(activating).toBeDisabled();
 
-	// The job Harper started for the other node ends.
 	nodes['node-b.example.test'] = { live: KEPT, kept: LIVE };
 	records[0] = activation('success');
 	job = {

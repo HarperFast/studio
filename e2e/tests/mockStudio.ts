@@ -38,7 +38,7 @@ export async function mockSignedInStudio(page: Page) {
 	await rememberAppSignIn(page);
 	// Only a dev build has the extensions prototype: demo pages in the section bar, and a panel that covers controls.
 	await page.addInitScript(() => {
-		localStorage.setItem('Studio:ExtensionsPrototype', JSON.stringify({ enabled: false }));
+		localStorage.setItem('Studio:ExtensionsPrototype', JSON.stringify({ enabled: false, panelOpen: false }));
 	});
 	await mockApi(page);
 	await page.route(

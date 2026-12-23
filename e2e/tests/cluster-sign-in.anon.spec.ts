@@ -21,13 +21,14 @@ test("a member who can't use Fabric Connect signs in with the cluster's own pass
 	await page.getByRole('button', { name: 'Sign In' }).click();
 	const ownRow = page.getByRole('cell', { name: 'casey', exact: true });
 	await expect(ownRow).toBeVisible();
+
+	await page.reload();
+	await expect(ownRow).toBeVisible();
+	// The session cookie is all it takes: no token from Fabric Connect, and no password kept or sent again.
+	expect(server.sent.filter(({ to, authorization }) => to !== 'production' || authorization)).toEqual([]);
 	expect(server.sentFor('login')).toEqual(['wrong-password', 'fixture-password'].map((password) => ({
 		to: 'production',
 		operation: { operation: 'login', username: 'casey', password },
 	})));
-
-	await page.reload();
-	await expect(ownRow).toBeVisible();
-	// The session cookie is all it takes: no token from Fabric Connect, and no stored password.
-	expect(server.sent.filter(({ to, authorization }) => to !== 'production' || authorization)).toEqual([]);
+	expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('fixture-password');
 });

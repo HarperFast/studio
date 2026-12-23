@@ -15,17 +15,16 @@ async function mockNewCluster(page: Page) {
 		resetPassword: true,
 		instances: [{ ...first, tempPassword: users.HDB_ADMIN }, second],
 	};
-	/** Whom the cluster had left each time central manager was told that setup is over. */
-	const finishedWith: string[][] = [];
+	const usersLeftWhenFinished: string[][] = [];
 	await page.route('**/ResetPasswordUpdater/clu-fixture', route => {
 		if (route.request().method() !== 'PATCH') {
 			return route.fallback();
 		}
-		finishedWith.push(Object.keys(users));
+		usersLeftWhenFinished.push(Object.keys(users));
 		server.cluster = { ...server.cluster, resetPassword: false };
 		return route.fulfill({ status: 204 });
 	});
-	return { server, finishedWith };
+	return { server, usersLeftWhenFinished };
 }
 
 async function createAdmin(page: Page) {
@@ -37,7 +36,7 @@ async function createAdmin(page: Page) {
 test.beforeEach(({ page }) => mockSignedInStudio(page));
 
 test('finishing setup replaces the setup account with your own, and opens the cluster signed in', async ({ page }) => {
-	const { server, finishedWith } = await mockNewCluster(page);
+	const { server, usersLeftWhenFinished } = await mockNewCluster(page);
 	const ready = server.cluster;
 	const [first, second] = ready.instances;
 	server.cluster = { ...ready, status: 'PROVISIONING', instances: [first, { ...second, status: 'CLONING' }] };
@@ -60,11 +59,11 @@ test('finishing setup replaces the setup account with your own, and opens the cl
 		{ operation: 'login', ...own },
 		{ operation: 'drop_user', username: 'HDB_ADMIN' },
 	].map((operation) => ({ to: 'production', operation })));
-	expect(finishedWith).toEqual([[account.email]]);
+	expect(usersLeftWhenFinished).toEqual([[account.email]]);
 });
 
 test('setup that fails at its last step finishes on a second try, with the admin it already created', async ({ page }) => {
-	const { server, finishedWith } = await mockNewCluster(page);
+	const { server, usersLeftWhenFinished } = await mockNewCluster(page);
 	const title = 'Transaction was aborted while its commit was waiting on pre-commit work';
 	await page.route(
 		'**/ResetPasswordUpdater/clu-fixture',
@@ -79,5 +78,5 @@ test('setup that fails at its last step finishes on a second try, with the admin
 	await createAdmin(page);
 	await expect(page.getByText('Signed in directly')).toBeVisible();
 	expect(server.sentFor('add_user')).toHaveLength(1);
-	expect(finishedWith).toEqual([[account.email]]);
+	expect(usersLeftWhenFinished).toEqual([[account.email]]);
 });

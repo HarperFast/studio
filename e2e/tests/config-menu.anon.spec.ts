@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { cluster, clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { cluster, clusterPath, connectToCluster, mockSignedInStudio, readOperation } from './mockStudio';
 
 const noDeployments = { list_deployments: { deployments: [], total: 0 } };
 
@@ -72,7 +72,7 @@ test('a role allowed only deployments lands on them from a link to another page,
 	await page.route(
 		'**/fixture-operations/**',
 		route =>
-			operations.includes(route.request().postDataJSON().operation) ? route.fallback() : route.fulfill({
+			operations.includes(readOperation(route.request()).operation) ? route.fallback() : route.fulfill({
 				status: 403,
 				json: { error: 'This operation is not authorized due to role restrictions and/or invalid database items' },
 			}),

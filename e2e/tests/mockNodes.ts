@@ -29,8 +29,11 @@ export async function connectToNodes(page: Page, answers: Record<string, Answer>
 	await page.route(proxy, route => {
 		const operation = readOperation(route.request());
 		const [, id] = route.request().url().match(proxy)!;
-		// Central manager asks the first running node on behalf of the cluster.
-		const node = nodes.find((known) => known.id === id) ?? nodes[0];
+		// Central manager goes by recorded status, so for the cluster it asks the first node even while that one restarts.
+		const node = id === cluster.id ? nodes[0] : nodes.find((known) => known.id === id);
+		if (!node) {
+			return route.fallback();
+		}
 		sent.push({ to: id === cluster.id ? 'cluster' : node.name, ...operation });
 		if (down.has(node.name)) {
 			return route.fulfill({ status: 500, json: `connect ECONNREFUSED /harper/server-links/${node.id}` });

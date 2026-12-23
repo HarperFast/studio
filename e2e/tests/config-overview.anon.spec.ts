@@ -32,8 +32,7 @@ async function connectToRestartableNodes(page: Page) {
 		down,
 		skipUntil,
 		writes: () => sent.filter(({ operation }) => ['set_configuration', 'restart'].includes(operation)),
-		/** Studio asks `node` whether it is back, hears nothing, and asks again. */
-		waitsFor: (node: string) => {
+		keepsAsking: (node: string) => {
 			const asked = () => sent.filter(({ to, operation }) => to === node && operation === 'user_info').length;
 			const before = asked();
 			return skipUntil(() => expect(asked()).toBeGreaterThan(before + 1));
@@ -61,7 +60,7 @@ test('a changed setting restarts one node first, and reaches the other only once
 	const change = { operation: 'set_configuration', logging_rotation_interval: '6H' };
 	const first = [{ to: 'node-b', ...change }, restartOf('node-b')];
 	await expect.poll(nodes.writes).toEqual(first);
-	await nodes.waitsFor('node-b');
+	await nodes.keepsAsking('node-b');
 	expect(nodes.writes()).toEqual(first);
 
 	nodes.down.delete('node-b');
@@ -79,7 +78,7 @@ test('Restart takes down one node at a time, the next only once the last is back
 	const restart = page.getByRole('button', { name: 'Restart', exact: true });
 	await restart.click();
 	await expect.poll(nodes.writes).toEqual([restartOf('node-b')]);
-	await nodes.waitsFor('node-b');
+	await nodes.keepsAsking('node-b');
 	expect(nodes.writes()).toEqual([restartOf('node-b')]);
 	await expect(restart).toBeDisabled();
 
@@ -98,7 +97,7 @@ test('Cancel lets the node that is down come back, and leaves the next one runni
 	await expect.poll(nodes.writes).toEqual([restartOf('node-b')]);
 	const progress = page.locator('[data-sonner-toast]').filter({ hasText: 'Restarting Instance 1 of 2' });
 	await progress.getByRole('button', { name: 'Cancel' }).click();
-	await nodes.waitsFor('node-b');
+	await nodes.keepsAsking('node-b');
 
 	nodes.down.delete('node-b');
 	const cancelled = page.getByText('The restart was partially cancelled.');

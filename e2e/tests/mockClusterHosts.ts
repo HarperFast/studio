@@ -37,13 +37,11 @@ type Sent = { to: string; operation: Operation; authorization?: string };
  */
 export async function mockClusterHosts(
 	page: Page,
-	{ reachable = true, signedIn = false, users = { 'cloud-admin': 'fixture-password' }, answers = {} }: {
+	{ reachable = true, signedIn = false, users = { 'cloud-admin': 'fixture-password' } }: {
 		reachable?: boolean;
-		/** Signed in directly to the cluster and to both nodes, on an earlier visit. */
 		signedIn?: boolean;
 		/** Passwords by username; every user is a super user. */
 		users?: Record<string, string>;
-		answers?: Record<string, Answer>;
 	} = {},
 ) {
 	/** Who is signed in, by the session that the browser's cookie names: one at each host. */
@@ -53,6 +51,7 @@ export async function mockClusterHosts(
 		token: 'fixture-operation-token',
 		sent: [] as Sent[],
 		sentFor: (...names: string[]) => server.sent.filter(({ operation }) => names.includes(operation.operation)),
+		openSessions: () => [...sessions.keys()],
 	};
 	const known: Record<string, Answer> = {
 		registration_info: { version: '5.4.6' },
@@ -74,7 +73,6 @@ export async function mockClusterHosts(
 			delete users[String(username)];
 			return { message: `${username} successfully deleted` };
 		},
-		...answers,
 	};
 
 	const answerAs = async (username: string, operation: Operation) => {
@@ -85,7 +83,7 @@ export async function mockClusterHosts(
 		return typeof answer === 'function' ? await answer(operation) : answer;
 	};
 	const answerDirectly = (host: string, operation: Operation, { authorization, cookie }: Record<string, string>) => {
-		const session = cookie?.split('hdb-session=')[1] ?? '';
+		const session = cookie?.match(/(?:^|;\s*)hdb-session=([^;]*)/)?.[1] ?? '';
 		if (operation.operation === 'login') {
 			const username = String(operation.username);
 			if (users[username] !== operation.password) {
@@ -160,7 +158,7 @@ export async function mockClusterHosts(
 		if (!operation) {
 			return route.fulfill({ contentType: 'text/plain', body: 'Harper is running.' });
 		}
-		const answer = await answerDirectly(to, operation, request.headers());
+		const answer = await answerDirectly(to, operation, await request.allHeaders());
 		const signsIn = operation.operation === 'login' && !(answer instanceof Refusal);
 		await fulfill(
 			route,

@@ -8,7 +8,7 @@ const embedder = { backend: 'openai', model: 'embed-1', apiKey: 'fixture-key-3' 
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
 
-test('changing one AI model reaches every node, and keeps the other models and saved keys each one holds', async ({ page }) => {
+test('changing one AI model reaches every node, and keeps the other models each one holds, with their saved keys', async ({ page }) => {
 	const models: Record<string, unknown> = {
 		'node-a': { generative: { default: writer('writer-1'), drafts } },
 		'node-b': { generative: { default: writer('writer-1') }, embedding: { default: embedder } },

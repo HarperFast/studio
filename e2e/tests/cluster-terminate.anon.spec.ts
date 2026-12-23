@@ -42,11 +42,7 @@ test('terminating a cluster waits for its exact name, then leaves it on the list
 	await expect(page.getByText('Terminating', { exact: true })).toBeVisible();
 	expect(deletes).toBe(1);
 	// Its hosts keep answering until they are torn down, so each is signed out of.
-	await expect.poll(() => server.sentFor('logout').map(({ to }) => to).sort()).toEqual([
-		'node-a',
-		'node-b',
-		'production',
-	]);
+	await expect.poll(server.openSessions).toEqual([]);
 });
 
 test('a refused termination says why, and leaves the cluster open and signed in', async ({ page }) => {
