@@ -231,10 +231,11 @@ export function DownloadApplicationModal() {
 				});
 				return;
 			}
-			if (!(error instanceof SignInChangedError)) {
+			const filled = error instanceof FileFilledError;
+			if (!filled && !(error instanceof SignInChangedError)) {
 				console.error('[harper] failed to download application archive', error);
 			}
-			toast.error(`Could not download ${project}: ${messageOf(error)}`, {
+			toast.error(`Could not ${filled ? `save ${file?.name}` : `download ${project}`}: ${messageOf(error)}`, {
 				id: toastId,
 				...emptyFileNote(file, error),
 			});

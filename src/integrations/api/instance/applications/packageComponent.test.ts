@@ -325,6 +325,19 @@ describe('downloadComponentArchive', () => {
 		expect(archive.cancel).toHaveBeenCalled();
 	});
 
+	it('leaves a file alone that another download filled while this one arrived', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('gzip-bytes', { headers: { 'content-type': 'application/gzip' } })),
+		);
+		const { file, getFile, sink } = pickedFile();
+		getFile.mockResolvedValueOnce(new File([], 'web.tar.gz')).mockResolvedValue(new File(['newer'], 'web.tar.gz'));
+
+		await expect(downloadComponentArchive({ ...args, file })).rejects.toBeInstanceOf(FileFilledError);
+		expect(sink.close).not.toHaveBeenCalled();
+		expect(sink.abort).toHaveBeenCalled();
+	});
+
 	it('times out a silence, not a download that keeps arriving', async () => {
 		vi.useFakeTimers();
 		try {

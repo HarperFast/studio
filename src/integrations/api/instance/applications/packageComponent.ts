@@ -379,7 +379,15 @@ export async function downloadComponentArchive({
 			await body.cancel().catch(() => {});
 			throw error;
 		}
-		await body.pipeTo(writable);
+		await body.pipeTo(writable, { preventClose: true });
+		try {
+			// The file changes only on close, and a long transfer leaves time for another download to have filled it.
+			await assertStillEmpty(file);
+			await writable.close();
+		} catch (error) {
+			await writable.abort().catch(() => {});
+			throw error;
+		}
 		return undefined;
 	} finally {
 		idle.cleanup();

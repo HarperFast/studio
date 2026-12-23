@@ -11,7 +11,11 @@ import { authStore, EntityIds } from '@/features/auth/store/authStore';
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { EditorViewContext, EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
-import { ArchiveNotStreamedError, SignInChangedError } from '@/integrations/api/instance/applications/packageComponent';
+import {
+	ArchiveNotStreamedError,
+	FileFilledError,
+	SignInChangedError,
+} from '@/integrations/api/instance/applications/packageComponent';
 import { HarperRefusalError } from '@/integrations/api/readResponseRefusal';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
 import { mutationErrorHandler } from '@/react-query/queryClient';
@@ -570,6 +574,23 @@ describe('DownloadApplicationModal transport', () => {
 				{ id: 'toast-1' },
 			)
 		);
+	});
+
+	it('names the file, and reports no app error, when another download filled it during a streamed one', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		harperVersion = '5.4.2';
+		offerSavePicker();
+		mocks.downloadComponentArchive.mockRejectedValue(new FileFilledError());
+		mount([file('index.js', 1_000)]);
+		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				'Could not save my-app.tar.gz: it is no longer empty, so it was left as it is.',
+				{ id: 'toast-1' },
+			)
+		);
+		expect(logged).not.toHaveBeenCalled();
 	});
 
 	it('leaves a file alone that a later download has filled since the warning', async () => {
