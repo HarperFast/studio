@@ -87,6 +87,18 @@ test('passwords that differ are not sent', async ({ page }) => {
 	expect(writes(operations)).toEqual([]);
 });
 
+test('a new password is sent, and the role stays', async ({ page }) => {
+	const operations = await connectToCluster(page, userStore([user('admin', superUser), user('casey')]));
+	const dialog = await openUser(page, 'casey');
+	await dialog.getByLabel('Change Password').fill('another-fixture-password');
+	await dialog.getByLabel('Confirm Password').fill('another-fixture-password');
+	await dialog.getByRole('button', { name: 'Save Changes' }).click();
+	await expect(page.locator('[data-sonner-toast]')).toContainText('User edited successfully!');
+	expect(writes(operations)).toEqual([
+		{ operation: 'alter_user', username: 'casey', role: 'support', password: 'another-fixture-password' },
+	]);
+});
+
 test('changing a role leaves the password and the active flag alone', async ({ page }) => {
 	const operations = await connectToCluster(page, userStore([user('admin', superUser), user('casey')]));
 	const dialog = await openUser(page, 'casey');

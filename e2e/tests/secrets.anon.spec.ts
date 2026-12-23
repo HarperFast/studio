@@ -28,7 +28,7 @@ function readEnvelope(envelope: unknown): Record<'kid' | 'k' | 'iv' | 'ct' | 'ta
 	return JSON.parse(Buffer.from(String(envelope).replace('enc:v1:', ''), 'base64url').toString());
 }
 
-type StoredSecret = { name: string; grants: string[]; kid: string };
+type StoredSecret = { name: string; grants: string[]; kid: string; processEnv?: boolean };
 
 /** Harper's secret operations over `stored`, which refuse a value sealed for any key but `key`. */
 function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
@@ -51,7 +51,7 @@ function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 				...secret,
 			})),
 		}),
-		set_secret: ({ name, envelope, grants }: Operation) => {
+		set_secret: ({ name, envelope, grants, processEnv }: Operation) => {
 			const { kid } = readEnvelope(envelope);
 			if (kid !== key.fingerprint) {
 				return new Refusal(
@@ -59,8 +59,13 @@ function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 					`Secret envelope kid '${kid}' does not match this cluster's secrets key (expected '${key.fingerprint}'; fetch it via get_secrets_public_key)`,
 				);
 			}
-			stored.push({ name: String(name), grants: grants as string[] ?? [], kid });
-			return { name, kid, created: true };
+			const replaced = find(name);
+			if (replaced) {
+				Object.assign(replaced, { kid, processEnv });
+			} else {
+				stored.push({ name: String(name), grants: grants as string[] ?? [], kid });
+			}
+			return { name, kid, created: !replaced };
 		},
 		grant_secret: ({ name, component }: Operation) => {
 			find(name).grants.push(String(component));
@@ -148,6 +153,25 @@ test('a refused secret keeps the dialog and what was typed', async ({ page }) =>
 	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'not authorized' }).first()).toBeVisible();
 	await expect(dialog.getByLabel('Key')).toHaveValue('PAYMENTS_TOKEN');
 	await expect(dialog.getByLabel('Value')).toHaveValue('fixture-value');
+});
+
+test("replacing a secret's value keeps how applications read it", async ({ page }) => {
+	const key = clusterKey();
+	await custodianAnswers(page, () => ({ json: key.answer }));
+	const operations = await connectToCluster(
+		page,
+		secretStore(key, [{ name: 'PAYMENTS_TOKEN', grants: [], kid: key.fingerprint, processEnv: true }]),
+	);
+	await page.goto(`${clusterPath}/config/secrets`);
+	await cell(page, 'PAYMENTS_TOKEN').click();
+	const dialog = page.getByRole('dialog', { name: 'PAYMENTS_TOKEN' });
+	await dialog.getByLabel('New value').fill('another fixture value');
+	await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+	await expect(dialog).toBeHidden();
+	const [{ envelope, ...request }] = sent(operations, 'set_secret');
+	expect(request).toEqual({ operation: 'set_secret', name: 'PAYMENTS_TOKEN', processEnv: true });
+	expect(key.open(envelope)).toBe('another fixture value');
 });
 
 test('granting and revoking an application apply at once, without a new value', async ({ page }) => {
