@@ -373,7 +373,6 @@ function refusedBeforeStarting(error: unknown): boolean {
 	return status !== undefined && status >= 400 && status < 500;
 }
 
-// rejectReplicationFailures rejects with a string.
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }

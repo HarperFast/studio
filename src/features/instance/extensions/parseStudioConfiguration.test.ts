@@ -123,6 +123,35 @@ describe('parseStudioConfiguration', () => {
 		expect(parsePage({ application: 'a b' }).application).toBeUndefined();
 	});
 
+	it('ignores an application the component does not start with, keeping the page', () => {
+		const applicationOf = (component: string, application: string) => parsePage({ component, application }).application;
+		expect(applicationOf('alpha', 'shop')).toBeUndefined();
+		expect(applicationOf('shopfront.cache', 'shop')).toBeUndefined();
+		expect(applicationOf('shop', 'shop')).toBe('shop');
+	});
+
+	it('names the plugins between an app and the page, a nested plugin as its chain', () => {
+		expect(
+			parsePage({ component: 'shop.@harperfast/redirector', application: 'shop', plugins: ['@harperfast/redirector'] }),
+		)
+			.toMatchObject({ application: 'shop', plugins: ['@harperfast/redirector'] });
+		expect(parsePage({ component: 'shop.cache.v2.store', application: 'shop', plugins: ['cache.v2', 'store'] }).plugins)
+			.toEqual(['cache.v2', 'store']);
+	});
+
+	it('leaves out plugins that would name a plugin the key does not, keeping the page', () => {
+		const pluginsOf = (overrides: Record<string, unknown>) =>
+			parsePage({ component: 'shop.redirector', application: 'shop', ...overrides }).plugins;
+		expect(pluginsOf({ plugins: ['prerender'] })).toBeUndefined();
+		expect(pluginsOf({ plugins: ['redirector'], application: undefined })).toBeUndefined();
+		expect(pluginsOf({ plugins: 'redirector' })).toBeUndefined();
+		expect(pluginsOf({ plugins: [] })).toBeUndefined();
+		expect(pluginsOf({ plugins: ['redirector', ''], component: 'shop.redirector.' })).toBeUndefined();
+		expect(pluginsOf({ plugins: [7] })).toBeUndefined();
+		expect(parsePage({ component: 'shop', application: 'shop', plugins: [] }).plugins).toBeUndefined();
+		expect(parsePage({ component: 'shop', application: 'shop' }).plugins).toBeUndefined();
+	});
+
 	it('drops a page whose key is longer than a navigation key may be', () => {
 		const component = `app.${'p'.repeat(121)}`; // 125 characters, so 'ab' makes a 128-character key
 		expect(parseStudioConfiguration({ pages: [page({ component, id: 'ab' })] }).pages).toHaveLength(1);

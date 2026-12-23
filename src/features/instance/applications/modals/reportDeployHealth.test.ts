@@ -5,6 +5,7 @@ vi.mock('sonner', () => ({ toast }));
 
 import { DeployComponentResult } from '@/integrations/api/instance/applications/deployComponentStream';
 import { DeployRolloutError } from '@/integrations/api/instance/applications/restartJob';
+import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import {
@@ -121,6 +122,21 @@ describe('reportDeployFailure', () => {
 	it('says any other failure failed', () => {
 		reportDeployFailure('web', new Error('404: no such deployment'), 'activate');
 		expect(toast.error).toHaveBeenCalledWith('Failed to activate web', { description: '404: no such deployment' });
+	});
+
+	it('names the peers a deploy failed to reach', async () => {
+		const failure = await Promise.resolve(rejectReplicationFailures({
+			data: {
+				message: 'Successfully deployed: web',
+				replicated: [{ node: 'node-2', reason: 'timed out', status: 'failed' }],
+			},
+		})).catch((error: unknown) => error);
+
+		reportDeployFailure('web', failure, 'redeploy');
+
+		expect(toast.error).toHaveBeenCalledWith('Failed to redeploy web', {
+			description: 'Failed to replicate to the peer node:\nnode-2: timed out',
+		});
 	});
 
 	it('never calls an activation that got no verdict failed', () => {

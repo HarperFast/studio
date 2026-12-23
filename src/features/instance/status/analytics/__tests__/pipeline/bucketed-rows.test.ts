@@ -10,6 +10,7 @@ import { placeBucketedRows } from '@/integrations/api/instance/status/getAnalyti
 import { describe, expect, it } from 'vitest';
 import { getPreset } from '../../context/timePresets';
 import { recomputeErrorRate } from '../../pipeline/derived/error-rate';
+import { isRateTransform } from '../../pipeline/downsample';
 import { specRegistry } from '../../pipeline/index';
 import { runPipeline } from '../../pipeline/pipeline';
 import { aggregateReplicationMatrix } from '../../pipeline/replication-latency';
@@ -78,9 +79,9 @@ describe('rows Harper bucketed', () => {
 });
 
 describe('placeBucketedRows', () => {
-	it('moves a bucketed row to its id and leaves the rest of it alone', () => {
+	it('moves a bucketed row to its id, stamps its bucket size, and leaves the rest of it alone', () => {
 		const row = { id: 2 * BUCKET, time: 3 * BUCKET - 1, node: 'a', connections: 7, bucketRows: 40 };
-		expect(placeBucketedRows([row], BUCKET)).toEqual([{ ...row, time: 2 * BUCKET }]);
+		expect(placeBucketedRows([row], BUCKET)).toEqual([{ ...row, time: 2 * BUCKET, bucketMs: BUCKET }]);
 	});
 
 	it('returns rows from a build that ignored bucket_ms untouched', () => {
@@ -161,14 +162,28 @@ describe('snapping to the reporting period', () => {
 });
 
 // A bucketed row's value is a mean over its rows, so summing a raw value over
-// time would read a whole bucket as one period. A rate divides that mean by the
-// period instead (still high for a series idle in part of the bucket: #2278).
+// time would read a whole bucket as one period. A rate takes the rows' total
+// over the time its point covers instead, each row adding its share of the
+// point's rate (ratePoints.ts) — so a rate has to sum.
 describe('specs that sum over time', () => {
 	const fieldsOf = (spec: MetricSpec): FieldSpec[] =>
 		spec.series.kind === 'field' ? spec.series.fields : [spec.series.field];
+	const specs = [...Object.values(specRegistry).map((entry) => entry.spec), ...KPI_TILES.map((tile) => tile.spec)];
+
+	it('sum every rate', () => {
+		const rates = specs.flatMap((spec) =>
+			fieldsOf(spec)
+				.filter((field) => isRateTransform(field.transform))
+				.map((field) => ({
+					name: `${spec.title}: ${field.label}`,
+					temporal: field.aggregator?.temporal ?? spec.aggregator.temporal,
+				}))
+		);
+		expect(rates.length).toBeGreaterThan(0);
+		expect(rates.filter((field) => field.temporal !== 'sum')).toEqual([]);
+	});
 
 	it('sum only rates', () => {
-		const specs = [...Object.values(specRegistry).map((entry) => entry.spec), ...KPI_TILES.map((tile) => tile.spec)];
 		const summed = specs.flatMap((spec) =>
 			fieldsOf(spec)
 				.filter((field) => (field.aggregator?.temporal ?? spec.aggregator.temporal) === 'sum')

@@ -22,6 +22,7 @@ import {
 	MAX_MARKDOWN_LENGTH,
 	type OperationSource,
 	type OperationTableSection,
+	pageApplication,
 	REFRESH_MAX_SECONDS,
 	REFRESH_MIN_SECONDS,
 	type ResolvedExtensionPage,
@@ -151,7 +152,7 @@ function parseNavigation(raw: unknown): { navigation?: Record<string, TabVisibil
 }
 
 const SUFFIXES: ((page: ResolvedExtensionPage) => string)[] = [
-	(page) => page.application ?? page.component,
+	pageApplication,
 	(page) => page.component,
 ];
 
@@ -206,12 +207,16 @@ function parsePage(raw: unknown, capabilities: ReadonlySet<string>): ResolvedExt
 	if (!name || (raw.placement !== 'tab' && raw.placement !== 'config')) {
 		return undefined;
 	}
+	const application = typeof raw.application === 'string' && NAVIGATION_KEY.test(raw.application)
+			&& (component === raw.application || component.startsWith(`${raw.application}.`))
+		? raw.application
+		: undefined;
+	const plugins = application === undefined ? undefined : parsePlugins(raw.plugins, application, component);
 	return {
 		key: `${component}.${id}`,
 		component,
-		...(typeof raw.application === 'string' && NAVIGATION_KEY.test(raw.application)
-			? { application: raw.application }
-			: {}),
+		...(application === undefined ? {} : { application }),
+		...(plugins ? { plugins } : {}),
 		id,
 		name,
 		icon: text(raw.icon, 64) ?? 'puzzle',
@@ -220,6 +225,17 @@ function parsePage(raw: unknown, capabilities: ReadonlySet<string>): ResolvedExt
 		access: parseAccess(raw.access),
 		content: parseContent(raw.content, capabilities),
 	};
+}
+
+/**
+ * Kept only when the app and the plugins spell out the component, as Harper builds it, so a page never
+ * names a plugin its key doesn't. `application` is held to the same rule, as the component's first part.
+ */
+function parsePlugins(raw: unknown, application: string, component: string): string[] | undefined {
+	const plugins = stringArray(raw);
+	return plugins?.length && plugins.every(Boolean) && [application, ...plugins].join('.') === component
+		? [...plugins]
+		: undefined;
 }
 
 function parseAccess(raw: unknown): ExtensionAccess | undefined {

@@ -51,22 +51,27 @@ vi.mock(
 vi.mock('@/features/clusters/components/ClusterProgress', () => ({ ClusterProgress: () => null }));
 vi.mock('@/components/ConfirmDeletionModal', () => ({
 	ConfirmDeletionModal: (
-		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted }: {
+		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted, confirmBlockedBy }: {
 			isModalOpen: boolean;
 			deletionConfirmed: () => void;
 			requireTypedName?: boolean;
 			nameOfThingBeingDeleted?: string;
+			confirmBlockedBy?: string;
 		},
 	) =>
 		isModalOpen
 			? (
-				<button
-					type="button"
-					data-typed-name={requireTypedName ? nameOfThingBeingDeleted : undefined}
-					onClick={deletionConfirmed}
-				>
-					Confirm terminate
-				</button>
+				<>
+					{confirmBlockedBy && <p>Blocked: {confirmBlockedBy}</p>}
+					<button
+						type="button"
+						data-typed-name={requireTypedName ? nameOfThingBeingDeleted : undefined}
+						disabled={!!confirmBlockedBy}
+						onClick={deletionConfirmed}
+					>
+						Confirm terminate
+					</button>
+				</>
 			)
 			: null,
 }));
@@ -166,6 +171,46 @@ describe('ClusterCard', () => {
 		fireEvent.click(screen.getByRole('menuitem', { name: action }));
 
 		expect(screen.getByRole('button', { name: 'Confirm terminate' }).dataset.typedName).toBe('Production');
+	});
+
+	it.each([
+		['Terminate', 'PROVISIONING', 'shared', 'Available once provisioning finishes.'],
+		['Terminate', 'UPDATING', 'shared', 'Available once the update finishes.'],
+		['Terminate', 'RESTARTING', 'shared', 'Available once the restart finishes.'],
+		['Remove', 'UPDATING', 'self-hosted', 'Available once the update finishes.'],
+	])('disables %s while the cluster is %s (%s), which central manager refuses, and says when it returns', (
+		action,
+		status,
+		planId,
+		reason,
+	) => {
+		render(<ClusterCard cluster={cluster({ status, plans: [{ planId, region: 'US East' }] })} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+
+		const item = screen.getByRole('menuitem', { name: action });
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+		expect(screen.getByText(reason)).toBeTruthy();
+		fireEvent.click(item);
+		expect(screen.queryByRole('button', { name: 'Confirm terminate', hidden: true })).toBeNull();
+	});
+
+	it('holds an already-open Terminate dialog once the cluster moves into a status central manager refuses', () => {
+		const { rerender } = render(<ClusterCard cluster={cluster()} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+		rerender(<ClusterCard cluster={cluster({ status: 'RESTARTING' })} />);
+
+		const confirm = screen.getByRole('button', { name: 'Confirm terminate' }) as HTMLButtonElement;
+		expect(confirm.disabled).toBe(true);
+		expect(screen.getByText('Blocked: Available once the restart finishes.')).toBeTruthy();
+	});
+
+	it('offers Terminate on a failed cluster, which central manager admits', () => {
+		render(<ClusterCard cluster={cluster({ status: 'FAILED' })} />);
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Cluster options' }), { button: 0, ctrlKey: false });
+
+		expect(screen.getByRole('menuitem', { name: 'Terminate' }).getAttribute('aria-disabled')).toBeNull();
+		expect(screen.queryByText(/^Available once/)).toBeNull();
 	});
 
 	it('leaves a right-click inside the delete dialog to the browser, not the card menu', () => {

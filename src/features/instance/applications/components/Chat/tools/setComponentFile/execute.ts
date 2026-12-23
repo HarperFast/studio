@@ -1,5 +1,6 @@
 import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite';
 import { plainPath } from '@/features/instance/applications/lib/plainPath';
+import { invalidateComponentSchemas, isSchemaFile } from '@/features/instance/databases/functions/schemaRelationships';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { emitToListeners } from '@/lib/events/listener';
 import { queryClient } from '@/react-query/queryClient';
@@ -24,7 +25,13 @@ export async function execute(
 				return { refusal };
 			}
 			assertSession();
-			const data: unknown = await setComponentFile({ ...instanceClientParams, file, project, payload, encoding });
+			const data: unknown = await setComponentFile({ ...instanceClientParams, file, project, payload, encoding })
+				.finally(() => {
+					// The assistant also runs on Browse, where no editor hears the reload below.
+					if (isSchemaFile(file)) {
+						void invalidateComponentSchemas(queryClient);
+					}
+				});
 			return { data };
 		});
 		if ('refusal' in written) {
