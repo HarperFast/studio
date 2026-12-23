@@ -1,8 +1,10 @@
+import { Loading } from '@/components/Loading';
 import { isLocalStudio } from '@/config/constants';
 import { OverallAppSignIn } from '@/features/auth/store/authStore';
 import { ClusterExpiryStrip } from '@/features/cluster/components/ClusterExpiryStrip';
 import { InstanceNavBar } from '@/features/instance/InstanceNavBar';
 import { RestartingNotice } from '@/features/restart/RestartingNotice';
+import { useInstanceAuth } from '@/hooks/useAuth';
 import { useChatPermission } from '@/hooks/usePermissions';
 import { publishHeightAs } from '@/lib/publishHeightAs';
 import { Outlet, useParams } from '@tanstack/react-router';
@@ -29,6 +31,14 @@ const publishNoticesHeight = publishHeightAs(NOTICES_HEIGHT_VAR);
 export function InstanceLayout() {
 	const { instanceId, clusterId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const canChat = useChatPermission();
+	const { isLoading: isSignInLoading, user } = useInstanceAuth();
+
+	// Signed out, the guard is about to redirect or reconnect. What is mounted holds clients with the ended sign-in's
+	// credential, so it goes now, and mounts again on the new sign-in's.
+	if (!isSignInLoading && !user) {
+		return <Loading className="fixed z-50 translate-1/2" />;
+	}
+
 	return (
 		<>
 			<div className="studio-subnav fixed top-20 w-full z-39 h-12 px-4 lg:px-12 bg-violet-50 border-b border-violet-100 dark:bg-grey-700 dark:border-none">

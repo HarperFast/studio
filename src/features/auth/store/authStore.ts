@@ -20,6 +20,7 @@ import {
 } from '@/integrations/api/instance/auth/createInstanceAuthenticationTokens';
 import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
+import { errorStatus } from '@/lib/errorStatus';
 import { sleep } from '@/lib/sleep';
 import { clearLocalStorage } from '@/lib/storage/clearLocalStorage';
 import { isCluster } from '@/lib/types/isCluster';
@@ -96,6 +97,7 @@ class AuthStore {
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly signInSweeps = new Map<EntityIds, number>();
+	private readonly signInRechecks = new Set<EntityIds>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
@@ -796,6 +798,33 @@ class AuthStore {
 		return value ? JSON.parse(atob(value)) : undefined;
 	}
 
+	/** The Basic Auth credential this entity's requests carry, or undefined when they go on a cookie or Fabric Connect. */
+	public basicAuthInUse(id: EntityIds): undefined | { username: string; password: string } {
+		return connectsThroughProxy(id)
+			? undefined
+			: this.basicAuthFor(id, this.getOperationsUrl(id), { unscoped: 'send' });
+	}
+
+	/**
+	 * After the signed-in user's own password changed: keeps the sign-in, whose every request sends the stored one. Only
+	 * over `previous`, the credential in use when the change was sent, so it can't overwrite a newer sign-in's.
+	 */
+	public replaceBasicAuthPassword(
+		id: EntityIds,
+		previous: { username: string; password: string },
+		password: string,
+	): void {
+		try {
+			const stored = this.readBasicAuth(id);
+			if (stored?.username === previous.username && stored.password === previous.password) {
+				this.flagForBasicAuth(id, { ...stored, password });
+			}
+		} catch (error) {
+			// The old password stays stored, so the next request's 401 leads to the sign-in page (`recheckSignIn`).
+			console.debug('Could not store the changed password', error);
+		}
+	}
+
 	public checkForFabricConnect(id: EntityIds | undefined): boolean {
 		return this.readStoredItem(this.fabricConnectKeyPrefix + id) === 'true';
 	}
@@ -866,6 +895,49 @@ class AuthStore {
 		this.clearSignIn(id);
 		this.flagForBasicAuth(id, null);
 		this.flagForFabricConnect(id, false);
+	}
+
+	/**
+	 * For a request on a direct sign-in that answered 401. It may have been refused on its own account (DESIGN.md), so
+	 * this asks the instance who is signed in, as a page load does, and forgets the sign-in only when that is refused
+	 * too. Never rejects.
+	 */
+	public async recheckSignIn(id: EntityIds): Promise<void> {
+		// With no user there is no sign-in to end: a sign-in attempt, or a check already under way, reports its own 401.
+		// The recheck's own 401 comes back here too. Outside Local Studio, the app's sign-in is central manager's.
+		if (
+			!this.allConnections[id]?.user || this.signInRechecks.has(id) || (id === OverallAppSignIn && !isLocalStudio)
+		) {
+			return;
+		}
+		this.signInRechecks.add(id);
+		try {
+			if (this.getOperationToken(id) || connectsThroughProxy(id)) {
+				return;
+			}
+			const signInRevision = this.getSignInRevision(id);
+			const sentWith = this.signInSnapshot(id);
+			const refused = await getInstanceUserInfo({
+				instanceClient: getInstanceClient({ id }),
+				skipGatewayRetry: true,
+			}).then(() => false, (error: unknown) => errorStatus(error) === 401);
+			if (
+				refused && this.getSignInRevision(id) === signInRevision && this.signInSnapshot(id) === sentWith
+				&& !this.isSignedInElsewhere(id)
+			) {
+				this.signOutLocally(id);
+			}
+		} catch (error) {
+			console.debug('Could not recheck a sign-in', error instanceof Error ? error.message : error);
+		} finally {
+			this.signInRechecks.delete(id);
+		}
+	}
+
+	/** Another tab has since signed in at another URL, which what this tab's own was answered says nothing about. */
+	private isSignedInElsewhere(id: EntityIds): boolean {
+		const stored = this.readStoredItem(signInMarkerKey(id));
+		return !!stored && stored !== this.potentiallyAuthenticated[id];
 	}
 
 	/** Never throws: one id that fails to clear must not keep the rest, or fail the caller's own work. */

@@ -124,6 +124,26 @@ URL, a request to the other address carries no credential.
   (`unscoped: 'withhold'`, below), so the two paths differ on purpose. To hold it to no URL instead, pass `'withhold'`
   in both clients: each such user signs in again once.
 
+## A direct instance sign-in ends once the instance refuses it
+
+A Basic Auth or cookie sign-in has no token to renew, and the route guards trust the user the store holds, so when a
+password change or a deactivation ends one, only a request can find out (HarperFast/studio#2117). On a 401, a client on
+such a sign-in calls [`recheckSignIn`](src/features/auth/store/authStore.ts), which asks `user_info` once and forgets the
+sign-in when that is a 401 too. The guards then do what they do for anyone signed out: reconnect through Fabric Connect,
+or go to the sign-in page.
+
+- **One 401 is not proof.** On a live sign-in, Harper (read at v5.5.0-beta.1) also answers it to a `login` or
+  `create_authentication_tokens` that names another credential (`findAndValidateUser`, `security/user.ts`), to an
+  `impersonate` it can't apply (`authHandler`, `server/serverHelpers/serverHandlers.ts`), and to any operation, a
+  component's included, that throws one. It answers the same for a fault in its own authentication
+  (`settleAuthFailure`, `security/auth.ts`), so a fault that outlasts both requests does end the sign-in.
+- **Only a 401 to the recheck ends it, and only the sign-in it was sent with.** Any other answer keeps it, and so does a
+  sign-in made in the meantime, in this tab or another.
+- **What is mounted goes with it.** `InstanceLayout` renders none of the instance while signed out: its pages, nav bar and
+  chat hold clients built with the ended credential, and `removeEntityQueries` drops only reads nothing is showing.
+- **A client sends the same user's new Basic password as soon as it is stored**, so changing your own in the user form
+  keeps you signed in, in every tab. A cookie session needs nothing: Harper resolves it by username, with no password.
+
 ## A write with no verdict never reads as failed
 
 The same rule decides what a failure says. [`isUnansweredWrite`](src/integrations/api/unansweredWrite.ts) is a request `isReadRequest` rejects, answered 502/503/504 or not at all (`ERR_NETWORK`, a timeout). [`describeError`](src/react-query/queryClient.ts) checks it before reading any body and returns "Outcome unknown … check whether it took effect before you try again", so the global mutation toast and every `describeError` caller say so with no copy of their own. Gate on status, never body (a gateway's body describes the gateway), and keep it to display: rewriting `error.message` would defeat `shouldKeepEvent`, which recognises timeouts and `Network Error` by message.

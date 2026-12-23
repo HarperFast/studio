@@ -4,9 +4,10 @@ import { registerConnectionGeneration } from '@/integrations/api/connectionGener
 import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { curryRecoverExpiredOperationToken } from '@/integrations/api/retryExpiredOperationToken';
 import { curryRetryGatewayErrors } from '@/integrations/api/retryGatewayErrors';
+import { errorStatus } from '@/lib/errorStatus';
 import { installRestartGate } from '@/lib/restart/restartGate';
 import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
-import axios, { AxiosError } from 'axios';
+import axios, { type AxiosBasicCredentials, AxiosError } from 'axios';
 
 interface InstanceClient {
 	id?: EntityIds;
@@ -115,6 +116,24 @@ export function getInstanceClient(
 			{ synchronous: true },
 		);
 	}
+	// A client outlives its Basic Auth password too: once the same user's stored one changes, send that. Only in place
+	// of the credential this client was built with, never one its caller set, as signing in does.
+	const builtWith = client.defaults.auth;
+	if (builtWith) {
+		client.interceptors.request.use(
+			(config) => {
+				if (isSameCredential(config.auth, builtWith)) {
+					const stored = authStore.basicAuthFor(id, baseURL, { unscoped: 'send' });
+					if (stored?.username === builtWith.username) {
+						config.auth = stored;
+					}
+				}
+				return config;
+			},
+			undefined,
+			{ synchronous: true },
+		);
+	}
 	registerConnectionGeneration(client, () => authStore.getConnectionGeneration(id));
 	// After the Bearer interceptor, so it runs first: a request held through a restart picks up its
 	// token (and connection generation) when it is finally sent.
@@ -132,7 +151,19 @@ export function getInstanceClient(
 	if (operationToken && !disableTokenRecovery) {
 		client.interceptors.response.use(undefined, curryRecoverExpiredOperationToken(client, id));
 	}
+	if (!operationToken && !fabricConnect) {
+		client.interceptors.response.use(undefined, (error: unknown) => {
+			if (errorStatus(error) === 401) {
+				void authStore.recheckSignIn(id);
+			}
+			return Promise.reject(error);
+		});
+	}
 	return client;
+}
+
+function isSameCredential(a: AxiosBasicCredentials | undefined, b: AxiosBasicCredentials): boolean {
+	return a?.username === b.username && a.password === b.password;
 }
 
 /** Mirrors the resolution above for a `getInstanceClient({ id })` with no overrides; keep in step. */

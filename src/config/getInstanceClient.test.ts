@@ -251,6 +251,35 @@ describe('a stored Basic Auth credential', () => {
 		expect(request.credentials).toBe('omit');
 	});
 
+	it('goes with its new password once that is stored, on a client built with the old one', async () => {
+		stubAuthStore({ basicAuth });
+		const client = getInstanceClient({ id: INSTANCE_ID });
+		const changed = { ...basicAuth, password: 'changed' };
+		authStore.flagForBasicAuth(INSTANCE_ID, { ...changed, url: DIRECT_URL });
+
+		expect((await sentRequest(client)).headers.get('Authorization')).toBe(`Basic ${btoa('admin:changed')}`);
+	});
+
+	it("never becomes another user's, or nobody's, on a client already built", async () => {
+		stubAuthStore({ basicAuth });
+		const client = getInstanceClient({ id: INSTANCE_ID });
+
+		authStore.flagForBasicAuth(INSTANCE_ID, { username: 'someone-else', password: 'pw', url: DIRECT_URL });
+		expect((await sentRequest(client)).headers.get('Authorization')).toBe(BASIC);
+
+		authStore.flagForBasicAuth(INSTANCE_ID, null);
+		expect((await sentRequest(client)).headers.get('Authorization')).toBe(BASIC);
+	});
+
+	it('gives way to one the caller set, as signing in does', async () => {
+		stubAuthStore({ basicAuth });
+		const client = getInstanceClient({ id: INSTANCE_ID });
+		const typed = { ...basicAuth, password: 'typed' };
+		client.defaults.auth = typed;
+
+		expect((await sentRequest(client)).headers.get('Authorization')).toBe(`Basic ${btoa('admin:typed')}`);
+	});
+
 	it('entered for another URL still outranks a Fabric Connect token, so neither goes', async () => {
 		stubAuthStore({ basicAuth, basicAuthUrl: OLD_URL, operationToken: 'jwt-abc' });
 
