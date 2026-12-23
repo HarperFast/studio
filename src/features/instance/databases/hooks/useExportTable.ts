@@ -1,6 +1,6 @@
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { declaredRelationships } from '@/features/instance/databases/functions/describedTable';
-import { getSchemaRelationshipsQueryOptions } from '@/features/instance/databases/functions/schemaRelationships';
+import { fetchSchemaRelationships } from '@/features/instance/databases/functions/schemaRelationships';
 import {
 	buildExportGetAttributes,
 	exportedRecords,
@@ -86,7 +86,7 @@ export function useExportTable() {
 							return exportedRecords(data);
 						}),
 						// Describe can report a declared relationship as a plain attribute; it stays out of the file.
-						queryClient.fetchQuery(getSchemaRelationshipsQueryOptions(instanceParams)),
+						fetchSchemaRelationships(queryClient, instanceParams),
 					]);
 					const columns = tableCsvColumns(
 						records,

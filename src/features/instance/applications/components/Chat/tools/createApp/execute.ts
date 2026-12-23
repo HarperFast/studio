@@ -1,10 +1,12 @@
 import { templates } from '@/features/instance/applications/components/NewApplication/templates';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { addComponent } from '@/integrations/api/instance/applications/addComponent';
 import { restartInstance } from '@/integrations/api/instance/status/restartInstance';
 import { RestartUnconfirmedError } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { findBy } from '@/lib/arrays/findBy';
 import { emitToListeners } from '@/lib/events/listener';
 import { toKebabCase } from '@/lib/string/to-kebab-case';
+import { queryClient } from '@/react-query/queryClient';
 import { inputSchema } from '@harperfast/agent-tools/tools/createApp/inputSchema';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -39,6 +41,7 @@ export async function execute(
 			template: template.npm || template.githubUrl,
 		});
 	} catch (err) {
+		void invalidateComponentSchemas(queryClient);
 		toastToolFailure(toastId, err);
 		return {
 			success: false,
@@ -59,6 +62,9 @@ export async function execute(
 			...instanceClientParams,
 			operation: 'restart_service',
 			replicated: instanceClientParams.entityType === 'cluster',
+		}).finally(() => {
+			// Once the restart settles: a reread during it could fail, and a failed read is cached as no schemas.
+			void invalidateComponentSchemas(queryClient);
 		});
 	} catch (err) {
 		toastToolFailure(toastId, err);

@@ -1,10 +1,12 @@
 /** The rules are in `../DESIGN.md`, under "Saving a file". */
 import { authStore } from '@/features/auth/store/authStore';
 import { holdForSave } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { invalidateComponentSchemas, isSchemaFile } from '@/features/instance/databases/functions/schemaRelationships';
 import {
 	setComponentFile,
 	type SetComponentFileRequest,
 } from '@/integrations/api/instance/applications/setComponentFile';
+import { queryClient } from '@/react-query/queryClient';
 
 interface HoldForWriteOptions {
 	signal?: AbortSignal;
@@ -42,5 +44,18 @@ export function setComponentFileHeld(
 	request: SetComponentFileRequest,
 	options?: HoldForWriteOptions,
 ): Promise<unknown> {
-	return holdForWrite(request.entityId, `${request.project}/${request.file}`, () => setComponentFile(request), options);
+	return holdForWrite(
+		request.entityId,
+		`${request.project}/${request.file}`,
+		async () => {
+			try {
+				return await setComponentFile(request);
+			} finally {
+				if (isSchemaFile(request.file)) {
+					void invalidateComponentSchemas(queryClient);
+				}
+			}
+		},
+		options,
+	);
 }
