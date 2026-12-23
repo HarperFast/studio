@@ -3,6 +3,13 @@ import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/au
 import type { LocalUser } from '@/integrations/api/api.patch';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const mocks = vi.hoisted(() => ({
+	createInstanceAuthenticationTokens: vi.fn(),
+	getInstanceUserInfo: vi.fn(),
+}));
+vi.mock('@/integrations/api/instance/auth/createInstanceAuthenticationTokens', () => mocks);
+vi.mock('@/integrations/api/instance/status/getInstanceUserInfo', () => mocks);
+
 const ID = 'ins-capture' as EntityIds;
 const URL = 'https://ins-capture.example.com:9925/';
 const user = (username: string) => ({ username }) as LocalUser;
@@ -97,6 +104,34 @@ describe('captureSignIn', () => {
 		otherTab.setUserForEntity(OverallAppSignIn, user('bo'));
 
 		expect(isCurrent()).toBe(!throughFabric);
+	});
+
+	it('ends for a Fabric Connect connection this tab still holds, though another tab removed its flag', async () => {
+		mocks.createInstanceAuthenticationTokens.mockResolvedValue({ operationToken: 'jwt', refreshToken: 'refresh' });
+		mocks.getInstanceUserInfo.mockResolvedValue(user('ana'));
+		await authStore.establishFabricConnectAuth({ id: ID, operationsUrl: URL });
+		localStorage.removeItem(`Studio:FabricConnect:${ID}`);
+		const isCurrent = authStore.captureSignIn(ID);
+
+		vi.resetModules();
+		const { authStore: otherTab } = await import('@/features/auth/store/authStore');
+		otherTab.setUserForEntity(OverallAppSignIn, user('bo'));
+
+		expect(isCurrent()).toBe(false);
+	});
+
+	it('ends when another tab signs out, even if a write to the shared epoch at the same moment undoes its bump', async () => {
+		authStore.setUserForIdAndKey(ID, URL, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID);
+		const epoch = localStorage.getItem('Studio:ExplorerAuthEpoch');
+
+		vi.resetModules();
+		const { authStore: otherTab } = await import('@/features/auth/store/authStore');
+		otherTab.signOutLocally(ID);
+		if (epoch === null) { localStorage.removeItem('Studio:ExplorerAuthEpoch'); }
+		else { localStorage.setItem('Studio:ExplorerAuthEpoch', epoch); }
+
+		expect(isCurrent()).toBe(false);
 	});
 
 	it('ends when another tab replaces the stored credential', () => {

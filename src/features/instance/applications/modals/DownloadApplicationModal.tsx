@@ -20,6 +20,7 @@ import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
 import { triggerBlobDownload } from '@/lib/download';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { humanFileSize } from '@/lib/humanFileSize';
+import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangleIcon, DownloadIcon } from 'lucide-react';
@@ -108,8 +109,11 @@ export function DownloadApplicationModal() {
 	const isPending = isPackaging || isStreaming || isPicking;
 	const actionStatus = isSuccess ? `Downloaded` : isPending ? `Downloading` : 'Download';
 
+	// A page opened through the proxy stays on it: another tab can remove the Fabric Connect flag, and the direct address
+	// may be unreachable.
+	const proxiedClient = sendsThroughProxy(instanceParams.instanceClient) ? instanceParams.instanceClient : undefined;
 	// Fabric Connect relays JSON, so only a direct connection can carry the stream.
-	const isDirect = authStore.isDirectConnection(instanceParams.entityId);
+	const isDirect = !proxiedClient && authStore.isDirectConnection(instanceParams.entityId);
 	const { data: registration, isPending: isReadingVersion } = useQuery({
 		...getRegistrationInfoQueryOptions(instanceParams),
 		enabled: isModalOpen,
@@ -166,8 +170,8 @@ export function DownloadApplicationModal() {
 				project,
 				skipNodeModules,
 				isSignInCurrent,
-				// Not the page's client, which keeps the credential it was built with after another tab replaces it.
-				instanceClient: getInstanceClient({ id: instanceParams.entityId }),
+				// Not the page's direct client, which keeps the credential it was built with after another tab replaces it.
+				instanceClient: proxiedClient ?? getInstanceClient({ id: instanceParams.entityId }),
 			}));
 		} catch (error) {
 			if (!(error instanceof SignInChangedError)) {
@@ -210,7 +214,7 @@ export function DownloadApplicationModal() {
 			return;
 		}
 		toast.success(`Saved ${file.name}`, { id: toastId });
-	}, [packageComponent, instanceParams.entityId]);
+	}, [packageComponent, proxiedClient, instanceParams.entityId]);
 
 	const downloadStreamed = useCallback(async (
 		project: string,

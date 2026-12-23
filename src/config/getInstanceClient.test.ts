@@ -283,5 +283,6 @@ describe('connectsThroughProxy', () => {
 
 		expect(client.defaults.baseURL?.includes(`/HDBInstance/${INSTANCE_ID}/operation`)).toBe(expected);
 		expect(connectsThroughProxy(INSTANCE_ID)).toBe(expected);
+		expect(authStore.isDirectConnection(INSTANCE_ID)).toBe(!expected);
 	});
 });

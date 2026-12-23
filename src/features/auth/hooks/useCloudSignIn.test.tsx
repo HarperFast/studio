@@ -670,6 +670,21 @@ describe('useCompleteCloudSignIn — a target into an organization the account c
 		expect(navigate).toHaveBeenCalledExactlyOnceWith({ href: '/profile' });
 	});
 
+	it('tells other tabs of the new session before settling the target', async () => {
+		const isCurrent = authStore.captureSignIn(OverallAppSignIn);
+		let seen: boolean | undefined;
+		get.mockImplementation(async () => {
+			seen = isCurrent();
+			throw axiosError(401);
+		});
+		hashSearch.current = { redirect: previousAccountsPage };
+		const { result } = renderHook(() => useCompleteCloudSignIn(), { wrapper: appWrapper });
+
+		await act(() => result.current(NEWCOMER));
+
+		expect(seen).toBe(false);
+	});
+
 	it('settles the target before taking the account in, then takes in the record it read', async () => {
 		hashSearch.current = { redirect: previousAccountsPage };
 		const full = { ...NEWCOMER, fabricRole: 'least_privileged', staffPermissions: [] };

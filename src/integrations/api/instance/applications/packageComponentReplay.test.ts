@@ -227,6 +227,24 @@ describe('the buffered download', () => {
 		}
 	};
 
+	it('leaves as soon as the sign-in is checked, without waiting for a cookie first', async () => {
+		const cookieStore = { get: vi.fn(async () => null) };
+		vi.stubGlobal('cookieStore', cookieStore);
+		const send = vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => {});
+		const instanceClient = getInstanceClient({ id: ID });
+		instanceClient.defaults.baseURL = location.origin;
+		const { result } = renderHook(() => usePackageComponentMutation(), {
+			wrapper: ({ children }: PropsWithChildren) =>
+				createElement(QueryClientProvider, { client: new QueryClient() }, children),
+		});
+
+		void result.current.mutateAsync({ project: 'web', instanceClient, isSignInCurrent: () => true });
+
+		await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+		expect(cookieStore.get).not.toHaveBeenCalled();
+		send.mockRestore();
+	});
+
 	it('sends the same JSON again with the recovered token', async () => {
 		const { sent, packaged } = packageBuffered(expireFirst);
 

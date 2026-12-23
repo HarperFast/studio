@@ -43,7 +43,7 @@ vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({
 		entityId: 'instance-1',
 		entityType: 'instance',
-		instanceClient: { post: mocks.post },
+		instanceClient: { post: mocks.post, defaults: { baseURL: pageUrl } },
 	}),
 }));
 vi.mock('@/integrations/api/instance/applications/packageComponent', async (importOriginal) => ({
@@ -65,6 +65,8 @@ function file(name: string, size?: number): FileEntry {
 }
 
 let harperVersion: string | undefined;
+const DIRECT_URL = 'https://instance-1.example.com:9925/';
+let pageUrl = DIRECT_URL;
 let versionAnswered: boolean;
 
 function mount(files: FileEntry[]) {
@@ -119,6 +121,7 @@ function clickDownload() {
 
 beforeEach(() => {
 	harperVersion = undefined;
+	pageUrl = DIRECT_URL;
 	versionAnswered = true;
 	vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(true);
 	mocks.packaged.mockReturnValue(new Promise(() => {}));
@@ -631,6 +634,19 @@ describe('DownloadApplicationModal transport', () => {
 
 		await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledOnce());
 		expect(mocks.packaged).toHaveBeenCalledTimes(packaged);
+	});
+
+	it('stays on the proxy the page was opened through, though the entity now reads as direct', async () => {
+		harperVersion = '5.4.2';
+		pageUrl = 'https://fabric.example.com/HDBInstance/instance-1/operation';
+		const picker = offerSavePicker();
+		mount([file('index.js', 1_000)]);
+
+		clickDownload();
+
+		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
+		expect(picker).not.toHaveBeenCalled();
+		expect(mocks.getInstanceClient).not.toHaveBeenCalledWith({ id: 'instance-1' });
 	});
 
 	it('packages with a client built then, not the one the page opened with', async () => {

@@ -57,6 +57,8 @@ export function useCompleteCloudSignIn(options: { redirect?: unknown; flow?: str
 		user: User,
 		{ stillCurrent = () => true }: { stillCurrent?: () => boolean } = {},
 	): Promise<boolean> => {
+		// The shared cookie is already the new session's, before the sign-in itself is recorded.
+		authStore.stampSignIn(OverallAppSignIn);
 		// Read first: clearing a previous account below wipes localStorage, the kept target with it.
 		const kept = readSignInRedirect(flow);
 		// The verify page lets a signed-in visitor in, and the new session has already replaced theirs.

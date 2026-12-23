@@ -566,13 +566,7 @@ class AuthStore {
 	 * connections can consume SSE live — callers gate streaming features on this.
 	 */
 	public isDirectConnection(id: EntityIds): boolean {
-		// A direct operation token always streams straight from the instance. Otherwise it's
-		// direct only when Fabric Connect isn't in play — when the flag is set with no token,
-		// operations route through the buffering proxy (proxy wins, mirroring getInstanceClient).
-		if (this.getOperationToken(id)) {
-			return true;
-		}
-		return !this.checkForFabricConnect(id);
+		return !connectsThroughProxy(id);
 	}
 
 	/**
@@ -948,6 +942,10 @@ class AuthStore {
 		}
 	}
 
+	private isSharedFabricConnect(id: EntityIds): boolean {
+		return this.readSharedItem(this.fabricConnectKeyPrefix + id) === 'true';
+	}
+
 	private signInSnapshot(id: EntityIds): string {
 		return JSON.stringify([
 			this.readSharedItem(this.basicAuthKeyPrefix + id),
@@ -971,8 +969,9 @@ class AuthStore {
 			this.getExplorerAuthEpoch(of),
 			this.readSharedItem(this.signInStampKeyPrefix + of),
 		];
-		// Fabric Connect goes through the central manager, as whoever is signed in to the app.
-		const throughApp = () => this.readSharedItem(this.fabricConnectKeyPrefix + id) === 'true';
+		// Fabric Connect goes through the central manager, as whoever is signed in to the app. This tab keeps its connection
+		// when another tab removes the flag.
+		const throughApp = () => this.fabricConnectAuth.has(id) || this.isSharedFabricConnect(id);
 		const current = () => JSON.stringify([signIn(id), throughApp() ? signIn(OverallAppSignIn) : null]);
 		const captured = current();
 		return () => current() === captured;
@@ -983,10 +982,14 @@ class AuthStore {
 	 * a Fabric Connect one, which any tab makes by itself on opening the entity.
 	 */
 	public stampSignIn(id: EntityIds): void {
+		if (!this.isSharedFabricConnect(id)) {
+			this.writeSignInStamp(id);
+		}
+	}
+
+	private writeSignInStamp(id: EntityIds): void {
 		try {
-			if (!this.checkForFabricConnect(id)) {
-				localStorage.setItem(this.signInStampKeyPrefix + id, `${Date.now()}:${Math.random()}`);
-			}
+			localStorage.setItem(this.signInStampKeyPrefix + id, `${Date.now()}:${Math.random()}`);
 		} catch (error) {
 			console.debug('Could not tell the other tabs about this sign-in', error);
 		}
@@ -1002,6 +1005,10 @@ class AuthStore {
 		// What the session read, too, or the next sign-in to this entity would start from it.
 		removeEntityQueries(queryClient, id);
 		this.bumpExplorerAuthEpoch(id);
+		if (!this.fullSignOutInProgress) {
+			// The epoch is one record for every entity, so another tab writing it at the same moment can undo that bump.
+			this.writeSignInStamp(id);
+		}
 	}
 
 	/** Every in-memory Fabric Connect token and in-flight connect, for all entities. */

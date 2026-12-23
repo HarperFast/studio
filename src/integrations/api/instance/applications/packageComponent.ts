@@ -69,6 +69,8 @@ async function packageComponent({
 				timeout: 300_000,
 				// A read, but every attempt builds the whole archive again.
 				skipGatewayRetry: true,
+				// Otherwise axios awaits a cookie read between the sign-in check below and the send.
+				withXSRFToken: false,
 				// axios runs these as each request goes out: after the client's restart gate, and again after its token recovery.
 				transformRequest: [
 					(body: unknown) => {
