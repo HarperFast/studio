@@ -28,14 +28,15 @@ interface Props {
 	/** Compute the SeriesData for the chosen viewMode + selected path.
 	 *  - per-node + path selected: emit one series per node (key is node id)
 	 *  - aggregate + path selected: emit one cluster series for that path
-	 *  - aggregate + no selection: emit one series per path (cluster aggregate) */
+	 *  - aggregate + no selection: emit one series per path (cluster aggregate)
+	 *  `timeRange` is the chart's window, for a rate taken over each point. */
 	compute: (
 		records: AnalyticsDataPoint[],
-		options: { perNode: boolean; selectedPath: string | null },
+		options: { perNode: boolean; selectedPath: string | null; timeRange?: TimeRange },
 	) => SeriesData;
 	/** How to fold points when the window is wider than the render lattice.
-	 *  Defaults to 'mean', correct for a per-second rate (request-rate): equal
-	 *  time buckets, so the coarse rate is the mean of the fine rates. A ratio
+	 *  Defaults to 'mean'. A rate computed over the window's points
+	 *  (request-rate) is already on the lattice, so no fold moves it; a ratio
 	 *  metric would pass 'count-weighted-mean' to stay Σ-correct. */
 	downsampleAggregator?: Aggregator;
 }
@@ -78,7 +79,7 @@ export function PerPathRateRenderer({
 
 	const data = useMemo<SeriesData>(
 		() => {
-			const raw = compute(records, { perNode, selectedPath: effective || null });
+			const raw = compute(records, { perNode, selectedPath: effective || null, timeRange });
 			// These derived metrics build series from raw columns and reach the
 			// chart through this custom Renderer, so they skip runPipeline's
 			// downsample pass and MetricRenderer's derived-fold. Fold here or a
