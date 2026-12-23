@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
+import type { LocalUser } from '@/integrations/api/api.patch';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const ID = 'ins-capture' as EntityIds;
+const URL = 'https://ins-capture.example.com:9925/';
+const user = (username: string) => ({ username }) as LocalUser;
+
+function signIn(username: string) {
+	authStore.flagForBasicAuth(ID, { username, password: 'pw', url: URL });
+	authStore.setUserForIdAndKey(ID, URL, user(username));
+}
+
+afterEach(() => {
+	authStore.signOutAllLocally();
+	localStorage.clear();
+});
+
+describe('captureSignIn', () => {
+	it('holds while nothing about the sign-in changes', () => {
+		signIn('ana');
+		const isCurrent = authStore.captureSignIn(ID);
+		authStore.flagForBasicAuth('ins-other' as EntityIds, { username: 'bo', password: 'pw' });
+		expect(isCurrent()).toBe(true);
+	});
+
+	it.each([
+		['is signed out', () => authStore.signOutLocally(ID)],
+		['is signed out and in again as the same user', () => {
+			authStore.signOutLocally(ID);
+			signIn('ana');
+		}],
+		['is signed in as someone else without a sign-out', () => authStore.setUserForIdAndKey(ID, URL, user('bo'))],
+		['loses its session', () => authStore.setUserForIdAndKey(ID, URL, null)],
+	])('ends when the entity %s', (_change, change) => {
+		signIn('ana');
+		const isCurrent = authStore.captureSignIn(ID);
+		change();
+		expect(isCurrent()).toBe(false);
+	});
+
+	it('ends when the app is signed out', () => {
+		authStore.setUserForEntity(OverallAppSignIn, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID);
+		authStore.signOutAllLocally();
+		expect(isCurrent()).toBe(false);
+	});
+
+	it('ends when another tab replaces the stored credential', () => {
+		signIn('ana');
+		const isCurrent = authStore.captureSignIn(ID);
+		const key = Object.keys(localStorage).find((name) =>
+			name.endsWith(ID) && localStorage.getItem(name)?.startsWith('ey')
+		);
+		localStorage.setItem(key!, btoa(JSON.stringify({ username: 'bo', password: 'pw', url: URL })));
+		expect(isCurrent()).toBe(false);
+	});
+});

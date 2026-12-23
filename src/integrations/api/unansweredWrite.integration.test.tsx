@@ -109,7 +109,14 @@ describe('a write that got no verdict, through a real instance client', () => {
 			),
 		});
 
-		const error = await failureOf(result.current.mutateAsync({ project: 'app', instanceClient: client }));
+		const error = await failureOf(
+			result.current.mutateAsync({
+				project: 'app',
+				instanceClient: client,
+				entityId: 'ins-1',
+				isSignInCurrent: () => true,
+			}),
+		);
 
 		expect(sent).toHaveLength(1);
 		expect(describeError(error).message).toBe(GATEWAY_BODY);

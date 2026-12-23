@@ -7,13 +7,14 @@
  * #1591-sized application, the two failure paths that used to leave the "Packaging..."
  * toast spinning forever, and which transport carries the archive (HarperFast/studio#1618).
  */
-import { authStore } from '@/features/auth/store/authStore';
+import { authStore, EntityIds } from '@/features/auth/store/authStore';
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { EditorViewContext, EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
-import { ArchiveNotStreamedError } from '@/integrations/api/instance/applications/packageComponent';
+import { ArchiveNotStreamedError, SignInChangedError } from '@/integrations/api/instance/applications/packageComponent';
 import { HarperRefusalError } from '@/integrations/api/readResponseRefusal';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -124,6 +125,7 @@ afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
 	vi.restoreAllMocks();
+	resetRestartTracker();
 	delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
 });
 
@@ -277,6 +279,7 @@ describe('DownloadApplicationModal transport', () => {
 			connection: { id: 'instance-1' },
 			project: 'my-app',
 			skipNodeModules: true,
+			isSignInCurrent: expect.any(Function),
 			file: { name: 'my-app.tar.gz' },
 		});
 		expect(mocks.packaged).not.toHaveBeenCalled();
@@ -431,6 +434,99 @@ describe('DownloadApplicationModal transport', () => {
 
 		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledOnce());
 		expect(mocks.toast.success).toHaveBeenCalledWith('Download ready!', { id: 'toast-1' });
+	});
+
+	const signOut = () => authStore.signOutLocally('instance-1' as EntityIds);
+
+	it('packages nothing, and leaves the file alone, when the warning is answered after a sign-out', async () => {
+		const createWritable = vi.fn();
+		offerSavePicker(
+			Promise.resolve({ name: 'my-app.tar.gz', createWritable } as unknown as FileSystemFileHandle),
+		);
+		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
+		mount([file('index.js', 1_000)]);
+		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
+		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
+
+		signOut();
+		warningAction().action.onClick();
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining('your sign-in to this instance changed'), {
+				id: 'toast-1',
+				description: 'my-app.tar.gz was left empty.',
+			})
+		);
+		expect(mocks.packaged).not.toHaveBeenCalled();
+		expect(createWritable).not.toHaveBeenCalled();
+	});
+
+	it('ties a picked download to the sign-in it was started under, not the one there when the picker closes', async () => {
+		let pick = (_file: FileSystemFileHandle) => {};
+		offerSavePicker(
+			new Promise((resolve) => {
+				pick = resolve;
+			}),
+		);
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mocks.downloadComponentArchive.mockImplementation(async ({ isSignInCurrent }) => {
+			if (!isSignInCurrent()) { throw new SignInChangedError(); }
+		});
+		mount([file('index.js', 1_000)]);
+		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
+
+		signOut();
+		pick({ name: 'my-app.tar.gz' } as FileSystemFileHandle);
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				expect.stringContaining('your sign-in to this instance changed'),
+				expect.anything(),
+			)
+		);
+		expect(mocks.toast.success).not.toHaveBeenCalled();
+		// An error logged here is reported to RUM, and this one is no fault.
+		expect(logged).not.toHaveBeenCalled();
+	});
+
+	it('packages nothing when a download paused offline resumes after a sign-out', async () => {
+		harperVersion = '5.2.2';
+		onlineManager.setOnline(false);
+		try {
+			mount([file('index.js', 1_000)]);
+			clickDownload();
+			signOut();
+		} finally {
+			onlineManager.setOnline(true);
+		}
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				expect.stringContaining('your sign-in to this instance changed'),
+				{ id: 'toast-1' },
+			)
+		);
+		expect(mocks.packaged).not.toHaveBeenCalled();
+	});
+
+	it('packages nothing when the sign-in is cleared while a restart holds the download', async () => {
+		harperVersion = '5.2.2';
+		const release = markRestarting(['instance-1'], { reach: 'down', ttlMs: 60_000 });
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(mocks.packaged).not.toHaveBeenCalled();
+
+		authStore.setUserForIdAndKey('instance-1' as EntityIds, 'https://instance-1.example.com:9925/', null);
+		release();
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				expect.stringContaining('your sign-in to this instance changed'),
+				{ id: 'toast-1' },
+			)
+		);
+		expect(mocks.packaged).not.toHaveBeenCalled();
 	});
 
 	it('waits for the version before choosing a download, or warning about one', () => {

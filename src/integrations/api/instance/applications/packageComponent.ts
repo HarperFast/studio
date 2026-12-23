@@ -1,5 +1,5 @@
-import { InstanceClientConfig } from '@/config/instanceClientConfig';
-import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { HarperRefusalError, readResponseRefusal } from '@/integrations/api/readResponseRefusal';
 import { isDroppedTokenUserResponse, isExpiredTokenResponse } from '@/integrations/api/retryExpiredOperationToken';
 import {
@@ -8,10 +8,35 @@ import {
 	ResolveInstanceConnectionParams,
 } from '@/integrations/api/sse/resolveInstanceConnection';
 import { anySignal, timeoutSignal } from '@/lib/abortSignals';
+import { waitUntilReachable } from '@/lib/restart/restartTracker';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
 
-interface PackageComponentParams {
+/** The sign-in a download was started under ended before its request was sent, so nothing was sent. */
+export class SignInChangedError extends Error {
+	constructor() {
+		super('your sign-in to this instance changed before the request was sent. Download it again.');
+		this.name = 'SignInChangedError';
+	}
+}
+
+interface SignInBound {
+	/** `authStore.captureSignIn`, taken when the user asked for the download. */
+	isSignInCurrent: () => boolean;
+}
+
+/**
+ * Waits out a restart, then checks the sign-in, so nothing can change it before a request sent right after. A request
+ * reads its credentials as it is sent, and would otherwise go out as whoever is signed in by then.
+ */
+async function readyToSend(entityId: EntityIds, proxied: boolean, isSignInCurrent: () => boolean): Promise<void> {
+	await waitUntilReachable(entityId, { proxied });
+	if (!isSignInCurrent()) {
+		throw new SignInChangedError();
+	}
+}
+
+interface PackageComponentParams extends SignInBound {
 	packageName?: string;
 	project: string;
 	skipNodeModules?: boolean;
@@ -28,7 +53,10 @@ async function packageComponent({
 	skipNodeModules,
 	skipSymlinks,
 	instanceClient,
-}: PackageComponentParams & InstanceClientConfig): Promise<PackageResponse> {
+	entityId,
+	isSignInCurrent,
+}: PackageComponentParams & InstanceClientIdConfig): Promise<PackageResponse> {
+	await readyToSend(entityId, !authStore.isDirectConnection(entityId), isSignInCurrent);
 	const { data } = await instanceClient.post(
 		'/',
 		{
@@ -209,7 +237,7 @@ function idleTimeout(ms: number): { signal: AbortSignal; touch: () => void; clea
 	};
 }
 
-interface ComponentArchiveDownloadParams extends Omit<ComponentArchiveParams, 'signal'> {
+interface ComponentArchiveDownloadParams extends Omit<ComponentArchiveParams, 'signal'>, SignInBound {
 	file?: FileSystemFileHandle;
 }
 
@@ -226,7 +254,9 @@ export async function downloadComponentArchive({
 	project,
 	skipNodeModules,
 	file,
+	isSignInCurrent,
 }: ComponentArchiveDownloadParams): Promise<Blob | undefined> {
+	await readyToSend(connection.id ?? OverallAppSignIn, false, isSignInCurrent);
 	const resolved = resolveInstanceConnection(connection);
 	if (resolved.mode === 'proxy') {
 		throw new Error('Streaming an application archive needs a direct connection, not Fabric Connect.');

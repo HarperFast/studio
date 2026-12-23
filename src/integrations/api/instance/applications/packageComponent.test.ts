@@ -16,21 +16,25 @@ vi.mock('@/integrations/api/sse/resolveInstanceConnection', () => ({
 }));
 
 import { authStore } from '@/features/auth/store/authStore';
+import { markContainerOpAccepted, markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
 import {
 	ArchiveNotStreamedError,
 	downloadComponentArchive,
 	fetchComponentArchive,
+	SignInChangedError,
 	supportsStreamedPackage,
 } from './packageComponent';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetRestartTracker();
 	connection.mode = 'direct';
 	connection.token = 't';
 });
 
-const args = { connection: { id: 'clu-1' as const }, project: 'web', skipNodeModules: true };
+const archiveArgs = { connection: { id: 'clu-1' as const }, project: 'web', skipNodeModules: true };
+const args = { ...archiveArgs, isSignInCurrent: () => true };
 
 describe('fetchComponentArchive', () => {
 	it('asks for the streamed archive and returns its bytes', async () => {
@@ -39,7 +43,7 @@ describe('fetchComponentArchive', () => {
 		);
 		vi.stubGlobal('fetch', fetchMock);
 
-		const archive = await fetchComponentArchive(args);
+		const archive = await fetchComponentArchive(archiveArgs);
 
 		expect(await archive.text()).toBe('gzip-bytes');
 		const init = fetchMock.mock.calls[0][1] as RequestInit & { headers: Record<string, string> };
@@ -63,7 +67,7 @@ describe('fetchComponentArchive', () => {
 		vi.stubGlobal('fetch', fetchMock);
 		const caller = new AbortController();
 
-		const pending = fetchComponentArchive({ ...args, signal: caller.signal }).catch((caught: unknown) => caught);
+		const pending = fetchComponentArchive({ ...archiveArgs, signal: caller.signal }).catch((caught: unknown) => caught);
 		caller.abort(new Error('closed'));
 
 		expect(await pending).toMatchObject({ message: 'closed' });
@@ -82,14 +86,16 @@ describe('fetchComponentArchive', () => {
 					})
 				),
 			);
-			const timedOut = fetchComponentArchive({ ...args, signal: new AbortController().signal }).catch((
+			const timedOut = fetchComponentArchive({ ...archiveArgs, signal: new AbortController().signal }).catch((
 				caught: unknown,
 			) => caught);
 			await vi.advanceTimersByTimeAsync(300_000);
 			expect(await timedOut).toMatchObject({ name: 'TimeoutError' });
 
 			const caller = new AbortController();
-			const closed = fetchComponentArchive({ ...args, signal: caller.signal }).catch((caught: unknown) => caught);
+			const closed = fetchComponentArchive({ ...archiveArgs, signal: caller.signal }).catch((caught: unknown) =>
+				caught
+			);
 			caller.abort(new Error('closed'));
 			expect(await closed).toMatchObject({ message: 'closed' });
 		} finally {
@@ -103,14 +109,14 @@ describe('fetchComponentArchive', () => {
 		const fetchMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);
 
-		await expect(fetchComponentArchive(args)).rejects.toThrow('needs a direct connection');
+		await expect(fetchComponentArchive(archiveArgs)).rejects.toThrow('needs a direct connection');
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("rejects with Harper's own words when it refuses", async () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"Project not found"}', { status: 404 })));
 
-		await expect(fetchComponentArchive(args)).rejects.toMatchObject({
+		await expect(fetchComponentArchive(archiveArgs)).rejects.toMatchObject({
 			name: 'HarperRefusalError',
 			message: 'Project not found',
 		});
@@ -122,7 +128,7 @@ describe('fetchComponentArchive', () => {
 			vi.fn().mockResolvedValue(new Response('{"payload":"…"}', { headers: { 'content-type': 'application/json' } })),
 		);
 
-		await expect(fetchComponentArchive(args)).rejects.toThrow('rather than an archive');
+		await expect(fetchComponentArchive(archiveArgs)).rejects.toThrow('rather than an archive');
 	});
 });
 
@@ -391,6 +397,56 @@ describe('downloadComponentArchive', () => {
 	});
 });
 
+describe('downloadComponentArchive and a restarting instance', () => {
+	function answerWithArchive() {
+		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+			new Response('gzip-bytes', { headers: { 'content-type': 'application/gzip' } })
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		return fetchMock;
+	}
+
+	it('waits until the instance is back, then sends once with the token held by then', async () => {
+		const fetchMock = answerWithArchive();
+		const release = markRestarting(['clu-1'], { reach: 'down', ttlMs: 60_000 });
+		const download = downloadComponentArchive(args);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		connection.token = 'renewed';
+		release();
+
+		expect(await (await download)?.text()).toBe('gzip-bytes');
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect((fetchMock.mock.calls[0][1].headers as Record<string, string>).Authorization).toBe('Bearer renewed');
+	});
+
+	it('sends nothing, and leaves the file alone, when the sign-in ends during the wait', async () => {
+		const fetchMock = answerWithArchive();
+		const { file, createWritable } = pickedFile();
+		const release = markRestarting(['clu-1'], { reach: 'down', ttlMs: 60_000 });
+		let current = true;
+		const download = downloadComponentArchive({ ...args, file, isSignInCurrent: () => current });
+		const rejected = expect(download).rejects.toBeInstanceOf(SignInChangedError);
+
+		current = false;
+		release();
+
+		await rejected;
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(createWritable).not.toHaveBeenCalled();
+	});
+
+	it('does not wait for a rolling restart, which only the proxy refuses', async () => {
+		const fetchMock = answerWithArchive();
+		markContainerOpAccepted({ clusterId: 'clu-1', instanceIds: [], label: 'Restarting', allAtOnce: false });
+
+		await downloadComponentArchive(args);
+
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+});
+
 describe('an expired operation token', () => {
 	const archiveResponse = () => new Response('gzip-bytes', { headers: { 'content-type': 'application/gzip' } });
 
@@ -436,7 +492,7 @@ describe('an expired operation token', () => {
 		);
 		vi.stubGlobal('fetch', fetchMock);
 
-		await expect(fetchComponentArchive(args)).rejects.toThrow("Harper couldn't package web (status 401).");
+		await expect(fetchComponentArchive(archiveArgs)).rejects.toThrow("Harper couldn't package web (status 401).");
 		expect(fetchMock).toHaveBeenCalledOnce();
 	});
 
@@ -503,7 +559,7 @@ describe('an expired operation token', () => {
 				}),
 			);
 
-			const outcome = fetchComponentArchive(args).catch((caught: unknown) => caught);
+			const outcome = fetchComponentArchive(archiveArgs).catch((caught: unknown) => caught);
 			await vi.advanceTimersByTimeAsync(300_000);
 
 			expect(await outcome).toMatchObject({ name: 'TimeoutError' });

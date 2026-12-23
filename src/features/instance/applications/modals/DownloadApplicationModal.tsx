@@ -10,6 +10,7 @@ import { measureProjectPackage, packageCaution } from '@/features/instance/appli
 import {
 	ArchiveNotStreamedError,
 	downloadComponentArchive,
+	SignInChangedError,
 	supportsStreamedPackage,
 	usePackageComponentMutation,
 } from '@/integrations/api/instance/applications/packageComponent';
@@ -115,13 +116,20 @@ export function DownloadApplicationModal() {
 		project: string,
 		packageName: string | undefined,
 		skipNodeModules: boolean,
+		isSignInCurrent: () => boolean,
 		file?: FileSystemFileHandle,
 	) => {
 		const toastId = toast.loading('Packaging...');
 		const leftEmpty = emptyFileNote(file);
 		let payload: string;
 		try {
-			({ payload } = await packageComponent({ packageName, project, skipNodeModules, ...instanceParams }));
+			({ payload } = await packageComponent({
+				packageName,
+				project,
+				skipNodeModules,
+				isSignInCurrent,
+				...instanceParams,
+			}));
 		} catch (error) {
 			toast.error(`Could not package ${project}: ${messageOf(error)}`, { id: toastId, ...leftEmpty });
 			return;
@@ -164,6 +172,7 @@ export function DownloadApplicationModal() {
 		project: string,
 		packageName: string | undefined,
 		skipNodeModules: boolean,
+		isSignInCurrent: () => boolean,
 		file: FileSystemFileHandle | undefined,
 	) => {
 		const toastId = toast.loading('Packaging...');
@@ -173,6 +182,7 @@ export function DownloadApplicationModal() {
 				connection: { id: instanceParams.entityId },
 				project,
 				skipNodeModules,
+				isSignInCurrent,
 				file,
 			});
 			toast.success(file ? `Saved ${file.name}` : 'Download ready!', { id: toastId });
@@ -188,14 +198,16 @@ export function DownloadApplicationModal() {
 						+ (file ? ` Until then, ${file.name} is empty.` : ''),
 					action: {
 						label: 'Download anyway',
-						onClick: () => void downloadBuffered(project, packageName, skipNodeModules, file),
+						onClick: () => void downloadBuffered(project, packageName, skipNodeModules, isSignInCurrent, file),
 					},
 					cancel: { label: 'Cancel', onClick: () => undefined },
 					duration: Infinity,
 				});
 				return;
 			}
-			console.error('[harper] failed to download application archive', error);
+			if (!(error instanceof SignInChangedError)) {
+				console.error('[harper] failed to download application archive', error);
+			}
 			toast.error(`Could not download ${project}: ${messageOf(error)}`, { id: toastId, ...emptyFileNote(file) });
 		} finally {
 			setIsStreaming(false);
@@ -209,15 +221,17 @@ export function DownloadApplicationModal() {
 		}
 		const { project, package: packageName } = openedEntry;
 		const skipNodeModules = !includeNodeModules;
+		// The save dialog and the "Download anyway" toast can both be answered after a sign-out.
+		const isSignInCurrent = authStore.captureSignIn(instanceParams.entityId);
 		if (transport === 'buffered') {
 			closeModal();
-			void downloadBuffered(project, packageName, skipNodeModules);
+			void downloadBuffered(project, packageName, skipNodeModules, isSignInCurrent);
 			return;
 		}
 		const picker = transport === 'file' ? saveFilePicker() : undefined;
 		if (!picker) {
 			closeModal();
-			void downloadStreamed(project, packageName, skipNodeModules, undefined);
+			void downloadStreamed(project, packageName, skipNodeModules, isSignInCurrent, undefined);
 			return;
 		}
 		// Opened before anything is awaited: the picker needs this click's user activation.
@@ -226,7 +240,7 @@ export function DownloadApplicationModal() {
 			(file) => {
 				setIsPicking(false);
 				closeModal();
-				return downloadStreamed(project, packageName, skipNodeModules, file);
+				return downloadStreamed(project, packageName, skipNodeModules, isSignInCurrent, file);
 			},
 			(error: unknown) => {
 				setIsPicking(false);
@@ -239,7 +253,15 @@ export function DownloadApplicationModal() {
 				});
 			},
 		);
-	}, [openedEntry, includeNodeModules, transport, closeModal, downloadBuffered, downloadStreamed]);
+	}, [
+		openedEntry,
+		includeNodeModules,
+		instanceParams.entityId,
+		transport,
+		closeModal,
+		downloadBuffered,
+		downloadStreamed,
+	]);
 
 	return (
 		<Dialog onOpenChange={closeModal} open={isModalOpen}>

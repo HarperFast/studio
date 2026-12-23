@@ -953,6 +953,18 @@ class AuthStore {
 		]);
 	}
 
+	/**
+	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once `id`
+	 * or the app is signed out, `id` is signed in again, or another tab replaces its stored credential. A refreshed token
+	 * is still the same sign-in.
+	 */
+	public captureSignIn(id: EntityIds): () => boolean {
+		const current = () =>
+			JSON.stringify([this.signInSnapshot(id), this.getSignOutGeneration(id), this.getSignInRevision(id)]);
+		const captured = current();
+		return () => current() === captured;
+	}
+
 	private clearSignIn(id: EntityIds): void {
 		this.bumpSignOutGeneration(id);
 		// That attempt will now reject; the next connect for this id must not join it.
