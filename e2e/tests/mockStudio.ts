@@ -118,15 +118,15 @@ export async function connectToCluster(page: Page, answers: Record<string, Answe
 	return operations;
 }
 
-function readOperation(request: Request): Operation {
+export function readOperation(request: Request): Operation {
 	return request.headers()['content-type']?.includes('cbor')
 		? decoder.decode(request.postDataBuffer()!)
 		: request.postDataJSON();
 }
 
-function fulfill(route: Route, answer: unknown) {
+export function fulfill(route: Route, answer: unknown, headers: Record<string, string> = {}) {
 	const [status, body] = answer instanceof Refusal ? [answer.status, { error: answer.error }] : [200, answer];
 	return route.request().headers().accept?.includes('cbor')
-		? route.fulfill({ status, contentType: 'application/cbor', body: encoder.encode(body) })
-		: route.fulfill({ status, json: body });
+		? route.fulfill({ status, headers, contentType: 'application/cbor', body: encoder.encode(body) })
+		: route.fulfill({ status, headers, json: body });
 }
