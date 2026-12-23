@@ -121,6 +121,7 @@ e2e/
     mockClusterHosts.ts      a cluster at its own addresses, how each lets you in, and Fabric's proxy to it
     mockNodes.ts             a cluster on two nodes, which can differ and go down
     mockTables.ts            Harper's answers for tables that a spec holds in memory
+    mockApplications.ts      Harper's answers for applications that a spec holds in memory
     monaco.ts                finds a Monaco editor and replaces its text
     mail.ts                  Mailosaur wrapper (controlled inbox)
     accountCleanup.ts        self-deletes the round-trip's throwaway account
