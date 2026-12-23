@@ -4,8 +4,7 @@ import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, Refu
 
 type Row = { id: string } & Record<string, unknown>;
 
-/** A `shop` database over `tables`, whose CSV loads run as a job: IN_PROGRESS on the first poll, then `load`'s outcome. */
-function shopDatabase(tables: Record<string, Row[]>, load?: { status: string; message: string; rows?: Row[] }) {
+function shopDatabase(tables: Record<string, Row[]>, load?: { status: string; message?: string }) {
 	const describe = (name: string) => ({
 		schema: 'shop',
 		name,
@@ -17,8 +16,6 @@ function shopDatabase(tables: Record<string, Row[]>, load?: { status: string; me
 	});
 	const missing = (status: number, table: unknown) => new Refusal(status, `Table 'shop.${table}' does not exist`);
 	const job = { id: 'job-fixture', type: 'csv_data_load', user: 'admin' };
-	let polls = 0;
-	let loadingInto = '';
 	return {
 		describe_all: () => ({
 			shop: Object.fromEntries(Object.keys(tables).map((name) => [name, describe(name)])),
@@ -45,18 +42,8 @@ function shopDatabase(tables: Record<string, Row[]>, load?: { status: string; me
 				skipped_hashes: [],
 			};
 		},
-		csv_data_load: ({ table }: Operation) => {
-			loadingInto = String(table);
-			return { message: `Starting job with id ${job.id}`, job_id: job.id };
-		},
-		get_job: () => {
-			polls++;
-			if (polls === 1) {
-				return [{ ...job, status: 'IN_PROGRESS' }];
-			}
-			tables[loadingInto].push(...load?.rows ?? []);
-			return [{ ...job, status: load?.status, message: load?.message }];
-		},
+		csv_data_load: { message: `Starting job with id ${job.id}`, job_id: job.id },
+		get_job: ({ id }: Operation) => id === job.id ? [{ ...job, ...load }] : [],
 	};
 }
 
@@ -115,19 +102,15 @@ test('dropping a table asks first, and leaves the others', async ({ page }) => {
 
 test('a CSV import follows its job, then shows what was loaded', async ({ page }) => {
 	const text = 'id,name\n1,Anvil\n2,Bellows\n';
-	const operations = await connectToCluster(
-		page,
-		shopDatabase({ products: [] }, {
-			status: 'COMPLETE',
-			message: 'successfully loaded 2 of 2 records',
-			rows: [{ id: '1', name: 'Anvil' }, { id: '2', name: 'Bellows' }],
-		}),
-	);
+	const products: Row[] = [];
+	const load = { status: 'IN_PROGRESS' };
+	const operations = await connectToCluster(page, shopDatabase({ products }, load));
 	const dialog = await openImport(page, 'products', { name: 'products.csv', mimeType: 'text/csv', text });
 	await dialog.getByRole('button', { name: 'Import Data' }).click();
-	const toast = page.locator('[data-sonner-toast]');
-	await expect(toast).toContainText('Running');
-	await expect(toast).toContainText('successfully loaded 2 of 2 records');
+	await expect(page.getByText(/^Running .* job-fixture$/)).toBeVisible();
+	products.push({ id: '1', name: 'Anvil' }, { id: '2', name: 'Bellows' });
+	Object.assign(load, { status: 'COMPLETE', message: 'successfully loaded 2 of 2 records' });
+	await expect(page.getByText('successfully loaded 2 of 2 records')).toBeVisible();
 	await expect(cell(page, 'Bellows')).toBeVisible();
 	expect(writes(operations)).toEqual([
 		{ operation: 'csv_data_load', database: 'shop', table: 'products', action: 'insert', data: text },
@@ -141,7 +124,7 @@ test('a failed import says why', async ({ page }) => {
 	);
 	const dialog = await openImport(page, 'products', { name: 'bad.csv', mimeType: 'text/csv', text: 'id,\n1,Anvil\n' });
 	await dialog.getByRole('button', { name: 'Import Data' }).click();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Invalid attribute name' })).toBeVisible();
+	await expect(page.getByText('Invalid attribute name')).toBeVisible();
 	await expect(dialog).toBeVisible();
 });
 

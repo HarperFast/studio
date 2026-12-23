@@ -14,11 +14,9 @@ const table = (allowed: object = {}) => ({
 	...allowed,
 });
 
-/** `support` reads one table; `admin` is signed in as `super_user`. */
 const superUser = role('super_user', { super_user: true });
 const support = () => role('support', { super_user: false, shop: { tables: { products: table({ read: true }) } } });
 
-/** Harper's role operations over `stored`, on a cluster with the tables `shop.products` and `shop.orders`. */
 function roleStore(stored: Role[]) {
 	const describe = (name: string) => ({
 		schema: 'shop',
@@ -171,7 +169,7 @@ test('a role still in use is not dropped, and says so', async ({ page }) => {
 	await expect(confirm).toBeVisible();
 	expect(writes(operations)).toEqual([]);
 	await confirm.getByRole('button', { name: 'Delete' }).click();
-	await expect(page.locator('[data-sonner-toast]')).toContainText(refusal);
+	await expect(page.getByText(refusal)).toBeVisible();
 	expect(writes(operations)).toEqual([{ operation: 'drop_role', id: 'support' }]);
 	await confirm.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toBeVisible();

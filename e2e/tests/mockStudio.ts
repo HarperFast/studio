@@ -12,13 +12,11 @@ export const cluster = {
 	instances: [{ id: 'ins-one', name: 'ins-one', status: 'RUNNING', version: '5.4.0' }],
 };
 
-export const organization = { id: 'org-fixture', name: 'Fixture', subdomain: 'fixture', clusters: [cluster] };
+const organization = { id: 'org-fixture', name: 'Fixture', subdomain: 'fixture', clusters: [cluster] };
 
-/** The hash route of the cluster `connectToCluster` connects. */
 export const clusterPath = `/#/${organization.id}/${cluster.id}`;
 
-/** Every fetch gets a 404 until a spec routes it, and no socket reaches a server. */
-export async function mockApi(page: Page) {
+async function mockApi(page: Page) {
 	await page.route(
 		'**/*',
 		route =>
@@ -29,7 +27,6 @@ export async function mockApi(page: Page) {
 	await page.routeWebSocket('**/*', socket => socket.close());
 }
 
-/** An owner of one organization with one running cluster, on a mocked central manager. */
 export async function mockSignedInStudio(page: Page) {
 	await rememberAppSignIn(page);
 	// The dev build's prototype panel would cover controls; no deployed build has it.
@@ -85,7 +82,11 @@ export async function connectToCluster(page: Page, answers: Record<string, Answe
 		}
 	}, `Studio:PotentiallyAuthenticated:${cluster.id}`);
 	const known: Record<string, Answer> = {
-		user_info: { username: 'admin', active: true, role: { role: 'super_user', permission: { super_user: true } } },
+		user_info: {
+			username: 'admin',
+			active: true,
+			role: { id: 'super_user', role: 'super_user', permission: { super_user: true } },
+		},
 		registration_info: { version: '5.4.0' },
 		get_studio_configuration: { pages: [] },
 		get_status: { systemStatus: [], componentStatus: [], restartRequired: false },

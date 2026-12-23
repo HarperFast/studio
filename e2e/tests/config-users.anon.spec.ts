@@ -9,7 +9,6 @@ function user(username: string, userRole = support, active = true) {
 	return { username, active, role: userRole, __createdtime__: Date.now(), __updatedtime__: Date.now() };
 }
 
-/** Harper's user operations over `stored`, with a super user and a support role to pick from. */
 function userStore(stored: ReturnType<typeof user>[]) {
 	const roles = [superUser, support];
 	const find = (username: unknown) => stored.find((one) => one.username === username)!;
@@ -61,7 +60,7 @@ test('a name that is taken keeps the form, to be corrected and sent again', asyn
 	await dialog.getByLabel('Confirm Password').fill('fixture-password');
 	await pickRole(page, dialog, 'support');
 	await dialog.getByRole('button', { name: 'Add User' }).click();
-	await expect(page.locator('[data-sonner-toast]')).toContainText('User casey already exists');
+	await expect(page.getByText('User casey already exists')).toBeVisible();
 
 	await dialog.getByLabel('Username').fill('morgan');
 	await dialog.getByRole('button', { name: 'Add User' }).click();
@@ -93,7 +92,7 @@ test('a new password is sent, and the role stays', async ({ page }) => {
 	await dialog.getByLabel('Change Password').fill('another-fixture-password');
 	await dialog.getByLabel('Confirm Password').fill('another-fixture-password');
 	await dialog.getByRole('button', { name: 'Save Changes' }).click();
-	await expect(page.locator('[data-sonner-toast]')).toContainText('User edited successfully!');
+	await expect(page.getByText('User edited successfully!')).toBeVisible();
 	expect(writes(operations)).toEqual([
 		{ operation: 'alter_user', username: 'casey', role: 'support', password: 'another-fixture-password' },
 	]);

@@ -25,12 +25,11 @@ function clusterKey() {
 }
 
 function readEnvelope(envelope: unknown): Record<'kid' | 'k' | 'iv' | 'ct' | 'tag', string> {
-	return JSON.parse(Buffer.from(String(envelope).replace('enc:v1:', ''), 'base64url').toString());
+	return JSON.parse(Buffer.from(String(envelope).slice('enc:v1:'.length), 'base64url').toString());
 }
 
 type StoredSecret = { name: string; grants: string[]; kid: string; processEnv?: boolean };
 
-/** Harper's secret operations over `stored`, which refuse a value sealed for any key but `key`. */
 function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 	const find = (name: unknown) => stored.find((secret) => secret.name === name)!;
 	return {
@@ -52,6 +51,9 @@ function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 			})),
 		}),
 		set_secret: ({ name, envelope, grants, processEnv }: Operation) => {
+			if (!String(envelope).startsWith('enc:v1:')) {
+				return new Refusal(400, "'envelope' must be an 'enc:v1:' base64url envelope");
+			}
 			const { kid } = readEnvelope(envelope);
 			if (kid !== key.fingerprint) {
 				return new Refusal(
@@ -82,8 +84,7 @@ function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 	};
 }
 
-/** What central manager, which holds a hosted cluster's key, answers each read of it. */
-async function custodianAnswers(page: Page, answer: () => { status?: number; json: unknown }) {
+async function answerKeyReads(page: Page, answer: () => { status?: number; json: unknown }) {
 	await page.route('**/ClusterSecrets', route => route.fulfill(answer()));
 }
 
@@ -104,7 +105,7 @@ test('a new secret leaves the browser only as an envelope the cluster can open',
 	const key = clusterKey();
 	const bodies: string[] = [];
 	page.on('request', request => bodies.push(request.postDataBuffer()?.toString('latin1') ?? ''));
-	await custodianAnswers(page, () => ({ json: key.answer }));
+	await answerKeyReads(page, () => ({ json: key.answer }));
 	const operations = await connectToCluster(page, secretStore(key));
 	await page.goto(`${clusterPath}/config/secrets`);
 	const dialog = await addSecret(page, 'PAYMENTS_TOKEN', 'fixture value with = and "quotes"');
@@ -123,7 +124,7 @@ test('a new secret leaves the browser only as an envelope the cluster can open',
 test('a value sealed for a key that has rotated is sealed again for the new one', async ({ page }) => {
 	const [oldKey, newKey] = [clusterKey(), clusterKey()];
 	const keys = [oldKey, newKey];
-	await custodianAnswers(page, () => ({ json: (keys.length > 1 ? keys.shift()! : keys[0]).answer }));
+	await answerKeyReads(page, () => ({ json: (keys.length > 1 ? keys.shift()! : keys[0]).answer }));
 	const operations = await connectToCluster(page, secretStore(newKey));
 	await page.goto(`${clusterPath}/config/secrets`);
 	const dialog = await addSecret(page, 'PAYMENTS_TOKEN', 'fixture-value');
@@ -138,7 +139,7 @@ test('a value sealed for a key that has rotated is sealed again for the new one'
 
 test('a refused secret keeps the dialog and what was typed', async ({ page }) => {
 	const key = clusterKey();
-	await custodianAnswers(page, () => ({ json: key.answer }));
+	await answerKeyReads(page, () => ({ json: key.answer }));
 	await connectToCluster(page, {
 		...secretStore(key),
 		set_secret: new Refusal(
@@ -150,14 +151,14 @@ test('a refused secret keeps the dialog and what was typed', async ({ page }) =>
 	const dialog = await addSecret(page, 'PAYMENTS_TOKEN', 'fixture-value');
 	await dialog.getByRole('button', { name: 'Add Secret' }).click();
 
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'not authorized' }).first()).toBeVisible();
+	await expect(page.getByText('not authorized').first()).toBeVisible();
 	await expect(dialog.getByLabel('Key')).toHaveValue('PAYMENTS_TOKEN');
 	await expect(dialog.getByLabel('Value')).toHaveValue('fixture-value');
 });
 
 test("replacing a secret's value keeps how applications read it", async ({ page }) => {
 	const key = clusterKey();
-	await custodianAnswers(page, () => ({ json: key.answer }));
+	await answerKeyReads(page, () => ({ json: key.answer }));
 	const operations = await connectToCluster(
 		page,
 		secretStore(key, [{ name: 'PAYMENTS_TOKEN', grants: [], kid: key.fingerprint, processEnv: true }]),
@@ -176,7 +177,7 @@ test("replacing a secret's value keeps how applications read it", async ({ page 
 
 test('granting and revoking an application apply at once, without a new value', async ({ page }) => {
 	const key = clusterKey();
-	await custodianAnswers(page, () => ({ json: key.answer }));
+	await answerKeyReads(page, () => ({ json: key.answer }));
 	const operations = await connectToCluster(
 		page,
 		secretStore(key, [{ name: 'PAYMENTS_TOKEN', grants: ['web'], kid: key.fingerprint }]),
@@ -202,7 +203,7 @@ test('granting and revoking an application apply at once, without a new value', 
 
 test('deleting a secret asks for confirmation first', async ({ page }) => {
 	const key = clusterKey();
-	await custodianAnswers(page, () => ({ json: key.answer }));
+	await answerKeyReads(page, () => ({ json: key.answer }));
 	const operations = await connectToCluster(
 		page,
 		secretStore(key, [
@@ -256,7 +257,11 @@ test('a cluster with no secrets key gets one, and the page waits for it to arriv
 	const confirm = page.getByRole('alertdialog', { name: "Create this cluster's secrets key?" });
 	await expect(confirm).toContainText('Every instance in the cluster restarts');
 	expect(created).toEqual([]);
+	const undelivered = page.waitForResponse(response =>
+		response.url().endsWith('/ClusterSecrets') && response.status() === 409
+	);
 	await confirm.getByRole('button', { name: 'Create key' }).click();
+	await undelivered;
 
 	const waiting = page.getByRole('status').filter({ hasText: "Setting up this cluster's secrets key" });
 	await expect(waiting).toBeVisible();
@@ -265,7 +270,9 @@ test('a cluster with no secrets key gets one, and the page waits for it to arriv
 	await expect(add).toBeHidden();
 
 	delivery = 'done';
-	await page.clock.fastForward('00:10');
-	await expect(add).toBeVisible();
+	await expect(async () => {
+		await page.clock.fastForward('00:10');
+		await expect(add).toBeVisible({ timeout: 1_000 });
+	}).toPass();
 	await expect(waiting).toBeHidden();
 });

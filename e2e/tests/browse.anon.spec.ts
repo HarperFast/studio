@@ -13,7 +13,7 @@ function describeTable(name: string, recordCount = 0) {
 		schema_defined: true,
 		attributes: [
 			{ attribute: 'id', type: 'ID', is_primary_key: true },
-			{ attribute: 'name', type: 'String' },
+			{ attribute: 'name', type: 'String', indexed: true },
 			{ attribute: 'stock', type: 'Int' },
 			{ attribute: 'note', type: 'String' },
 		],
@@ -21,7 +21,6 @@ function describeTable(name: string, recordCount = 0) {
 	};
 }
 
-/** Answers for a `shop.products` table that reads and writes `stored` the way Harper does. */
 function productsTable(stored: Product[]) {
 	const records = new Map(stored.map((product) => [product.id, product]));
 	const describe = () => describeTable('products', records.size);
@@ -30,7 +29,10 @@ function productsTable(stored: Product[]) {
 		describe_all: () => ({ shop: { products: describe() } }),
 		describe_table: describe,
 		search_by_value: ({ sort, offset, limit }: Operation) => {
-			const { attribute, descending } = (sort ?? { attribute: 'id' }) as { attribute: 'id'; descending?: boolean };
+			const { attribute, descending } = (sort ?? { attribute: 'id' }) as {
+				attribute: 'id' | 'name';
+				descending?: boolean;
+			};
 			const rows = [...records.values()].sort((a, b) => a[attribute].localeCompare(b[attribute]));
 			return (descending ? rows.reverse() : rows).slice(Number(offset), Number(offset) + Number(limit));
 		},
@@ -165,7 +167,7 @@ test('deleting selected records asks first and deletes only those', async ({ pag
 	const operations = await connectToCluster(page, productsTable([anvil, bellows, chisel, drill]));
 	await page.goto(productsPath);
 	const select = (id: string) => page.getByRole('row', { name: id }).getByRole('checkbox', { name: 'Select record' });
-	// A drag down the checkboxes that goes one row too far and backs off, then a click.
+	// The drag goes one row too far and backs off, which must leave that row alone.
 	await select('prod-01').hover();
 	await page.mouse.down();
 	await select('prod-03').hover();
@@ -194,7 +196,7 @@ test('paging asks Harper for each page of a longer table', async ({ page }) => {
 		name: `Product ${index + 1}`,
 		stock: index,
 	}));
-	await connectToCluster(page, productsTable(products));
+	const operations = await connectToCluster(page, productsTable(products));
 	await page.goto(productsPath);
 	await expect(cell(page, 'prod-20')).toBeVisible();
 	await expect(cell(page, 'prod-21')).toHaveCount(0);
@@ -205,13 +207,21 @@ test('paging asks Harper for each page of a longer table', async ({ page }) => {
 	await page.getByRole('button', { name: 'Page 3' }).click();
 	await expect(cell(page, 'prod-45')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Next page' })).toBeDisabled();
+	const read = { database: 'shop', table: 'products', search_attribute: 'id', search_value: '*', limit: 20 };
+	for (const offset of [0, 20, 40]) {
+		expect(sent(operations, 'search_by_value')).toContainEqual(expect.objectContaining({ ...read, offset }));
+	}
 });
 
 test('a second click on a sortable header reverses the order', async ({ page }) => {
-	await connectToCluster(page, productsTable([anvil, bellows, chisel]));
+	await connectToCluster(
+		page,
+		productsTable([bellows, anvil, chisel].map((product, index) => ({ ...product, id: `prod-${index}` }))),
+	);
 	await page.goto(productsPath);
 	const firstRow = page.getByRole('row').nth(1);
-	const header = page.getByRole('columnheader', { name: 'id' }).getByRole('button', { name: 'id' });
+	await expect(firstRow).toContainText('Bellows');
+	const header = page.getByRole('columnheader', { name: 'name' }).getByRole('button', { name: 'name' });
 	await header.click();
 	await expect(firstRow).toContainText('Anvil');
 	await header.click();
@@ -249,6 +259,6 @@ test('a refused read says why', async ({ page }) => {
 		search_by_value: new Refusal(500, 'Storage is unavailable'),
 	});
 	await page.goto(productsPath);
-	await expect(page.locator('[data-sonner-toast]')).toContainText('Storage is unavailable');
+	await expect(page.getByText('Storage is unavailable')).toBeVisible();
 	await expect(page.getByText('No records')).toHaveCount(0);
 });
