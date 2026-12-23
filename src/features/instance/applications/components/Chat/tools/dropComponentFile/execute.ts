@@ -1,5 +1,6 @@
 import { invalidateApplicationConfiguration } from '@/features/instance/applications/hooks/useBranchedDatabases';
 import { forgetDeletedPath } from '@/features/instance/applications/lib/editorPathState';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
 import { queryClient } from '@/react-query/queryClient';
 import { inputSchema } from '@harperfast/agent-tools/tools/dropComponentFile/inputSchema';
@@ -17,6 +18,7 @@ export async function execute(
 		const file = parts.join('/');
 		const data = await dropComponent({ ...instanceClientParams, file, project }).finally(() => {
 			// After it settles, either way: a drop whose answer was lost may still have removed the application.
+			void invalidateComponentSchemas(queryClient);
 			if (!file) {
 				void invalidateApplicationConfiguration(queryClient, instanceClientParams.entityId);
 			}

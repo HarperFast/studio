@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { render, screen, waitFor } from '@testing-library/react';
-import { PropsWithChildren } from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { PropsWithChildren, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -62,6 +62,24 @@ function stubLocation(search: string, hash = '#/check-oauth') {
 	vi.stubGlobal('location', { ...window.location, search, hash });
 }
 
+const withStillCurrent = { stillCurrent: expect.any(Function) };
+
+// A handoff redeem left pending would hold CheckOAuth's module-level marker into every later test.
+const unsettled: Array<() => void> = [];
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((settle) => {
+		resolve = settle;
+	});
+	unsettled.push(() => resolve(undefined as T));
+	return { promise, resolve };
+}
+
+async function settle() {
+	await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
 beforeEach(() => {
 	counters.signOutGeneration = 0;
 	counters.signInRevision = 0;
@@ -76,7 +94,11 @@ beforeEach(() => {
 	(toast.error as ReturnType<typeof vi.fn>).mockClear();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	for (const release of unsettled.splice(0)) {
+		release();
+	}
+	await settle();
 	vi.unstubAllGlobals();
 });
 
@@ -120,14 +142,12 @@ describe('CheckOAuth', () => {
 		fetchCurrentUser.mockResolvedValue(user);
 		render(<CheckOAuth />);
 
-		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user));
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
 		expect(toast.error).not.toHaveBeenCalled();
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
-	// `checking` is a module-level lock; it must release even when navigate rejects, or every later mount is a
-	// permanent no-op.
-	it('releases the lock when an awaited call rejects, so a later mount runs the check again', async () => {
+	it('lets a later mount run the check again after an awaited call rejects', async () => {
 		stubLocation('');
 		fetchCurrentUser.mockResolvedValue(null);
 		const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -203,7 +223,7 @@ describe('CheckOAuth redirect', () => {
 		fetchCurrentUser.mockResolvedValue(user);
 		render(<CheckOAuth />);
 
-		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user));
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
 		expect(completeOptions.current).toEqual({ redirect: mcpAuthorize });
 		expect(navigate).not.toHaveBeenCalled();
 	});
@@ -279,7 +299,7 @@ describe('CheckOAuth sign-in handoff', () => {
 
 		render(<CheckOAuth />);
 
-		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user));
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
 		expect(redeemOAuthHandoff).toHaveBeenCalledExactlyOnceWith('code-1');
 		expect(order).toEqual(['clear', 'redeem', 'fetchCurrentUser']);
 		expect(toast.error).not.toHaveBeenCalled();
@@ -315,7 +335,7 @@ describe('CheckOAuth sign-in handoff', () => {
 
 		render(<CheckOAuth />);
 
-		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user));
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
 		expect(redeemOAuthHandoff).toHaveBeenCalledExactlyOnceWith('code-1');
 		consoleDebug.mockRestore();
 	});
@@ -333,5 +353,253 @@ describe('CheckOAuth sign-in handoff', () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/sign-in' }));
 
 		expect(redeemOAuthHandoff).not.toHaveBeenCalled();
+	});
+});
+
+describe('CheckOAuth after the page is left', () => {
+	it('does nothing when the page goes before the check starts, and the next mount still checks', async () => {
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		const { unmount } = render(<CheckOAuth />);
+		unmount();
+		await settle();
+
+		expect(clearOAuthErrorParamsFromUrl).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+
+		render(<CheckOAuth />);
+		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/sign-in' }));
+		expect(toast.error).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		['no session', null],
+		['a session', user],
+	])('does nothing when the page goes while the session is checked, with %s', async (_label, answer) => {
+		stubLocation('');
+		const session = deferred<typeof user | null>();
+		fetchCurrentUser.mockReturnValue(session.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
+
+		unmount();
+		session.resolve(answer);
+		await settle();
+
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+		expect(completeSignIn).not.toHaveBeenCalled();
+	});
+
+	it('lets the completion give up, and sends no one back, when the page goes while signing in', async () => {
+		stubLocation('');
+		fetchCurrentUser.mockResolvedValue(user);
+		const completion = deferred<boolean>();
+		completeSignIn.mockReturnValue(completion.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		const { stillCurrent } = completeSignIn.mock.calls[0][1];
+		expect(stillCurrent()).toBe(true);
+
+		unmount();
+		expect(stillCurrent()).toBe(false);
+		completion.resolve(false);
+		await settle();
+
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it('does nothing when the page goes while a handoff is redeemed', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValue('code-1');
+		const redeem = deferred<undefined>();
+		redeemOAuthHandoff.mockReturnValue(redeem.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+
+		unmount();
+		redeem.resolve(undefined);
+		await settle();
+
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it('starts a fresh check for a later visit, which reads its own URL, and the left one stays silent', async () => {
+		stubLocation('');
+		const first = deferred<typeof user | null>();
+		fetchCurrentUser.mockReturnValueOnce(first.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
+		unmount();
+		await settle();
+
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		render(<CheckOAuth />);
+		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/sign-in' }));
+
+		first.resolve(null);
+		await settle();
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+			'Verify your email address before signing in with this provider.',
+			{ duration: 10_000 },
+		);
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('runs its own check for a remount within one commit, which reads its own URL', async () => {
+		stubLocation('');
+		const first = deferred<typeof user | null>();
+		fetchCurrentUser.mockReturnValueOnce(first.promise);
+		const { rerender } = render(<CheckOAuth />);
+		await waitFor(() => expect(fetchCurrentUser).toHaveBeenCalledTimes(1));
+
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		rerender(<CheckOAuth key="remounted" />);
+		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/sign-in' }));
+
+		first.resolve(null);
+		await settle();
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+			'Verify your email address before signing in with this provider.',
+			{ duration: 10_000 },
+		);
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('makes a later visit wait for a left visit’s redeem before reading the session', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValueOnce('code-1');
+		const redeem = deferred<undefined>();
+		const order: string[] = [];
+		redeemOAuthHandoff.mockImplementation(() =>
+			redeem.promise.then(() => {
+				order.push('redeemed');
+			})
+		);
+		fetchCurrentUser.mockImplementation(async () => {
+			order.push('fetchCurrentUser');
+			return user;
+		});
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+		unmount();
+		render(<CheckOAuth />);
+		await settle();
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+
+		redeem.resolve(undefined);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		expect(order).toEqual(['redeemed', 'fetchCurrentUser']);
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('does not redeem a code twice when its clear threw and a later visit reads it again', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValue('code-1');
+		clearOAuthHandoffCodeFromUrl.mockImplementation(() => {
+			throw new Error('replaceState throttled');
+		});
+		const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+		const redeem = deferred<undefined>();
+		redeemOAuthHandoff.mockReturnValue(redeem.promise);
+		fetchCurrentUser.mockResolvedValue(user);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+		unmount();
+		render(<CheckOAuth />);
+		await settle();
+		expect(clearOAuthHandoffCodeFromUrl).toHaveBeenCalledTimes(2);
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+
+		redeem.resolve(undefined);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+		expect(toast.error).not.toHaveBeenCalled();
+		consoleDebug.mockRestore();
+	});
+
+	it('redeems a different code a later visit brings after the left one, and a visit after that waits for it', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValueOnce('code-1').mockReturnValueOnce('code-2');
+		const first = deferred<undefined>();
+		const second = deferred<undefined>();
+		redeemOAuthHandoff.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		fetchCurrentUser.mockResolvedValue(user);
+		const firstVisit = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1));
+		firstVisit.unmount();
+		const secondVisit = render(<CheckOAuth />);
+		await settle();
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(1);
+		secondVisit.unmount();
+
+		first.resolve(undefined);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenLastCalledWith('code-2'));
+		render(<CheckOAuth />);
+		await settle();
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
+
+		second.resolve(undefined);
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent));
+		expect(redeemOAuthHandoff).toHaveBeenCalledTimes(2);
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('CheckOAuth under StrictMode', () => {
+	it('reads and clears the error params once, and shows their message once', async () => {
+		stubLocation('?error=access_denied&reason=email_not_verified');
+		render(
+			<StrictMode>
+				<CheckOAuth />
+			</StrictMode>,
+		);
+
+		await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+		await settle();
+		expect(clearOAuthErrorParamsFromUrl).toHaveBeenCalledTimes(1);
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+			'Verify your email address before signing in with this provider.',
+			{ duration: 10_000 },
+		);
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('checks once and sends the user back once', async () => {
+		stubLocation('');
+		fetchCurrentUser.mockResolvedValue(null);
+		render(
+			<StrictMode>
+				<CheckOAuth />
+			</StrictMode>,
+		);
+
+		await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+		await settle();
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+		expect(toast.error).toHaveBeenCalledTimes(1);
+		expect(navigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('completes the sign-in once, for a page still current', async () => {
+		stubLocation('');
+		fetchCurrentUser.mockResolvedValue(user);
+		render(
+			<StrictMode>
+				<CheckOAuth />
+			</StrictMode>,
+		);
+
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalledTimes(1));
+		await settle();
+		expect(completeSignIn).toHaveBeenCalledExactlyOnceWith(user, withStillCurrent);
+		expect(completeSignIn.mock.calls[0][1].stillCurrent()).toBe(true);
+		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
+		expect(navigate).not.toHaveBeenCalled();
 	});
 });

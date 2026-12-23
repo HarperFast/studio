@@ -25,6 +25,7 @@ import {
 	useSupportsDeploymentSSE,
 } from '@/features/instance/applications/hooks/useSupportsDeploymentSSE';
 import { reportDeployFailure, reportDeployOutcome } from '@/features/instance/applications/modals/reportDeployHealth';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import {
 	BranchedDatabases,
@@ -167,10 +168,12 @@ export function ActivateRelease({
 			});
 			void invalidateApplicationConfiguration(queryClient, instanceParams.entityId);
 			void invalidateEntityQueries(queryClient, instanceParams.entityId);
+			void invalidateComponentSchemas(queryClient);
 			await reportDeployOutcome(project, result, runHealthCheck, { action: recordAction(result?.deployment_id) });
 		} catch (error) {
 			void invalidateApplicationConfiguration(queryClient, instanceParams.entityId);
 			void invalidateEntityQueries(queryClient, instanceParams.entityId);
+			void invalidateComponentSchemas(queryClient);
 			if (error instanceof SSEInconclusiveError) {
 				stream.markSettled('inconclusive');
 				toast.warning(`${project} may not be activated`, {

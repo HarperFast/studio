@@ -1,7 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/buttonVariants';
 import { isOperationsProxyRefused, isStoppedOrTransitioning } from '@/components/ui/utils/badgeStatus';
-import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { containerActionsForStatus } from '@/features/cluster/containerActionsForStatus';
 import { DownInstanceConnectHelp } from '@/features/cluster/DownInstanceConnectHelp';
@@ -31,14 +30,13 @@ export function InstanceLogInCell(
 	const instanceHref = buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId: instance.id });
 	const signInHref = buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId: instance.id }, 'sign-in');
 	const operationsUrl = useMemo(() => getOperationsUrlForInstance(instance), [instance]);
-	const instanceClient = useInstanceClient({ operationsUrl });
 	const { update } = useOrganizationClusterInstancePermissions();
 	const canFabricConnect = useStaffPermission('cluster:connectReadOnly') || update;
 	const isFabricConnect = authStore.checkForFabricConnect(instance.id);
 
 	const onSignOutClick = useCallback(async () => {
-		await signOutOfInstance({ instance, instanceClient });
-	}, [instance, instanceClient]);
+		await signOutOfInstance({ instance });
+	}, [instance]);
 
 	const isDown = isOperationsProxyRefused(instance.status) && containerActionsForStatus(instance.status).start;
 	if (operationsUrl && isDown && canFabricConnect && !isSelfManaged) {

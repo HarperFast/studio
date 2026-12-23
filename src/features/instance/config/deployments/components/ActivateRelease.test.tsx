@@ -245,6 +245,23 @@ describe('ActivateRelease', () => {
 		);
 	});
 
+	it.each([
+		['answered', () => state.mutateAsync.mockResolvedValue({ message: 'ok', deployment_id: 'd3' })],
+		['failed', () => state.mutateAsync.mockRejectedValue(new Error('timeout of 300000ms exceeded'))],
+	])(
+		"marks Browse's schemas stale for every entity, not only this one, after an activation is %s",
+		async (_, settle) => {
+			settle();
+			const queryClient = new QueryClient();
+			queryClient.setQueryData(['member-1', 'component-schemas'], []);
+			renderButton(queryClient);
+			confirm();
+			await vi.waitFor(() =>
+				expect(queryClient.getQueryState(['member-1', 'component-schemas'])?.isInvalidated).toBe(true)
+			);
+		},
+	);
+
 	it('does not offer a second activation of a release that is still being activated', async () => {
 		const queryClient = new QueryClient();
 		void queryClient.getMutationCache().build(queryClient, {

@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ClusterContainerOpModals } from '@/features/clusters/components/ClusterContainerOpModals';
 import { SafeModeConfirmDialog } from '@/features/clusters/components/SafeModeConfirmDialog';
 import { isStartBlocked } from '@/features/clusters/lib/grantExpiry';
+import { terminateRefusal } from '@/features/clusters/lib/terminateRefusal';
 import { describeTermination, useTerminateClusterMutation } from '@/features/clusters/mutations/terminateCluster';
 import { useClusterContainerOps } from '@/hooks/useClusterContainerOps';
 import { useContainerOpsPermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
@@ -55,6 +56,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 	const startBlocked = isStartBlocked(cluster);
 	// Hidden only when the group would be a heading over nothing.
 	const blockedAndDown = startBlocked && !isRunning && !isPartial;
+	const terminateRefused = terminateRefusal(cluster.status);
 
 	const onTerminate = useCallback(() => {
 		terminateCluster(cluster.id, {
@@ -121,29 +123,29 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 							>
 								<DropdownMenuItem
 									disabled={opsDisabled || startBlocked || !(isStopped || isPartial)}
-									onClick={() => void runClusterOp('start', { safeMode: false, strategy: 'parallel' })}
+									onSelect={() => void runClusterOp('start', { safeMode: false, strategy: 'parallel' })}
 								>
 									<PlayIcon /> Start
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									disabled={opsDisabled || startBlocked || !isStopped}
-									onClick={() => setSafeModeAction('start')}
+									onSelect={() => setSafeModeAction('start')}
 								>
 									<LifeBuoyIcon /> Start in safe mode
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									disabled={opsDisabled || !(isRunning || isPartial)}
-									onClick={() => setRestartOpen(true)}
+									onSelect={() => setRestartOpen(true)}
 								>
 									<RotateCwIcon /> Restart
 								</DropdownMenuItem>
-								<DropdownMenuItem disabled={opsDisabled || !isRunning} onClick={() => setSafeModeAction('restart')}>
+								<DropdownMenuItem disabled={opsDisabled || !isRunning} onSelect={() => setSafeModeAction('restart')}>
 									<LifeBuoyIcon /> Restart in safe mode
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									variant="destructive"
 									disabled={opsDisabled || !(isRunning || isPartial)}
-									onClick={() => setStopOpen(true)}
+									onSelect={() => setStopOpen(true)}
 								>
 									<SquareIcon /> Stop
 								</DropdownMenuItem>
@@ -151,9 +153,18 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 							<DropdownMenuSeparator />
 						</>
 					)}
-					<DropdownMenuItem variant="destructive" disabled={!remove} onClick={() => setTerminateOpen(true)}>
+					<DropdownMenuItem
+						variant="destructive"
+						disabled={!remove || !!terminateRefused}
+						onSelect={() => setTerminateOpen(true)}
+					>
 						<TrashIcon /> Terminate
 					</DropdownMenuItem>
+					{remove && terminateRefused && (
+						<DropdownMenuLabel className="pt-0 text-xs font-normal text-muted-foreground">
+							{terminateRefused}
+						</DropdownMenuLabel>
+					)}
 				</DropdownMenuContent>
 			</DropdownMenu>
 
@@ -196,6 +207,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 				setIsModalOpen={setTerminateOpen}
 				deletionConfirmed={onTerminate}
 				deletionPending={isTerminatePending}
+				confirmBlockedBy={terminateRefused}
 			/>
 		</>
 	);
