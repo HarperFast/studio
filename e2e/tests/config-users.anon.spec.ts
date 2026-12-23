@@ -160,8 +160,8 @@ test('the filter finds users by name or by role', async ({ page }) => {
 	await page.goto(usersPath);
 	const filter = page.getByRole('searchbox', { name: 'Filter users' });
 	await filter.fill('morg');
-	await expect(row(page, 'casey')).toHaveCount(0);
 	await expect(row(page, 'morgan')).toBeVisible();
+	await expect(row(page, 'casey')).toHaveCount(0);
 	await filter.fill('support');
 	await expect(row(page, 'casey')).toBeVisible();
 	await expect(row(page, 'morgan')).toBeVisible();

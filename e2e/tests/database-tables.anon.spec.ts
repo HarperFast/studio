@@ -13,7 +13,6 @@ const shopDatabase = (tables: Record<string, Row[]>) =>
 		),
 	});
 
-/** The job that a CSV import starts, as far as `load` says it has come. */
 function csvJob(load: { status: string; message?: string }) {
 	const job = { id: 'job-fixture', type: 'csv_data_load', user: 'admin' };
 	return {

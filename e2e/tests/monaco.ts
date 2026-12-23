@@ -9,7 +9,7 @@ export function monacoEditor(scope: Locator) {
 export async function replaceEditorText(editor: Locator, text: string) {
 	const { keyboard } = editor.page();
 	await editor.click();
-	// Never Meta: Monaco reads the platform from the user agent, which the config pins to Windows on every host.
+	// Never Meta: Monaco reads the platform from the user agent, and Playwright's Desktop Chrome says Windows on every host.
 	await keyboard.press('Control+A');
 	await keyboard.press('Delete');
 	await expect(editor.locator('.view-lines')).toHaveText('');

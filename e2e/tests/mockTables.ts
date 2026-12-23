@@ -4,7 +4,6 @@ export type Row = { id: string } & Record<string, unknown>;
 type Attribute = { attribute: string; type?: string; is_primary_key?: true; indexed?: true };
 /** Without `attributes` a table has no schema, and declares whatever its rows carry. */
 type Table = { attributes?: Attribute[]; rows: Row[] };
-/** Everything that Studio asks of a table; each operation sends the part it needs. */
 type TableOperation = {
 	database: string;
 	table: string;
@@ -12,7 +11,7 @@ type TableOperation = {
 	ids: string[];
 	hash_values: string[];
 	get_attributes?: string[];
-	search_attribute: string;
+	search_attribute?: string;
 	search_value: unknown;
 	sort?: { attribute: string; descending: boolean };
 	offset?: number;
@@ -28,10 +27,11 @@ const attributesOf = ({ attributes, rows }: Table): Attribute[] => [
 		?? [...new Set(rows.flatMap(Object.keys))].filter(name => name !== 'id').map(attribute => ({ attribute })),
 ];
 
+const declares = (table: Table, name: string) => attributesOf(table).some(({ attribute }) => attribute === name);
+
 /** Only `'*'` brings the properties that a record has and its table doesn't declare. */
-function read(table: Table, rows: Row[], { search_attribute, get_attributes = ['*'] }: Partial<TableOperation>) {
-	const known = ['*', ...attributesOf(table).map(({ attribute }) => attribute)];
-	const unknown = [search_attribute ?? 'id', ...get_attributes].find(name => !known.includes(name));
+function read(table: Table, rows: Row[], get_attributes: string[], searched = '*') {
+	const unknown = [searched, ...get_attributes].find(name => name !== '*' && !declares(table, name));
 	if (unknown) {
 		return new Refusal(400, `unknown attribute '${unknown}'`);
 	}
@@ -73,24 +73,39 @@ export function tablesInHarper(databases: Record<string, Record<string, Table>>)
 			),
 		describe_table: onTable((_table, { database, table: name }) => describe(database, name)),
 		search_by_value: onTable((table, operation) => {
-			const { search_attribute, search_value, sort, offset = 0, limit = Infinity } = operation;
+			const { search_attribute, search_value, get_attributes = ['*'], sort, offset = 0, limit = Infinity } = operation;
+			if (!search_attribute) {
+				return new Refusal(400, "'attribute' is required");
+			}
 			const { attribute, descending } = sort ?? { attribute: search_attribute, descending: false };
+			if (sort && !declares(table, attribute)) {
+				return new Refusal(404, `${attribute} is not a defined attribute`);
+			}
 			const found = table.rows
 				.filter(row => search_value === '*' || row[search_attribute] === search_value)
 				.sort((a, b) => compare(a[attribute], b[attribute]) * (descending ? -1 : 1));
-			return read(table, found.slice(offset, offset + limit), operation);
+			return read(table, found.slice(offset, offset + limit), get_attributes, search_attribute);
 		}),
-		search_by_id: onTable((table, operation) =>
-			read(table, table.rows.filter(({ id }) => operation.ids.includes(id)), operation)
+		search_by_id: onTable((table, { ids, get_attributes }) =>
+			get_attributes
+				? read(table, table.rows.filter(({ id }) => ids.includes(id)), get_attributes)
+				: new Refusal(400, "'get_attributes' is required")
 		),
 		insert: onTable(({ rows }, { records }) => {
-			const stored = idsOf(rows);
-			const added = records.filter(({ id }) => !stored.includes(id));
-			rows.push(...added);
+			const added: string[] = [];
+			const skipped: string[] = [];
+			for (const record of records) {
+				if (idsOf(rows).includes(record.id)) {
+					skipped.push(record.id);
+				} else {
+					rows.push(record);
+					added.push(record.id);
+				}
+			}
 			return {
 				message: `inserted ${added.length} of ${records.length} records`,
-				inserted_hashes: idsOf(added),
-				skipped_hashes: idsOf(records).filter(id => stored.includes(id)),
+				inserted_hashes: added,
+				skipped_hashes: skipped,
 			};
 		}, 400),
 		update: onTable(({ rows }, { records }) => {

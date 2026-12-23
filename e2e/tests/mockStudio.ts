@@ -1,4 +1,4 @@
-import type { Page, Request, Route } from '@playwright/test';
+import { type Page, type Request, type Route, test } from '@playwright/test';
 import { Decoder, Encoder } from 'cbor-x';
 import { rememberAppSignIn } from './signInMarkers';
 
@@ -9,7 +9,7 @@ export const cluster = {
 	status: 'RUNNING',
 	abbreviatedName: 'production',
 	plans: [{ planId: 'free', regionId: 'us-1' }],
-	instances: [{ id: 'ins-one', name: 'ins-one', status: 'RUNNING', version: '5.4.0' }],
+	instances: [{ id: 'ins-one', name: 'ins-one', status: 'RUNNING', version: '5.4.6' }],
 };
 
 const organization = { id: 'org-fixture', name: 'Fixture', subdomain: 'fixture', clusters: [cluster] };
@@ -17,13 +17,14 @@ const organization = { id: 'org-fixture', name: 'Fixture', subdomain: 'fixture',
 export const clusterPath = `/#/${organization.id}/${cluster.id}`;
 
 async function mockApi(page: Page) {
-	await page.route(
-		'**/*',
-		route =>
-			['fetch', 'xhr'].includes(route.request().resourceType())
-				? route.fulfill({ status: 404, json: {} })
-				: route.continue(),
-	);
+	const { origin } = new URL(test.info().project.use.baseURL!);
+	await page.route('**/*', route => {
+		if (['fetch', 'xhr'].includes(route.request().resourceType())) {
+			return route.fulfill({ status: 404, json: {} });
+		}
+		// A slow font, payment or analytics host would hold up every page load.
+		return new URL(route.request().url()).origin === origin ? route.continue() : route.abort();
+	});
 	await page.routeWebSocket('**/*', socket => socket.close());
 }
 
@@ -61,7 +62,12 @@ export type Operation = { operation: string } & Record<string, unknown>;
 type Answer = object | ((operation: Operation) => unknown);
 
 export class Refusal {
-	constructor(readonly status: number, readonly error: string) {}
+	readonly status: number;
+	readonly error: string;
+	constructor(status: number, error: string) {
+		this.status = status;
+		this.error = error;
+	}
 }
 
 // Harper answers a record read with plain maps, which is what the app's own decoder expects.
@@ -70,7 +76,7 @@ const decoder = new Decoder({ useRecords: false });
 
 /**
  * Signs in to the fixture cluster over a direct connection and answers its operations API. As on a real one, records
- * travel as CBOR and everything else as JSON. `answers` adds to, or replaces, what a healthy 5.4.0 says. Returns every
+ * travel as CBOR and everything else as JSON. `answers` adds to, or replaces, what a healthy 5.4.6 says. Returns every
  * operation the page sends, in order.
  */
 export async function connectToCluster(page: Page, answers: Record<string, Answer> = {}) {
@@ -86,7 +92,7 @@ export async function connectToCluster(page: Page, answers: Record<string, Answe
 			active: true,
 			role: { id: 'super_user', role: 'super_user', permission: { super_user: true } },
 		},
-		registration_info: { version: '5.4.0' },
+		registration_info: { version: '5.4.6' },
 		get_studio_configuration: { pages: [] },
 		get_status: { systemStatus: [], componentStatus: [], restartRequired: false },
 		get_configuration: {},
