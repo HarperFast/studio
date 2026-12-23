@@ -403,7 +403,10 @@ class AuthStore {
 				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
-			this.stampSignIn(id);
+			// Any tab makes a Fabric Connect sign-in by itself on opening the entity, so it is no change to the others.
+			if (!this.isSharedFabricConnect(id)) {
+				this.stampSignIn(id);
+			}
 			this.holdSignInCluster(id, clusterId);
 			this.flagKeyAsSignedIn(id, key);
 			this.updateConnectionIfChanged(id, false, user);
@@ -560,8 +563,7 @@ class AuthStore {
 	}
 
 	/**
-	 * True when operations for this id go straight to the instance (Basic auth, a direct
-	 * operation-token Bearer, or a non-Fabric-Connect direct URL) rather than through the
+	 * True when operations for this id go straight to the instance rather than through the
 	 * central-manager proxy. The proxy buffers `text/event-stream`, so only direct
 	 * connections can consume SSE live — callers gate streaming features on this.
 	 */
@@ -958,9 +960,10 @@ class AuthStore {
 	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once Studio
 	 * records, in any tab, a sign-out of `id` or the app, or another sign-in to `id`. A refreshed token, or another tab's
 	 * own Fabric Connect connection, is still the same sign-in. A cookie replaced before its sign-in is recorded, or by one
-	 * to another instance on the same cookie domain, goes unseen.
+	 * to another instance on the same cookie domain, goes unseen. `proxied` is for work sent with a client already built for
+	 * the Fabric Connect proxy, which stays on it whatever another tab changes.
 	 */
-	public captureSignIn(id: EntityIds): () => boolean {
+	public captureSignIn(id: EntityIds, { proxied = false }: { proxied?: boolean } = {}): () => boolean {
 		const signIn = (of: EntityIds) => [
 			this.signInSnapshot(of),
 			this.getSignOutGeneration(of),
@@ -971,27 +974,28 @@ class AuthStore {
 		];
 		// Fabric Connect goes through the central manager, as whoever is signed in to the app. This tab keeps its connection
 		// when another tab removes the flag.
-		const throughApp = () => this.fabricConnectAuth.has(id) || this.isSharedFabricConnect(id);
+		const throughApp = () => proxied || this.fabricConnectAuth.has(id) || this.isSharedFabricConnect(id);
 		const current = () => JSON.stringify([signIn(id), throughApp() ? signIn(OverallAppSignIn) : null]);
 		const captured = current();
 		return () => current() === captured;
 	}
 
 	/**
-	 * Tells the other tabs of a sign-in, since a cookie replaced with no sign-out changes nothing else they can read. Not of
-	 * a Fabric Connect one, which any tab makes by itself on opening the entity.
+	 * Tells the other tabs that `id`'s session changed, since a cookie replaced with no sign-out changes nothing else they
+	 * can read. Call it as soon as the server has answered: the cookie is already the new one.
 	 */
 	public stampSignIn(id: EntityIds): void {
-		if (!this.isSharedFabricConnect(id)) {
-			this.writeSignInStamp(id);
-		}
-	}
-
-	private writeSignInStamp(id: EntityIds): void {
+		const key = this.signInStampKeyPrefix + id;
 		try {
-			localStorage.setItem(this.signInStampKeyPrefix + id, `${Date.now()}:${Math.random()}`);
+			localStorage.setItem(key, `${Date.now()}:${Math.random()}`);
 		} catch (error) {
 			console.debug('Could not tell the other tabs about this sign-in', error);
+			try {
+				// Full storage still lets a key go, and a stamp that disappears is a change too.
+				localStorage.removeItem(key);
+			} catch {
+				// Storage is closed altogether.
+			}
 		}
 	}
 
@@ -1007,7 +1011,7 @@ class AuthStore {
 		this.bumpExplorerAuthEpoch(id);
 		if (!this.fullSignOutInProgress) {
 			// The epoch is one record for every entity, so another tab writing it at the same moment can undo that bump.
-			this.writeSignInStamp(id);
+			this.stampSignIn(id);
 		}
 	}
 

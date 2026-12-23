@@ -1,4 +1,5 @@
 import { apiClient } from '@/config/apiClient';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { useMutation } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -54,7 +55,11 @@ const UNAVAILABLE_RETRY_MAX_MS = 10_000;
 const onVerifyEmailSubmit = async (request: VerifyEmailRequest): Promise<VerifyEmailResponse> => {
 	// TODO: The OpenAPI types don't describe the request body, either; Record<string, never>
 	const { data } = await apiClient.put<VerifyEmailRequest>('/VerifyEmail/', request);
-	return data as VerifyEmailResponse;
+	const answer = data as VerifyEmailResponse;
+	if (answer.signedIn) {
+		authStore.stampSignIn(OverallAppSignIn);
+	}
+	return answer;
 };
 
 /**

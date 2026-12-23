@@ -639,6 +639,7 @@ describe('DownloadApplicationModal transport', () => {
 	it('stays on the proxy the page was opened through, though the entity now reads as direct', async () => {
 		harperVersion = '5.4.2';
 		pageUrl = 'https://fabric.example.com/HDBInstance/instance-1/operation';
+		const capture = vi.spyOn(authStore, 'captureSignIn');
 		const picker = offerSavePicker();
 		mount([file('index.js', 1_000)]);
 
@@ -647,6 +648,7 @@ describe('DownloadApplicationModal transport', () => {
 		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
 		expect(picker).not.toHaveBeenCalled();
 		expect(mocks.getInstanceClient).not.toHaveBeenCalledWith({ id: 'instance-1' });
+		expect(capture).toHaveBeenCalledWith('instance-1', { proxied: true });
 	});
 
 	it('packages with a client built then, not the one the page opened with', async () => {

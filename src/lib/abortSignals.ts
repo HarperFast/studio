@@ -35,6 +35,18 @@ export function anySignal(signals: Array<AbortSignal | undefined>): { signal: Ab
 	return { signal: controller.signal, cleanup };
 }
 
+/** `work`'s outcome, or `signal`'s reason if it aborts first. `work` itself carries on, for anyone sharing it. */
+export function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+	return new Promise((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		if (signal.aborted) {
+			onAbort();
+		}
+		signal.addEventListener('abort', onAbort, { once: true });
+		void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+	});
+}
+
 /** Aborts with a `TimeoutError` after `ms`, as `AbortSignal.timeout` does, in browsers that lack it. */
 export function timeoutSignal(ms: number): { signal: AbortSignal; cleanup: () => void } {
 	const controller = new AbortController();

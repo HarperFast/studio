@@ -120,6 +120,35 @@ describe('captureSignIn', () => {
 		expect(isCurrent()).toBe(false);
 	});
 
+	it.each([
+		['ends', true],
+		['holds', false],
+	])('%s when the app account changes under a proxied client: %s', async (_what, proxied) => {
+		authStore.setUserForIdAndKey(ID, URL, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID, { proxied });
+
+		vi.resetModules();
+		const { authStore: otherTab } = await import('@/features/auth/store/authStore');
+		otherTab.setUserForEntity(OverallAppSignIn, user('bo'));
+
+		expect(isCurrent()).toBe(!proxied);
+	});
+
+	it('ends when another tab signs in with storage too full to say so', async () => {
+		authStore.setUserForIdAndKey(ID, URL, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID);
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('Full', 'QuotaExceededError');
+		});
+
+		vi.resetModules();
+		const { authStore: otherTab } = await import('@/features/auth/store/authStore');
+		otherTab.stampSignIn(ID);
+		full.mockRestore();
+
+		expect(isCurrent()).toBe(false);
+	});
+
 	it('ends when another tab signs out, even if a write to the shared epoch at the same moment undoes its bump', async () => {
 		authStore.setUserForIdAndKey(ID, URL, user('ana'));
 		const isCurrent = authStore.captureSignIn(ID);

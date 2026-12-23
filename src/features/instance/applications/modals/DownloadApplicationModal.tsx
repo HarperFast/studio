@@ -10,7 +10,9 @@ import { useEditorView } from '@/features/instance/applications/hooks/useEditorV
 import { measureProjectPackage, packageCaution } from '@/features/instance/applications/lib/projectPackageSize';
 import {
 	ArchiveNotStreamedError,
+	assertStillEmpty,
 	downloadComponentArchive,
+	FileFilledError,
 	SignInChangedError,
 	supportsStreamedPackage,
 	usePackageComponentMutation,
@@ -62,31 +64,8 @@ function archiveFileName(project: string): string {
 	return `${project}.tar.gz`;
 }
 
-function emptyFileNote(file: FileSystemFileHandle | undefined): { description?: string } {
-	return file ? { description: `${file.name} was left empty.` } : {};
-}
-
-class FileFilledError extends Error {
-	constructor() {
-		super('it is no longer empty, so it was left as it is.');
-		this.name = 'FileFilledError';
-	}
-}
-
-/** The "Download anyway" warning never expires, so a later download may have been saved to the file it picked. */
-async function assertStillEmpty(file: FileSystemFileHandle): Promise<void> {
-	let size = 0;
-	try {
-		({ size } = await file.getFile());
-	} catch (error) {
-		// Deleted since, so there is nothing to overwrite.
-		if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
-			throw error;
-		}
-	}
-	if (size > 0) {
-		throw new FileFilledError();
-	}
+function emptyFileNote(file: FileSystemFileHandle | undefined, error?: unknown): { description?: string } {
+	return file && !(error instanceof FileFilledError) ? { description: `${file.name} was left empty.` } : {};
 }
 
 function messageOf(error: unknown): string {
@@ -153,7 +132,7 @@ export function DownloadApplicationModal() {
 		const saveFailed = (error: unknown) =>
 			toast.error(`Could not save ${file?.name}: ${messageOf(error)}`, {
 				id: toastId,
-				...(error instanceof FileFilledError ? {} : leftEmpty),
+				...emptyFileNote(file, error),
 			});
 		try {
 			if (file) {
@@ -199,7 +178,6 @@ export function DownloadApplicationModal() {
 			return;
 		}
 		try {
-			// Packaging can take minutes, long enough for another download to the same file.
 			await assertStillEmpty(file);
 			const writable = await file.createWritable();
 			try {
@@ -256,7 +234,10 @@ export function DownloadApplicationModal() {
 			if (!(error instanceof SignInChangedError)) {
 				console.error('[harper] failed to download application archive', error);
 			}
-			toast.error(`Could not download ${project}: ${messageOf(error)}`, { id: toastId, ...emptyFileNote(file) });
+			toast.error(`Could not download ${project}: ${messageOf(error)}`, {
+				id: toastId,
+				...emptyFileNote(file, error),
+			});
 		} finally {
 			setIsStreaming(false);
 		}
@@ -270,7 +251,7 @@ export function DownloadApplicationModal() {
 		const { project, package: packageName } = openedEntry;
 		const skipNodeModules = !includeNodeModules;
 		// The save dialog and the "Download anyway" toast can both be answered after a sign-out.
-		const isSignInCurrent = authStore.captureSignIn(instanceParams.entityId);
+		const isSignInCurrent = authStore.captureSignIn(instanceParams.entityId, { proxied: !!proxiedClient });
 		if (transport === 'buffered') {
 			closeModal();
 			void downloadBuffered(project, packageName, skipNodeModules, isSignInCurrent);
@@ -305,6 +286,7 @@ export function DownloadApplicationModal() {
 		openedEntry,
 		includeNodeModules,
 		instanceParams.entityId,
+		proxiedClient,
 		transport,
 		closeModal,
 		downloadBuffered,

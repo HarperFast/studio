@@ -7,11 +7,34 @@ import {
 	resolveInstanceConnection,
 	ResolveInstanceConnectionParams,
 } from '@/integrations/api/sse/resolveInstanceConnection';
-import { anySignal, timeoutSignal } from '@/lib/abortSignals';
+import { anySignal, timeoutSignal, untilAborted } from '@/lib/abortSignals';
 import { waitUntilReachable } from '@/lib/restart/restartTracker';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
 import axios from 'axios';
+
+export class FileFilledError extends Error {
+	constructor() {
+		super('it is no longer empty, so it was left as it is.');
+		this.name = 'FileFilledError';
+	}
+}
+
+/** Packaging can take minutes, and a "Download anyway" warning never expires, so another download may have filled it. */
+export async function assertStillEmpty(file: FileSystemFileHandle): Promise<void> {
+	let size = 0;
+	try {
+		({ size } = await file.getFile());
+	} catch (error) {
+		// Deleted since, so there is nothing to overwrite.
+		if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
+			throw error;
+		}
+	}
+	if (size > 0) {
+		throw new FileFilledError();
+	}
+}
 
 export class SignInChangedError extends Error {
 	constructor() {
@@ -191,7 +214,9 @@ async function requestArchive(
 				await resend.whenReachable();
 				assertSignInCurrent(resend.isSignInCurrent);
 			}
-			const recovered = onSameConnection() && await authStore.recoverExpiredOperationToken(id) && onSameConnection();
+			const recovered = onSameConnection()
+				&& await untilAborted(signal, authStore.recoverExpiredOperationToken(id))
+				&& onSameConnection();
 			throwIfAborted(signal);
 			if (resend) {
 				assertSignInCurrent(resend.isSignInCurrent);
@@ -211,6 +236,10 @@ async function requestArchive(
 	if (!response.ok) {
 		const refusal = await readResponseRefusal(response);
 		throwIfAborted(signal);
+		if (resend && (response.status === 401 || response.status === 403)) {
+			// Signing out can be what made Harper refuse it.
+			assertSignInCurrent(resend.isSignInCurrent);
+		}
 		throw new HarperRefusalError(refusal ?? `Harper couldn't package ${archive.project} (status ${response.status}).`);
 	}
 	return response;
@@ -344,6 +373,7 @@ export async function downloadComponentArchive({
 		}
 		let writable: FileSystemWritableFileStream;
 		try {
+			await assertStillEmpty(file);
 			writable = await file.createWritable();
 		} catch (error) {
 			await body.cancel().catch(() => {});

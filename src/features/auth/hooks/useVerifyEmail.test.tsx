@@ -13,6 +13,7 @@ vi.mock('@/config/apiClient', () => ({ apiClient: { put } }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }));
 
 // The app's own routing, so a failure that also reached the global toast would show up here.
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { toast } from 'sonner';
 import { OfflineSubmitError } from '../failFastOffline';
@@ -132,6 +133,14 @@ describe('useVerifyEmailMutation', () => {
 		await expect(settled).resolves.toEqual(response);
 	});
 
+	it.each([true, false])('tells other tabs of a session it opened: %s', async (signedIn) => {
+		put.mockResolvedValue({ data: { userId: 'u1', email: 'ada@example.com', outcome: 'verified', signedIn } });
+		const isCurrent = authStore.captureSignIn(OverallAppSignIn);
+
+		await startVerification();
+
+		expect(isCurrent()).toBe(!signedIn);
+	});
 	it('retries a 503 three times, 2s, 4s and 8s apart, and resolves with the answer that finally came', async () => {
 		put
 			.mockRejectedValueOnce(unavailable)

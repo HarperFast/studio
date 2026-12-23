@@ -162,6 +162,19 @@ it('recovers no token for a sign-in that ends while a restart holds the recovery
 	expect(mocks.refreshInstanceOperationToken).not.toHaveBeenCalled();
 });
 
+it.each([401, 403])('reports a sign-out while the request is out as one, not as the %i it caused', async (status) => {
+	authStore.flagForBasicAuth(ID, { username: 'ana', password: 'pw', url: URL });
+	authStore.flagForFabricConnect(ID, false);
+	fetchMock.mockReset().mockImplementation(async () => {
+		signOutHere();
+		return new Response('{"error":"Login failed"}', { status });
+	});
+
+	await expect(downloadComponentArchive({ ...archive, isSignInCurrent: authStore.captureSignIn(ID) }))
+		.rejects.toBeInstanceOf(SignInChangedError);
+	expect(sentAs()).toEqual([`Basic ${btoa('ana:pw')}`]);
+});
+
 it('waits for a restart that began during the recovery before replaying', async () => {
 	let release = () => {};
 	mocks.refreshInstanceOperationToken.mockImplementation(async () => {

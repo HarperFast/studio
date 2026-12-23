@@ -21,6 +21,7 @@ import {
 	ArchiveNotStreamedError,
 	downloadComponentArchive,
 	fetchComponentArchive,
+	FileFilledError,
 	SignInChangedError,
 	supportsStreamedPackage,
 } from './packageComponent';
@@ -179,8 +180,9 @@ function pickedFile() {
 		abort: vi.fn(),
 	};
 	const createWritable = vi.fn(() => Promise.resolve(new WritableStream<Uint8Array>(sink)));
-	const file = { name: 'web.tar.gz', createWritable } as unknown as FileSystemFileHandle;
-	return { file, createWritable, sink, written };
+	const getFile = vi.fn(async () => new File([], 'web.tar.gz'));
+	const file = { name: 'web.tar.gz', createWritable, getFile } as unknown as FileSystemFileHandle;
+	return { file, createWritable, getFile, sink, written };
 }
 
 describe('downloadComponentArchive', () => {
@@ -303,6 +305,23 @@ describe('downloadComponentArchive', () => {
 		createWritable.mockRejectedValue(new DOMException('No space left', 'QuotaExceededError'));
 
 		await expect(downloadComponentArchive({ ...args, file })).rejects.toMatchObject({ name: 'QuotaExceededError' });
+		expect(archive.cancel).toHaveBeenCalled();
+	});
+
+	it('leaves a file alone that another download filled while this one was packaged', async () => {
+		let archive!: ReturnType<typeof streamedArchive>;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((_url: string, init: RequestInit) => {
+				archive = streamedArchive(init);
+				return Promise.resolve(archive.response);
+			}),
+		);
+		const { file, createWritable, getFile } = pickedFile();
+		getFile.mockResolvedValue(new File(['newer'], 'web.tar.gz'));
+
+		await expect(downloadComponentArchive({ ...args, file })).rejects.toBeInstanceOf(FileFilledError);
+		expect(createWritable).not.toHaveBeenCalled();
 		expect(archive.cancel).toHaveBeenCalled();
 	});
 
@@ -543,9 +562,15 @@ describe('an expired operation token', () => {
 			vi.stubGlobal('fetch', fetchMock);
 
 			const outcome = downloadComponentArchive(args).catch((caught: unknown) => caught);
-			await vi.advanceTimersByTimeAsync(400_000);
+			let ended = false;
+			void outcome.then(() => {
+				ended = true;
+			});
+			await vi.advanceTimersByTimeAsync(300_000);
 
+			expect(ended).toBe(true);
 			expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+			await vi.advanceTimersByTimeAsync(100_000);
 			expect(fetchMock).toHaveBeenCalledOnce();
 		} finally {
 			vi.useRealTimers();

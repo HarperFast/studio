@@ -20,11 +20,15 @@ vi.mock('sonner', () => ({
 const { fetchCurrentUser } = vi.hoisted(() => ({ fetchCurrentUser: vi.fn() }));
 vi.mock('@/features/auth/queries/getCurrentUser', () => ({ fetchCurrentUser }));
 
-const { counters } = vi.hoisted(() => ({ counters: { signOutGeneration: 0, signInRevision: 0 } }));
+const { counters, stampSignIn } = vi.hoisted(() => ({
+	counters: { signOutGeneration: 0, signInRevision: 0 },
+	stampSignIn: vi.fn(),
+}));
 vi.mock('@/features/auth/store/authStore', () => ({
 	authStore: {
 		getSignOutGeneration: () => counters.signOutGeneration,
 		getSignInRevision: () => counters.signInRevision,
+		stampSignIn,
 	},
 	OverallAppSignIn: 'OverallAppSignIn',
 }));
@@ -83,6 +87,7 @@ async function settle() {
 beforeEach(() => {
 	counters.signOutGeneration = 0;
 	counters.signInRevision = 0;
+	stampSignIn.mockReset();
 	completeOptions.current = undefined;
 	completeSignIn.mockReset().mockResolvedValue(true);
 	fetchCurrentUser.mockReset();
@@ -135,6 +140,35 @@ describe('CheckOAuth', () => {
 		expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
 		expect(toast.error).toHaveBeenCalledWith(OAUTH_GENERIC_ERROR_MESSAGE, { duration: 10_000 });
 		expect(completeSignIn).not.toHaveBeenCalled();
+	});
+
+	it('tells other tabs of the new session before reading whose it is', async () => {
+		stubLocation('');
+		let stamped = false;
+		fetchCurrentUser.mockImplementation(async () => {
+			stamped = stampSignIn.mock.calls.length === 1;
+			return user;
+		});
+		render(<CheckOAuth />);
+
+		await waitFor(() => expect(completeSignIn).toHaveBeenCalled());
+		expect(stamped).toBe(true);
+	});
+
+	it('tells other tabs of a session a handoff made, though the page has gone by then', async () => {
+		stubLocation('');
+		readOAuthHandoffCodeFromUrl.mockReturnValueOnce('code-gone');
+		const redeemed = deferred<void>();
+		redeemOAuthHandoff.mockReturnValue(redeemed.promise);
+		const { unmount } = render(<CheckOAuth />);
+		await waitFor(() => expect(redeemOAuthHandoff).toHaveBeenCalled());
+
+		unmount();
+		expect(stampSignIn).not.toHaveBeenCalled();
+		redeemed.resolve();
+
+		await waitFor(() => expect(stampSignIn).toHaveBeenCalledOnce());
+		expect(fetchCurrentUser).not.toHaveBeenCalled();
 	});
 
 	it('completes the sign-in when there is no error param and a session', async () => {

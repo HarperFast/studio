@@ -232,6 +232,27 @@ describe('useCloudSignIn — while the completion decides where to land', () => 
 	});
 });
 
+describe('useCloudSignIn — other tabs', () => {
+	it('tells them of the new session even when the form has gone by the time it answers', async () => {
+		const isCurrent = authStore.captureSignIn(OverallAppSignIn);
+		let answer = (_response: { data: unknown }) => {};
+		post.mockImplementation(() =>
+			new Promise((resolve) => {
+				answer = resolve;
+			})
+		);
+		const { result, unmount } = renderHook(() => useCloudSignIn(), { wrapper: wrapper() });
+		act(() => result.current.submitForm({ email: EMAIL, password: 'correct-horse' }));
+		await waitFor(() => expect(post).toHaveBeenCalled());
+
+		unmount();
+		expect(isCurrent()).toBe(true);
+		answer({ data: { id: 'usr-new', roles: {} } });
+
+		await waitFor(() => expect(isCurrent()).toBe(false));
+	});
+});
+
 describe('useCloudSignIn — retryable failures', () => {
 	it('tells the user a bodyless 503 is worth reattempting, and still reports it', async () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -668,21 +689,6 @@ describe('useCompleteCloudSignIn — a target into an organization the account c
 
 		expect(get).toHaveBeenCalledTimes(1);
 		expect(navigate).toHaveBeenCalledExactlyOnceWith({ href: '/profile' });
-	});
-
-	it('tells other tabs of the new session before settling the target', async () => {
-		const isCurrent = authStore.captureSignIn(OverallAppSignIn);
-		let seen: boolean | undefined;
-		get.mockImplementation(async () => {
-			seen = isCurrent();
-			throw axiosError(401);
-		});
-		hashSearch.current = { redirect: previousAccountsPage };
-		const { result } = renderHook(() => useCompleteCloudSignIn(), { wrapper: appWrapper });
-
-		await act(() => result.current(NEWCOMER));
-
-		expect(seen).toBe(false);
 	});
 
 	it('settles the target before taking the account in, then takes in the record it read', async () => {
