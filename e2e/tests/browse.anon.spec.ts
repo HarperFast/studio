@@ -71,6 +71,7 @@ function productsTable(stored: Product[]) {
 const anvil = { id: 'prod-01', name: 'Anvil', stock: 3, note: 'Heavy' };
 const bellows = { id: 'prod-02', name: 'Bellows', stock: 12 };
 const chisel = { id: 'prod-03', name: 'Chisel', stock: 7 };
+const drill = { id: 'prod-04', name: 'Drill', stock: 9 };
 
 const productsPath = `${clusterPath}/databases/shop/products`;
 const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
@@ -146,7 +147,7 @@ test('adding records keeps the dialog open to name the ones Harper skipped', asy
 	await page.goto(productsPath);
 	await page.getByRole('button', { name: 'Add New Record(s)' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Add New products' });
-	const records = [{ id: 'prod-01', name: 'Copy' }, { id: 'prod-04', name: 'Drill', stock: 9 }];
+	const records = [{ id: 'prod-01', name: 'Copy' }, drill];
 	await replaceEditorText(monacoEditor(dialog), JSON.stringify(records));
 	await dialog.getByRole('button', { name: 'Save Changes' }).click();
 
@@ -161,14 +162,19 @@ test('adding records keeps the dialog open to name the ones Harper skipped', asy
 });
 
 test('deleting selected records asks first and deletes only those', async ({ page }) => {
-	const operations = await connectToCluster(page, productsTable([anvil, bellows, chisel]));
+	const operations = await connectToCluster(page, productsTable([anvil, bellows, chisel, drill]));
 	await page.goto(productsPath);
-	for (const id of ['prod-01', 'prod-03']) {
-		await page.getByRole('row', { name: id }).getByRole('checkbox', { name: 'Select record' }).check();
-	}
-	const remove = page.getByRole('button', { name: 'Delete Selected (2)' });
+	const select = (id: string) => page.getByRole('row', { name: id }).getByRole('checkbox', { name: 'Select record' });
+	// A drag down the checkboxes that goes one row too far and backs off, then a click.
+	await select('prod-01').hover();
+	await page.mouse.down();
+	await select('prod-03').hover();
+	await select('prod-02').hover();
+	await page.mouse.up();
+	await select('prod-04').check();
+	const remove = page.getByRole('button', { name: 'Delete Selected (3)' });
 	await remove.click();
-	const confirm = page.getByRole('alertdialog', { name: 'Delete 2 records from "products"?' });
+	const confirm = page.getByRole('alertdialog', { name: 'Delete 3 records from "products"?' });
 	await confirm.getByRole('button', { name: 'Cancel' }).click();
 	await expect(confirm).toBeHidden();
 	expect(sent(operations, 'delete')).toEqual([]);
@@ -176,10 +182,9 @@ test('deleting selected records asks first and deletes only those', async ({ pag
 	await remove.click();
 	await confirm.getByRole('button', { name: 'Delete' }).click();
 	await expect(cell(page, 'Anvil')).toHaveCount(0);
-	await expect(cell(page, 'Chisel')).toHaveCount(0);
-	await expect(cell(page, 'Bellows')).toBeVisible();
+	await expect(cell(page, 'Chisel')).toBeVisible();
 	expect(sent(operations, 'delete')).toEqual([
-		{ operation: 'delete', database: 'shop', table: 'products', hash_values: ['prod-01', 'prod-03'] },
+		{ operation: 'delete', database: 'shop', table: 'products', hash_values: ['prod-01', 'prod-02', 'prod-04'] },
 	]);
 });
 
