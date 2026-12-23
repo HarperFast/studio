@@ -72,7 +72,8 @@ describe('useInstanceOperationPermission', () => {
 });
 
 describe('useInstanceOperationsPermission', () => {
-	const canAll = (operations: string[]) => renderHook(() => useInstanceOperationsPermission(operations)).result.current;
+	const canAll = (operations: [string, ...string[]]) =>
+		renderHook(() => useInstanceOperationsPermission(operations)).result.current;
 
 	beforeEach(() => {
 		session.permission = { super_user: false, operations: ['list_roles', 'alter_user'] };

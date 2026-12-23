@@ -22,13 +22,13 @@ export function useInstanceOperationAccess(operation: string): boolean | undefin
 	return checkOperation(operation);
 }
 
-/** False until every operation is known to be allowed, so it is safe as a query's `enabled`. */
-export function useInstanceOperationsPermission(operations: readonly string[]): boolean {
-	const checkOperation = useCheckInstanceOperation();
-	return operations.every((operation) => checkOperation(operation) === true);
+/** False until the operation is known to be allowed, so it is safe as a query's `enabled`. */
+export function useInstanceOperationPermission(operation: string): boolean {
+	return useInstanceOperationAccess(operation) === true;
 }
 
-/** {@link useInstanceOperationsPermission} for a single operation. */
-export function useInstanceOperationPermission(operation: string): boolean {
-	return useInstanceOperationsPermission([operation]);
+/** Like {@link useInstanceOperationPermission}, but false until every operation is known to be allowed. */
+export function useInstanceOperationsPermission(operations: readonly [string, ...string[]]): boolean {
+	const checkOperation = useCheckInstanceOperation();
+	return operations.every((operation) => checkOperation(operation) === true);
 }
