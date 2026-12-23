@@ -955,12 +955,18 @@ class AuthStore {
 
 	/**
 	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once `id`
-	 * or the app is signed out, `id` is signed in again, or another tab replaces its stored credential. A refreshed token
-	 * is still the same sign-in.
+	 * or the app is signed out in any tab, `id` is signed in again here, or another tab replaces its stored credential. A
+	 * refreshed token is still the same sign-in.
 	 */
 	public captureSignIn(id: EntityIds): () => boolean {
 		const current = () =>
-			JSON.stringify([this.signInSnapshot(id), this.getSignOutGeneration(id), this.getSignInRevision(id)]);
+			JSON.stringify([
+				this.signInSnapshot(id),
+				this.getSignOutGeneration(id),
+				this.getSignInRevision(id),
+				// The one count other tabs move too. A cookie sign-in leaves nothing else to compare.
+				this.getExplorerAuthEpoch(id),
+			]);
 		const captured = current();
 		return () => current() === captured;
 	}

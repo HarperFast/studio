@@ -47,6 +47,17 @@ describe('captureSignIn', () => {
 		expect(isCurrent()).toBe(false);
 	});
 
+	it('ends when another tab signs out of a cookie sign-in, which stores no credential', () => {
+		authStore.setUserForIdAndKey(ID, URL, user('ana'));
+		const isCurrent = authStore.captureSignIn(ID);
+		const generations = JSON.parse(localStorage.getItem('Studio:ExplorerAuthEpoch') ?? '{}') as Record<string, number>;
+		localStorage.setItem(
+			'Studio:ExplorerAuthEpoch',
+			JSON.stringify({ ...generations, [ID]: (generations[ID] ?? 0) + 1 }),
+		);
+		expect(isCurrent()).toBe(false);
+	});
+
 	it('ends when another tab replaces the stored credential', () => {
 		signIn('ana');
 		const isCurrent = authStore.captureSignIn(ID);

@@ -14,7 +14,8 @@ import { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { ArchiveNotStreamedError, SignInChangedError } from '@/integrations/api/instance/applications/packageComponent';
 import { HarperRefusalError } from '@/integrations/api/readResponseRefusal';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { mutationErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -62,7 +63,10 @@ let harperVersion: string | undefined;
 let versionAnswered: boolean;
 
 function mount(files: FileEntry[]) {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+	});
 	if (versionAnswered) {
 		queryClient.setQueryData(['registration_info', 'instance-1'], { version: harperVersion });
 	}
@@ -220,6 +224,24 @@ describe('DownloadApplicationModal failure reporting', () => {
 			)
 		);
 		expect(mocks.toast.success).not.toHaveBeenCalled();
+	});
+
+	it("reports a failure once, in Harper's words", async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mocks.packaged.mockRejectedValue(
+			Object.assign(new Error('Request failed with status code 404'), {
+				response: { status: 404, data: { error: 'Project not found' } },
+			}),
+		);
+		mount([file('index.js', 1_000)]);
+
+		clickDownload();
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith('Could not package my-app: Project not found', { id: 'toast-1' })
+		);
+		expect(mocks.toast.error).toHaveBeenCalledOnce();
+		expect(logged).toHaveBeenCalledOnce();
 	});
 
 	it('reports a decode failure instead of letting it escape into react-query', async () => {
@@ -490,6 +512,7 @@ describe('DownloadApplicationModal transport', () => {
 	});
 
 	it('packages nothing when a download paused offline resumes after a sign-out', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		harperVersion = '5.2.2';
 		onlineManager.setOnline(false);
 		try {
@@ -507,6 +530,26 @@ describe('DownloadApplicationModal transport', () => {
 			)
 		);
 		expect(mocks.packaged).not.toHaveBeenCalled();
+		expect(mocks.toast.error).toHaveBeenCalledOnce();
+		expect(logged).not.toHaveBeenCalled();
+	});
+
+	it('refuses "Download anyway" at once after a sign-out, even while the instance is restarting', async () => {
+		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
+		mount([file('index.js', 1_000)]);
+		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
+		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
+
+		signOut();
+		markRestarting(['instance-1'], { reach: 'down', ttlMs: 60_000 });
+		warningAction().action.onClick();
+
+		await waitFor(() =>
+			expect(mocks.toast.error).toHaveBeenCalledWith(
+				expect.stringContaining('your sign-in to this instance changed'),
+				{ id: 'toast-1' },
+			)
+		);
 	});
 
 	it('packages nothing when the sign-in is cleared while a restart holds the download', async () => {

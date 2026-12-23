@@ -19,6 +19,7 @@ import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
 import { triggerBlobDownload } from '@/lib/download';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { humanFileSize } from '@/lib/humanFileSize';
+import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangleIcon, DownloadIcon } from 'lucide-react';
 import { ChangeEvent, MouseEvent, useCallback, useMemo, useState } from 'react';
@@ -131,7 +132,10 @@ export function DownloadApplicationModal() {
 				...instanceParams,
 			}));
 		} catch (error) {
-			toast.error(`Could not package ${project}: ${messageOf(error)}`, { id: toastId, ...leftEmpty });
+			if (!(error instanceof SignInChangedError)) {
+				console.error('[harper] failed to package application', error);
+			}
+			toast.error(`Could not package ${project}: ${describeError(error).message}`, { id: toastId, ...leftEmpty });
 			return;
 		}
 		// A payload past V8's ~512 MB string cap throws here rather than in transport.

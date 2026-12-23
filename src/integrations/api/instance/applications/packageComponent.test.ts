@@ -437,6 +437,15 @@ describe('downloadComponentArchive and a restarting instance', () => {
 		expect(createWritable).not.toHaveBeenCalled();
 	});
 
+	it('refuses a download whose sign-in already ended without waiting for the restart', async () => {
+		const fetchMock = answerWithArchive();
+		markRestarting(['clu-1'], { reach: 'down', ttlMs: 60_000 });
+
+		await expect(downloadComponentArchive({ ...args, isSignInCurrent: () => false }))
+			.rejects.toBeInstanceOf(SignInChangedError);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it('does not wait for a rolling restart, which only the proxy refuses', async () => {
 		const fetchMock = answerWithArchive();
 		markContainerOpAccepted({ clusterId: 'clu-1', instanceIds: [], label: 'Restarting', allAtOnce: false });

@@ -1,5 +1,5 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
-import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { HarperRefusalError, readResponseRefusal } from '@/integrations/api/readResponseRefusal';
 import { isDroppedTokenUserResponse, isExpiredTokenResponse } from '@/integrations/api/retryExpiredOperationToken';
 import {
@@ -12,7 +12,6 @@ import { waitUntilReachable } from '@/lib/restart/restartTracker';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
 
-/** The sign-in a download was started under ended before its request was sent, so nothing was sent. */
 export class SignInChangedError extends Error {
 	constructor() {
 		super('your sign-in to this instance changed before the request was sent. Download it again.');
@@ -26,11 +25,10 @@ interface SignInBound {
 }
 
 /**
- * Waits out a restart, then checks the sign-in, so nothing can change it before a request sent right after. A request
- * reads its credentials as it is sent, and would otherwise go out as whoever is signed in by then.
+ * Call with nothing awaited between it and the request, which reads its credentials as it is sent and would otherwise
+ * go out as whoever is signed in by then.
  */
-async function readyToSend(entityId: EntityIds, proxied: boolean, isSignInCurrent: () => boolean): Promise<void> {
-	await waitUntilReachable(entityId, { proxied });
+function assertSignInCurrent(isSignInCurrent: () => boolean): void {
 	if (!isSignInCurrent()) {
 		throw new SignInChangedError();
 	}
@@ -56,7 +54,9 @@ async function packageComponent({
 	entityId,
 	isSignInCurrent,
 }: PackageComponentParams & InstanceClientIdConfig): Promise<PackageResponse> {
-	await readyToSend(entityId, !authStore.isDirectConnection(entityId), isSignInCurrent);
+	assertSignInCurrent(isSignInCurrent);
+	await waitUntilReachable(entityId, { proxied: !authStore.isDirectConnection(entityId) });
+	assertSignInCurrent(isSignInCurrent);
 	const { data } = await instanceClient.post(
 		'/',
 		{
@@ -143,12 +143,14 @@ function parseRefusalBody(text: string): unknown {
 /**
  * The instance client's `curryRecoverExpiredOperationToken`, for `fetch`: a Bearer token Harper refuses as expired,
  * or as a dropped user's, is recovered and the request sent once more, only on the connection it was sent under.
+ * With `isSignInCurrent`, the second request waits for a restart and checks the sign-in as the first one did.
  */
 async function requestArchive(
 	connection: ResolveInstanceConnectionParams,
 	resolved: ResolvedInstanceConnection,
 	archive: ArchiveRequest,
 	signal: AbortSignal,
+	isSignInCurrent?: () => boolean,
 ): Promise<Response> {
 	const id = connection.id ?? OverallAppSignIn;
 	const generation = authStore.getConnectionGeneration(id);
@@ -165,9 +167,14 @@ async function requestArchive(
 			&& generation === authStore.getConnectionGeneration(id)
 		) {
 			throwIfAborted(signal);
+			if (isSignInCurrent) {
+				await waitUntilReachable(id, { proxied: false, signal });
+				assertSignInCurrent(isSignInCurrent);
+			}
 			const renewed = resolveInstanceConnection(connection);
-			if (renewed.mode === 'direct') {
-				await response.body?.cancel().catch(() => {});
+			// Another tab may have stored a Basic credential meanwhile, which the resolver prefers to the recovered token.
+			if (renewed.mode === 'direct' && renewed.headers.Authorization?.startsWith('Bearer ')) {
+				void response.body?.cancel().catch(() => {});
 				response = await postArchiveRequest(renewed, archive, signal);
 			}
 		}
@@ -256,14 +263,22 @@ export async function downloadComponentArchive({
 	file,
 	isSignInCurrent,
 }: ComponentArchiveDownloadParams): Promise<Blob | undefined> {
-	await readyToSend(connection.id ?? OverallAppSignIn, false, isSignInCurrent);
+	assertSignInCurrent(isSignInCurrent);
+	await waitUntilReachable(connection.id ?? OverallAppSignIn, { proxied: false });
+	assertSignInCurrent(isSignInCurrent);
 	const resolved = resolveInstanceConnection(connection);
 	if (resolved.mode === 'proxy') {
 		throw new Error('Streaming an application archive needs a direct connection, not Fabric Connect.');
 	}
 	const idle = idleTimeout(ARCHIVE_TIMEOUT_MS);
 	try {
-		const response = await requestArchive(connection, resolved, { project, skipNodeModules }, idle.signal);
+		const response = await requestArchive(
+			connection,
+			resolved,
+			{ project, skipNodeModules },
+			idle.signal,
+			isSignInCurrent,
+		);
 		const type = contentType(response);
 		if (type.includes('application/json')) {
 			await response.body?.cancel().catch(() => {});
@@ -302,5 +317,7 @@ export async function downloadComponentArchive({
 export function usePackageComponentMutation() {
 	return useMutation({
 		mutationFn: packageComponent,
+		// The download modal shows and logs its own failures.
+		meta: { skipGlobalErrorToast: true },
 	});
 }
