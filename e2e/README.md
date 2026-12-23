@@ -116,6 +116,8 @@ e2e/
     signup-verification.anon.spec.ts  full signup → email → verify → login round-trip, on the real API
     org-users.authed.spec.ts app shell + org users list (needs a test account)
     mockStudio.ts            a mocked signed-in Studio, and a mocked cluster to connect to
+    mockCentralManager.ts    a mocked account and its session: signed out, a member's role, or staff
+    mockStripe.ts            a mocked Stripe, for a card that its bank must authorize
     mockTables.ts            Harper's answers for tables that a spec holds in memory
     monaco.ts                finds a Monaco editor and replaces its text
     mail.ts                  Mailosaur wrapper (controlled inbox)
@@ -145,6 +147,10 @@ Naming drives which project runs a spec: `*.anon.spec.ts` = no session,
   central manager for the owner of one organization with one running cluster.
   `connectToCluster(page, answers)` answers that cluster's operations, records as CBOR like the real
   one, and returns what the page sent.
+- **Use `mockCentralManager.ts` where the account matters**: signing in, what a role may do, what staff
+  see. `mockAccount(page, answers, user)` opens Studio signed in as `user` and returns what the page
+  asked central manager to do. `centralManager()` starts signed out, and can serve several tabs that
+  share its session.
 - **Copy a mock's answers from the real server**, not from what Studio expects: a mock that shares
   Studio's mistake hides it. For a cluster, post the operation to a local Harper.
 - **Look for what stays before what is gone.** An open dialog hides the page behind it from
@@ -189,11 +195,6 @@ launchd trusted lane (daily + merge-to-`stage` poll, LLM triage into issues) and
 egress-locked sandbox that builds + tests untrusted PR code, with proposed spec changes landing
 as review PRs (never auto-merged — a malicious PR must not be able to neuter the very test that
 would catch it).
-
-Next, here in the specs:
-
-1. **Resend-invite** — seed a `PENDING` org user fixture, assert the detail-modal flow.
-2. **More coverage** — broaden beyond auth/org-users as the flows the lanes protect grow.
 
 ## Skips are deliberate, and narrow
 
