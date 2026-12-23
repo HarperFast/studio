@@ -116,6 +116,7 @@ e2e/
     signup-verification.anon.spec.ts  full signup → email → verify → login round-trip, on the real API
     org-users.authed.spec.ts app shell + org users list (needs a test account)
     mockStudio.ts            a mocked signed-in Studio, and a mocked cluster to connect to
+    mockTables.ts            Harper's answers for tables that a spec holds in memory
     monaco.ts                finds a Monaco editor and replaces its text
     mail.ts                  Mailosaur wrapper (controlled inbox)
     accountCleanup.ts        self-deletes the round-trip's throwaway account
@@ -146,6 +147,8 @@ Naming drives which project runs a spec: `*.anon.spec.ts` = no session,
   one, and returns what the page sent.
 - **Copy a mock's answers from the real server**, not from what Studio expects: a mock that shares
   Studio's mistake hides it. For a cluster, post the operation to a local Harper.
+- **Look for what stays before what is gone.** An open dialog hides the page behind it from
+  `getByRole`, so a check that a row has disappeared passes at once. Expect a row that stays first.
 - **Make a new spec fail once.** Break the behavior it covers and see it go red before you trust it.
 - **Verification is link/token-based** (`/#/verify-email?token=`) — no numeric code.
 
