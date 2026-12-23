@@ -162,7 +162,7 @@ describe('a 401 answered to a direct instance sign-in', () => {
 		expect(authStore.getConnectionById('OverallAppSignIn').user).toEqual({ username: 'bob' });
 	});
 
-	it('still sends, and does not reject, once the stored credential is unreadable', async () => {
+	it('still asks, and drops the credential, once the stored one is unreadable', async () => {
 		const { authStore, listUsers } = await signedIn();
 		localStorage.setItem(`Studio:BasicAuth:${CLUSTER_ID}`, 'not base64!');
 
@@ -170,7 +170,19 @@ describe('a 401 answered to a direct instance sign-in', () => {
 		await settled();
 
 		expect(sent).toEqual(['list_users', 'user_info']);
-		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
+		expect(authStore.isKnownSignedOut(CLUSTER_ID)).toBe(true);
+		expect(localStorage.getItem(`Studio:BasicAuth:${CLUSTER_ID}`)).toBeNull();
+	});
+
+	it('does not reject when storage cannot be read', async () => {
+		const { authStore, getInstanceClient } = await signedIn({ basicAuth: false });
+		const client = getInstanceClient({ id: CLUSTER_ID });
+		vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+			throw new DOMException('denied', 'SecurityError');
+		});
+
+		await expect(authStore.recheckSignIn(CLUSTER_ID, client, authStore.getSignInRevision(CLUSTER_ID)))
+			.resolves.toBeUndefined();
 	});
 });
 
@@ -194,6 +206,19 @@ describe("a 401 to a client that is not on this tab's sign-in", () => {
 		const { getInstanceClient, listUsersOn } = await signedIn({ basicAuth: false });
 
 		await expect(listUsersOn(getInstanceClient({ id: CLUSTER_ID, ...options }))).rejects.toThrow();
+		await settled();
+
+		expect(sent).toEqual(['list_users']);
+	});
+});
+
+describe('a client whose caller set its own credential', () => {
+	it('says nothing about the sign-in when that is refused', async () => {
+		const { getInstanceClient, listUsersOn } = await signedIn();
+		const client = getInstanceClient({ id: CLUSTER_ID });
+		client.defaults.auth = { username: 'bob', password: 'mistyped' };
+
+		await expect(listUsersOn(client)).rejects.toThrow();
 		await settled();
 
 		expect(sent).toEqual(['list_users']);
@@ -252,6 +277,31 @@ describe('a refused sign-in another tab has since replaced', () => {
 		authStore.startSignInCheck(CLUSTER_ID);
 		await vi.waitFor(() => expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'alice' }));
 		expect(authStore.getOperationsUrl(CLUSTER_ID)).toBe(url);
+	});
+
+	it('leaves the one that replaced it when a late request on the old one is refused', async () => {
+		const { authStore, listUsers } = await signedIn();
+		storeInAnotherTab({ ...ALICE, url: CLUSTER_URL });
+		await expect(listUsers()).rejects.toThrow();
+		await settled();
+		authStore.startSignInCheck(CLUSTER_ID);
+		await vi.waitFor(() => expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'alice' }));
+
+		await expect(listUsers()).rejects.toThrow();
+		await settled();
+
+		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'alice' });
+	});
+
+	it('is kept when only its password has changed since', async () => {
+		const { authStore, listUsers } = await signedIn();
+		duringRecheck = () => storeInAnotherTab({ ...BASIC_AUTH, password: 'second', url: CLUSTER_URL });
+
+		await expect(listUsers()).rejects.toThrow();
+		await settled();
+
+		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual({ username: 'bob', password: 'second' });
 	});
 
 	it('ends here only when both are cookie sign-ins, at different URLs', async () => {

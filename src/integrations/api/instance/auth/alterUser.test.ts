@@ -74,6 +74,60 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(SECOND);
 	});
 
+	it('is not taken for a refused sign-in by a recheck already out when it was sent', async () => {
+		const client = getInstanceClient({ id: CLUSTER_ID });
+		const reach = axios.defaults.adapter as typeof instance;
+		let alter: Promise<unknown> | undefined;
+		let answerChange = () => {};
+		client.defaults.adapter = async (config) => {
+			if (config.data.includes('user_info')) {
+				beforeAnswer = () => new Promise<void>((resolve) => (answerChange = resolve));
+				alter = alterUser({ username: 'bob', password: 'second' });
+				await settled();
+				return reach(config);
+			}
+			throw new AxiosError('refused', undefined, config, {}, {
+				status: 401,
+				statusText: '',
+				data: {},
+				headers: {},
+				config,
+			});
+		};
+
+		await expect(client.post('/', { operation: 'some_component' })).rejects.toThrow();
+		await vi.waitFor(() => expect(sent).toEqual(['alter_user', 'user_info']));
+		await settled();
+		answerChange();
+		await alter;
+
+		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(SECOND);
+	});
+
+	it.each(['pässword', 'пароль-€-🔑'])('keeps one outside ASCII or Latin-1: %s', async (chosen) => {
+		await alterUser({ username: 'bob', password: chosen });
+
+		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual({ username: 'bob', password: chosen });
+	});
+
+	it('holds a credential stored without its URL to the one it was changed at', async () => {
+		authStore.flagForBasicAuth(CLUSTER_ID, FIRST);
+
+		await alterUser({ username: 'bob', password: 'second' });
+
+		expect(authStore.basicAuthFor(CLUSTER_ID, CLUSTER_URL, { unscoped: 'withhold' })).toEqual(SECOND);
+	});
+
+	it('is sent though the stored credential is unreadable', async () => {
+		const instanceClient = getInstanceClient({ id: CLUSTER_ID });
+		localStorage.setItem(`Studio:BasicAuth:${CLUSTER_ID}`, 'not base64!');
+
+		await onAlterUser({ username: 'alice', password: 'second', entityId: CLUSTER_ID, instanceClient });
+
+		expect(sent).toEqual(['alter_user']);
+	});
+
 	it('goes back to asking about a 401 once the change is answered, refused or not', async () => {
 		password = 'changed elsewhere';
 		await expect(alterUser({ username: 'bob', password: 'second' })).rejects.toThrow();

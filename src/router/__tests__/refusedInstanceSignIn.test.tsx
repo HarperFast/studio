@@ -102,6 +102,7 @@ await import('@/AppRouted');
 
 let cloudUser: object;
 let password: string;
+let aliceMayList: boolean;
 /** What the instance was asked, and what it was presented with. */
 let operations: { operation: string; as: string; status: number }[] = [];
 
@@ -138,7 +139,9 @@ async function operationsApi(config: InternalAxiosRequestConfig) {
 		case 'registration_info':
 			return respond(config, 200, { version: '5.4.1' });
 		case 'list_users':
-			return respond(config, 200, username);
+			return username === 'alice' && !aliceMayList
+				? respond(config, 403, { error: 'not authorized' })
+				: respond(config, 200, username);
 	}
 	throw new Error(`unexpected operation ${operation}`);
 }
@@ -194,6 +197,7 @@ beforeEach(() => {
 	window.history.replaceState(null, '', `#${PAGE}`);
 	cloudUser = { id: 'usr_a', email: 'a@example.com', roles: {} };
 	password = 'first';
+	aliceMayList = true;
 	operations = [];
 	// `getInstanceClient` builds its own axios instances, which copy these defaults.
 	axios.defaults.adapter = operationsApi;
@@ -251,6 +255,18 @@ describe('a direct instance sign-in the instance stops accepting (#2117)', () =>
 		await refetchPage(queryClient);
 
 		await screen.findByText('users read as alice');
+	});
+
+	it('shows nothing the old user had read where the new one may not read it', async () => {
+		const { authStore, queryClient } = await openUsersPage();
+
+		password = 'changed elsewhere';
+		aliceMayList = false;
+		authStore.flagForBasicAuth(CLUSTER_ID, { username: 'alice', password: 'pw', url: CLUSTER_URL });
+		await refetchPage(queryClient);
+
+		await waitFor(() => expect(operations).toContainEqual({ operation: 'list_users', as: 'alice:pw', status: 200 }));
+		expect(await screen.findByText('no users read')).toBeTruthy();
 	});
 
 	it('moves on to the Fabric Connect sign-in another tab has since made', async () => {

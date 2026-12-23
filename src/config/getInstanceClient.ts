@@ -148,12 +148,12 @@ export function getInstanceClient(
 	if (operationToken && !disableTokenRecovery) {
 		client.interceptors.response.use(undefined, curryRecoverExpiredOperationToken(client, id));
 	}
-	// A direct sign-in has nothing to renew, so a 401 asks whether it ended. A client that opted out of Fabric Connect
-	// may be on none.
+	// A direct sign-in has nothing to renew, so a 401 asks whether it ended. A client that opted out of Fabric Connect, or
+	// whose caller set its own credential, isn't on it.
 	if (!operationToken && !fabricConnect && !disableFabricConnect) {
 		const signInRevision = authStore.getSignInRevision(id);
 		client.interceptors.response.use(undefined, (error: unknown) => {
-			if (errorStatus(error) === 401) {
+			if (errorStatus(error) === 401 && client.defaults.auth === builtWith) {
 				void authStore.recheckSignIn(id, client, signInRevision);
 			}
 			return Promise.reject(error);
