@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test';
 import { mockAccount, staff } from './mockCentralManager';
 
 const asked = { by: 'usr-fixture', at: '2026-01-15T10:01:00.000Z' };
-/** One region's part of a cluster update, before its first step. */
 const part = {
 	id: 'wf-scale/plans/us-ne-1/roll',
 	type: 'UPDATE_MEMBER_PLANS',

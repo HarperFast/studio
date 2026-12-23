@@ -6,7 +6,7 @@ const accountId = 'sva-0123456789abcdef';
 const tokenId = 'oat-0123456789abcdef';
 const token = `fot_${tokenId}_made-up-secret`;
 
-/** Central manager's service accounts and their tokens. Only the answer that creates a token holds its secret. */
+/** Only the answer that creates a token holds its secret. */
 function serviceAccounts(): Answers {
 	const accounts: object[] = [];
 	const tokens: object[] = [];

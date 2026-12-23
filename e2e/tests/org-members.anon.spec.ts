@@ -19,7 +19,6 @@ const role = (roleName: string, ...users: Array<ReturnType<typeof person>>) => (
 	users,
 });
 
-/** Central manager's members: you, the admin; `morgan`, with two roles; and `pending`, who is still invited. */
 function membership(): Answers {
 	const morgan = person('morgan');
 	const roles = [

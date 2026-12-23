@@ -39,7 +39,6 @@ export const member = (
 
 export const account = member('admin', { update: true, delete: true, roles: all, clusters: all });
 
-/** Someone at Harper, who belongs to no organization. */
 export const staff = (fabricRole: string, ...staffPermissions: string[]) => ({
 	...account,
 	roles: {},

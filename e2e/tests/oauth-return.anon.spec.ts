@@ -1,7 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { centralManager, instances, instancesPath } from './mockCentralManager';
 
-/** Goes to Google and back, which loads Studio anew. */
 async function signInWithGoogle(page: Page) {
 	const back = page.waitForURL(({ hash }) => hash.startsWith('#/check-oauth'));
 	await page.getByRole('link', { name: 'Sign in with Google' }).click();

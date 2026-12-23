@@ -45,7 +45,6 @@ const onPlan = (planId: string, grant: typeof paid) => ({
 	conversionState: null,
 	workflowId: null as string | null,
 });
-/** The update that a plan change starts. It holds the cluster until it ends. */
 const update = {
 	id: 'wfl-fixture',
 	type: 'SCALE_CLUSTER',
@@ -83,7 +82,12 @@ test('a trial about to end becomes a paid plan, on a first card that its bank mu
 		},
 		[`PUT /Cluster/${cluster.id}`]: ({ regionPlans }) => {
 			workflow = update;
-			current = { ...current, status: 'UPDATING', workflowId: update.id };
+			current = {
+				...current,
+				status: 'UPDATING',
+				workflowId: update.id,
+				instances: current.instances.map(instance => ({ ...instance, status: 'UPDATING' })),
+			};
 			return {
 				json: {
 					id: cluster.id,
@@ -109,6 +113,8 @@ test('a trial about to end becomes a paid plan, on a first card that its bank mu
 	await back;
 	await expect(page.getByText('VISA ending in 4242')).toBeVisible();
 	await page.getByRole('button', { name: 'Edit Cluster' }).click();
+	// Studio says "Here we go!" before it has read how the update is doing, so wait for that first.
+	await expect(page.getByText('1 Updating')).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Here we go!' })).toBeVisible();
 	workflow = { ...update, status: 'SUCCEEDED' };
 	current = onPlan('fabric-block-hobbyist', paid);

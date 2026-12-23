@@ -6,7 +6,6 @@ import { cluster, organization } from './mockStudio';
 const id = '86b2f0a4-3c1e-4f7d-9b0e-2a6d5c8e1f43';
 const newClusterId = 'clu-tc9pqw20vrks2zik';
 
-/** A new cluster an agent prepared, which waits for this person to approve it. */
 const prepared = {
 	id,
 	organizationId: organization.id,

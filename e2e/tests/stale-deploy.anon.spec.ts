@@ -4,7 +4,6 @@ import { mockSignedInStudio, organization } from './mockStudio';
 // The next deploy takes every file of this build off the server. This is the one that a search needs.
 const searchDialog = /\/assets\/SearchDialog-[^/]+\.js$/;
 const search = (page: Page) => page.getByRole('button', { name: 'Search Studio' });
-/** A reload is a page load, which gets as long as any other. */
 const reloads = { timeout: 30_000 };
 
 async function openTab(page: Page) {

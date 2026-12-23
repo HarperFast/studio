@@ -36,8 +36,10 @@ test('a forgotten password is reset from the emailed link, and the new one opens
 	await page.goto(`/#${instancesPath}`);
 	await page.getByLabel('Email').fill(account.email);
 	await page.getByRole('link', { name: 'Forgot password?' }).click();
+	const send = page.getByRole('button', { name: 'Send Password Reset Email' });
+	await expect(send).toBeVisible();
 	await botCheckLoads(page);
-	await page.getByRole('button', { name: 'Send Password Reset Email' }).click();
+	await send.click();
 	await expect(page.getByText('a password reset link will be sent')).toBeVisible();
 	const { flow } = server.writes[0].body as { flow: string };
 	const link = await context.newPage();
