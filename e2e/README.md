@@ -118,6 +118,8 @@ e2e/
     mockStudio.ts            a mocked signed-in Studio, and a mocked cluster to connect to
     mockCentralManager.ts    a mocked account and its session: signed out, a member's role, or staff
     mockStripe.ts            a mocked Stripe, for a card that its bank must authorize
+    mockClusterHosts.ts      a cluster at its own addresses, how each lets you in, and Fabric's proxy to it
+    mockNodes.ts             a cluster on two nodes, which can differ and go down
     mockTables.ts            Harper's answers for tables that a spec holds in memory
     monaco.ts                finds a Monaco editor and replaces its text
     mail.ts                  Mailosaur wrapper (controlled inbox)
