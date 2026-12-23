@@ -7,10 +7,12 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
+import { FormWarning } from '@/components/ui/form/FormWarning';
 import { LengthLimitedInput } from '@/components/ui/form/LengthLimitedInput';
 import { currentUserQueryKey } from '@/features/auth/queries/getCurrentUser';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { useCreateNewOrganizationMutation } from '@/features/organizations/hooks/useCreateNewOrganization';
+import { findSimilarOrganizationNames } from '@/features/organizations/lib/similarOrganizationNames';
 import {
 	defaultOrganizationName,
 	defaultSubdomainSource,
@@ -25,7 +27,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowRight, Building2, ExternalLink, Globe2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useId, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import z from 'zod';
 
@@ -41,13 +43,15 @@ export function NewOrgForm() {
 		},
 	});
 	const { setFocus, watch } = form;
+	const similarNameWarningId = useId();
 
 	useEffect(() => {
 		setFocus('name');
 	}, [setFocus]);
 
 	const defaultName = defaultOrganizationName(user?.firstname, user?.lastname);
-	const subdomainSource = watch('name') || defaultSubdomainSource(user?.firstname, user?.lastname);
+	const typedName = watch('name');
+	const subdomainSource = typedName || defaultSubdomainSource(user?.firstname, user?.lastname);
 	const subdomain = watch('subdomain');
 	const calculatedNames = useMemo(() => {
 		const suggestedSubdomain = collapseKebabsToMaxLength(
@@ -59,6 +63,15 @@ export function NewOrgForm() {
 			fullHostName: `my-cluster.${subdomain || suggestedSubdomain}.harperfabric.com`,
 		};
 	}, [subdomainSource, subdomain]);
+
+	const similarNames = useMemo(
+		() =>
+			findSimilarOrganizationNames(
+				typedName || defaultName,
+				Object.values(user?.roles ?? {}).map(role => role.organizationName),
+			),
+		[typedName, defaultName, user?.roles],
+	);
 
 	const { mutate: submitNewOrganizationData, isPending } = useCreateNewOrganizationMutation();
 	const queryClient = useQueryClient();
@@ -108,11 +121,13 @@ export function NewOrgForm() {
 											maxLength={specifiedOrganizationName.maxLength!}
 											autoCapitalize="words"
 											placeholder={defaultName}
+											aria-describedby={similarNameWarningId}
 											{...field}
 										/>
 										<FormDescription>
 											Use a name your team will recognize. Letters A–Z, numbers, spaces, and ' ’ - . , & ( ).
 										</FormDescription>
+										<FormWarning id={similarNameWarningId} message={describeSimilarNames(similarNames)} />
 										<FormMessage />
 									</FormItem>
 								)}
@@ -191,4 +206,14 @@ export function NewOrgForm() {
 			</Form>
 		</>
 	);
+}
+
+const nameList = new Intl.ListFormat('en', { type: 'conjunction' });
+
+function describeSimilarNames(names: string[]): string | null {
+	if (names.length === 0) { return null; }
+	const quoted = nameList.format(names.map(name => `“${name}”`));
+	return names.length === 1
+		? `You already belong to an organization with a similar name: ${quoted}`
+		: `You already belong to organizations with similar names: ${quoted}`;
 }
