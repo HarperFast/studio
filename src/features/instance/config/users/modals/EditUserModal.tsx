@@ -1,11 +1,12 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { ActiveToggle, AlterUserForm } from '@/features/instance/config/users/components/AlterUserForm';
 import { DeleteUserForm } from '@/features/instance/config/users/components/DeleteUserForm';
 import { isOnlyActiveSuperUser } from '@/features/instance/config/users/isOnlyActiveSuperUser';
 import { useInstanceAuth } from '@/hooks/useAuth';
-import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
+import { useInstanceOperationsPermission } from '@/hooks/useInstanceOperationPermission';
 import { LocalUser } from '@/integrations/api/api.patch';
 import { Trash } from 'lucide-react';
 
@@ -15,16 +16,12 @@ function scrollIntoViewOnMount(node: HTMLDivElement | null) {
 
 export function EditUserModal({
 	closeModal,
-	clusterId,
-	instanceId,
 	data,
 	users,
 	isModalOpen,
 	onUserDeleted,
 	onUserUpdated,
 }: {
-	clusterId?: string;
-	instanceId?: string;
 	isModalOpen: boolean;
 	closeModal: () => void;
 	data: LocalUser;
@@ -32,17 +29,17 @@ export function EditUserModal({
 	onUserDeleted: () => void;
 	onUserUpdated: () => void;
 }) {
-	const isFabricConnect = authStore.checkForFabricConnect(instanceId ?? clusterId);
-	const auth = useInstanceAuth(instanceId ?? clusterId);
-	const canAlterUsers = useInstanceOperationPermission('alter_user');
+	const { entityId } = useInstanceClientIdParams();
+	const isFabricConnect = authStore.checkForFabricConnect(entityId);
+	const auth = useInstanceAuth(entityId);
 	// The form cannot render without list_roles (HarperFast/studio#2111).
-	const canListRoles = useInstanceOperationPermission('list_roles');
+	const canSetActive = useInstanceOperationsPermission(['alter_user', 'list_roles']);
 	const isSelf = !isFabricConnect && auth.user?.username === data.username;
 	const canDelete = !isSelf;
 	const onlyActiveSuperUser = isOnlyActiveSuperUser(users, data.username);
 
 	let activeToggle: ActiveToggle = 'hidden';
-	if (canAlterUsers && canListRoles && !isSelf) {
+	if (canSetActive && !isSelf) {
 		activeToggle = onlyActiveSuperUser ? 'only-active-super-user' : 'editable';
 	}
 
