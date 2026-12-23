@@ -146,8 +146,8 @@ or go to the sign-in page.
   each new sign-in: its pages, nav bar and chat hold clients built with the old credential, and `removeEntityQueries`
   drops only reads nothing is showing.
 - **Changing the password a sign-in sends keeps it.** `changePassword` stores the new one, every client sends what is
-  stored for its user, and no recheck in this tab ends the sign-in until the change is answered, since Harper refuses the
-  old one before that. Another tab doesn't know of the change, so its poll in that moment can still end it. A cookie
+  stored for its user, and a recheck in this tab waits for the change to be answered, since Harper refuses the old one
+  before that. Another tab doesn't know of the change, so its poll in that moment can still end it. A cookie
   session needs nothing: Harper resolves it by username, with no password.
 
 ## A write with no verdict never reads as failed

@@ -10,10 +10,10 @@ const BASIC_AUTH = { username: 'bob', password: 'first' };
 const ALICE = { username: 'alice', password: 'pw' };
 
 type Answer = number | 'ERR_NETWORK';
-/** What the instance answers each operation; `user_info` is the recheck. */
+/** `user_info` is the recheck. */
 let answers: Record<string, Answer>;
 let sent: string[];
-let duringRecheck: () => void;
+let duringRecheck: () => unknown;
 
 const axiosAdapter = axios.defaults.adapter;
 
@@ -22,7 +22,7 @@ async function instance(config: InternalAxiosRequestConfig) {
 	sent.push(operation);
 	if (operation === 'user_info') {
 		await Promise.resolve();
-		duringRecheck();
+		await duringRecheck();
 	}
 	const answer = config.auth?.username === ALICE.username ? 200 : answers[operation];
 	if (answer === 200) {
@@ -101,7 +101,6 @@ describe('a 401 answered to a direct instance sign-in', () => {
 			expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
 			expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(BASIC_AUTH);
 
-			// And the next 401 asks again.
 			answers.user_info = 401;
 			await expect(listUsers()).rejects.toThrow();
 			await settled();
@@ -237,6 +236,24 @@ describe('a sign-in replaced while the last one is being asked about', () => {
 		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'alice' });
 	});
 
+	it('does not keep a dead one that replaced it from being asked about', async () => {
+		const { authStore, getInstanceClient, listUsers, listUsersOn } = await signedIn();
+		let answerFirst = () => {};
+		duringRecheck = () => new Promise<void>((resolve) => (answerFirst = resolve));
+		await expect(listUsers()).rejects.toThrow();
+		await settled();
+		authStore.signOutLocally(CLUSTER_ID);
+		authStore.flagForBasicAuth(CLUSTER_ID, { ...BASIC_AUTH, url: CLUSTER_URL });
+		authStore.setUserForIdAndKey(CLUSTER_ID, CLUSTER_URL, { username: 'bob' } as never);
+
+		duringRecheck = () => undefined;
+		await expect(listUsersOn(getInstanceClient({ id: CLUSTER_ID }))).rejects.toThrow();
+		await settled();
+
+		expect(authStore.isKnownSignedOut(CLUSTER_ID)).toBe(true);
+		answerFirst();
+	});
+
 	it('does not end a sign-in attempt begun after signing out', async () => {
 		const { authStore, listUsers } = await signedIn({ basicAuth: false });
 		let attemptedAt: number | undefined;
@@ -274,7 +291,6 @@ describe('a refused sign-in another tab has since replaced', () => {
 		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(ALICE);
 		expect(storedSignInMarkers()).toEqual({ [CLUSTER_ID]: url });
 
-		// What the instance guard does next.
 		authStore.startSignInCheck(CLUSTER_ID);
 		await vi.waitFor(() => expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'alice' }));
 		expect(authStore.getOperationsUrl(CLUSTER_ID)).toBe(url);

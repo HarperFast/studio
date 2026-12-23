@@ -98,7 +98,8 @@ class AuthStore {
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
 	private readonly signInSweeps = new Map<EntityIds, number>();
-	private readonly signInRechecks = new Set<EntityIds>();
+	// By the revision of the sign-in each is about.
+	private readonly signInRechecks = new Map<EntityIds, number>();
 	private readonly passwordChanges = new Map<EntityIds, Promise<void>>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
@@ -941,27 +942,29 @@ class AuthStore {
 	public async recheckSignIn(id: EntityIds, instanceClient: AxiosInstance, signInRevision: number): Promise<void> {
 		if (
 			// The recheck's own 401 comes back here, and so does a failed sign-in's, which has no user.
-			this.signInRechecks.has(id) || !this.allConnections[id]?.user
+			this.signInRechecks.get(id) === signInRevision || !this.allConnections[id]?.user
 			// Outside Local Studio, the app's sign-in is central manager's.
 			|| (id === OverallAppSignIn && !isLocalStudio)
-			// Harper refuses the old password before the change is answered.
-			|| this.passwordChanges.has(id)
 			|| this.getSignInRevision(id) !== signInRevision
 			|| !isSameUrl(instanceClient.defaults.baseURL ?? '', this.getOperationsUrl(id) ?? '')
 		) {
 			return;
 		}
-		this.signInRechecks.add(id);
+		this.signInRechecks.set(id, signInRevision);
 		try {
 			const signOutGeneration = this.getSignOutGeneration(id);
 			const refusal = await getInstanceUserInfo({ instanceClient, skipGatewayRetry: true }).then(
 				() => undefined,
 				(error: unknown) => error,
 			);
-			if (
-				errorStatus(refusal) !== 401 || this.passwordChanges.has(id)
-				|| this.getSignInRevision(id) !== signInRevision || this.getSignOutGeneration(id) !== signOutGeneration
-			) {
+			if (errorStatus(refusal) !== 401) {
+				return;
+			}
+			// Harper refuses the old password before the change is answered.
+			while (this.passwordChanges.has(id)) {
+				await this.passwordChanges.get(id);
+			}
+			if (this.getSignInRevision(id) !== signInRevision || this.getSignOutGeneration(id) !== signOutGeneration) {
 				return;
 			}
 			const sent = (refusal as AxiosError).config?.auth;
@@ -975,7 +978,9 @@ class AuthStore {
 				this.forgetReplacedSignIn(id);
 			}
 		} finally {
-			this.signInRechecks.delete(id);
+			if (this.signInRechecks.get(id) === signInRevision) {
+				this.signInRechecks.delete(id);
+			}
 		}
 	}
 

@@ -129,19 +129,22 @@ async function operationsApi(config: InternalAxiosRequestConfig) {
 	}
 	const as = presented(config);
 	const username = { [`bob:${password}`]: 'bob', 'alice:pw': 'alice', [`Bearer ${TOKEN}`]: 'HDB_ADMIN' }[as];
-	operations.push({ operation, as, status: username ? 200 : 401 });
+	const answer = (status: number, data: unknown) => {
+		operations.push({ operation, as, status });
+		return respond(config, status, data);
+	};
 	if (!username) {
-		return respond(config, 401, { error: 'Login failed' });
+		return answer(401, { error: 'Login failed' });
 	}
 	switch (operation) {
 		case 'user_info':
-			return respond(config, 200, { username });
+			return answer(200, { username });
 		case 'registration_info':
-			return respond(config, 200, { version: '5.4.1' });
+			return answer(200, { version: '5.4.1' });
 		case 'list_users':
 			return username === 'alice' && !aliceMayList
-				? respond(config, 403, { error: 'not authorized' })
-				: respond(config, 200, username);
+				? answer(403, { error: 'not authorized' })
+				: answer(200, username);
 	}
 	throw new Error(`unexpected operation ${operation}`);
 }
@@ -265,7 +268,7 @@ describe('a direct instance sign-in the instance stops accepting (#2117)', () =>
 		authStore.flagForBasicAuth(CLUSTER_ID, { username: 'alice', password: 'pw', url: CLUSTER_URL });
 		await refetchPage(queryClient);
 
-		await waitFor(() => expect(operations).toContainEqual({ operation: 'list_users', as: 'alice:pw', status: 200 }));
+		await waitFor(() => expect(operations).toContainEqual({ operation: 'list_users', as: 'alice:pw', status: 403 }));
 		expect(await screen.findByText('no users read')).toBeTruthy();
 	});
 

@@ -68,8 +68,9 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		};
 
 		await alterUser({ username: 'bob', password: 'second' });
+		await settled();
 
-		expect(sent).toEqual(['alter_user', 'list_users']);
+		expect(sent).toEqual(['alter_user', 'list_users', 'user_info']);
 		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
 		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(SECOND);
 	});
@@ -80,6 +81,9 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		let alter: Promise<unknown> | undefined;
 		let answerChange = () => {};
 		client.defaults.adapter = async (config) => {
+			if (alter) {
+				return reach(config);
+			}
 			if (config.data.includes('user_info')) {
 				beforeAnswer = () => new Promise<void>((resolve) => (answerChange = resolve));
 				alter = alterUser({ username: 'bob', password: 'second' });
@@ -100,6 +104,7 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		await settled();
 		answerChange();
 		await alter;
+		await settled();
 
 		expect(authStore.getConnectionById(CLUSTER_ID).user).toEqual({ username: 'bob' });
 		expect(authStore.checkForBasicAuth(CLUSTER_ID)).toEqual(SECOND);
@@ -142,10 +147,23 @@ describe('changing the password a direct sign-in sends (#2117)', () => {
 		expect(sent).toEqual(['alter_user']);
 	});
 
-	it('goes back to asking about a 401 once the change is answered, refused or not', async () => {
+	it('ends the sign-in when the change is applied but its answer is lost', async () => {
+		const client = getInstanceClient({ id: CLUSTER_ID });
+		beforeAnswer = async () => {
+			await expect(client.post('/', { operation: 'list_users' })).rejects.toThrow();
+			await settled();
+			throw new AxiosError('lost', 'ERR_NETWORK');
+		};
+
+		await expect(alterUser({ username: 'bob', password: 'second' })).rejects.toThrow('lost');
+		await settled();
+
+		expect(authStore.isKnownSignedOut(CLUSTER_ID)).toBe(true);
+	});
+
+	it('ends the sign-in when the change itself is refused', async () => {
 		password = 'changed elsewhere';
 		await expect(alterUser({ username: 'bob', password: 'second' })).rejects.toThrow();
-		await expect(getInstanceClient({ id: CLUSTER_ID }).post('/', { operation: 'list_users' })).rejects.toThrow();
 		await settled();
 
 		expect(authStore.isKnownSignedOut(CLUSTER_ID)).toBe(true);
