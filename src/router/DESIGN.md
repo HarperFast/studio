@@ -20,6 +20,17 @@
   router gave up ("Too many redirects").
   [`endedSessionRouteFailures.test.tsx`](__tests__/endedSessionRouteFailures.test.tsx) starts such a load
   from a pending and from a signed-in context.
+- **A route read an auth change cancelled is abandoned, never failed.** A sign-out, and an entity's first sign-in,
+  drop the reads whose key names it (`removeEntityQueries`), cancelling a route read still out.
+  [`ensureRouteQueryData`](ensureRouteQueryData.ts) leaves that load unsettled for the router to replace: the
+  guards' redirect after a sign-out, and after a sign-in [`AppRouted`](../AppRouted.tsx)'s `router.invalidate()`,
+  which drops the in-flight loader and runs it again with an instance client built after the sign-in. A retry inside
+  the helper would reuse the old client. Nothing else replaces the load, so only a change that reaches the router's
+  authentication context may be abandoned: a sign-in counts only over no user
+  (`authStore.getSignInSweepGeneration`), which always changes its connection. A
+  swept hover preload is abandoned too; the invalidation drops it before or after its click adopts it.
+  [`firstSignInRouteCancellation.test.ts`](__tests__/firstSignInRouteCancellation.test.ts) pins it on the real route
+  tree.
 - **Preloads never claim, so no failure goes unreported** (but for the refusal above). A navigation
   runs `beforeLoad` again and claims a read its preload left in flight. It does not run a `loader` its preload has in flight —
   it adopts it — so that one failure is still reported twice (toast and console, then the boundary).

@@ -144,7 +144,7 @@ describe('the operations', () => {
 			message: 'Successfully dropped: shop-pr-3',
 			replicated: [{ node: 'node-2', reason: 'timed out', status: 'failed' as const }],
 		};
-		await expect(rejectReplicationFailures({ data })).rejects.toContain('node-2: timed out');
+		await expect(rejectReplicationFailures({ data })).rejects.toThrow('node-2: timed out');
 		expect(rejectReplicationFailures({ data, config: { keepReplicationFailures: true } })).toEqual({
 			data,
 			config: { keepReplicationFailures: true },

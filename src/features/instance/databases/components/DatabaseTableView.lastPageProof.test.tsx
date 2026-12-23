@@ -52,9 +52,15 @@ const pets = {
 
 vi.mock('@/config/useInstanceClient', () => {
 	const instanceClient = {
-		post: async (_url: string, body: { operation: string; offset?: number; limit?: number }) => {
+		post: async (
+			_url: string,
+			body: { operation: string; offset?: number; limit?: number; exact_count?: boolean },
+		) => {
 			switch (body.operation) {
 				case 'describe_table':
+					if (body.exact_count) {
+						return { data: { ...pets, record_count: instance.records.length }, status: 200 };
+					}
 					if (instance.holdDescribe) {
 						instance.holdDescribe = false;
 						await new Promise<void>((resolve) => {
@@ -451,7 +457,59 @@ describe('DatabaseTableView remembering the last page', { timeout: 30_000 }, () 
 			await expectNextToReachTheNewRecord();
 		});
 	});
+
+	// Harper rounds an estimate, so an exact count can land on the same number with records past the page.
+	describe('when an exact count replaces an estimate', () => {
+		beforeEach(() => {
+			instance.describedCount = 25;
+			instance.estimatedRange = [10, 40];
+		});
+
+		it('forgets the proof when the exact count matches the estimate', async () => {
+			await proveTheFirstPageIsTheLast();
+
+			seedPets(25);
+			await requestTheExactCount();
+
+			await expectNextToReachTheNewRecord();
+		});
+
+		it('keeps the proof when the exact count is the records through the proven page', async () => {
+			const queryClient = await proveTheFirstPageIsTheLast();
+
+			await requestTheExactCount();
+			await waitFor(() => expect(editor.navigation?.total).toBe(20));
+			await settle(queryClient);
+
+			expect(editor.navigation).toMatchObject({ position: 20, hasNext: false });
+			expect(instance.pageReads).toEqual([0, 20]);
+		});
+
+		it('ignores a probe whose answer predates an exact count that matches the estimate', async () => {
+			const toastInfo = vi.spyOn(toast, 'info');
+			const queryClient = renderPets(20);
+			fireEvent.click(await findCell('20'));
+			instance.heldOffset = 20;
+			act(() => editor.navigation!.onNext());
+			await waitFor(() => expect(instance.pageReads).toContain(20));
+
+			seedPets(25);
+			await requestTheExactCount();
+			act(() => instance.releaseHeldRead());
+
+			await waitFor(() => expect(editor.navigation).toMatchObject({ position: 20, hasNext: true }));
+			await settle(queryClient);
+			expect(toastInfo).not.toHaveBeenCalledWith('This is the last record');
+		});
+	});
 });
+
+// The pagination's "~25 records" tooltip holds the button; Radix renders the tooltip's content twice.
+async function requestTheExactCount() {
+	fireEvent.focus(screen.getByRole('button', { name: /\(estimated\)$/ }));
+	fireEvent.click(screen.getAllByRole('button', { name: 'Get exact count' })[0]);
+	await waitFor(() => expect(screen.queryByRole('button', { name: /\(estimated\)$/ })).toBeNull());
+}
 
 async function rereadTheCount(queryClient: QueryClient) {
 	await act(() => queryClient.invalidateQueries({ queryKey: ['instance-1', 'data', 'pets', 'describe_table'] }));

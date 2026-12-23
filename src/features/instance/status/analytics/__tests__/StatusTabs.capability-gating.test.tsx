@@ -47,6 +47,10 @@ vi.mock('../../jobs/JobsTab', () => ({
 	JobsTab: () => <div data-testid="jobs-content">jobs content</div>,
 }));
 
+vi.mock('../../sharding/ShardOwnershipCard', () => ({
+	ShardOwnershipCard: () => <div data-testid="shard-ownership">shard ownership</div>,
+}));
+
 let currentSearch: Record<string, unknown> = {};
 const navigateMock = vi.fn(async (opts: { search?: unknown }) => {
 	if (typeof opts.search === 'object' && opts.search !== null) {
@@ -236,6 +240,27 @@ describe('StatusTabs capability gating (#1442)', () => {
 		expect(screen.queryByText('Analytics unavailable on this instance.')).toBeNull();
 		// Retry is still offered — re-auth then retry is the recovery path.
 		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+	});
+
+	it('shows shard ownership on Replication beside the unavailable notice, since it reads no analytics', async () => {
+		mockCapability = {
+			supported: false,
+			error: new Error('analytics exploded'),
+			isAuthError: false,
+			isLoading: false,
+			isFetching: false,
+			retry: vi.fn(),
+		};
+		currentSearch = { tab: 'overview' };
+		const view = mount();
+		await act(async () => {});
+
+		currentSearch = { tab: 'replication' };
+		await act(async () => {
+			view.rerenderSame();
+		});
+		expect(screen.getByText('Analytics unavailable on this instance.')).toBeTruthy();
+		expect(screen.getByTestId('shard-ownership')).toBeTruthy();
 	});
 
 	it('keeps a Jobs deep link on Jobs when the probe fails, since Jobs reads no analytics', async () => {

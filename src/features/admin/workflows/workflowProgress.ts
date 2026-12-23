@@ -156,6 +156,8 @@ function frozenItemIds(row: WorkflowItem | undefined): string[] | null {
 const TYPE_LABELS: Record<string, string> = {
 	UPDATE_HARPER_VERSION: 'Harper version upgrade',
 	UPDATE_RECORD_LOCKS: 'Record locks change',
+	SCALE_CLUSTER: 'Cluster update',
+	UPDATE_DOMAINS: 'Domain change',
 };
 
 /** Every cluster the workflow holds: `clusterIds` from its admission, else the single `clusterId` older rows carry. */

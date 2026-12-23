@@ -1,19 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const STUBBED = {
-	'@/features/instance/InstanceNavBar': { InstanceNavBar: () => null },
-	'@/features/restart/RestartingNotice': { RestartingNotice: () => null },
-	'@/features/auth/store/authStore': { OverallAppSignIn: 'studio' },
-	'@/features/instance/applications/components/Chat/FloatingChat': { FloatingChat: () => null },
-};
-const PROTOTYPE_PANEL = '@/features/instance/extensions/prototype/PrototypePanel';
-
 describe('the dev prototype panel', () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
-		for (const module of ['react', PROTOTYPE_PANEL, ...Object.keys(STUBBED)]) {
-			vi.doUnmock(module);
-		}
+		vi.doUnmock('react');
+		vi.doUnmock('@/features/instance/InstanceNavBar');
+		vi.doUnmock('@/features/restart/RestartingNotice');
+		vi.doUnmock('@/features/auth/store/authStore');
+		vi.doUnmock('@/features/instance/applications/components/Chat/FloatingChat');
+		vi.doUnmock('@/features/instance/extensions/prototype/PrototypePanel');
 	});
 
 	/**
@@ -33,11 +28,12 @@ describe('the dev prototype panel', () => {
 			};
 			return { ...react, lazy };
 		});
-		for (const [module, exports] of Object.entries(STUBBED)) {
-			vi.doMock(module, () => exports);
-		}
+		vi.doMock('@/features/instance/InstanceNavBar', () => ({ InstanceNavBar: () => null }));
+		vi.doMock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => null }));
+		vi.doMock('@/features/auth/store/authStore', () => ({ OverallAppSignIn: 'studio' }));
+		vi.doMock('@/features/instance/applications/components/Chat/FloatingChat', () => ({ FloatingChat: () => null }));
 		let loaded = false;
-		vi.doMock(PROTOTYPE_PANEL, () => {
+		vi.doMock('@/features/instance/extensions/prototype/PrototypePanel', () => {
 			loaded = true;
 			return { PrototypePanel: () => null };
 		});

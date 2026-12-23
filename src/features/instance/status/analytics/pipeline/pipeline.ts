@@ -51,8 +51,9 @@ import { type AggInput, aggregate } from './aggregators';
 import { labelWithApprox } from './approxLabel';
 import { buildStalenessHorizons, isGaugeCrossNodeSum } from './carryForward';
 import { classifyConfidence } from './confidence';
-import { downsampleSeriesData } from './downsample';
+import { downsampleSeriesData, isRateTransform } from './downsample';
 import { evalFieldExpr } from './fieldExpr';
+import { placeRateRows, type RatePlacementOptions } from './ratePoints';
 import { runTransform } from './runTransform';
 
 export interface RunPipelineOptions {
@@ -105,11 +106,13 @@ export function runPipeline(
 	_nodes: string[],
 	options?: RunPipelineOptions,
 ): SeriesData {
+	const latticeMs = options?.downsampleToWindow ? renderBucketMs(window) : undefined;
+	const placement: RatePlacementOptions = { window, latticeMs, snap: options?.snapToPeriod ?? false };
 	const data = spec.series.kind === 'field'
-		? runFieldSpecs(spec, spec.series.fields, records, options?.perNode ?? false, options?.snapToPeriod ?? false)
-		: runGroupBy(spec, spec.series, records, options?.perNode ?? false, options?.snapToPeriod ?? false);
-	if (!options?.downsampleToWindow) { return data; }
-	return downsampleSeriesData(data, spec, renderBucketMs(window));
+		? runFieldSpecs(spec, spec.series.fields, records, options?.perNode ?? false, placement)
+		: runGroupBy(spec, spec.series, records, options?.perNode ?? false, placement);
+	if (latticeMs === undefined) { return data; }
+	return downsampleSeriesData(data, spec, latticeMs);
 }
 
 /** Snap a record's time to its period boundary so per-node staggering
@@ -189,15 +192,66 @@ function resolveTimes(where: string, spec: MetricSpec, records: AnalyticsDataPoi
 	return resolved;
 }
 
+function fieldValue(fieldSpec: FieldSpec, record: AnalyticsDataPoint): number | null {
+	return typeof fieldSpec.field === 'string'
+		? (typeof record[fieldSpec.field] === 'number' ? (record[fieldSpec.field] as number) : null)
+		: evalFieldExpr(fieldSpec.field, record);
+}
+
 function projectValue(
 	spec: MetricSpec,
 	fieldSpec: FieldSpec,
 	record: AnalyticsDataPoint,
 ): number | null {
-	const raw = typeof fieldSpec.field === 'string'
-		? (typeof record[fieldSpec.field] === 'number' ? (record[fieldSpec.field] as number) : null)
-		: evalFieldExpr(fieldSpec.field, record);
-	return runTransform(fieldSpec.transform ?? { kind: 'raw' }, raw, resolvePeriod(spec, record));
+	return runTransform(
+		fieldSpec.transform ?? { kind: 'raw' },
+		fieldValue(fieldSpec, record),
+		resolvePeriod(spec, record),
+	);
+}
+
+/** NaN where a record has no rate: `raw × rows folded` over its point's
+ *  duration (ratePoints.ts) otherwise. */
+function rateValues(
+	spec: MetricSpec,
+	fieldSpec: FieldSpec,
+	records: AnalyticsDataPoint[],
+	resolvedTimes: (number | null)[],
+	placement: RatePlacementOptions,
+	include: (record: AnalyticsDataPoint) => boolean,
+): { x: Float64Array; values: Float64Array } {
+	const amounts = new Float64Array(records.length);
+	const { x, durationMs } = placeRateRows(
+		records,
+		(i) => {
+			const r = records[i];
+			const time = resolvedTimes[i];
+			if (time === null || !include(r)) { return null; }
+			const raw = fieldValue(fieldSpec, r);
+			if (raw === null || !Number.isFinite(raw)) { return null; }
+			amounts[i] = raw * foldedRowCount(r);
+			return time;
+		},
+		(r) => resolvePeriod(spec, r),
+		placement,
+	);
+	const transform = fieldSpec.transform ?? { kind: 'raw' };
+	for (let i = 0; i < records.length; i++) {
+		if (Number.isNaN(durationMs[i])) { continue; }
+		durationMs[i] = runTransform(transform, amounts[i], durationMs[i]) ?? Number.NaN;
+	}
+	return { x, values: durationMs };
+}
+
+/** Harper sends a numeric node id when its hostname lookup misses. */
+export function nodeName(record: AnalyticsDataPoint): string {
+	const node: unknown = record.node;
+	return typeof node === 'string' || typeof node === 'number' ? String(node) : '_no_node';
+}
+
+function valueAt(values: Float64Array, index: number): number | null {
+	const value = values[index];
+	return Number.isNaN(value) ? null : value;
 }
 
 interface NodeBucket {
@@ -210,8 +264,9 @@ function runGroupBy(
 	src: Extract<MetricSpec['series'], { kind: 'groupBy' }>,
 	records: AnalyticsDataPoint[],
 	perNode: boolean,
-	snapToPeriod: boolean,
+	placement: RatePlacementOptions,
 ): SeriesData {
+	const snapToPeriod = placement.snap;
 	const tempAgg: Aggregator = src.field.aggregator?.temporal ?? spec.aggregator.temporal;
 	const crossAgg: Aggregator = src.field.aggregator?.crossNode ?? spec.aggregator.crossNode;
 	const isApprox = tempAgg === 'count-weighted-mean' || crossAgg === 'count-weighted-mean';
@@ -241,17 +296,23 @@ function runGroupBy(
 	// the true emission instants, not the snapped lattice they land on.
 	const observationTimes = carryForward ? new Map<string | number, Map<string, number[]>>() : null;
 	const resolvedTimes = resolveTimes('runGroupBy', spec, records);
+	const rates = isRateTransform(src.field.transform)
+		? rateValues(spec, src.field, records, resolvedTimes, placement, (r) => {
+			const dimVal = r[src.dimension];
+			return typeof dimVal === 'string' || typeof dimVal === 'number';
+		})
+		: null;
 	for (let i = 0; i < records.length; i++) {
 		const r = records[i];
 		const dimVal = r[src.dimension];
 		if (typeof dimVal !== 'string' && typeof dimVal !== 'number') { continue; }
-		const v = projectValue(spec, src.field, r);
+		const v = rates ? valueAt(rates.values, i) : projectValue(spec, src.field, r);
 		if (v === null) { continue; }
 		const resolvedTime = resolvedTimes[i];
 		if (resolvedTime === null) { continue; }
-		const time = snapToPeriod ? snapToBucketTime(spec, r, resolvedTime) : resolvedTime;
+		const time = rates ? rates.x[i] : snapToPeriod ? snapToBucketTime(spec, r, resolvedTime) : resolvedTime;
 		const recordCount = (typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1) * foldedRowCount(r);
-		const node = typeof r.node === 'string' ? r.node : '_no_node';
+		const node = nodeName(r);
 
 		dimTotals.set(dimVal, (dimTotals.get(dimVal) ?? 0) + recordCount);
 
@@ -422,8 +483,9 @@ function runFieldSpecs(
 	fields: FieldSpec[],
 	records: AnalyticsDataPoint[],
 	perNode: boolean,
-	snapToPeriod: boolean,
+	placement: RatePlacementOptions,
 ): SeriesData {
+	const snapToPeriod = placement.snap;
 	// Timestamps don't depend on the field — resolve (and summary-warn) once,
 	// not once per field.
 	const resolvedTimes = resolveTimes('runFieldSpecs', spec, records);
@@ -438,15 +500,18 @@ function runFieldSpecs(
 		const buckets = new Map<number, Map<string, NodeBucket>>();
 		// node → raw (pre-snap) observation instants; see runGroupBy.
 		const observationTimes = carryForward ? new Map<string, number[]>() : null;
+		const rates = isRateTransform(f.transform)
+			? rateValues(spec, f, records, resolvedTimes, placement, () => true)
+			: null;
 		for (let i = 0; i < records.length; i++) {
 			const r = records[i];
 			const resolvedTime = resolvedTimes[i];
 			if (resolvedTime === null) { continue; }
-			const v = projectValue(spec, f, r);
+			const v = rates ? valueAt(rates.values, i) : projectValue(spec, f, r);
 			if (v === null) { continue; }
 			const recordCount = (typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1) * foldedRowCount(r);
-			const node = typeof r.node === 'string' ? r.node : '_no_node';
-			const time = snapToPeriod ? snapToBucketTime(spec, r, resolvedTime) : resolvedTime;
+			const node = nodeName(r);
+			const time = rates ? rates.x[i] : snapToPeriod ? snapToBucketTime(spec, r, resolvedTime) : resolvedTime;
 			let byNode = buckets.get(time);
 			if (!byNode) {
 				byNode = new Map();

@@ -16,6 +16,7 @@ import {
 	isRenaming,
 } from '@/features/instance/applications/lib/editorSaveInterlock';
 import { parseReadMe } from '@/features/instance/applications/lib/parseReadMe';
+import { invalidateComponentSchemas, isSchemaFile } from '@/features/instance/databases/functions/schemaRelationships';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useSessionStorage } from '@/hooks/useSessionStorage';
 import {
@@ -127,6 +128,7 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 		if (signedOut()) {
 			throw refusal();
 		}
+		void invalidateComponentSchemas(queryClient);
 		const tree = await queryClient.fetchQuery({ ...getComponentsQueryOptions(instanceParams), networkMode: 'online' });
 		if (signedOut()) {
 			throw refusal();
@@ -283,7 +285,12 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 			return holdForSave(
 				request.entityId,
 				`${request.project}/${request.file}`,
-				async () => sessionEnded() ? notSent : setComponentFile(request),
+				async () =>
+					sessionEnded() ? notSent : setComponentFile(request).finally(() => {
+						if (isSchemaFile(request.file)) {
+							void invalidateComponentSchemas(queryClient);
+						}
+					}),
 			);
 		},
 		onSuccess: settleSave,

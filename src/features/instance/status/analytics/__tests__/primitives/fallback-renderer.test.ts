@@ -27,4 +27,12 @@ describe('buildFallbackPanels', () => {
 		expect(panels.length).toBe(8);
 		expect(overflowCount).toBe(2);
 	});
+
+	it('does not chart the bucketing metadata on rows Harper bucketed', () => {
+		const records = [
+			{ time: 1_000, node: 'n1', foo: 1, bucketRows: 5, bucketMs: 300_000 },
+		] as unknown as AnalyticsDataPoint[];
+
+		expect(buildFallbackPanels(records).panels.map((p) => p.title)).toEqual(['foo']);
+	});
 });

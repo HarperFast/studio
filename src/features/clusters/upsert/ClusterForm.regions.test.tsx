@@ -917,8 +917,9 @@ describe('ClusterForm — a default region without room for the plan (#2266)', (
 		});
 		await act(async () => {
 			answerRoom(['global-small', 'eu-small']);
-			await new Promise(resolve => setTimeout(resolve, 0));
 		});
+		// The form must take the answer while both rows are there: one that lands after the removal moves the default.
+		await screen.findAllByText(noRoomMessage);
 		await removeRegion(1);
 
 		expect(await screen.findByText(noRoomMessage)).toBeTruthy();

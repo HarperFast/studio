@@ -267,7 +267,7 @@ describe('runPresetSetup when an outcome is uncertain', () => {
 			replicated: [{ node: 'node-2', reason: 'disk full', status: 'failed' }],
 		});
 		const { promise, log } = run();
-		await expect(promise).rejects.toMatch(/node-2: disk full/);
+		await expect(promise).rejects.toThrow(/node-2: disk full/);
 		expect(log.at(-1)).toBe('configure:failed');
 	});
 
