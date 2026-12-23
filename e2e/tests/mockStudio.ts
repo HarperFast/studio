@@ -36,11 +36,15 @@ export async function mockApi(page: Page) {
 
 export async function mockSignedInStudio(page: Page) {
 	await rememberAppSignIn(page);
-	// The dev build's prototype panel would cover controls; no deployed build has it.
+	// Only a dev build has the extensions prototype: demo pages in the section bar, and a panel that covers controls.
 	await page.addInitScript(() => {
-		localStorage.setItem('Studio:ExtensionsPrototype', JSON.stringify({ enabled: false, panelOpen: false }));
+		localStorage.setItem('Studio:ExtensionsPrototype', JSON.stringify({ enabled: false }));
 	});
 	await mockApi(page);
+	await page.route(
+		'**/extensions/prototype/PrototypePanel.tsx*',
+		route => route.fulfill({ contentType: 'text/javascript', body: 'export const PrototypePanel = () => null;' }),
+	);
 	await page.route('**/User/current', route =>
 		route.fulfill({
 			json: {
