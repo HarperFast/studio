@@ -112,10 +112,11 @@ e2e/
   playwright.config.ts   projects: setup (login) → authed; anon (no session); unit (no browser)
   tests/
     auth.setup.ts            logs in via UI once, saves cookie storageState
-    sign-in.anon.spec.ts     sign-in page render + validation + visual baseline
-    verifying.anon.spec.ts   email-verification screens
-    signup-verification.anon.spec.ts  full signup → email → verify → login round-trip
+    <feature>.anon.spec.ts   one page or flow each, signed out or on a mocked API
+    signup-verification.anon.spec.ts  full signup → email → verify → login round-trip, on the real API
     org-users.authed.spec.ts app shell + org users list (needs a test account)
+    mockStudio.ts            a mocked signed-in Studio, and a mocked cluster to connect to
+    monaco.ts                finds a Monaco editor and replaces its text
     mail.ts                  Mailosaur wrapper (controlled inbox)
     accountCleanup.ts        self-deletes the round-trip's throwaway account
     *.unit.spec.ts           tests of those helpers against in-process fakes
@@ -135,11 +136,17 @@ Naming drives which project runs a spec: `*.anon.spec.ts` = no session,
   The only `data-testid`s in the app are in instance analytics.
 - **Auth is a cookie** (`POST /Login/`); the `Studio:PotentiallyAuthenticated:<entity>`
   localStorage flag is only a hint. `storageState` captures the cookie.
-- **Sign-in and sign-up render every submit failure inline**
-  (`p[role="alert"][data-slot="form-message"]`). **Forgot-password renders only CAPTCHA rejections
-  and retryable failures** (5xx/429/transport) inline and still toasts the rest, so assert on the
-  toast for a 4xx there. Don't write a case that expects the toast to reveal whether an account
-  exists — that page deliberately answers the same way either way. Errors elsewhere are Sonner toasts (`[data-sonner-toast]`).
+- **Sign-in, sign-up and forgot-password render every submit failure inline**
+  (`p[role="alert"][data-slot="form-message"]`). Don't write a case that expects forgot-password to
+  reveal whether an account exists — that page deliberately answers the same way either way. Errors
+  elsewhere are Sonner toasts (`[data-sonner-toast]`).
+- **Mock the API with `mockStudio.ts`** unless the flow needs the real one. `mockSignedInStudio` answers
+  central manager for the owner of one organization with one running cluster.
+  `connectToCluster(page, answers)` answers that cluster's operations, records as CBOR like the real
+  one, and returns what the page sent.
+- **Copy a mock's answers from the real server**, not from what Studio expects: a mock that shares
+  Studio's mistake hides it. For a cluster, post the operation to a local Harper.
+- **Make a new spec fail once.** Break the behavior it covers and see it go red before you trust it.
 - **Verification is link/token-based** (`/#/verify-email?token=`) — no numeric code.
 
 ## Email round-trip (Mailosaur)
