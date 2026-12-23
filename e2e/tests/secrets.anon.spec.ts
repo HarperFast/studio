@@ -62,7 +62,7 @@ function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 			}
 			const replaced = find(name);
 			if (replaced) {
-				Object.assign(replaced, { kid, processEnv });
+				Object.assign(replaced, { kid, processEnv: processEnv ?? replaced.processEnv });
 			} else {
 				stored.push({ name: String(name), grants: grants as string[] ?? [], kid, processEnv: Boolean(processEnv) });
 			}

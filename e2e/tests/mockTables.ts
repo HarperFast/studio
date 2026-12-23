@@ -19,7 +19,16 @@ type TableOperation = {
 };
 
 const idsOf = (rows: Row[]) => rows.map(({ id }) => id);
-const compare = (a: unknown, b: unknown) => Number(a! > b!) - Number(a! < b!);
+/** A missing value comes before every other. */
+const compare = (a: unknown, b: unknown) =>
+	a == null || b == null ? Number(a != null) - Number(b != null) : Number(a > b) - Number(a < b);
+
+const refusedNumber = (name: string, value: number, least: number) => {
+	if (!Number.isInteger(value)) {
+		return `'${name}' must be an integer`;
+	}
+	return value < least ? `'${name}' must be greater than or equal to ${least}` : undefined;
+};
 
 const attributesOf = ({ attributes, rows }: Table): Attribute[] => [
 	{ attribute: 'id', type: 'ID', is_primary_key: true },
@@ -73,9 +82,13 @@ export function tablesInHarper(databases: Record<string, Record<string, Table>>)
 			),
 		describe_table: onTable((_table, { database, table: name }) => describe(database, name)),
 		search_by_value: onTable((table, operation) => {
-			const { search_attribute, search_value, get_attributes = ['*'], sort, offset = 0, limit = Infinity } = operation;
+			const { search_attribute, search_value, get_attributes = ['*'], sort, offset = 0, limit } = operation;
 			if (!search_attribute) {
 				return new Refusal(400, "'attribute' is required");
+			}
+			const badNumber = refusedNumber('limit', limit ?? 1, 1) ?? refusedNumber('offset', offset, 0);
+			if (badNumber) {
+				return new Refusal(400, badNumber);
 			}
 			const { attribute, descending } = sort ?? { attribute: search_attribute, descending: false };
 			if (sort && !declares(table, attribute)) {
@@ -84,7 +97,7 @@ export function tablesInHarper(databases: Record<string, Record<string, Table>>)
 			const found = table.rows
 				.filter(row => search_value === '*' || row[search_attribute] === search_value)
 				.sort((a, b) => compare(a[attribute], b[attribute]) * (descending ? -1 : 1));
-			return read(table, found.slice(offset, offset + limit), get_attributes, search_attribute);
+			return read(table, found.slice(offset, limit && offset + limit), get_attributes, search_attribute);
 		}),
 		search_by_id: onTable((table, { ids, get_attributes }) =>
 			get_attributes
