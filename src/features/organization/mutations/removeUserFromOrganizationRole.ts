@@ -9,8 +9,12 @@ export async function onRemoveUserFromOrganizationRole({ roleId, userId }: { rol
 	return data;
 }
 
+/** Marks any change to who holds a role in flight, added or removed, so removing a member can wait for it. */
+export const roleMembershipMutationKey = ['roleMembership'] as const;
+
 export function useRemoveUserFromOrganizationRole() {
 	return useMutation<unknown, Error, { roleId: string; userId: string }>({
+		mutationKey: roleMembershipMutationKey,
 		mutationFn: ({ roleId, userId }: {
 			roleId: string;
 			userId: string;

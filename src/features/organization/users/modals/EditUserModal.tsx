@@ -1,7 +1,10 @@
 import { Loading } from '@/components/Loading';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useCancelUserInvite } from '@/features/organization/mutations/cancelUserInvite';
-import { useRemoveUserFromOrganizationRole } from '@/features/organization/mutations/removeUserFromOrganizationRole';
+import {
+	roleMembershipMutationKey,
+	useRemoveUserFromOrganizationRole,
+} from '@/features/organization/mutations/removeUserFromOrganizationRole';
 import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
 import { OrgUserRoleCheckbox } from '@/features/organization/users/components/OrgUserRoleCheckbox';
 import { RemoveUserFromOrgButton } from '@/features/organization/users/components/RemoveUserFromOrgButton';
@@ -63,6 +66,8 @@ export function EditUserModal({
 	const [cancelStarted, setCancelStarted] = useState(false);
 	// A resend still in flight could reach central manager after the cancellation.
 	const isResending = useIsMutating({ mutationKey: resendInviteMutationKey(data.id) }) > 0;
+	// Likewise a role change could land after a removal has read which roles to revoke.
+	const isChangingRoles = useIsMutating({ mutationKey: roleMembershipMutationKey }) > 0;
 
 	// The roles come from this org's roles payload (`collectOrgUsers`), so this never touches another
 	// organization. A role that's already gone (404) counts as success, so a partial attempt can be retried.
@@ -75,16 +80,28 @@ export function EditUserModal({
 		);
 	}, [data.id, removeUserFromRole]);
 
+	// Central manager checks your own roles on every unlink, so your admin role goes last: without it, dropping
+	// whatever is left would be refused.
+	const unlinkOwnOrgRoles = useCallback(async (roles: SchemaOrganizationRole[]) => {
+		const failures = await unlinkOrgRoles(roles.filter((role) => !isAdminRoleName(role.roleName)));
+		return failures.length > 0 ? failures : unlinkOrgRoles(roles.filter((role) => isAdminRoleName(role.roleName)));
+	}, [unlinkOrgRoles]);
+
+	// `data` is as old as the last poll, and the role checkboxes save without refreshing it.
+	const readMember = useCallback(async () => {
+		const options = getOrganizationRolesQueryOptions(organizationId);
+		// fetchQuery would join a poll already in flight, which may have read the user before their latest change.
+		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
+		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+		return collectOrgUsers(roles).find((user) => user.id === data.id);
+	}, [queryClient, organizationId, data.id]);
+
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.
 	const rolesStillPendingHere = useCallback(async () => {
-		const options = getOrganizationRolesQueryOptions(organizationId);
-		// fetchQuery would join a poll already in flight, which may have read the user before they accepted.
-		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
-		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0 });
-		const member = collectOrgUsers(roles).find((user) => user.id === data.id);
+		const member = await readMember();
 		return member?.status === 'PENDING' ? member.roles : [];
-	}, [queryClient, organizationId, data.id]);
+	}, [readMember]);
 
 	// Out of the list now rather than when the refetch lands, so the table row stops offering Resend.
 	const dropFromMemberList = useCallback(() => {
@@ -100,25 +117,36 @@ export function EditUserModal({
 	}, [queryClient, organizationId, data.id]);
 
 	const onRemoveFromOrg = useCallback(async () => {
+		// `isChangingRoles` disables the button only once React re-renders, so a click may already be queued.
+		if (queryClient.isMutating({ mutationKey: roleMembershipMutationKey }) > 0) {
+			return;
+		}
 		setIsRemoving(true);
-		const failures = await unlinkOrgRoles(data.roles ?? []);
-		if (failures.some(shouldToastOwnFailure)) {
-			toast.error(
-				isSelf
-					? 'Something went wrong leaving the organization. Please try again.'
-					: `Couldn’t remove ${data.email} from the organization. Please try again.`,
-			);
-		} else if (failures.length === 0) {
-			toast.success(
-				isSelf
-					? 'You’ve left the organization.'
-					: `${data.email} was removed from the organization.`,
-			);
+		const notRemoved = isSelf
+			? 'Something went wrong leaving the organization. Please try again.'
+			: `Couldn’t remove ${data.email} from the organization. Please try again.`;
+		try {
+			const roles = (await readMember())?.roles ?? [];
+			const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkOrgRoles(roles));
+			if (failures.some(shouldToastOwnFailure)) {
+				toast.error(notRemoved);
+			} else if (failures.length === 0) {
+				toast.success(
+					isSelf
+						? 'You’ve left the organization.'
+						: `${data.email} was removed from the organization.`,
+				);
+			}
+		} catch {
+			// Only the read rejects: the unlinks report their failures instead.
+			toast.error(notRemoved, {
+				description: `${isSelf ? 'Your' : 'Their'} current roles couldn’t be read, so none of them were removed.`,
+			});
 		}
 		// Refetch either way so the list reflects whatever actually changed, then close.
 		setIsRemoving(false);
 		onUserUpdated();
-	}, [unlinkOrgRoles, data.roles, data.email, isSelf, onUserUpdated]);
+	}, [queryClient, readMember, unlinkOwnOrgRoles, unlinkOrgRoles, data.email, isSelf, onUserUpdated]);
 
 	// Not `unlinkOrgRoles`: that leaves the PENDING user holding the email's account claim, so a later
 	// sign-up with the address would still resolve to this invitation.
@@ -193,8 +221,9 @@ export function EditUserModal({
 						data={data}
 						organizationId={organizationId}
 						// Central manager refuses to add a role to a pending user, and unchecking its only role would
-						// orphan the invitation (see onCancelInvite), so a pending invitation's role is read-only.
-						update={update && !isPendingInvite}
+						// orphan the invitation (see onCancelInvite), so a pending invitation's role is read-only. So is
+						// every role during a removal, which would miss one added after it read the list.
+						update={update && !isPendingInvite && !isRemoving}
 						canRemove={canRemoveRoles}
 						setChangesMade={setChangesMade}
 					/>
@@ -212,7 +241,7 @@ export function EditUserModal({
 						<RemoveUserFromOrgButton
 							kind={isPendingInvite ? 'cancel-invite' : isSelf ? 'leave' : 'remove'}
 							isPending={isRemoving}
-							disabled={isPendingInvite && isResending}
+							disabled={isPendingInvite ? isResending : isChangingRoles}
 							onConfirm={isPendingInvite ? onCancelInvite : onRemoveFromOrg}
 						/>
 					</div>

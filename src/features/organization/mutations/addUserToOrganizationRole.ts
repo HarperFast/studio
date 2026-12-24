@@ -1,4 +1,5 @@
 import { apiClient } from '@/config/apiClient';
+import { roleMembershipMutationKey } from '@/features/organization/mutations/removeUserFromOrganizationRole';
 import { zodRequireEmail } from '@/lib/zod/email';
 import { useMutation } from '@tanstack/react-query';
 import z from 'zod';
@@ -16,6 +17,7 @@ export async function onAddUserToOrganizationRoleSubmit(formData: z.infer<typeof
 
 export function useAddUserToOrganizationRole() {
 	return useMutation({
+		mutationKey: roleMembershipMutationKey,
 		mutationFn: (formData: z.infer<typeof AddOrganizationRoleSchema>) => onAddUserToOrganizationRoleSubmit(formData),
 	});
 }
