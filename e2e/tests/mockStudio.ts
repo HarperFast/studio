@@ -36,11 +36,15 @@ export async function mockApi(page: Page) {
 
 export async function mockSignedInStudio(page: Page) {
 	await rememberAppSignIn(page);
-	// The dev build's prototype panel would cover controls; no deployed build has it.
+	// Only a dev build has the extensions prototype: demo pages in the section bar, and a panel that covers controls.
 	await page.addInitScript(() => {
 		localStorage.setItem('Studio:ExtensionsPrototype', JSON.stringify({ enabled: false, panelOpen: false }));
 	});
 	await mockApi(page);
+	await page.route(
+		'**/extensions/prototype/PrototypePanel.tsx*',
+		route => route.fulfill({ contentType: 'text/javascript', body: 'export const PrototypePanel = () => null;' }),
+	);
 	await page.route('**/User/current', route =>
 		route.fulfill({
 			json: {
@@ -118,15 +122,15 @@ export async function connectToCluster(page: Page, answers: Record<string, Answe
 	return operations;
 }
 
-function readOperation(request: Request): Operation {
+export function readOperation(request: Request): Operation {
 	return request.headers()['content-type']?.includes('cbor')
 		? decoder.decode(request.postDataBuffer()!)
 		: request.postDataJSON();
 }
 
-function fulfill(route: Route, answer: unknown) {
+export function fulfill(route: Route, answer: unknown, headers: Record<string, string> = {}) {
 	const [status, body] = answer instanceof Refusal ? [answer.status, { error: answer.error }] : [200, answer];
 	return route.request().headers().accept?.includes('cbor')
-		? route.fulfill({ status, contentType: 'application/cbor', body: encoder.encode(body) })
-		: route.fulfill({ status, json: body });
+		? route.fulfill({ status, headers, contentType: 'application/cbor', body: encoder.encode(body) })
+		: route.fulfill({ status, headers, json: body });
 }
