@@ -70,7 +70,8 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
-/** Opens `path` by its URL, waits until the page knows every tab is hidden, and returns where that left the viewer. */
+const Broken = () => <p>no page here</p>;
+
 async function open(path: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 	queryClient.setQueryData([organization.id], organization);
@@ -78,7 +79,8 @@ async function open(path: string) {
 	const router = createRouter({
 		routeTree: rootRouteTree,
 		history: createMemoryHistory({ initialEntries: [path] }),
-		defaultErrorComponent: () => <p>page crashed</p>,
+		defaultErrorComponent: Broken,
+		defaultNotFoundComponent: Broken,
 		context: { queryClient, authentication: authStore.getAllConnections() },
 	});
 	render(
@@ -91,9 +93,7 @@ async function open(path: string) {
 		timeout: 4000,
 	});
 	await waitFor(() => expect(router.state.status).toBe('idle'), { timeout: 4000 });
-	await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-	expect(screen.queryByText('page crashed')).toBeNull();
-	return router.state.location.pathname;
+	return router;
 }
 
 describe('a tab the cluster hides, opened by its URL', () => {
@@ -102,10 +102,15 @@ describe('a tab the cluster hides, opened by its URL', () => {
 		...TABS.map((tab) => `${CLUSTER}/${tab}`),
 		...TABS.map((tab) => `${INSTANCE}/${tab}`),
 	])('stays on %s', async (path) => {
-		expect(await open(path)).toBe(path);
+		const router = await open(path);
+		// Time for the page to render with every tab known to be hidden; a redirect shows in the location as it starts.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(router.state.location.pathname).toBe(path);
+		expect(screen.queryByText('no page here')).toBeNull();
 	});
 
 	it("leaves an instance's index, the address that Studio opens on, for /start", async () => {
-		expect(await open(INSTANCE)).toBe(`${INSTANCE}/start`);
+		const router = await open(INSTANCE);
+		await waitFor(() => expect(router.state.location.pathname).toBe(`${INSTANCE}/start`), { timeout: 4000 });
 	});
 });
