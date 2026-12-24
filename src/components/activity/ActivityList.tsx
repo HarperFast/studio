@@ -1,0 +1,169 @@
+import { Button } from '@/components/ui/button';
+import { useNow } from '@/hooks/useNow';
+import {
+	type Activity,
+	type ActivityProgress,
+	type ActivityState,
+	dismissActivity,
+	requestCancel,
+} from '@/lib/activity/activityStore';
+import { activityStateLabel } from '@/lib/activity/activityText';
+import { cn } from '@/lib/cn';
+import { formatRelativeTime } from '@/lib/timeText';
+import { BanIcon, CircleAlertIcon, CircleCheckIcon, CircleHelpIcon, LoaderCircleIcon, XIcon } from 'lucide-react';
+import { type RefObject, useLayoutEffect, useRef } from 'react';
+
+const STATE_ICONS: Record<ActivityState, { Icon: typeof BanIcon; className: string }> = {
+	running: { Icon: LoaderCircleIcon, className: 'animate-spin motion-reduce:animate-none text-muted-foreground' },
+	succeeded: { Icon: CircleCheckIcon, className: 'text-green-700 dark:text-green' },
+	failed: { Icon: CircleAlertIcon, className: 'text-destructive' },
+	cancelled: { Icon: BanIcon, className: 'text-muted-foreground' },
+	unknown: { Icon: CircleHelpIcon, className: 'text-orange-700 dark:text-orange-400' },
+};
+
+interface ActivityListProps {
+	activities: readonly Activity[];
+	label: string;
+	className?: string;
+	/** The page this list is about. A row whose work was started anywhere else links there. */
+	page?: string;
+	/** Called when a page link is followed, e.g. to close the menu around the list. */
+	onNavigate?: () => void;
+}
+
+/** The group stays mounted when empty, so focus has somewhere to go once the last row is dismissed. */
+export function ActivityList({ activities, label, className, page, onNavigate }: ActivityListProps) {
+	const group = useRef<HTMLDivElement>(null);
+	return (
+		<div ref={group} role="group" aria-label={label} tabIndex={-1} className="outline-none">
+			{activities.length > 0 && (
+				<ul className={cn('divide-y divide-border', className)}>
+					{activities.map((activity) => (
+						<ActivityRow
+							key={activity.id}
+							activity={activity}
+							showPageLink={activity.page !== page}
+							onNavigate={onNavigate}
+							onDismiss={() => {
+								group.current?.focus();
+								dismissActivity(activity.id);
+							}}
+						/>
+					))}
+				</ul>
+			)}
+		</div>
+	);
+}
+
+function ActivityRow(
+	{ activity, showPageLink, onNavigate, onDismiss }:
+		& { activity: Activity; showPageLink: boolean; onDismiss: () => void }
+		& Pick<ActivityListProps, 'onNavigate'>,
+) {
+	const { title, state, detail, serverMessage, progress, cancel, endedAt, page } = activity;
+	const { Icon, className: iconClass } = STATE_ICONS[state];
+	const row = useRef<HTMLLIElement>(null);
+	const now = useNow();
+	return (
+		<li ref={row} tabIndex={-1} className="flex gap-3 px-4 py-3 outline-none">
+			<Icon aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', iconClass)} />
+			<div className="min-w-0 flex-1 text-sm">
+				<div className="flex flex-wrap items-baseline gap-x-3">
+					<p className="min-w-0 break-words text-foreground">
+						<span className="font-medium">{title}</span>
+						<span className="text-muted-foreground">
+							{' · '}
+							{activityStateLabel(activity)}
+						</span>
+					</p>
+					{endedAt && (
+						<p className="text-xs text-muted-foreground">
+							{formatRelativeTime(new Date(endedAt), Math.max(now, endedAt))}
+						</p>
+					)}
+				</div>
+				{detail && <p className="mt-0.5 break-words whitespace-pre-line text-foreground">{detail}</p>}
+				{serverMessage && (
+					<p className="mt-0.5 break-words whitespace-pre-line text-muted-foreground">{serverMessage}</p>
+				)}
+				{progress && <ActivityProgressBar title={title} progress={progress} />}
+				{cancel && <CancelButton activity={activity} row={row} />}
+				{showPageLink && (
+					<p className="mt-1 text-xs">
+						{/* Not a router Link, which would encode the path again and read a `$` in it as a parameter. */}
+						<a
+							href={`#${page}`}
+							onClick={onNavigate}
+							aria-label={`Go to where it started: ${title}`}
+							className="font-medium text-primary hover:underline dark:text-white"
+						>
+							Go to page
+						</a>
+					</p>
+				)}
+			</div>
+			{state !== 'running' && (
+				<Button
+					variant="ghost"
+					size="icon"
+					className="-my-1 -mr-2 shrink-0 text-muted-foreground"
+					aria-label={`Dismiss: ${title}`}
+					title="Dismiss"
+					onClick={onDismiss}
+				>
+					<XIcon />
+				</Button>
+			)}
+		</li>
+	);
+}
+
+/**
+ * Away from Dismiss, and never turned into it: a press landing just as the work ends would throw away a result nobody
+ * has read. Focus goes to the row when this button leaves.
+ */
+function CancelButton({ activity, row }: { activity: Activity; row: RefObject<HTMLLIElement | null> }) {
+	const button = useRef<HTMLButtonElement>(null);
+	useLayoutEffect(() => {
+		const element = button.current;
+		return () => {
+			if (element && element.ownerDocument.activeElement === element) {
+				row.current?.focus();
+			}
+		};
+	}, [row]);
+	const requested = activity.cancel === 'requested';
+	return (
+		<Button
+			ref={button}
+			variant="outline"
+			size="sm"
+			className="mt-2"
+			aria-disabled={requested}
+			aria-label={`${requested ? 'Cancelling' : 'Cancel'}: ${activity.title}`}
+			onClick={() => requestCancel(activity.id)}
+		>
+			{requested ? 'Cancelling…' : 'Cancel'}
+		</Button>
+	);
+}
+
+function ActivityProgressBar({ title, progress: { done, total } }: { title: string; progress: ActivityProgress }) {
+	const percent = total > 0 ? Math.round(Math.min(Math.max(done / total, 0), 1) * 100) : 0;
+	return (
+		<div
+			role="progressbar"
+			aria-label={title}
+			aria-valuemin={0}
+			aria-valuemax={100}
+			aria-valuenow={percent}
+			className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+		>
+			<div
+				className="h-full bg-primary transition-[width] duration-1000 motion-reduce:transition-none dark:bg-white"
+				style={{ width: `${percent}%` }}
+			/>
+		</div>
+	);
+}

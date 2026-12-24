@@ -1,19 +1,20 @@
 import { isLocalStudio } from '@/config/constants';
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { OverallAppSignIn } from '@/features/auth/store/authStore';
+import { useRouteEntityName } from '@/hooks/useRouteEntityName';
 import {
 	RESTART_MARK_TTL_MS,
 	useRestartInstance,
 	waitUntilAnsweringAfterRestart,
 } from '@/integrations/api/instance/status/restartInstance';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { startActivity } from '@/lib/activity/activityStore';
+import { settleWithError } from '@/lib/activity/settleWithError';
 import { markRestarting } from '@/lib/restart/restartTracker';
 import { invalidateEntityQueries } from '@/react-query/invalidateEntityQueries';
-import { shouldToastOwnFailure } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { useCallback } from 'react';
-import { toast } from 'sonner';
 
 interface RestartInstanceClickParams extends InstanceClientConfig {
 	operation: 'restart_service' | 'restart';
@@ -34,14 +35,12 @@ export function useRestartInstanceClick({
 	const targetNoun = (instanceId || isLocalStudio) ? 'Instance' : 'Cluster';
 	const { mutateAsync: restartInstance, isPending: isRestartPending } = useRestartInstance();
 	const queryClient = useQueryClient();
+	const entityName = useRouteEntityName();
 	const onRestartClick = useCallback(async () => {
-		const toastId = toast.loading('Restarting', {
-			description: `Restarting ${targetNoun.toLowerCase()}. This may take up to 60 seconds.`,
-			duration: 180_000,
-			action: {
-				label: 'Dismiss',
-				onClick: () => toast.dismiss(),
-			},
+		const noun = targetNoun === 'Instance' ? 'instance' : 'cluster';
+		const activity = startActivity({
+			title: `Restarting ${entityName(noun)}`,
+			detail: 'This may take up to 60 seconds.',
 		});
 		// Only a full `restart` takes the target down; `restart_service` keeps answering. A cluster
 		// target restarts whichever member the load balancer picked, so the cluster stays reachable.
@@ -54,8 +53,8 @@ export function useRestartInstanceClick({
 			: undefined;
 		// Await the mutation directly rather than using the mutate() callbacks. Those callbacks are
 		// dropped if the component unmounts before the restart finishes (e.g. the user navigates to
-		// another tab while the instance comes back up), which would orphan the loading toast forever
-		// since sonner never auto-dismisses a loading toast. The awaited continuation runs regardless.
+		// another tab while the instance comes back up), which would leave the activity running forever.
+		// The awaited continuation runs regardless.
 		let holdUntilAnswering = false;
 		try {
 			await restartInstance({
@@ -63,10 +62,8 @@ export function useRestartInstanceClick({
 				replicated: operation === 'restart_service' && targetNoun === 'Cluster',
 				instanceClient,
 				onSlowToReturn: () =>
-					toast.loading('Still restarting', {
-						id: toastId,
-						description: `Harper accepted the restart, but the ${targetNoun.toLowerCase()} isn't back yet. `
-							+ 'Still waiting for it.',
+					activity.update({
+						detail: `Harper accepted the restart, but the ${noun} isn't back yet. Still waiting for it.`,
 					}),
 			});
 			// Releasing a tracked target refetches its queries (`onRestartSettled`); invalidating it here
@@ -76,29 +73,13 @@ export function useRestartInstanceClick({
 					void invalidateEntityQueries(queryClient, id);
 				}
 			}
-			toast.dismiss(toastId);
-			toast.success('Success', {
-				description: `${targetNoun} restarted!`,
-				action: {
-					label: 'Dismiss',
-					onClick: () => toast.dismiss(),
-				},
-			});
+			activity.succeed({ detail: `The ${noun} restarted.` });
 			onRestartedSuccessfully?.();
 		} catch (error) {
-			toast.dismiss(toastId);
+			settleWithError(activity, error);
 			// A gateway can lose the answer to a restart that ran and took the target down mid-reply, so the
 			// mark holds until the target answers again, as it would after an accepted restart.
 			holdUntilAnswering = isUnansweredWrite(error);
-			if (shouldToastOwnFailure(error)) {
-				toast.error('Error', {
-					description: `Failed to restart ${targetNoun.toLowerCase()}.`,
-					action: {
-						label: 'Dismiss',
-						onClick: () => toast.dismiss(),
-					},
-				});
-			}
 		} finally {
 			if (releaseTarget && holdUntilAnswering) {
 				void waitUntilAnsweringAfterRestart({ instanceClient }).then(releaseTarget, releaseTarget);
@@ -110,6 +91,7 @@ export function useRestartInstanceClick({
 		}
 	}, [
 		clusterId,
+		entityName,
 		instanceClient,
 		instanceId,
 		onRestartedSuccessfully,

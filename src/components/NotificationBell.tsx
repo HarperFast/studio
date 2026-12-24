@@ -1,3 +1,5 @@
+import { ActivityMenuSection, ActivityRunningMark } from '@/components/activity/ActivityBell';
+import { notificationBellLabel, notificationPanelProps } from '@/components/activity/notificationPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
@@ -11,6 +13,7 @@ import {
 	getWindowStatus,
 	SEVERITY_ORDER,
 } from '@/features/notifications/notificationHelpers';
+import { useActivitySummary } from '@/hooks/useActivities';
 import { useNow } from '@/hooks/useNow';
 import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
@@ -24,7 +27,8 @@ export function NotificationBell() {
 	const acks = useNotificationAcks();
 	const now = useNow();
 
-	const count = unacked.length;
+	const { running, needsAttention } = useActivitySummary();
+	const count = unacked.length + needsAttention;
 
 	// Unacknowledged first, then by severity (most serious first).
 	const ordered = useMemo(() => {
@@ -43,9 +47,11 @@ export function NotificationBell() {
 					variant="ghost"
 					size="icon"
 					className="relative"
-					aria-label={count > 0 ? `Notifications (${count} unread)` : 'Notifications'}
+					aria-haspopup="dialog"
+					aria-label={notificationBellLabel(count, running)}
 				>
 					<BellIcon />
+					<ActivityRunningMark running={running} />
 					{count > 0 && (
 						<Badge
 							variant="destructive"
@@ -56,16 +62,17 @@ export function NotificationBell() {
 					)}
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="w-96 p-0">
+			<DropdownMenuContent align="end" className="w-96 p-0" {...notificationPanelProps}>
 				<div className="flex items-center justify-between px-4 py-3">
 					<span className="text-sm font-semibold">Notifications</span>
 					{count > 0 && <span className="text-xs text-muted-foreground">{count} unread</span>}
 				</div>
 				<div className="border-t border-border" />
+				<ActivityMenuSection onNavigate={() => setOpen(false)} />
 				{ordered.length === 0
 					? (
 						<div className="px-4 py-8 text-center text-sm text-muted-foreground">
-							You're all caught up.
+							{running + needsAttention > 0 ? 'No system notices right now.' : "You're all caught up."}
 						</div>
 					)
 					: (

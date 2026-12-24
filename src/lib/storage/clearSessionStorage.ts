@@ -1,3 +1,4 @@
+import { forgetActivities } from '@/lib/activity/activityStore';
 import { forgetSessionValues } from '@/lib/storage/sessionStorageStore';
 
 export function clearSessionStorage(): void {
@@ -5,5 +6,6 @@ export function clearSessionStorage(): void {
 		sessionStorage.clear();
 	} finally {
 		forgetSessionValues();
+		forgetActivities();
 	}
 }

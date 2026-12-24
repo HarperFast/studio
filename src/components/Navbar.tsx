@@ -1,4 +1,5 @@
 import { AccountMenu } from '@/components/AccountMenu';
+import { ActivityBell } from '@/components/activity/ActivityBell';
 import { DiscordLogo } from '@/components/DiscordLogo';
 import { MainLogo } from '@/components/MainLogo';
 import { NotificationBell } from '@/components/NotificationBell';
@@ -208,11 +209,9 @@ function DesktopNav(
 								: <DesktopNavItem key={menuItem.text} menuItem={menuItem} />
 						)}
 						{!isLocalStudio && canSeeAdminSection(user) && <DesktopNavItem menuItem={adminMenuItem} />}
-						{!isLocalStudio && (
-							<NavigationMenuItem>
-								<NotificationBell />
-							</NavigationMenuItem>
-						)}
+						<NavigationMenuItem>
+							{isLocalStudio ? <ActivityBell /> : <NotificationBell />}
+						</NavigationMenuItem>
 						<NavigationMenuItem>{accountMenu}</NavigationMenuItem>
 					</NavigationMenuList>
 				</NavigationMenu>
@@ -274,7 +273,7 @@ function MobileNav(
 				<Version />
 				<div className="flex items-center">
 					<GlobalSearchTrigger />
-					{!isLocalStudio && <NotificationBell />}
+					{isLocalStudio ? <ActivityBell /> : <NotificationBell />}
 					{accountMenu}
 					<button
 						type="button"

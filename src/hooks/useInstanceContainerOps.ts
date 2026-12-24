@@ -1,10 +1,11 @@
 import { Instance } from '@/integrations/api/api.patch';
 import { ContainerAction, useInstanceContainerOperation } from '@/integrations/api/instance/containerOperation';
+import { startActivity } from '@/lib/activity/activityStore';
+import { settleWithError } from '@/lib/activity/settleWithError';
 import { markContainerOpAccepted } from '@/lib/restart/restartTracker';
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { useCallback } from 'react';
-import { toast } from 'sonner';
 
 const GERUND: Record<ContainerAction, string> = {
 	stop: 'Stopping',
@@ -20,10 +21,9 @@ export interface RunContainerOpOptions {
 }
 
 /**
- * Fires an instance container op with the standard loading → success/error toast and cache
- * invalidation, mirroring {@link useRestartInstanceClick}. The op is async backend-side, so
- * "accepted" means the instance entered its transitional state; the instances-page poll reflects
- * the resting state shortly after.
+ * Fires an instance container op, lists it as an activity, and invalidates the cache, mirroring
+ * {@link useRestartInstanceClick}. The op is async backend-side, so "accepted" means the instance entered its
+ * transitional state; the instances-page poll reflects the resting state shortly after.
  */
 export function useInstanceContainerOps(instance: Instance) {
 	const { clusterId }: { clusterId?: string } = useParams({ strict: false });
@@ -34,10 +34,8 @@ export function useInstanceContainerOps(instance: Instance) {
 		async (action: ContainerAction, opts?: RunContainerOpOptions) => {
 			const gerund = opts?.label ?? GERUND[action];
 			const target = instance.name ?? instance.id;
-			const toastId = toast.loading(gerund, {
-				description: `${gerund} ${target}. Status will update shortly.`,
-				duration: 30_000,
-				action: { label: 'Dismiss', onClick: () => toast.dismiss() },
+			const activity = startActivity({
+				title: opts?.label ? `${opts.label}: ${target}` : `${gerund} ${target}`,
 			});
 			try {
 				await mutateAsync({ instanceId: instance.id, action, safeMode: opts?.safeMode });
@@ -49,15 +47,12 @@ export function useInstanceContainerOps(instance: Instance) {
 					void queryClient.invalidateQueries({ queryKey: [clusterId] });
 				}
 				void queryClient.invalidateQueries({ queryKey: [instance.id] });
-				toast.dismiss(toastId);
-				toast.success('Request accepted', {
-					description: `${target} is ${gerund.toLowerCase()}. The status will update automatically.`,
-					action: { label: 'Dismiss', onClick: () => toast.dismiss() },
+				activity.succeed({
+					label: 'Request accepted',
+					detail: `${target} is ${gerund.toLowerCase()}. Its status will update automatically.`,
 				});
-			} catch {
-				// Just drop the loading toast; the global MutationCache.onError already shows the error
-				// (with the server's message), so a local error toast here would double up.
-				toast.dismiss(toastId);
+			} catch (error) {
+				settleWithError(activity, error);
 			}
 		},
 		[clusterId, instance.id, instance.name, mutateAsync, queryClient],

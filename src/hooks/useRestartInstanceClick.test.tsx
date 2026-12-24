@@ -6,6 +6,7 @@ import {
 	RESTART_UNCONFIRMED_TITLE,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
+import { forgetActivities, getActivities, subscribeToActivityEvents } from '@/lib/activity/activityStore';
 import { isRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -24,9 +25,7 @@ vi.mock(import('@/integrations/api/instance/status/restartInstance'), async (imp
 	waitUntilAnsweringAfterRestart: vi.fn(),
 }));
 
-vi.mock('sonner', () => ({
-	toast: { loading: vi.fn(() => 'restart-toast'), error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
-}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }));
 
 vi.mock('@/lib/sleep', () => ({
 	sleep: vi.fn().mockResolvedValue(true),
@@ -64,14 +63,20 @@ const neverAnswers = (_attempt: number, config: InternalAxiosRequestConfig) => P
 
 function render(instanceClient: AxiosInstance) {
 	const queryClient = new QueryClient({ mutationCache: new MutationCache({ onError: mutationErrorHandler }) });
+	queryClient.setQueryData(['clu-1'], { name: 'Production', instances: [{ id: 'ins-1', name: 'Production east' }] });
 	const wrapper = ({ children }: PropsWithChildren) => (
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 	);
 	return renderHook(() => useRestartInstanceClick({ operation: 'restart', instanceClient }), { wrapper }).result;
 }
 
-function errorTitles() {
-	return vi.mocked(toast.error).mock.calls.map(([title, options]) => [title, options?.description]);
+/** The one place it is reported: the global handler's toast would repeat it. */
+function onlyActivity() {
+	expect(toast.error).not.toHaveBeenCalled();
+	expect(getActivities()).toHaveLength(1);
+	const [{ title, state, label, detail, serverMessage }] = getActivities();
+	expect(title).toBe('Restarting Production east');
+	return { state, label, detail, serverMessage };
 }
 
 describe('useRestartInstanceClick', () => {
@@ -82,6 +87,7 @@ describe('useRestartInstanceClick', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 	});
 	afterEach(() => {
+		forgetActivities();
 		vi.restoreAllMocks();
 	});
 
@@ -92,8 +98,13 @@ describe('useRestartInstanceClick', () => {
 
 		await act(() => result.current.onRestartClick());
 
-		expect(errorTitles()).toEqual([[OUTCOME_UNKNOWN_TITLE, expect.stringContaining("couldn't confirm whether")]]);
-		expect(toast.dismiss).toHaveBeenCalledWith('restart-toast');
+		expect(onlyActivity()).toEqual({
+			state: 'unknown',
+			label: OUTCOME_UNKNOWN_TITLE,
+			detail: expect.stringContaining("couldn't confirm whether"),
+			serverMessage: undefined,
+		});
+		expect(console.error).toHaveBeenCalledTimes(1);
 	});
 
 	it('keeps a restart that got no answer marked until its target answers again', async () => {
@@ -133,8 +144,12 @@ describe('useRestartInstanceClick', () => {
 
 		await act(() => result.current.onRestartClick());
 
-		expect(errorTitles()).toContainEqual(['Error', 'Failed to restart instance.']);
-		expect(errorTitles().map(([title]) => title)).not.toContain(OUTCOME_UNKNOWN_TITLE);
+		expect(onlyActivity()).toEqual({
+			state: 'failed',
+			label: undefined,
+			detail: undefined,
+			serverMessage: 'This operation is restricted to super users',
+		});
 		expect(isRestarting('ins-1')).toBe(false);
 		expect(waitUntilAnsweringAfterRestart).not.toHaveBeenCalled();
 	});
@@ -146,9 +161,12 @@ describe('useRestartInstanceClick', () => {
 
 			await act(() => result.current.onRestartClick());
 
-			expect(errorTitles()).toEqual([[RESTART_UNCONFIRMED_TITLE, RESTART_UNCONFIRMED_MESSAGE]]);
-			expect(toast.dismiss).toHaveBeenCalledWith('restart-toast');
-			expect(toast.success).not.toHaveBeenCalled();
+			expect(onlyActivity()).toEqual({
+				state: 'unknown',
+				label: RESTART_UNCONFIRMED_TITLE,
+				detail: RESTART_UNCONFIRMED_MESSAGE,
+				serverMessage: undefined,
+			});
 			expect(client.restarts()).toBe(1);
 			expect(client.probes()).toBe(24);
 			expect(isRestarting('ins-1')).toBe(false);
@@ -176,11 +194,10 @@ describe('useRestartInstanceClick', () => {
 			expect(isRestarting('ins-1')).toBe(true);
 			clock.mockRestore();
 			expect(result.current.isRestartPending).toBe(true);
-			expect(toast.loading).toHaveBeenLastCalledWith('Still restarting', {
-				id: 'restart-toast',
-				description: "Harper accepted the restart, but the instance isn't back yet. Still waiting for it.",
+			expect(onlyActivity()).toMatchObject({
+				state: 'running',
+				detail: "Harper accepted the restart, but the instance isn't back yet. Still waiting for it.",
 			});
-			expect(toast.error).not.toHaveBeenCalled();
 
 			await act(async () => {
 				answer!();
@@ -188,26 +205,21 @@ describe('useRestartInstanceClick', () => {
 			});
 
 			expect(isRestarting('ins-1')).toBe(false);
-			expect(toast.error).not.toHaveBeenCalled();
-			expect(toast.success).toHaveBeenCalledWith(
-				'Success',
-				expect.objectContaining({ description: 'Instance restarted!' }),
-			);
+			expect(onlyActivity()).toMatchObject({ state: 'succeeded', detail: 'The instance restarted.' });
 			expect(client.restarts()).toBe(1);
 		});
 
 		it('says it restarted, with no slow-return notice, when the target answers right away', async () => {
 			const client = restartAccepted(() => Promise.resolve({ username: 'admin' }));
+			const events: string[] = [];
+			const stopListening = subscribeToActivityEvents(({ type }) => events.push(type));
 			const result = render(client as unknown as AxiosInstance);
 
 			await act(() => result.current.onRestartClick());
 
-			expect(toast.error).not.toHaveBeenCalled();
-			expect(toast.loading).not.toHaveBeenCalledWith('Still restarting', expect.anything());
-			expect(toast.success).toHaveBeenCalledWith(
-				'Success',
-				expect.objectContaining({ description: 'Instance restarted!' }),
-			);
+			stopListening();
+			expect(onlyActivity()).toMatchObject({ state: 'succeeded', detail: 'The instance restarted.' });
+			expect(events).toEqual(['started', 'ended']);
 			expect(isRestarting('ins-1')).toBe(false);
 		});
 	});

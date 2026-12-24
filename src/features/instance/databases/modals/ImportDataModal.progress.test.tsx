@@ -3,16 +3,11 @@
  */
 import { ImportDataModal } from '@/features/instance/databases/modals/ImportDataModal';
 import type { ImportDataParams } from '@/integrations/api/instance/database/importData';
+import { forgetActivities, getActivities } from '@/lib/activity/activityStore';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mutate = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({
-	error: vi.fn(),
-	loading: vi.fn(() => 'toast-1'),
-	success: vi.fn(),
-	dismiss: vi.fn(),
-}));
 
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ instanceId: 'instance-1' }),
@@ -29,10 +24,8 @@ vi.mock('@/config/useInstanceClient', () => ({
 }));
 
 vi.mock('@/integrations/api/instance/database/importData', () => ({
-	useImportDataMutation: () => ({ mutate, isPending: false }),
+	useImportDataMutation: () => ({ mutate, isPending: false, error: null, reset: vi.fn() }),
 }));
-
-vi.mock('sonner', () => ({ toast }));
 
 vi.mock('@/features/instance/config/roles/operations/useOperationsAllowlistSupported', () => ({
 	useOperationsAllowlistSupported: () => true,
@@ -40,13 +33,14 @@ vi.mock('@/features/instance/config/roles/operations/useOperationsAllowlistSuppo
 
 afterEach(() => {
 	cleanup();
+	forgetActivities();
 	vi.clearAllMocks();
 });
 
 const withTable = { data: { dog: { attributes: [{ attribute: 'id', is_primary_key: true }] } } };
 
 describe('ImportDataModal progress', () => {
-	it('hands the import a progress toast and leaves the success toast to it', async () => {
+	it('lists the import as an activity, which the job then updates', async () => {
 		const onImported = vi.fn();
 		render(
 			<ImportDataModal
@@ -73,10 +67,15 @@ describe('ImportDataModal progress', () => {
 		expect(variables.source).toEqual({ kind: 'csv-url', url: 'https://example.com/dogs.csv' });
 
 		variables.progress!.onJobUpdate({ id: 'job-1', status: 'IN_PROGRESS' });
-		expect(toast.loading).toHaveBeenCalledTimes(1);
+		expect(getActivities()).toEqual([
+			expect.objectContaining({
+				title: 'Importing into data.dog',
+				state: 'running',
+				detail: expect.stringContaining('Running'),
+			}),
+		]);
 
 		callbacks.onSuccess({ message: 'loaded 5 of 5' });
 		expect(onImported).toHaveBeenCalledWith('data', 'dog');
-		expect(toast.success).not.toHaveBeenCalled();
 	});
 });

@@ -44,5 +44,5 @@ export async function clusterContainerOperation(
 }
 
 export function useClusterContainerOperation() {
-	return useMutation({ mutationFn: clusterContainerOperation });
+	return useMutation({ mutationFn: clusterContainerOperation, meta: { skipGlobalErrorToast: true } });
 }

@@ -1,15 +1,15 @@
-import { ProgressBar } from '@/components/ProgressBar';
 import { useInstanceClient, useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { useRouteEntityName } from '@/hooks/useRouteEntityName';
 import { SchemaLicense } from '@/integrations/api/api.gen';
 import { installUsageLicense } from '@/integrations/api/instance/auth/installUsageLicense';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
-import { describeUnansweredWrites, isUnansweredWrite, OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
+import { describeUnansweredWrites, isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { LOST_TRACK_DETAIL, startActivity } from '@/lib/activity/activityStore';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
 import { pluralize } from '@/lib/pluralize';
 import { sleep } from '@/lib/sleep';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
 
 interface ApplyLicensesClickParams {
 	licenses: SchemaLicense[];
@@ -24,6 +24,7 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 	const instanceParams = useInstanceClientIdParams();
 	const instanceClient = useInstanceClient();
 	const queryClient = useQueryClient();
+	const entityName = useRouteEntityName();
 
 	const [isApplyLicensesPending, setIsApplyLicensesPending] = useState(false);
 
@@ -31,48 +32,25 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 		setIsApplyLicensesPending(true);
 
 		let canceled = false;
-		const toastConfig = {
-			duration: 60_000,
-			action: {
-				label: 'Cancel',
-				onClick: () => {
-					canceled = true;
-				},
+		const total = pluralize(licenses.length, 'license', 'licenses');
+		const activity = startActivity({
+			title: `Applying ${total} to ${entityName('instance')}`,
+			onCancel: () => {
+				canceled = true;
 			},
-		};
-
-		const toastId = toast.loading('Applying Licenses', {
-			...toastConfig,
-			description: (
-				<ProgressBar
-					animated={true}
-					width="0%"
-				/>
-			),
 		});
 
 		let licensesApplied = 0;
 		let licensesUnanswered = 0;
 		let licensesFailed = 0;
 
-		for (let i = 0; i < licenses.length; i++) {
-			const license = licenses[i];
-			if (!canceled) {
-				toast.loading(
-					licenses.length === 1
-						? 'Applying License'
-						: `Applying License ${i + 1} of ${licenses.length}`,
-					{
-						...toastConfig,
-						id: toastId,
-						description: (
-							<ProgressBar
-								animated={true}
-								width={(i === 0 ? 0 : (i / licenses.length * 100)) + '%'}
-							/>
-						),
-					},
-				);
+		try {
+			for (let i = 0; i < licenses.length; i++) {
+				if (canceled) {
+					break;
+				}
+				const nth = `license ${i + 1} of ${licenses.length}`;
+				activity.update({ detail: `Applying ${nth}.`, progress: { done: i, total: licenses.length } });
 				try {
 					// Make sure the instance is responding.
 					await getInstanceUserInfo({
@@ -83,7 +61,7 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 					}
 					// Then install the usage license to it.
 					await installUsageLicense({
-						license: license.license,
+						license: licenses[i].license,
 						instanceClient,
 					});
 					licensesApplied += 1;
@@ -91,71 +69,45 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 					const unanswered = isUnansweredWrite(error);
 					licensesUnanswered += unanswered ? 1 : 0;
 					licensesFailed += unanswered ? 0 : 1;
-					if (i + 1 !== licenses.length) {
+					if (i + 1 !== licenses.length && !canceled) {
 						// If it fails to applyLicenses, or wasn't available, warn for a bit then move on.
-						const verdict = unanswered ? 'Could Not Confirm' : 'Failed Applying';
-						toast.loading(`${verdict} License ${i + 1} of ${licenses.length}`, {
-							...toastConfig,
-							id: toastId,
-							description: 'We will carry on momentarily.',
-						});
+						const verdict = unanswered ? 'Could not confirm' : 'Failed to apply';
+						activity.update({ detail: `${verdict} ${nth}. Carrying on in a moment.` });
 						await sleep(3000);
 					}
 				}
 			}
-		}
 
-		await queryClient.invalidateQueries({
-			queryKey: ['get_usage_licenses', instanceParams.entityId],
-			refetchType: 'active',
-		});
-		setIsApplyLicensesPending(false);
+			await queryClient.invalidateQueries({
+				queryKey: ['get_usage_licenses', instanceParams.entityId],
+				refetchType: 'active',
+			});
 
-		const licenseWord = licenses.length === 1 ? 'License' : 'Licenses';
-		if (canceled) {
-			toast.error('Cancelled', {
-				id: toastId,
-				description: `Applying the ${licenseWord.toLowerCase()} was partially cancelled.`,
-				duration: 10_000,
-				action: {
-					label: 'Dismiss',
-					onClick: () => toast.dismiss(),
-				},
-			});
-		} else if (licenses.length === licensesApplied) {
-			toast.success('Success', {
-				id: toastId,
-				description: `${licenseWord} applied!`,
-				duration: 0,
-				action: {
-					label: 'OK',
-					onClick: () => {
-						toast.dismiss(toastId);
-					},
-				},
-			});
-		} else {
-			toast.error(licensesUnanswered ? OUTCOME_UNKNOWN_TITLE : 'Error', {
-				id: toastId,
-				description: licensesUnanswered
-					? [
-						`${licensesApplied} of ${licenses.length} ${licenseWord.toLowerCase()} confirmed applied.`,
-						describeUnansweredWrites(licensesUnanswered),
-						licensesFailed > 0 && `${pluralize(licensesFailed, 'other license', 'other licenses')} failed to apply.`,
-					].filter(excludeFalsy).join(' ')
-					: `${licenseWord} not applied.\n`
-						+ ([
-							licensesApplied > 0 && licenses.length !== licensesApplied
-							&& `${licensesApplied} of ${licenses.length} ${licenseWord.toLowerCase()} applied.`,
-						].filter(excludeFalsy).shift() || ''),
-				duration: 10_000,
-				action: {
-					label: 'Dismiss',
-					onClick: () => toast.dismiss(),
-				},
-			});
+			const failed = licensesFailed > 0 && `${pluralize(licensesFailed, 'license', 'licenses')} failed to apply.`;
+			const untouched = licenses.length - licensesApplied - licensesUnanswered - licensesFailed;
+			const leftAlone = untouched > 0 && `${pluralize(untouched, 'license was', 'licenses were')} left alone.`;
+			const say = (...sentences: (string | false)[]) => ({ detail: sentences.filter(excludeFalsy).join(' ') });
+			const applied = `${licensesApplied} of ${total} applied.`;
+			// First, so that a Cancel can't hide a license that may have been applied.
+			if (licensesUnanswered) {
+				activity.unknown(say(
+					`${licensesApplied} of ${total} confirmed applied.`,
+					describeUnansweredWrites(licensesUnanswered),
+					failed,
+					leftAlone,
+				));
+			} else if (licenses.length === licensesApplied) {
+				activity.succeed(say(`${total} applied.`));
+			} else if (canceled) {
+				activity.cancelled(say(applied, failed, leftAlone));
+			} else {
+				activity.fail(say(applied));
+			}
+		} finally {
+			activity.unknown({ detail: LOST_TRACK_DETAIL });
+			setIsApplyLicensesPending(false);
 		}
-	}, [instanceClient, instanceParams.entityId, licenses, queryClient]);
+	}, [entityName, instanceClient, instanceParams.entityId, licenses, queryClient]);
 
 	return {
 		onApplyLicensesClick,

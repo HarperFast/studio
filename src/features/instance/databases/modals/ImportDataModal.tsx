@@ -37,7 +37,7 @@ import {
 	generateRandomRecords,
 	randomizableAttributes,
 } from '@/features/instance/databases/functions/generateRandomRecords';
-import { createImportProgressToast } from '@/features/instance/databases/functions/importProgressToast';
+import { startImportActivity } from '@/features/instance/databases/functions/importActivity';
 import { parseJsonRecords } from '@/features/instance/databases/functions/parseJsonRecords';
 import { SchemaRelationshipMap } from '@/features/instance/databases/functions/schemaRelationships';
 import { sampleDatasets } from '@/features/instance/databases/sampleDatasets';
@@ -47,8 +47,17 @@ import { InstanceDatabaseMap } from '@/integrations/api/api.patch';
 import { databaseNameSchema } from '@/integrations/api/instance/database/databaseNameSchema';
 import { ImportSource, useImportDataMutation } from '@/integrations/api/instance/database/importData';
 import { tableNameSchema } from '@/integrations/api/instance/database/tableNameSchema';
+import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CloudUploadIcon, FileUpIcon, GlobeIcon, InfoIcon, LoaderCircleIcon, PackageIcon } from 'lucide-react';
+import {
+	CircleAlertIcon,
+	CloudUploadIcon,
+	FileUpIcon,
+	GlobeIcon,
+	InfoIcon,
+	LoaderCircleIcon,
+	PackageIcon,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -143,7 +152,7 @@ export function ImportDataModal({
 	readonly onImported: (databaseName: string, tableName: string) => void;
 }) {
 	const instanceParams = useInstanceClientIdParams();
-	const { mutate: importData, isPending } = useImportDataMutation();
+	const { mutate: importData, isPending, error: importError, reset: forgetImport } = useImportDataMutation();
 	const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
 
 	const importCapabilities = useInstanceImportCapabilities();
@@ -191,6 +200,12 @@ export function ImportDataModal({
 			setSelectedFileName(null);
 		}
 	}, [isModalOpen, databaseName, tableName, defaultMethod, reset]);
+
+	useEffect(() => {
+		if (isModalOpen) {
+			forgetImport();
+		}
+	}, [isModalOpen, forgetImport]);
 
 	const method = form.watch('method');
 	const datasetId = form.watch('datasetId');
@@ -319,7 +334,7 @@ export function ImportDataModal({
 				tableExists,
 				replicated: instanceParams.entityType === 'cluster',
 				source,
-				progress: createImportProgressToast(),
+				progress: startImportActivity({ database, table }),
 				...instanceParams,
 			},
 			{
@@ -575,6 +590,8 @@ export function ImportDataModal({
 							</Alert>
 						)}
 
+						{importError && <ImportFailure error={importError} />}
+
 						<DialogFooter>
 							<Button type="button" variant="ghost" onClick={closeModal} disabled={isPending}>
 								Cancel
@@ -588,5 +605,18 @@ export function ImportDataModal({
 				</Form>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/** The activity list is behind the dialog, so the form says it too. Not an alert: the list has announced it. */
+function ImportFailure({ error }: { error: Error }) {
+	const { title, message } = describeError(error);
+	const failed = shouldToastOwnFailure(error);
+	return (
+		<Alert role="group" variant={failed ? 'destructive' : 'warning'}>
+			<CircleAlertIcon />
+			<AlertTitle>{failed ? 'Import failed' : title}</AlertTitle>
+			<AlertDescription className="break-words">{message}</AlertDescription>
+		</Alert>
 	);
 }
