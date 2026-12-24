@@ -59,22 +59,22 @@ describe(readInstanceMembership, () => {
 	const params = { clusterId: 'clu-1', instanceId: 'ins-2' };
 	const grown = clusterWith({ instances: [{ id: 'ins-1' }, { id: 'ins-2' }] as never });
 
-	function cacheReadAgesAgo(cluster: Cluster) {
-		queryClient.setQueryData(['clu-1'], cluster, { updatedAt: Date.now() - 60_000 });
+	function cached(cluster: Cluster, updatedAt = Date.now()) {
+		queryClient.setQueryData(['clu-1'], cluster, { updatedAt });
 		return cluster;
 	}
 
-	it('takes a cached member without reading again', async () => {
-		await expect(readInstanceMembership(cacheReadAgesAgo(grown), params)).resolves.toEqual({
+	it('takes a cached member without reading again, however old', async () => {
+		await expect(readInstanceMembership(cached(grown, Date.now() - 60_000), params)).resolves.toEqual({
 			membership: 'member',
 			instance: { id: 'ins-2' },
 		});
 		expect(get).not.toHaveBeenCalled();
 	});
 
-	it('finds an instance added since the cluster was cached', async () => {
+	it('finds an instance added since the cluster was cached, however recently', async () => {
 		get.mockResolvedValue({ data: grown });
-		await expect(readInstanceMembership(cacheReadAgesAgo(clusterWith({})), params)).resolves.toEqual({
+		await expect(readInstanceMembership(cached(clusterWith({})), params)).resolves.toEqual({
 			membership: 'member',
 			instance: { id: 'ins-2' },
 		});
@@ -82,16 +82,25 @@ describe(readInstanceMembership, () => {
 
 	it('calls it gone once a fresh read agrees', async () => {
 		get.mockResolvedValue({ data: clusterWith({}) });
-		await expect(readInstanceMembership(cacheReadAgesAgo(clusterWith({})), params)).resolves.toMatchObject({
+		await expect(readInstanceMembership(cached(clusterWith({})), params)).resolves.toMatchObject({
 			membership: 'gone',
 		});
 		expect(get).toHaveBeenCalledTimes(1);
 	});
 
+	it('gives no instance to connect to for one that was removed', async () => {
+		const instances = [{ id: 'ins-2', status: 'TERMINATED' }] as never;
+		get.mockResolvedValue({ data: clusterWith({ instances }) });
+		await expect(readInstanceMembership(cached(clusterWith({ instances })), params)).resolves.toEqual({
+			membership: 'gone',
+			instance: undefined,
+		});
+	});
+
 	it("can't tell when that read fails", async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		get.mockRejectedValue(new Error('unreachable'));
-		await expect(readInstanceMembership(cacheReadAgesAgo(clusterWith({})), params)).resolves.toMatchObject({
+		await expect(readInstanceMembership(cached(clusterWith({})), params)).resolves.toMatchObject({
 			membership: 'unknown',
 		});
 	});

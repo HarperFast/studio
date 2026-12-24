@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
+import { apiClient } from '@/config/apiClient';
 import { defaultInstanceRouteUpOne } from '@/config/constants';
 import { authStore } from '@/features/auth/store/authStore';
 import type { Cluster, LocalUser } from '@/integrations/api/api.patch';
 import { queryClient } from '@/react-query/queryClient';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	guardInstanceSignIn,
 	redirectAwayFromInstanceSignInIfConnected,
@@ -29,6 +30,7 @@ afterEach(() => {
 	clearConnection(CLUSTER_ID);
 	clearConnection(INSTANCE_ID);
 	queryClient.clear();
+	vi.restoreAllMocks();
 	localStorage.clear();
 });
 
@@ -184,7 +186,7 @@ describe('redirectAwayFromInstanceSignInIfConnected (instance)', () => {
 describe('guardInstanceSignIn', () => {
 	function open(cluster: object) {
 		setConnectedUser(INSTANCE_ID);
-		queryClient.setQueryData([CLUSTER_ID], cluster);
+		vi.spyOn(apiClient, 'get').mockResolvedValue({ data: cluster });
 		return guardInstanceSignIn({
 			context: { cluster: { id: CLUSTER_ID, ...cluster } as Cluster },
 			params: { organizationId: 'org-1', clusterId: CLUSTER_ID, instanceId: INSTANCE_ID },
@@ -211,6 +213,12 @@ describe('guardInstanceSignIn', () => {
 	it('goes to the Instances list while the cluster may still be adding the instance', async () => {
 		await expect(open({ status: 'UPDATING', instances: [] })).rejects.toMatchObject({
 			options: { to: `/org-1/${CLUSTER_ID}/instances` },
+		});
+	});
+
+	it('leaves a cluster still waiting for setup to the page, which goes there', async () => {
+		await expect(open({ status: 'PROVISIONING', resetPassword: true, instances: [] })).rejects.toMatchObject({
+			options: { to: defaultInstanceRouteUpOne },
 		});
 	});
 

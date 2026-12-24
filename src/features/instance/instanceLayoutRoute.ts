@@ -134,14 +134,12 @@ function connectionAccess(
 	return { update, readOnly: !update && hasStaffPermission(user, 'cluster:connectReadOnly') };
 }
 
-/** Nothing resumes or connects to an instance unless the cluster lists it with an address. */
 async function requireListedInstance(
 	cluster: Cluster | undefined,
 	{ organizationId, clusterId, instanceId }: { organizationId: string; clusterId: string; instanceId: string },
 ): Promise<Instance> {
 	const { membership, instance } = await readInstanceMembership(cluster, { clusterId, instanceId });
 	if (membership === 'gone') {
-		// The sign-in page says so.
 		throw redirect({ to: buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId }, 'sign-in') });
 	}
 	if (!instance || !getOperationsUrlForInstance(instance)) {

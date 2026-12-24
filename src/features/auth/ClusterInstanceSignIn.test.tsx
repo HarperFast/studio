@@ -255,9 +255,12 @@ describe("an instance the cluster doesn't list", () => {
 		expectClusterStillSignedIn();
 	});
 
-	it('finishes setup first in a cluster still waiting for it', async () => {
-		await renderSignIn(clusterWith({ instances: others, resetPassword: true }));
-		expect(screen.getByText('redirected to /org-1/clu-1/finish-setup')).toBeTruthy();
+	it.each<[string, string, Partial<Cluster>]>([
+		['finish-setup', 'gone', {}],
+		['starting-up', 'unknown', { status: 'PROVISIONING' }],
+	])('goes to %s first in a cluster still waiting for setup, with the instance %s', async (page, _, state) => {
+		await renderSignIn(clusterWith({ instances: others, resetPassword: true, ...state }));
+		expect(screen.getByText(`redirected to /org-1/clu-1/${page}`)).toBeTruthy();
 	});
 });
 

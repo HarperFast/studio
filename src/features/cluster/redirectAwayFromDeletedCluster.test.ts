@@ -2,7 +2,7 @@
 import { authStore } from '@/features/auth/store/authStore';
 import { clusterLayoutRoute } from '@/features/cluster/clusterLayoutRoute';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
-import { LocalUser } from '@/integrations/api/api.patch';
+import type { Cluster, LocalUser } from '@/integrations/api/api.patch';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, isRedirect } from '@tanstack/react-router';
@@ -20,7 +20,7 @@ async function landingFor(path: string, cluster: { status: string; terminatedAt?
 		id: 'clu-1',
 		name: 'prod-east',
 		organizationId: 'org-1',
-		instances: [{ id: 'ins-1', status: 'RUNNING', instanceFqdn: 'ins-1.example.com' }],
+		instances: [{ id: 'ins-1', status: 'RUNNING', instanceFqdn: 'ins-1.example.com' }] as Cluster['instances'],
 		...cluster,
 	});
 	const router = createRouter({

@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { apiClient } from '@/config/apiClient';
 import { authStore } from '@/features/auth/store/authStore';
 import type { Cluster, User } from '@/integrations/api/api.patch';
 import { queryClient } from '@/react-query/queryClient';
@@ -149,7 +150,7 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 		const settled = { id: CLUSTER_ID, organizationId: 'org-1', status: 'RUNNING', instances: [] } as unknown as Cluster;
 		const run = (cluster: Cluster) => {
 			permissions = { update: true };
-			queryClient.setQueryData([CLUSTER_ID], cluster);
+			vi.spyOn(apiClient, 'get').mockResolvedValue({ data: cluster });
 			return checkClusterInstanceAuthenticationBeforeLoad({
 				context: { authentication: overallAuthReady, cluster },
 				params: { ...PARAMS, instanceId: 'ins-elsewhere' },

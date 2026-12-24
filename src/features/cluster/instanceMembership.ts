@@ -19,19 +19,17 @@ export function instanceMembership(cluster: Cluster | undefined, instanceId: str
 	return !cluster?.instances || isBeingUpdated(cluster.status) || cluster.workflowId ? 'unknown' : 'gone';
 }
 
-/**
- * For a route guard, whose cached cluster can predate the instance: any answer but `member` comes from a fresh read,
- * and is `unknown` when that read fails.
- */
+/** For a route guard: its cached cluster can predate the instance, so only `member` is taken from it. */
 export async function readInstanceMembership(
 	cached: Cluster | undefined,
 	{ clusterId, instanceId }: { clusterId: string; instanceId: string },
 ): Promise<{ membership: InstanceMembership; instance: Instance | undefined }> {
 	const cluster = instanceMembership(cached, instanceId) === 'member'
 		? cached
-		: await queryClient.fetchQuery(getClusterInfoQueryOptions(clusterId)).catch(() => undefined);
+		: await queryClient.fetchQuery({ ...getClusterInfoQueryOptions(clusterId), staleTime: 0 }).catch(() => undefined);
+	const membership = instanceMembership(cluster, instanceId);
 	return {
-		membership: instanceMembership(cluster, instanceId),
-		instance: cluster?.instances?.find((candidate) => candidate.id === instanceId),
+		membership,
+		instance: membership === 'member' ? cluster?.instances?.find(({ id }) => id === instanceId) : undefined,
 	};
 }

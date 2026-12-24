@@ -43,7 +43,7 @@ export function ClusterInstanceSignIn() {
 
 	const membership = instanceId ? instanceMembership(cluster, instanceId) : undefined;
 	const instance = membership === 'member' ? cluster?.instances?.find(i => i.id === instanceId) : undefined;
-	// What this page signs in to. Never the cluster in place of an instance it doesn't list.
+	// Never the cluster in place of an instance it doesn't list: this page signs its entity out.
 	const entity = instanceId ? instance : cluster;
 	const isActive = useMemo(() => cluster?.status && activeClusterStatuses.includes(cluster.status), [cluster?.status]);
 	const isTerminated = isDeletedCluster(cluster);
@@ -119,15 +119,6 @@ export function ClusterInstanceSignIn() {
 		);
 	}
 
-	if (cluster && (hasNoAddress || membership === 'unknown')) {
-		return (
-			<Navigate
-				to={buildAbsoluteLinkToPage({ organizationId: cluster.organizationId, clusterId: cluster.id }, 'instances')}
-				replace={true}
-			/>
-		);
-	}
-
 	// Setup is only ready once the cluster is active AND every instance is running — on an initial
 	// deploy the cluster can report RUNNING while instances are still cloning (FinishSetup enforces
 	// the same gate).
@@ -136,6 +127,15 @@ export function ClusterInstanceSignIn() {
 		return (
 			<Navigate
 				to={`/${cluster.organizationId}/${cluster.id}/${readyForSetup ? 'finish-setup' : 'starting-up'}`}
+				replace={true}
+			/>
+		);
+	}
+
+	if (cluster && (hasNoAddress || membership === 'unknown')) {
+		return (
+			<Navigate
+				to={buildAbsoluteLinkToPage({ organizationId: cluster.organizationId, clusterId: cluster.id }, 'instances')}
 				replace={true}
 			/>
 		);

@@ -1,6 +1,7 @@
 import { defaultInstanceRoute, defaultInstanceRouteUpOne, isLocalStudio } from '@/config/constants';
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { instanceMembership } from '@/features/cluster/instanceMembership';
 import { Cluster, Instance } from '@/integrations/api/api.patch';
 import { UsernameSignInSchema } from '@/integrations/api/instance/auth/signInSchema';
 import { useInstanceLoginMutation } from '@/integrations/api/instance/auth/useInstanceLoginMutation';
@@ -48,7 +49,9 @@ export function useClusterInstanceSignIn({
 					// If we sign in to the cluster, we've authenticated against all of its instances too.
 					if (cluster?.instances?.length && !instance) {
 						for (const clusterInstance of cluster.instances) {
-							authStore.setUserForEntity(clusterInstance, user, { clusterId: cluster.id });
+							if (instanceMembership(cluster, clusterInstance.id) === 'member') {
+								authStore.setUserForEntity(clusterInstance, user, { clusterId: cluster.id });
+							}
 						}
 					}
 					authStore.setUserForEntity(entity, user, signIn);

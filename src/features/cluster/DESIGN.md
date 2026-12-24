@@ -222,8 +222,9 @@ connects to an instance asks it first, and never falls back to the cluster for a
 link would sign the user out of the cluster
 ([HarperFast/studio#2165](https://github.com/HarperFast/studio/issues/2165)).
 
-- **A guard says `gone` only from a fresh read** (`readInstanceMembership`). The route hands it the cached cluster
-  however old, which may predate a scale-up.
+- **A guard says `gone` only from a fresh read** (`readInstanceMembership`), since the cached cluster the route hands
+  it may predate a scale-up. It takes `member` from that cache, so that moving between an instance's pages waits for no
+  request. The cost: an instance removed since is still connected to until something reads the cluster again.
 - **`unknown` says nothing and touches no sign-in.** The read failed, or a change holds the cluster and may be adding
   the instance. It goes to the Instances list, like an instance with no address yet.
 - **The message is on the instance's sign-in page**, where the in-cluster pages' guard redirects. So

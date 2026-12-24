@@ -120,14 +120,15 @@ export async function guardInstanceSignIn(
 		params: { organizationId: string; clusterId: string; instanceId: string };
 	},
 ) {
-	if (!isDeletedCluster(context.cluster)) {
+	// The page speaks for the whole cluster first: that it is gone, or that it still needs setup.
+	if (!isDeletedCluster(context.cluster) && !context.cluster?.resetPassword) {
 		const { membership } = await readInstanceMembership(context.cluster, params);
 		if (membership === 'unknown') {
 			const { organizationId, clusterId } = params;
 			throw redirect({ to: buildAbsoluteLinkToPage({ organizationId, clusterId }, 'instances') });
 		}
 		if (membership === 'gone') {
-			// The page says so. A live sign-in would bounce the user to the instance's pages, whose guard sends them here.
+			// Even with a live sign-in: the instance's own pages redirect a gone instance here.
 			return;
 		}
 	}

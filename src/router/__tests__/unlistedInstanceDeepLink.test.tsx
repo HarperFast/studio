@@ -92,7 +92,6 @@ function clusterWith(overrides: object) {
 	};
 }
 
-/** Opens `path` as a page load. `cached` is a cluster read a minute ago, which the route takes over a fresh one. */
 async function open(path: string, { answer, cached }: { answer: object | Error; cached?: object }) {
 	window.history.replaceState(null, '', `#${path}`);
 	vi.resetModules();
@@ -119,7 +118,7 @@ async function open(path: string, { answer, cached }: { answer: object | Error; 
 		throw new Error(`unexpected request ${config.url}`);
 	};
 	if (cached) {
-		queryClient.setQueryData([CLUSTER_ID], cached, { updatedAt: Date.now() - 60_000 });
+		queryClient.setQueryData([CLUSTER_ID], cached);
 	}
 	render(
 		<QueryClientProvider client={queryClient}>
