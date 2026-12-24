@@ -109,7 +109,8 @@ export function useNewestRows({
 			? last.current.result
 			: null;
 		if (held && (held.rows !== null || held.isLoading)) { return held; }
-		result = { rows: null, isLoading: true, span };
+		// Until the window's own rows settle, their state is the caller's to show: they may have failed.
+		result = { rows: null, isLoading: windowRowsSettled, span };
 	} else {
 		result = { rows: newest.data, isLoading: false, span };
 	}

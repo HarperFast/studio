@@ -159,6 +159,16 @@ describe('useNewestRows across a change of resolution', () => {
 		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
 	});
 
+	it('does not cover the error of a range whose own rows failed to load', async () => {
+		const { post, result, rerender } = setup(sevenDays);
+		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
+
+		const weekBefore = { startTime: sevenDays.window.startTime - 7 * 24 * HOUR, endTime: sevenDays.window.startTime };
+		rerender({ ...sevenDays, window: weekBefore, windowRows: [], windowRowsSettled: false });
+		await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		expect(result.current).toMatchObject({ rows: null, isLoading: false });
+	});
+
 	it('marks the raw read optional, so its failure neither toasts nor reports', async () => {
 		const { client, result } = setup(sevenDays);
 		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));

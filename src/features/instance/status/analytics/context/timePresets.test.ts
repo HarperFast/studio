@@ -219,7 +219,7 @@ describe('custom ranges', () => {
 		['a range whose window before it Harper would refuse', 20 * DAY, 45 * DAY, false],
 		['a fraction of a millisecond', START + 0.5, START + HOUR, false],
 		['a missing bound', START, Number.NaN, false],
-		['times past the last date JavaScript has', 8.64e15, 8.64e15 + 1, false],
+		['a five-digit year', Date.UTC(10_000, 0), Date.UTC(10_000, 0, 2), false],
 	])('isCustomRange: %s', (_name, startTime, endTime, expected) => {
 		expect(isCustomRange(startTime, endTime)).toBe(expected);
 	});

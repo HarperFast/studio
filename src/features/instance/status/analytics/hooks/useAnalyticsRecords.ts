@@ -6,7 +6,7 @@ import {
 } from '@/integrations/api/instance/status/getAnalytics';
 import { type QueryKey, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import type { AnalyticsDataPoint } from '../types/analytics';
+import type { AnalyticsDataPoint, TimeRange } from '../types/analytics';
 
 export interface UseAnalyticsRecordsArgs {
 	metric: string;

@@ -99,12 +99,12 @@ export const MAX_CUSTOM_RANGE_MS = TIME_PRESETS[TIME_PRESETS.length - 1].duratio
  *  tiles also read the window before this one. */
 const EARLIEST_START_MS = Date.UTC(1971, 0);
 
-/** Formatting a later time throws. */
-const LAST_DATE_MS = 8.64e15;
+/** The form's date fields hold a four-digit year. */
+const LATEST_END_MS = Date.UTC(9999, 0);
 
 export function isCustomRange(startTime: number, endTime: number): boolean {
 	return Number.isInteger(startTime) && Number.isInteger(endTime)
-		&& startTime >= EARLIEST_START_MS && startTime < endTime && endTime <= LAST_DATE_MS
+		&& startTime >= EARLIEST_START_MS && startTime < endTime && endTime <= LATEST_END_MS
 		&& endTime - startTime <= MAX_CUSTOM_RANGE_MS;
 }
 
