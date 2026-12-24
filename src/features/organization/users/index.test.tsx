@@ -4,8 +4,8 @@
 import { getCurrentUserQueryOptions } from '@/features/auth/queries/getCurrentUser';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import type { User } from '@/integrations/api/api.patch';
-import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useSuspenseQuery } from '@tanstack/react-query';
+import { queryClient } from '@/react-query/queryClient';
+import { type QueryClient, QueryClientProvider, useSuspenseQuery } from '@tanstack/react-query';
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -19,18 +19,14 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, post, del, toast, auth, permissions } = vi.hoisted(() => ({
+const { get, post, del, toast } = vi.hoisted(() => ({
 	get: vi.fn(),
 	post: vi.fn(),
 	del: vi.fn(),
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
-	auth: { user: { email: 'me@example.com' } },
-	permissions: { create: true, remove: true, update: true, view: true },
 }));
 vi.mock('@/config/apiClient', () => ({ apiClient: { get, post, delete: del } }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('@/hooks/useAuth', () => ({ useCloudAuth: () => auth }));
-vi.mock('@/hooks/usePermissions', () => ({ useOrganizationRolePermissions: () => permissions }));
 vi.mock('@/components/SubNavMenu', () => ({ SubNavMenu: () => null }));
 vi.mock('@/features/organization/components/OrgPageLayout', () => ({
 	OrgPageLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -91,8 +87,14 @@ function listAnswer(membership = held) {
 }
 
 function currentUserAnswer(name = signedIn()) {
-	const other = { 'org-2': { organizationName: 'Other', role: 'admin' } };
-	const roles = holds(name).length > 0 ? { 'org-1': { organizationName: 'Acme', role: 'admin' }, ...other } : other;
+	const membership = (organizationName: string, can = true) => ({
+		organizationName,
+		organization: { roles: { create: can, delete: can, update: can, view: true } },
+	});
+	const roles = {
+		...(holds(name).length > 0 && { 'org-1': membership('Acme', holds(name).includes('admin')) }),
+		'org-2': membership('Other'),
+	};
 	return { data: { ...people.find(({ id }) => id === `usr-${name}`)!, roles } };
 }
 
@@ -102,7 +104,9 @@ const signIn = (name: string) =>
 const switchTo = (name: string) =>
 	act(async () => {
 		authStore.signOutAllLocally();
+		queryClient.clear();
 		signIn(name);
+		await pause();
 	});
 
 async function addRole({ email, roleId }: { email: string; roleId: string }) {
@@ -110,8 +114,8 @@ async function addRole({ email, roleId }: { email: string; roleId: string }) {
 	return { data: {} };
 }
 
-async function dropRole(url: string) {
-	if (holds(signedIn()).length === 0) { throw httpError(403); }
+async function dropRole(url: string, sender = signedIn()) {
+	if (holds(sender).length === 0) { throw httpError(403); }
 	const [, roleName, userId] = /^\/OrganizationRole\/role\/rol-(\w+)\/user\/(.+)$/.exec(url)!;
 	held[roleName] = held[roleName].filter((id) => id !== userId);
 	return { data: { deleted: true } };
@@ -132,6 +136,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	queryClient.clear();
 	vi.resetAllMocks();
 	vi.restoreAllMocks();
 });
@@ -157,18 +162,14 @@ async function renderAt(path = '/org-1/users') {
 		history: createMemoryHistory({ initialEntries: [path] }),
 		defaultErrorComponent: ({ error }) => <p>Error page: {(error as Error).message}</p>,
 	});
-	const client = new QueryClient({
-		queryCache: new QueryCache({ onError: queryErrorHandler }),
-		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-	});
 	render(
-		<QueryClientProvider client={client}>
+		<QueryClientProvider client={queryClient}>
 			<RouterProvider router={router as never} />
 		</QueryClientProvider>,
 	);
 	await screen.findByRole('cell', { name: 'robin@example.com' });
 	const go = (to: string) => act(async () => void router.navigate({ to: to as never }));
-	return { router, client, go, at: () => router.state.location.pathname };
+	return { router, client: queryClient, go, at: () => router.state.location.pathname };
 }
 
 async function refresh(client: QueryClient) {
@@ -199,13 +200,20 @@ async function confirm(idle: string, confirmation: string) {
 	await click(within(dialog()).getByRole('button', { name: confirmation }));
 }
 
-function holdUnlink() {
+function holdUnlink(answer: (url: string, sender: string) => unknown = dropRole) {
 	const { promise, resolve } = deferred();
+	let refusal: number | undefined;
 	del.mockImplementationOnce(async (url: string) => {
+		const sender = signedIn();
 		await promise;
-		return dropRole(url);
+		if (refusal) { throw httpError(refusal); }
+		return answer(url, sender);
 	});
-	return () => act(async () => resolve());
+	return (refuseWith?: number) =>
+		act(async () => {
+			refusal = refuseWith;
+			resolve();
+		});
 }
 
 function holdSave() {
@@ -255,20 +263,10 @@ function inviteRobin() {
 }
 
 async function startCancellingRobinsInvitation() {
-	const { promise, resolve } = deferred();
-	let refusal: number | undefined;
-	del.mockImplementationOnce(async () => {
-		await promise;
-		if (refusal) { throw httpError(refusal); }
-		return { data: { deleted: true } };
-	});
+	const answer = holdUnlink(() => ({ data: { deleted: true } }));
 	await openMember('robin');
 	await confirm('Cancel invite', 'Confirm cancellation');
-	return (refuseWith?: number) =>
-		act(async () => {
-			refusal = refuseWith;
-			resolve();
-		});
+	return answer;
 }
 
 async function goBack(router: Awaited<ReturnType<typeof renderAt>>['router']) {
@@ -545,6 +543,26 @@ describe('a removal that finishes after you have moved on', () => {
 		expect(screen.queryByRole('cell', { name: 'robin@example.com' })).toBeNull();
 	});
 
+	it.each([
+		{ who: 'someone else', name: 'robin' },
+		{ who: 'you', name: 'me' },
+	])('neither holds nor closes the dialog when $who signed in before it fails', async ({ name }) => {
+		const { at } = await renderAt();
+		const finish = holdUnlink();
+		await openMember('morgan');
+		await confirm('Remove from organization', 'Confirm removal');
+		await switchTo(name);
+		await waitFor(() =>
+			expect(within(dialog()).getByRole('button', { name: 'Remove from organization' })).toBeTruthy()
+		);
+		await finish(500);
+
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t remove morgan/)));
+		await act(pause);
+		expect(at()).toBe('/org-1/users/usr-morgan');
+		expect(dialogFor('morgan')).toBeTruthy();
+	});
+
 	it('removes nothing in the name of someone else who has signed in', async () => {
 		inviteRobin();
 		await renderAt();
@@ -556,6 +574,21 @@ describe('a removal that finishes after you have moved on', () => {
 
 		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t cancel/)));
 		expect(holds('robin')).toEqual(['developer']);
+	});
+
+	it('looks nothing up in the name of someone else who has signed in', async () => {
+		inviteRobin();
+		await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		await switchTo('morgan');
+		await waitFor(() => expect(dialogFor('robin')).toBeTruthy());
+		const reads = listReads();
+		await answerCancellation(403);
+
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t cancel/)));
+		await act(pause);
+		// The page's own refresh.
+		expect(listReads()).toBe(reads + 1);
 	});
 });
 
@@ -702,24 +735,38 @@ describe('leaving the organization', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
-	it('is like any other removal to someone else who has signed in before it finishes', async () => {
+	it('only refreshes the list for someone else who has signed in before it finishes', async () => {
 		const { at } = await renderAt();
 		const release = holdUnlink();
 		await openMember('me');
 		await leave();
 		await switchTo('robin');
+		await waitFor(() => expect(dialogFor('me')).toBeTruthy());
 		await release();
 		await waitFor(left);
 
-		await waitFor(() => expect(at()).toBe('/org-1/users'));
-		await waitFor(() => expect(screen.queryByRole('cell', { name: 'me@example.com' })).toBeNull());
-		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(await screen.findByRole('cell', { name: 'robin@example.com' })).toBeTruthy();
+		expect(screen.queryByRole('cell', { name: 'me@example.com' })).toBeNull();
+		expect(at()).toBe('/org-1/users/usr-me');
+		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
+	});
+
+	it('leaves you where you are when you were added back and signed in again before it finishes', async () => {
+		const { at } = await renderAt();
+		const release = holdUnlink(() => ({ data: { deleted: true } }));
+		await openMember('me');
+		await leave();
+		await switchTo('me');
+		await release();
+		await waitFor(left);
+
+		await act(pause);
+		expect(at()).toBe('/org-1/users/usr-me');
 		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
 	});
 
 	it.each(['robin', 'me'])('changes nothing for whoever signs in while home loads: %s', async (name) => {
-		const { client } = await renderAt();
-		await client.fetchQuery(getCurrentUserQueryOptions());
+		await renderAt();
 		const gate = deferred();
 		slowGate = gate.promise;
 		await openMember('me');
@@ -730,10 +777,11 @@ describe('leaving the organization', () => {
 		const release = holdAccountReads();
 		await act(async () => gate.resolve());
 
-		expect(await screen.findByText(/^Your organizations/)).toBeTruthy();
+		await waitFor(() => expect(get).toHaveBeenLastCalledWith('/User/current', undefined));
 		await act(pause);
 		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
 		await release();
+		expect(await screen.findByText(/^Your organizations/)).toBeTruthy();
 	});
 
 	it('stays on the Users page, with a fresh list, when it fails', async () => {

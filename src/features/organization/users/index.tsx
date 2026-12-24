@@ -93,18 +93,26 @@ export function OrgConfigUsersIndex() {
 		}
 	}, [currentParams, navigate, organizationId, orgUserId]);
 
+	// The dialog belongs to one sign-in: what it asked for before you signed out can't close the next one's.
+	const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
+	const hasSignedOut = useCallback(
+		() => authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration,
+		[signOutGeneration],
+	);
+
 	const onUserUpdated = useCallback(() => {
 		refreshList();
-		closeEditModal();
-	}, [closeEditModal, refreshList]);
+		if (!hasSignedOut()) {
+			closeEditModal();
+		}
+	}, [closeEditModal, hasSignedOut, refreshList]);
 
 	const onLeft = useCallback(async () => {
-		// You may have signed out by now, and someone else in. To them it's a removal like any other.
-		if (authStore.getHeldAppUser() !== orgUserId) {
+		// To whoever has signed in since, it's a removal like any other.
+		if (hasSignedOut()) {
 			onUserUpdated();
 			return;
 		}
-		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
 		const withoutThisOne = ({ [organizationId]: _left, ...roles }: User['roles'] = {}) => roles;
 		for (const queryKey of [[organizationId], currentUserQueryKey]) {
 			void queryClient.cancelQueries({ queryKey });
@@ -124,7 +132,7 @@ export function OrgConfigUsersIndex() {
 				});
 			});
 		}
-		if (authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration) {
+		if (hasSignedOut()) {
 			return;
 		}
 		// Or Back would show the organization from memory.
@@ -133,7 +141,7 @@ export function OrgConfigUsersIndex() {
 		const user = authStore.getConnectionById(OverallAppSignIn).user as User | null;
 		authStore.updateUserForEntity(OverallAppSignIn, { roles: withoutThisOne(user?.roles) });
 		void queryClient.prefetchQuery(getCurrentUserQueryOptions());
-	}, [currentParams, navigate, onUserUpdated, organizationId, orgUserId, queryClient, router]);
+	}, [currentParams, hasSignedOut, navigate, onUserUpdated, organizationId, queryClient, router]);
 
 	const onRefreshClick = useRefreshClick(refetch);
 
@@ -180,7 +188,7 @@ export function OrgConfigUsersIndex() {
 					)}
 					{isEditModalOpen && (
 						<EditUserModal
-							key={`${organizationId}/${selectedUser.id}`}
+							key={`${organizationId}/${selectedUser.id}/${signOutGeneration}`}
 							closeModal={closeEditModal}
 							data={selectedUser}
 							isModalOpen={isEditModalOpen}

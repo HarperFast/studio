@@ -140,6 +140,12 @@ export function EditUserModal({
 		const notPending = `The invitation to ${data.email} is no longer pending. It was accepted or already cancelled.`;
 		let removedHere = false;
 		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
+		const stopIfSignedOut = () => {
+			if (authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration) {
+				// The next session would carry the rest.
+				throw new Error('Signed out');
+			}
+		};
 		try {
 			const outcome = await cancelUserInvite({ userId: data.id });
 			if (outcome === 'cancelled') {
@@ -148,11 +154,9 @@ export function EditUserModal({
 			} else if (outcome === 'not-pending') {
 				toast.info(notPending);
 			} else {
+				stopIfSignedOut();
 				const roles = await rolesStillPendingHere();
-				if (authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration) {
-					// The next session would carry the removals.
-					throw new Error('Signed out');
-				}
+				stopIfSignedOut();
 				if (roles.length === 0) {
 					toast.info(notPending);
 				} else {
