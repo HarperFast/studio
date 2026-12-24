@@ -78,7 +78,6 @@ export function EditUserModal({
 	const [cancelStarted, setCancelStarted] = useState(false);
 	// A resend still in flight could reach central manager after the cancellation.
 	const isResending = useIsMutating({ mutationKey: resendInviteMutationKey(data.id) }) > 0;
-	// A role change still in flight could land after the removal has read the roles.
 	const isChangingRoles = useIsMutating({ mutationKey: roleMembershipMutationKey }) > 0;
 
 	// The roles come from this org's roles payload (`collectOrgUsers`), so this never touches another
@@ -142,8 +141,9 @@ export function EditUserModal({
 				const members = collectOrgUsers(orgRoles);
 				const member = members.find((user) => user.id === data.id);
 				if (member && removalPolicy(member.roles, members.length, countOrgAdmins(orgRoles)).blockedReason) {
-					// This dialog says why once the page's list has caught up.
-					await queryClient.invalidateQueries({ queryKey: rolesQuery.queryKey, exact: true });
+					// The notice follows the page's list: put this read there, then refetch in case it's already old.
+					queryClient.setQueryData(rolesQuery.queryKey, orgRoles);
+					void queryClient.invalidateQueries({ queryKey: rolesQuery.queryKey, exact: true });
 					return;
 				}
 				const roles = member?.roles ?? [];

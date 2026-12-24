@@ -562,6 +562,21 @@ describe('EditUserModal — an active member', () => {
 		expect(closeModal).toHaveBeenCalledTimes(1);
 	});
 
+	it('says why you can’t leave at once, then goes by the newest member list', async () => {
+		const newest = deferred<{ data: unknown }>();
+		await renderModal(yourselfAsAdmin);
+		get.mockResolvedValueOnce({ data: membersWith('ACTIVE', ['role-admin', 'role-dev'], ['role-dev']) });
+		get.mockReturnValueOnce(newest.promise);
+
+		await removeFromOrg();
+		expect(await screen.findByText(/only admin of this organization, so you can’t/)).toBeTruthy();
+		expect(isDisabled(roleBox('admin'))).toBe(true);
+
+		await act(async () => newest.resolve({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) }));
+		await waitFor(() => expect(isDisabled(removalButton())).toBe(false));
+		expect(del).not.toHaveBeenCalled();
+	});
+
 	it('says it did not remove them when a role could not be unlinked', async () => {
 		del.mockImplementation((url: string) =>
 			url.includes('role-dev') ? Promise.reject(httpError(500)) : Promise.resolve({ data: { deleted: true } })
