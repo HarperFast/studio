@@ -10,10 +10,12 @@ on:
     paths:
       - '.github/deploy-public-env/**'
       - '.github/workflows/verify-screenshots.yaml'
+      - '.nvmrc'
       - 'e2e/**'
       - 'index.html'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
       - 'public/**'
       - 'vite.config.ts'
       - 'src/**'

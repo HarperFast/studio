@@ -105,9 +105,9 @@ pnpm test:e2e:visual      # build, then only compare: what the check runs
 Text is drawn differently on macOS and Windows, so only pictures from the container count; the rest are
 gitignored.
 
-To photograph another page, call `serveBuiltStudio(page)`, then add the page's API mocks: the last route
-added answers first. Tag the test `@visual`, keep it in an `*.anon.spec.ts`, and add the page's feature to the
-workflow's `paths`.
+To photograph another page, copy the last group in `sign-in.anon.spec.ts` into another `*.anon.spec.ts`. Add the
+page's API mocks after `serveBuiltStudio(page)`, since the last route added answers first, and add the page's
+feature to the workflow's `paths`.
 
 ## Layout
 

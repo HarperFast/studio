@@ -18,7 +18,7 @@ export async function serveBuiltStudio(page: Page) {
 			return route.fulfill({ path: path.join(buildDir, url.pathname === '/' ? 'index.html' : url.pathname) });
 		}
 		// Every page asks for the notices. Refusing it draws an error toast about 6 seconds later.
-		if (url.pathname === '/SystemStatus/') { return route.fulfill({ json: [] }); }
+		if (url.pathname.endsWith('/SystemStatus/')) { return route.fulfill({ json: [] }); }
 		if (url.hostname !== 'fonts.googleapis.com') { return route.abort(); }
 		return url.searchParams.has('family')
 			? route.fulfill({ contentType: 'text/css', body: googleFontsCss(url.searchParams.getAll('family')) })
@@ -32,7 +32,7 @@ export async function serveBuiltStudio(page: Page) {
  */
 function googleFontsCss(families: string[]) {
 	return families.flatMap(family => {
-		const [name, axes] = family.split(':');
+		const [name, axes = 'wght@400'] = family.split(':');
 		const font = name.toLowerCase().replaceAll(' ', '-');
 		return axes.split('@')[1].split(';').map(variant => {
 			const [weight, italic] = variant.split(',').reverse();
