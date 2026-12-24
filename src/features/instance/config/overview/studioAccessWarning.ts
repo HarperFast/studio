@@ -14,9 +14,12 @@ export function matchesWildcardOrigins(version: string | undefined): boolean {
 	return !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
 }
 
-/** What an instance runs, as far as central manager knows: its `version` is the new one from the start of an upgrade. */
+/**
+ * What an instance runs, as far as central manager knows: its `version` is the new one from the start of an upgrade, and
+ * its `reportedVersion` null until the upgrade is over.
+ */
 export function runningVersion({ reportedVersion, version }: Instance): string | undefined {
-	return reportedVersion ?? version;
+	return (reportedVersion === undefined ? version : reportedVersion) ?? undefined;
 }
 
 /**

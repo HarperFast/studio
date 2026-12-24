@@ -45,7 +45,7 @@ type Settings = Record<string, unknown>;
 
 /**
  * Settings to save on every instance, or a function that works out one instance's from the configuration it holds. That
- * can throw to stop the save, and gets no `instance` on an instance's own page.
+ * can throw to leave the instance as it is, and gets no `instance` on an instance's own page.
  */
 type ConfigUpdate =
 	| Settings
@@ -66,7 +66,6 @@ function describeRefusal(error: unknown): string | undefined {
 
 interface RestartTarget {
 	entityId: string;
-	/** Absent on an instance's own page. */
 	instance?: Instance;
 	instanceClient: AxiosInstance;
 	replicationFqdn?: string;
@@ -111,14 +110,9 @@ async function settingsFor(update: ConfigUpdate, { instance, instanceClient }: R
 	return update;
 }
 
-function describeFailedChecks(failures: readonly (readonly [RestartTarget, unknown])[]): string {
-	return [
-		'Checking the current configuration failed, so nothing was changed.',
-		...failures.map(([{ instance }, reason]) =>
-			[instance && (instance.name || instance.instanceFqdn || instance.id), describeError(reason).message]
-				.filter(excludeFalsy).join(': ')
-		),
-	].join('\n');
+function describeFailedCheck({ instance }: RestartTarget, reason: unknown): string {
+	const name = instance && (instance.name || instance.instanceFqdn || instance.id);
+	return [name, describeError(reason).message].filter(excludeFalsy).join(': ');
 }
 
 export function useRollingConfigUpdate(
@@ -173,6 +167,11 @@ export function useRollingConfigUpdate(
 			});
 		};
 
+		const refuseUnchecked = (failedChecks: readonly string[]) =>
+			refuseToStart(
+				`Checking the current configuration failed, so nothing was changed.\n${failedChecks.join('\n')}`,
+			);
+
 		let releaseCluster: (() => void) | undefined;
 		try {
 			let plan: RollingConfigUpdatePlan;
@@ -188,17 +187,17 @@ export function useRollingConfigUpdate(
 				// Every instance before any is written, so one that can't be read stops the save with nothing changed.
 				const reads = await Promise.allSettled(targets.map(target => settingsFor(update, target)));
 				const failures = reads.flatMap((read, i) =>
-					read.status === 'rejected' ? [[targets[i], read.reason] as const] : []
+					read.status === 'rejected' ? [describeFailedCheck(targets[i], read.reason)] : []
 				);
-				if (failures.length > 0) {
-					refuseToStart(describeFailedChecks(failures));
+				if (failures.length > 0 && !canceled) {
+					refuseUnchecked(failures);
 					return;
 				}
 				const [read] = reads;
 				justRead = targets.length === 1 && read.status === 'fulfilled' ? read.value : undefined;
 			}
 			const takesDown = restartOperation === 'restart';
-			if (takesDown && operationsParams.entityType === 'cluster') {
+			if (takesDown && !canceled && operationsParams.entityType === 'cluster') {
 				releaseCluster = markRestarting([operationsParams.entityId], {
 					reach: targets.length === 1 ? 'down' : 'rolling',
 					ttlMs: (targets.length + 1) * RESTART_MARK_TTL_MS,
@@ -221,6 +220,7 @@ export function useRollingConfigUpdate(
 			let instancesStoppedOnNoVerdict = false;
 			let writtenBeforeCancel = false;
 			let anyWritten = false;
+			const failedChecks: string[] = [];
 			let refusal: string | undefined;
 
 			for (let i = 0; i < targets.length; i++) {
@@ -249,16 +249,14 @@ export function useRollingConfigUpdate(
 						break;
 					}
 
-					const alreadySaved = (typeof update === 'function' && Object.keys(settings).length === 0)
-						|| (!!replicationFqdn && acknowledged.has(replicationFqdn.toLowerCase()));
-					if (!alreadySaved) {
+					if (!replicationFqdn || !acknowledged.has(replicationFqdn.toLowerCase())) {
 						writing = true;
-						anyWritten = true;
 						await setConfiguration({
 							...settings,
 							instanceClient,
 						});
 						writing = false;
+						anyWritten = true;
 						if (replicationFqdn) {
 							answeredNodes.add(replicationFqdn.toLowerCase());
 						}
@@ -267,8 +265,7 @@ export function useRollingConfigUpdate(
 							break;
 						}
 					}
-					// Then restart it, even one that held the settings already: an earlier save may have stopped before its
-					// restart. Marked only now: a `down` mark would refuse the configuration write above.
+					// Then restart it. Marked only now: a `down` mark would refuse the configuration write above.
 					if (takesDown) {
 						// With no other member left answering, the cluster is down while this one restarts.
 						const othersAnswering = instancesRestarted + instancesUnanswered + targets.length - i - 1;
@@ -294,9 +291,16 @@ export function useRollingConfigUpdate(
 					restartedIds.add(entityId);
 					restarted = true;
 				} catch (error) {
-					if (typeof update === 'function' && !anyWritten && !restartSent) {
-						refuseToStart(describeFailedChecks([[targets[i], error]]));
-						return;
+					if (typeof update === 'function' && !writing && !restartSent) {
+						if (canceled) {
+							break;
+						}
+						const failedCheck = describeFailedCheck(targets[i], error);
+						if (!anyWritten) {
+							refuseUnchecked([failedCheck, refusal && `Harper refused the change: ${refusal}`].filter(excludeFalsy));
+							return;
+						}
+						failedChecks.push(failedCheck);
 					}
 					if (error instanceof RestartUnconfirmedError) {
 						// It may still be down: updating the next one could leave no member serving. A canary that is
@@ -315,6 +319,7 @@ export function useRollingConfigUpdate(
 						}
 						// Anything but a refusal may have saved it, whatever the fan-out said for this node.
 						ownWriteRefused.set(entityId, !!ownRefusal);
+						anyWritten ||= !ownRefusal;
 						refusal ??= ownRefusal;
 					}
 					if (unanswered && restartSent) {
@@ -383,6 +388,7 @@ export function useRollingConfigUpdate(
 			if (refusal) {
 				onRefused?.(refusal);
 			}
+			const failedChecksNote = failedChecks.map(line => `\n${line}`).join('');
 			const pendingNote = fanOutAttempted || writtenBeforeCancel
 				? describePendingConfiguration({
 					allInstances,
@@ -407,9 +413,9 @@ export function useRollingConfigUpdate(
 			if (canceled && !uncertain) {
 				toast.error('Cancelled', {
 					id: toastId,
-					description: `The config update was partially cancelled.${pendingNote ? ` ${pendingNote}` : ''}${
-						refusal ? `\nHarper refused the change: ${refusal}` : ''
-					}`,
+					description: `The config update was partially cancelled.${
+						pendingNote ? ` ${pendingNote}` : ''
+					}${failedChecksNote}${refusal ? `\nHarper refused the change: ${refusal}` : ''}`,
 					duration: 10_000,
 					action: {
 						label: 'Dismiss',
@@ -445,6 +451,7 @@ export function useRollingConfigUpdate(
 								allInstances.length !== instancesRestarted
 								&& `Only ${someRunningInstancesWere} restarted of ${allTheInstances}.`,
 							].filter(excludeFalsy).shift() || ''))
+						+ failedChecksNote
 						+ (refusal ? `\nHarper refused the change: ${refusal}` : '')
 						+ (pendingNote ? '\n' + pendingNote : ''),
 					duration: 10_000,
@@ -457,8 +464,7 @@ export function useRollingConfigUpdate(
 		} finally {
 			releaseCluster?.();
 			setIsPending(false);
-			// Each member's too, which a cluster's page can show beside the cluster's own.
-			void queryClient.invalidateQueries({ queryKey: ['get_configuration'] });
+			void queryClient.invalidateQueries({ queryKey: ['get_configuration', operationsParams.entityId] });
 		}
 	}, [operationsParams, onRestartedSuccessfully, onRefused, queryClient, restartOperation]);
 

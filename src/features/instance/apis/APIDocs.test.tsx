@@ -2,14 +2,16 @@
  * @vitest-environment jsdom
  * @vitest-environment-options { "url": "https://fabric.harper.fast/" }
  */
+import { apiClient } from '@/config/apiClient';
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
-import { getClusterInfo, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { Cluster } from '@/integrations/api/api.patch';
 import { restartInstance } from '@/integrations/api/instance/status/restartInstance';
 import { queryErrorHandler } from '@/react-query/queryClient';
+import { removeEntityQueries } from '@/react-query/removeEntityQueries';
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { AxiosError, type AxiosInstance, type AxiosResponse } from 'axios';
+import { AxiosError, type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APIDocs } from './APIDocs';
@@ -19,18 +21,16 @@ interface Http {
 	corsAccessList?: unknown;
 }
 
-/** A Harper that holds its own configuration file and serves the operations the tab and its button send. */
 interface FakeInstance {
 	id: string;
 	name?: string;
 	version?: string;
-	/** What host manager last saw it run, when that differs from `version`. */
-	reportedVersion?: string;
+	reportedVersion?: string | null;
 	status: string;
 	http: Http | undefined;
 	operationsNetwork: unknown;
-	/** What `get_configuration` fails with at the instance's own address. */
-	readFailure?: Error;
+	ownAddressFailure?: Error;
+	ownAddressDelay?: Promise<void>;
 }
 
 const { page } = vi.hoisted(() => ({
@@ -46,10 +46,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 vi.mock('@/config/useInstanceClient', () => ({ useInstanceClientIdParams: () => page.operationsParams }));
 vi.mock('@/config/getInstanceClient', () => ({ getInstanceClient: ({ id }: { id: string }) => clientOf(id) }));
 vi.mock('@/config/useEntityRestURL', () => ({ useEntityRestURL: () => 'https://ins-1.example.com' }));
-vi.mock('@/features/cluster/queries/getClusterInfoQuery', async (importOriginal) => ({
-	...await importOriginal<typeof import('@/features/cluster/queries/getClusterInfoQuery')>(),
-	getClusterInfo: vi.fn(),
-}));
 vi.mock('@/integrations/api/instance/status/restartInstance', () => ({ restartInstance: vi.fn() }));
 vi.mock('@/lib/sleep', () => ({ sleep: () => Promise.resolve() }));
 vi.mock('sonner', () => ({ toast: { loading: vi.fn(), error: vi.fn(), success: vi.fn(), dismiss: vi.fn() } }));
@@ -61,6 +57,7 @@ const BLOG = 'https://blog.example.com';
 const WILDCARD = 'https://*.harper.fast';
 
 let writes: { id: string; [setting: string]: unknown }[] = [];
+let ownAddressReads: { id: string; [option: string]: unknown }[] = [];
 let restarted: string[] = [];
 
 function instance(id: string, http: Http | undefined, overrides: Partial<FakeInstance> = {}): FakeInstance {
@@ -105,11 +102,15 @@ function clientOf(id: string, { ownAddress = true } = {}): AxiosInstance {
 	return {
 		defaults: { baseURL: `https://${id}.example.com:9925/` },
 		get: async () => ({ data: { openapi: '3.0.3', paths: {} } }),
-		post: async (_url: string, { operation, ...settings }: Record<string, unknown>) => {
+		post: async (_url: string, { operation, ...settings }: Record<string, unknown>, config?: AxiosRequestConfig) => {
 			const target = find(id);
 			switch (operation) {
 				case 'get_configuration':
-					if (target.readFailure && ownAddress) { throw target.readFailure; }
+					if (ownAddress) {
+						ownAddressReads.push({ id, ...config });
+						await target.ownAddressDelay;
+						if (target.ownAddressFailure) { throw target.ownAddressFailure; }
+					}
 					return {
 						data: structuredClone({ http: target.http, operationsApi: { network: target.operationsNetwork } }),
 					};
@@ -156,8 +157,8 @@ const clusterRecord = () => ({
 let client: QueryClient;
 const settled = () => waitFor(() => expect(client.isFetching()).toBe(0));
 
-/** Opens the tab. On a cluster page, `ins-1` is the member its load balancer picks. */
-async function openTab(params: typeof INSTANCE_PAGE | typeof CLUSTER_PAGE, ...fakes: FakeInstance[]) {
+/** On a cluster page, `ins-1` is the member its load balancer picks. */
+async function renderTab(params: typeof INSTANCE_PAGE | typeof CLUSTER_PAGE, ...fakes: FakeInstance[]) {
 	page.instances = fakes;
 	page.params = params;
 	page.operationsParams = {
@@ -173,6 +174,10 @@ async function openTab(params: typeof INSTANCE_PAGE | typeof CLUSTER_PAGE, ...fa
 		</QueryClientProvider>,
 	);
 	await screen.findByText('API explorer');
+}
+
+async function openTab(...tab: Parameters<typeof renderTab>) {
+	await renderTab(...tab);
 	await settled();
 }
 
@@ -188,8 +193,9 @@ const lastError = () => vi.mocked(toast.error).mock.calls.at(-1)?.[1]?.descripti
 
 beforeEach(() => {
 	writes = [];
+	ownAddressReads = [];
 	restarted = [];
-	vi.mocked(getClusterInfo).mockImplementation(async () => clusterRecord());
+	vi.spyOn(apiClient, 'get').mockImplementation(async () => ({ data: clusterRecord() }));
 	vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
 		restarted.push(new URL(instanceClient.defaults.baseURL!).hostname.split('.')[0]);
 		return { message: 'ok' };
@@ -206,71 +212,69 @@ describe('Enable CORS', () => {
 		{
 			name: "Harper's default list",
 			http: { cors: false, corsAccessList: [null] },
-			saved: { http_cors: true, http_corsAccessList: [STUDIO] },
+			saved: [STUDIO],
 		},
-		{ name: 'no list', http: { cors: false }, saved: { http_cors: true, http_corsAccessList: [STUDIO] } },
-		{ name: 'no CORS settings', http: {}, saved: { http_cors: true, http_corsAccessList: [STUDIO] } },
+		{ name: 'no list', http: { cors: false }, saved: [STUDIO] },
+		{ name: 'no CORS settings', http: {}, saved: [STUDIO] },
 		{
 			name: 'a list of real origins',
 			http: { cors: false, corsAccessList: [SHOP] },
-			saved: { http_cors: true, http_corsAccessList: [SHOP, STUDIO] },
+			saved: [SHOP, STUDIO],
 		},
 		{
 			name: 'a list of real origins, with CORS on',
 			http: { cors: true, corsAccessList: [SHOP] },
-			saved: { http_corsAccessList: [SHOP, STUDIO] },
+			saved: [SHOP, STUDIO],
 		},
 		{
 			name: 'a real origin after a null',
 			http: { cors: true, corsAccessList: [null, SHOP] },
-			saved: { http_corsAccessList: [SHOP, STUDIO] },
+			saved: [SHOP, STUDIO],
 		},
 		{
 			name: 'Studio after a null',
 			http: { cors: false, corsAccessList: [null, STUDIO] },
-			saved: { http_cors: true, http_corsAccessList: [STUDIO] },
+			saved: [STUDIO],
 		},
 		{
 			name: "the 'null' origin a sandboxed page sends",
 			http: { cors: true, corsAccessList: ['null'] },
-			saved: { http_corsAccessList: ['null', STUDIO] },
+			saved: ['null', STUDIO],
 		},
-		{ name: 'every origin', http: { cors: false, corsAccessList: ['*'] }, saved: { http_cors: true } },
+		{ name: 'every origin', http: { cors: false, corsAccessList: ['*'] } },
 		{
 			name: 'every origin after a null',
 			http: { cors: false, corsAccessList: [null, SHOP, '*'] },
-			saved: { http_cors: true },
 		},
 		{
 			name: 'an empty entry',
 			http: { cors: true, corsAccessList: ['', SHOP] },
-			saved: { http_corsAccessList: [SHOP, STUDIO] },
+			saved: [SHOP, STUDIO],
 		},
 		{
 			name: 'a wildcard that covers Studio',
 			http: { cors: false, corsAccessList: [WILDCARD] },
-			saved: { http_cors: true },
 		},
 		{
 			name: 'a wildcard Harper does not match before 5.4',
 			http: { cors: true, corsAccessList: [WILDCARD] },
 			version: '5.3.7',
-			saved: { http_corsAccessList: [WILDCARD, STUDIO] },
+			saved: [WILDCARD, STUDIO],
 		},
 		{
 			name: 'a plain string in an edited file',
 			http: { cors: true, corsAccessList: SHOP },
-			saved: { http_corsAccessList: [SHOP, STUDIO] },
+			saved: [SHOP, STUDIO],
 		},
 		{
 			name: 'a plain string that names Studio',
 			http: { cors: false, corsAccessList: STUDIO },
-			saved: { http_cors: true, http_corsAccessList: [STUDIO] },
+			saved: [STUDIO],
 		},
 	])('saves only real origins and Studio over $name', async ({ http, version, saved }) => {
 		await openTab(INSTANCE_PAGE, instance('ins-1', http, { version: version ?? '5.4.6' }));
 		await enableCORS();
-		expect(writes).toEqual([{ id: 'ins-1', ...saved }]);
+		expect(writes).toEqual([{ id: 'ins-1', http_cors: true, http_corsAccessList: saved }]);
 		expect(restarted).toEqual(['ins-1']);
 		expect(toast.success).toHaveBeenCalled();
 		expect(enableButton()).toBeNull();
@@ -296,6 +300,12 @@ describe('Enable CORS', () => {
 			older: { version: '5.4.6', reportedVersion: '5.3.7' },
 			offered: true,
 		},
+		{
+			name: 'a member whose upgrade has not reported back',
+			params: CLUSTER_PAGE,
+			older: { version: '5.4.6', reportedVersion: null },
+			offered: true,
+		},
 		{ name: 'no older member', params: CLUSTER_PAGE, older: { version: '5.4.0' }, offered: false },
 		{
 			name: 'an older one removed',
@@ -310,10 +320,13 @@ describe('Enable CORS', () => {
 		expect(enableButton() !== null).toBe(offered);
 	});
 
-	it('is not offered when the configuration has no HTTP section to read', async () => {
-		await openTab(INSTANCE_PAGE, instance('ins-1', undefined));
-		expect(enableButton()).toBeNull();
-	});
+	it.each([undefined, null, 'broken by hand'])(
+		'is not offered when the configuration has %s for its HTTP section',
+		async (http) => {
+			await openTab(INSTANCE_PAGE, instance('ins-1', http as Http));
+			expect(enableButton()).toBeNull();
+		},
+	);
 
 	it.each([
 		{ name: 'an instance page', params: INSTANCE_PAGE },
@@ -325,15 +338,18 @@ describe('Enable CORS', () => {
 		expect(find('ins-1').http).toEqual({ cors: true, corsAccessList: [SHOP, BLOG, STUDIO] });
 	});
 
-	it('saves nothing over an answer that is not a configuration', async () => {
-		await openTab(INSTANCE_PAGE, instance('ins-1', { cors: false, corsAccessList: [SHOP] }));
-		find('ins-1').http = undefined;
-		await enableCORS();
-		expect(writes).toEqual([]);
-		expect(lastError()).toBe(
-			'Checking the current configuration failed, so nothing was changed.\nThe answer has no http section.',
-		);
-	});
+	it.each([undefined, null, 'broken by hand'])(
+		'saves nothing over an answer with %s for its HTTP section',
+		async (http) => {
+			await openTab(INSTANCE_PAGE, instance('ins-1', { cors: false, corsAccessList: [SHOP] }));
+			find('ins-1').http = http as Http;
+			await enableCORS();
+			expect(writes).toEqual([]);
+			expect(lastError()).toBe(
+				'Checking the current configuration failed, so nothing was changed.\nThe answer has no http section.',
+			);
+		},
+	);
 });
 
 describe('Enable CORS on a cluster whose members differ', () => {
@@ -350,6 +366,14 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		expect(find('ins-3').http).toEqual({ cors: true, corsAccessList: [BLOG, STUDIO] });
 		expect(toast.success).toHaveBeenCalled();
 		expect(enableButton()).toBeNull();
+	});
+
+	it("leaves none of its members' configurations behind once the cluster is signed out of", async () => {
+		const http = { cors: true, corsAccessList: [SHOP] };
+		await openTab(CLUSTER_PAGE, instance('ins-1', http), instance('ins-2', http));
+		cleanup();
+		removeEntityQueries(client, 'clu-1');
+		expect(client.getQueryCache().findAll({ queryKey: ['get_configuration'] })).toEqual([]);
 	});
 
 	it('is offered when only a member the page did not reach refuses Studio', async () => {
@@ -381,7 +405,8 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		const http = { cors: true, corsAccessList: [null, WILDCARD] };
 		await openTab(CLUSTER_PAGE, instance('ins-1', http), instance('ins-2', http, { version: '5.3.7' }));
 		await enableCORS();
-		expect(writes).toEqual([{ id: 'ins-2', http_corsAccessList: [WILDCARD, STUDIO] }]);
+		expect(find('ins-1').http).toEqual(http);
+		expect(find('ins-2').http).toEqual({ cors: true, corsAccessList: [WILDCARD, STUDIO] });
 		expect(enableButton()).toBeNull();
 	});
 
@@ -392,10 +417,44 @@ describe('Enable CORS on a cluster whose members differ', () => {
 			instance('ins-2', { cors: true, corsAccessList: [null, STUDIO] }),
 		);
 		await enableCORS();
-		expect(writes).toEqual([{ id: 'ins-1', http_cors: true, http_corsAccessList: [SHOP, STUDIO] }]);
-		// An earlier save may have written it and stopped before its restart.
+		expect(writes).toEqual([
+			{ id: 'ins-2', http_cors: true },
+			{ id: 'ins-1', http_cors: true, http_corsAccessList: [SHOP, STUDIO] },
+		]);
 		expect(restarted).toEqual(['ins-2', 'ins-1']);
 		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it("keeps a refusal in the cluster's own answer while the member behind it cannot be read", async () => {
+		await openTab(
+			CLUSTER_PAGE,
+			instance('ins-1', { cors: false, corsAccessList: [STUDIO] }, {
+				ownAddressFailure: refusal('Service Unavailable', 503),
+			}),
+			instance('ins-2', { cors: true, corsAccessList: [STUDIO] }),
+		);
+		expect(enableButton()).not.toBeNull();
+	});
+
+	it("never judges a member by the cluster's own answer while it is still being read", async () => {
+		let answer = () => {};
+		const ownAddressDelay = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		await renderTab(
+			CLUSTER_PAGE,
+			instance('ins-1', { cors: true, corsAccessList: [WILDCARD] }, { ownAddressDelay }),
+			instance('ins-2', { cors: true, corsAccessList: [STUDIO] }, { version: '5.3.7' }),
+		);
+		expect(enableButton()).toBeNull();
+		answer();
+		await settled();
+		expect(enableButton()).toBeNull();
+	});
+
+	it('gives up on a member at its first gateway error, or once the page is left', async () => {
+		await openTab(CLUSTER_PAGE, instance('ins-1', { cors: true, corsAccessList: [STUDIO] }));
+		expect(ownAddressReads).toEqual([{ id: 'ins-1', signal: expect.any(AbortSignal), skipGatewayRetry: true }]);
 	});
 
 	it('saves nothing when a member cannot be read, and names it with the reason', async () => {
@@ -404,7 +463,7 @@ describe('Enable CORS on a cluster whose members differ', () => {
 			instance('ins-1', { cors: false, corsAccessList: [SHOP] }),
 			instance('ins-2', { cors: false, corsAccessList: [SHOP] }, { name: 'us-east' }),
 		);
-		find('ins-2').readFailure = new AxiosError('Network Error', AxiosError.ERR_NETWORK);
+		find('ins-2').ownAddressFailure = new AxiosError('Network Error', AxiosError.ERR_NETWORK);
 		await enableCORS();
 		expect(writes).toEqual([]);
 		expect(restarted).toEqual([]);
@@ -415,11 +474,11 @@ describe('Enable CORS on a cluster whose members differ', () => {
 	});
 
 	it("goes by the cluster's own answer when its sign-in opens no member", async () => {
-		const readFailure = refusal('Must login', 401);
+		const ownAddressFailure = refusal('Must login', 401);
 		await openTab(
 			CLUSTER_PAGE,
-			instance('ins-1', { cors: false, corsAccessList: [SHOP] }, { readFailure }),
-			instance('ins-2', { cors: false, corsAccessList: [SHOP] }, { readFailure }),
+			instance('ins-1', { cors: false, corsAccessList: [SHOP] }, { ownAddressFailure }),
+			instance('ins-2', { cors: false, corsAccessList: [SHOP] }, { ownAddressFailure }),
 		);
 		expect(toast.error).not.toHaveBeenCalled();
 		await enableCORS();
@@ -524,21 +583,27 @@ describe('the note on what the button limits', () => {
 	});
 
 	it.each([
-		{ name: 'match', other: [null], where: /to the list in Config first/ },
-		{ name: 'differ', other: [SHOP], where: /to the list in that instance's own Config first/ },
-	])("says where to add an origin when a cluster's lists $name", async ({ other, where }) => {
-		await openTab(CLUSTER_PAGE, instance('ins-1', OPEN), instance('ins-2', { cors: true, corsAccessList: other }));
+		{ page: 'an instance', params: INSTANCE_PAGE, where: /to the list in Config first/ },
+		{ page: 'a cluster', params: CLUSTER_PAGE, where: /to the list in that instance's own Config first/ },
+	])("sends an origin to the Config that saves it to one instance, on $page's page", async ({ params, where }) => {
+		await openTab(params, instance('ins-1', OPEN), instance('ins-2', OPEN));
 		expect(limited()).toBe(FASTIFY);
 		expect(screen.queryByText(where)).not.toBeNull();
 	});
 
-	it('stops the click when it would limit something the page had not said, then says it', async () => {
+	it.each([
+		{ name: 'its list changed', status: 'RUNNING', opened: [SHOP] },
+		{ name: 'it had not started', status: 'STARTING', opened: [null] },
+	])('stops a click that would limit a member the page said nothing of, when $name, then says it', async (
+		{ status, opened },
+	) => {
 		await openTab(
 			CLUSTER_PAGE,
 			instance('ins-1', { cors: true, corsAccessList: [SHOP] }),
-			instance('ins-2', { cors: true, corsAccessList: [SHOP] }),
+			instance('ins-2', { cors: true, corsAccessList: opened }, { status }),
 		);
 		expect(limited()).toBeUndefined();
+		find('ins-2').status = 'RUNNING';
 		find('ins-2').http!.corsAccessList = [null];
 
 		await enableCORS();

@@ -548,6 +548,7 @@ describe('ConfigOverviewIndex on Fabric', () => {
 	it.each([
 		{ name: 'runs a Harper that ignores it', member: { version: '5.3.7' } },
 		{ name: 'still runs one mid-upgrade', member: { version: '5.4.0-beta.4', reportedVersion: '5.3.7' } },
+		{ name: 'has not reported back from its upgrade', member: { version: '5.4.0-beta.4', reportedVersion: null } },
 		{ name: 'reports no version', member: {} },
 	])('warns about that wildcard on a cluster page while one member $name', async ({ member }) => {
 		page.params = { clusterId: 'c-1' };

@@ -14,12 +14,12 @@ import {
 	createInstanceAuthenticationTokens,
 	mintOperationTokenWithCredentials,
 } from '@/integrations/api/instance/auth/createInstanceAuthenticationTokens';
-import { getConfigurationQueryOptions } from '@/integrations/api/instance/status/getConfiguration';
+import { getConfigurationQueryOptions, readConfiguration } from '@/integrations/api/instance/status/getConfiguration';
 import { getOpenAPIQueryOptions } from '@/integrations/api/instance/status/getOpenAPI';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
@@ -27,6 +27,7 @@ import { useCallback, useMemo } from 'react';
 export function APIDocs() {
 	const { instanceId, clusterId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const operationsParams = useInstanceClientIdParams();
+	const queryClient = useQueryClient();
 	const {
 		data: configurationInfo,
 		isLoading: isLoadingConfiguration,
@@ -34,12 +35,16 @@ export function APIDocs() {
 	const { data: registrationInfo, isLoading: isLoadingRegistration } = useQuery(
 		getRegistrationInfoQueryOptions(operationsParams),
 	);
-	const { data: cluster } = useQuery(getClusterInfoQueryOptions(!instanceId && clusterId));
+	const clusterQuery = getClusterInfoQueryOptions(!instanceId && clusterId);
+	const { data: cluster } = useQuery(clusterQuery);
 	// The cluster's address answers for one member, and the others can hold different lists.
 	const members = useMemo(() => clusterRestartTargets(cluster), [cluster]);
 	const memberConfigurations = useQueries({
 		queries: members.map(({ instance, instanceClient }) => ({
-			...getConfigurationQueryOptions({ entityId: instance.id, instanceClient }),
+			// Under the cluster's id, so that its save refreshes it and its sign-out drops it.
+			queryKey: ['get_configuration', clusterId, instance.id],
+			queryFn: ({ signal }: { signal: AbortSignal }) =>
+				readConfiguration({ instanceClient, signal, skipGatewayRetry: true }),
 			// Signing in with a cluster's own password gives no access to its members one by one.
 			retry: false,
 			meta: { quietErrors: true },
@@ -75,24 +80,28 @@ export function APIDocs() {
 	// the previous Swagger integration did.
 	const { origin } = window.location;
 	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
-	const held = members.flatMap(({ instance }, i) => {
+	const answers = members.flatMap(({ instance }, i) => {
 		const configuration = memberConfigurations[i].data;
-		return configuration?.http ? [{ configuration, version: runningVersion(instance) }] : [];
+		return configuration ? [{ configuration, version: runningVersion(instance) }] : [];
 	});
-	if (held.length === 0 && configurationInfo?.http) {
-		held.push({ configuration: configurationInfo, version });
+	// One of its members gave the cluster's own answer, which one isn't known, so it stands in for any that can't be read.
+	if (configurationInfo && (members.length === 0 || memberConfigurations.some(({ isError }) => isError))) {
+		answers.push({ configuration: configurationInfo, version });
 	}
-	const corsRefusal = describeCorsRefusal(held, clusterId && !instanceId ? 'cluster' : 'instance', origin);
+	const corsRefusal = describeCorsRefusal(answers, clusterId && !instanceId ? 'cluster' : 'instance', origin);
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
-	const enableCORS = () =>
-		onConfigUpdate((configuration, instance) =>
+	const enableCORS = async () => {
+		await onConfigUpdate((configuration, instance) =>
 			enableCorsOn(
 				{ configuration, version: instance ? runningVersion(instance) : version },
 				origin,
 				corsRefusal?.limits ?? [],
 			)
 		);
+		// The save looks the cluster up again, so it can reach a member that has started since the page did.
+		void queryClient.invalidateQueries({ queryKey: clusterQuery.queryKey, exact: true });
+	};
 
 	if (isLoadingConfiguration || isLoadingRegistration || isLoadingDocs) {
 		return <Loading centered={true} text="Looking up your instance configuration, one moment." />;
