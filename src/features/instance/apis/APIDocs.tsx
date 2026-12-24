@@ -89,7 +89,9 @@ export function APIDocs() {
 		return isSuccess ? [{ configuration, version: runningVersion(instance) }] : [];
 	});
 	// One of its members gave the cluster's own answer, which one isn't known, so it stands in for any that can't be read.
-	if (configurationInfo && (members.length === 0 || memberConfigurations.some(({ isError }) => isError))) {
+	// `isError` would be off while a member that has never answered is asked again.
+	const someUnread = memberConfigurations.some(({ isFetched, isSuccess }) => isFetched && !isSuccess);
+	if (configurationInfo && (members.length === 0 || someUnread)) {
 		answers.push({ configuration: configurationInfo, version });
 	}
 	const corsRefusal = describeCorsRefusal(answers, clusterId && !instanceId ? 'cluster' : 'instance', origin, version);

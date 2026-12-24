@@ -10,7 +10,7 @@ import { restartInstance } from '@/integrations/api/instance/status/restartInsta
 import { queryErrorHandler } from '@/react-query/queryClient';
 import { removeEntityQueries } from '@/react-query/removeEntityQueries';
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -500,6 +500,18 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		await enableCORS();
 		expect(writes).toEqual([]);
 		expect(lastError()).toContain('ins-2.example.com: Must login\nins-1.example.com: Must login');
+	});
+
+	it('stays on offer while a member that has never answered is asked again', async () => {
+		const http = { cors: false, corsAccessList: [SHOP] };
+		await openTab(CLUSTER_PAGE, instance('ins-1', http, { ownAddressFailure: refusal('Must login', 401) }));
+		find('ins-1').ownAddressDelay = new Promise(() => {});
+		await act(async () => {
+			void client.invalidateQueries({ queryKey: ['get_configuration', 'clu-1', 'ins-1'] });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(client.isFetching()).toBe(1);
+		expect(enableButton()).not.toBeNull();
 	});
 
 	it("goes by the cluster's own answer once a member can no longer be read", async () => {

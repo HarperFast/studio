@@ -20,7 +20,7 @@ export interface HeldConfiguration {
 }
 
 const FASTIFY_ROUTES = 'any Fastify routes in its apps';
-// The save restarts only the HTTP workers, and the operations server reads its list when Harper starts.
+// Its server reads the list only when Harper starts.
 const OPERATIONS_API = 'its operations API (from the next full restart)';
 
 // `get_configuration` answers with the file as it stands, so an edited `http` can hold anything.
