@@ -1,7 +1,6 @@
 // Self-contained: Node runs this file by type stripping, which cannot resolve this repo's
 // extensionless imports.
-import { readFileSync, writeFileSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, brotliDecompress, constants, gunzip, gzip } from 'node:zlib';
@@ -32,6 +31,9 @@ const ALREADY_COMPRESSED = new Set([
 	'.woff2',
 ]);
 
+/** Enough to keep zlib's four threads busy without holding the whole build in memory. */
+const FILES_AT_ONCE = 4;
+
 const brotliAsync = promisify(brotliCompress);
 const unbrotliAsync = promisify(brotliDecompress);
 const gzipAsync = promisify(gzip);
@@ -51,11 +53,21 @@ const FORMATS: Format[] = [
 ];
 
 function isCopy(file: string): boolean {
-	return FORMATS.some(({ extension }) => file.endsWith(extension));
+	return FORMATS.some(({ extension }) => file.toLowerCase().endsWith(extension));
 }
 
-function wantsCopies(file: string, body: Buffer): boolean {
-	return body.length >= MIN_BYTES && !ALREADY_COMPRESSED.has(extname(file).toLowerCase());
+async function forEachWorthCopying(
+	root: string,
+	files: string[],
+	visit: (file: string, body: Buffer) => Promise<void>,
+) {
+	const queue = files.filter((file) => !isCopy(file) && !ALREADY_COMPRESSED.has(extname(file).toLowerCase())).values();
+	await Promise.all(Array.from({ length: FILES_AT_ONCE }, async () => {
+		for (const file of queue) {
+			const body = await readFile(join(root, file));
+			if (body.length >= MIN_BYTES) { await visit(file, body); }
+		}
+	}));
 }
 
 async function listFiles(root: string): Promise<string[]> {
@@ -79,18 +91,15 @@ export async function compressDirectory(root: string): Promise<Totals> {
 		);
 	}
 	const totals = emptyTotals();
-	await Promise.all(files.map(async (file) => {
-		// Reads and writes are synchronous, or every file in the build could be open at once.
-		const body = readFileSync(join(root, file));
-		if (!wantsCopies(file, body)) { return; }
+	await forEachWorthCopying(root, files, async (file, body) => {
 		totals.files++;
 		totals.originalBytes += body.length;
 		await Promise.all(FORMATS.map(async ({ extension, compress }) => {
 			const copy = await compress(body);
 			totals.copyBytes[extension] += copy.length;
-			writeFileSync(join(root, file + extension), copy);
+			await writeFile(join(root, file + extension), copy);
 		}));
-	}));
+	});
 	return totals;
 }
 
@@ -99,26 +108,22 @@ export async function findCopyProblems(root: string): Promise<{ problems: string
 	const unclaimed = new Set(files.filter(isCopy));
 	const totals = emptyTotals();
 	const problems: string[] = [];
-	await Promise.all(
-		files.filter((file) => !isCopy(file)).map(async (file) => {
-			const body = readFileSync(join(root, file));
-			if (!wantsCopies(file, body)) { return; }
-			totals.files++;
-			totals.originalBytes += body.length;
-			await Promise.all(FORMATS.map(async ({ extension, decompress }) => {
-				const name = file + extension;
-				if (!unclaimed.delete(name)) {
-					problems.push(`${name}: missing`);
-					return;
-				}
-				const copy = readFileSync(join(root, name));
-				totals.copyBytes[extension] += copy.length;
-				const decoded = await decompress(copy).catch(() => undefined);
-				if (!decoded) { problems.push(`${name}: does not decompress`); }
-				else if (!decoded.equals(body)) { problems.push(`${name}: does not match ${file}`); }
-			}));
-		}),
-	);
+	await forEachWorthCopying(root, files, async (file, body) => {
+		totals.files++;
+		totals.originalBytes += body.length;
+		await Promise.all(FORMATS.map(async ({ extension, decompress }) => {
+			const name = file + extension;
+			if (!unclaimed.delete(name)) {
+				problems.push(`${name}: missing`);
+				return;
+			}
+			const copy = await readFile(join(root, name));
+			totals.copyBytes[extension] += copy.length;
+			const decoded = await decompress(copy).catch(() => undefined);
+			if (!decoded) { problems.push(`${name}: does not decompress`); }
+			else if (!decoded.equals(body)) { problems.push(`${name}: does not match ${file}`); }
+		}));
+	});
 	for (const name of unclaimed) { problems.push(`${name}: its original is missing, or is too small to have one`); }
 	if (totals.files === 0) { problems.push('no file in it is worth compressing, so this is not a Studio build'); }
 	return { problems: problems.sort(), totals };

@@ -16,7 +16,7 @@
  */
 import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 
@@ -289,7 +289,7 @@ for (const extension of ['.br', '.gz', '.BR']) {
 const isCopy = (file) => file.endsWith('.br') || file.endsWith('.gz');
 const files = readdirSync(build, { recursive: true, withFileTypes: true })
 	.filter((entry) => entry.isFile() && !entry.name.endsWith('.map'))
-	.map((entry) => relative(build, join(entry.parentPath, entry.name)));
+	.map((entry) => relative(build, join(entry.parentPath, entry.name)).split(sep).join('/'));
 for (const [encodings, encoding, extension] of [[chrome, 'br', '.br'], ['gzip', 'gzip', '.gz'], [undefined, '-', '']]) {
 	const wrong = [];
 	let compressed = 0;

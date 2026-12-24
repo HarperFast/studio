@@ -64,6 +64,12 @@ describe('compressDirectory', () => {
 
 		await expect(compressDirectory(web)).rejects.toThrow(/already holds \.br or \.gz files[\s\S]*app\.js\.br/);
 	});
+
+	it("refuses a file of the build's own that the template would not serve, however it is spelled", async () => {
+		await writeFile(join(web, 'sample.json.GZ'), source);
+
+		await expect(compressDirectory(web)).rejects.toThrow(/sample\.json\.GZ/);
+	});
 });
 
 describe('findCopyProblems', () => {

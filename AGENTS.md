@@ -320,9 +320,10 @@ hashed asset served `immutable`. The extra `stat` (on top of `send`'s own) is th
 of owning the fallback.
 
 `preCompressed: true` makes `reply.sendFile` send a file's `.br` or `.gz` sibling to a client that
-accepts it. The route refuses a request for a copy by its own name: that would go out as compressed bytes
-with no `content-encoding`. A change to this file reaches a CM only when its workers restart, which a push
-doesn't do — see "The manual restart" in `.github/deploying.md`.
+accepts it. A file with no copy costs up to three failed lookups first. The route refuses a request for a
+copy by its own name: that would go out as compressed bytes with no `content-encoding`. A change to this
+file reaches a CM only when its workers restart, which a push doesn't do — see "The manual restart" in
+`.github/deploying.md`.
 
 `verify-static.mjs` next to the template pins all of it against a real, compressed build behind
 Harper's own not-found handler, including assets that land after boot. Run it after touching this file or
