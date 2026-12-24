@@ -539,6 +539,35 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		answer();
 		await settled();
 		expect(find('ins-2').http).toEqual({ cors: true, corsAccessList: [BLOG, STUDIO] });
+		expect(client.getQueryData(['get_configuration', 'clu-1', 'ins-2'])).toMatchObject({ http: find('ins-2').http });
+		expect(enableButton()).toBeNull();
+	});
+
+	it("is not brought back by a member's first read that starts during the save and outlasts it", async () => {
+		const http = { cors: false, corsAccessList: [SHOP] };
+		await openTab(
+			CLUSTER_PAGE,
+			instance('ins-1', http, { ownAddressFailure: refusal('Must login', 401) }),
+			instance('ins-2', http),
+		);
+		delete find('ins-1').ownAddressFailure;
+		let answer = () => {};
+		// While `ins-2` restarts, the window regains focus.
+		vi.mocked(restartInstance).mockImplementationOnce(async () => {
+			find('ins-1').ownAddressDelay = new Promise((resolve) => {
+				answer = resolve;
+			});
+			void client.refetchQueries({ queryKey: ['get_configuration', 'clu-1', 'ins-1'] });
+			delete find('ins-1').ownAddressDelay;
+			return { message: 'ok' };
+		});
+		fireEvent.click(enableButton()!);
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByText('Enabling CORS...')).toBeNull());
+		answer();
+		await settled();
+		expect(find('ins-1').http).toEqual({ cors: true, corsAccessList: [SHOP, STUDIO] });
+		expect(client.getQueryData(['get_configuration', 'clu-1', 'ins-1'])).toMatchObject({ http: find('ins-1').http });
 		expect(enableButton()).toBeNull();
 	});
 

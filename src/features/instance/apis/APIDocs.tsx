@@ -19,7 +19,7 @@ import { getOpenAPIQueryOptions } from '@/integrations/api/instance/status/getOp
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type Query, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
@@ -37,14 +37,14 @@ export function APIDocs() {
 	);
 	const clusterQuery = getClusterInfoQueryOptions(!instanceId && clusterId);
 	const { data: cluster } = useQuery(clusterQuery);
-	const members = useMemo(() => clusterRestartTargets(cluster), [cluster]);
+	const members = useMemo(() => clusterRestartTargets(cluster).map(({ instance }) => instance), [cluster]);
 	const memberConfigurations = useQueries({
-		queries: members.map(({ instance }, i) => ({
+		queries: members.map(instance => ({
 			// Under the cluster's id, so that its save refreshes it and its sign-out drops it.
 			queryKey: ['get_configuration', clusterId, instance.id],
 			queryFn: async ({ signal }: { signal: AbortSignal }) => {
 				// A client keeps the password it was made with, and another tab may have signed out since.
-				const { instanceClient } = clusterRestartTargets(cluster)[i];
+				const [{ instanceClient }] = clusterRestartTargets(cluster && { ...cluster, instances: [instance] });
 				const { http, operationsApi } = await readConfiguration({ instanceClient, signal, skipGatewayRetry: true });
 				// Not the rest, which can hold provider keys.
 				return { http, operationsApi };
@@ -84,7 +84,7 @@ export function APIDocs() {
 	// the previous Swagger integration did.
 	const { origin } = window.location;
 	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
-	const answers: HeldConfiguration[] = members.flatMap(({ instance }, i) => {
+	const answers: HeldConfiguration[] = members.flatMap((instance, i) => {
 		// A failed read keeps the last answer as its data.
 		const { data: configuration, isSuccess } = memberConfigurations[i];
 		return isSuccess ? [{ configuration, version: runningVersion(instance) }] : [];
@@ -99,8 +99,6 @@ export function APIDocs() {
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
 	const enableCORS = async () => {
-		// A first read still on its way could land after the save, with what the member held before it.
-		void queryClient.cancelQueries({ queryKey: ['get_configuration', operationsParams.entityId] });
 		await onConfigUpdate((configuration, instance) =>
 			enableCorsOn(
 				{ configuration, version: instance ? runningVersion(instance) : version },
@@ -108,6 +106,13 @@ export function APIDocs() {
 				corsRefusal?.limits ?? [],
 			)
 		);
+		// The save's own refresh waits for a first read still on its way, which can hold what was there before the save.
+		const neverAnswered = {
+			queryKey: ['get_configuration', operationsParams.entityId],
+			predicate: ({ state }: Query) => state.data === undefined,
+		};
+		await queryClient.cancelQueries(neverAnswered);
+		void queryClient.invalidateQueries(neverAnswered);
 		// The save looks the cluster up again, so it can reach a member that has started since the page did.
 		void queryClient.invalidateQueries({ queryKey: clusterQuery.queryKey, exact: true });
 	};
