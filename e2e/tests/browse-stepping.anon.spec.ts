@@ -1,10 +1,9 @@
-import { expect, type Page, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { expect, test } from '@playwright/test';
+import { cell, clusterPath, connectToCluster, mockSignedInStudio, sent } from './mockStudio';
 import { productsTable, tablesInHarper, threePagesOfProducts } from './mockTables';
 import { chunkLoads, monacoEditor, replaceEditorText } from './monaco';
 
 const productsPath = `${clusterPath}/databases/shop/products`;
-const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
 const threePages = () => tablesInHarper({ shop: { products: productsTable(threePagesOfProducts()) } });
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
@@ -34,7 +33,7 @@ test('an unsaved edit is dropped only when the user says so, and Delete Record d
 	await expect(page.getByText('Record deleted successfully')).toBeVisible();
 	await expect(cell(page, 'prod-22')).toBeVisible();
 	await expect(cell(page, 'prod-21')).toHaveCount(0);
-	expect(operations.filter(({ operation }) => /^(insert|update|put|delete)$/.test(operation))).toEqual([
+	expect(sent(operations, 'insert', 'update', 'put', 'delete')).toEqual([
 		{ operation: 'delete', database: 'shop', table: 'products', hash_values: ['prod-21'] },
 	]);
 });

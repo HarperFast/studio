@@ -1,13 +1,11 @@
 import { expect, type Page, test } from '@playwright/test';
 import { mockClusterHosts } from './mockClusterHosts';
-import { clusterPath, connectToCluster, mockSignedInStudio, type Operation } from './mockStudio';
+import { cell, clusterPath, connectToCluster, mockSignedInStudio, sent } from './mockStudio';
 import { productsTable, tablesInHarper } from './mockTables';
 import { chunkLoads, monacoEditor, replaceEditorText } from './monaco';
 
-const sent = (operations: Operation[], name: string) => operations.filter(({ operation }) => operation === name);
-
 async function openRecord(page: Page, text: string) {
-	await page.getByRole('cell', { name: text, exact: true }).click();
+	await cell(page, text).click();
 	const dialog = page.getByRole('dialog', { name: 'Edit Record' });
 	const editor = monacoEditor(dialog);
 	await expect(editor).toContainText(`"${text}"`, chunkLoads);

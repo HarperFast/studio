@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { applicationsOnDisk, openFile, treeRow } from './mockApplications';
-import { clusterPath, connectToCluster, mockSignedInStudio, type Operation } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, sent, toast } from './mockStudio';
 import { replaceEditorText } from './monaco';
 
 const helpers = 'export const helper = 1;\n';
@@ -13,7 +13,6 @@ const pickFromRow = async (page: Page, name: string, item: string) => {
 	await treeRow(page, name).click({ button: 'right' });
 	await page.getByRole('menuitem', { name: item }).click();
 };
-const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
 const written = (file: string, text: string) => ({
 	operation: 'set_component_file',
 	project: 'shop',
@@ -23,8 +22,7 @@ const written = (file: string, text: string) => ({
 	replicated: true,
 });
 const helpersDropped = { operation: 'drop_component', project: 'shop', file: 'helpers.js', replicated: true };
-const changes = (operations: Operation[]) =>
-	operations.filter(({ operation }) => ['set_component_file', 'drop_component'].includes(operation));
+const changes = (operations: Operation[]) => sent(operations, 'set_component_file', 'drop_component');
 
 test('renames a file only once its copy is written, and brings its unsaved edit along', async ({ page }) => {
 	const disk = shop();

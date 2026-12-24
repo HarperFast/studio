@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { applicationsOnDisk, openFile, treeRow } from './mockApplications';
-import { connectToCluster, mockSignedInStudio, type Operation } from './mockStudio';
+import { connectToCluster, mockSignedInStudio, sent, toast } from './mockStudio';
 import { chunkLoads, replaceEditorText } from './monaco';
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
@@ -9,7 +9,6 @@ const pick = async (page: Page, menu: RegExp, item: string) => {
 	await page.getByRole('button', { name: menu }).click();
 	await page.getByRole('menuitem', { name: item }).click();
 };
-const sent = (operations: Operation[], name: string) => operations.filter(({ operation }) => operation === name);
 
 test('keeps an edit whose save was refused, then saves it and restarts to apply it', async ({ page }) => {
 	// No line break to save: the config's browser reports Windows, where Studio can turn \n into \r\n.
@@ -31,7 +30,7 @@ test('keeps an edit whose save was refused, then saves it and restarts to apply 
 	await expect(treeRow(page, 'resources.js*')).toBeVisible();
 	disk.readOnly = true;
 	await page.keyboard.press('Control+s');
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'permission denied' })).toBeVisible();
+	await expect(toast(page, 'permission denied')).toBeVisible();
 	await expect(treeRow(page, 'resources.js*')).toBeVisible();
 
 	disk.readOnly = false;
@@ -41,7 +40,7 @@ test('keeps an edit whose save was refused, then saves it and restarts to apply 
 	expect(sent(operations, 'set_component_file')).toEqual([save, save]);
 
 	await pick(page, /^Application$/, 'Restart');
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Restarting' })).toBeVisible();
+	await expect(toast(page, 'Restarting')).toBeVisible();
 	// The toast goes up before the request goes out.
 	await expect.poll(() => sent(operations, 'restart_service')).toEqual([{
 		operation: 'restart_service',

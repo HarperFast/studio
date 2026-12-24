@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { applicationsOnDisk, treeRow } from './mockApplications';
-import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, readOperation } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, readOperation, toast } from './mockStudio';
 
 const reference = '@acme/storefront@1.2.0';
 const failedId = '3f6f0c1e-7a52-4b0e-9d57-0c8e5f2a1b63';
@@ -60,8 +60,7 @@ test('a package that fails to import says why on its form, and imports from ther
 
 	published = true;
 	await submit.click();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'storefront deployed and healthy' }))
-		.toBeVisible();
+	await expect(toast(page, 'storefront deployed and healthy')).toBeVisible();
 	await expect(page.getByText('Imported applications are read-only')).toBeVisible();
 	const deploy = {
 		operation: 'deploy_component',

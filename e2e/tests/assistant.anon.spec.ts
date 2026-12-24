@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { applicationsOnDisk, treeRow } from './mockApplications';
 import { account, currentUser } from './mockCentralManager';
-import { clusterPath, connectToCluster, mockSignedInStudio, organization } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, organization, sent } from './mockStudio';
 import { chunkLoads } from './monaco';
 
-/** One turn of the assistant, as central manager streams it: what it says, and the file it asks to write. */
+/** What central manager streams for one turn of the assistant. */
 function turn(text: string, write?: { toolCallId: string; input: object }) {
 	const tool = { toolCallId: write?.toolCallId, toolName: 'setComponentFile' };
 	const parts: object[] = [
@@ -29,7 +29,7 @@ test('the assistant writes a file only once it is approved, and is told when it 
 		page,
 		applicationsOnDisk({ 'shop/resources.js': 'export const version = 1;\n' }).answers,
 	);
-	const writes = () => operations.filter(({ operation }) => operation === 'set_component_file');
+	const writes = () => sent(operations, 'set_component_file');
 	const turns = [
 		turn('I will add greeting.js.', {
 			toolCallId: 'call-1',
@@ -41,8 +41,8 @@ test('the assistant writes a file only once it is approved, and is told when it 
 		}),
 		turn('It is written down.'),
 	];
-	const sent: { messages: { parts: object[] }[] }[] = [];
-	const toldAfter = (index: number) => sent[index].messages.at(-1)!.parts.at(-1);
+	const asked: { messages: { parts: object[] }[] }[] = [];
+	const toldAfter = (index: number) => asked[index].messages.at(-1)!.parts.at(-1);
 	// Only an organization's admin gets the assistant.
 	await page.route('**/User/current', route => route.fulfill(currentUser(account)));
 	// Left to the fixture's 404, this would put an error toast over the assistant.
@@ -54,8 +54,8 @@ test('the assistant writes a file only once it is approved, and is told when it 
 		if (route.request().method() === 'GET') {
 			return route.fulfill({ json: [] });
 		}
-		sent.push(route.request().postDataJSON());
-		await route.fulfill({ contentType: 'text/event-stream', body: turns[sent.length - 1] });
+		asked.push(route.request().postDataJSON());
+		await route.fulfill({ contentType: 'text/event-stream', body: turns[asked.length - 1] });
 	});
 	// The bubble that opens the assistant has no name to find it by, so it starts out open, as after a reload.
 	await page.addInitScript(() => sessionStorage.setItem('ApplicationChatOpen', 'true'));
@@ -66,7 +66,7 @@ test('the assistant writes a file only once it is approved, and is told when it 
 	await message.press('Enter');
 	await expect(page.getByText('Awaiting Approval...')).toBeVisible();
 	await expect(page.getByText('shop/greeting.js')).toBeVisible();
-	expect(sent[0]).toMatchObject({
+	expect(asked[0]).toMatchObject({
 		orgId: organization.id,
 		messages: [{ role: 'user', parts: [{ type: 'text', text: 'Add a greeting' }] }],
 	});

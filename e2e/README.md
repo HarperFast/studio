@@ -145,7 +145,7 @@ Naming drives which project runs a spec: `*.anon.spec.ts` = no session,
 - **Sign-in, sign-up and forgot-password render every submit failure inline**
   (`p[role="alert"][data-slot="form-message"]`). Don't write a case that expects forgot-password to
   reveal whether an account exists — that page deliberately answers the same way either way. Errors
-  elsewhere are Sonner toasts (`[data-sonner-toast]`).
+  elsewhere are Sonner toasts, which `toast(page, text)` in `mockStudio.ts` finds.
 - **Mock the API with `mockStudio.ts`** unless the flow needs the real one. `mockSignedInStudio` answers
   central manager for the owner of one organization with one running cluster.
   `connectToCluster(page, answers)` answers that cluster's operations, records as CBOR like the real

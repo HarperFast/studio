@@ -1,6 +1,15 @@
 import { expect, type Page, test } from '@playwright/test';
 import { constants, createDecipheriv, createHash, generateKeyPairSync, privateDecrypt } from 'node:crypto';
-import { cluster, clusterPath, connectToCluster, mockSignedInStudio, type Operation, Refusal } from './mockStudio';
+import {
+	cell,
+	cluster,
+	clusterPath,
+	connectToCluster,
+	mockSignedInStudio,
+	type Operation,
+	Refusal,
+	sent,
+} from './mockStudio';
 
 type ClusterKey = ReturnType<typeof clusterKey>;
 
@@ -86,9 +95,6 @@ function secretStore(key: ClusterKey, stored: StoredSecret[] = []) {
 async function answerKeyReads(page: Page, answer: () => { status?: number; json: unknown }) {
 	await page.route('**/ClusterSecrets', route => route.fulfill(answer()));
 }
-
-const sent = (operations: Operation[], name: string) => operations.filter(({ operation }) => operation === name);
-const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
 
 async function addSecret(page: Page, key: string, value: string) {
 	await page.getByRole('button', { name: 'Add', exact: true }).click();

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { currentUser, member } from './mockCentralManager';
 import { mockClusterHosts } from './mockClusterHosts';
-import { clusterPath, mockSignedInStudio } from './mockStudio';
+import { clusterPath, mockSignedInStudio, toast } from './mockStudio';
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
 
@@ -15,7 +15,7 @@ test("a member who can't use Fabric Connect signs in with the cluster's own pass
 	await page.getByLabel('Username').fill('casey');
 	await page.getByLabel('Password', { exact: true }).fill('wrong-password');
 	await page.getByRole('button', { name: 'Sign In' }).click();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Login failed' })).toBeVisible();
+	await expect(toast(page, 'Login failed')).toBeVisible();
 
 	await page.getByLabel('Password', { exact: true }).fill('fixture-password');
 	await page.getByRole('button', { name: 'Sign In' }).click();

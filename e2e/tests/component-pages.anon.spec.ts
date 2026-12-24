@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, sent, toast } from './mockStudio';
 
 // Wide enough for the section bar to list every page rather than fold into a menu.
 test.use({ viewport: { width: 1920, height: 1080 } });
@@ -46,7 +46,7 @@ test("a plugin's page opens from the section bar, and runs its action only once 
 			return { message: 'Purged 97 entries' };
 		},
 	});
-	const purges = () => operations.filter(({ operation }) => operation === 'purge_cache');
+	const purges = () => sent(operations, 'purge_cache');
 
 	await page.goto(`${clusterPath}/databases`);
 	await page.getByRole('navigation', { name: 'Studio sections' }).getByRole('link', { name: 'Cache' }).click();
@@ -63,7 +63,7 @@ test("a plugin's page opens from the section bar, and runs its action only once 
 
 	await page.getByRole('button', { name: 'Purge products' }).click();
 	await dialog.getByRole('button', { name: 'Purge products' }).click();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Purged the products tag' })).toBeVisible();
+	await expect(toast(page, 'Purged the products tag')).toBeVisible();
 	await expect(page.getByText('31', { exact: true })).toBeVisible();
 	expect(purges()).toEqual([{ operation: 'purge_cache', tag: 'products' }]);
 });

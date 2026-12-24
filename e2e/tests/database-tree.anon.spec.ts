@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { cell, clusterPath, connectToCluster, mockSignedInStudio, sent } from './mockStudio';
 import { productsTable, tablesInHarper } from './mockTables';
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
@@ -18,9 +18,9 @@ test('dropping a table from its menu in the tree leaves the open table alone', a
 	await expect(page.getByText('Table hats dropped successfully')).toBeVisible();
 	await expect(tree.getByRole('button', { name: 'products' })).toBeVisible();
 	await expect(tree.getByRole('button', { name: 'hats' })).toHaveCount(0);
-	expect(operations.filter(({ operation }) => operation === 'drop_table')).toEqual([
+	expect(sent(operations, 'drop_table')).toEqual([
 		{ operation: 'drop_table', database: 'shop', table: 'hats', replicated: true },
 	]);
 	await expect(page).toHaveURL(/databases\/shop\/products$/);
-	await expect(page.getByRole('cell', { name: 'Anvil', exact: true })).toBeVisible();
+	await expect(cell(page, 'Anvil')).toBeVisible();
 });

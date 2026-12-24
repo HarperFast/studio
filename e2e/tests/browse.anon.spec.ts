@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio, type Operation, Refusal } from './mockStudio';
+import { cell, clusterPath, connectToCluster, mockSignedInStudio, Refusal, sent } from './mockStudio';
 import { productsTable, type Row, tablesInHarper, threePagesOfProducts } from './mockTables';
-import { monacoEditor, replaceEditorText } from './monaco';
+import { chunkLoads, monacoEditor, replaceEditorText } from './monaco';
 
 const anvil = { id: 'prod-01', name: 'Anvil', stock: 3, note: 'Heavy' };
 const bellows = { id: 'prod-02', name: 'Bellows', stock: 12 };
@@ -10,14 +10,12 @@ const drill = { id: 'prod-04', name: 'Drill', stock: 9 };
 
 const productsPath = `${clusterPath}/databases/shop/products`;
 const shopWith = (products: Row[]) => tablesInHarper({ shop: { products: productsTable(products) } });
-const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
-const sent = (operations: Operation[], name: string) => operations.filter(({ operation }) => operation === name);
 
 async function editAnvil(page: Page, text: string) {
 	await cell(page, 'Anvil').click();
 	const dialog = page.getByRole('dialog', { name: 'Edit Record' });
 	const editor = monacoEditor(dialog);
-	await expect(editor).toContainText('Heavy');
+	await expect(editor).toContainText('Heavy', chunkLoads);
 	await replaceEditorText(editor, text);
 	await dialog.getByRole('button', { name: 'Save Changes' }).click();
 	return dialog;
@@ -75,7 +73,7 @@ test('an edit that would lose the record is refused and nothing is sent', async 
 	await dialog.getByRole('button', { name: 'Save Changes' }).click();
 	await expect(page.getByText("This record's id is missing from the save")).toBeVisible();
 	await expect(dialog).toBeVisible();
-	expect([...sent(operations, 'update'), ...sent(operations, 'put')]).toEqual([]);
+	expect(sent(operations, 'update', 'put')).toEqual([]);
 });
 
 test('adding records keeps the dialog open to name the ones Harper skipped', async ({ page }) => {

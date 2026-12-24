@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { cluster, clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { cluster, clusterPath, connectToCluster, mockSignedInStudio, sent } from './mockStudio';
 import { monacoEditor, replaceEditorText } from './monaco';
 
 const restAPI = 'https://clu-fixture.example.test/';
@@ -49,7 +49,6 @@ function apiDocument(server: string) {
 	};
 }
 
-/** `server` is the address Harper names in its API document. */
 async function connect(page: Page, server = restAPI, answers: Parameters<typeof connectToCluster>[1] = {}) {
 	const instances = cluster.instances.map(instance => ({ ...instance, instanceFqdn: 'ins-one.example.test' }));
 	await page.route(
@@ -89,8 +88,7 @@ test('an authorized request reaches the REST API with its token, path and body, 
 	});
 	const operations = await connect(page);
 	await authorize(page);
-	expect(operations.filter(({ operation }) => operation === 'create_authentication_tokens'))
-		.toEqual([{ operation: 'create_authentication_tokens' }]);
+	expect(sent(operations, 'create_authentication_tokens')).toEqual([{ operation: 'create_authentication_tokens' }]);
 
 	await page.getByRole('button', { name: 'put', exact: true }).click();
 	await page.getByRole('tab', { name: 'Try it out' }).click();
@@ -167,7 +165,7 @@ test('Enable CORS adds Studio to the origins an instance allows, and keeps the o
 		await expect(blocked).toBeHidden({ timeout: 1_000 });
 	}).toPass();
 	await expect(page.getByRole('heading', { name: 'Harper HTTP REST interface' })).toBeVisible();
-	expect(operations.filter(({ operation }) => ['set_configuration', 'restart_service'].includes(operation))).toEqual([
+	expect(sent(operations, 'set_configuration', 'restart_service')).toEqual([
 		{ operation: 'set_configuration', http_corsAccessList: ['https://shop.example.test', studio] },
 		{ operation: 'restart_service', service: 'http', replicated: false },
 	]);

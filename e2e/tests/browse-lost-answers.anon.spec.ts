@@ -1,22 +1,22 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
+	cell,
 	clusterPath,
 	connectToCluster,
 	mockSignedInStudio,
 	type Operation,
 	readOperation,
 	Refusal,
+	sent,
+	toast,
 } from './mockStudio';
 import { productsTable, tablesInHarper } from './mockTables';
 import { chunkLoads, monacoEditor, replaceEditorText } from './monaco';
 
 const anvil = () => ({ id: 'prod-01', name: 'Anvil', stock: 3, note: 'Heavy' });
 const productsPath = `${clusterPath}/databases/shop/products`;
-const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
-const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
-const sent = (operations: Operation[], name: string) => operations.filter(({ operation }) => operation === name);
 
-/** `take` does what Harper does with the operation named `lost`, whose answer never arrives: the connection drops. */
+/** `take` does what Harper does with the operation before the connection drops. */
 async function loseAnswerTo(
 	page: Page,
 	operations: Operation[],
@@ -101,7 +101,6 @@ test('a new record whose answer is lost is sent once, and shows up in the table 
 	await page.goto(productsPath);
 	await page.getByRole('button', { name: 'Add New Record(s)' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Add New products' });
-	await expect(monacoEditor(dialog)).toBeVisible(chunkLoads);
 	await replaceEditorText(monacoEditor(dialog), '{ "name": "Dowel", "stock": 1 }');
 	await dialog.getByRole('button', { name: 'Save Changes' }).click();
 

@@ -1,8 +1,6 @@
-import { expect, type Page, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { expect, test } from '@playwright/test';
+import { cell, clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
 import { productsTable, tablesInHarper, threePagesOfProducts } from './mockTables';
-
-const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
 

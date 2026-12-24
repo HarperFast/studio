@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { applicationsOnDisk } from './mockApplications';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, sent } from './mockStudio';
 import { tablesInHarper } from './mockTables';
 import { chunkLoads } from './monaco';
 
@@ -56,7 +56,7 @@ test("a relationship added in a table's schema is saved into its file, and the t
 	await page.goto(`${clusterPath}/databases/shop/products`);
 	await expect(page.getByRole('row', { name: /Anvil/ }).getByRole('link', { name: 'acme' })).toBeVisible();
 	await expect(header('brand')).toBeVisible();
-	expect(operations.filter(({ operation }) => operation === 'set_component_file')).toEqual([{
+	expect(sent(operations, 'set_component_file')).toEqual([{
 		operation: 'set_component_file',
 		project: 'shop',
 		file: 'schema.graphql',

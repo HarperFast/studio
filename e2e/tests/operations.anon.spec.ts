@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, sent } from './mockStudio';
 import { monacoEditor, replaceEditorText } from './monaco';
 
 test('a write asks first, and is sent once, only when it is confirmed', async ({ page }) => {
@@ -26,5 +26,5 @@ test('a write asks first, and is sent once, only when it is confirmed', async ({
 
 	await expect(page.getByRole('region', { name: 'Result of delete' }))
 		.toContainText('1 of 1 record successfully deleted');
-	expect(operations.filter(({ operation }) => operation === 'delete')).toEqual([write]);
+	expect(sent(operations, 'delete')).toEqual([write]);
 });

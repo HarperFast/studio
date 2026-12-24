@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { refusal } from './mockCentralManager';
 import { mockClusterHosts } from './mockClusterHosts';
-import { clusterPath, mockSignedInStudio } from './mockStudio';
+import { clusterPath, mockSignedInStudio, toast } from './mockStudio';
 
 async function openTerminate(page: Page, answer: () => { status?: number; json?: unknown }) {
 	await page.route(
@@ -37,7 +37,7 @@ test('terminating a cluster waits for its exact name, then leaves it on the list
 	await name.fill('Production');
 	await terminate.click();
 
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Cluster termination started.' })).toBeVisible();
+	await expect(toast(page, 'Cluster termination started.')).toBeVisible();
 	await expect(page.getByRole('link', { name: 'View progress for Production' })).toBeVisible();
 	await expect(page.getByText('Terminating', { exact: true })).toBeVisible();
 	expect(deletes).toBe(1);
@@ -52,7 +52,7 @@ test('a refused termination says why, and leaves the cluster open and signed in'
 	await name.fill('Production');
 	await terminate.click();
 
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: reason })).toBeVisible();
+	await expect(toast(page, reason)).toBeVisible();
 	// Offered only while signed in, and out of reach until the dialog has closed.
 	await expect(page.getByRole('link', { name: 'Enter cluster' })).toBeVisible();
 	expect(server.sentFor('logout')).toEqual([]);
