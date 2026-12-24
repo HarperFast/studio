@@ -54,7 +54,7 @@ jobs:
       - name: Build
         run: pnpm build
 
-  # Coverage slows the tests and is only reported, never checked, so Verify PR runs without it.
+  # Coverage slows the tests and has no threshold to meet, so Verify PR runs without it.
   coverage:
     name: Report Coverage
     runs-on: ubuntu-latest
