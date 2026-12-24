@@ -1,10 +1,12 @@
 import { SubNavItem, SubNavRail } from '@/components/SubNavRail';
+import { scheduledScalingEnabled } from '@/config/constants';
 import { hasStaffPermission, useCloudAuth } from '@/hooks/useAuth';
 import { LocalUser, StaffPermission, User } from '@/integrations/api/api.patch';
 import { Outlet, useLocation } from '@tanstack/react-router';
 import {
 	BellIcon,
 	BotIcon,
+	CalendarClockIcon,
 	CreditCardIcon,
 	GlobeIcon,
 	KeyRoundIcon,
@@ -59,6 +61,16 @@ const items: Array<
 	// Credit codes need billing:read and voucher codes grant:read; every staff role holding one holds both.
 	{ to: '/admin/promo-codes', label: 'Promo Codes', icon: TicketIcon, permission: 'grant:read' },
 	{ to: '/admin/regions', label: 'Regions', icon: GlobeIcon, permission: 'region:read' },
+	// Read-only, so reading clusters is enough; only with the flag, since the list route is not released.
+	...(scheduledScalingEnabled
+		? [{
+			to: '/admin/scheduled-scaling',
+			label: 'Scheduled scaling',
+			icon: CalendarClockIcon,
+			permission: 'cluster:read' as const,
+			needsPermissionsField: true,
+		}]
+		: []),
 	// Gated on deactivation's permission, which keeps the page fabric_admin-only; the details lookup needs both reads.
 	{
 		to: '/admin/users',

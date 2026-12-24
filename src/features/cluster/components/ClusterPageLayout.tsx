@@ -1,6 +1,7 @@
 import { SectionRail } from '@/components/SectionRail';
 import type { SubNavItem } from '@/components/SubNavRail';
 import { isDeletedCluster } from '@/config/clusterStatuses';
+import { scheduledScalingEnabled } from '@/config/constants';
 import { ClusterExpiryBanner } from '@/features/cluster/components/ClusterExpiryBanner';
 import { ClusterWorkflowNotice } from '@/features/cluster/components/ClusterWorkflowNotice';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
@@ -10,6 +11,7 @@ import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useParams } from '@tanstack/react-router';
 import {
+	CalendarClockIcon,
 	ChartColumnIncreasing,
 	GaugeIcon,
 	GlobeIcon,
@@ -56,6 +58,8 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 			icon: GaugeIcon,
 			exact: true,
 		},
+		scheduledScalingEnabled && view && live && !selfManaged
+		&& { to: `${base}/scheduled-scaling`, label: 'Scheduled scaling', icon: CalendarClockIcon },
 		update && live && !selfManaged && { to: `${base}/edit/version`, label: 'Version', icon: TagIcon, exact: true },
 		update && live && !selfManaged && { to: `${base}/domains`, label: 'Domains', icon: GlobeIcon },
 		update && live && !selfManaged && { to: `${base}/record-locks`, label: 'Record Locks', icon: LockIcon },

@@ -122,6 +122,18 @@ describe('breadcrumbTrail', () => {
 	it('names the MCP page as its menu entry does', () => {
 		expect(labels('/config/mcp', undefined, {}, NAMES)).toEqual(['Config', 'MCP Server']);
 	});
+
+	it('names Scheduled scaling as its menu entries do', () => {
+		expect(
+			labels(
+				`/${ORG}/${CLU}/scheduled-scaling`,
+				'/$organizationId/$clusterId/scheduled-scaling',
+				{ organizationId: ORG, clusterId: CLU },
+				NAMES,
+			),
+		).toEqual(['Acme', 'prod', 'Scheduled scaling']);
+		expect(labels('/admin/scheduled-scaling', undefined, {}, NAMES)).toEqual(['Admin', 'Scheduled scaling']);
+	});
 });
 
 describe('paramSegments', () => {

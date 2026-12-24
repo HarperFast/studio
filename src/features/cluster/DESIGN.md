@@ -360,3 +360,39 @@ wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchS
 offers only values that should pass; central manager decides again when the update starts. **Change both together.**
 At 1 Studio sends no `batchSize` ([`batchSizeField`](updateBatchSize.ts)), so a central manager that predates the
 field, which strips it, runs the same update it was asked for.
+
+## Scheduled scaling: the read decides, and a lost answer is confirmed only by what was sent
+
+Everything under [`scheduledScaling/`](scheduledScaling/) is behind `scheduledScalingEnabled` and talks to unreleased
+control plane routes whose paths and field names live only in
+[`scaleSchedule.ts`](../../integrations/api/cluster/scaleSchedule.ts), which parses the wire body into the model the
+rest of Studio reads and fails closed on a body it can't read (an error state, never "no schedule").
+
+- **The read decides.** Status, problems (`attention`) and which buttons exist (`actions`) are rendered as read: a
+  button shows only when the read allows it and the user may update the cluster. Studio computes display times, with
+  the lead, notice and gap taken only from `limits`, plan rates from `clusterTotalPrice` (the cluster editor's own calculation),
+  and one banner the spec asks for, when the capacity time passes before the scale-up is applied
+  (`capacityLateText`), which `ScheduleView` shows while the scale-up waits or runs and never once it is applied.
+- **A wall time names one instant, or none.** The draft's zone is the device's, fixed when the page opens.
+  `resolveWallTime` keeps only candidates that read back as the same wall time, so a skipped time is rejected and a
+  repeated one asks which occurrence (`OccurrenceChoice`) rather than shifting. An edit that leaves a time alone sends
+  the saved instant itself (`buildScheduleWrite`).
+- **A write that lost its answer is confirmed only by a read holding exactly what it sent** (`settleScheduleWrite`,
+  `scheduleHolds`), never by a moved revision or a schedule merely existing: those may be someone else's save. A
+  create counts only as a new schedule, and a write answered with a body Studio can't read counts as a lost answer. A read
+  still at the base offers a retry, which is safe because every write is conditional (`revision` on PATCH and DELETE,
+  one schedule per cluster on POST), so a late first attempt turns the retry into a refusal, not a second write.
+- **A read never resets a draft, and a draft never writes over what moved.** The form takes its defaults once; a
+  stale revision, a resized cluster or both re-base only what the person left untouched (`rebaseDraft`, which pairs
+  targets by region, since a resize can add or drop one), list what changed, and untick the acknowledgement. The
+  pre-save read re-reads the cluster, and a create sends the rows the person reviewed as its `baseline`, so a resize
+  after that is refused (`capacity-changed`) rather than written over, and reviewed the same way. A confirmation dialog
+  acts on the schedule it showed (`useConfirmedSnapshot`).
+- **A schedule is its `id` and `createdAt`** (`sameSchedule`): the id is the cluster's, so a replacement keeps it.
+  Reads are still ordered by `revision` (`cachedIsNewer`), which the control plane counts across replacements.
+- **An unfinished schedule holds the cluster's size, and the control plane is the guard.** The cluster editor
+  (`useScheduleSizeLock`) makes capacity read-only, says what the schedule still lets the person change, from its
+  `actions` rather than its status (`sizeLockOf`), and refuses to send plans other than the ones the cluster runs
+  (`sameCapacity`), checked where every save sends, since the billing step sends too. A `scale-schedule-active`
+  refusal reads the same until the schedule read answers a request made after it (`answerAskedAt`). A read that has
+  shown no schedule (failed, or refused with a 401/403/404) locks nothing: the control plane still refuses.
