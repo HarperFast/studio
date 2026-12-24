@@ -30,9 +30,10 @@ import {
 	useAddUserToOrganizationRole,
 } from '@/features/organization/mutations/addUserToOrganizationRole';
 import { useInviteUserToOrganizationRole } from '@/features/organization/mutations/inviteUserToOrganizationRole';
+import { memberRemovalMutationKey } from '@/features/organization/mutations/roleMembershipMutationKeys';
 import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { AxiosError } from 'axios';
 import { MailWarningIcon, Save } from 'lucide-react';
@@ -67,6 +68,7 @@ export function AddUserModal({
 	});
 	const { mutate: addUser, isPending: isAddPending } = useAddUserToOrganizationRole();
 	const { mutate: inviteUser, isPending: isInvitePending } = useInviteUserToOrganizationRole();
+	const isRemovingMember = useIsMutating({ mutationKey: memberRemovalMutationKey(organizationId) }) > 0;
 
 	const onSubmitClick = useCallback(
 		async (formData: z.infer<typeof AddOrganizationRoleSchema>) => {
@@ -170,7 +172,7 @@ export function AddUserModal({
 								<Button
 									type="submit"
 									variant="submit"
-									disabled={isAddPending || isInvitePending}
+									disabled={isAddPending || isInvitePending || isRemovingMember}
 								>
 									<Save /> {shouldInvite ? 'Invite User' : 'Add User'}
 								</Button>
