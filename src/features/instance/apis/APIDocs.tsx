@@ -5,7 +5,12 @@ import { useEntityRestURL } from '@/config/useEntityRestURL';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
-import { allowsEveryOrigin, corsAccessListAllows } from '@/features/instance/config/overview/studioAccessWarning';
+import {
+	allowsEveryOrigin,
+	corsAccessListAllows,
+	matchesWildcardOrigins,
+	operationsApiUsesHttpCorsList,
+} from '@/features/instance/config/overview/studioAccessWarning';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
 import {
 	createInstanceAuthenticationTokens,
@@ -76,13 +81,21 @@ export function APIDocs() {
 		} has CORS enabled, but ${window.location.origin} is not allowed, so you won't be able to execute API requests from the browser.`;
 		if (allowsEveryOrigin(http?.corsAccessList)) {
 			apiInaccessibleWarning +=
-				' If its apps have Fastify routes, every site can use them now, and the button below limits them to Studio and the origins already on the CORS access list. If another site uses them, add it to that list in Config first.';
+				' If its apps have Fastify routes, every site can use them now, and the button below limits them to Studio and the origins already on the CORS access list.';
+			if (operationsApiUsesHttpCorsList(configurationInfo)) {
+				apiInaccessibleWarning += ' The same goes for its operations API, which follows that list too.';
+			}
+			apiInaccessibleWarning += ' If another site uses them, add it to that list in Config first.';
+			if (!matchesWildcardOrigins(registrationInfo?.version)) {
+				apiInaccessibleWarning +=
+					" Before 5.4, Harper ignores wildcard origins such as https://*.example.com, so add each site's full address.";
+			}
 		}
 	}
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
 	const enableCORS = useCallback(() => {
-		const listed = http?.corsAccessList ?? [];
+		const listed = [http?.corsAccessList ?? []].flat();
 		// Harper's default list is [null], and its Fastify routes answer every origin when a list starts with null.
 		const origins = listed.filter(entry => typeof entry === 'string');
 		if (missingFromCORSList) { origins.push(window.location.origin); }

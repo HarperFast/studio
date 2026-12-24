@@ -7,13 +7,15 @@ const WILDCARD_ORIGINS_MIN_VERSION = '5.4.0-alpha.1';
 const WILDCARD_ORIGIN = /^([a-z][a-z0-9+.-]*:\/\/)\*(\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)$/i;
 const LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 
-/**
- * Mirrors harper's `corsAccessListAllows`: a string is a list of one, and an empty or missing list allows nothing.
- * With `version` unknown, a wildcard origin is taken to allow nothing.
- */
+/** An unknown version is taken not to match them. */
+export function matchesWildcardOrigins(version: string | undefined): boolean {
+	return !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
+}
+
+/** Mirrors harper's `corsAccessListAllows`: a string is a list of one, and an empty or missing list allows nothing. */
 export function corsAccessListAllows(accessList: unknown, origin: string, version: string | undefined): boolean {
 	const entries = typeof accessList === 'string' ? [accessList] : Array.isArray(accessList) ? accessList : [];
-	const matchesWildcards = !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
+	const matchesWildcards = matchesWildcardOrigins(version);
 	return entries.some(entry => {
 		if (typeof entry !== 'string') { return false; }
 		if (entry === '*' || entry === origin) { return true; }
@@ -35,11 +37,16 @@ function touches(changes: readonly ConfigChange[], path: readonly string[]) {
 
 // Harper fills `operationsApi.network` from `http` (`flattenConfig`, harper `config/configUtils.ts`), and its default
 // config always has that section (`static/defaultConfig.yaml`), even where Studio hides all of it.
-function effective(draft: ConfigObject, path: readonly string[]): { value: unknown; path: readonly string[] } {
+function effective(draft: unknown, path: readonly string[]): { value: unknown; path: readonly string[] } {
 	const own = getIn(draft, path);
 	if (own !== undefined) { return { value: own, path }; }
 	const inherited = ['http', path[path.length - 1]];
 	return { value: getIn(draft, inherited), path: inherited };
+}
+
+/** Whether the operations API answers by `http.corsAccessList`, so that a list saved there limits it as well. */
+export function operationsApiUsesHttpCorsList(config: unknown): boolean {
+	return !!effective(config, CORS).value && effective(config, CORS_ACCESS_LIST).path[0] === 'http';
 }
 
 /**
