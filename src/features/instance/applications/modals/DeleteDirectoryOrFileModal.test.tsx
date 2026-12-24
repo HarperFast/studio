@@ -36,7 +36,6 @@ let openedEntry: DirectoryEntry | FileEntry | undefined;
 let focusedItem: TreeItemIndex | undefined;
 let selectedItems: TreeItemIndex[] = [];
 
-/** Arrow keys and right-clicks focus a row, which opens it, and leave others `selected`. */
 function focus(path: string, selected: string[] = [path]) {
 	openedEntry = buildItems(rootEntries).items[path]?.data;
 	focusedItem = path;

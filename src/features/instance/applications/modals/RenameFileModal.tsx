@@ -56,7 +56,8 @@ function collectFiles(entry: DirectoryEntry | FileEntry): FileEntry[] {
 
 async function folderMoves(instanceParams: InstanceClientIdConfig, from: string, to: string, signal: AbortSignal) {
 	const { entries } = await untilAborted(signal, getComponents(instanceParams));
-	const folder = entryAt(calculateRootEntries(entries).rootEntries, from);
+	const { rootEntries, pathsRegistry: listedPaths } = calculateRootEntries(entries);
+	const folder = entryAt(rootEntries, from);
 	if (!folder || !isDirectory(folder)) {
 		throw new Error(`${from} is no longer on the instance.`);
 	}
@@ -65,7 +66,8 @@ async function folderMoves(instanceParams: InstanceClientIdConfig, from: string,
 	if (refusal) {
 		throw new Error(refusal);
 	}
-	return collectFiles(folder).map(file => ({ from: file.path, to: to + file.path.slice(from.length) }));
+	const changes = collectFiles(folder).map(file => ({ from: file.path, to: to + file.path.slice(from.length) }));
+	return { changes, listedPaths };
 }
 
 export function RenameFileModal() {
@@ -152,17 +154,18 @@ export function RenameFileModal() {
 			return;
 		}
 		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
-		const givenUp = () =>
-			cancellation.signal.aborted || authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+		const signedOut = () => authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+		const givenUp = () => cancellation.signal.aborted || signedOut();
 		setIsPending(true);
 		cancelOnClose.current = cancellation;
 		const endFolderRename = await folderRename;
 		let renamed: boolean;
 		try {
 			let changes = [{ from: openedEntry.path, to }];
+			let listedPaths = new Set<string>();
 			if (endFolderRename && !givenUp()) {
 				try {
-					changes = await folderMoves(instanceParams, openedEntry.path, to, cancellation.signal);
+					({ changes, listedPaths } = await folderMoves(instanceParams, openedEntry.path, to, cancellation.signal));
 				} catch (error) {
 					if (!givenUp()) {
 						toast.error('Rename Failed', {
@@ -201,12 +204,14 @@ export function RenameFileModal() {
 					const followFolder = (item: TreeItemIndex) => {
 						if (!`${item}/`.startsWith(`${openedEntry.path}/`)) { return [item]; }
 						const newPath = to + String(item).slice(openedEntry.path.length);
-						const exists = newPath === to || entryExists(newPath)
+						const exists = newPath === to || listedPaths.has(newPath)
 							|| changes.some(change => change.to.startsWith(`${newPath}/`));
 						return exists ? [newPath] : [];
 					};
-					setSelectedItems(selectedItems => [...new Set(selectedItems.flatMap(followFolder))]);
-					setFocusedItem(focusedItem => focusedItem === openedEntry.path ? to : focusedItem);
+					if (!signedOut()) {
+						setSelectedItems(selectedItems => [...new Set(selectedItems.flatMap(followFolder))]);
+						setFocusedItem(focusedItem => focusedItem === openedEntry.path ? to : focusedItem);
+					}
 					await reloadRootEntries();
 				} catch (error) {
 					const { title, description } = isUnansweredWrite(error) ? describeError(error) : {

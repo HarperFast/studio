@@ -475,7 +475,6 @@ async function deleteSelection(paths: string[]) {
 	});
 }
 
-/** As an arrow key does. */
 async function moveFocus(path: string) {
 	await waitFor(() => expect(view.entryExists(path)).toBe(true));
 	act(() => view.setFocusedItem(path));
@@ -1879,6 +1878,24 @@ describe('a rename signed out of while it moves files', () => {
 		expect(files.get('app/src/b.js')).toBe('saved b');
 	});
 
+	it('leaves the selection alone when the session ends while the old folder is dropped', async () => {
+		seed({ 'app/lib/a.js': 'saved a' });
+		renderEditor();
+		await open('app/lib');
+		const dropped = hold('drop_component', 'app/lib');
+		act(() => setWatchedValue('ShowRenameFileModal', true));
+		await submitRename('src');
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await dropped();
+
+		await waitFor(() => expect(isRenaming(queryClient, 'ins-1')).toBe(false));
+		expect([...directories]).not.toContain('app/lib');
+		expect(view.selectedItems).toEqual(['app/lib']);
+		expect(view.focusedItem).toBe('app/lib');
+	});
+
 	it('reports a step that fails after the sign-out without reloading the tree it left', async () => {
 		const failed = vi.spyOn(toast, 'error');
 		seed({ 'app/lib/a.js': 'saved a', 'app/lib/b.js': 'saved b' });
@@ -2295,12 +2312,18 @@ describe('a renamed folder', () => {
 		await open('app/lib');
 		act(() => view.setSelectedItems(['app/lib', 'app/lib/deep']));
 		harness.refused.add('drop_component:app/lib');
+		const copied = hold('set_component_file', 'app/src/x.js');
 		act(() => setWatchedValue('ShowRenameFileModal', true));
 		await submitRename('src');
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+		const reloaded = hold('get_components', 'undefined');
+		await copied();
 		await waitFor(() => expect(harness.refused.size).toBe(0));
-		await waitFor(() => expect(view.entryExists('app/src/deep')).toBe(true));
+		expect(view.entryExists('app/src/deep')).toBe(false);
 
 		await submitRename('src');
+		await waitFor(() => expect([...directories]).not.toContain('app/lib'));
+		await reloaded();
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 		expect([...directories]).toEqual(['app', 'app/src', 'app/src/deep']);
