@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { connectToNodes } from './mockNodes';
 import { clusterPath, mockSignedInStudio } from './mockStudio';
 
-/** Two nodes that rotate their logs daily. As on real ones, `restart` takes a node down until the test brings it back. */
+/** As on real nodes, `restart` takes one down. It stays down until the test brings it back. */
 async function connectToRestartableNodes(page: Page) {
 	const interval: Record<string, unknown> = { 'node-a': '1D', 'node-b': '1D' };
 	const { sent, down } = await connectToNodes(page, {
