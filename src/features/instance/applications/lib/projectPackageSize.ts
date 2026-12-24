@@ -11,8 +11,8 @@
  * decoding that costs roughly 5x the archive size in the renderer (response text, the parsed
  * string, the `atob` copy, the byte array, the Blob). Past a few hundred MB Chrome kills the
  * tab mid-download with a generic "Aw, Snap!" and no explanation — HarperFast/studio#1591.
- * Streaming the archive instead is HarperFast/harper#2150; until that lands (and for older
- * instances after it does) the honest fix is to tell the user the size up front.
+ * From 5.2.3 a direct connection streams the archive instead, which Chrome and Firefox keep on
+ * disk, so only a far larger one is worth a caution (`LARGE_STREAMED_PACKAGE_BYTES`).
  */
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
@@ -45,6 +45,12 @@ export interface ProjectPackageSize {
  */
 export const LARGE_PACKAGE_BYTES = 100_000_000;
 
+/**
+ * The same for an archive Harper streams. An 801 MB one (1 GB of source) cost Chrome 19 MB (studio#2310), but Safari
+ * and private windows still hold it all in memory.
+ */
+export const LARGE_STREAMED_PACKAGE_BYTES = 1_000_000_000;
+
 /** Why the modal should caution before packaging, or undefined when it shouldn't. */
 export type PackageCaution =
 	/** Measured, and big enough that the browser may not survive decoding it. */
@@ -61,11 +67,18 @@ export type PackageCaution =
  * for (HarperFast/studio#1591) would sail through to the same tab crash, on precisely the older
  * instances least likely to have the streamed download. Absence of a measurement must never
  * suppress the warning; it earns one of its own.
+ *
+ * An archive Harper `streams` is the exception, silent unless measured above its own limit: only Safari and private
+ * windows hold it in memory, so an unknown size, node modules included, would warn every other user for nothing.
  */
 export function packageCaution(
 	measured: ProjectPackageSize | undefined,
 	includeNodeModules: boolean,
+	streams = false,
 ): PackageCaution | undefined {
+	if (streams) {
+		return measured && measured.bytes > LARGE_STREAMED_PACKAGE_BYTES ? 'large' : undefined;
+	}
 	if (!measured || !measured.exact) {
 		return 'unmeasured';
 	}

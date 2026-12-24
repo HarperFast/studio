@@ -34,6 +34,7 @@ import { dropComponent } from '@/integrations/api/instance/applications/dropComp
 import { getComponents } from '@/integrations/api/instance/applications/getComponents';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { untilAborted } from '@/lib/abortSignals';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { renameFileInPath } from '@/lib/string/paths/renameFileInPath';
@@ -53,16 +54,8 @@ function collectFiles(entry: DirectoryEntry | FileEntry): FileEntry[] {
 	return isDirectory(entry) ? entry.entries.flatMap(collectFiles) : [entry];
 }
 
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-	return new Promise((resolve, reject) => {
-		const abort = () => reject(signal.reason);
-		signal.addEventListener('abort', abort, { once: true });
-		void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-	});
-}
-
 async function folderMoves(instanceParams: InstanceClientIdConfig, from: string, to: string, signal: AbortSignal) {
-	const { entries } = await untilAborted(getComponents(instanceParams), signal);
+	const { entries } = await untilAborted(signal, getComponents(instanceParams));
 	const folder = entryAt(calculateRootEntries(entries).rootEntries, from);
 	if (!folder || !isDirectory(folder)) {
 		throw new Error(`${from} is no longer on the instance.`);

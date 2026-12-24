@@ -53,3 +53,13 @@ describe('an SSE stream with a stored Basic Auth credential', () => {
 		expect(headers.Authorization).toBe(BASIC);
 	});
 });
+
+describe('a Basic Auth password outside ASCII', () => {
+	it('is sent as UTF-8, as the instance client sends it', () => {
+		authStore.flagForBasicAuth(ID, { username: 'admin', password: 'café', url: AT });
+
+		const { headers } = resolveInstanceConnection({ id: ID });
+
+		expect(headers.Authorization).toBe(`Basic ${btoa('admin:caf\u00c3\u00a9')}`);
+	});
+});
