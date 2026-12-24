@@ -36,7 +36,7 @@ import {
 	fabricSetSettings,
 } from '../fabricManagedConfig';
 import { configRootSchema } from '../harper-config/harperConfigSchema';
-import { describeStudioAccessWarnings } from '../studioAccessWarning';
+import { describeStudioAccessWarnings, oldestVersion } from '../studioAccessWarning';
 import { ConfigForm } from './ConfigForm';
 import { ConfigReviewDialog } from './ConfigReviewDialog';
 import { type ConfigEditorMarker, RawConfigEditor } from './RawConfigEditor';
@@ -162,9 +162,14 @@ export function InstanceConfigEditor(
 		: 'Saving writes the changes to this instance and restarts it.';
 	const warnings = useMemo(
 		() => (!isLocalStudio && draft
-			? describeStudioAccessWarnings(draft, pending, window.location.origin, version)
+			? describeStudioAccessWarnings(
+				draft,
+				pending,
+				window.location.origin,
+				readsOneInstanceOfMany ? oldestVersion(version, clusterInfo?.instances) : version,
+			)
 			: []),
-		[draft, pending, version],
+		[clusterInfo, draft, pending, readsOneInstanceOfMany, version],
 	);
 
 	const handleFieldChange = useCallback((path: readonly string[], value: unknown) => {

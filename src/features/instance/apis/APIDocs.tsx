@@ -3,6 +3,7 @@ import { Loading } from '@/components/Loading';
 import { Button } from '@/components/ui/button';
 import { useEntityRestURL } from '@/config/useEntityRestURL';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
 import { sameConfigValue } from '@/features/instance/config/overview/configDraft';
@@ -10,6 +11,7 @@ import {
 	allowsEveryOrigin,
 	corsAccessListAllows,
 	matchesWildcardOrigins,
+	oldestVersion,
 	operationsApiUsesHttpCorsList,
 } from '@/features/instance/config/overview/studioAccessWarning';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
@@ -37,6 +39,7 @@ export function APIDocs() {
 	const { data: registrationInfo, isLoading: isLoadingRegistration } = useQuery(
 		getRegistrationInfoQueryOptions(operationsParams),
 	);
+	const { data: cluster } = useQuery(getClusterInfoQueryOptions(!instanceId && clusterId));
 	const baseURL = useEntityRestURL();
 	const {
 		data: spec,
@@ -66,12 +69,13 @@ export function APIDocs() {
 	// spec's declared servers, and lets the user pick — so we no longer mutate the spec's servers as
 	// the previous Swagger integration did.
 	const http = configurationInfo?.http;
+	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
 
 	const corsDisabled = !!http && !http.cors;
-	const missingFromCORSList = !!http
-		&& !corsAccessListAllows(http.corsAccessList, window.location.origin, registrationInfo?.version);
+	const missingFromCORSList = !!http && !corsAccessListAllows(http.corsAccessList, window.location.origin, version);
+	const listed = [http?.corsAccessList ?? []].flat();
 	// Harper's default list is [null], and its Fastify servers answer every origin when a list starts with null.
-	const origins = [http?.corsAccessList ?? []].flat().filter(entry => typeof entry === 'string');
+	const origins = listed.includes('*') ? listed : listed.filter(entry => !!entry);
 	if (missingFromCORSList) { origins.push(window.location.origin); }
 
 	let apiInaccessibleWarning: string = '';
@@ -84,7 +88,7 @@ export function APIDocs() {
 			clusterId && !instanceId ? 'cluster' : 'instance'
 		} has CORS enabled, but ${window.location.origin} is not allowed, so you won't be able to execute API requests from the browser.`;
 	}
-	if (apiInaccessibleWarning && allowsEveryOrigin(http?.corsAccessList) && !origins.includes('*')) {
+	if (apiInaccessibleWarning && allowsEveryOrigin(http?.corsAccessList) && !allowsEveryOrigin(origins)) {
 		const limited = [
 			...(corsDisabled ? [] : ['any Fastify routes in its apps']),
 			// The save restarts only the HTTP workers, and the operations server reads its list when Harper starts.
@@ -94,7 +98,7 @@ export function APIDocs() {
 			apiInaccessibleWarning += ` The button below also limits ${
 				limited.join(' and ')
 			} to Studio and the origins already on the CORS access list. Every site has access today, so add any other that needs it to the list in Config first.`;
-			if (!matchesWildcardOrigins(registrationInfo?.version)) {
+			if (!matchesWildcardOrigins(version)) {
 				apiInaccessibleWarning +=
 					" Before 5.4, Harper ignores wildcard origins such as https://*.example.com, so add each site's full address.";
 			}

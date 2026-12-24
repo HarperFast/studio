@@ -1,4 +1,6 @@
-import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
+import { liveMemberVersions } from '@/features/instance/config/backups/backupNodes';
+import { Instance } from '@/integrations/api/api.patch';
+import { compareVersions, wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { type ConfigChange, type ConfigObject, getIn } from './configDraft';
 
 /** The first tag that matches wildcard origins (HarperFast/harper#3505). Before it, such an entry allows nothing. */
@@ -10,6 +12,11 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 /** No for an unknown version, so that a wildcard never hides a lockout. */
 export function matchesWildcardOrigins(version: string | undefined): boolean {
 	return !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
+}
+
+/** The oldest Harper that a cluster page's save reaches, since members can run different versions during an upgrade. */
+export function oldestVersion(version: string | undefined, members?: readonly Instance[]): string | undefined {
+	return version && [version, ...liveMemberVersions(members)].sort(compareVersions)[0];
 }
 
 /** Mirrors harper's `corsAccessListAllows`: a string is a list of one, and an empty or missing list allows nothing. */

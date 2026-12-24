@@ -9,11 +9,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const { post, page } = vi.hoisted(() => ({
 	post: vi.fn(),
-	page: { local: true, cluster: undefined as unknown, config: {} as Record<string, unknown>, entityId: 'ins-1' },
+	page: {
+		local: true,
+		params: {},
+		cluster: undefined as unknown,
+		config: {} as Record<string, unknown>,
+		entityId: 'ins-1',
+	},
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-	useParams: () => ({ instanceId: 'ins-1' }),
+	useParams: () => page.params,
 	useLoaderData: () => ({ version: '5.4.0-beta.4' }),
 }));
 vi.mock('@/config/constants', async (importOriginal) => ({
@@ -136,6 +142,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	page.local = true;
+	page.params = { instanceId: 'ins-1' };
 	page.cluster = undefined;
 	page.config = structuredClone(CONFIG);
 	page.entityId = 'ins-1';
@@ -536,5 +543,12 @@ describe('ConfigOverviewIndex on Fabric', () => {
 		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
 		expect(dialog.getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
 		expect(dialog.queryByText(/no longer includes/)).toBeNull();
+	});
+
+	it('warns about that wildcard on a cluster page while one member runs a Harper that ignores it', async () => {
+		page.params = { clusterId: 'c-1' };
+		page.cluster = { id: 'c-1', instances: [{ version: '5.4.0-beta.4' }, { version: '5.3.7' }] };
+		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
+		expect(dialog.getByText(/no longer includes/)).toBeTruthy();
 	});
 });

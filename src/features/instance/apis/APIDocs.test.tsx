@@ -2,19 +2,24 @@
  * @vitest-environment jsdom
  * @vitest-environment-options { "url": "https://fabric.harper.fast/" }
  */
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { Cluster } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APIDocs } from './APIDocs';
 
-const { instance, onConfigUpdate } = vi.hoisted(() => ({
+const { instance, onConfigUpdate, page } = vi.hoisted(() => ({
 	instance: { version: '5.4.6', http: undefined as unknown, operationsApi: undefined as unknown },
 	onConfigUpdate: vi.fn(),
+	page: { params: {} },
 }));
+const INSTANCE_PAGE = { clusterId: 'clu-1', instanceId: 'ins-1' };
+const CLUSTER_PAGE = { clusterId: 'clu-1' };
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
 	...await importOriginal<typeof import('@tanstack/react-router')>(),
-	useParams: () => ({ clusterId: 'clu-1', instanceId: 'ins-1' }),
+	useParams: () => page.params,
 }));
 vi.mock('@/config/useInstanceClient', () => {
 	const params = {
@@ -45,10 +50,17 @@ const WILDCARD = 'https://*.harper.fast';
 // Harper's defaults for the operations API.
 const OPERATIONS_NETWORK = { cors: true, corsAccessList: ['*'] };
 
-async function openAPIs(http: unknown, version = '5.4.6', operationsNetwork: unknown = OPERATIONS_NETWORK) {
+async function openAPIs(
+	http: unknown,
+	version = '5.4.6',
+	operationsNetwork: unknown = OPERATIONS_NETWORK,
+	members: { version: string; status?: string }[] = [],
+) {
 	Object.assign(instance, { http, version, operationsApi: { network: operationsNetwork } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client.setQueryData(getClusterInfoQueryOptions('clu-1').queryKey, { id: 'clu-1', instances: members } as Cluster);
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={client}>
 			<APIDocs />
 		</QueryClientProvider>,
 	);
@@ -56,6 +68,10 @@ async function openAPIs(http: unknown, version = '5.4.6', operationsNetwork: unk
 }
 
 const enableButton = () => screen.queryByRole('button', { name: `Enable CORS for ${STUDIO}` });
+
+beforeEach(() => {
+	page.params = INSTANCE_PAGE;
+});
 
 afterEach(() => {
 	cleanup();
@@ -98,6 +114,16 @@ describe('Enable CORS', () => {
 		},
 		{ name: 'every origin', http: { cors: false, corsAccessList: ['*'] }, saved: { http_cors: true } },
 		{
+			name: 'every origin after a null',
+			http: { cors: false, corsAccessList: [null, SHOP, '*'] },
+			saved: { http_cors: true },
+		},
+		{
+			name: 'an empty entry',
+			http: { cors: true, corsAccessList: ['', SHOP] },
+			saved: { http_corsAccessList: [SHOP, STUDIO] },
+		},
+		{
 			name: 'a wildcard that covers Studio',
 			http: { cors: false, corsAccessList: [WILDCARD] },
 			saved: { http_cors: true },
@@ -133,6 +159,22 @@ describe('Enable CORS', () => {
 		await openAPIs({ cors: true, corsAccessList });
 		expect(enableButton()).toBeNull();
 		expect(screen.queryByText(/CORS Disabled/)).toBeNull();
+	});
+
+	it.each([
+		{ name: 'an older member', params: CLUSTER_PAGE, older: { version: '5.3.7' }, offered: true },
+		{ name: 'no older member', params: CLUSTER_PAGE, older: { version: '5.4.0' }, offered: false },
+		{
+			name: 'an older one removed',
+			params: CLUSTER_PAGE,
+			older: { version: '5.3.7', status: 'REMOVED' },
+			offered: false,
+		},
+		{ name: "one instance's own page", params: INSTANCE_PAGE, older: { version: '5.3.7' }, offered: false },
+	])('is offered over a wildcard when a cluster has $name: $offered', async ({ params, older, offered }) => {
+		page.params = params;
+		await openAPIs({ cors: true, corsAccessList: [WILDCARD] }, '5.4.6', undefined, [{ version: '5.4.6' }, older]);
+		expect(enableButton() !== null).toBe(offered);
 	});
 
 	it('is not offered when the configuration has no HTTP section to read', async () => {
