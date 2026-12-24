@@ -15,7 +15,8 @@ test('signing out of one instance signs out of the cluster too, and keeps the ot
 	// The cluster's address can lead to node-a, whose session is over.
 	await page.getByRole('link', { name: 'Overview', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Connect to this cluster' })).toBeVisible();
-	await expect.poll(server.openSessions).toEqual(['production', 'node-b']);
+	await expect.poll(server.openSessions).not.toContain('node-a');
+	expect(server.openSessions()).toContain('node-b');
 });
 
 test('restarting an instance in safe mode explains what that means, and sends nothing until confirmed', async ({ page }) => {

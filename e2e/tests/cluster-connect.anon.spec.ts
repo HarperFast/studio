@@ -30,6 +30,7 @@ test('a token that expires is renewed, and the page carries on', async ({ page }
 	const server = await mockClusterHosts(page, { users });
 	await page.goto(usersPath);
 	await expect(userCell(page, 'cloud-admin')).toBeVisible();
+	const connections = server.sentFor('create_authentication_tokens').length;
 
 	server.token = 'fixture-operation-token-2';
 	users.casey = 'fixture-password';
@@ -39,6 +40,7 @@ test('a token that expires is renewed, and the page carries on', async ({ page }
 		to: 'production',
 		authorization: 'Bearer fixture-refresh-token',
 	});
+	expect(server.sentFor('create_authentication_tokens')).toHaveLength(connections);
 });
 
 test('a cluster the browser cannot reach connects through the proxy, and Disconnect forgets it', async ({ page }) => {

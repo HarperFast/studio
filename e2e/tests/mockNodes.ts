@@ -26,7 +26,7 @@ export async function connectToNodes(page: Page, answers: Record<string, Answer>
 	await page.addInitScript((id) => localStorage.setItem(`Studio:FabricConnect:${id}`, 'true'), cluster.id);
 	await page.route(`**/Cluster/${cluster.id}`, route => route.fulfill({ json: { ...cluster, instances: nodes } }));
 	const proxy = /\/(?:Cluster|HDBInstance)\/([^/]+)\/operation\/$/;
-	await page.route(proxy, route => {
+	await page.route(proxy, async route => {
 		const operation = readOperation(route.request());
 		const [, id] = route.request().url().match(proxy)!;
 		// Central manager goes by recorded status, so for the cluster it asks the first node even while that one restarts.
@@ -39,7 +39,7 @@ export async function connectToNodes(page: Page, answers: Record<string, Answer>
 			return route.fulfill({ status: 500, json: `connect ECONNREFUSED /harper/server-links/${node.id}` });
 		}
 		const found = known[operation.operation] ?? new Refusal(400, `Operation '${operation.operation}' not found`);
-		return fulfill(route, typeof found === 'function' ? found(operation, node.name) : found);
+		await fulfill(route, typeof found === 'function' ? await found(operation, node.name) : found);
 	});
 	return { sent, down };
 }
