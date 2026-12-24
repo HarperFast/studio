@@ -98,10 +98,18 @@ export function EditUserModal({
 
 	const readOrgRoles = useCallback(async () => {
 		const options = getOrganizationRolesQueryOptions(organizationId);
-		// fetchQuery would join a poll already in flight, which may have read the user before their latest change.
+		// A poll already in flight may be older than this read, and would put the old list back after it.
 		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
-		return queryClient.fetchQuery({ ...options, staleTime: 0 });
-	}, [queryClient, organizationId]);
+		// On its own entry: on the polled one, another read's cancel would resolve this with the old list.
+		const orgRoles = await queryClient.fetchQuery({
+			...options,
+			queryKey: [...options.queryKey, 'fresh', data.id],
+			staleTime: 0,
+			gcTime: 0,
+		});
+		queryClient.setQueryData(options.queryKey, orgRoles);
+		return orgRoles;
+	}, [queryClient, organizationId, data.id]);
 
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.

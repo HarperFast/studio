@@ -68,7 +68,6 @@ export function AddUserModal({
 	});
 	const { mutate: addUser, isPending: isAddPending } = useAddUserToOrganizationRole();
 	const { mutate: inviteUser, isPending: isInvitePending } = useInviteUserToOrganizationRole();
-	// Adding someone back while their removal runs would leave it to timing whether the new role survives.
 	const isRemovingMember = useIsMutating({ mutationKey: memberRemovalMutationKey(organizationId) }) > 0;
 
 	const onSubmitClick = useCallback(

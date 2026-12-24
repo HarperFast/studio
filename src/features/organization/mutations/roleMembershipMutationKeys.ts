@@ -1,4 +1,4 @@
-/** On every role grant and revoke, so removing a member can wait for one still in flight. */
+/** On each request that adds or removes an existing user's role, so removing a member can wait for one in flight. */
 export const roleMembershipMutationKey = ['roleMembership'] as const;
 
 /**

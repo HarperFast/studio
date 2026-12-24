@@ -122,12 +122,12 @@ async function renderModal(data: SchemaUser) {
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
-	const page = (withDialog: boolean) => (
+	const page = (withDialog: boolean, shown = data) => (
 		<QueryClientProvider client={client}>
 			<div data-testid="row">
 				<ResendInviteButton user={data} />
 			</div>
-			{withDialog && <PageDialog closeModal={closeModal} data={data} isModalOpen onUserUpdated={onUserUpdated} />}
+			{withDialog && <PageDialog closeModal={closeModal} data={shown} isModalOpen onUserUpdated={onUserUpdated} />}
 		</QueryClientProvider>
 	);
 	const { rerender } = render(page(true));
@@ -137,7 +137,7 @@ async function renderModal(data: SchemaUser) {
 		closeModal,
 		client,
 		closeDialog: () => rerender(page(false)),
-		openDialog: () => rerender(page(true)),
+		openDialog: (shown?: SchemaUser) => rerender(page(true, shown)),
 	};
 }
 
@@ -439,11 +439,32 @@ describe('EditUserModal — an active member', () => {
 		await waitFor(() => expect(client.getQueryState(['org-1', 'roles'])?.fetchStatus).toBe('fetching'));
 
 		await toggleRole('admin');
-		get.mockResolvedValue({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) });
+		const current = membersWith('ACTIVE', ['role-admin', 'role-dev']);
+		get.mockResolvedValue({ data: current });
 		await removeFromOrg();
 		await act(async () => poll.resolve({ data: membersWith('ACTIVE') }));
 
 		await waitFor(() => expect(onUserUpdated).toHaveBeenCalledTimes(1));
+		expect(roleUnlinks()).toEqual(expect.arrayContaining([unlinkOf('role-admin'), unlinkOf('role-dev')]));
+		expect(client.getQueryData(['org-1', 'roles'])).toEqual(current);
+	});
+
+	it('keeps to the roles it is reading when an invitation is cancelled in the meantime', async () => {
+		const read = deferred<{ data: unknown }>();
+		del.mockImplementation((url: string) =>
+			url.startsWith('/UserInvite/') ? Promise.reject(httpError(403)) : Promise.resolve({ data: { deleted: true } })
+		);
+		const { closeDialog, openDialog } = await renderModal(member);
+		get.mockReturnValueOnce(read.promise);
+		await removeFromOrg();
+
+		closeDialog();
+		openDialog(user({ id: 'usr-3', email: 'pending@example.com' }));
+		await cancelInvite();
+		expect(inviteDeletes()).toHaveLength(1);
+		await act(async () => read.resolve({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) }));
+
+		expect(roleUnlinks()).toHaveLength(2);
 		expect(roleUnlinks()).toEqual(expect.arrayContaining([unlinkOf('role-admin'), unlinkOf('role-dev')]));
 	});
 
