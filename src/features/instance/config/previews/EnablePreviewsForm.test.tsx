@@ -65,7 +65,6 @@ function renderForm() {
 
 const repositoryField = () => screen.getByLabelText('GitHub repository') as HTMLInputElement;
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
-// The lookup starts once the typing pauses.
 async function typeRepository(name: string) {
 	type(repositoryField(), name);
 	await act(() => vi.advanceTimersByTimeAsync(400));

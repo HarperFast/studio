@@ -122,7 +122,6 @@ function renderPage() {
 	);
 }
 
-// The filter follows once the typing pauses.
 async function changeOrganization(value: string) {
 	fireEvent.change(screen.getByLabelText('Organization'), { target: { value } });
 	await act(() => vi.advanceTimersByTimeAsync(300));

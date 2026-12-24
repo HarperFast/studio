@@ -114,7 +114,6 @@ function renderPanel(repository?: string) {
 }
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-// The lookup starts once the typing pauses.
 async function typeRepository(name: string) {
 	type('GitHub repository', name);
 	await act(() => vi.advanceTimersByTimeAsync(400));

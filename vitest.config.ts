@@ -30,7 +30,8 @@ export default defineConfig({
 			{ extends: true, test: { name: 'own-worker', pool: 'threads', include: OWN_WORKER_FILES } },
 		],
 		// A worker whose heap passes this is replaced: happy-dom files never give their memory back, and with
-		// coverage on, every file costs more the longer its worker has lived. Vitest ignores this in a project.
+		// coverage on, every file costs more the longer its worker has lived. This works only here, not in a project.
+		// A run peaks at about 0.5 GB per worker; `--maxWorkers` lowers their number.
 		vmMemoryLimit: '400MB',
 		exclude: [
 			'**/node_modules/**',

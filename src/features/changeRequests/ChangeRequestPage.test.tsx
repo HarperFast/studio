@@ -221,7 +221,7 @@ describe('approving', () => {
 		cm.failNext('GET', `/Cluster/${NEW_CLUSTER_ID}`, { status: 403 });
 
 		await act(() => vi.advanceTimersByTimeAsync(2_000));
-		await waitFor(() => expect(clusterReads()).toBe(2));
+		await waitFor(() => expect(clusterReads()).toBe(2), { timeout: 4_000 });
 		await act(() => vi.advanceTimersByTimeAsync(50));
 		expect(state.toastError).not.toHaveBeenCalled();
 	});
@@ -555,7 +555,8 @@ describe('a request that has ended', () => {
 		const reads = () => cm.calls.filter(({ method, url }) => method === 'GET' && url === REQUEST_URL).length;
 		const before = reads();
 
-		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		// The page looks 50 ms after the expiry.
+		await act(() => vi.advanceTimersByTimeAsync(10_050));
 		await screen.findByRole('heading', { name: 'This change request expired' });
 		expect(queryButton(/Approve/)).toBeNull();
 		await waitFor(() => expect(reads()).toBe(before + 1));

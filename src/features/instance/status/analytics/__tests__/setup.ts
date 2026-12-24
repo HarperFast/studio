@@ -2,6 +2,7 @@
 // chart components) read ResizeObserver via ResponsiveContainer; jsdom does
 // not implement it. The implementation is a no-op stub — the chart tests
 // don't depend on actual layout, just on the SVG markup Recharts emits.
+import { afterAll } from 'vitest';
 
 class ResizeObserverStub {
 	observe() {}
@@ -16,9 +17,14 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 // Recharts' ResponsiveContainer measures its parent and refuses to render at
 // 0×0. Both jsdom and happy-dom report 0×0 for everything, so override
 // getBoundingClientRect on Element to give charts a usable viewport.
-// happy-dom's classes outlive the file in a shared worker, so an earlier file may have patched them already.
-const isPatched = () => Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')?.value === 800;
-if (typeof globalThis.Element !== 'undefined' && !isPatched()) {
+if (typeof globalThis.Element !== 'undefined') {
+	// happy-dom's classes outlive the file in a shared worker, so put them back.
+	const originals = [Element.prototype, HTMLElement.prototype]
+		.map((owner) => ({ owner, properties: Object.getOwnPropertyDescriptors(owner) }));
+	afterAll(() => {
+		for (const { owner, properties } of originals) { Object.defineProperties(owner, properties); }
+	});
+
 	const origGetBoundingClientRect = Element.prototype.getBoundingClientRect;
 	Element.prototype.getBoundingClientRect = function() {
 		const rect = origGetBoundingClientRect.call(this);
