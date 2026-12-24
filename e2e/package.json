@@ -7,7 +7,6 @@
 	"scripts": {
 		"test": "playwright test --grep-invert @visual",
 		"test:visual": "playwright test --grep @visual",
-		"test:all": "playwright test",
 		"test:unit": "PLAYWRIGHT_NO_WEBSERVER=1 playwright test --project=unit",
 		"test:headed": "playwright test --headed",
 		"test:ui": "playwright test --ui",
@@ -21,6 +20,7 @@
 		"typecheck": "tsc --noEmit -p tsconfig.json"
 	},
 	"devDependencies": {
+		"@fontsource/ubuntu": "^5.3.1",
 		"@playwright/test": "^1.55.0",
 		"@types/node": "^26.0.0",
 		"dotenv": "^18.0.0",

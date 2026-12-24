@@ -37,7 +37,10 @@ export default defineConfig({
 		// Visual regression: baselines MUST be generated in the Linux container
 		// (see README) so font antialiasing matches. Commit only *-linux snapshots.
 		toHaveScreenshot: {
-			maxDiffPixelRatio: 0.01,
+			// Arm and Intel round some gradients one step apart, and 0.01 ignores that. Nothing else varies, so
+			// every other pixel counts: 1% of the sign-in page is more than most changes to it.
+			threshold: 0.01,
+			maxDiffPixels: 0,
 			animations: 'disabled',
 			caret: 'hide',
 		},

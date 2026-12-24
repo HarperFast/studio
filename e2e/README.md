@@ -70,40 +70,43 @@ pnpm test                        # runs against https://dev.studio.harperfabric.
 ```
 
 `pnpm test` runs the functional specs (green out of the box); it excludes the `@visual`
-pixel-diff test, which needs a baseline first (see below).
+pixel comparison, which runs in the container (see [Screenshots](#screenshots)).
 
 Useful:
 
-- `pnpm test:visual` — visual regression only (needs baselines)
-- `pnpm test:all` — functional + visual
 - `pnpm test:ui` / `pnpm test:headed` — interactive / headed (deployed target)
 - `pnpm report` — open the last HTML report
 - `pnpm codegen` — record selectors against a running target
 
-### 3. In the container (canonical / for baselines)
+### 3. In the container
+
+From the repo root:
 
 ```bash
-cd e2e
-docker compose run --rm e2e
+pnpm test:e2e:docker      # the functional specs, in the canonical Linux container
 ```
 
-Use this whenever screenshots are involved — see below. From the **repo root**, these are also
-exposed as scripts so you don't have to remember the compose invocation:
+## Screenshots
+
+The `@visual` tests compare the light and dark sign-in page with the pictures saved next to
+`sign-in.anon.spec.ts`, pixel by pixel. They load the page from a `web/` build of your checkout, with the
+network cut off (`builtStudio.ts`), so a live site can't change the result.
+
+The **Verify Screenshots** check (`.github/workflows/verify-screenshots.yaml`) runs them on each PR that
+touches what draws the page, dependencies included. When it is red, its run has a `screenshots` artifact
+with each picture before, after, and what differs. If you meant to change the look, start Docker and run
+this from the repo root, then look at the new pictures and commit them:
 
 ```bash
-npm run test:e2e:docker      # run the suite in the canonical Linux container
-npm run test:e2e:snapshots   # (re)generate the *-linux screenshot baselines
+pnpm test:e2e:snapshots   # build, then retake the pictures that differ
+pnpm test:e2e:visual      # build, then only compare: what the check runs
 ```
 
-## Screenshot baselines
+Text is drawn differently on macOS and Windows, so only pictures from the container count; the rest are
+gitignored.
 
-Visual assertions (`toHaveScreenshot`) are pixel-compared, so font antialiasing must
-match. **Generate and commit baselines only from the Linux container** — host-generated
-`*-darwin` / `*-win32` snapshots are gitignored on purpose.
-
-```bash
-docker compose run --rm e2e pnpm update-snapshots   # regenerate, then review the diff before committing
-```
+To photograph another page, call `serveBuiltStudio(page)`, then add the page's API mocks: the last route
+added answers first. Tag the test `@visual`, and add what draws the page to the workflow's `paths`.
 
 ## Layout
 
@@ -120,6 +123,7 @@ e2e/
     accountCleanup.ts        self-deletes the round-trip's throwaway account
     *.unit.spec.ts           tests of those helpers against in-process fakes
     testData.ts              shared fixtures
+    builtStudio.ts           loads a page from the web/ build, to photograph it
   Dockerfile / docker-compose.yml / .dockerignore
   .env.e2e.example         copy to .env.e2e (gitignored)
 ```
