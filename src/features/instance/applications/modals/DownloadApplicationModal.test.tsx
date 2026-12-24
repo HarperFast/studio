@@ -60,13 +60,11 @@ function file(name: string, size?: number): FileEntry {
 
 const DIRECT_URL = 'https://instance-1.example.com:9925/';
 const PROXY_URL = 'https://central.example.com/HDBInstance/instance-1/operation';
-/** The page the modal is on, and what its version reads have answered so far. */
 let page: {
 	entityId: 'instance-1' | 'clu-1';
 	url: string;
 	harperVersion?: string;
 	members?: Instance[];
-	/** The read that is due again. */
 	stale?: 'version' | 'members';
 };
 
@@ -143,6 +141,7 @@ afterEach(() => {
 	vi.clearAllMocks();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
+	localStorage.clear();
 });
 
 describe('DownloadApplicationModal size warning', () => {
@@ -348,6 +347,20 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
 		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
 		expect(mocks.toast.success).not.toHaveBeenCalled();
+	});
+
+	it('saves nothing once another tab has signed out of the instance', async () => {
+		let answer!: (response: Response) => void;
+		mocks.fetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
+
+		localStorage.setItem('Studio:ExplorerAuthEpoch', '{"instance-1":1}');
+		answer(archiveAnswer());
+
+		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
+		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
 	});
 
 	it('reports no failure once whoever asked for it has signed out', async () => {

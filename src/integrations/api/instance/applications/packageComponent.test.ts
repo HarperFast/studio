@@ -228,6 +228,12 @@ describe('downloadComponentArchive', () => {
 		await expect(downloadComponentArchive(args)).rejects.toThrow(message);
 	});
 
+	it.each(['application/json', 'application/gzip'])('says so when the answer is empty (%s)', async (type) => {
+		answers(new Response('', { headers: { 'content-type': type } }));
+
+		await expect(downloadComponentArchive(args)).rejects.toThrow('held no archive');
+	});
+
 	it.each(['application/x-gzip', 'application/octet-stream', 'application/x-tar'])(
 		'takes an archive a relay has labelled %s',
 		async (type) => {

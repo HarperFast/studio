@@ -34,6 +34,13 @@ function signInFromAnotherTab() {
 	expect(authStore.checkForFabricConnect(ID)).toBe(false);
 }
 
+/** What a sign-out in another tab changes here before any event arrives: storage, as `clearSignIn` writes it. */
+function signOutFromAnotherTab() {
+	const epoch = authStore.getExplorerAuthEpoch(ID);
+	localStorage.setItem('Studio:ExplorerAuthEpoch', JSON.stringify({ [ID]: epoch + 1 }));
+	expect(authStore.getExplorerAuthEpoch(ID)).toBe(epoch + 1);
+}
+
 const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 const goDown = () => markRestarting([ID], { reach: 'down', ttlMs: 60_000 });
 
@@ -114,7 +121,8 @@ it.each([
 
 it.each([
 	['a sign-out of the instance', () => authStore.signOutLocally(ID)],
-	['another tab signing out of the app', () => authStore.forgetAppSignInEndedElsewhere()],
+	['this tab hearing of another signing out of the app', () => authStore.forgetAppSignInEndedElsewhere()],
+	['another tab signing out of the instance', () => signOutFromAnotherTab()],
 ])('drops a download held for a restart after %s', async (_what, end) => {
 	authStore.flagForBasicAuth(ID, { username: 'ana', password: 'pw', url: URL });
 	authStore.flagForFabricConnect(ID, false);

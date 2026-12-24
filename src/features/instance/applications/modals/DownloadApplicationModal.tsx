@@ -80,8 +80,8 @@ export function DownloadApplicationModal() {
 		const { project } = openedEntry;
 		closeModal();
 		const toastId = toast.loading('Packaging...');
-		const signOuts = authStore.getSignOutGeneration(entityId);
-		const signedOut = () => authStore.getSignOutGeneration(entityId) !== signOuts;
+		const signOuts = authStore.getSignOutMark(entityId);
+		const signedOut = () => authStore.getSignOutMark(entityId) !== signOuts;
 		try {
 			const archive = await downloadApplication({
 				project,

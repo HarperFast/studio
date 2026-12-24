@@ -69,7 +69,7 @@ export type PackageCaution =
  * suppress the warning; it earns one of its own.
  *
  * An archive Harper `streams` is the exception, silent unless measured above its own limit: only Safari and private
- * windows hold it in memory, so an unknown size would warn every other user for nothing.
+ * windows hold it in memory, so an unknown size, node modules included, would warn every other user for nothing.
  */
 export function packageCaution(
 	measured: ProjectPackageSize | undefined,

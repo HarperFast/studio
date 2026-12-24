@@ -109,9 +109,9 @@ function directConnection(params: ResolveInstanceConnectionParams, refusal: stri
 	if (resolved.mode === 'proxy') {
 		throw new Error(refusal);
 	}
-	const generations = () => `${authStore.getConnectionGeneration(id)}:${authStore.getSignOutGeneration(id)}`;
-	const started = generations();
-	return { params, resolved, isCurrent: () => generations() === started };
+	const session = () => `${authStore.getConnectionGeneration(id)}:${authStore.getSignOutMark(id)}`;
+	const started = session();
+	return { params, resolved, isCurrent: () => session() === started };
 }
 
 /**
@@ -234,6 +234,9 @@ export async function downloadComponentArchive({
 			cause,
 		});
 	}
+	if (!archive.size) {
+		throw new Error('Harper’s answer held no archive.');
+	}
 	if (await isGzip(archive)) {
 		return archive;
 	}
@@ -261,7 +264,6 @@ export function useDownloadApplicationMutation() {
 				: downloadComponentArchive({ connection: { id: entityId }, project, skipNodeModules }),
 		// Paused offline, it would be sent whenever the network returns, however long after the click.
 		networkMode: 'always',
-		// The download modal shows and logs its own failures.
 		meta: { skipGlobalErrorToast: true },
 	});
 }
