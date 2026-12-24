@@ -413,6 +413,7 @@ describe('AuditAdminIndex — paging', () => {
 		route.search = { table: 'Plan' };
 		rerender();
 		await waitFor(() => expect(requested().at(-1)).toBe('/Admin/Audit/?table=Plan&limit(0,101)'));
+		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
 	});
 
 	it('never pairs a fresh first page with an older page cached by an earlier visit', async () => {
@@ -434,6 +435,7 @@ describe('AuditAdminIndex — paging', () => {
 		const firstVisit = render(tree());
 		await pageOlder();
 		firstVisit.unmount();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 		render(tree());
 		await pageOlder();
 		expect(requested()).toEqual([
@@ -447,10 +449,9 @@ describe('AuditAdminIndex — paging', () => {
 	it('keeps the pages it read for as long as it is open, then drops them', async () => {
 		answer = async () => {
 			const url = requested().at(-1)!;
-			return { data: url.includes('limit(0,101)') ? page(0, 101) : page(100, 3) };
+			return { data: url.includes('limit(0,101)') ? page(0, 101) : page(100, 101) };
 		};
-		// A page nobody watches expires at once here, where the app's default gives it five minutes.
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const view = render(
 			<QueryClientProvider client={client}>
 				<AuditAdminIndex />
@@ -458,13 +459,46 @@ describe('AuditAdminIndex — paging', () => {
 		);
 		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Older' }));
-		expect(await screen.findByText('Entries 101–103')).toBeTruthy();
+		expect(await screen.findByText('Entries 101–200')).toBeTruthy();
 		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 		fireEvent.click(screen.getByRole('button', { name: 'Newer' }));
 		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+		expect(await screen.findByText('Entries 101–200')).toBeTruthy();
 		expect(requested()).toHaveLength(2);
 		view.unmount();
-		expect(client.getQueryCache().getAll()).toEqual([]);
+		await waitFor(() => expect(client.getQueryCache().getAll()).toEqual([]));
+	});
+
+	it('says so when an older page fails, holds the pages already read, and asks for that one again', async () => {
+		let fail = true;
+		answer = async () => {
+			if (requested().at(-1)!.includes('limit(0,101)')) { return { data: page(0, 101) }; }
+			if (fail) { throw new Error('older page failed'); }
+			return { data: page(100, 3) };
+		};
+		renderPage();
+		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+		expect(await screen.findByText(/older page failed/)).toBeTruthy();
+		act(() => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+		});
+		focusManager.setFocused(undefined);
+		fireEvent.click(screen.getByRole('button', { name: 'Newer' }));
+		expect(await screen.findByText('Entries 1–100')).toBeTruthy();
+		expect(screen.queryByText(/older page failed/)).toBeNull();
+		expect(requested()).toHaveLength(2);
+		fail = false;
+		fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+		expect(screen.getByText('Loading the audit history…')).toBeTruthy();
+		expect(await screen.findByText('Entries 101–103')).toBeTruthy();
+		expect(requested()).toEqual([
+			'/Admin/Audit/?limit(0,101)',
+			'/Admin/Audit/?limit(100,201)',
+			'/Admin/Audit/?limit(100,201)',
+		]);
 	});
 
 	it('reads afresh when the filters return to an earlier choice, and drops the pages it left', async () => {
@@ -491,7 +525,7 @@ describe('AuditAdminIndex — paging', () => {
 			'/Admin/Audit/?table=Plan&limit(0,101)',
 			'/Admin/Audit/?limit(0,101)',
 		]);
-		expect(client.getQueryCache().getAll()).toHaveLength(1);
+		await waitFor(() => expect(client.getQueryCache().getAll()).toHaveLength(1));
 	});
 
 	it('holds an open page still when the window regains focus, and reads afresh when reopened', async () => {
@@ -520,6 +554,7 @@ describe('AuditAdminIndex — paging', () => {
 		focusManager.setFocused(undefined);
 
 		view.unmount();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 		render(tree());
 		await waitFor(() => expect(requested()).toHaveLength(2));
 	});

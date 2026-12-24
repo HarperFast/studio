@@ -3,12 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import {
-	AUDIT_PAGE_SIZE,
-	auditPageQueryOptions,
-	AuditRow,
-	removeAuditPages,
-} from '@/features/admin/audit/auditAdminApi';
+import { AUDIT_PAGE_SIZE, auditQueryOptions, AuditRow } from '@/features/admin/audit/auditAdminApi';
 import { ChangeColumn, changeColumns, changeRows, HIDDEN } from '@/features/admin/audit/auditChanges';
 import {
 	AUDIT_ACTIONS,
@@ -21,13 +16,12 @@ import { AdminLoadError } from '@/features/admin/components/AdminLoadError';
 import { adminRedirectFor } from '@/features/admin/components/AdminShell';
 import { Timestamp } from '@/features/admin/workflows/components/WorkflowBits';
 import { useCloudAuth } from '@/hooks/useAuth';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
-import { FormEvent, Fragment, ReactNode, useEffect, useState } from 'react';
+import { FormEvent, Fragment, ReactNode, useState } from 'react';
 
 const ANY = 'any';
-let visits = 0;
 
 const ACTION_BADGE: Record<AuditAction, 'success' | 'secondary' | 'destructive' | 'warning'> = {
 	CREATE: 'success',
@@ -317,25 +311,51 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 	);
 }
 
+function AuditList({ search }: { search: AuditSearch }) {
+	const [index, setIndex] = useState(0);
+	const { data, error, isFetching, fetchNextPage } = useInfiniteQuery(auditQueryOptions(search));
+	const page = data?.pages[index];
+	const start = index * AUDIT_PAGE_SIZE;
+	const showOlder = () => {
+		setIndex(index + 1);
+		if (!data?.pages[index + 1]) { void fetchNextPage({ cancelRefetch: false }); }
+	};
+
+	return (
+		<div className="mt-4">
+			{!page
+				? isFetching || !error
+					? <p className="text-sm text-muted-foreground">Loading the audit history…</p>
+					: <AdminLoadError what="the audit history" error={error} permissions={['audit:read']} />
+				: page.rows.length === 0
+				? (
+					<p className="text-sm text-muted-foreground">
+						{index === 0 ? 'No entry matches these filters.' : 'No entry on this page.'}
+					</p>
+				)
+				: <AuditTable key={index} rows={page.rows} />}
+			{(index > 0 || page?.hasNext) && (
+				<div className="mt-3 flex items-center gap-2">
+					<Button variant="outline" size="sm" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+						Newer
+					</Button>
+					<Button variant="outline" size="sm" disabled={!page?.hasNext} onClick={showOlder}>
+						Older
+					</Button>
+					{!!page?.rows.length && (
+						<span className="text-xs text-muted-foreground">Entries {start + 1}–{start + page.rows.length}</span>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
 export function AuditAdminIndex() {
 	// Validated again: the router keeps unknown and invalid params beside the ones the route validated.
 	const search = validateAuditSearch(useSearch({ strict: false }) as Record<string, unknown>);
 	const navigate = useNavigate();
 	const searchKey = JSON.stringify(search);
-	const [visit, setVisit] = useState(() => ++visits);
-	const queryClient = useQueryClient();
-	useEffect(() => () => removeAuditPages(queryClient, visit), [queryClient, visit]);
-	const [start, setStart] = useState(0);
-	const [pagedKey, setPagedKey] = useState(searchKey);
-	if (pagedKey !== searchKey) {
-		setPagedKey(searchKey);
-		setStart(0);
-		setVisit(++visits);
-	}
-	// This render still holds the old page; asking for it under the new filters would cache a page nobody reads.
-	const pageStart = pagedKey === searchKey ? start : 0;
-	const { data, error, isLoading } = useQuery(auditPageQueryOptions(search, pageStart, visit));
-	const rows = data?.rows ?? [];
 
 	return (
 		<div className="min-w-0">
@@ -345,49 +365,12 @@ export function AuditAdminIndex() {
 				what it touched, and what it was before.
 			</p>
 
-			<FilterForm key={searchKey} search={search} onApply={(next) => void navigate({ to: '.', search: next })} />
-
-			<div className="mt-4">
-				{isLoading
-					? <p className="text-sm text-muted-foreground">Loading the audit history…</p>
-					: !data
-					? <AdminLoadError what="the audit history" error={error} permissions={['audit:read']} />
-					: (
-						<>
-							{error && <p className="mb-2 text-sm text-destructive">Couldn't refresh; showing what was last read.</p>}
-							{rows.length === 0
-								? (
-									<p className="text-sm text-muted-foreground">
-										{start === 0 ? 'No entry matches these filters.' : 'No entry on this page.'}
-									</p>
-								)
-								: <AuditTable key={`${searchKey}:${start}`} rows={rows} />}
-						</>
-					)}
-				{(start > 0 || data?.hasNext) && (
-					<div className="mt-3 flex items-center gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={start === 0}
-							onClick={() => setStart(Math.max(0, start - AUDIT_PAGE_SIZE))}
-						>
-							Newer
-						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={!data?.hasNext}
-							onClick={() => setStart(start + AUDIT_PAGE_SIZE)}
-						>
-							Older
-						</Button>
-						{rows.length > 0 && (
-							<span className="text-xs text-muted-foreground">Entries {start + 1}–{start + rows.length}</span>
-						)}
-					</div>
-				)}
-			</div>
+			<FilterForm
+				key={`form:${searchKey}`}
+				search={search}
+				onApply={(next) => void navigate({ to: '.', search: next })}
+			/>
+			<AuditList key={`list:${searchKey}`} search={search} />
 		</div>
 	);
 }
