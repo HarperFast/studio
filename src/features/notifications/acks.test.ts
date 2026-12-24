@@ -22,6 +22,20 @@ describe('notification acks', () => {
 		expect(read()).toEqual(['sta-1']);
 	});
 
+	it("replaces an organization notice's earlier step key, and leaves other notices' keys alone", () => {
+		ackNotification('sta-1');
+		ackNotification('organization:onot-a:1');
+		ackNotification('organization:onot-b:4');
+		ackNotification('organization:onot-a:3');
+		expect(read()).toEqual(['sta-1', 'organization:onot-b:4', 'organization:onot-a:3']);
+	});
+
+	it("keeps a newer step's dismissal when a tab still showing an older step dismisses it", () => {
+		ackNotification('organization:onot-a:8');
+		ackNotification('organization:onot-a:7');
+		expect(read()).toEqual(['organization:onot-a:8', 'organization:onot-a:7']);
+	});
+
 	it('removes an id on unack while leaving others intact', () => {
 		ackNotification('sta-1');
 		ackNotification('sta-2');

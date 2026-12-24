@@ -5,6 +5,7 @@ import { ClusterExpiryBanner } from '@/features/cluster/components/ClusterExpiry
 import { ClusterWorkflowNotice } from '@/features/cluster/components/ClusterWorkflowNotice';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { RestartingNotice } from '@/features/restart/RestartingNotice';
+import { useUpgradesAvailable } from '@/features/upgrades/hooks';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { useQuery } from '@tanstack/react-query';
@@ -13,7 +14,9 @@ import {
 	ChartColumnIncreasing,
 	GaugeIcon,
 	GlobeIcon,
+	HistoryIcon,
 	LayoutDashboardIcon,
+	Link2Icon,
 	LockIcon,
 	ServerIcon,
 	TagIcon,
@@ -37,6 +40,8 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 	const { data: cluster } = useQuery(getClusterInfoQueryOptions(clusterId, false));
 	const selfManaged = cluster ? clusterIsSelfManaged(cluster) : false;
 	const live = !isDeletedCluster(cluster);
+	// Central manager upgrades only the clusters it hosts, so these follow Version: live and not self-hosted.
+	const upgradesOn = useUpgradesAvailable(organizationId) && live && !selfManaged;
 	const base = `/${organizationId}/${clusterId}`;
 	// Exact: /edit is the plan page the banner's button opens; /edit/version is not.
 	const onPlanPage = useLocation({ select: (location) => location.pathname === `${base}/edit` });
@@ -57,8 +62,10 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 			exact: true,
 		},
 		update && live && !selfManaged && { to: `${base}/edit/version`, label: 'Version', icon: TagIcon, exact: true },
+		view && upgradesOn && { to: `${base}/upgrades`, label: 'Upgrade History', icon: HistoryIcon },
 		update && live && !selfManaged && { to: `${base}/domains`, label: 'Domains', icon: GlobeIcon },
 		update && live && !selfManaged && { to: `${base}/record-locks`, label: 'Record Locks', icon: LockIcon },
+		update && upgradesOn && { to: `${base}/stage-link`, label: 'Stage Link', icon: Link2Icon },
 		view && live && { to: `${base}/instances`, label: 'Instances', icon: ServerIcon },
 	].filter(Boolean) as SubNavItem[];
 
