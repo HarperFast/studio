@@ -4,6 +4,7 @@ import { registerConnectionGeneration } from '@/integrations/api/connectionGener
 import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { curryRecoverExpiredOperationToken } from '@/integrations/api/retryExpiredOperationToken';
 import { curryRetryGatewayErrors } from '@/integrations/api/retryGatewayErrors';
+import { errorStatus } from '@/lib/errorStatus';
 import { installRestartGate } from '@/lib/restart/restartGate';
 import { proxiedOperationsPath } from '@/lib/urls/isDirectOperationsUrl';
 import axios, { AxiosError } from 'axios';
@@ -115,6 +116,21 @@ export function getInstanceClient(
 			{ synchronous: true },
 		);
 	}
+	// A client outlives its Basic Auth password too. Only in place of the credential this client was built with, never
+	// one its caller set, as signing in does.
+	const builtWith = client.defaults.auth;
+	if (builtWith) {
+		client.interceptors.request.use(
+			(config) => {
+				if (config.auth?.username === builtWith.username && config.auth.password === builtWith.password) {
+					config.auth = authStore.withCurrentPassword(id, baseURL, builtWith);
+				}
+				return config;
+			},
+			undefined,
+			{ synchronous: true },
+		);
+	}
 	registerConnectionGeneration(client, () => authStore.getConnectionGeneration(id));
 	// After the Bearer interceptor, so it runs first: a request held through a restart picks up its
 	// token (and connection generation) when it is finally sent.
@@ -131,6 +147,17 @@ export function getInstanceClient(
 	// a 401 or 403 straight through.
 	if (operationToken && !disableTokenRecovery) {
 		client.interceptors.response.use(undefined, curryRecoverExpiredOperationToken(client, id));
+	}
+	// A direct sign-in has nothing to renew, so a 401 asks whether it ended. A client that opted out of Fabric Connect, or
+	// whose caller set its own credential, isn't on it.
+	if (!operationToken && !fabricConnect && !disableFabricConnect) {
+		const signInRevision = authStore.getSignInRevision(id);
+		client.interceptors.response.use(undefined, (error: unknown) => {
+			if (errorStatus(error) === 401 && client.defaults.auth === builtWith) {
+				void authStore.recheckSignIn(id, client, signInRevision);
+			}
+			return Promise.reject(error);
+		});
 	}
 	return client;
 }

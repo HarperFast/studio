@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const { alterUser, auth, instanceParams, probe, roles } = vi.hoisted(() => ({
 	alterUser: vi.fn(),
 	auth: { value: { user: null as LocalUser | null } },
-	instanceParams: { instanceClient: {}, entityId: 'cluster-1', entityType: 'cluster' },
+	instanceParams: { instanceClient: { defaults: {} }, entityId: 'cluster-1', entityType: 'cluster' },
 	probe: { fetch: async (): Promise<{ version: string }> => ({ version: '5.4.1' }) },
 	roles: { value: [] as LocalRole[] },
 }));

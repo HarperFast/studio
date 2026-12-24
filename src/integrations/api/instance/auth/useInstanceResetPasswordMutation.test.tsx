@@ -172,6 +172,8 @@ describe(useInstanceResetPasswordMutation, () => {
 
 	it('resolves to the default admin when that is the user whose password was set', async () => {
 		const { user } = await resetPassword(defaultClusterUsername);
+
+		expect(onAlterUser).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'clu-1', password: 'new-password' }));
 		expect(onInstanceLoginSubmit).toHaveBeenCalledTimes(1);
 		expect(onDeleteUser).not.toHaveBeenCalled();
 		expect(user?.username).toBe(defaultClusterUsername);

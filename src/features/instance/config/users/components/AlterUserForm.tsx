@@ -85,6 +85,10 @@ export function AlterUserForm({
 	const demotesOnlyActiveSuperUser = onlyActiveSuperUser && selectedRole !== undefined
 		&& !selectedRole.permission?.super_user;
 
+	const sendsOwnPassword = instanceParams.instanceClient.defaults.auth?.username === data.username;
+	// Harper reads a Basic password as Latin-1 (`atob` in its `security/auth.ts`), and axios sends it as UTF-8.
+	const losesOwnSignIn = sendsOwnPassword && /[^ -~]/.test(alterForm.watch('newPassword') ?? '');
+
 	const onSubmitClick = useCallback((formData: z.infer<typeof AlterUserFormSchema>) => {
 		const alterBody: AlterUserRequestBody = {
 			username: data.username,
@@ -230,6 +234,13 @@ export function AlterUserForm({
 											{...field}
 										/>
 									</FormControl>
+									{sendsOwnPassword && (
+										<FormDescription>
+											{losesOwnSignIn
+												? "You're signed in with this password, and Harper can't accept characters like é or € in it here. If you save it, you'll be signed out and may not be able to sign in again."
+												: "You're signed in with this password. If you change it, you stay signed in here, but anything else that uses the old one stops working."}
+										</FormDescription>
+									)}
 									<FormMessage />
 								</FormItem>
 							)}
