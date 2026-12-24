@@ -5,8 +5,6 @@ on:
     branches: [dev, stage, prod]
 permissions:
   contents: read
-  # Lets the coverage step post/update its sticky PR comment.
-  pull-requests: write
 jobs:
   verifyPR:
     name: Verify PR
@@ -23,8 +21,9 @@ jobs:
       # permissions, local-action metadata and the inputs callers pass. Does NOT cover the `steps`
       # inside a composite action (actionlint 1.7 skips those) and does not exercise the event
       # matrix, so `studio-verify`/`studio-deploy` bodies stay unchecked.
+      # The published image, because `uses: rhysd/actionlint@<sha>` builds one from source every run.
       - name: Lint workflows and actions
-        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Set up Node.js
@@ -44,12 +43,7 @@ jobs:
       - name: Type-check
         run: pnpm exec tsc -b
       - name: Run unit tests
-        run: pnpm test:coverage
-      - name: Report coverage
-        # Runs on test failure too — coverage is still written thanks to
-        # reportOnFailure in vitest.config.ts.
-        if: always()
-        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2.13.2
+        run: pnpm test
       - name: Run lint
         run: pnpm lint
       # The pre-commit hook checks staged files only, so a `--no-verify` commit or a GitHub-side
@@ -59,3 +53,35 @@ jobs:
         run: pnpm format
       - name: Build
         run: pnpm build
+
+  # Coverage slows the tests and is only reported, never checked, so Verify PR runs without it.
+  coverage:
+    name: Report Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Lets the coverage step post/update its sticky PR comment.
+      pull-requests: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: 'pnpm'
+          cache-dependency-path: 'pnpm-lock.yaml'
+          node-version-file: '.nvmrc'
+      - name: Disable Husky
+        run: echo "HUSKY=0" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: pnpm install
+      - name: Run unit tests with coverage
+        # Verify PR judges the tests. Coverage slows them, so one can time out only here.
+        continue-on-error: true
+        run: pnpm test:coverage
+      - name: Report coverage
+        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2.13.2
