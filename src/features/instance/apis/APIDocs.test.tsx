@@ -24,6 +24,8 @@ interface FakeInstance {
 	id: string;
 	name?: string;
 	version?: string;
+	/** What host manager last saw it run, when that differs from `version`. */
+	reportedVersion?: string;
 	status: string;
 	http: Http | undefined;
 	operationsNetwork: unknown;
@@ -58,7 +60,6 @@ const SHOP = 'https://shop.example.com';
 const BLOG = 'https://blog.example.com';
 const WILDCARD = 'https://*.harper.fast';
 
-/** Each `set_configuration` a member was sent, and each restart, in order. */
 let writes: { id: string; [setting: string]: unknown }[] = [];
 let restarted: string[] = [];
 
@@ -141,10 +142,11 @@ function clientOf(id: string, { ownAddress = true } = {}): AxiosInstance {
 
 const clusterRecord = () => ({
 	id: 'clu-1',
-	instances: instances().map(({ id, name, version, status }) => ({
+	instances: instances().map(({ id, name, version, reportedVersion, status }) => ({
 		id,
 		name,
 		version,
+		reportedVersion,
 		status,
 		instanceFqdn: `${id}.example.com`,
 		replicationFqdn: `${id}.example.com`,
@@ -287,6 +289,13 @@ describe('Enable CORS', () => {
 
 	it.each([
 		{ name: 'an older member', params: CLUSTER_PAGE, older: { version: '5.3.7' }, offered: true },
+		{ name: 'a member of no known version', params: CLUSTER_PAGE, older: { version: undefined }, offered: true },
+		{
+			name: 'a member its upgrade has not reached',
+			params: CLUSTER_PAGE,
+			older: { version: '5.4.6', reportedVersion: '5.3.7' },
+			offered: true,
+		},
 		{ name: 'no older member', params: CLUSTER_PAGE, older: { version: '5.4.0' }, offered: false },
 		{
 			name: 'an older one removed',
@@ -322,7 +331,7 @@ describe('Enable CORS', () => {
 		await enableCORS();
 		expect(writes).toEqual([]);
 		expect(lastError()).toBe(
-			'Could not read the current configuration, so nothing was changed.\nThe answer has no http section.',
+			'Checking the current configuration failed, so nothing was changed.\nThe answer has no http section.',
 		);
 	});
 });
@@ -368,11 +377,11 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
-	it('goes away once every member lists Studio, when one is too old for a wildcard', async () => {
-		const http = { cors: true, corsAccessList: [WILDCARD] };
+	it('counts a wildcard on the members that match one, and adds Studio on those too old to', async () => {
+		const http = { cors: true, corsAccessList: [null, WILDCARD] };
 		await openTab(CLUSTER_PAGE, instance('ins-1', http), instance('ins-2', http, { version: '5.3.7' }));
 		await enableCORS();
-		expect(find('ins-2').http).toEqual({ cors: true, corsAccessList: [WILDCARD, STUDIO] });
+		expect(writes).toEqual([{ id: 'ins-2', http_corsAccessList: [WILDCARD, STUDIO] }]);
 		expect(enableButton()).toBeNull();
 	});
 
@@ -400,7 +409,7 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		expect(writes).toEqual([]);
 		expect(restarted).toEqual([]);
 		expect(lastError()).toBe(
-			'Could not read the current configuration, so nothing was changed.\nus-east: Network Error',
+			'Checking the current configuration failed, so nothing was changed.\nus-east: Network Error',
 		);
 		expect(enableButton()).not.toBeNull();
 	});
@@ -521,6 +530,25 @@ describe('the note on what the button limits', () => {
 		await openTab(CLUSTER_PAGE, instance('ins-1', OPEN), instance('ins-2', { cors: true, corsAccessList: other }));
 		expect(limited()).toBe(FASTIFY);
 		expect(screen.queryByText(where)).not.toBeNull();
+	});
+
+	it('stops the click when it would limit something the page had not said, then says it', async () => {
+		await openTab(
+			CLUSTER_PAGE,
+			instance('ins-1', { cors: true, corsAccessList: [SHOP] }),
+			instance('ins-2', { cors: true, corsAccessList: [SHOP] }),
+		);
+		expect(limited()).toBeUndefined();
+		find('ins-2').http!.corsAccessList = [null];
+
+		await enableCORS();
+		expect(writes).toEqual([]);
+		expect(lastError()).toContain(`ins-2.example.com: This would also limit ${FASTIFY}`);
+		expect(limited()).toBe(FASTIFY);
+
+		await enableCORS();
+		expect(find('ins-1').http!.corsAccessList).toEqual([SHOP, STUDIO]);
+		expect(find('ins-2').http!.corsAccessList).toEqual([STUDIO]);
 	});
 
 	it.each([

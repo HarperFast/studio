@@ -43,8 +43,13 @@ interface RollingConfigUpdateParams {
 
 type Settings = Record<string, unknown>;
 
-/** Settings to save on every instance, or a function that works out one instance's from the configuration it holds. */
-type ConfigUpdate = Settings | ((configuration: ConfigurationInfoResponse) => Settings);
+/**
+ * Settings to save on every instance, or a function that works out one instance's from the configuration it holds. That
+ * can throw to stop the save, and gets no `instance` on an instance's own page.
+ */
+type ConfigUpdate =
+	| Settings
+	| ((configuration: ConfigurationInfoResponse, instance?: Instance) => Settings & { replicated?: never });
 
 interface RollingConfigUpdateResponse {
 	/** Settles once the attempt is over, whatever its outcome; `onRestartedSuccessfully` says it reached every instance. */
@@ -61,8 +66,8 @@ function describeRefusal(error: unknown): string | undefined {
 
 interface RestartTarget {
 	entityId: string;
-	/** Absent on an instance's own page, which is about no other. */
-	name?: string;
+	/** Absent on an instance's own page. */
+	instance?: Instance;
 	instanceClient: AxiosInstance;
 	replicationFqdn?: string;
 }
@@ -88,7 +93,7 @@ async function planRollingConfigUpdate(
 		allInstances,
 		targets: targets.map(({ instance, instanceClient }) => ({
 			entityId: instance.id,
-			name: instance.name || instance.instanceFqdn || instance.id,
+			instance,
 			instanceClient,
 			replicationFqdn: instance.replicationFqdn,
 		})),
@@ -96,15 +101,24 @@ async function planRollingConfigUpdate(
 	};
 }
 
-/** What to save on one instance, once it is known to be responding. */
-async function settingsFor(update: ConfigUpdate, { instanceClient }: RestartTarget): Promise<Settings> {
+async function settingsFor(update: ConfigUpdate, { instance, instanceClient }: RestartTarget): Promise<Settings> {
 	// Ungated, so an instance central manager already reports as restarting fails here instead of stalling the save.
 	const request = { instanceClient, skipRestartGate: true };
 	if (typeof update === 'function') {
-		return update(await readConfiguration(request));
+		return update(await readConfiguration(request), instance);
 	}
 	await getInstanceUserInfo(request);
 	return update;
+}
+
+function describeFailedChecks(failures: readonly (readonly [RestartTarget, unknown])[]): string {
+	return [
+		'Checking the current configuration failed, so nothing was changed.',
+		...failures.map(([{ instance }, reason]) =>
+			[instance && (instance.name || instance.instanceFqdn || instance.id), describeError(reason).message]
+				.filter(excludeFalsy).join(': ')
+		),
+	].join('\n');
 }
 
 export function useRollingConfigUpdate(
@@ -170,18 +184,14 @@ export function useRollingConfigUpdate(
 			}
 			const { allInstances, targets, fanOutAfterCanary } = plan;
 			let justRead: Settings | undefined;
-			if (typeof update === 'function') {
+			if (typeof update === 'function' && !canceled) {
 				// Every instance before any is written, so one that can't be read stops the save with nothing changed.
 				const reads = await Promise.allSettled(targets.map(target => settingsFor(update, target)));
-				const unreadable = reads.flatMap((read, i) =>
-					read.status === 'rejected'
-						? [[targets[i].name, describeError(read.reason).message].filter(excludeFalsy).join(': ')]
-						: []
+				const failures = reads.flatMap((read, i) =>
+					read.status === 'rejected' ? [[targets[i], read.reason] as const] : []
 				);
-				if (unreadable.length > 0) {
-					refuseToStart(
-						`Could not read the current configuration, so nothing was changed.\n${unreadable.join('\n')}`,
-					);
+				if (failures.length > 0) {
+					refuseToStart(describeFailedChecks(failures));
 					return;
 				}
 				const [read] = reads;
@@ -210,6 +220,7 @@ export function useRollingConfigUpdate(
 			let instancesUntouched: number | undefined;
 			let instancesStoppedOnNoVerdict = false;
 			let writtenBeforeCancel = false;
+			let anyWritten = false;
 			let refusal: string | undefined;
 
 			for (let i = 0; i < targets.length; i++) {
@@ -238,10 +249,11 @@ export function useRollingConfigUpdate(
 						break;
 					}
 
-					const alreadySaved = Object.keys(settings).length === 0
+					const alreadySaved = (typeof update === 'function' && Object.keys(settings).length === 0)
 						|| (!!replicationFqdn && acknowledged.has(replicationFqdn.toLowerCase()));
 					if (!alreadySaved) {
 						writing = true;
+						anyWritten = true;
 						await setConfiguration({
 							...settings,
 							instanceClient,
@@ -282,6 +294,10 @@ export function useRollingConfigUpdate(
 					restartedIds.add(entityId);
 					restarted = true;
 				} catch (error) {
+					if (typeof update === 'function' && !anyWritten && !restartSent) {
+						refuseToStart(describeFailedChecks([[targets[i], error]]));
+						return;
+					}
 					if (error instanceof RestartUnconfirmedError) {
 						// It may still be down: updating the next one could leave no member serving. A canary that is
 						// not back never proved it can run the configuration, so it is not fanned out either.

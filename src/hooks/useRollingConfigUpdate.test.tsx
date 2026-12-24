@@ -1560,7 +1560,6 @@ describe('useRollingConfigUpdate restart tracking', () => {
 });
 
 describe('useRollingConfigUpdate with settings worked out for each instance', () => {
-	/** The list each instance's configuration file holds. */
 	let lists: Record<string, string[]>;
 
 	async function saveEach() {
@@ -1622,7 +1621,7 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 		await saveEach();
 		expect(events).toHaveLength(3);
 		expect(finalError().description).toBe(
-			'Could not read the current configuration, so nothing was changed.\nNetwork Error',
+			'Checking the current configuration failed, so nothing was changed.\nNetwork Error',
 		);
 	});
 
@@ -1648,14 +1647,45 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 		expect(events).toEqual([]);
 		expect(finalError()).toEqual({
 			title: 'Error',
-			description: 'Could not read the current configuration, so nothing was changed.\n'
+			description: 'Checking the current configuration failed, so nothing was changed.\n'
 				+ 'ins-b.example.com: ins-b is down\nus-east: ins-a is down',
 		});
 	});
 
-	it('carries on past an instance that stops answering once others were saved, and says it was not updated', async () => {
+	it('still changes nothing when an instance stops answering before the first write', async () => {
+		lists['ins-c'] = ['studio'];
 		vi.mocked(restartInstance).mockImplementationOnce(async () => {
 			vi.mocked(readConfiguration).mockRejectedValueOnce(new Error('ins-b is down'));
+			return { message: 'ok' };
+		});
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError().description).toBe(
+			'Checking the current configuration failed, so nothing was changed.\nins-b.example.com: ins-b is down',
+		);
+	});
+
+	it('never reads a restart that was not confirmed as a failed check, when nothing was written yet', async () => {
+		lists['ins-c'] = ['studio'];
+		notBackAfterRestart('ins-c');
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError().title).toBe('Not back yet');
+	});
+
+	it('carries on past an instance that stops answering once others were saved, and says it was not updated', async () => {
+		vi.mocked(restartInstance).mockImplementationOnce(async () => {
+			vi.mocked(readConfiguration).mockRejectedValueOnce(
+				new AxiosError(
+					'Network Error',
+					AxiosError.ERR_NETWORK,
+					{ method: 'post', data: { operation: 'get_configuration' } } as InternalAxiosRequestConfig,
+				),
+			);
 			return { message: 'ok' };
 		});
 
@@ -1672,6 +1702,18 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 
 		expect(events.filter(event => event.includes('ins-b'))).toEqual(['read ins-b', 'read ins-b', 'restart ins-b']);
 		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it('reads nothing once cancelled while it looks the instances up', async () => {
+		vi.mocked(getClusterInfo).mockImplementationOnce(async () => {
+			cancel();
+			return { id: 'clu-1', instances: [instance('ins-a', '5.4.6')] } as Cluster;
+		});
+
+		await saveEach();
+
+		expect(events).toEqual([]);
+		expect(finalError().title).toBe('Cancelled');
 	});
 
 	it('writes nothing once cancelled while it reads the instances', async () => {

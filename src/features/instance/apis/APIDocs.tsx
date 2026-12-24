@@ -6,8 +6,8 @@ import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
-import { corsSettingsFor, describeCorsRefusal } from '@/features/instance/apis/studioCors';
-import { oldestVersion } from '@/features/instance/config/overview/studioAccessWarning';
+import { describeCorsRefusal, enableCorsOn } from '@/features/instance/apis/studioCors';
+import { oldestVersion, runningVersion } from '@/features/instance/config/overview/studioAccessWarning';
 import { clusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
 import {
@@ -75,16 +75,24 @@ export function APIDocs() {
 	// the previous Swagger integration did.
 	const { origin } = window.location;
 	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
-	const corsRefusal = describeCorsRefusal(
-		[configurationInfo, ...memberConfigurations.map(({ data }) => data)]
-			.flatMap(configuration => configuration?.http ? [configuration] : []),
-		clusterId && !instanceId ? 'cluster' : 'instance',
-		origin,
-		version,
-	);
+	const held = members.flatMap(({ instance }, i) => {
+		const configuration = memberConfigurations[i].data;
+		return configuration?.http ? [{ configuration, version: runningVersion(instance) }] : [];
+	});
+	if (held.length === 0 && configurationInfo?.http) {
+		held.push({ configuration: configurationInfo, version });
+	}
+	const corsRefusal = describeCorsRefusal(held, clusterId && !instanceId ? 'cluster' : 'instance', origin);
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
-	const enableCORS = () => onConfigUpdate(configuration => corsSettingsFor(configuration, origin, version));
+	const enableCORS = () =>
+		onConfigUpdate((configuration, instance) =>
+			enableCorsOn(
+				{ configuration, version: instance ? runningVersion(instance) : version },
+				origin,
+				corsRefusal?.limits ?? [],
+			)
+		);
 
 	if (isLoadingConfiguration || isLoadingRegistration || isLoadingDocs) {
 		return <Loading centered={true} text="Looking up your instance configuration, one moment." />;

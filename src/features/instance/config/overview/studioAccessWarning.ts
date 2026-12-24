@@ -1,4 +1,4 @@
-import { liveMemberVersions } from '@/features/instance/config/backups/backupNodes';
+import { liveMembers } from '@/features/instance/config/backups/backupNodes';
 import { Instance } from '@/integrations/api/api.patch';
 import { compareVersions, wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { type ConfigChange, type ConfigObject, getIn } from './configDraft';
@@ -14,9 +14,18 @@ export function matchesWildcardOrigins(version: string | undefined): boolean {
 	return !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
 }
 
-/** The oldest Harper that a cluster page's save reaches, since members can run different versions during an upgrade. */
+/** What an instance runs, as far as central manager knows: its `version` is the new one from the start of an upgrade. */
+export function runningVersion({ reportedVersion, version }: Instance): string | undefined {
+	return reportedVersion ?? version;
+}
+
+/**
+ * The oldest Harper that a cluster page's save reaches, since members can run different versions during an upgrade.
+ * Unknown when any live member's is.
+ */
 export function oldestVersion(version: string | undefined, members?: readonly Instance[]): string | undefined {
-	return version && [version, ...liveMemberVersions(members)].sort(compareVersions)[0];
+	const versions = [version, ...liveMembers(members).map(runningVersion)];
+	return versions.every(known => known != null) ? versions.sort(compareVersions)[0] : undefined;
 }
 
 /** Mirrors harper's `corsAccessListAllows`: a string is a list of one, and an empty or missing list allows nothing. */
