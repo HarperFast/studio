@@ -486,7 +486,10 @@ export function useRollingConfigUpdate(
 		} finally {
 			releaseCluster?.();
 			setIsPending(false);
-			void queryClient.invalidateQueries({ queryKey: ['get_configuration', operationsParams.entityId] });
+			const queryKey = ['get_configuration', operationsParams.entityId];
+			// A refresh would wait for a first read still on its way, which can hold what was there before the save.
+			await queryClient.cancelQueries({ queryKey });
+			void queryClient.invalidateQueries({ queryKey });
 		}
 	}, [operationsParams, onRestartedSuccessfully, onRefused, queryClient, restartOperation]);
 

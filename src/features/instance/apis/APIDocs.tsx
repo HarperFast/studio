@@ -8,7 +8,7 @@ import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
 import { describeCorsRefusal, enableCorsOn, HeldConfiguration } from '@/features/instance/apis/studioCors';
 import { oldestVersion, runningVersion } from '@/features/instance/config/overview/studioAccessWarning';
-import { clusterRestartTargets } from '@/hooks/getClusterRestartTargets';
+import { clusterRestartTargets, restartableInstances } from '@/hooks/getClusterRestartTargets';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
 import {
 	createInstanceAuthenticationTokens,
@@ -19,7 +19,7 @@ import { getOpenAPIQueryOptions } from '@/integrations/api/instance/status/getOp
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
-import { type Query, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
@@ -37,7 +37,7 @@ export function APIDocs() {
 	);
 	const clusterQuery = getClusterInfoQueryOptions(!instanceId && clusterId);
 	const { data: cluster } = useQuery(clusterQuery);
-	const members = useMemo(() => clusterRestartTargets(cluster).map(({ instance }) => instance), [cluster]);
+	const members = restartableInstances(cluster);
 	const memberConfigurations = useQueries({
 		queries: members.map(instance => ({
 			// Under the cluster's id, so that its save refreshes it and its sign-out drops it.
@@ -106,13 +106,6 @@ export function APIDocs() {
 				corsRefusal?.limits ?? [],
 			)
 		);
-		// The save's own refresh waits for a first read still on its way, which can hold what was there before the save.
-		const neverAnswered = {
-			queryKey: ['get_configuration', operationsParams.entityId],
-			predicate: ({ state }: Query) => state.data === undefined,
-		};
-		await queryClient.cancelQueries(neverAnswered);
-		void queryClient.invalidateQueries(neverAnswered);
 		// The save looks the cluster up again, so it can reach a member that has started since the page did.
 		void queryClient.invalidateQueries({ queryKey: clusterQuery.queryKey, exact: true });
 	};

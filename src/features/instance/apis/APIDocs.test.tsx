@@ -505,6 +505,8 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		await enableCORS();
 		expect(writes).toEqual([]);
 		expect(lastError()).toContain('ins-2.example.com: Must login\nins-1.example.com: Must login');
+		// Once by the page, once by the click and once by the refresh after it.
+		expect(ownAddressReads.map(({ id }) => id)).toEqual(['ins-2', 'ins-1', 'ins-2', 'ins-1', 'ins-2', 'ins-1']);
 	});
 
 	it('stays on offer while a member that has never answered is asked again', async () => {
