@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { blockedDomains } from './blockedDomains';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -16,6 +17,9 @@ loadEnv({ path: path.join(dir, '.env.e2e'), quiet: true });
 const baseURL = (process.env.PLAYWRIGHT_BASE_URL ?? 'https://dev.studio.harperfabric.com')
 	.replace(/\/$/, '');
 const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(baseURL);
+
+const blockedHosts = blockedDomains.flatMap((domain) => [domain, `*.${domain}`]);
+const blockTelemetry = `--host-resolver-rules=${blockedHosts.map((host) => `MAP ${host} ~NOTFOUND`).join(', ')}`;
 
 export default defineConfig({
 	testDir: './tests',
@@ -52,11 +56,12 @@ export default defineConfig({
 		// In a hardened container (--cap-drop=ALL) Chromium's own sandbox can't initialize, and
 		// the container already IS the sandbox — so disable Chromium's when PLAYWRIGHT_NO_SANDBOX
 		// is set (the PR-lane sandbox sets it). Never set it for local/CI runs.
-		launchOptions: process.env.PLAYWRIGHT_NO_SANDBOX ? { args: ['--no-sandbox'] } : undefined,
+		launchOptions: { args: process.env.PLAYWRIGHT_NO_SANDBOX ? [blockTelemetry, '--no-sandbox'] : [blockTelemetry] },
 		// Route the browser through the sandbox's egress proxy so its requests obey the same
-		// allowlist (only the backend). localhost (the served build) bypasses the proxy.
+		// allowlist (only the backend). localhost (the served build) bypasses the proxy, and so do the
+		// blocked hosts: a proxy resolves names itself, so `blockTelemetry` only applies to direct requests.
 		proxy: process.env.PLAYWRIGHT_PROXY
-			? { server: process.env.PLAYWRIGHT_PROXY, bypass: 'localhost,127.0.0.1' }
+			? { server: process.env.PLAYWRIGHT_PROXY, bypass: ['localhost', '127.0.0.1', ...blockedHosts].join(',') }
 			: undefined,
 		// Force a single theme so screenshot baselines are stable regardless of the
 		// runner's OS appearance. (Confirm the app honors this vs. a stored theme —
