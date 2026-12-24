@@ -22,7 +22,7 @@ import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangleIcon, DownloadIcon } from 'lucide-react';
-import { ChangeEvent, MouseEvent, useCallback, useMemo, useState } from 'react';
+import { ChangeEvent, MouseEvent, useCallback, useMemo, useReducer, useState } from 'react';
 import { toast } from 'sonner';
 
 export function DownloadApplicationModal() {
@@ -55,6 +55,7 @@ export function DownloadApplicationModal() {
 		&& (!isCluster || (cluster.isSuccess && everyMemberRuns(cluster.data.instances ?? [], supportsStreamedPackage)));
 
 	const [includeNodeModules, setIncludeNodeModules] = useState(false);
+	const [, renderAgain] = useReducer((renders: number) => renders + 1, 0);
 
 	// Measured from the cached `get_components` tree, so it costs no request and is ready
 	// before the user commits to packaging.
@@ -78,6 +79,12 @@ export function DownloadApplicationModal() {
 		if (!openedEntry) {
 			return;
 		}
+		// Another tab can end the direct connection while this dialog is open, and the other route may need the warning.
+		const direct = connectsDirectly();
+		if (!caution && packageCaution(measured, includeNodeModules, streams && direct)) {
+			renderAgain();
+			return;
+		}
 		const { project } = openedEntry;
 		closeModal();
 		const toastId = toast.loading('Packaging...');
@@ -95,8 +102,7 @@ export function DownloadApplicationModal() {
 				project,
 				skipNodeModules: !includeNodeModules,
 				entityId,
-				// Asked again, since another tab can have changed it while this dialog was open.
-				proxiedClient: connectsDirectly() ? undefined : instanceClient,
+				proxiedClient: direct ? undefined : instanceClient,
 			});
 			if (cancelled()) {
 				return;

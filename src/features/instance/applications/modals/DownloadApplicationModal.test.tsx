@@ -362,6 +362,20 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
 
+	it('warns before packaging a large application when another tab ends the direct connection first', async () => {
+		mount([file('assets.bin', 800_000_000)]);
+		expect(screen.queryByText('This is a large download')).toBeNull();
+		vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(false);
+		clickDownload();
+
+		expect(screen.getByText('This is a large download')).toBeTruthy();
+		expect(mocks.packaged).not.toHaveBeenCalled();
+		expect(mocks.fetch).not.toHaveBeenCalled();
+
+		clickDownload();
+		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
+	});
+
 	it('saves nothing once another tab has signed out of the instance', async () => {
 		let answer!: (response: Response) => void;
 		mocks.fetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));

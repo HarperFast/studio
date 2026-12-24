@@ -29,9 +29,8 @@ afterEach(() => {
 
 const args = { connection: { id: 'clu-1' as const }, project: 'web', skipNodeModules: true };
 
-/** What every gzip file starts with, which is how a download tells an archive from anything else. */
-const GZIP = String.fromCharCode(0x1f, 0x8b);
-const gzipped = (text: string) => Uint8Array.from(GZIP + text, (character) => character.charCodeAt(0));
+const GZIP_MAGIC = String.fromCharCode(0x1f, 0x8b);
+const gzipped = (text: string) => Uint8Array.from(GZIP_MAGIC + text, (character) => character.charCodeAt(0));
 const archiveOf = (text: string, type = 'application/gzip') =>
 	new Response(gzipped(text), { headers: { 'content-type': type } });
 const textOf = async (archive: Blob) => {
@@ -198,7 +197,7 @@ describe('downloadComponentArchive', () => {
 		'decodes a base64 answer from the same request (%s)',
 		async (type) => {
 			const fetchMock = answers(
-				new Response(JSON.stringify({ project: 'web', payload: btoa(`${GZIP}bytes`) }), {
+				new Response(JSON.stringify({ project: 'web', payload: btoa(`${GZIP_MAGIC}bytes`) }), {
 					headers: { 'content-type': type },
 				}),
 			);
@@ -293,7 +292,7 @@ describe('downloadComponentArchive', () => {
 
 		const pending = downloadComponentArchive(args).catch((caught: unknown) => caught);
 		await vi.waitFor(() => expect(archive).toBeDefined());
-		archive.send(`${GZIP}first half`);
+		archive.send(`${GZIP_MAGIC}first half`);
 		archive.fail(new TypeError('network error'));
 
 		expect(await pending).toMatchObject({ message: expect.stringContaining('stopped partway') });
@@ -319,7 +318,7 @@ describe('downloadComponentArchive', () => {
 			await vi.advanceTimersByTimeAsync(299_000);
 			answer(archive.response);
 			await vi.advanceTimersByTimeAsync(1_000_000);
-			archive.send(`${GZIP}bytes`);
+			archive.send(`${GZIP_MAGIC}bytes`);
 			archive.end();
 			expect(await textOf(await slow)).toBe('bytes');
 
