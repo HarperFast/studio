@@ -439,14 +439,12 @@ describe('EditUserModal — an active member', () => {
 		await waitFor(() => expect(client.getQueryState(['org-1', 'roles'])?.fetchStatus).toBe('fetching'));
 
 		await toggleRole('admin');
-		const current = membersWith('ACTIVE', ['role-admin', 'role-dev']);
-		get.mockResolvedValue({ data: current });
+		get.mockResolvedValue({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) });
 		await removeFromOrg();
 		await act(async () => poll.resolve({ data: membersWith('ACTIVE') }));
 
 		await waitFor(() => expect(onUserUpdated).toHaveBeenCalledTimes(1));
 		expect(roleUnlinks()).toEqual(expect.arrayContaining([unlinkOf('role-admin'), unlinkOf('role-dev')]));
-		expect(client.getQueryData(['org-1', 'roles'])).toEqual(current);
 	});
 
 	it('keeps to the roles it is reading when an invitation is cancelled in the meantime', async () => {

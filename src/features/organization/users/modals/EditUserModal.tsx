@@ -27,8 +27,6 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { Suspense, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-let roleReads = 0;
-
 export function EditUserModal({
 	closeModal,
 	data,
@@ -72,7 +70,7 @@ export function EditUserModal({
 	const queryClient = useQueryClient();
 	const [isRemovingHere, setIsRemoving] = useState(false);
 	const removalMutationKey = memberRemovalMutationKey(organizationId, data.id);
-	// The key also covers a removal still running from before this dialog was reopened.
+	// A removal can outlast the dialog that started it.
 	const isRemoving = useIsMutating({ mutationKey: removalMutationKey }) > 0 || isRemovingHere;
 	// Anyone's removal: unticking the only other admin while you're leaving would leave no admin.
 	const isRemovingAnyone = useIsMutating({ mutationKey: memberRemovalMutationKey(organizationId) }) > 0;
@@ -101,31 +99,16 @@ export function EditUserModal({
 		return failures.length > 0 ? failures : unlinkOrgRoles(roles.filter((role) => isAdminRoleName(role.roleName)));
 	}, [unlinkOrgRoles]);
 
-	const readOrgRoles = useCallback(async () => {
-		const options = getOrganizationRolesQueryOptions(organizationId);
-		const listUpdates = () => queryClient.getQueryState(options.queryKey)?.dataUpdateCount;
-		// A poll already in flight may be older than this read, and would put the old list back after it.
-		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
-		const updatesBefore = listUpdates();
-		// An entry per read: a shared one could join an older read, or resolve with the old list if another cancels it.
-		const orgRoles = await queryClient.fetchQuery({
-			...options,
-			queryKey: [...options.queryKey, `read ${++roleReads}`],
-			gcTime: 0,
-		});
-		// A list that has moved on since is newer than this read, which could put back someone just dropped from it.
-		if (listUpdates() === updatesBefore) {
-			queryClient.setQueryData(options.queryKey, orgRoles);
-		}
-		return orgRoles;
-	}, [queryClient, organizationId]);
-
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.
 	const rolesStillPendingHere = useCallback(async () => {
-		const member = collectOrgUsers(await readOrgRoles()).find((user) => user.id === data.id);
+		const options = getOrganizationRolesQueryOptions(organizationId);
+		// fetchQuery would join a poll already in flight, which may have read the user before they accepted.
+		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
+		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+		const member = collectOrgUsers(roles).find((user) => user.id === data.id);
 		return member?.status === 'PENDING' ? member.roles : [];
-	}, [readOrgRoles, data.id]);
+	}, [queryClient, organizationId, data.id]);
 
 	// Out of the list now rather than when the refetch lands, so the table row stops offering Resend.
 	const dropFromMemberList = useCallback(() => {
@@ -146,13 +129,21 @@ export function EditUserModal({
 			const notRemoved = isSelf
 				? 'Something went wrong leaving the organization. Please try again.'
 				: `Couldn’t remove ${data.email} from the organization. Please try again.`;
+			const rolesQuery = getOrganizationRolesQueryOptions(organizationId);
 			try {
-				// Not `data.roles`: the checkboxes save a role without refreshing the polled list it came from.
-				const orgRoles = await readOrgRoles();
+				// Not `data.roles`: the checkboxes save a role without refreshing the polled list it came from. That list's
+				// own cache entry won't do either: a poll in flight, or another read's cancel, could answer with the old one.
+				const orgRoles = await queryClient.fetchQuery({
+					...rolesQuery,
+					queryKey: [...rolesQuery.queryKey, 'removal'],
+					staleTime: 0,
+					gcTime: 0,
+				});
 				const members = collectOrgUsers(orgRoles);
 				const member = members.find((user) => user.id === data.id);
 				if (member && removalPolicy(member.roles, members.length, countOrgAdmins(orgRoles)).blockedReason) {
-					// The read refreshed the page's list too, so this dialog now shows why.
+					// This dialog says why once the page's list has caught up.
+					await queryClient.invalidateQueries({ queryKey: rolesQuery.queryKey, exact: true });
 					return;
 				}
 				const roles = member?.roles ?? [];
