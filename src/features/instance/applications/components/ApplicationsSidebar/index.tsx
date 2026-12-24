@@ -46,22 +46,29 @@ export function ApplicationsSidebar() {
 
 	// Move DOM focus into the tree after a modal closes (e.g. adding a directory, or
 	// deleting an entry and falling back to its parent), once the tree lists the row it named.
-	// Not after another row became `focusedItem`: focusing this one would take that back, and a
-	// delete goes by it.
+	// A click or key press before that calls it off: the keyboard is wanted elsewhere by then.
 	const treeScrollRef = useRef<HTMLDivElement>(null);
 	const [rowToFocus, setRowToFocus] = useState('');
 	useListener('FocusFileTree', setRowToFocus, []);
-	if (rowToFocus && focusedItem !== undefined && focusedItem !== rowToFocus) { setRowToFocus(''); }
 	useEffect(function focusRequestedRow() {
-		if (!items[rowToFocus]) { return; }
+		if (!rowToFocus) { return; }
+		const clear = () => setRowToFocus('');
+		document.addEventListener('pointerdown', clear, true);
+		document.addEventListener('keydown', clear, true);
 		// Timers fire in order, so this follows the closing dialog's own (`attemptToRestoreFocus`).
 		const timer = setTimeout(() => {
+			if (!items[rowToFocus]) { return; }
+			// The focused row and no other: DOM focus would make another one `focusedItem`, and a delete goes by it.
 			const row = treeScrollRef.current?.querySelector<HTMLElement>('[data-rct-item-focus="true"]');
 			row?.focus();
 			row?.scrollIntoView({ block: 'nearest' });
-			setRowToFocus('');
+			clear();
 		}, 1);
-		return () => clearTimeout(timer);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener('pointerdown', clear, true);
+			document.removeEventListener('keydown', clear, true);
+		};
 	}, [rowToFocus, items]);
 
 	useEffect(function setOpenedEntryFromFocusedItem() {

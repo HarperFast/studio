@@ -503,11 +503,15 @@ async function newEntry(type: 'file' | 'directory', name: string) {
 
 const newFile = (name: string) => newEntry('file', name);
 
-async function renameOpenedEntry(name: string) {
-	act(() => setWatchedValue('ShowRenameFileModal', true));
+async function submitRename(name: string) {
 	const input = await screen.findByLabelText('Name');
 	fireEvent.change(input, { target: { value: name } });
 	fireEvent.submit(input.closest('form')!);
+}
+
+async function renameOpenedEntry(name: string) {
+	act(() => setWatchedValue('ShowRenameFileModal', true));
+	await submitRename(name);
 	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
 
@@ -793,26 +797,42 @@ describe('a delete', () => {
 		elsewhere.remove();
 	});
 
-	it('never moves the keyboard to a new directory once another file opened before the tree listed it', async () => {
+	it.each(['pointerDown', 'keyDown'] as const)(
+		'leaves the keyboard where the person took it (%s) before the tree lists a new directory',
+		async event => {
+			seed({ 'app/a.js': 'saved a' });
+			renderEditor();
+			await open('app/a.js');
+			const listed = hold('get_components', 'undefined');
+			await newEntry('directory', 'added');
+			await act(() => sleep(1));
+			const elsewhere = document.body.appendChild(document.createElement('input'));
+			elsewhere.focus();
+			fireEvent[event](elsewhere);
+
+			await listed();
+			await waitFor(() => expect(view.entryExists('app/added')).toBe(true));
+			await act(() => sleep(1));
+
+			expect(document.activeElement).toBe(elsewhere);
+			elsewhere.remove();
+		},
+	);
+
+	it('takes the file that opened before the tree listed a new directory, not the directory', async () => {
 		seed({ 'app/a.js': 'saved a', 'app/b.js': 'saved b' });
 		renderEditor();
 		await open('app/a.js');
 		const listed = hold('get_components', 'undefined');
 		await newEntry('directory', 'added');
-		await act(() => sleep(1));
-		const elsewhere = document.body.appendChild(document.createElement('input'));
-		elsewhere.focus();
 		await open('app/b.js');
 
 		await listed();
-		await waitFor(() => expect(view.entryExists('app/added')).toBe(true));
-		await act(() => sleep(1));
-		expect(document.activeElement).toBe(elsewhere);
+		await waitFor(() => expect(focusedRow()).toBe('app/b.js'));
 
-		await open('app/added');
-		await act(() => sleep(1));
-		expect(document.activeElement).toBe(elsewhere);
-		elsewhere.remove();
+		fireEvent.click(await askToDelete('Delete File', 'app/b.js'));
+		await waitFor(() => expect([...files.keys()]).toEqual(['app/a.js']));
+		expect(directories.has('app/added')).toBe(true);
 	});
 
 	it('is called off when the person goes to another instance, where the same paths can exist', async () => {
@@ -2267,6 +2287,24 @@ describe('a renamed folder', () => {
 
 		await waitFor(() => expect(view.openedEntry?.path).toBe('app/src'));
 		expect(view.selectedItems).toEqual(['app/src', 'app/src/deep', 'app/library']);
+	});
+
+	it('keeps the folders in it selected when Rename is pressed again to remove its old name', async () => {
+		seed({ 'app/lib/x.js': 'saved x', 'app/lib/deep/y.js': 'saved y' });
+		renderEditor();
+		await open('app/lib');
+		act(() => view.setSelectedItems(['app/lib', 'app/lib/deep']));
+		harness.refused.add('drop_component:app/lib');
+		act(() => setWatchedValue('ShowRenameFileModal', true));
+		await submitRename('src');
+		await waitFor(() => expect(harness.refused.size).toBe(0));
+		await waitFor(() => expect(view.entryExists('app/src/deep')).toBe(true));
+
+		await submitRename('src');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+		expect([...directories]).toEqual(['app', 'app/src', 'app/src/deep']);
+		expect(view.selectedItems).toEqual(['app/src', 'app/src/deep']);
 	});
 
 	it('takes the unsaved edits of every file in it along, and leaves nothing under its old name', async () => {

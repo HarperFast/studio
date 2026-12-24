@@ -6,9 +6,6 @@
  * Cmd+Delete shortcut, which sets no capability flag. These assert the modal itself refuses a
  * selection containing a protected component (running the real `isProtectedPath`), so the guard
  * survives a capability check being bypassed upstream.
- *
- * They also assert that the dialog names exactly what confirming it deletes, wherever the focus and the
- * selection are.
  */
 import { buildItems } from '@/features/instance/applications/components/ApplicationsSidebar/buildItems';
 import {
@@ -39,7 +36,7 @@ let openedEntry: DirectoryEntry | FileEntry | undefined;
 let focusedItem: TreeItemIndex | undefined;
 let selectedItems: TreeItemIndex[] = [];
 
-/** Focuses a row, which opens it, as a click does. Arrow keys and right-clicks leave others `selected`. */
+/** Arrow keys and right-clicks focus a row, which opens it, and leave others `selected`. */
 function focus(path: string, selected: string[] = [path]) {
 	openedEntry = buildItems(rootEntries).items[path]?.data;
 	focusedItem = path;

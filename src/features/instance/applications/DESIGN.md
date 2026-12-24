@@ -74,8 +74,8 @@ that can't change the focused row or the selection there: the setters belong to 
 (`useInstanceSessionStorage`).
 
 A row that gets the keyboard focus becomes the focused row. So a modal that closes sends `FocusFileTree` with the row it
-made the focused one, and the sidebar moves the keyboard to that row alone, once the tree lists it. Moving to another row
-first calls it off.
+made the focused one, and the sidebar moves the keyboard to the focused row alone, once the tree lists the one named. A
+click or a key press before that calls it off.
 
 ## A protected `.env` file can't be renamed or moved
 

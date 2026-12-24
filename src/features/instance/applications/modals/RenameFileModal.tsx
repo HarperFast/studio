@@ -208,7 +208,9 @@ export function RenameFileModal() {
 					const followFolder = (item: TreeItemIndex) => {
 						if (!`${item}/`.startsWith(`${openedEntry.path}/`)) { return [item]; }
 						const newPath = to + String(item).slice(openedEntry.path.length);
-						return newPath === to || changes.some(change => change.to.startsWith(`${newPath}/`)) ? [newPath] : [];
+						const exists = newPath === to || entryExists(newPath)
+							|| changes.some(change => change.to.startsWith(`${newPath}/`));
+						return exists ? [newPath] : [];
 					};
 					setSelectedItems(selectedItems => [...new Set(selectedItems.flatMap(followFolder))]);
 					setFocusedItem(focusedItem => focusedItem === openedEntry.path ? to : focusedItem);
