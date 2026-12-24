@@ -101,7 +101,6 @@ interface DirectConnection {
 	params: ResolveInstanceConnectionParams;
 	/** Read at the click: another tab can store a new credential while a restart holds the request. */
 	resolved: ResolvedInstanceConnection;
-	/** False once this entity's connection was replaced, or it or the app was signed out of. */
 	isCurrent: () => boolean;
 }
 
@@ -125,6 +124,7 @@ async function requestArchive(
 	archive: ArchiveRequest,
 	signal: AbortSignal,
 ): Promise<Response> {
+	const id = params.id ?? OverallAppSignIn;
 	const refusalOf = async (refused: Response) => {
 		const text = await readRefusalText(refused);
 		// An abort reads as empty text too, which would otherwise pass for Harper's refusal.
@@ -143,12 +143,12 @@ async function requestArchive(
 		token
 		&& (isExpiredTokenResponse(refused) || isDroppedTokenUserResponse(refused, token))
 		&& isCurrent()
-		&& await untilAborted(signal, authStore.recoverExpiredOperationToken(params.id ?? OverallAppSignIn))
-		&& isCurrent()
+		&& await untilAborted(signal, authStore.recoverExpiredOperationToken(id))
 	) {
-		const renewed = resolveInstanceConnection(params);
+		await waitUntilReachable(id, { proxied: false, signal });
+		const renewed = isCurrent() ? resolveInstanceConnection(params) : undefined;
 		// Another tab may have stored a Basic credential meanwhile, which the resolver prefers to the recovered token.
-		if (renewed.mode === 'direct' && renewed.headers.Authorization?.startsWith('Bearer ')) {
+		if (renewed?.mode === 'direct' && renewed.headers.Authorization?.startsWith('Bearer ')) {
 			const answer = await postArchiveRequest(renewed, archive, signal);
 			if (answer.ok) {
 				return answer;
@@ -247,6 +247,7 @@ export async function downloadComponentArchive({
 	}
 	if (isJson(response)) {
 		const text = await archive.text().catch(() => '');
+		signal?.throwIfAborted();
 		return decodeArchive(parseJson(text) ?? text);
 	}
 	const type = response.headers.get('content-type');
@@ -257,7 +258,7 @@ interface DownloadApplicationParams {
 	project: string;
 	skipNodeModules: boolean;
 	entityId: EntityIds;
-	/** Set on a page whose operations go through Fabric Connect. */
+	/** Set when the request goes through Fabric Connect. */
 	proxiedClient?: InstanceClientConfig['instanceClient'];
 	signal?: AbortSignal;
 }
@@ -270,8 +271,9 @@ export function useDownloadApplicationMutation() {
 				: downloadComponentArchive({ connection: { id: entityId }, project, skipNodeModules, signal }),
 		// Paused offline, it would be sent whenever the network returns, however long after the click.
 		networkMode: 'always',
-		// The result is the whole archive, which the modal lets go of once it is saved.
-		gcTime: 0,
+		// Short, since the result is the whole archive. Not 0: React Query re-arms this timer for as long as a download
+		// outlives its page.
+		gcTime: 1_000,
 		meta: { skipGlobalErrorToast: true },
 	});
 }

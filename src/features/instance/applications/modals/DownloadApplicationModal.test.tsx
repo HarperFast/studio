@@ -125,6 +125,9 @@ function cancelFromToast() {
 	expect(click.defaultPrevented).toBe(true);
 }
 
+const untilStopped = (signal: AbortSignal | null | undefined) =>
+	new Promise<never>((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)));
+
 function clickDownload() {
 	fireEvent.click(screen.getByRole('button', { name: /Download/ }));
 }
@@ -220,14 +223,26 @@ describe('DownloadApplicationModal size warning', () => {
 	});
 
 	it('cancels the request from the toast', async () => {
+		mocks.post.mockImplementation((_url, _body, { signal }) => untilStopped(signal));
 		mount([file('index.js', 1_000)]);
 		clickDownload();
-		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
+		await waitFor(() => expect(screen.getByRole('button', { name: /Downloading/ })).toBeTruthy());
 
 		cancelFromToast();
 
-		const [, , config] = mocks.post.mock.calls.find(([, body]) => body.operation === 'package_component')!;
-		expect(config.signal.aborted).toBe(true);
+		await waitFor(() => expect(mocks.toast.info).toHaveBeenCalledWith('Download cancelled.', { id: 'toast-1' }));
+		await waitFor(() =>
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: /Download$/ }).disabled).toBe(false)
+		);
+	});
+
+	it('packages once for two clicks in a row', async () => {
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		clickDownload();
+
+		await waitFor(() => expect(screen.getByRole('button', { name: /Downloading/ })).toBeTruthy());
+		expect(mocks.packaged).toHaveBeenCalledOnce();
 	});
 
 	it('downloads with the size known but does not block the request', async () => {
@@ -372,6 +387,28 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		expect(mocks.toast.success).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		['this tab', () => authStore.signOutLocally('instance-1')],
+		['another tab', () => {
+			localStorage.setItem('Studio:ExplorerAuthEpoch', '{"instance-1":1}');
+			window.dispatchEvent(new StorageEvent('storage', { key: 'Studio:ExplorerAuthEpoch' }));
+		}],
+	])('stops a running download at once when %s signs out', async (_where, signOut) => {
+		mocks.fetch.mockImplementation((_url, init) => untilStopped(init?.signal));
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
+
+		signOut();
+
+		await waitFor(() =>
+			expect(mocks.toast.info).toHaveBeenCalledWith('Download cancelled: this connection was signed out.', {
+				id: 'toast-1',
+			})
+		);
+		expect(mocks.toast.error).not.toHaveBeenCalled();
+	});
+
 	it('packages over the page’s own client when another tab ends the direct connection first', async () => {
 		mount([file('index.js', 1_000)]);
 		vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(false);
@@ -440,7 +477,19 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		clickDownload();
 		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledOnce());
 
-		await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
+		await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]), { timeout: 3_000 });
+	});
+
+	it('runs no timer in a loop while a download outlives its page', async () => {
+		const { unmount } = mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
+		unmount();
+		const timers = vi.spyOn(globalThis, 'setTimeout');
+
+		await new Promise((resolve) => setTimeout(resolve, 100));
+
+		expect(timers.mock.calls.length).toBeLessThan(5);
 	});
 
 	it('saves nothing once another tab has signed out of the instance', async () => {

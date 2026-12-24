@@ -22,7 +22,7 @@ import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangleIcon, DownloadIcon } from 'lucide-react';
-import { ChangeEvent, MouseEvent, useCallback, useMemo, useReducer, useState } from 'react';
+import { ChangeEvent, MouseEvent, useCallback, useMemo, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 export function DownloadApplicationModal() {
@@ -55,6 +55,7 @@ export function DownloadApplicationModal() {
 		&& (!isCluster || (cluster.isSuccess && everyMemberRuns(cluster.data.instances ?? [], supportsStreamedPackage)));
 
 	const [includeNodeModules, setIncludeNodeModules] = useState(false);
+	const isRunning = useRef(false);
 	const [, renderAgain] = useReducer((renders: number) => renders + 1, 0);
 
 	// Measured from the cached `get_components` tree, so it costs no request and is ready
@@ -76,7 +77,8 @@ export function DownloadApplicationModal() {
 
 	const onClickYes = async (e: MouseEvent) => {
 		e.preventDefault();
-		if (!openedEntry) {
+		// isPending disables the button only a timer later.
+		if (!openedEntry || isRunning.current) {
 			return;
 		}
 		// Another tab can end the direct connection while this dialog is open, and the other route may need the warning.
@@ -85,6 +87,7 @@ export function DownloadApplicationModal() {
 			renderAgain();
 			return;
 		}
+		isRunning.current = true;
 		const { project } = openedEntry;
 		closeModal();
 		const cancellation = new AbortController();
@@ -100,17 +103,18 @@ export function DownloadApplicationModal() {
 		});
 		const settled = { id: toastId, action: undefined };
 		const signOuts = authStore.getSignOutMark(entityId);
+		const stopListening = authStore.onExplorerAuthInvalidated(entityId, () => cancellation.abort());
 		// Asked before anything names the project, since someone else may be signed in by then.
 		const cancelled = () => {
+			if (authStore.getSignOutMark(entityId) !== signOuts) {
+				toast.info('Download cancelled: this connection was signed out.', settled);
+				return true;
+			}
 			if (cancellation.signal.aborted) {
 				toast.info('Download cancelled.', settled);
 				return true;
 			}
-			if (authStore.getSignOutMark(entityId) === signOuts) {
-				return false;
-			}
-			toast.info('Download cancelled: this connection was signed out.', settled);
-			return true;
+			return false;
 		};
 		try {
 			const archive = await downloadApplication({
@@ -132,6 +136,8 @@ export function DownloadApplicationModal() {
 			console.error('[harper] failed to download application', error);
 			toast.error(`Could not download ${project}: ${describeError(error).message}`, settled);
 		} finally {
+			stopListening();
+			isRunning.current = false;
 			reset();
 		}
 	};

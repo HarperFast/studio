@@ -25,7 +25,6 @@ let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 
 const sentAs = () => fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('Authorization'));
 
-/** What a Basic sign-in in another tab changes here: storage, as `flagForBasicAuth` and `flagForFabricConnect` write it. */
 function signInFromAnotherTab() {
 	localStorage.setItem(`Studio:BasicAuth:${ID}`, btoa(JSON.stringify({ username: 'bo', password: 'pw', url: URL })));
 	localStorage.removeItem(`Studio:FabricConnect:${ID}`);
@@ -33,7 +32,7 @@ function signInFromAnotherTab() {
 	expect(authStore.checkForFabricConnect(ID)).toBe(false);
 }
 
-/** What a sign-out in another tab changes here before any event arrives: storage, as `clearSignIn` writes it. */
+/** Before the storage event arrives. */
 function signOutFromAnotherTab() {
 	const epoch = authStore.getExplorerAuthEpoch(ID);
 	localStorage.setItem('Studio:ExplorerAuthEpoch', JSON.stringify({ [ID]: epoch + 1 }));
@@ -94,6 +93,40 @@ it.each(requests)('does not replay %s after a sign-out during the recovery', asy
 	});
 
 	await expect(request(archive)).rejects.toThrow('status 401');
+	expect(sentAs()).toEqual(['Bearer first']);
+});
+
+it.each(requests)('holds the replay of %s for a restart that began during the recovery', async (_what, request) => {
+	let release: (() => void) | undefined;
+	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
+		release = goDown();
+		return 'second';
+	});
+	const saved = request(archive);
+	await vi.waitFor(() => expect(release).toBeDefined());
+	await nextTask();
+	expect(sentAs()).toEqual(['Bearer first']);
+
+	release!();
+
+	await saved;
+	expect(sentAs()).toEqual(['Bearer first', 'Bearer second']);
+});
+
+it('drops a replay held for a restart after a sign-out', async () => {
+	let release: (() => void) | undefined;
+	mocks.refreshInstanceOperationToken.mockImplementation(async () => {
+		release = goDown();
+		return 'second';
+	});
+	const rejected = expect(downloadComponentArchive(archive)).rejects.toThrow('status 401');
+	await vi.waitFor(() => expect(release).toBeDefined());
+	await nextTask();
+
+	signOutFromAnotherTab();
+	release!();
+
+	await rejected;
 	expect(sentAs()).toEqual(['Bearer first']);
 });
 

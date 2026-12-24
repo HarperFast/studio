@@ -227,6 +227,19 @@ describe('downloadComponentArchive', () => {
 		await expect(downloadComponentArchive(args)).rejects.toThrow(message);
 	});
 
+	it('decodes nothing for a download cancelled while its base64 is read', async () => {
+		answers(new Response('{"payload":"AAAA"}', { headers: { 'content-type': 'application/json' } }));
+		const caller = new AbortController();
+		vi.spyOn(Blob.prototype, 'text').mockImplementation(async () => {
+			caller.abort(new Error('closed'));
+			return '{"payload":"AAAA"}';
+		});
+		const decode = vi.spyOn(globalThis, 'atob');
+
+		await expect(downloadComponentArchive({ ...args, signal: caller.signal })).rejects.toThrow('closed');
+		expect(decode).not.toHaveBeenCalled();
+	});
+
 	it.each(['application/json', 'application/gzip'])('says so when the answer is empty (%s)', async (type) => {
 		answers(new Response('', { headers: { 'content-type': type } }));
 

@@ -41,8 +41,9 @@ export function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<
 		const onAbort = () => reject(signal.reason);
 		if (signal.aborted) {
 			onAbort();
+		} else {
+			signal.addEventListener('abort', onAbort, { once: true });
 		}
-		signal.addEventListener('abort', onAbort, { once: true });
 		void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
 	});
 }
