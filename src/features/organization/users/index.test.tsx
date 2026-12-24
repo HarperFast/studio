@@ -5,7 +5,7 @@ import { getCurrentUserQueryOptions } from '@/features/auth/queries/getCurrentUs
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import type { User } from '@/integrations/api/api.patch';
 import { queryClient } from '@/react-query/queryClient';
-import { type QueryClient, QueryClientProvider, useSuspenseQuery } from '@tanstack/react-query';
+import { onlineManager, type QueryClient, QueryClientProvider, useSuspenseQuery } from '@tanstack/react-query';
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -123,6 +123,7 @@ async function dropRole(url: string, sender = signedIn()) {
 
 beforeEach(() => {
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
+	onlineManager.setOnline(true);
 	held = { admin: ['usr-me', 'usr-robin'], developer: ['usr-morgan'], support: [] };
 	stillInvited = [];
 	slowGate = Promise.resolve();
@@ -561,6 +562,22 @@ describe('a removal that finishes after you have moved on', () => {
 		await act(pause);
 		expect(at()).toBe('/org-1/users/usr-morgan');
 		expect(dialogFor('morgan')).toBeTruthy();
+	});
+
+	it('removes nobody who accepts while you are offline', async () => {
+		inviteRobin();
+		await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		const answerRead = holdListRead();
+		await answerCancellation(403);
+		await act(async () => onlineManager.setOnline(false));
+		await answerRead();
+		await act(pause);
+		stillInvited = [];
+		await act(async () => onlineManager.setOnline(true));
+
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t cancel/)));
+		expect(holds('robin')).toEqual(['developer']);
 	});
 
 	it('removes nothing in the name of someone else who has signed in', async () => {

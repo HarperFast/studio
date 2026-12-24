@@ -20,7 +20,7 @@ import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
 import { keyBy } from '@/lib/keyBy';
 import { shouldToastOwnFailure } from '@/react-query/queryClient';
-import { useIsMutating, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { onlineManager, useIsMutating, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { AxiosError } from 'axios';
 import { TriangleAlertIcon } from 'lucide-react';
@@ -141,10 +141,10 @@ export function EditUserModal({
 		let removedHere = false;
 		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
 		const hasSignedOut = () => authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration;
-		const stopIfSignedOut = () => {
-			if (hasSignedOut()) {
-				// The next session would carry the rest.
-				throw new Error('Signed out');
+		const stopIfOfflineOrSignedOut = () => {
+			// Offline, the rest would wait and go out on an old answer. After a sign-out, the next session would carry it.
+			if (!onlineManager.isOnline() || hasSignedOut()) {
+				throw new Error('Offline or signed out');
 			}
 		};
 		try {
@@ -155,9 +155,9 @@ export function EditUserModal({
 			} else if (outcome === 'not-pending') {
 				toast.info(notPending);
 			} else {
-				stopIfSignedOut();
+				stopIfOfflineOrSignedOut();
 				const roles = await rolesStillPendingHere();
-				stopIfSignedOut();
+				stopIfOfflineOrSignedOut();
 				if (roles.length === 0) {
 					toast.info(notPending);
 				} else {
