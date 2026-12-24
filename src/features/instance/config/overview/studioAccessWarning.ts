@@ -7,7 +7,7 @@ const WILDCARD_ORIGINS_MIN_VERSION = '5.4.0-alpha.1';
 const WILDCARD_ORIGIN = /^([a-z][a-z0-9+.-]*:\/\/)\*(\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)$/i;
 const LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 
-/** An unknown version is taken not to match them. */
+/** No for an unknown version, so that a wildcard never hides a lockout. */
 export function matchesWildcardOrigins(version: string | undefined): boolean {
 	return !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
 }
@@ -44,7 +44,6 @@ function effective(draft: unknown, path: readonly string[]): { value: unknown; p
 	return { value: getIn(draft, inherited), path: inherited };
 }
 
-/** Whether the operations API answers by `http.corsAccessList`, so that a list saved there limits it as well. */
 export function operationsApiUsesHttpCorsList(config: unknown): boolean {
 	return !!effective(config, CORS).value && effective(config, CORS_ACCESS_LIST).path[0] === 'http';
 }
