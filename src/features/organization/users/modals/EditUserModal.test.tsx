@@ -100,7 +100,6 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-/** The dialog as the Users page renders it: both counts follow the shared member list. */
 function PageDialog(props: Omit<ComponentProps<typeof EditUserModal>, 'orgUserCount' | 'orgAdminCount'>) {
 	const { data: roles = [] } = useQuery({ ...getOrganizationRolesQueryOptions('org-1'), enabled: false });
 	return (
@@ -369,6 +368,7 @@ const removalButton = () => screen.getByRole('button', { name: /^(remove from|le
 const confirmButton = () => screen.getByRole('button', { name: /confirm (removal|leave)/i });
 const roleBox = (name: string) => screen.getByRole('checkbox', { name });
 const isDisabled = (element: HTMLElement) => element.hasAttribute('disabled');
+const rolesLocked = () => screen.getAllByRole('checkbox').every(isDisabled);
 const unlinkOf = (roleId: string) => [`/OrganizationRole/role/${roleId}/user/usr-1`];
 
 async function removeFromOrg() {
@@ -485,6 +485,22 @@ describe('EditUserModal — an active member', () => {
 
 		expect(roleUnlinks()).toHaveLength(2);
 		expect(roleUnlinks()).toEqual(expect.arrayContaining([unlinkOf('role-admin'), unlinkOf('role-dev')]));
+	});
+
+	it('does not put someone back on the list who was dropped from it during the read', async () => {
+		const read = deferred<{ data: unknown }>();
+		del.mockResolvedValue({ data: { deleted: true } });
+		const { client, closeDialog, openDialog } = await renderModal(member);
+		get.mockReturnValueOnce(read.promise);
+		await removeFromOrg();
+
+		closeDialog();
+		openDialog(user({ id: 'usr-2', email: 'colleague@example.com' }));
+		await cancelInvite();
+		await act(async () => read.resolve({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) }));
+
+		expect(roleUnlinks()).toHaveLength(2);
+		expect(listedIds(client)).not.toContain('usr-2');
 	});
 
 	it.each([
@@ -630,25 +646,35 @@ describe('EditUserModal — an active member', () => {
 	it('takes no role changes while the removal is running, even after the dialog is reopened', async () => {
 		const read = deferred<{ data: unknown }>();
 		del.mockResolvedValue({ data: { deleted: true } });
-		const { closeDialog, openDialog } = await renderModal(member);
+		const { closeDialog, openDialog, closeModal } = await renderModal(member);
 		get.mockReturnValue(read.promise);
-		const expectLocked = () => {
-			for (const checkbox of screen.getAllByRole('checkbox')) {
-				expect(isDisabled(checkbox)).toBe(true);
-			}
-			fireEvent.click(roleBox('admin'));
-			expect(post).not.toHaveBeenCalled();
-		};
 
 		await removeFromOrg();
-		expectLocked();
+		expect(rolesLocked()).toBe(true);
 		closeDialog();
 		openDialog();
-		expectLocked();
+		expect(rolesLocked()).toBe(true);
 		expect(isDisabled(removalButton())).toBe(true);
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(closeModal).not.toHaveBeenCalled();
 
 		await act(async () => read.resolve({ data: membersWith('ACTIVE') }));
 		expect(roleUnlinks()).toEqual([unlinkOf('role-dev')]);
+	});
+
+	it('takes no role changes for anyone else while you leave, so the only other admin stays one', async () => {
+		const read = deferred<{ data: unknown }>();
+		del.mockResolvedValue({ data: { deleted: true } });
+		const { closeDialog, openDialog } = await renderModal(yourselfAsAdmin);
+		get.mockReturnValue(read.promise);
+		await removeFromOrg();
+
+		closeDialog();
+		openDialog(user({ id: 'usr-2', email: 'colleague@example.com', status: 'ACTIVE', roles: [orgRoles[0]] }));
+		expect(rolesLocked()).toBe(true);
+
+		await act(async () => read.resolve({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) }));
+		await waitFor(() => expect(rolesLocked()).toBe(false));
 	});
 
 	it('gives up your own admin role only after your other roles, which it is needed to drop', async () => {

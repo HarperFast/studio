@@ -27,6 +27,8 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { Suspense, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+let roleReads = 0;
+
 export function EditUserModal({
 	closeModal,
 	data,
@@ -72,10 +74,13 @@ export function EditUserModal({
 	const removalMutationKey = memberRemovalMutationKey(organizationId, data.id);
 	// The key also covers a removal still running from before this dialog was reopened.
 	const isRemoving = useIsMutating({ mutationKey: removalMutationKey }) > 0 || isRemovingHere;
+	// Anyone's removal: unticking the only other admin while you're leaving would leave no admin.
+	const isRemovingAnyone = useIsMutating({ mutationKey: memberRemovalMutationKey(organizationId) }) > 0;
 	// Latched for the rest of the dialog: a resend that lands after the cancellation commits creates a new invitation.
 	const [cancelStarted, setCancelStarted] = useState(false);
 	// A resend still in flight could reach central manager after the cancellation.
 	const isResending = useIsMutating({ mutationKey: resendInviteMutationKey(data.id) }) > 0;
+	// A role change still in flight could land after the removal has read the roles.
 	const isChangingRoles = useIsMutating({ mutationKey: roleMembershipMutationKey }) > 0;
 
 	// The roles come from this org's roles payload (`collectOrgUsers`), so this never touches another
@@ -98,15 +103,20 @@ export function EditUserModal({
 
 	const readOrgRoles = useCallback(async () => {
 		const options = getOrganizationRolesQueryOptions(organizationId);
+		const listUpdates = () => queryClient.getQueryState(options.queryKey)?.dataUpdateCount;
 		// A poll already in flight may be older than this read, and would put the old list back after it.
 		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
+		const updatesBefore = listUpdates();
 		// An entry per read: a shared one could join an older read, or resolve with the old list if another cancels it.
 		const orgRoles = await queryClient.fetchQuery({
 			...options,
-			queryKey: [...options.queryKey, `read at ${Date.now()}`],
+			queryKey: [...options.queryKey, `read ${++roleReads}`],
 			gcTime: 0,
 		});
-		queryClient.setQueryData(options.queryKey, orgRoles);
+		// A list that has moved on since is newer than this read, which could put back someone just dropped from it.
+		if (listUpdates() === updatesBefore) {
+			queryClient.setQueryData(options.queryKey, orgRoles);
+		}
 		return orgRoles;
 	}, [queryClient, organizationId]);
 
@@ -250,7 +260,7 @@ export function EditUserModal({
 						organizationId={organizationId}
 						// Central manager refuses to add a role to a pending user, and unchecking its only role would
 						// orphan the invitation (see onCancelInvite), so a pending invitation's role is read-only.
-						update={update && !isPendingInvite && !isRemoving}
+						update={update && !isPendingInvite && !isRemoving && !isRemovingAnyone}
 						canRemove={canRemoveRoles}
 						setChangesMade={setChangesMade}
 					/>
