@@ -29,5 +29,7 @@ it('sends RUM only to the intake host the e2e suite blocks', async () => {
 	const config = readE2e('playwright.config.ts');
 	expect(config).toContain(`'${intakeHost}'`);
 	expect(config).toContain(`'*.${intakeHost}'`);
-	expect(readE2e('tests/rum-blocked.anon.spec.ts')).toContain(`'${intakeHost}'`);
+	const spec = readE2e('tests/rum-blocked.anon.spec.ts');
+	expect(spec).toContain(`'${intakeHost}'`);
+	expect(spec).toContain(`'quota.${intakeHost}'`);
 });

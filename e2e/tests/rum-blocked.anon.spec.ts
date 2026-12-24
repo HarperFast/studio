@@ -14,6 +14,7 @@ for (const host of ['browser-intake-datadoghq.com', 'quota.browser-intake-datado
 		);
 
 		expect(outcome).toBe('failed');
-		await expect.poll(() => errors).toContain('net::ERR_NAME_NOT_RESOLVED');
+		await expect.poll(() => errors.length).toBeGreaterThan(0);
+		expect(errors).toEqual(['net::ERR_NAME_NOT_RESOLVED']);
 	});
 }
