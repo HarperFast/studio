@@ -58,6 +58,7 @@ const WILDCARD = 'https://*.harper.fast';
 
 let writes: { id: string; [setting: string]: unknown }[] = [];
 let ownAddressReads: { id: string; [option: string]: unknown }[] = [];
+let signedIn = true;
 let restarted: string[] = [];
 
 function instance(id: string, http: Http | undefined, overrides: Partial<FakeInstance> = {}): FakeInstance {
@@ -98,25 +99,26 @@ function applySettings(target: FakeInstance, { http_cors, http_corsAccessList }:
 }
 
 function clientOf(id: string, { ownAddress = true } = {}): AxiosInstance {
+	const madeSignedIn = signedIn;
 	return {
 		defaults: { baseURL: `https://${id}.example.com:9925/` },
 		get: async () => ({ data: { openapi: '3.0.3', paths: {} } }),
 		post: async (_url: string, { operation, ...settings }: Record<string, unknown>, config?: AxiosRequestConfig) => {
 			const target = find(id);
 			switch (operation) {
-				case 'get_configuration':
+				case 'get_configuration': {
+					const data = structuredClone({
+						http: target.http,
+						operationsApi: { network: target.operationsNetwork },
+						models: { apiKey: 'example' },
+					});
 					if (ownAddress) {
-						ownAddressReads.push({ id, ...config });
+						ownAddressReads.push({ id, madeSignedIn, ...config });
 						await target.ownAddressDelay;
 						if (target.ownAddressFailure) { throw target.ownAddressFailure; }
 					}
-					return {
-						data: structuredClone({
-							http: target.http,
-							operationsApi: { network: target.operationsNetwork },
-							models: { apiKey: 'example' },
-						}),
-					};
+					return { data };
+				}
 				case 'set_configuration': {
 					const { replicated, ...sent } = settings;
 					writes.push({ id, ...sent });
@@ -197,6 +199,7 @@ const lastError = () => vi.mocked(toast.error).mock.calls.at(-1)?.[1]?.descripti
 beforeEach(() => {
 	writes = [];
 	ownAddressReads = [];
+	signedIn = true;
 	restarted = [];
 	vi.spyOn(apiClient, 'get').mockImplementation(async () => ({ data: clusterRecord() }));
 	vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
@@ -470,7 +473,9 @@ describe('Enable CORS on a cluster whose members differ', () => {
 
 	it('gives up on a member at its first gateway error, or once the page is left', async () => {
 		await openTab(CLUSTER_PAGE, instance('ins-1', { cors: true, corsAccessList: [STUDIO] }));
-		expect(ownAddressReads).toEqual([{ id: 'ins-1', signal: expect.any(AbortSignal), skipGatewayRetry: true }]);
+		expect(ownAddressReads).toEqual([
+			{ id: 'ins-1', madeSignedIn: true, signal: expect.any(AbortSignal), skipGatewayRetry: true },
+		]);
 	});
 
 	it('saves nothing when a member cannot be read, and names it with the reason', async () => {
@@ -512,6 +517,37 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		});
 		expect(client.isFetching()).toBe(1);
 		expect(enableButton()).not.toBeNull();
+	});
+
+	it("is not brought back by a member's first read that outlasts the save", async () => {
+		let answer = () => {};
+		const late = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		await renderTab(
+			CLUSTER_PAGE,
+			instance('ins-1', { cors: false, corsAccessList: [SHOP] }),
+			instance('ins-2', { cors: false, corsAccessList: [BLOG] }, { ownAddressDelay: late }),
+		);
+		await waitFor(() => expect(enableButton()).not.toBeNull());
+		delete find('ins-2').ownAddressDelay;
+		fireEvent.click(enableButton()!);
+		// At once, so that a second click can't start another save.
+		expect(screen.queryByText('Enabling CORS...')).not.toBeNull();
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByText('Enabling CORS...')).toBeNull());
+		answer();
+		await settled();
+		expect(find('ins-2').http).toEqual({ cors: true, corsAccessList: [BLOG, STUDIO] });
+		expect(enableButton()).toBeNull();
+	});
+
+	it('asks a member again only with a sign-in that still stands', async () => {
+		await openTab(CLUSTER_PAGE, instance('ins-1', { cors: false, corsAccessList: [SHOP] }));
+		expect(ownAddressReads.map(({ madeSignedIn }) => madeSignedIn)).toEqual([true]);
+		signedIn = false;
+		await client.invalidateQueries({ queryKey: ['get_configuration', 'clu-1', 'ins-1'] });
+		expect(ownAddressReads.map(({ madeSignedIn }) => madeSignedIn)).toEqual([true, false]);
 	});
 
 	it("goes by the cluster's own answer once a member can no longer be read", async () => {

@@ -37,13 +37,14 @@ export function APIDocs() {
 	);
 	const clusterQuery = getClusterInfoQueryOptions(!instanceId && clusterId);
 	const { data: cluster } = useQuery(clusterQuery);
-	// The cluster's address answers for one member, and the others can hold different lists.
 	const members = useMemo(() => clusterRestartTargets(cluster), [cluster]);
 	const memberConfigurations = useQueries({
-		queries: members.map(({ instance, instanceClient }) => ({
+		queries: members.map(({ instance }, i) => ({
 			// Under the cluster's id, so that its save refreshes it and its sign-out drops it.
 			queryKey: ['get_configuration', clusterId, instance.id],
 			queryFn: async ({ signal }: { signal: AbortSignal }) => {
+				// A client keeps the password it was made with, and another tab may have signed out since.
+				const { instanceClient } = clusterRestartTargets(cluster)[i];
 				const { http, operationsApi } = await readConfiguration({ instanceClient, signal, skipGatewayRetry: true });
 				// Not the rest, which can hold provider keys.
 				return { http, operationsApi };
@@ -98,6 +99,8 @@ export function APIDocs() {
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
 	const enableCORS = async () => {
+		// A first read still on its way could land after the save, with what the member held before it.
+		void queryClient.cancelQueries({ queryKey: ['get_configuration', operationsParams.entityId] });
 		await onConfigUpdate((configuration, instance) =>
 			enableCorsOn(
 				{ configuration, version: instance ? runningVersion(instance) : version },
