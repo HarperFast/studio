@@ -120,7 +120,7 @@ export async function guardInstanceSignIn(
 		params: { organizationId: string; clusterId: string; instanceId: string };
 	},
 ) {
-	// The page speaks for the whole cluster first: that it is gone, or that it still needs setup.
+	// A cluster that is gone or still needs setup is the page's to handle, whichever instances it lists.
 	if (!isDeletedCluster(context.cluster) && !context.cluster?.resetPassword) {
 		const { membership } = await readInstanceMembership(context.cluster, params);
 		if (membership === 'unknown') {

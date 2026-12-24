@@ -4,7 +4,7 @@ import { Cluster, Instance } from '@/integrations/api/api.patch';
 import { queryClient } from '@/react-query/queryClient';
 import { getClusterInfoQueryOptions } from './queries/getClusterInfoQuery';
 
-export type InstanceMembership = 'member' | 'gone' | 'unknown';
+type InstanceMembership = 'member' | 'gone' | 'unknown';
 
 /**
  * Whether the cluster lists this instance, by the Instances list's rule: central manager keeps a removed instance in

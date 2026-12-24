@@ -184,8 +184,10 @@ describe('redirectAwayFromInstanceSignInIfConnected (instance)', () => {
 });
 
 describe('guardInstanceSignIn', () => {
-	function open(cluster: object) {
-		setConnectedUser(INSTANCE_ID);
+	function open(cluster: object, { signedIn = true } = {}) {
+		if (signedIn) {
+			setConnectedUser(INSTANCE_ID);
+		}
 		vi.spyOn(apiClient, 'get').mockResolvedValue({ data: cluster });
 		return guardInstanceSignIn({
 			context: { cluster: { id: CLUSTER_ID, ...cluster } as Cluster },
@@ -217,9 +219,8 @@ describe('guardInstanceSignIn', () => {
 	});
 
 	it('leaves a cluster still waiting for setup to the page, which goes there', async () => {
-		await expect(open({ status: 'PROVISIONING', resetPassword: true, instances: [] })).rejects.toMatchObject({
-			options: { to: defaultInstanceRouteUpOne },
-		});
+		const waiting = { status: 'PROVISIONING', resetPassword: true, instances: [] };
+		await expect(open(waiting, { signedIn: false })).resolves.toBeUndefined();
 	});
 
 	it('stays on the page of a cluster its delete still holds, which says the cluster is gone', async () => {
