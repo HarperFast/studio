@@ -122,6 +122,11 @@ export type SeriesSource =
 
 export type TabId = 'health' | 'traffic' | 'requests' | 'db-activity' | 'replication' | 'storage' | 'new';
 
+export interface PercentileColumn {
+	field: string;
+	label: string;
+}
+
 export interface MetricSpec {
 	title: string;
 	description: string;
@@ -152,9 +157,14 @@ export interface MetricSpec {
 	 *  whose backing records carry multiple percentile columns (duration,
 	 *  transfer, db-read/write/message). */
 	quantileSelector?: {
-		fields: ReadonlyArray<{ field: string; label: string }>;
+		fields: ReadonlyArray<PercentileColumn>;
 		default: string;
 	};
+	/** While the chart shows exactly one line, DimensionSelectorRenderer draws
+	 *  it as `line` over a band shaded from `lower` to `upper`, in place of the
+	 *  quantile picker. Several bands would hide each other, so with more lines
+	 *  the picker's single percentile stays. */
+	percentileBand?: { lower: PercentileColumn; line: PercentileColumn; upper: PercentileColumn };
 }
 
 export interface MetricGroupSpec {
@@ -207,6 +217,8 @@ export interface SeriesPoint {
 	x: number;
 	y: number | null;
 	count?: number;
+	/** `[lower, upper]`; null is a gap in the band. */
+	band?: [number, number] | null;
 }
 
 export interface Series {
@@ -229,6 +241,7 @@ export interface Series {
 	points: SeriesPoint[];
 	/** `true` when this series's aggregator produced an approximation. */
 	approx?: boolean;
+	band?: { lower: string; line: string; upper: string };
 	/** Optional per-series rendering opacity (0–1). Used by primitives to dim
 	 *  low-confidence series in line fallbacks where the aggregator's count
 	 *  fell into the grey tier. Default 1. */

@@ -15,10 +15,12 @@ import { preprocessConnectionRecords } from '../pipeline/connection';
 import { derivedRegistry } from '../pipeline/derived/index';
 import { downsampleDerivedSeriesData } from '../pipeline/downsample';
 import { specRegistry } from '../pipeline/index';
+import { runPercentileBand } from '../pipeline/percentileBand';
 import { runPipeline } from '../pipeline/pipeline';
 import { aggregateReplicationMatrix, type ReplicationQuantileField } from '../pipeline/replication-latency';
 import { wantsClusterLineFold, wantsDimensionLineSplit, wantsStackedAreaNodeRemap } from '../primitives/MetricRenderer';
 import type { AnalyticsDataPoint, HeatmapData, MetricSpec, Series, SeriesData, TimeRange } from '../types/analytics';
+import { seriesLines } from './seriesLines';
 
 /** Discriminated union the CSV button consumes — a panel supplies whichever
  *  shape its primitive renders. */
@@ -71,12 +73,22 @@ function seriesHeaders(series: Series[]): string[] {
 	) => ((labelCounts.get(s.label) ?? 0) > 1 && s.key !== s.label ? `${s.label} (${s.key})` : s.label));
 }
 
+function bandColumns(series: Series): Series[] {
+	if (!series.band) { return [series]; }
+	return seriesLines(series).map(({ name, value }) => ({
+		key: series.key,
+		label: name,
+		points: series.points.map((p) => ({ x: p.x, y: value(p) })),
+	}));
+}
+
 /** Serialize SeriesData to CSV: an ISO-8601 `timestamp` column plus one
- *  column per series (ceiling included when present). Rows are the sorted
- *  union of every series' x values; a series without a sample (or with a
- *  null gap) at a given timestamp yields an empty cell. */
+ *  column per series (ceiling included when present), or one per line of a
+ *  series that has a band. Rows are the sorted union of every series' x
+ *  values; a series without a sample (or with a null gap) at a given
+ *  timestamp yields an empty cell. */
 export function seriesToCsv(data: SeriesData): string {
-	const allSeries = data.ceiling ? [...data.series, data.ceiling] : [...data.series];
+	const allSeries = [...data.series, ...(data.ceiling ? [data.ceiling] : [])].flatMap(bandColumns);
 	const header = ['timestamp', ...seriesHeaders(allSeries)].map(csvField).join(',');
 
 	const xs = new Set<number>();
@@ -215,13 +227,14 @@ export function computeMetricCsvData(
 		// Custom renderers (DimensionSelectorRenderer, TrafficByTypeRenderer,
 		// memory, connection, …) layer chip/quantile UI over the spec's own
 		// pipeline. Export the spec's natural grouping — every dimension value,
-		// cluster-aggregated — which is the full dataset behind those views.
+		// cluster-aggregated — which is the full dataset behind those views,
+		// with the band those views draw one line in.
 		// `connection` groups on the synthetic pathMethod field, so it needs
 		// the renderer's own preprocessing first.
 		const rows = metric === 'connection' ? preprocessConnectionRecords(records).records : records;
 		return {
 			kind: 'series',
-			data: runPipeline(spec, rows, timeRange, nodes, { snapToPeriod: true, downsampleToWindow: true }),
+			data: runPercentileBand(spec, rows, timeRange, nodes, { snapToPeriod: true, downsampleToWindow: true }),
 		};
 	}
 

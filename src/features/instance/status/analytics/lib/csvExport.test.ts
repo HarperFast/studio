@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalyticsDataPoint, HeatmapData, SeriesData } from '../types/analytics';
+import type { AnalyticsDataPoint, HeatmapData, Series, SeriesData } from '../types/analytics';
 import { chartCsv, computeMetricCsvData, heatmapToCsv, makeCsvFilename, seriesToCsv } from './csvExport';
 
 function lines(csv: string): string[] {
@@ -88,6 +88,33 @@ describe('seriesToCsv', () => {
 
 	it('returns only the header for empty series data', () => {
 		expect(lines(seriesToCsv({ series: [] }))).toEqual(['timestamp']);
+	});
+
+	it('gives a banded series one column per line it draws', () => {
+		const data: SeriesData = {
+			series: [{
+				key: '/orders',
+				label: '/orders',
+				band: { lower: 'p50', line: 'p95', upper: 'p99' },
+				points: [{ x: 0, y: 20, band: [4, 80] }, { x: 60_000, y: 30, band: null }],
+			}],
+		};
+		expect(lines(seriesToCsv(data))).toEqual([
+			'timestamp,p50 · /orders,p95 · /orders,p99 · /orders',
+			'1970-01-01T00:00:00.000Z,4,20,80',
+			'1970-01-01T00:01:00.000Z,,30,',
+		]);
+	});
+
+	it('tells two banded series with the same label apart by their key', () => {
+		const band = { lower: 'p50', line: 'p95', upper: 'p99' };
+		const points: Series['points'] = [{ x: 0, y: 20, band: [4, 80] }];
+		const data: SeriesData = {
+			series: [{ key: '/a|n1', label: '/a', band, points }, { key: '/a|n2', label: '/a', band, points }],
+		};
+		expect(lines(seriesToCsv(data))[0]).toBe(
+			'timestamp,p50 · /a (/a|n1),p95 · /a (/a|n1),p99 · /a (/a|n1),p50 · /a (/a|n2),p95 · /a (/a|n2),p99 · /a (/a|n2)',
+		);
 	});
 });
 
@@ -180,6 +207,25 @@ describe('computeMetricCsvData', () => {
 		expect(out?.kind).toBe('series');
 		if (out?.kind !== 'series') { return; }
 		expect(out.data.series.map((s) => s.dim).sort()).toEqual(['mqtt', 'ws']);
+	});
+
+	it('exports p50, p95 and p99 of every path for a metric drawn with a band (duration)', () => {
+		const percentiles = { median: 4, p95: 20, p99: 80, period: 60_000, count: 200 };
+		const out = computeMetricCsvData(
+			'duration',
+			[
+				{ time: 60_000, node: 'n1', path: '/orders', ...percentiles },
+				{ time: 60_000, node: 'n1', path: '/carts', ...percentiles, count: 100 },
+			],
+			window,
+			['n1'],
+		);
+		if (!out) { throw new Error('nothing to export'); }
+		expect(lines(chartCsv(out))).toEqual([
+			'timestamp,p50 · /orders (approx),p95 · /orders (approx),p99 · /orders (approx),'
+			+ 'p50 · /carts (approx),p95 · /carts (approx),p99 · /carts (approx)',
+			'1970-01-01T00:01:00.000Z,4,20,80,4,20,80',
+		]);
 	});
 
 	it('preprocesses connection records so the pathMethod groupBy is not empty', () => {

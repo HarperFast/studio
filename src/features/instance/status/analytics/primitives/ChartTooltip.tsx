@@ -12,6 +12,9 @@ export interface ChartTooltipEntry {
 	name?: string | number;
 	value?: number | string | Array<number | string> | null;
 	color?: string;
+	/** `'none'` for a mark drawn with `tooltipType="none"`: Recharts passes it on
+	 *  and leaves dropping it to the content. */
+	type?: string;
 }
 
 export interface ChartTooltipEntryFormat {
@@ -97,7 +100,8 @@ function escapeRegExp(s: string): string {
  *  time header, node-name shortening, and value formatting can't drift
  *  between chart types. */
 export function ChartTooltip(
-	{ active, payload, label, formatter, unitSuffix, resolveEntryFormat, nodeNames, showTotal, hidden }: Props,
+	{ active, payload: allEntries, label, formatter, unitSuffix, resolveEntryFormat, nodeNames, showTotal, hidden }:
+		Props,
 ) {
 	const shortReplacers = useMemo(() => {
 		const map = shortNodeLabelMap(nodeNames ?? []);
@@ -115,7 +119,9 @@ export function ChartTooltip(
 			}));
 	}, [nodeNames]);
 
-	if (hidden || !active || !payload || payload.length === 0) { return null; }
+	if (hidden || !active || !allEntries) { return null; }
+	const payload = allEntries.filter((entry) => entry.type !== 'none');
+	if (payload.length === 0) { return null; }
 
 	const displayName = (raw: string): string => {
 		let out = raw;

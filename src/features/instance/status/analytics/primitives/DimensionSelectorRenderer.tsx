@@ -10,16 +10,21 @@
 //   2. When spec.quantileSelector is set, the user can swap the underlying
 //      percentile field (p50/p95/p99) via a small button group above the
 //      chart. The pipeline re-runs with the chosen field substituted.
+//      A spec with a `percentileBand` draws that band, and a key for it in
+//      the picker's place, whenever only one line is left to draw.
 
 import { useMemo, useState } from 'react';
 import { NodeLegend } from '../charts/NodeLegend';
 import { useNodeFilteredSeries } from '../hooks/useNodeFilteredSeries';
 import { useRovingRadioGroup } from '../hooks/useRovingRadioGroup';
+import { NODE_PALETTE } from '../lib/nodeColors';
+import { runPercentileBand, withPercentile } from '../pipeline/percentileBand';
 import { runPipeline } from '../pipeline/pipeline';
-import type { AnalyticsDataPoint, MetricSpec, SeriesData, TimeRange } from '../types/analytics';
+import type { AnalyticsDataPoint, MetricSpec, Series, SeriesData, TimeRange } from '../types/analytics';
 import { DimensionChipRow } from './DimensionChipRow';
 import { DimensionCombobox } from './DimensionCombobox';
 import { LineChart } from './LineChart';
+import { PercentileBandKey } from './PercentileBandKey';
 
 const OTHER_KEY = 'Other';
 const CHIP_LIMIT = 12;
@@ -70,26 +75,17 @@ export function DimensionSelectorRenderer({
 	// Build the runtime spec — substitute the chosen percentile field if a
 	// quantile selector is active. groupBy specs only.
 	const runtimeSpec = useMemo<MetricSpec>(() => {
-		if (!quantileFields || effectiveQuantile === '' || spec.series.kind !== 'groupBy') { return spec; }
-		const chosen = quantileFields.find((q) => q.field === effectiveQuantile);
-		if (!chosen) { return spec; }
-		return {
-			...spec,
-			series: {
-				...spec.series,
-				field: { ...spec.series.field, field: chosen.field, label: chosen.label },
-			},
-		};
+		const chosen = quantileFields?.find((q) => q.field === effectiveQuantile);
+		return chosen ? withPercentile(spec, chosen) : spec;
 	}, [spec, quantileFields, effectiveQuantile]);
 
+	const pipelineOptions = useMemo(
+		() => ({ perNode, snapToPeriod: true, downsampleToWindow: true }),
+		[perNode],
+	);
 	const fullData = useMemo<SeriesData>(
-		() =>
-			runPipeline(runtimeSpec, records, timeRange, nodes, {
-				perNode,
-				snapToPeriod: true,
-				downsampleToWindow: true,
-			}),
-		[runtimeSpec, records, timeRange, nodes, perNode],
+		() => runPipeline(runtimeSpec, records, timeRange, nodes, pipelineOptions),
+		[runtimeSpec, records, timeRange, nodes, pipelineOptions],
 	);
 
 	// Build the dimension list (the chip-row values) from each series's
@@ -117,6 +113,26 @@ export function DimensionSelectorRenderer({
 	}), [fullData, effectiveDim]);
 	const { data: filteredData, isActive, handleLegendClick } = useNodeFilteredSeries(dimFilteredData, nodes);
 
+	const onlyLine = filteredData.series.length === 1 ? filteredData.series[0] : undefined;
+	const drawsBand = onlyLine !== undefined && spec.percentileBand !== undefined;
+	const lineData = effectiveQuantile === spec.percentileBand?.line.field ? fullData : undefined;
+	const bandData = useMemo<SeriesData | undefined>(
+		() =>
+			drawsBand
+				? runPercentileBand(spec, records, timeRange, nodes, pipelineOptions, lineData)
+				: undefined,
+		[drawsBand, spec, records, timeRange, nodes, pipelineOptions, lineData],
+	);
+	const banded = useMemo<Series | undefined>(() => {
+		if (!onlyLine) { return undefined; }
+		const match = bandData?.series.find((s) => s.key === onlyLine.key);
+		return match?.band && { ...onlyLine, points: match.points, band: match.band };
+	}, [onlyLine, bandData]);
+	const chartData = useMemo<SeriesData>(
+		() => (banded ? { ...filteredData, series: [banded] } : filteredData),
+		[filteredData, banded],
+	);
+
 	return (
 		<div className="flex h-full flex-col">
 			{
@@ -126,7 +142,8 @@ export function DimensionSelectorRenderer({
 			    The chart fills the remaining space below; the per-node legend
 			    stays at the bottom because it's a color key, not a selector. */
 			}
-			{spec.quantileSelector && quantileFields && quantileFields.length > 1 && (
+			{banded?.band && <PercentileBandKey band={banded.band} color={banded.color ?? NODE_PALETTE[0]} />}
+			{!banded && spec.quantileSelector && quantileFields && quantileFields.length > 1 && (
 				<div
 					role="radiogroup"
 					aria-label="Quantile"
@@ -171,7 +188,7 @@ export function DimensionSelectorRenderer({
 				)}
 			<div className="min-h-0 flex-1" style={{ marginTop: 8 }}>
 				<LineChart
-					data={filteredData}
+					data={chartData}
 					yAxis={spec.yAxis}
 					xDomain={[timeRange.startTime, timeRange.endTime]}
 					fillParent={fillParent}
