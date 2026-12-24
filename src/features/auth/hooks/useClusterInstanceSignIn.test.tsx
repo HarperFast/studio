@@ -70,13 +70,11 @@ describe(useClusterInstanceSignIn, () => {
 		expect(readSignInCluster('clu-1')).toBeNull();
 	});
 
-	it("gives the login no cluster for an instance the route names that the cluster doesn't list", async () => {
+	it("sends no login for an instance the route names that the cluster doesn't list", async () => {
 		await signIn(undefined, 'ins-elsewhere');
 
-		expect(mutate).toHaveBeenCalledWith(
-			expect.objectContaining({ entityId: 'ins-elsewhere', clusterId: undefined }),
-			expect.anything(),
-		);
+		expect(mutate).not.toHaveBeenCalled();
+		expect(storedSignInMarkers()).toEqual({});
 	});
 
 	it("records no cluster with the sign-in of an instance the cluster doesn't list", async () => {

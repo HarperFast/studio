@@ -20,6 +20,7 @@ async function landingFor(path: string, cluster: { status: string; terminatedAt?
 		id: 'clu-1',
 		name: 'prod-east',
 		organizationId: 'org-1',
+		instances: [{ id: 'ins-1', status: 'RUNNING', instanceFqdn: 'ins-1.example.com' }],
 		...cluster,
 	});
 	const router = createRouter({

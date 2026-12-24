@@ -5,11 +5,12 @@ import {
 	OverallAppSignIn,
 } from '@/features/auth/store/authStore';
 import { clusterLayoutRoute } from '@/features/cluster/clusterLayoutRoute';
+import { readInstanceMembership } from '@/features/cluster/instanceMembership';
 import { redirectAwayFromDeletedCluster } from '@/features/cluster/redirectAwayFromDeletedCluster';
 import { InstanceLayout } from '@/features/instance/InstanceLayout';
 import { hasStaffPermission } from '@/hooks/useAuth';
 import { getOrganizationClusterInstancePermissions, getOrganizationClusterPermissions } from '@/hooks/usePermissions';
-import { Cluster } from '@/integrations/api/api.patch';
+import { Cluster, Instance } from '@/integrations/api/api.patch';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { buildRedirectInSearch } from '@/lib/urls/buildRedirectInSearch';
 import { getOperationsUrlForCluster } from '@/lib/urls/getOperationsUrlForCluster';
@@ -65,11 +66,9 @@ export async function checkClusterInstanceAuthenticationBeforeLoad({
 	if (context.cluster?.resetPassword) {
 		throw redirect({ to: `/${params.organizationId}/${params.clusterId}` });
 	}
-	// Not to sign-in, whose guard sends a live direct session straight back here.
-	if (listsWithoutAddress(context.cluster, params.instanceId)) {
-		const { organizationId, clusterId } = params;
-		throw redirect({ to: buildAbsoluteLinkToPage({ organizationId, clusterId }, 'instances') });
-	}
+	const instance = params.instanceId
+		? await requireListedInstance(context.cluster, { ...params, instanceId: params.instanceId })
+		: undefined;
 
 	const entityId = params.instanceId || params.clusterId;
 
@@ -80,7 +79,7 @@ export async function checkClusterInstanceAuthenticationBeforeLoad({
 		attemptedEstablish = true;
 		const reloadingUser = (context.authentication[OverallAppSignIn] as AuthenticatedCloudConnection | undefined)?.user;
 		const readOnly = !!reloadingUser && connectionAccess(reloadingUser, params).readOnly;
-		if (await tryEstablishFabricConnect(entityId, context.cluster, params.instanceId, readOnly && !preload)) {
+		if (await tryEstablishFabricConnect(params.clusterId, context.cluster, instance, readOnly && !preload)) {
 			return;
 		}
 	}
@@ -114,7 +113,7 @@ export async function checkClusterInstanceAuthenticationBeforeLoad({
 	const { update, readOnly } = connectionAccess(overallAuth.user, params);
 	if (
 		!attemptedEstablish && (update || readOnly)
-		&& await tryEstablishFabricConnect(entityId, context.cluster, params.instanceId, readOnly && !preload)
+		&& await tryEstablishFabricConnect(params.clusterId, context.cluster, instance, readOnly && !preload)
 	) {
 		return;
 	}
@@ -135,23 +134,39 @@ function connectionAccess(
 	return { update, readOnly: !update && hasStaffPermission(user, 'cluster:connectReadOnly') };
 }
 
+/** Nothing resumes or connects to an instance unless the cluster lists it with an address. */
+async function requireListedInstance(
+	cluster: Cluster | undefined,
+	{ organizationId, clusterId, instanceId }: { organizationId: string; clusterId: string; instanceId: string },
+): Promise<Instance> {
+	const { membership, instance } = await readInstanceMembership(cluster, { clusterId, instanceId });
+	if (membership === 'gone') {
+		// The sign-in page says so.
+		throw redirect({ to: buildAbsoluteLinkToPage({ organizationId, clusterId, instanceId }, 'sign-in') });
+	}
+	if (!instance || !getOperationsUrlForInstance(instance)) {
+		// Not to sign-in, whose guard sends a live direct session straight back here.
+		throw redirect({ to: buildAbsoluteLinkToPage({ organizationId, clusterId }, 'instances') });
+	}
+	return instance;
+}
+
 /**
  * A read-only caller has no instance credentials to fall back on, so its failure is shown rather than
  * left to the sign-in redirect, unless a hover preload caused it: the click that follows tries again.
  */
 async function tryEstablishFabricConnect(
-	entityId: string,
+	clusterId: string,
 	cluster: Cluster | undefined,
-	instanceId: string | undefined,
-	reportFailure = false,
+	instance: Instance | undefined,
+	reportFailure: boolean,
 ): Promise<boolean> {
 	try {
-		await authStore.establishFabricConnectAuth({
-			id: entityId,
-			operationsUrl: resolveDirectOperationsUrl(cluster, instanceId),
-			// Only a cluster that lists the instance shows it is a member: a link can name any cluster.
-			clusterId: cluster?.instances?.some((candidate) => candidate.id === instanceId) ? cluster.id : undefined,
-		});
+		await authStore.establishFabricConnectAuth(
+			instance
+				? { id: instance.id, operationsUrl: getOperationsUrlForInstance(instance), clusterId }
+				: { id: clusterId, operationsUrl: getOperationsUrlForCluster(cluster) },
+		);
 		return true;
 	} catch (err) {
 		// Expected: the instance may be down, restarting, or unauthorized. The caller falls through to
@@ -163,30 +178,4 @@ async function tryEstablishFabricConnect(
 		}
 		return false;
 	}
-}
-
-function listsWithoutAddress(cluster: Cluster | undefined, instanceId: string | undefined): boolean {
-	const instance = instanceId ? cluster?.instances?.find((candidate) => candidate.id === instanceId) : undefined;
-	return !!instance && !getOperationsUrlForInstance(instance);
-}
-
-/**
- * Resolves the instance's (or cluster's) direct operations URL from the cluster loaded by the parent
- * route, so Fabric Connect can attempt a direct Bearer connection. Returns undefined when the entity
- * can't be found, in which case establishFabricConnectAuth falls back to the proxy. Throws for an
- * instance with no address yet, so no Fabric Connect is attempted for it, matching the Instances list.
- */
-function resolveDirectOperationsUrl(cluster: Cluster | undefined, instanceId: string | undefined): string | undefined {
-	if (instanceId) {
-		const instance = cluster?.instances?.find((candidate) => candidate.id === instanceId);
-		if (!instance) {
-			return undefined;
-		}
-		const operationsUrl = getOperationsUrlForInstance(instance);
-		if (!operationsUrl) {
-			throw new Error(`Instance ${instanceId} has no address yet`);
-		}
-		return operationsUrl;
-	}
-	return getOperationsUrlForCluster(cluster) ?? undefined;
 }

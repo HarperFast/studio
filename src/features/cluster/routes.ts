@@ -2,12 +2,15 @@ import { isDeletedCluster } from '@/config/clusterStatuses';
 import { defaultInstanceRouteUpOne } from '@/config/constants';
 import { ClusterInstanceSignIn } from '@/features/auth/ClusterInstanceSignIn';
 import { authStore } from '@/features/auth/store/authStore';
+import { Cluster } from '@/integrations/api/api.patch';
+import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { appRedirectTarget } from '@/lib/urls/postSignInRedirect';
 import { createRoute, redirect } from '@tanstack/react-router';
 import { ClusterHome } from './ClusterHome';
 import { clusterLayoutRoute } from './clusterLayoutRoute';
 import { DomainsPage } from './domains/Page';
 import { FinishSetup } from './FinishSetup';
+import { readInstanceMembership } from './instanceMembership';
 import { Instances } from './Instances';
 import { RecordLocksPage } from './recordLocks/RecordLocksPage';
 import { redirectAwayFromDeletedCluster } from './redirectAwayFromDeletedCluster';
@@ -110,6 +113,27 @@ export function redirectAwayFromInstanceSignInIfConnected(
 	}
 }
 
+export async function guardInstanceSignIn(
+	{ context, location, params }: {
+		context: { cluster?: Cluster };
+		location?: { search?: { redirect?: string } };
+		params: { organizationId: string; clusterId: string; instanceId: string };
+	},
+) {
+	if (!isDeletedCluster(context.cluster)) {
+		const { membership } = await readInstanceMembership(context.cluster, params);
+		if (membership === 'unknown') {
+			const { organizationId, clusterId } = params;
+			throw redirect({ to: buildAbsoluteLinkToPage({ organizationId, clusterId }, 'instances') });
+		}
+		if (membership === 'gone') {
+			// The page says so. A live sign-in would bounce the user to the instance's pages, whose guard sends them here.
+			return;
+		}
+	}
+	redirectAwayFromInstanceSignInIfConnected({ context, location, params });
+}
+
 const clusterSignInRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
 	path: 'sign-in',
@@ -123,7 +147,7 @@ const instanceSignInRoute = createRoute({
 	path: 'instance/$instanceId/sign-in',
 	head: () => ({ meta: [{ title: 'Sign In — Harper Fabric' }] }),
 	component: ClusterInstanceSignIn,
-	beforeLoad: redirectAwayFromInstanceSignInIfConnected,
+	beforeLoad: guardInstanceSignIn,
 });
 
 const clusterFinishSetupRoute = createRoute({

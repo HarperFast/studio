@@ -26,6 +26,11 @@ export function useClusterInstanceSignIn({
 	const { mutate: submitInstanceLogin, isPending } = useInstanceLoginMutation();
 
 	const submitForm = useCallback(async (formData: z.infer<typeof UsernameSignInSchema>) => {
+		const entity = isLocalStudio ? OverallAppSignIn : instanceParams.entityType === 'instance' ? instance : cluster;
+		// The login stores credentials under the route's id, whether or not the cluster lists it.
+		if (!entity) {
+			return;
+		}
 		// Recorded with an instance's sign-in, so the cluster's sign-out reaches it when it can't list the instances. Only
 		// for an instance the cluster lists: the route's instance id can name any.
 		const signIn = {
@@ -45,10 +50,6 @@ export function useClusterInstanceSignIn({
 						for (const clusterInstance of cluster.instances) {
 							authStore.setUserForEntity(clusterInstance, user, { clusterId: cluster.id });
 						}
-					}
-					const entity = isLocalStudio ? OverallAppSignIn : instance || cluster;
-					if (!entity) {
-						throw new Error('Sign in failed due to missing cluster or instance.');
 					}
 					authStore.setUserForEntity(entity, user, signIn);
 					void router.invalidate();

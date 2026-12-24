@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { authStore } from '@/features/auth/store/authStore';
 import type { Cluster, User } from '@/integrations/api/api.patch';
+import { queryClient } from '@/react-query/queryClient';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let permissions = { update: false } as { update: boolean };
@@ -32,6 +33,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	queryClient.clear();
 	vi.restoreAllMocks();
 	toastError.mockClear();
 });
@@ -143,17 +145,39 @@ describe('checkClusterInstanceAuthenticationBeforeLoad', () => {
 		});
 	});
 
-	it("records no cluster for an instance the link's cluster doesn't list (#2200)", async () => {
-		permissions = { update: true };
-		const cluster = { id: CLUSTER_ID, organizationId: 'org-1', instances: [] as Cluster['instances'] } as Cluster;
-
-		await expect(
-			checkClusterInstanceAuthenticationBeforeLoad({
+	describe("for an instance the link's cluster doesn't list", () => {
+		const settled = { id: CLUSTER_ID, organizationId: 'org-1', status: 'RUNNING', instances: [] } as unknown as Cluster;
+		const run = (cluster: Cluster) => {
+			permissions = { update: true };
+			queryClient.setQueryData([CLUSTER_ID], cluster);
+			return checkClusterInstanceAuthenticationBeforeLoad({
 				context: { authentication: overallAuthReady, cluster },
 				params: { ...PARAMS, instanceId: 'ins-elsewhere' },
-			}),
-		).resolves.toBeUndefined();
-		expect(establishSpy).toHaveBeenCalledWith({ id: 'ins-elsewhere', operationsUrl: undefined, clusterId: undefined });
+			});
+		};
+
+		it.each([
+			['a first visit', false, null],
+			['a remembered Fabric Connect', true, null],
+			['a live sign-in', false, { username: 'admin' }],
+		])('connects and resumes nothing, and leaves it to the sign-in page to say so, on %s', async (_, flagged, user) => {
+			(authStore.checkForFabricConnect as ReturnType<typeof vi.fn>).mockReturnValue(flagged);
+			connectionSpy.mockReturnValue({ isLoading: false, user } as never);
+			const checkSpy = vi.spyOn(authStore, 'startSignInCheck').mockImplementation(() => {});
+
+			await expect(run(settled)).rejects.toMatchObject({
+				options: { to: `/org-1/${CLUSTER_ID}/instance/ins-elsewhere/sign-in` },
+			});
+			expect(establishSpy).not.toHaveBeenCalled();
+			expect(checkSpy).not.toHaveBeenCalled();
+		});
+
+		it('sends it to the Instances list while the cluster may still be adding it', async () => {
+			await expect(run({ ...settled, status: 'UPDATING' })).rejects.toMatchObject({
+				options: { to: `/org-1/${CLUSTER_ID}/instances` },
+			});
+			expect(establishSpy).not.toHaveBeenCalled();
+		});
 	});
 
 	it.each([
