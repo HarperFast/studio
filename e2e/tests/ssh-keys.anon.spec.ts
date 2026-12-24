@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { generateKeyPairSync } from 'node:crypto';
-import { clusterPath, connectToCluster, mockSignedInStudio } from './mockStudio';
+import { clusterPath, connectToCluster, mockSignedInStudio, sent, toast } from './mockStudio';
 
 const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const knownHost = 'git.example.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture';
@@ -42,7 +42,7 @@ test('a pasted SSH key goes to every node, and a node that did not take one is n
 	await addKey('shop-api');
 	await expect(page.getByText('SSH Key added successfully!')).toBeVisible();
 	await expect(page.getByRole('row', { name: 'shop-api' })).toBeVisible();
-	expect(operations.filter(({ operation }) => operation === 'add_ssh_key')).toEqual([{
+	expect(sent(operations, 'add_ssh_key')).toEqual([{
 		operation: 'add_ssh_key',
 		replicated: true,
 		name: 'shop-api',
@@ -55,6 +55,6 @@ test('a pasted SSH key goes to every node, and a node that did not take one is n
 
 	nodeAnswers = false;
 	await addKey('billing');
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Failed to replicate to the peer node' }))
+	await expect(toast(page, 'Failed to replicate to the peer node'))
 		.toContainText('node-b.example.test: Error: connect ECONNREFUSED');
 });

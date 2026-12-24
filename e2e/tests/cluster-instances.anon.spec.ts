@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { account, currentUser } from './mockCentralManager';
 import { mockClusterHosts } from './mockClusterHosts';
-import { clusterPath, mockSignedInStudio } from './mockStudio';
+import { clusterPath, mockSignedInStudio, toast } from './mockStudio';
 
 test.beforeEach(({ page }) => mockSignedInStudio(page));
 
@@ -53,7 +53,7 @@ test('restarting an instance in safe mode explains what that means, and sends no
 
 	await choose();
 	await dialog.getByRole('button', { name: 'Restart in safe mode' }).click();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'node-a is restarting in safe mode.' }))
+	await expect(toast(page, 'node-a is restarting in safe mode.'))
 		.toBeVisible();
 	await expect(instance.getByText('Restarting', { exact: true })).toBeVisible();
 	expect(restarts).toEqual([{ safeMode: true }]);

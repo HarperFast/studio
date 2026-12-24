@@ -68,6 +68,10 @@ export async function mockSignedInStudio(page: Page) {
 	await page.route('**/SystemStatus/**', route => route.fulfill({ json: [] }));
 }
 
+export const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
+/** By its text, since an earlier toast can still be up. */
+export const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+
 export type Operation = { operation: string } & Record<string, unknown>;
 type Answer = object | ((operation: Operation) => unknown);
 
@@ -121,6 +125,9 @@ export async function connectToCluster(page: Page, answers: Record<string, Answe
 	});
 	return operations;
 }
+
+export const sent = (operations: Operation[], ...names: string[]) =>
+	operations.filter(({ operation }) => names.includes(operation));
 
 export function readOperation(request: Request): Operation {
 	return request.headers()['content-type']?.includes('cbor')

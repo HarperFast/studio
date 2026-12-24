@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { connectToNodes } from './mockNodes';
-import { clusterPath, mockSignedInStudio } from './mockStudio';
+import { clusterPath, mockSignedInStudio, toast } from './mockStudio';
 
 /** As on real nodes, `restart` takes one down. It stays down until the test brings it back. */
 async function connectToRestartableNodes(page: Page) {
@@ -95,7 +95,7 @@ test('Cancel lets the node that is down come back, and leaves the next one runni
 	await page.goto(`${clusterPath}/config`);
 	await page.getByRole('button', { name: 'Restart', exact: true }).click();
 	await expect.poll(nodes.writes).toEqual([restartOf('node-b')]);
-	const progress = page.locator('[data-sonner-toast]').filter({ hasText: 'Restarting Instance 1 of 2' });
+	const progress = toast(page, 'Restarting Instance 1 of 2');
 	await progress.getByRole('button', { name: 'Cancel' }).click();
 	await nodes.keepsAsking('node-b');
 

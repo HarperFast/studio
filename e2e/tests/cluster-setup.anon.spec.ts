@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { account, currentUser } from './mockCentralManager';
 import { mockClusterHosts } from './mockClusterHosts';
-import { clusterPath, mockSignedInStudio } from './mockStudio';
+import { clusterPath, mockSignedInStudio, toast } from './mockStudio';
 
 /** A cluster just created: its only user is the account that setup signs in with, then replaces. */
 async function mockNewCluster(page: Page) {
@@ -73,7 +73,7 @@ test('setup that fails at its last step finishes on a second try, with the admin
 	);
 	await page.goto(`${clusterPath}/finish-setup`);
 	await createAdmin(page);
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: title })).toBeVisible();
+	await expect(toast(page, title)).toBeVisible();
 
 	await createAdmin(page);
 	await expect(page.getByText('Signed in directly')).toBeVisible();

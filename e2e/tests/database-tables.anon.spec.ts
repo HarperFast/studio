@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { clusterPath, connectToCluster, mockSignedInStudio, type Operation } from './mockStudio';
+import { cell, clusterPath, connectToCluster, mockSignedInStudio, type Operation } from './mockStudio';
 import { type Row, tablesInHarper } from './mockTables';
 
 const shopDatabase = (tables: Record<string, Row[]>) =>
@@ -23,7 +23,6 @@ function csvJob(load: { status: string; message?: string }) {
 
 const shopPath = `${clusterPath}/databases/shop`;
 const tree = (page: Page) => page.getByRole('tree', { name: 'Databases tree' });
-const cell = (page: Page, name: string) => page.getByRole('cell', { name, exact: true });
 const writes = (operations: Operation[]) =>
 	operations.filter(({ operation }) => /^(create|drop|insert|csv)/.test(operation));
 

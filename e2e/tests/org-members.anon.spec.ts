@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { account, type Answers, member, mockAccount, refusal } from './mockCentralManager';
-import { organization } from './mockStudio';
+import { organization, toast } from './mockStudio';
 
 const person = (name: string, changes: object = {}) => ({
 	id: `usr-${name}`,
@@ -68,7 +68,6 @@ function membership(): Answers {
 
 const usersPath = `/#/${organization.id}/users`;
 const row = (page: Page, email: string) => page.getByRole('row').filter({ hasText: email });
-const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
 
 async function openMember(page: Page, email: string) {
 	await page.getByRole('cell', { name: email }).click();
