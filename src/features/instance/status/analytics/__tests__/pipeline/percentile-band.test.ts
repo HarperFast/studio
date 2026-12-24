@@ -44,6 +44,7 @@ describe('runPercentileBand', () => {
 			row({ median: undefined, p99: undefined }),
 			row({ median: 500, p95: undefined, p99: 800 }),
 		]],
+		['one row has an edge that is not a number', [row({}), row({ p99: Number.NaN })]],
 		['one row lacks a percentile only the picker offers', [row({ p90: 12 }), row({ time: 120_000 })]],
 	])('draws the line alone when rows carry different percentiles: %s', (_, records) => {
 		expect(runPercentileBand(spec, records, window, ['n1'])).toEqual(runPipeline(spec, records, window, ['n1']));

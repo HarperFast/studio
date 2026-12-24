@@ -46,13 +46,13 @@ export function runPercentileBand(
 	};
 }
 
-/** The pipeline skips a row without the column it averages. Percentiles averaged
+/** The pipeline skips a value it can't average. Percentiles averaged
  *  over different rows can cross, rank other paths into `Other`, or draw other
  *  lines. Harper writes a row's percentiles together, so this holds for its rows. */
 function rowsCarryTheSame(columns: PercentileColumn[], records: AnalyticsDataPoint[]): boolean {
 	let expected = 0;
 	return records.every((record) => {
-		const carried = columns.reduce((bits, { field }, i) => typeof record[field] === 'number' ? bits | 1 << i : bits, 0);
+		const carried = columns.reduce((bits, { field }, i) => Number.isFinite(record[field]) ? bits | 1 << i : bits, 0);
 		expected ||= carried;
 		return !carried || carried === expected;
 	});

@@ -241,7 +241,6 @@ export interface Series {
 	points: SeriesPoint[];
 	/** `true` when this series's aggregator produced an approximation. */
 	approx?: boolean;
-	/** Names for the edges and the line of a series whose points carry a `band`. */
 	band?: { lower: string; line: string; upper: string };
 	/** Optional per-series rendering opacity (0–1). Used by primitives to dim
 	 *  low-confidence series in line fallbacks where the aggregator's count
