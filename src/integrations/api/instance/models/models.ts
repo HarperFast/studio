@@ -82,12 +82,6 @@ export function localRestUrl(configuration: unknown, operationsUrl: string | und
 	}
 }
 
-/** One instance's whole configuration, read fresh: a save must merge into what the instance holds now. */
-export async function readConfiguration({ instanceClient }: InstanceClientConfig): Promise<unknown> {
-	const { data } = await instanceClient.post('/', { operation: 'get_configuration' });
-	return data;
-}
-
 /** Replaces the instance's whole `models` block. Harper reloads it from the file without a restart. */
 export async function setModelsBlock(
 	{ instanceClient, models }: InstanceClientConfig & { models: StoredRecord },

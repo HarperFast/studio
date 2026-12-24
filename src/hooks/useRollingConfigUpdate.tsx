@@ -4,6 +4,7 @@ import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { describePendingConfiguration } from '@/hooks/describePendingConfiguration';
 import { getClusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import { Instance } from '@/integrations/api/api.patch';
+import { ConfigurationInfoResponse, readConfiguration } from '@/integrations/api/instance/status/getConfiguration';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import {
 	RESTART_MARK_TTL_MS,
@@ -40,9 +41,14 @@ interface RollingConfigUpdateParams {
 	onRefused?: (message: string) => void;
 }
 
+type Settings = Record<string, unknown>;
+
+/** Settings to save on every instance, or a function that works out one instance's from the configuration it holds. */
+type ConfigUpdate = Settings | ((configuration: ConfigurationInfoResponse) => Settings);
+
 interface RollingConfigUpdateResponse {
 	/** Settles once the attempt is over, whatever its outcome; `onRestartedSuccessfully` says it reached every instance. */
-	onConfigUpdate: (params: Record<string, unknown>) => Promise<void>;
+	onConfigUpdate: (update: ConfigUpdate) => Promise<void>;
 	isPending: boolean;
 }
 
@@ -55,6 +61,8 @@ function describeRefusal(error: unknown): string | undefined {
 
 interface RestartTarget {
 	entityId: string;
+	/** Absent on an instance's own page, which is about no other. */
+	name?: string;
 	instanceClient: AxiosInstance;
 	replicationFqdn?: string;
 }
@@ -80,11 +88,23 @@ async function planRollingConfigUpdate(
 		allInstances,
 		targets: targets.map(({ instance, instanceClient }) => ({
 			entityId: instance.id,
+			name: instance.name || instance.instanceFqdn || instance.id,
 			instanceClient,
 			replicationFqdn: instance.replicationFqdn,
 		})),
 		fanOutAfterCanary: shouldFanOutSetConfiguration(allInstances),
 	};
+}
+
+/** What to save on one instance, once it is known to be responding. */
+async function settingsFor(update: ConfigUpdate, { instanceClient }: RestartTarget): Promise<Settings> {
+	// Ungated, so an instance central manager already reports as restarting fails here instead of stalling the save.
+	const request = { instanceClient, skipRestartGate: true };
+	if (typeof update === 'function') {
+		return update(await readConfiguration(request));
+	}
+	await getInstanceUserInfo(request);
+	return update;
 }
 
 export function useRollingConfigUpdate(
@@ -93,7 +113,7 @@ export function useRollingConfigUpdate(
 	const operationsParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
 	const [isPending, setIsPending] = useState(false);
-	const onConfigUpdate = useCallback(async (params: Record<string, unknown>) => {
+	const onConfigUpdate = useCallback(async (update: ConfigUpdate) => {
 		setIsPending(true);
 
 		let canceled = false;
@@ -127,24 +147,46 @@ export function useRollingConfigUpdate(
 			),
 		});
 
+		const refuseToStart = (description: string) => {
+			toast.error('Error', {
+				id: toastId,
+				description,
+				duration: 10_000,
+				action: {
+					label: 'Dismiss',
+					onClick: () => toast.dismiss(),
+				},
+			});
+		};
+
 		let releaseCluster: (() => void) | undefined;
 		try {
 			let plan: RollingConfigUpdatePlan;
 			try {
 				plan = await planRollingConfigUpdate(operationsParams);
 			} catch {
-				toast.error('Error', {
-					id: toastId,
-					description: "Could not load the cluster's instances, so no configuration was changed.",
-					duration: 10_000,
-					action: {
-						label: 'Dismiss',
-						onClick: () => toast.dismiss(),
-					},
-				});
+				refuseToStart("Could not load the cluster's instances, so no configuration was changed.");
 				return;
 			}
 			const { allInstances, targets, fanOutAfterCanary } = plan;
+			let justRead: Settings | undefined;
+			if (typeof update === 'function') {
+				// Every instance before any is written, so one that can't be read stops the save with nothing changed.
+				const reads = await Promise.allSettled(targets.map(target => settingsFor(update, target)));
+				const unreadable = reads.flatMap((read, i) =>
+					read.status === 'rejected'
+						? [[targets[i].name, describeError(read.reason).message].filter(excludeFalsy).join(': ')]
+						: []
+				);
+				if (unreadable.length > 0) {
+					refuseToStart(
+						`Could not read the current configuration, so nothing was changed.\n${unreadable.join('\n')}`,
+					);
+					return;
+				}
+				const [read] = reads;
+				justRead = targets.length === 1 && read.status === 'fulfilled' ? read.value : undefined;
+			}
 			const takesDown = restartOperation === 'restart';
 			if (takesDown && operationsParams.entityType === 'cluster') {
 				releaseCluster = markRestarting([operationsParams.entityId], {
@@ -190,20 +232,18 @@ export function useRollingConfigUpdate(
 				let releaseTarget: (() => void) | undefined;
 				let writing = false;
 				try {
-					// Make sure the instance is responding. Ungated, so an instance central manager already reports as
-					// restarting fails here instead of stalling the save.
-					await getInstanceUserInfo({
-						instanceClient,
-						skipRestartGate: true,
-					});
+					// Among several, each is read again: what it holds can change while the others are read and restarted.
+					const settings = justRead ?? await settingsFor(update, targets[i]);
 					if (canceled) {
 						break;
 					}
 
-					if (!replicationFqdn || !acknowledged.has(replicationFqdn.toLowerCase())) {
+					const alreadySaved = Object.keys(settings).length === 0
+						|| (!!replicationFqdn && acknowledged.has(replicationFqdn.toLowerCase()));
+					if (!alreadySaved) {
 						writing = true;
 						await setConfiguration({
-							...params,
+							...settings,
 							instanceClient,
 						});
 						writing = false;
@@ -215,7 +255,8 @@ export function useRollingConfigUpdate(
 							break;
 						}
 					}
-					// Then restart it. Marked only now: a `down` mark would refuse the configuration write above.
+					// Then restart it, even one that held the settings already: an earlier save may have stopped before its
+					// restart. Marked only now: a `down` mark would refuse the configuration write above.
 					if (takesDown) {
 						// With no other member left answering, the cluster is down while this one restarts.
 						const othersAnswering = instancesRestarted + instancesUnanswered + targets.length - i - 1;
@@ -288,7 +329,7 @@ export function useRollingConfigUpdate(
 
 				// The configuration spreads only once an instance has come back up running it, and a
 				// later target skips its own write only if replication acknowledged that exact node.
-				if (restarted && fanOutAfterCanary && !fanOutAttempted && !canceled) {
+				if (restarted && fanOutAfterCanary && typeof update !== 'function' && !fanOutAttempted && !canceled) {
 					fanOutAttempted = true;
 					toast.loading('Saving configuration to the cluster', {
 						...toastConfig,
@@ -303,7 +344,7 @@ export function useRollingConfigUpdate(
 					// Kept failures, so the peers that applied it still skip their write and a peer's refusal can be told
 					// from one that was only unreachable.
 					acknowledged = await setConfiguration({
-						...params,
+						...update,
 						replicated: true,
 						instanceClient,
 					}, { keepReplicationFailures: true }).then(response => {
@@ -400,7 +441,8 @@ export function useRollingConfigUpdate(
 		} finally {
 			releaseCluster?.();
 			setIsPending(false);
-			void queryClient.invalidateQueries({ queryKey: ['get_configuration', operationsParams.entityId] });
+			// Each member's too, which a cluster's page can show beside the cluster's own.
+			void queryClient.invalidateQueries({ queryKey: ['get_configuration'] });
 		}
 	}, [operationsParams, onRestartedSuccessfully, onRefused, queryClient, restartOperation]);
 

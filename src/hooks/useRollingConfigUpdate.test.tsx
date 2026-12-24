@@ -33,6 +33,7 @@ vi.mock('@/features/auth/store/authStore', () => ({
 	authStore: { checkForFabricConnect: () => false },
 }));
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({ getClusterInfo: vi.fn() }));
+vi.mock('@/integrations/api/instance/status/getConfiguration', () => ({ readConfiguration: vi.fn() }));
 vi.mock('@/integrations/api/instance/status/getInstanceUserInfo', () => ({ getInstanceUserInfo: vi.fn() }));
 vi.mock('@/integrations/api/instance/status/restartInstance', () => ({
 	RESTART_MARK_TTL_MS: 600_000,
@@ -49,6 +50,7 @@ vi.mock('sonner', () => ({
 }));
 
 import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
+import { readConfiguration } from '@/integrations/api/instance/status/getConfiguration';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import { restartInstance, waitUntilAnsweringAfterRestart } from '@/integrations/api/instance/status/restartInstance';
 import { setConfiguration } from '@/integrations/api/instance/status/setConfiguration';
@@ -1554,5 +1556,139 @@ describe('useRollingConfigUpdate restart tracking', () => {
 		await save({ restartOperation: 'restart' });
 
 		expect(vi.mocked(getInstanceUserInfo).mock.calls.map(([config]) => config.skipRestartGate)).toEqual([true, true]);
+	});
+});
+
+describe('useRollingConfigUpdate with settings worked out for each instance', () => {
+	/** The list each instance's configuration file holds. */
+	let lists: Record<string, string[]>;
+
+	async function saveEach() {
+		const { result } = renderHook(() => useRollingConfigUpdate(), { wrapper: wrapper() });
+		await act(async () =>
+			result.current.onConfigUpdate((configuration) => {
+				const { list } = configuration as unknown as { list: string[] };
+				return list.includes('studio') ? {} : { list: [...list, 'studio'] };
+			})
+		);
+	}
+
+	beforeEach(() => {
+		lists = { 'ins-a': ['a'], 'ins-b': ['b'], 'ins-c': ['c'] };
+		vi.mocked(readConfiguration).mockImplementation(async ({ instanceClient }) => {
+			events.push(`read ${targetOf(instanceClient)}`);
+			return { list: lists[targetOf(instanceClient)] } as never;
+		});
+		vi.mocked(setConfiguration).mockImplementation(async ({ instanceClient, ...changes }) => {
+			const { list, replicated } = changes as { list: string[]; replicated?: boolean };
+			events.push(`${replicated ? 'replicate' : 'write'} ${targetOf(instanceClient)}: ${list}`);
+			lists[targetOf(instanceClient)] = list;
+			return { message: 'ok' };
+		});
+		// A version that fans a plain save out.
+		useCluster([
+			instance('ins-a', '5.4.6', { name: 'us-east' }),
+			instance('ins-b', '5.4.6'),
+			instance('ins-c', '5.4.6'),
+		]);
+	});
+
+	it('reads every instance before it writes any, then again before each write, and never fans one out', async () => {
+		await saveEach();
+
+		expect(events).toEqual([
+			'read ins-c',
+			'read ins-b',
+			'read ins-a',
+			'read ins-c',
+			'write ins-c: c,studio',
+			'restart ins-c',
+			'read ins-b',
+			'write ins-b: b,studio',
+			'restart ins-b',
+			'read ins-a',
+			'write ins-a: a,studio',
+			'restart ins-a',
+		]);
+		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it('reads a lone instance once, and names none when it cannot', async () => {
+		operationsParams.current = { entityType: 'instance', entityId: 'ins-a', instanceClient: { target: 'ins-a' } };
+		await saveEach();
+		expect(events).toEqual(['read ins-a', 'write ins-a: a,studio', 'restart ins-a']);
+
+		vi.mocked(readConfiguration).mockRejectedValue(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
+		await saveEach();
+		expect(events).toHaveLength(3);
+		expect(finalError().description).toBe(
+			'Could not read the current configuration, so nothing was changed.\nNetwork Error',
+		);
+	});
+
+	it('keeps what was saved on an instance while an earlier one restarted', async () => {
+		vi.mocked(restartInstance).mockImplementationOnce(async () => {
+			lists['ins-a'].push('late');
+			return { message: 'ok' };
+		});
+
+		await saveEach();
+
+		expect(lists['ins-a']).toEqual(['a', 'late', 'studio']);
+	});
+
+	it('writes nothing when instances cannot be read, and names each with its reason', async () => {
+		vi.mocked(readConfiguration).mockImplementation(async ({ instanceClient }) => {
+			if (targetOf(instanceClient) === 'ins-c') { return { list: [] } as never; }
+			throw new AxiosError(`${targetOf(instanceClient)} is down`, AxiosError.ERR_NETWORK);
+		});
+
+		await saveEach();
+
+		expect(events).toEqual([]);
+		expect(finalError()).toEqual({
+			title: 'Error',
+			description: 'Could not read the current configuration, so nothing was changed.\n'
+				+ 'ins-b.example.com: ins-b is down\nus-east: ins-a is down',
+		});
+	});
+
+	it('carries on past an instance that stops answering once others were saved, and says it was not updated', async () => {
+		vi.mocked(restartInstance).mockImplementationOnce(async () => {
+			vi.mocked(readConfiguration).mockRejectedValueOnce(new Error('ins-b is down'));
+			return { message: 'ok' };
+		});
+
+		await saveEach();
+
+		expect(lists).toEqual({ 'ins-a': ['a', 'studio'], 'ins-b': ['b'], 'ins-c': ['c', 'studio'] });
+		expect(finalError().description).toContain('Only 2 "RUNNING" instances were restarted of 3 instances.');
+	});
+
+	it('only restarts an instance with nothing to save: an earlier save may have stopped before its restart', async () => {
+		lists['ins-b'] = ['studio'];
+
+		await saveEach();
+
+		expect(events.filter(event => event.includes('ins-b'))).toEqual(['read ins-b', 'read ins-b', 'restart ins-b']);
+		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it('writes nothing once cancelled while it reads the instances', async () => {
+		vi.mocked(readConfiguration).mockImplementationOnce(async () => {
+			cancel();
+			return { list: [] } as never;
+		});
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError().title).toBe('Cancelled');
+	});
+
+	it('reads past the restart gate, so a member central manager reports as restarting cannot stall the save', async () => {
+		await saveEach();
+
+		expect(vi.mocked(readConfiguration).mock.calls.every(([config]) => config.skipRestartGate)).toBe(true);
 	});
 });

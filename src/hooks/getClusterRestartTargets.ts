@@ -1,7 +1,7 @@
 import { getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
-import { Instance } from '@/integrations/api/api.patch';
+import { Cluster, Instance } from '@/integrations/api/api.patch';
 import { getOperationsUrlForInstance } from '@/lib/urls/getOperationsUrlForInstance';
 import type { AxiosInstance } from 'axios';
 
@@ -12,18 +12,16 @@ export interface ClusterRestartTarget {
 
 export interface ClusterRestartTargets {
 	allInstances: Instance[];
-	/**
-	 * A client for each RUNNING instance with an address, in the order a rolling restart visits them.
-	 * One without an address is skipped: Studio treats it as not reachable yet.
-	 */
 	targets: ClusterRestartTarget[];
 }
 
-export async function getClusterRestartTargets(clusterId: string): Promise<ClusterRestartTargets> {
-	const cluster = await getClusterInfo(clusterId);
-	const allInstances = cluster?.instances ?? [];
+/**
+ * A client for each RUNNING instance with an address, in the order a rolling restart visits them.
+ * One without an address is skipped: Studio treats it as not reachable yet.
+ */
+export function clusterRestartTargets(cluster: Cluster | undefined): ClusterRestartTarget[] {
 	const clusterUsesFabricConnect = !!cluster && authStore.checkForFabricConnect(cluster.id);
-	const targets = allInstances
+	return (cluster?.instances ?? [])
 		.filter(instance => instance.status === 'RUNNING')
 		.flatMap(instance => {
 			const operationsUrl = getOperationsUrlForInstance(instance);
@@ -40,5 +38,9 @@ export async function getClusterRestartTargets(clusterId: string): Promise<Clust
 			}];
 		})
 		.reverse();
-	return { allInstances, targets };
+}
+
+export async function getClusterRestartTargets(clusterId: string): Promise<ClusterRestartTargets> {
+	const cluster = await getClusterInfo(clusterId);
+	return { allInstances: cluster?.instances ?? [], targets: clusterRestartTargets(cluster) };
 }

@@ -6,14 +6,9 @@ import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
-import { sameConfigValue } from '@/features/instance/config/overview/configDraft';
-import {
-	allowsEveryOrigin,
-	corsAccessListAllows,
-	matchesWildcardOrigins,
-	oldestVersion,
-	operationsApiUsesHttpCorsList,
-} from '@/features/instance/config/overview/studioAccessWarning';
+import { corsSettingsFor, describeCorsRefusal } from '@/features/instance/apis/studioCors';
+import { oldestVersion } from '@/features/instance/config/overview/studioAccessWarning';
+import { clusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
 import {
 	createInstanceAuthenticationTokens,
@@ -24,7 +19,7 @@ import { getOpenAPIQueryOptions } from '@/integrations/api/instance/status/getOp
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { isDirectOperationsUrl } from '@/lib/urls/isDirectOperationsUrl';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
@@ -40,6 +35,16 @@ export function APIDocs() {
 		getRegistrationInfoQueryOptions(operationsParams),
 	);
 	const { data: cluster } = useQuery(getClusterInfoQueryOptions(!instanceId && clusterId));
+	// The cluster's address answers for one member, and the others can hold different lists.
+	const members = useMemo(() => clusterRestartTargets(cluster), [cluster]);
+	const memberConfigurations = useQueries({
+		queries: members.map(({ instance, instanceClient }) => ({
+			...getConfigurationQueryOptions({ entityId: instance.id, instanceClient }),
+			// Signing in with a cluster's own password gives no access to its members one by one.
+			retry: false,
+			meta: { quietErrors: true },
+		})),
+	});
 	const baseURL = useEntityRestURL();
 	const {
 		data: spec,
@@ -68,49 +73,18 @@ export function APIDocs() {
 	// The explorer builds its own server list from `baseURL` (Studio's computed REST URL) plus the
 	// spec's declared servers, and lets the user pick — so we no longer mutate the spec's servers as
 	// the previous Swagger integration did.
-	const http = configurationInfo?.http;
+	const { origin } = window.location;
 	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
-
-	const corsDisabled = !!http && !http.cors;
-	const missingFromCORSList = !!http && !corsAccessListAllows(http.corsAccessList, window.location.origin, version);
-	const listed = [http?.corsAccessList ?? []].flat();
-	// Harper's default list is [null], and its Fastify servers answer every origin when a list starts with null.
-	const origins = listed.includes('*') ? listed : listed.filter(entry => !!entry);
-	if (missingFromCORSList) { origins.push(window.location.origin); }
-
-	let apiInaccessibleWarning: string = '';
-	if (corsDisabled) {
-		apiInaccessibleWarning = `This ${
-			clusterId && !instanceId ? 'cluster' : 'instance'
-		} has CORS disabled currently, so you won't be able to execute API requests from the browser.`;
-	} else if (missingFromCORSList) {
-		apiInaccessibleWarning = `This ${
-			clusterId && !instanceId ? 'cluster' : 'instance'
-		} has CORS enabled, but ${window.location.origin} is not allowed, so you won't be able to execute API requests from the browser.`;
-	}
-	if (apiInaccessibleWarning && allowsEveryOrigin(http?.corsAccessList) && !allowsEveryOrigin(origins)) {
-		const limited = [
-			...(corsDisabled ? [] : ['any Fastify routes in its apps']),
-			// The save restarts only the HTTP workers, and the operations server reads its list when Harper starts.
-			...(operationsApiUsesHttpCorsList(configurationInfo) ? ['its operations API (from the next full restart)'] : []),
-		];
-		if (limited.length > 0) {
-			apiInaccessibleWarning += ` The button below also limits ${
-				limited.join(' and ')
-			} to Studio and the origins already on the CORS access list. Every site has access today, so add any other that needs it to the list in Config first.`;
-			if (!matchesWildcardOrigins(version)) {
-				apiInaccessibleWarning +=
-					" Before 5.4, Harper ignores wildcard origins such as https://*.example.com, so add each site's full address.";
-			}
-		}
-	}
+	const corsRefusal = describeCorsRefusal(
+		[configurationInfo, ...memberConfigurations.map(({ data }) => data)]
+			.flatMap(configuration => configuration?.http ? [configuration] : []),
+		clusterId && !instanceId ? 'cluster' : 'instance',
+		origin,
+		version,
+	);
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
-	const enableCORS = () =>
-		onConfigUpdate({
-			...(corsDisabled ? { 'http_cors': true } : {}),
-			...(sameConfigValue(origins, http?.corsAccessList) ? {} : { 'http_corsAccessList': origins }),
-		});
+	const enableCORS = () => onConfigUpdate(configuration => corsSettingsFor(configuration, origin, version));
 
 	if (isLoadingConfiguration || isLoadingRegistration || isLoadingDocs) {
 		return <Loading centered={true} text="Looking up your instance configuration, one moment." />;
@@ -141,11 +115,11 @@ export function APIDocs() {
 		// and detail scroll internally and the sidebar reaches the bottom exactly. On smaller screens
 		// it's a normal block that the page scrolls.
 		<div className="flex flex-col px-4 pt-6 pb-12 md:px-8 lg:h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))] lg:pb-0">
-			{apiInaccessibleWarning && (
+			{corsRefusal && (
 				<ErrorComponent
-					title="CORS Disabled: HTTP API Not Accessible"
+					title={corsRefusal.title}
 					className="mt-0 mb-6 shrink-0 border-yellow text-amber-800 dark:text-yellow"
-					error={{ message: apiInaccessibleWarning }}
+					error={{ message: corsRefusal.message }}
 					showReturnToHome={false}
 				>
 					<Button
@@ -155,7 +129,7 @@ export function APIDocs() {
 						onClick={enableCORS}
 					>
 						<Plus />
-						{isSettingConfiguration ? 'Enabling CORS...' : `Enable CORS for ${window.location.origin}`}
+						{isSettingConfiguration ? 'Enabling CORS...' : `Enable CORS for ${origin}`}
 					</Button>
 				</ErrorComponent>
 			)}
