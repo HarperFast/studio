@@ -353,6 +353,15 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		expect(mocks.toast.success).not.toHaveBeenCalled();
 	});
 
+	it('packages over the page’s own client when another tab ends the direct connection first', async () => {
+		mount([file('index.js', 1_000)]);
+		vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(false);
+		clickDownload();
+
+		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+
 	it('saves nothing once another tab has signed out of the instance', async () => {
 		let answer!: (response: Response) => void;
 		mocks.fetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));

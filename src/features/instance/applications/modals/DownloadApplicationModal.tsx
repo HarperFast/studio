@@ -38,7 +38,8 @@ export function DownloadApplicationModal() {
 
 	// Fabric Connect relays JSON, so only a direct connection can carry the stream. A page opened through the proxy stays
 	// on it: another tab can remove the Fabric Connect flag, and the direct address may be unreachable.
-	const isDirect = !sendsThroughProxy(instanceClient) && authStore.isDirectConnection(entityId);
+	const connectsDirectly = () => !sendsThroughProxy(instanceClient) && authStore.isDirectConnection(entityId);
+	const isDirect = connectsDirectly();
 	const registration = useQuery({
 		...getRegistrationInfoQueryOptions(instanceParams),
 		enabled: isModalOpen && isDirect,
@@ -72,7 +73,7 @@ export function DownloadApplicationModal() {
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
 
-	const onClickYes = useCallback(async (e: MouseEvent) => {
+	const onClickYes = async (e: MouseEvent) => {
 		e.preventDefault();
 		if (!openedEntry) {
 			return;
@@ -94,7 +95,8 @@ export function DownloadApplicationModal() {
 				project,
 				skipNodeModules: !includeNodeModules,
 				entityId,
-				proxiedClient: isDirect ? undefined : instanceClient,
+				// Asked again, since another tab can have changed it while this dialog was open.
+				proxiedClient: connectsDirectly() ? undefined : instanceClient,
 			});
 			if (cancelled()) {
 				return;
@@ -108,7 +110,7 @@ export function DownloadApplicationModal() {
 			console.error('[harper] failed to download application', error);
 			toast.error(`Could not download ${project}: ${describeError(error).message}`, { id: toastId });
 		}
-	}, [openedEntry, downloadApplication, includeNodeModules, entityId, isDirect, instanceClient, closeModal]);
+	};
 
 	return (
 		<Dialog onOpenChange={closeModal} open={isModalOpen}>

@@ -52,7 +52,6 @@ export function refusalMessage(body: string): string | undefined {
 	return text.slice(0, MAX_REFUSAL_LENGTH);
 }
 
-/** Harper's own words from a refused `fetch` response, if it gave any. */
 export async function readResponseRefusal(response: Response): Promise<string | undefined> {
 	return refusalMessage(await readRefusalText(response));
 }
