@@ -46,7 +46,7 @@ export interface ProjectPackageSize {
 export const LARGE_PACKAGE_BYTES = 100_000_000;
 
 /**
- * The same for an archive Harper streams. An 801 MB one (1 GB of source) cost Chrome 156 MB (studio#2310), but Safari
+ * The same for an archive Harper streams. An 801 MB one (1 GB of source) cost Chrome 19 MB (studio#2310), but Safari
  * and private windows still hold it all in memory.
  */
 export const LARGE_STREAMED_PACKAGE_BYTES = 1_000_000_000;
@@ -67,6 +67,9 @@ export type PackageCaution =
  * for (HarperFast/studio#1591) would sail through to the same tab crash, on precisely the older
  * instances least likely to have the streamed download. Absence of a measurement must never
  * suppress the warning; it earns one of its own.
+ *
+ * An archive Harper `streams` is the exception, silent unless measured above its own limit: only Safari and private
+ * windows hold it in memory, so an unknown size would warn every other user for nothing.
  */
 export function packageCaution(
 	measured: ProjectPackageSize | undefined,

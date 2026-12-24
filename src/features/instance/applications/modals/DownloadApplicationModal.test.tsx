@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	post: vi.fn(),
 	fetch: vi.fn<typeof fetch>(),
 	packaged: vi.fn(),
+	readCluster: vi.fn(),
 	triggerBlobDownload: vi.fn(),
 	setWatchedValue: vi.fn(),
 	toast: {
@@ -42,7 +43,7 @@ vi.mock('@/config/useInstanceClient', () => ({
 vi.mock('@/integrations/api/sse/resolveInstanceConnection', () => ({
 	resolveInstanceConnection: () => ({ url: DIRECT_URL, headers: {}, credentials: 'include', mode: 'direct' }),
 }));
-vi.mock('@/config/apiClient', () => ({ apiClient: { get: () => new Promise(() => {}) } }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get: mocks.readCluster } }));
 vi.mock('@/lib/download', () => ({ triggerBlobDownload: mocks.triggerBlobDownload }));
 vi.mock('@/lib/events/watcher', () => ({
 	useWatchedValue: () => ({ value: true, trigger: undefined }),
@@ -60,25 +61,32 @@ function file(name: string, size?: number): FileEntry {
 const DIRECT_URL = 'https://instance-1.example.com:9925/';
 const PROXY_URL = 'https://central.example.com/HDBInstance/instance-1/operation';
 /** The page the modal is on, and what its version reads have answered so far. */
-let page: { entityId: 'instance-1' | 'clu-1'; url: string; harperVersion?: string; members?: Instance[] };
+let page: {
+	entityId: 'instance-1' | 'clu-1';
+	url: string;
+	harperVersion?: string;
+	members?: Instance[];
+	/** The read that is due again. */
+	stale?: 'version' | 'members';
+};
 
 function mount(files: FileEntry[]) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 	});
+	const readAt = (read: typeof page.stale) => ({ updatedAt: page.stale === read ? 1 : Date.now() });
 	if (page.harperVersion) {
-		queryClient.setQueryData(['registration_info', page.entityId], { version: page.harperVersion });
+		queryClient.setQueryData(['registration_info', page.entityId], { version: page.harperVersion }, readAt('version'));
 	}
 	if (page.members) {
-		queryClient.setQueryData([page.entityId], { id: page.entityId, instances: page.members });
+		queryClient.setQueryData([page.entityId], { id: page.entityId, instances: page.members }, readAt('members'));
 	}
 	const root: DirectoryEntry = { name: 'my-app', path: 'my-app', project: 'my-app', entries: files };
 	const openedEntry: FileEntry = {
 		name: 'index.js',
 		path: 'my-app/index.js',
 		project: 'my-app',
-		package: 'npm:my-app@2',
 	};
 	const value = {
 		rootEntries: [root],
@@ -121,6 +129,7 @@ beforeEach(() => {
 	vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(true);
 	mocks.packaged.mockReturnValue(new Promise(() => {}));
 	mocks.fetch.mockReturnValue(new Promise(() => {}));
+	mocks.readCluster.mockReturnValue(new Promise(() => {}));
 	mocks.post.mockImplementation(async (_url: string, body: { operation: string }) => {
 		if (body.operation === 'package_component') {
 			return { data: await mocks.packaged(body) };
@@ -341,6 +350,22 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		expect(mocks.toast.success).not.toHaveBeenCalled();
 	});
 
+	it('reports no failure once whoever asked for it has signed out', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		let answer!: (response: Response) => void;
+		mocks.fetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
+
+		authStore.signOutLocally('instance-1');
+		answer(new Response('{"error":"Must login"}', { status: 401 }));
+
+		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
+		expect(mocks.toast.error).not.toHaveBeenCalled();
+		expect(logged).not.toHaveBeenCalled();
+	});
+
 	it("reports a failure once, in Harper's words", async () => {
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		mocks.fetch.mockResolvedValue(new Response('{"error":"Project not found"}', { status: 404 }));
@@ -378,6 +403,16 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		mount([file('assets.bin', HUGE)]);
 
 		expect(screen.queryByText('This is a large download') !== null).toBe(warned);
+	});
+
+	it.each(['version', 'members'] as const)('warns once a later read of the %s is refused', async (stale) => {
+		page = { entityId: 'clu-1', url: DIRECT_URL, harperVersion: '5.4.2', members: [member('5.4.2')], stale };
+		const refusal = Object.assign(new Error('refused'), { response: { status: 403 } });
+		mocks.post.mockRejectedValue(refusal);
+		mocks.readCluster.mockRejectedValue(refusal);
+		mount([file('assets.bin', HUGE)]);
+
+		expect(await screen.findByText('This is a large download')).toBeTruthy();
 	});
 
 	it.each([

@@ -36,7 +36,6 @@ export async function readRefusalText(response: Response): Promise<string> {
 	return text;
 }
 
-/** Harper's own words in a refusal's body, if it gave any. */
 export function refusalMessage(body: string): string | undefined {
 	const text = body.trim();
 	if (!text) {

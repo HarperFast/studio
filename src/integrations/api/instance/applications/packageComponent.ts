@@ -12,30 +12,13 @@ import { waitUntilReachable } from '@/lib/restart/restartTracker';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { useMutation } from '@tanstack/react-query';
 
-interface PackageComponentParams {
-	packageName?: string;
-	project: string;
-	skipNodeModules?: boolean;
-	skipSymlinks?: boolean;
-}
-
 /** `project`'s files as a gzipped tarball, which Harper sends as base64 in JSON: all the Fabric Connect proxy relays. */
-async function packageComponent({
-	packageName,
-	project,
-	skipNodeModules,
-	skipSymlinks,
-	instanceClient,
-}: PackageComponentParams & InstanceClientConfig): Promise<Blob> {
+async function packageComponent(
+	{ project, skipNodeModules, instanceClient }: ArchiveRequest & InstanceClientConfig,
+): Promise<Blob> {
 	const { data } = await instanceClient.post(
 		'/',
-		{
-			operation: 'package_component',
-			package: packageName,
-			project,
-			skip_node_modules: skipNodeModules,
-			skip_symlinks: skipSymlinks,
-		},
+		{ operation: 'package_component', project, skip_node_modules: skipNodeModules },
 		// A read, but every attempt builds the whole archive again.
 		{ timeout: 300_000, skipGatewayRetry: true },
 	);
@@ -114,7 +97,7 @@ function postArchiveRequest(
 
 interface DirectConnection {
 	params: ResolveInstanceConnectionParams;
-	/** What the request is sent with, however long it is held. */
+	/** Read at the click: another tab can store a new credential while a restart holds the request. */
 	resolved: ResolvedInstanceConnection;
 	/** False once this entity's connection was replaced, or it or the app was signed out of. */
 	isCurrent: () => boolean;
@@ -255,7 +238,8 @@ export async function downloadComponentArchive({
 		return archive;
 	}
 	if (isJson(response)) {
-		return decodeArchive(parseJson(await archive.text().catch(() => '')));
+		const text = await archive.text().catch(() => '');
+		return decodeArchive(parseJson(text) ?? text);
 	}
 	const type = response.headers.get('content-type');
 	throw new Error(`Harper answered with ${type || 'no content type'} rather than an archive.`);
@@ -263,19 +247,17 @@ export async function downloadComponentArchive({
 
 interface DownloadApplicationParams {
 	project: string;
-	packageName?: string;
 	skipNodeModules: boolean;
 	entityId: EntityIds;
 	/** Set on a page whose operations go through Fabric Connect. */
 	proxiedClient?: InstanceClientConfig['instanceClient'];
 }
 
-/** `project`'s gzipped tarball for the user to save, streamed when the connection is direct. */
 export function useDownloadApplicationMutation() {
 	return useMutation({
-		mutationFn: ({ project, packageName, skipNodeModules, entityId, proxiedClient }: DownloadApplicationParams) =>
+		mutationFn: ({ project, skipNodeModules, entityId, proxiedClient }: DownloadApplicationParams) =>
 			proxiedClient
-				? packageComponent({ project, packageName, skipNodeModules, instanceClient: proxiedClient })
+				? packageComponent({ project, skipNodeModules, instanceClient: proxiedClient })
 				: downloadComponentArchive({ connection: { id: entityId }, project, skipNodeModules }),
 		// Paused offline, it would be sent whenever the network returns, however long after the click.
 		networkMode: 'always',

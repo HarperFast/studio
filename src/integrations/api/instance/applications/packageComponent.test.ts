@@ -213,6 +213,7 @@ describe('downloadComponentArchive', () => {
 
 	it.each([
 		['an answer with no archive in it', () => new Response('{"message":"ok"}'), 'held no archive'],
+		['an answer that ends partway', () => new Response('{"payload":"H4sI'), 'held no archive'],
 		['a payload the browser cannot decode', () => new Response('{"payload":"*"}'), 'too large for the browser'],
 		['an answer too long for a string', () => {
 			const response = new Response('{"payload":"…"}');

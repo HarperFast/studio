@@ -39,18 +39,19 @@ export function DownloadApplicationModal() {
 	// Fabric Connect relays JSON, so only a direct connection can carry the stream. A page opened through the proxy stays
 	// on it: another tab can remove the Fabric Connect flag, and the direct address may be unreachable.
 	const isDirect = !sendsThroughProxy(instanceClient) && authStore.isDirectConnection(entityId);
-	const { data: registration } = useQuery({
+	const registration = useQuery({
 		...getRegistrationInfoQueryOptions(instanceParams),
 		enabled: isModalOpen && isDirect,
 	});
-	const { data: cluster } = useQuery({
+	const cluster = useQuery({
 		...getClusterInfoQueryOptions(entityId),
 		enabled: isModalOpen && isDirect && isCluster,
 	});
-	// Any member can answer at a cluster's address. A version not read yet, or refused, counts as too old.
+	// Any member can answer at a cluster's address. A version not read yet counts as too old, and so does one whose latest
+	// read failed, which React Query still has the old answer for.
 	const streams = isDirect
-		&& supportsStreamedPackage(registration?.version)
-		&& (!isCluster || everyMemberRuns(cluster?.instances ?? [], supportsStreamedPackage));
+		&& registration.isSuccess && supportsStreamedPackage(registration.data.version)
+		&& (!isCluster || (cluster.isSuccess && everyMemberRuns(cluster.data.instances ?? [], supportsStreamedPackage)));
 
 	const [includeNodeModules, setIncludeNodeModules] = useState(false);
 
@@ -76,25 +77,30 @@ export function DownloadApplicationModal() {
 		if (!openedEntry) {
 			return;
 		}
-		const { project, package: packageName } = openedEntry;
+		const { project } = openedEntry;
 		closeModal();
 		const toastId = toast.loading('Packaging...');
 		const signOuts = authStore.getSignOutGeneration(entityId);
+		const signedOut = () => authStore.getSignOutGeneration(entityId) !== signOuts;
 		try {
 			const archive = await downloadApplication({
 				project,
-				packageName,
 				skipNodeModules: !includeNodeModules,
 				entityId,
 				proxiedClient: isDirect ? undefined : instanceClient,
 			});
-			if (authStore.getSignOutGeneration(entityId) !== signOuts) {
+			if (signedOut()) {
 				toast.dismiss(toastId);
 				return;
 			}
 			toast.success('Download ready!', { id: toastId });
 			triggerBlobDownload(archive, `${project}.tar.gz`);
 		} catch (error) {
+			// The message names the project, and someone else may be signed in by now.
+			if (signedOut()) {
+				toast.dismiss(toastId);
+				return;
+			}
 			console.error('[harper] failed to download application', error);
 			toast.error(`Could not download ${project}: ${describeError(error).message}`, { id: toastId });
 		}

@@ -13,7 +13,6 @@ export function memberRuns(instance: Instance, supports: (version: string | unde
 	return supports(instance.version) && supports(instance.reportedVersion ?? undefined);
 }
 
-/** Whether every instance that may answer at a cluster's address runs a Harper that `supports` accepts. */
 export function everyMemberRuns(
 	members: readonly Instance[],
 	supports: (version: string | undefined) => boolean,
