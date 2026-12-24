@@ -2,7 +2,7 @@ import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instan
 import { isBucketedRow } from '@/integrations/api/instance/status/getAnalytics';
 import { useMemo, useRef } from 'react';
 import type { AnalyticsDataPoint, TimeRange } from '../types/analytics';
-import { useAnalyticsRecords } from './useAnalyticsRecords';
+import { coversEnough, useAnalyticsRecords } from './useAnalyticsRecords';
 
 // A headline that reads "the value now" (a KPI tile's number, Storage's table
 // size snapshot) takes the window's newest point. Harper 5.5 averages the rows
@@ -59,9 +59,10 @@ interface NewestRows {
  *  rows decide nothing for another instance or bucket size (rows bucketed at
  *  1 hour still show folding while the 1 minute window is on its way). While
  *  either read is a placeholder this returns its last result: for the same
- *  instance and bucket size, as every panel holds its old rows; for a
- *  new one, until its window settles, since the caller still draws the old
- *  window or its skeleton. Then a new one loads. */
+ *  instance and bucket size, as every panel holds its old rows, and under
+ *  the same rule about covering the new window; for a new one, until its
+ *  window settles, since the caller still draws the old window or its
+ *  skeleton. Then a new one loads. */
 export function useNewestRows({
 	metric,
 	window,
@@ -96,19 +97,22 @@ export function useNewestRows({
 		enabled: needed,
 		optional: true,
 	});
-	const last = useRef<{ scope: string; result: NewestRows } | null>(null);
+	const last = useRef<{ scope: string; window: TimeRange; result: NewestRows } | null>(null);
 	const idle: NewestRows = { rows: null, isLoading: false, span };
 	if (!decided) { return last.current?.result ?? idle; }
 	let result: NewestRows;
 	if (!needed || newest.isError) {
 		result = idle;
 	} else if (!windowRowsSettled || newest.isLoading || newest.isPlaceholderData) {
-		const held = last.current?.scope === scope ? last.current.result : null;
+		// A custom range can be on another day, whose newest reading says nothing about this one.
+		const held = last.current?.scope === scope && coversEnough(last.current.window, window)
+			? last.current.result
+			: null;
 		if (held && (held.rows !== null || held.isLoading)) { return held; }
 		result = { rows: null, isLoading: true, span };
 	} else {
 		result = { rows: newest.data, isLoading: false, span };
 	}
-	last.current = { scope, result };
+	last.current = { scope, window, result };
 	return result;
 }

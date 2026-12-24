@@ -4,7 +4,6 @@
 
 import type { TimeRange } from '../types/analytics';
 
-/** The bucket sizes a window of one length can be drawn at. */
 export interface BucketChoices {
 	durationMs: number;
 	/** Default bucket, sized so a panel chart lands in `PANEL_POINT_TARGET`.
@@ -22,7 +21,6 @@ export interface TimePreset extends BucketChoices {
 	label: string;
 }
 
-/** A window with a start and an end of its own, where a preset's always ends now. */
 export interface CustomRange {
 	startTime: number;
 	endTime: number;
@@ -97,14 +95,16 @@ export function getPreset(id: TimePresetId): TimePreset {
 /** Widest custom range: the widest preset, so no custom range asks Harper for more than a preset can. */
 export const MAX_CUSTOM_RANGE_MS = TIME_PRESETS[TIME_PRESETS.length - 1].durationMs;
 
+/** Harper refuses a `start_time` of 0 or less (harper `validation/analyticsValidator.ts`), and the KPI
+ *  tiles also read the window before this one. */
+const EARLIEST_START_MS = Date.UTC(1971, 0);
+
+/** Formatting a later time throws. */
 const LAST_DATE_MS = 8.64e15;
 
-/** Whether `startTime` and `endTime` make a range the charts can draw. Harper refuses a
- *  `start_time` of 0 or less (harper `validation/analyticsValidator.ts`), and formatting a time past
- *  the last date JavaScript has throws. */
 export function isCustomRange(startTime: number, endTime: number): boolean {
 	return Number.isInteger(startTime) && Number.isInteger(endTime)
-		&& startTime > 0 && startTime < endTime && endTime <= LAST_DATE_MS
+		&& startTime >= EARLIEST_START_MS && startTime < endTime && endTime <= LAST_DATE_MS
 		&& endTime - startTime <= MAX_CUSTOM_RANGE_MS;
 }
 

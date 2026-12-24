@@ -27,7 +27,6 @@ export const STATUS_TAB_IDS = [
 ] as const;
 export type StatusTabId = (typeof STATUS_TAB_IDS)[number];
 
-/** The `range` value of a custom range, whose bounds are in `start` and `end`. */
 export const CUSTOM_RANGE = 'custom';
 
 type TimeRangeSearch =
@@ -104,14 +103,13 @@ export function bucketChoicesOf(search: TimeRangeSearch): BucketChoices {
 		: getPreset(search.range);
 }
 
-/** `search` moved to a preset. It starts at that preset's default resolution unless told otherwise:
- *  the old pick was sized to the old window and may not be offered by the new one. */
+/** `bucket` does not carry over from `search`: it was sized to the old window, and the new one may not
+ *  offer it. */
 export function withPreset(search: StatusSearch, range: TimePresetId, bucket = 0): StatusSearch {
 	const { tab, refresh, jobsRefresh } = search;
 	return { tab, range, bucket, refresh, jobsRefresh };
 }
 
-/** `search` moved to a custom range, at the default resolution for its length. */
 export function withCustomRange(search: StatusSearch, { startTime, endTime }: CustomRange): StatusSearch {
 	const { tab, refresh, jobsRefresh } = search;
 	return { tab, range: CUSTOM_RANGE, start: startTime, end: endTime, bucket: 0, refresh, jobsRefresh };

@@ -137,10 +137,9 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 
 	// Where "Back to …" leads from a custom range. A link opened straight onto one has no preset to
 	// remember, so it leads to the default.
-	const [lastPreset, setLastPreset] = useState<{ id: TimePresetId; bucket: number }>({
-		id: DEFAULT_PRESET_ID,
-		bucket: 0,
-	});
+	const [lastPreset, setLastPreset] = useState<{ id: TimePresetId; bucket: number }>(
+		range === CUSTOM_RANGE ? { id: DEFAULT_PRESET_ID, bucket: 0 } : { id: range, bucket },
+	);
 	if (range !== CUSTOM_RANGE && (range !== lastPreset.id || bucket !== lastPreset.bucket)) {
 		setLastPreset({ id: range, bucket });
 	}
@@ -197,7 +196,6 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		updateSearch(withCustomRange(search, next));
 	}, [updateSearch, search]);
 
-	// Going back from a custom range restores the resolution picked on the preset it was opened from.
 	const updatePreset = useCallback((id: TimePresetId) => {
 		const goingBack = search.range === CUSTOM_RANGE && id === lastPreset.id;
 		updateSearch(withPreset(search, id, goingBack ? lastPreset.bucket : 0));
@@ -250,20 +248,18 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		if (range !== CUSTOM_RANGE) {
 			return { startTime: now - getPreset(range).durationMs, endTime: now, bucketMs };
 		}
-		// A custom range that has not ended yet is drawn up to now: past that there is nothing to draw, and
-		// the KPI deltas would compare the part that has passed with a whole earlier window.
-		return { startTime: start, endTime: start < now ? Math.min(end, now) : end, bucketMs };
+		return { startTime: start, endTime: customRangeCutOff(start, end, now), bucketMs };
 	}, [range, start, end, bucketMs, tick]);
 
-	// Once a custom range is drawn to its end, a new snapshot would be the same window and so the same
-	// cached queries. Reading those again picks up rows Harper stored late.
+	// A custom range whose cut-off no longer moves gives the same window and so the same cached queries.
+	// Reading those again picks up rows Harper stored late.
 	const refreshNow = useCallback(() => {
-		if (range === CUSTOM_RANGE && timeRange.endTime === end) {
+		if (range === CUSTOM_RANGE && timeRange.endTime === customRangeCutOff(start, end, Date.now())) {
 			void queryClient.invalidateQueries({ queryKey: [ANALYTICS_QUERY_KEY_PREFIX, instanceParams.entityId] });
 		} else {
 			refresh();
 		}
-	}, [range, end, timeRange.endTime, queryClient, instanceParams.entityId, refresh]);
+	}, [range, start, end, timeRange.endTime, queryClient, instanceParams.entityId, refresh]);
 
 	const ctxValue = useMemo<AnalyticsContextValue>(() => ({
 		timeRange,
@@ -371,6 +367,12 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 			</Tabs>
 		</AnalyticsProvider>
 	);
+}
+
+/** A custom range that is still running is drawn up to now: past that there is nothing to draw, and the KPI
+ *  deltas would compare the part that has passed with a whole earlier window. */
+function customRangeCutOff(start: number, end: number, now: number): number {
+	return start < now ? Math.min(end, now) : end;
 }
 
 /** Wrap each chart-bearing tab with a sticky sub-toolbar so the time-range

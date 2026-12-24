@@ -59,6 +59,11 @@ const EMPTY: readonly AnalyticsDataPoint[] = Object.freeze([]);
  *  another day leaves none), so the panel shows its loading skeleton instead. */
 const MIN_PLACEHOLDER_COVERAGE = 0.5;
 
+export function coversEnough(previous: TimeRange, next: TimeRange): boolean {
+	const covered = Math.min(next.endTime, previous.endTime) - Math.max(next.startTime, previous.startTime);
+	return covered >= (next.endTime - next.startTime) * MIN_PLACEHOLDER_COVERAGE;
+}
+
 /** React Query reuses a placeholder for as long as the function passed is the
  *  same one, so each window needs its own. */
 function previousWindowRows(startTime: number, endTime: number) {
@@ -67,9 +72,7 @@ function previousWindowRows(startTime: number, endTime: number) {
 		previousQuery: { queryKey: QueryKey } | undefined,
 	): AnalyticsDataPoint[] | undefined => {
 		const previous = previousQuery ? analyticsKeyWindow(previousQuery.queryKey) : null;
-		if (!previous) { return previousRows; }
-		const covered = Math.min(endTime, previous.endTime) - Math.max(startTime, previous.startTime);
-		return covered >= (endTime - startTime) * MIN_PLACEHOLDER_COVERAGE ? previousRows : undefined;
+		return !previous || coversEnough(previous, { startTime, endTime }) ? previousRows : undefined;
 	};
 }
 

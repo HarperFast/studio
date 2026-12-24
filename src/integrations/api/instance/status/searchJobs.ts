@@ -36,8 +36,7 @@ function jobStartTime(job: JobRecord): number {
 	return job.start_datetime ?? job.created_datetime ?? 0;
 }
 
-/** Which jobs to list: those started in the last `windowMs`, or between two fixed times. */
-export type JobWindow = { windowMs: number } | { startTime: number; endTime: number };
+type JobWindow = { windowMs: number } | { startTime: number; endTime: number };
 
 /** Newest first: Harper answers in no particular order. */
 export async function searchJobs(

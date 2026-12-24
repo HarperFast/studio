@@ -55,7 +55,6 @@ function toInputValue(ms: number): string {
 interface Props {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	/** What the fields hold when the dialog opens. */
 	initialRange: CustomRange;
 	onApply: (range: CustomRange) => void;
 	/** Takes the focus when the dialog closes: the menu item that opened it is gone by then. */

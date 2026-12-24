@@ -40,7 +40,6 @@ const instanceParams = {
 	entityType: 'instance' as const,
 };
 
-/** What the Traffic tab's charts asked for since the last call. */
 function askedWindows() {
 	const asked = new Set(post.mock.calls.map(([, body]) => `${body.start_time}-${body.end_time}@${body.bucket_ms}`));
 	post.mockClear();
@@ -145,6 +144,17 @@ describe('StatusTabs on a custom range', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Refresh now' }));
 		await settle();
 		expect(askedWindows()).toEqual([`${start}-${NOW + HOUR}@60000`]);
+	});
+
+	it('refreshes up to now a range whose link was opened before it started', async () => {
+		const start = NOW + HOUR;
+		const end = NOW + 3 * HOUR;
+		await mount({ range: 'custom', start, end });
+		expect(askedWindows()).toEqual([`${start}-${end}@60000`]);
+		await settle(2 * HOUR);
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh now' }));
+		await settle();
+		expect(askedWindows()).toEqual([`${start}-${NOW + 2 * HOUR}@60000`]);
 	});
 
 	it('leads back to the preset and resolution it was opened from', async () => {

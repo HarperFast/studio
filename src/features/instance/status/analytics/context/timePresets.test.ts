@@ -216,7 +216,7 @@ describe('custom ranges', () => {
 		['more than 30 days', START, START + 30 * DAY + 1, false],
 		['an end at the start', START, START, false],
 		['an end before the start', START, START - 1, false],
-		['a start at the epoch, which Harper refuses', 0, HOUR, false],
+		['a range whose window before it Harper would refuse', 20 * DAY, 45 * DAY, false],
 		['a fraction of a millisecond', START + 0.5, START + HOUR, false],
 		['a missing bound', START, Number.NaN, false],
 		['times past the last date JavaScript has', 8.64e15, 8.64e15 + 1, false],

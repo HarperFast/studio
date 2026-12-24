@@ -273,7 +273,6 @@ function JobDetails({ job, message }: { job: JobRecord; message: string | undefi
 interface ToolbarProps {
 	presetId: TimePresetId;
 	onPresetChange: (id: TimePresetId) => void;
-	/** Shown instead of the preset while the charts are on one. */
 	customRange: CustomRange | null;
 	refreshMs: number;
 	onRefreshChange: (refreshMs: number) => void;
