@@ -1,7 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { isProtectedPath } from '@/features/instance/applications/context/isProtectedComponentPackage';
 import {
 	invalidateApplicationConfiguration,
@@ -10,6 +9,7 @@ import {
 } from '@/features/instance/applications/hooks/useBranchedDatabases';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { deleteSelectedItems } from '@/features/instance/applications/lib/deleteSelectedItems';
+import { describeDeletion } from '@/features/instance/applications/lib/deletion';
 import { forgetDeletedPath } from '@/features/instance/applications/lib/editorPathState';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import {
@@ -23,39 +23,43 @@ import { pluralize } from '@/lib/pluralize';
 import { errorHandler } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { Trash } from 'lucide-react';
-import { MouseEvent, useCallback, useEffect, useMemo } from 'react';
+import { MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+const NOTHING = describeDeletion(undefined, [], []);
+
 export function DeleteDirectoryOrFileModal() {
+	const { entityId } = useInstanceClientIdParams();
+	// Keyed so that going to another instance closes the dialog: the same paths can exist there.
+	return <DeleteDialog key={entityId} />;
+}
+
+function DeleteDialog() {
 	const { value: isModalOpen, trigger } = useWatchedValue('ShowDeleteDirectoryOrFileModal', false);
 	const canDrop = useInstanceOperationPermission('drop_component');
-	useEffect(() => {
-		if (isModalOpen && !canDrop) {
-			setWatchedValue('ShowDeleteDirectoryOrFileModal', false);
-		}
-	}, [isModalOpen, canDrop]);
 
 	const instanceParams = useInstanceClientIdParams();
 	const queryClient = useQueryClient();
-	const { openedEntry, reloadRootEntries, rootEntries, setFocusedItem, setSelectedItems, selectedItems } =
+	const { focusedItem, reloadRootEntries, rootEntries, setFocusedItem, setSelectedItems, selectedItems } =
 		useEditorView();
 
-	const multipleSelected = selectedItems.length > 1;
-	const isDirectorySelected = isDirectory(openedEntry);
-	const isApplicationSelected = isDirectorySelected && openedEntry.path === openedEntry.project;
-	const isPackageSelected = !!openedEntry?.package;
-	const action = isPackageSelected ? 'Remove' : 'Delete';
-	const thing = isPackageSelected
-		? 'Imported Application'
-		: isApplicationSelected
-		? 'Application'
-		: isDirectorySelected
-		? 'Directory'
-		: 'File';
-	// From what will be dropped, not the opened entry: a file inside an application can be selected while it is open.
-	const droppedApplications = useMemo(() => selectedItems.map(String).filter(item => !item.includes('/')), [
-		selectedItems,
-	]);
+	// Kept from the moment the dialog opens. A delete, import or rename that finishes behind it moves the focus and the
+	// selection, at worst from a file to its whole application.
+	const isRequested = isModalOpen && canDrop;
+	const [wasRequested, setWasRequested] = useState(false);
+	const [{ paths, action, thing, hasTarget }, setDeletion] = useState(NOTHING);
+	if (wasRequested !== isRequested) {
+		setWasRequested(isRequested);
+		if (isRequested) { setDeletion(describeDeletion(focusedItem, selectedItems, rootEntries)); }
+	}
+	const isOpen = isRequested && hasTarget;
+	useEffect(() => {
+		if (isModalOpen && !isOpen) {
+			setWatchedValue('ShowDeleteDirectoryOrFileModal', false);
+		}
+	}, [isModalOpen, isOpen]);
+
+	const droppedApplications = useMemo(() => paths.filter(path => !path.includes('/')), [paths]);
 	const { settings, known } = useApplicationsBranchedDatabases(droppedApplications);
 	const privateCopies = known ? settings : [];
 	const discardsDropped = useDiscardsDroppedBranches(isModalOpen && privateCopies.length > 0);
@@ -79,9 +83,9 @@ export function DeleteDirectoryOrFileModal() {
 	const handleDeleteFolderOrFile = useCallback(async () => {
 		closeModal();
 
-		// Reached by a global Cmd+Delete shortcut that checks no capability, and deletes the whole
-		// selection rather than the entry the flags were computed for — so refuse here, at the mutation.
-		const protectedSelection = selectedItems.filter(item => isProtectedPath(rootEntries, String(item)));
+		// Reached by a global Cmd+Delete shortcut that checks no capability, and can delete a whole selection
+		// — so refuse here, at the mutation.
+		const protectedSelection = paths.filter(path => isProtectedPath(rootEntries, path));
 		if (protectedSelection.length) {
 			toast.error(`${action} refused`, {
 				description: `${protectedSelection.join(', ')} is managed by Harper and keeps this instance in the `
@@ -93,15 +97,15 @@ export function DeleteDirectoryOrFileModal() {
 		let canceled = false;
 		const branchNotes: string[] = [];
 		const id = 'deleting-files';
-		const total = pluralize(selectedItems.length, 'item', 'items');
+		const total = pluralize(paths.length, 'item', 'items');
 		const toastOKAction = {
 			label: 'OK',
 			onClick: () => undefined,
 		};
 
 		// Delete bottom-up so removing a child doesn't shift the path of a parent
-		// still queued for deletion. Copy first — `selectedItems` is shared state.
-		const result = await deleteSelectedItems(selectedItems.map(String).reverse(), {
+		// still queued for deletion. Copy first — `paths` is state.
+		const result = await deleteSelectedItems(paths.slice().reverse(), {
 			dropItem: async (project, file) => {
 				const dropped = await dropComponent({ file, project, ...instanceParams }).finally(() => {
 					// A later application of this name must not inherit the dropped one's setting from the cache, and a drop
@@ -165,10 +169,10 @@ export function DeleteDirectoryOrFileModal() {
 		action,
 		closeModal,
 		instanceParams,
+		paths,
 		queryClient,
 		reloadRootEntries,
 		rootEntries,
-		selectedItems,
 		setFocusedItem,
 		setSelectedItems,
 	]);
@@ -179,20 +183,15 @@ export function DeleteDirectoryOrFileModal() {
 	}, [handleDeleteFolderOrFile]);
 
 	return (
-		<Dialog onOpenChange={closeModal} open={isModalOpen && canDrop}>
+		<Dialog onOpenChange={closeModal} open={isOpen}>
 			<DialogContent aria-describedby={undefined} className="text-popover-foreground">
 				<DialogHeader>
 					<DialogTitle>{action} {thing}</DialogTitle>
 					<DialogDescription>
 						Are you sure you want to {action.toLowerCase()}{' '}
-						{multipleSelected ? `these ${selectedItems.length} items` : `this ${thing.toLowerCase()}`}?
+						{paths.length > 1 ? `these ${paths.length} items` : `this ${thing.toLowerCase()}`}?
 					</DialogDescription>
-					{!isPackageSelected
-						&& (
-							<DialogDescription className="whitespace-pre">
-								{multipleSelected ? selectedItems.join('\n') : openedEntry?.path}
-							</DialogDescription>
-						)}
+					<DialogDescription className="whitespace-pre">{paths.join('\n')}</DialogDescription>
 					{privateCopies.length > 0 && (
 						<DialogDescription>
 							{privateCopies
@@ -215,7 +214,7 @@ export function DeleteDirectoryOrFileModal() {
 						autoFocus={true}
 						onClick={onClickYes}
 					>
-						<Trash /> {action} {multipleSelected ? 'items' : thing}
+						<Trash /> {action} {thing}
 					</Button>
 				</div>
 			</DialogContent>

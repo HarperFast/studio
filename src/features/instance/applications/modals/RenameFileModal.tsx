@@ -21,6 +21,7 @@ import {
 	calculateRootEntries,
 } from '@/features/instance/applications/components/ApplicationsSidebar/calculateRootEntries';
 import type { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
+import { entryAt } from '@/features/instance/applications/context/entryAt';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
@@ -49,18 +50,6 @@ import { confirmOverwrite } from './confirmOverwrite';
 /** Every file at or beneath an entry (directories are implicit in file paths). */
 function collectFiles(entry: DirectoryEntry | FileEntry): FileEntry[] {
 	return isDirectory(entry) ? entry.entries.flatMap(collectFiles) : [entry];
-}
-
-function entryAt(entries: Array<DirectoryEntry | FileEntry>, path: string): DirectoryEntry | FileEntry | undefined {
-	for (const entry of entries) {
-		if (entry.path === path) {
-			return entry;
-		}
-		if (isDirectory(entry) && path.startsWith(`${entry.path}/`)) {
-			return entryAt(entry.entries, path);
-		}
-	}
-	return undefined;
 }
 
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -96,7 +85,8 @@ export function RenameFileModal() {
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
 
-	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile } = useEditorView();
+	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile, setFocusedItem, setSelectedItems } =
+		useEditorView();
 	const { canRename } = useEntryActions(openedEntry);
 	const refusal = useMemo(
 		() => isModalOpen && openedEntry ? protectedMoveRefusal(openedEntry) : undefined,
@@ -212,6 +202,10 @@ export function RenameFileModal() {
 					}
 					await dropComponent({ ...instanceParams, project: openedEntry.project, file: relative(openedEntry.path) });
 					forgetDeletedPath(queryClient, instanceParams.entityId, openedEntry.path);
+					// The files' moves carried their own rows along, but not the folder's.
+					const followFolder = <T,>(item: T) => item === openedEntry.path ? to : item;
+					setSelectedItems(selectedItems => [...new Set(selectedItems.map(followFolder))]);
+					setFocusedItem(followFolder);
 					await reloadRootEntries();
 				} catch (error) {
 					const { title, description } = isUnansweredWrite(error) ? describeError(error) : {
@@ -245,7 +239,9 @@ export function RenameFileModal() {
 		refusal,
 		reloadRootEntries,
 		renameFiles,
+		setFocusedItem,
 		setIsPending,
+		setSelectedItems,
 	]);
 
 	const onCancelClick = useCallback(() => {

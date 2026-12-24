@@ -22,6 +22,7 @@ import { pluralize } from '@/lib/pluralize';
 import { describeError } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
+import type { TreeItemIndex } from 'react-complex-tree';
 import { ExternalToast, toast } from 'sonner';
 
 export function refuseRenameDuringSave() {
@@ -224,27 +225,11 @@ export function useRenameFiles() {
 		}
 		void reloadRootEntries();
 
-		setSelectedItems(selectedItems => {
-			const updatedSelectedItems = selectedItems.slice();
-			for (const change of actualChanges) {
-				const existingIndex = updatedSelectedItems.indexOf(change.from);
-				if (existingIndex >= 0) {
-					updatedSelectedItems.splice(existingIndex, 1, change.to);
-				} else {
-					updatedSelectedItems.push(change.to);
-				}
-			}
-			return updatedSelectedItems;
-		});
-
-		setFocusedItem(focusedItem => {
-			for (const change of actualChanges) {
-				if (focusedItem === change.from) {
-					return change.to;
-				}
-			}
-			return focusedItem;
-		});
+		const moved = actualChanges.slice(0, Math.floor(currentStep / stepsPerFile));
+		const newPaths = new Map<TreeItemIndex | undefined, string>(moved.map(({ from, to }) => [from, to]));
+		// Follows the files that were selected and adds no others, since a delete covers the whole selection.
+		setSelectedItems(selectedItems => [...new Set(selectedItems.map(item => newPaths.get(item) ?? item))]);
+		setFocusedItem(focusedItem => newPaths.get(focusedItem) ?? focusedItem);
 
 		// false when Cancel stopped it partway, so callers don't treat a partial move as a completed rename.
 		return currentStep >= totalSteps;
