@@ -1,15 +1,12 @@
 /**
  * @vitest-environment jsdom
  */
-import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
 import { ResendInviteButton } from '@/features/organization/users/components/ResendInviteButton';
-import { collectOrgUsers, countOrgAdmins } from '@/features/organization/users/orgRoleMembers';
 import type { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
-import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { mutationErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
-import type { ComponentProps } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { get, post, del, toast } = vi.hoisted(() => ({
@@ -100,24 +97,12 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-function PageDialog(props: Omit<ComponentProps<typeof EditUserModal>, 'orgUserCount' | 'orgAdminCount'>) {
-	const { data: roles = [] } = useQuery({ ...getOrganizationRolesQueryOptions('org-1'), enabled: false });
-	return (
-		<EditUserModal
-			{...props}
-			orgUserCount={collectOrgUsers(roles).length}
-			orgAdminCount={countOrgAdmins(roles)}
-		/>
-	);
-}
-
 async function renderModal(data: SchemaUser) {
 	get.mockResolvedValue({ data: membersWith(data.status ?? null, data.roles?.map((role) => role.id)) });
 	const onUserUpdated = vi.fn();
 	const closeModal = vi.fn();
-	// The app's own error handlers, so a test sees the shared error toast exactly when production would.
+	// The app's own mutation cache, so a test sees the shared error toast exactly when production would.
 	const client = new QueryClient({
-		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
@@ -126,7 +111,16 @@ async function renderModal(data: SchemaUser) {
 			<div data-testid="row">
 				<ResendInviteButton user={data} />
 			</div>
-			{withDialog && <PageDialog closeModal={closeModal} data={shown} isModalOpen onUserUpdated={onUserUpdated} />}
+			{withDialog && (
+				<EditUserModal
+					closeModal={closeModal}
+					data={shown}
+					isModalOpen
+					onUserUpdated={onUserUpdated}
+					orgUserCount={3}
+					orgAdminCount={2}
+				/>
+			)}
 		</QueryClientProvider>
 	);
 	const { rerender } = render(page(true));
@@ -429,6 +423,23 @@ describe('EditUserModal — an active member', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
+	it('goes by the ids on each role, whether or not it also has the member’s details', async () => {
+		del.mockResolvedValue({ data: { deleted: true } });
+		await renderModal(member);
+		get.mockResolvedValue({
+			data: [
+				...membersWith('ACTIVE'),
+				{ id: 'role-ops', roleName: 'operator', userIds: ['usr-1'], users: [null] },
+				{ id: 'role-empty', roleName: 'auditor' },
+			],
+		});
+
+		await removeFromOrg();
+
+		expect(roleUnlinks()).toEqual([unlinkOf('role-dev'), unlinkOf('role-ops')]);
+		expect(toast.success).toHaveBeenCalledWith('invitee@example.com was removed from the organization.');
+	});
+
 	it('does not take the roles from a member-list poll sent before the tick was saved', async () => {
 		del.mockResolvedValue({ data: { deleted: true } });
 		post.mockResolvedValue({ data: {} });
@@ -538,7 +549,7 @@ describe('EditUserModal — an active member', () => {
 			await removeFromOrg();
 
 			expect(del).not.toHaveBeenCalled();
-			expect(toast.error.mock.calls).toEqual([[...sharedErrorToast(500)], [title, { description }]]);
+			expect(toast.error.mock.calls).toEqual([[title, { description }]]);
 			expect(toast.success).not.toHaveBeenCalled();
 			expect(onUserUpdated).toHaveBeenCalledTimes(1);
 		},
@@ -547,34 +558,17 @@ describe('EditUserModal — an active member', () => {
 	it.each([
 		['admin', ['role-dev']],
 		['member', []],
-	])('drops none of your roles when a fresh read shows you are now the only %s', async (last, colleagueRoleIds) => {
-		const { onUserUpdated, closeModal } = await renderModal(yourselfAsAdmin);
+	])('keeps your roles and says why when a fresh read shows you are the only %s', async (last, colleagueRoleIds) => {
+		const { onUserUpdated } = await renderModal(yourselfAsAdmin);
 		get.mockResolvedValue({ data: membersWith('ACTIVE', ['role-admin', 'role-dev'], colleagueRoleIds) });
 
 		await removeFromOrg();
 
-		expect(await screen.findByText(new RegExp(`only ${last} of this organization, so you can’t`))).toBeTruthy();
-		expect(screen.queryByRole('button', { name: /leav/i })).toBeNull();
 		expect(del).not.toHaveBeenCalled();
+		expect(toast.error.mock.calls).toEqual([[`You’re the only ${last} of this organization, so you can’t leave.`]]);
 		expect(toast.success).not.toHaveBeenCalled();
-		expect(onUserUpdated).not.toHaveBeenCalled();
-		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-		expect(closeModal).toHaveBeenCalledTimes(1);
-	});
-
-	it('says why you can’t leave at once, then goes by the newest member list', async () => {
-		const newest = deferred<{ data: unknown }>();
-		await renderModal(yourselfAsAdmin);
-		get.mockResolvedValueOnce({ data: membersWith('ACTIVE', ['role-admin', 'role-dev'], ['role-dev']) });
-		get.mockReturnValueOnce(newest.promise);
-
-		await removeFromOrg();
-		expect(await screen.findByText(/only admin of this organization, so you can’t/)).toBeTruthy();
-		expect(isDisabled(roleBox('admin'))).toBe(true);
-
-		await act(async () => newest.resolve({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) }));
-		await waitFor(() => expect(isDisabled(removalButton())).toBe(false));
-		expect(del).not.toHaveBeenCalled();
+		expect(onUserUpdated).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(rolesLocked()).toBe(false));
 	});
 
 	it('says it did not remove them when a role could not be unlinked', async () => {

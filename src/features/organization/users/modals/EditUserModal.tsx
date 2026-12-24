@@ -6,7 +6,10 @@ import {
 	memberRemovalMutationKey,
 	roleMembershipMutationKey,
 } from '@/features/organization/mutations/roleMembershipMutationKeys';
-import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
+import {
+	getOrganizationRoles,
+	getOrganizationRolesQueryOptions,
+} from '@/features/organization/queries/getOrganizationRoles';
 import { OrgUserRoleCheckbox } from '@/features/organization/users/components/OrgUserRoleCheckbox';
 import { RemoveUserFromOrgButton } from '@/features/organization/users/components/RemoveUserFromOrgButton';
 import {
@@ -80,8 +83,8 @@ export function EditUserModal({
 	const isResending = useIsMutating({ mutationKey: resendInviteMutationKey(data.id) }) > 0;
 	const isChangingRoles = useIsMutating({ mutationKey: roleMembershipMutationKey }) > 0;
 
-	// The roles come from this org's roles payload (`collectOrgUsers`), so this never touches another
-	// organization. A role that's already gone (404) counts as success, so a partial attempt can be retried.
+	// The roles come from this org's roles payload, so this never touches another organization.
+	// A role that's already gone (404) counts as success, so a partial attempt can be retried.
 	const unlinkOrgRoles = useCallback(async (roles: SchemaOrganizationRole[]) => {
 		const results = await Promise.allSettled(
 			roles.map((role) => removeUserFromRole({ userId: data.id, roleId: role.id })),
@@ -128,25 +131,18 @@ export function EditUserModal({
 			const notRemoved = isSelf
 				? 'Something went wrong leaving the organization. Please try again.'
 				: `Couldn’t remove ${data.email} from the organization. Please try again.`;
-			const rolesQuery = getOrganizationRolesQueryOptions(organizationId);
 			try {
-				// Not `data.roles`: the checkboxes save a role without refreshing the polled list it came from. That list's
-				// own cache entry won't do either: a poll in flight, or another read's cancel, could answer with the old one.
-				const orgRoles = await queryClient.fetchQuery({
-					...rolesQuery,
-					queryKey: [...rolesQuery.queryKey, 'removal'],
-					staleTime: 0,
-					gcTime: 0,
-				});
-				const members = collectOrgUsers(orgRoles);
-				const member = members.find((user) => user.id === data.id);
-				if (member && removalPolicy(member.roles, members.length, countOrgAdmins(orgRoles)).blockedReason) {
-					// The notice follows the page's list: put this read there, then refetch in case it's already old.
-					queryClient.setQueryData(rolesQuery.queryKey, orgRoles);
-					void queryClient.invalidateQueries({ queryKey: rolesQuery.queryKey, exact: true });
+				// Not `data.roles`, which misses a role ticked since the last poll, nor the query behind it, which could
+				// answer with a poll sent before the tick.
+				const orgRoles = await getOrganizationRoles(organizationId);
+				const roles = orgRoles.filter((role) => role.userIds?.includes(data.id));
+				const blocked = roles.length > 0
+					&& removalPolicy(roles, collectOrgUsers(orgRoles).length, countOrgAdmins(orgRoles)).blockedReason;
+				if (blocked) {
+					const last = blocked === 'sole-member' ? 'member' : 'admin';
+					toast.error(`You’re the only ${last} of this organization, so you can’t leave.`);
 					return;
 				}
-				const roles = member?.roles ?? [];
 				const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkOrgRoles(roles));
 				if (failures.some(shouldToastOwnFailure)) {
 					toast.error(notRemoved);
@@ -162,10 +158,10 @@ export function EditUserModal({
 					description: `${isSelf ? 'Your' : 'Their'} current roles couldn’t be read, so none of them were removed.`,
 				});
 			} finally {
+				// Refetch either way so the list reflects whatever actually changed, then close.
 				setIsRemoving(false);
+				onUserUpdated();
 			}
-			// Refetch either way so the list reflects whatever actually changed, then close.
-			onUserUpdated();
 		},
 	});
 
