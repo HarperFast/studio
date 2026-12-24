@@ -53,7 +53,7 @@ export function OrgUserRoleCheckbox({
 			setChange(change);
 			return;
 		}
-		// Drop a list already on its way, which may have missed this change. With the dialog closed, ask for a new one.
+		// A list already on its way may have missed this change.
 		const list = { queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey, exact: true };
 		void (isMounted.current ? queryClient.cancelQueries(list) : queryClient.invalidateQueries(list));
 		setChange({ checked, savedAt: Date.now() });

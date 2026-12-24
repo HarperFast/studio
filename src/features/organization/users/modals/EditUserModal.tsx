@@ -1,5 +1,6 @@
 import { Loading } from '@/components/Loading';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { useCancelUserInvite } from '@/features/organization/mutations/cancelUserInvite';
 import { useRemoveUserFromOrganizationRole } from '@/features/organization/mutations/removeUserFromOrganizationRole';
 import {
@@ -86,21 +87,23 @@ export function EditUserModal({
 		// Not through the page's query. That could join a poll sent before they accepted, or be cancelled by a role change,
 		// which answers with the old list.
 		const roles = await getOrganizationRoles(organizationId);
-		queryClient.setQueryData(getOrganizationRolesQueryOptions(organizationId).queryKey, (list) => list && roles);
 		const member = collectOrgUsers(roles).find((user) => user.id === data.id);
 		return member?.status === 'PENDING' ? member.roles : [];
-	}, [queryClient, organizationId, data.id]);
+	}, [organizationId, data.id]);
 
 	// Out of the list now rather than when the refetch lands, so the table row stops offering Resend.
 	const dropFromMemberList = useCallback(() => {
+		const { queryKey } = getOrganizationRolesQueryOptions(organizationId);
 		queryClient.setQueryData(
-			getOrganizationRolesQueryOptions(organizationId).queryKey,
+			queryKey,
 			(roles) =>
 				roles?.map((role) => ({
 					...role,
 					userIds: (role.userIds ?? []).filter((id) => id !== data.id),
 					users: role.users?.filter((user) => user?.id !== data.id),
 				})),
+			// As old as it was, or the role checkboxes would take it for a new list, without the changes made since.
+			{ updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt },
 		);
 	}, [queryClient, organizationId, data.id]);
 
@@ -136,6 +139,7 @@ export function EditUserModal({
 		setCancelStarted(true);
 		const notPending = `The invitation to ${data.email} is no longer pending. It was accepted or already cancelled.`;
 		let removedHere = false;
+		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
 		try {
 			const outcome = await cancelUserInvite({ userId: data.id });
 			if (outcome === 'cancelled') {
@@ -145,6 +149,10 @@ export function EditUserModal({
 				toast.info(notPending);
 			} else {
 				const roles = await rolesStillPendingHere();
+				if (authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration) {
+					// The next session would carry the removals.
+					throw new Error('Signed out');
+				}
 				if (roles.length === 0) {
 					toast.info(notPending);
 				} else {

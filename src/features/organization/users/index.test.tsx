@@ -47,7 +47,7 @@ const people = ['me', 'morgan', 'robin'].map((name) => ({
 	email: `${name}@example.com`,
 }));
 
-/** Who holds each role in org-1, as central manager has it. Its answers follow, refusals included. */
+/** Central manager’s side: its answers and refusals follow from this. */
 let held: Record<string, string[]>;
 let stillInvited: string[];
 /** What home and the slow page wait for. */
@@ -101,12 +101,19 @@ function currentUserAnswer(name = signedIn()) {
 const signIn = (name: string) =>
 	authStore.setUserForEntity(OverallAppSignIn, currentUserAnswer(name).data as unknown as User);
 
+const switchTo = (name: string) =>
+	act(async () => {
+		authStore.signOutAllLocally();
+		signIn(name);
+	});
+
 async function addRole({ email, roleId }: { email: string; roleId: string }) {
 	held[roleId.replace('rol-', '')].push(people.find((person) => person.email === email)!.id);
 	return { data: {} };
 }
 
 async function dropRole(url: string) {
+	if (holds(signedIn()).length === 0) { throw httpError(403); }
 	const [, roleName, userId] = /^\/OrganizationRole\/role\/rol-(\w+)\/user\/(.+)$/.exec(url)!;
 	held[roleName] = held[roleName].filter((id) => id !== userId);
 	return { data: { deleted: true } };
@@ -411,6 +418,30 @@ describe('a role’s checkbox', () => {
 		expect(holds('robin')).toEqual(['developer']);
 	});
 
+	it('keeps the change when cancelling an invitation gets a list read before it', async () => {
+		inviteRobin();
+		const { router } = await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		await goBack(router);
+		await openMember('morgan');
+		const answer = deferred();
+		const early = listAnswer();
+		get.mockImplementationOnce(async () => {
+			await answer.promise;
+			return early;
+		});
+		await answerCancellation(403);
+		await click(box('support'));
+		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
+		// Held, or the next list would put the box right again.
+		get.mockImplementationOnce(() => new Promise(() => undefined));
+		await act(async () => answer.resolve());
+
+		await waitFor(() => expect(holds('robin')).toEqual([]));
+		await act(pause);
+		expect(box('support').checked).toBe(true);
+	});
+
 	it('shows the member’s own roles when the address moves straight from one member to another', async () => {
 		const { go } = await renderAt();
 		await openMember('morgan');
@@ -487,6 +518,23 @@ describe('a removal that finishes after you have moved on', () => {
 
 		expect(await screen.findByText('Slow page')).toBeTruthy();
 		expect(at()).toBe('/org-1/slow');
+	});
+
+	it('removes nothing in the name of someone else who has signed in', async () => {
+		inviteRobin();
+		await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		const answer = deferred();
+		get.mockImplementationOnce(async () => {
+			await answer.promise;
+			return listAnswer();
+		});
+		await answerCancellation(403);
+		await switchTo('morgan');
+		await act(async () => answer.resolve());
+
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t cancel/)));
+		expect(holds('robin')).toEqual(['developer']);
 	});
 });
 
@@ -606,7 +654,7 @@ describe('leaving the organization', () => {
 		await release();
 		await waitFor(left);
 
-		// Whatever renders the page again reads a list that has gone.
+		// Renders the page again, which would read a list that has gone.
 		await click(screen.getByRole('button', { name: 'Add' }));
 		await act(pause);
 		expect(toast.error).not.toHaveBeenCalled();
@@ -634,40 +682,12 @@ describe('leaving the organization', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
-	it('does not bring the list back when an answer to it arrives after you have left', async () => {
-		inviteRobin();
-		const { client, router } = await renderAt();
-		const answerCancellation = await startCancellingRobinsInvitation();
-		await goBack(router);
-		await openMember('me');
-		const answer = deferred();
-		const early = listAnswer();
-		get.mockImplementationOnce(async () => {
-			await answer.promise;
-			return early;
-		});
-		await answerCancellation(403);
-		await leave();
-		expect(await screen.findByText('Your organizations: Other')).toBeTruthy();
-		await act(async () => answer.resolve());
-
-		await waitFor(() => expect(holds('robin')).toEqual([]));
-		await act(pause);
-		expect(client.getQueryState(['org-1', 'roles'])).toBeUndefined();
-	});
-
-	const switchToRobin = () =>
-		act(async () => {
-			authStore.signOutAllLocally();
-			signIn('robin');
-		});
-
 	it('is like any other removal to someone else who has signed in before it finishes', async () => {
 		const { at } = await renderAt();
 		const release = holdUnlink();
 		await openMember('me');
 		await leave();
-		await switchToRobin();
+		await switchTo('robin');
 		await release();
 		await waitFor(left);
 
@@ -685,7 +705,7 @@ describe('leaving the organization', () => {
 		await openMember('me');
 		await leave();
 		await waitFor(left);
-		await switchToRobin();
+		await switchTo('robin');
 		const release = holdAccountReads();
 		await act(async () => gate.resolve());
 

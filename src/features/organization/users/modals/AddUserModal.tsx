@@ -54,8 +54,7 @@ export function AddUserModal({
 	const { organizationId }: { organizationId: string } = useParams({ strict: false });
 	const { data: orgRoles, isLoading: isRolesLoading } = useQuery({
 		...getOrganizationRolesQueryOptions(organizationId),
-		// This dialog is on the Users page even while closed, so throwing here replaces the whole page. That's right with no
-		// list yet, or once you may no longer read it, but not for a refresh that fails.
+		// Throwing replaces the whole Users page, also while this dialog is closed.
 		throwOnError: (error, query) => query.state.data === undefined || isForbiddenError(error),
 	});
 	const [shouldInvite, setShouldInvite] = useState(false);

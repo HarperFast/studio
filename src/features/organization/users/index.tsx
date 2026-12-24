@@ -108,9 +108,9 @@ export function OrgConfigUsersIndex() {
 			return;
 		}
 		const withoutThisOne = ({ [organizationId]: _left, ...roles }: User['roles'] = {}) => roles;
-		await Promise.all(
-			[[organizationId], currentUserQueryKey].map((queryKey) => queryClient.cancelQueries({ queryKey })),
-		);
+		for (const queryKey of [[organizationId], currentUserQueryKey]) {
+			void queryClient.cancelQueries({ queryKey });
+		}
 		queryClient.setQueryData(
 			getCurrentUserQueryOptions().queryKey,
 			(user) => user && { ...user, roles: withoutThisOne(user.roles) },

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { orgsRoutes } from '@/features/organizations/routes';
+import { OrganizationsIndex } from '@/features/organizations/index';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
 	createMemoryHistory,
@@ -17,7 +17,10 @@ vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
 
 afterEach(cleanup);
 
-it('replaces only the page you came from while home reads who you are', async () => {
+it.each([
+	{ from: 'a page', wrapInSuspense: false },
+	{ from: 'a page with its own loading boundary', wrapInSuspense: true },
+])('replaces $from, and nothing else, while it reads who you are', async ({ wrapInSuspense }) => {
 	get.mockReturnValue(new Promise(() => undefined));
 	const root = createRootRoute({
 		component: () => (
@@ -27,11 +30,15 @@ it('replaces only the page you came from while home reads who you are', async ()
 			</>
 		),
 	});
-	const { component, wrapInSuspense } = orgsRoutes[0].options;
 	const router = createRouter({
 		routeTree: root.addChildren([
-			createRoute({ getParentRoute: () => root, path: '/', component, wrapInSuspense }),
-			createRoute({ getParentRoute: () => root, path: '/elsewhere', component: () => <p>Where you were</p> }),
+			createRoute({ getParentRoute: () => root, path: '/', component: OrganizationsIndex }),
+			createRoute({
+				getParentRoute: () => root,
+				path: '/elsewhere',
+				component: () => <p>Where you were</p>,
+				wrapInSuspense,
+			}),
 		]),
 		history: createMemoryHistory({ initialEntries: ['/elsewhere'] }),
 	});
