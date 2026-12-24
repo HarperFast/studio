@@ -61,7 +61,7 @@ export default async (fastify) => {
 		const relative = req.params['*'] ?? '';
 		const absolute = resolve(root, relative);
 		const contained = absolute === root || absolute.startsWith(root + sep);
-		if (contained && !isCompressedCopy(relative) && await isFile(absolute)) {
+		if (contained && !isCompressedCopy(absolute) && await isFile(absolute)) {
 			return relative.endsWith('.html')
 				? sendDocument(reply, relative, relative === 'index.html' ? '1m' : 0)
 				: reply.sendFile(relative, { maxAge: '30d', immutable: true });

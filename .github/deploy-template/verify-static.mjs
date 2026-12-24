@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 /**
  * Exercises `fastify/static.js` the way central-manager does: behind Harper's own not-found
- * handler, against a real `web/` build. Nothing in CI evaluates `.github/`, so this is the only
- * check that a deployed Studio still serves what it should.
+ * handler, against a real `web/` build. Nothing in CI loads the deploy template, so this is the
+ * only check that a deployed Studio still serves what it should.
  *
  * Run it from `.github/deploy-template` on a fresh `pnpm build --mode prod`, compressed as a deploy
  * does, with fastify pinned to the major Harper 5.x embeds and `@fastify/static` from the template's
  * own package.json:
  *
+ *   find ../../web/assets -name '*.js.map' -delete
  *   node ../actions/studio-deploy/precompress.ts compress ../../web
  *   npm i --no-save fastify@5 && node verify-static.mjs
  *
  * Pass a build directory as argv[1] to test one other than `web/`.
  */
 import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
@@ -97,7 +99,6 @@ function parseJson(text) {
 	}
 }
 const decoders = { br: brotliDecompressSync, gzip: gunzipSync };
-/** The body a client ends up with, or undefined when it does not decode as its `content-encoding` says. */
 function decodedBody(response) {
 	const encoding = response.headers['content-encoding'];
 	try {
@@ -106,7 +107,6 @@ function decodedBody(response) {
 		return undefined;
 	}
 }
-// `wanted.json` is the parsed body, `wanted.file` the build file the decoded body must match byte for byte.
 async function expect(label, options, wanted) {
 	const response = await app.inject(options);
 	const actual = {
@@ -286,7 +286,6 @@ for (const extension of ['.br', '.gz', '.BR']) {
 	});
 }
 
-// Everything in the build, so a kind of file the checks above don't name can't go out undecodable.
 const isCopy = (file) => file.endsWith('.br') || file.endsWith('.gz');
 const files = readdirSync(build, { recursive: true, withFileTypes: true })
 	.filter((entry) => entry.isFile() && !entry.name.endsWith('.map'))
@@ -309,6 +308,18 @@ for (const [encodings, encoding, extension] of [[chrome, 'br', '.br'], ['gzip', 
 		failed: wrong.length === 0 ? [] : [['every file intact, not', wrong.slice(0, 5).join(', ')]],
 	});
 }
+
+// Over a socket, because `inject` resolves the `/.` before the route can see it.
+await app.listen({ port: 0, host: '127.0.0.1' });
+const dotted = await new Promise((done, fail) => {
+	const options = { host: '127.0.0.1', port: app.server.address().port, path: `/${asset}.br/.` };
+	httpGet(options, (response) => done(response.resume())).on('error', fail);
+});
+results.push({
+	label: 'nor under a longer spelling of it (.br/.)',
+	detail: `${dotted.statusCode} ${dotted.headers['content-type']}`,
+	failed: dotted.statusCode === 404 ? [] : [['status', 404]],
+});
 
 await app.close();
 

@@ -306,10 +306,7 @@ describe('post-deploy e2e jobs', () => {
 	});
 });
 
-/**
- * The CM serves a compressed copy in place of the file it was made from. One made before the sourcemap strip
- * would add the maps back, and one made or changed after the check could ship a file from another build.
- */
+/** A copy made before the strip would bring the sourcemaps back, and one changed after the check ships unchecked. */
 describe('studio-deploy compresses what it ships', () => {
 	type Step = { name?: string; run?: string; if?: unknown; 'continue-on-error'?: unknown };
 	const steps: Step[] = parse(readFileSync(join(WORKFLOWS_DIR, '../actions/studio-deploy/action.yaml'), 'utf8')).runs

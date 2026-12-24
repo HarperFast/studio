@@ -1,8 +1,8 @@
 // Self-contained: Node runs this file by type stripping, which cannot resolve this repo's
 // extensionless imports.
-import { readFileSync } from 'node:fs';
-import { readdir, writeFile } from 'node:fs/promises';
-import { extname, join, relative } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import { extname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, brotliDecompress, constants, gunzip, gzip } from 'node:zlib';
 
@@ -33,19 +33,20 @@ const ALREADY_COMPRESSED = new Set([
 ]);
 
 const brotliAsync = promisify(brotliCompress);
+const unbrotliAsync = promisify(brotliDecompress);
 const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 
-/** The two encodings `@fastify/static` looks for that browsers send. */
 const FORMATS: Format[] = [
 	{
 		extension: '.br',
 		compress: (body) => brotliAsync(body, { params: { [constants.BROTLI_PARAM_SIZE_HINT]: body.length } }),
-		decompress: promisify(brotliDecompress),
+		decompress: (body) => unbrotliAsync(body, { rejectGarbageAfterEnd: true }),
 	},
 	{
 		extension: '.gz',
 		compress: (body) => gzipAsync(body, { level: constants.Z_BEST_COMPRESSION }),
-		decompress: promisify(gunzip),
+		decompress: (body) => gunzipAsync(body, { rejectGarbageAfterEnd: true }),
 	},
 ];
 
@@ -59,26 +60,27 @@ function wantsCopies(file: string, body: Buffer): boolean {
 
 async function listFiles(root: string): Promise<string[]> {
 	const entries = await readdir(root, { recursive: true, withFileTypes: true });
-	return entries.filter((entry) => entry.isFile()).map((entry) => relative(root, join(entry.parentPath, entry.name)));
+	return entries
+		.filter((entry) => entry.isFile())
+		.map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'));
 }
 
 function emptyTotals(): Totals {
 	return { files: 0, originalBytes: 0, copyBytes: Object.fromEntries(FORMATS.map(({ extension }) => [extension, 0])) };
 }
 
-/** Writes a `.br` and a `.gz` next to every file worth compressing. */
 export async function compressDirectory(root: string): Promise<Totals> {
 	const files = await listFiles(root);
 	const leftovers = files.filter(isCopy);
 	if (leftovers.length > 0) {
 		throw new Error(
-			`${root} already holds compressed copies, so they may not match this build. Build again first:\n`
+			`${root} already holds .br or .gz files, which only this script may add. Build again, or take them out of public/:\n`
 				+ leftovers.join('\n'),
 		);
 	}
 	const totals = emptyTotals();
 	await Promise.all(files.map(async (file) => {
-		// Synchronous, or every file in the build would be open at once.
+		// Reads and writes are synchronous, or every file in the build could be open at once.
 		const body = readFileSync(join(root, file));
 		if (!wantsCopies(file, body)) { return; }
 		totals.files++;
@@ -86,16 +88,12 @@ export async function compressDirectory(root: string): Promise<Totals> {
 		await Promise.all(FORMATS.map(async ({ extension, compress }) => {
 			const copy = await compress(body);
 			totals.copyBytes[extension] += copy.length;
-			await writeFile(join(root, file + extension), copy);
+			writeFileSync(join(root, file + extension), copy);
 		}));
 	}));
 	return totals;
 }
 
-/**
- * Everything wrong with the compressed copies in `root`. A copy is served in place of its original, so one that is
- * out of date serves an old build and one that is missing serves the raw file, and neither shows up as an error.
- */
 export async function findCopyProblems(root: string): Promise<{ problems: string[]; totals: Totals }> {
 	const files = await listFiles(root);
 	const unclaimed = new Set(files.filter(isCopy));

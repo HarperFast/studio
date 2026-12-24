@@ -344,7 +344,7 @@ supply the page. That middleware must skip `/` by hand rather than simply runnin
 registers its own index.html middleware **after** plugin post hooks, so an unconditional
 catch-all there 404s the app itself.
 
-None of this is exercised by CI — nothing in the repo evaluates `.github/` — so the verifier above
+None of this is exercised by CI — nothing in the repo loads the deploy template — so the verifier above
 is the whole safety net on the deployed side; hit a bogus path on `pnpm dev` for the dev side.
 
 Both sides answer HTML only to a client that actually accepts it, and `text/html;q=0` is a refusal,

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,7 +10,7 @@ import { compressDirectory, findCopyProblems, MIN_BYTES } from './precompress';
 const script = join(import.meta.dirname, 'precompress.ts');
 const run = promisify(execFile);
 const source = 'export const harper = "studio";\n'.repeat(100);
-let web: string;
+let web = '';
 
 beforeEach(async () => {
 	web = await mkdtemp(join(tmpdir(), 'precompress-'));
@@ -19,7 +19,10 @@ beforeEach(async () => {
 	await writeFile(join(web, 'assets/app.js'), source);
 });
 
-afterEach(() => rm(web, { recursive: true, force: true }));
+afterEach(async () => {
+	if (web) { await rm(web, { recursive: true, force: true }); }
+	web = '';
+});
 
 const problemsIn = async (root: string) => (await findCopyProblems(root)).problems;
 
@@ -59,7 +62,7 @@ describe('compressDirectory', () => {
 	it('refuses a folder that already holds copies, which may belong to another build', async () => {
 		await compressDirectory(web);
 
-		await expect(compressDirectory(web)).rejects.toThrow(/already holds compressed copies[\s\S]*app\.js\.br/);
+		await expect(compressDirectory(web)).rejects.toThrow(/already holds \.br or \.gz files[\s\S]*app\.js\.br/);
 	});
 });
 
@@ -88,6 +91,15 @@ describe('findCopyProblems', () => {
 
 		expect(await problemsIn(web)).toEqual(['assets/app.js.gz: does not decompress']);
 	});
+
+	it.each(['br', 'gz'])(
+		'reports a .%s with bytes added after its end, which some browsers reject',
+		async (extension) => {
+			await appendFile(join(web, `assets/app.js.${extension}`), 'junk');
+
+			expect(await problemsIn(web)).toEqual([`assets/app.js.${extension}: does not decompress`]);
+		},
+	);
 
 	it('reports copies whose original is gone or has shrunk below the limit', async () => {
 		await rm(join(web, 'assets/app.js'));

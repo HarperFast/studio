@@ -161,7 +161,8 @@ Two consequences:
 
 `studio-deploy` writes a Brotli (`.br`) and a gzip (`.gz`) copy next to every file of 1 KB or more
 that isn't in an already compressed format, and the template's static server (`preCompressed`) sends
-whichever copy the browser accepts. A file without copies goes out as it is.
+whichever copy the browser accepts. A file without copies goes out as it is. The build can't contain
+`.br` or `.gz` files of its own: the deploy fails, and the template answers 404 to a request for one.
 
 A copy is sent _instead of_ its file, so a stale one would serve another build's code and a missing one
 would go unnoticed. `precompress.ts check deploy/web` therefore runs on the folder that ships, right
