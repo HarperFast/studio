@@ -76,6 +76,17 @@ const MONACO_CONSOLE_ERROR_PREFIX = /^%c {2}ERR\b/;
 const NUMERIC_TIMEOUT_MESSAGE = /timeout of \d+ms exceeded/i;
 const BARE_TIMEOUT_MESSAGE = /\btimeout exceeded\b/i;
 
+/**
+ * Axios's whole message for a request that got no answer (`lib/adapters/xhr.js`). The SDK puts the name in front when it
+ * records a `console.error`, and not when it records a thrown or `addError` one. Anchored so a caller that logs a
+ * sentence of its own before the error keeps its report: that an API token was left unrevoked, for one.
+ */
+const NETWORK_ERROR_MESSAGE = /^(?:AxiosError: )?Network Error$/;
+
+/** Errors that end with the failed request's own message, to be reported exactly when that request would be. */
+const REQUEST_FAILURE_QUOTERS = new Set(['ImportJobUnconfirmedError', 'RestartUnconfirmedError']);
+const QUOTED_NETWORK_ERROR_MESSAGE = /: Network Error$/;
+
 /** A worker or object URL nests the real origin: `blob:https://host/<uuid>`. */
 const NESTED_ORIGIN_PREFIX = /^blob:/;
 
@@ -121,6 +132,13 @@ function originatesInThirdPartyScript(stack: string, type: string | undefined, m
 		}
 	}
 	return sawForeignFrame;
+}
+
+function isNetworkError(name: string | undefined, message: string) {
+	if (name === 'AxiosError') {
+		return NETWORK_ERROR_MESSAGE.test(message);
+	}
+	return name !== undefined && REQUEST_FAILURE_QUOTERS.has(name) && QUOTED_NETWORK_ERROR_MESSAGE.test(message);
 }
 
 /**
@@ -231,6 +249,12 @@ export function shouldKeepEvent(event: DatadogErrorEvent) {
 		NUMERIC_TIMEOUT_MESSAGE.test(message)
 		|| (errorName === 'AxiosError' && BARE_TIMEOUT_MESSAGE.test(message))
 	) {
+		return false;
+	}
+
+	// The same class: the request got no answer at all. This report never says which host was unreachable, and the
+	// `resource` event RUM records for the same request does (#1669).
+	if (isNetworkError(errorName, message)) {
 		return false;
 	}
 
