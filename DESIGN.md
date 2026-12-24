@@ -288,7 +288,7 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   `process`, Node's modules and classes, and happy-dom's classes are shared, and a node test's timers
   keep running, so a test undoes what it does to them. What Node makes, such as a `structuredClone`
   copy, is not `instanceof` the file's own `Map` or `Object`.
-  [`vmContextGlobals.ts`](src/testSetup/vmContextGlobals.ts) undoes `vi.stubEnv` and lets Node's errors
-  pass `instanceof Error`, nothing more.
+  [`vmContextGlobals.ts`](src/testSetup/vmContextGlobals.ts) undoes `vi.stubEnv`, lets Node's errors pass
+  `instanceof Error`, and adds the web streams jsdom lacks.
 
 - [`src/features/search/DESIGN.md`](src/features/search/DESIGN.md) — global search loading, shared-query ownership, session isolation, and shortcut behavior.

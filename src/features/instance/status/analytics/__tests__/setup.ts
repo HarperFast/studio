@@ -2,7 +2,7 @@
 // chart components) read ResizeObserver via ResponsiveContainer; jsdom does
 // not implement it. The implementation is a no-op stub — the chart tests
 // don't depend on actual layout, just on the SVG markup Recharts emits.
-import { afterAll, beforeAll } from 'vitest';
+import { aroundAll } from 'vitest';
 
 class ResizeObserverStub {
 	observe() {}
@@ -25,10 +25,16 @@ function patch(owner: object, name: string, descriptor: PropertyDescriptor) {
 }
 
 // happy-dom's classes outlive the file in a shared worker, so the patches come off after its tests. Vitest
-// skips both hooks for a file that fails to load or has no test to run, so those leave nothing behind either.
+// skips this hook for a file that fails to load or has no test to run, so those leave nothing behind either.
 if (typeof globalThis.Element !== 'undefined') {
-	beforeAll(patchSizes);
-	afterAll(() => undo.forEach((restore) => restore()));
+	aroundAll(async (runSuite) => {
+		patchSizes();
+		try {
+			await runSuite();
+		} finally {
+			undo.forEach((restore) => restore());
+		}
+	});
 }
 
 // Recharts' ResponsiveContainer measures its parent and refuses to render at
