@@ -117,7 +117,9 @@ async function settingsFor(
 	// Ungated, so an instance central manager already reports as restarting fails here instead of stalling the save.
 	const request = { instanceClient, skipRestartGate: true };
 	if (typeof update === 'function') {
-		return update(await untilAborted(readConfiguration({ ...request, signal }), signal), instance);
+		const configuration = await untilAborted(readConfiguration({ ...request, signal }), signal);
+		signal.throwIfAborted();
+		return update(configuration, instance);
 	}
 	await getInstanceUserInfo(request);
 	return update;
@@ -338,7 +340,7 @@ export function useRollingConfigUpdate(
 						}
 						// Anything but a refusal may have saved it, whatever the fan-out said for this node.
 						ownWriteRefused.set(entityId, !!ownRefusal);
-						// A 4xx, or a write the restart gate held back, saved nothing.
+						// Here any 4xx counts as a refusal, and so does a write the restart gate held back.
 						anyWritten ||= unanswered || (errorStatus(error) ?? 0) >= 500;
 						refusal ??= ownRefusal;
 					}

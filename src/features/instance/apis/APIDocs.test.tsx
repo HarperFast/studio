@@ -91,7 +91,6 @@ function applySettings(target: FakeInstance, { http_cors, http_corsAccessList }:
 		...(http_cors === undefined ? {} : { cors: http_cors as boolean }),
 		...(http_corsAccessList === undefined ? {} : { corsAccessList: http_corsAccessList }),
 	};
-	// Harper refuses every save while the file has something else than a list here.
 	if (http.corsAccessList !== undefined && !Array.isArray(http.corsAccessList)) {
 		throw refusal("Harper config file validation error: 'http.corsAccessList' must be an array", 400);
 	}
@@ -501,6 +500,18 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		await enableCORS();
 		expect(writes).toEqual([]);
 		expect(lastError()).toContain('ins-2.example.com: Must login\nins-1.example.com: Must login');
+	});
+
+	it("goes by the cluster's own answer once a member can no longer be read", async () => {
+		await openTab(
+			CLUSTER_PAGE,
+			instance('ins-1', { cors: true, corsAccessList: [STUDIO] }),
+			instance('ins-2', { cors: false, corsAccessList: [SHOP] }),
+		);
+		expect(enableButton()).not.toBeNull();
+		find('ins-2').ownAddressFailure = refusal('Must login', 401);
+		await client.invalidateQueries({ queryKey: ['get_configuration'] });
+		await waitFor(() => expect(enableButton()).toBeNull());
 	});
 });
 

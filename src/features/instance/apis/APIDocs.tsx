@@ -84,8 +84,9 @@ export function APIDocs() {
 	const { origin } = window.location;
 	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
 	const answers: HeldConfiguration[] = members.flatMap(({ instance }, i) => {
-		const configuration = memberConfigurations[i].data;
-		return configuration ? [{ configuration, version: runningVersion(instance) }] : [];
+		// A failed read keeps the last answer as its data.
+		const { data: configuration, isSuccess } = memberConfigurations[i];
+		return isSuccess ? [{ configuration, version: runningVersion(instance) }] : [];
 	});
 	// One of its members gave the cluster's own answer, which one isn't known, so it stands in for any that can't be read.
 	if (configurationInfo && (members.length === 0 || memberConfigurations.some(({ isError }) => isError))) {

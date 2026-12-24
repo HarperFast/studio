@@ -1837,6 +1837,18 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 		expect(sleep).not.toHaveBeenCalled();
 	});
 
+	it('works out no settings once cancelled during a read that then answers', async () => {
+		const list = vi.fn(() => []);
+		onRead(1, async () => {
+			cancel();
+			return Object.defineProperty({}, 'list', { get: list }) as never;
+		});
+
+		await saveEach();
+
+		expect(list).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		{ name: 'the first read', at: 1 },
 		{ name: 'the read before a write', at: 4 },
