@@ -576,6 +576,21 @@ describe('a removal that finishes after you have moved on', () => {
 		expect(holds('robin')).toEqual(['developer']);
 	});
 
+	it('leaves the list of someone else who has signed in alone until it is read again', async () => {
+		inviteRobin();
+		await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		await switchTo('morgan');
+		await waitFor(() => expect(dialogFor('robin')).toBeTruthy());
+		const answerRead = holdListRead();
+		await answerCancellation();
+
+		await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/was cancelled/)));
+		await act(pause);
+		expect(dialogFor('robin')).toBeTruthy();
+		await answerRead();
+	});
+
 	it('looks nothing up in the name of someone else who has signed in', async () => {
 		inviteRobin();
 		await renderAt();

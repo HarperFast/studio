@@ -140,8 +140,9 @@ export function EditUserModal({
 		const notPending = `The invitation to ${data.email} is no longer pending. It was accepted or already cancelled.`;
 		let removedHere = false;
 		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
+		const hasSignedOut = () => authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration;
 		const stopIfSignedOut = () => {
-			if (authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration) {
+			if (hasSignedOut()) {
 				// The next session would carry the rest.
 				throw new Error('Signed out');
 			}
@@ -180,7 +181,7 @@ export function EditUserModal({
 		setIsRemoving(false);
 		onUserUpdated();
 		// After closing: dropping the user while this dialog is still open for them would unmount it under the URL.
-		if (removedHere) {
+		if (removedHere && !hasSignedOut()) {
 			dropFromMemberList();
 		}
 	}, [cancelUserInvite, rolesStillPendingHere, unlinkOrgRoles, dropFromMemberList, data.id, data.email, onUserUpdated]);
