@@ -91,7 +91,7 @@ function applySettings(target: FakeInstance, { http_cors, http_corsAccessList }:
 		...(http_cors === undefined ? {} : { cors: http_cors as boolean }),
 		...(http_corsAccessList === undefined ? {} : { corsAccessList: http_corsAccessList }),
 	};
-	// Harper validates the whole file on every save.
+	// Harper refuses every save while the file has something else than a list here.
 	if (http.corsAccessList !== undefined && !Array.isArray(http.corsAccessList)) {
 		throw refusal("Harper config file validation error: 'http.corsAccessList' must be an array", 400);
 	}
@@ -112,7 +112,11 @@ function clientOf(id: string, { ownAddress = true } = {}): AxiosInstance {
 						if (target.ownAddressFailure) { throw target.ownAddressFailure; }
 					}
 					return {
-						data: structuredClone({ http: target.http, operationsApi: { network: target.operationsNetwork } }),
+						data: structuredClone({
+							http: target.http,
+							operationsApi: { network: target.operationsNetwork },
+							models: { apiKey: 'example' },
+						}),
 					};
 				case 'set_configuration': {
 					const { replicated, ...sent } = settings;
@@ -262,6 +266,11 @@ describe('Enable CORS', () => {
 			saved: [WILDCARD, STUDIO],
 		},
 		{
+			name: 'entries that are no origin',
+			http: { cors: true, corsAccessList: [{ origin: SHOP }, 9926, SHOP] },
+			saved: [SHOP, STUDIO],
+		},
+		{
 			name: 'a plain string in an edited file',
 			http: { cors: true, corsAccessList: SHOP },
 			saved: [SHOP, STUDIO],
@@ -320,9 +329,9 @@ describe('Enable CORS', () => {
 		expect(enableButton() !== null).toBe(offered);
 	});
 
-	it.each([undefined, null, 'broken by hand'])(
-		'is not offered when the configuration has %s for its HTTP section',
-		async (http) => {
+	it.each([{ http: undefined }, { http: null }, { http: 'broken by hand' }, { http: [] }])(
+		'is not offered when the configuration has $http for its HTTP section',
+		async ({ http }) => {
 			await openTab(INSTANCE_PAGE, instance('ins-1', http as Http));
 			expect(enableButton()).toBeNull();
 		},
@@ -338,15 +347,15 @@ describe('Enable CORS', () => {
 		expect(find('ins-1').http).toEqual({ cors: true, corsAccessList: [SHOP, BLOG, STUDIO] });
 	});
 
-	it.each([undefined, null, 'broken by hand'])(
-		'saves nothing over an answer with %s for its HTTP section',
-		async (http) => {
+	it.each([{ http: undefined }, { http: null }, { http: 'broken by hand' }, { http: [] }])(
+		'saves nothing over an answer with $http for its HTTP section',
+		async ({ http }) => {
 			await openTab(INSTANCE_PAGE, instance('ins-1', { cors: false, corsAccessList: [SHOP] }));
 			find('ins-1').http = http as Http;
 			await enableCORS();
 			expect(writes).toEqual([]);
 			expect(lastError()).toBe(
-				'Checking the current configuration failed, so nothing was changed.\nThe answer has no http section.',
+				'Checking the current configuration failed, so nothing was changed.\nThe configuration has no usable http section.',
 			);
 		},
 	);
@@ -366,6 +375,14 @@ describe('Enable CORS on a cluster whose members differ', () => {
 		expect(find('ins-3').http).toEqual({ cors: true, corsAccessList: [BLOG, STUDIO] });
 		expect(toast.success).toHaveBeenCalled();
 		expect(enableButton()).toBeNull();
+	});
+
+	it("keeps nothing of a member's configuration but the CORS settings", async () => {
+		await openTab(CLUSTER_PAGE, instance('ins-1', { cors: true, corsAccessList: [STUDIO] }));
+		expect(client.getQueryData(['get_configuration', 'clu-1', 'ins-1'])).toEqual({
+			http: { cors: true, corsAccessList: [STUDIO] },
+			operationsApi: { network: { cors: true, corsAccessList: ['*'] } },
+		});
 	});
 
 	it("leaves none of its members' configurations behind once the cluster is signed out of", async () => {
@@ -520,6 +537,7 @@ describe('the warning beside the button', () => {
 
 describe('the note on what the button limits', () => {
 	const OPEN = { cors: true, corsAccessList: [null] };
+	const OPEN_WITH_WILDCARD = { cors: true, corsAccessList: [null, 'https://*.example.com'] };
 	const FOLLOWS_HTTP = { port: 9925 };
 	const FASTIFY = 'any Fastify routes in its apps';
 	const OPERATIONS = 'its operations API (from the next full restart)';
@@ -620,9 +638,18 @@ describe('the note on what the button limits', () => {
 		{ version: '5.3.7', said: true },
 		{ version: '5.4.0-alpha.1', said: false },
 	])('says that wildcard origins do not count on Harper $version: $said', async ({ version, said }) => {
-		const http = { cors: true, corsAccessList: [null, 'https://*.example.com'] };
-		await openTab(INSTANCE_PAGE, instance('ins-1', http, { version }));
+		await openTab(INSTANCE_PAGE, instance('ins-1', OPEN_WITH_WILDCARD, { version }));
 		expect(limited()).toBe(FASTIFY);
 		expect(screen.queryByText(/Harper ignores wildcard origins/) !== null).toBe(said);
+	});
+
+	it('says so for an older member that has yet to start, which a click can reach by then', async () => {
+		await openTab(
+			CLUSTER_PAGE,
+			instance('ins-1', OPEN_WITH_WILDCARD),
+			instance('ins-2', OPEN_WITH_WILDCARD, { version: '5.3.7', status: 'STARTING' }),
+		);
+		expect(limited()).toBe(FASTIFY);
+		expect(screen.queryByText(/Harper ignores wildcard origins/)).not.toBeNull();
 	});
 });

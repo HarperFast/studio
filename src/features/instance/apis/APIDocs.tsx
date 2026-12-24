@@ -6,7 +6,7 @@ import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
-import { describeCorsRefusal, enableCorsOn } from '@/features/instance/apis/studioCors';
+import { describeCorsRefusal, enableCorsOn, HeldConfiguration } from '@/features/instance/apis/studioCors';
 import { oldestVersion, runningVersion } from '@/features/instance/config/overview/studioAccessWarning';
 import { clusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
@@ -43,8 +43,11 @@ export function APIDocs() {
 		queries: members.map(({ instance, instanceClient }) => ({
 			// Under the cluster's id, so that its save refreshes it and its sign-out drops it.
 			queryKey: ['get_configuration', clusterId, instance.id],
-			queryFn: ({ signal }: { signal: AbortSignal }) =>
-				readConfiguration({ instanceClient, signal, skipGatewayRetry: true }),
+			queryFn: async ({ signal }: { signal: AbortSignal }) => {
+				const { http, operationsApi } = await readConfiguration({ instanceClient, signal, skipGatewayRetry: true });
+				// Not the rest, which can hold provider keys.
+				return { http, operationsApi };
+			},
 			// Signing in with a cluster's own password gives no access to its members one by one.
 			retry: false,
 			meta: { quietErrors: true },
@@ -80,7 +83,7 @@ export function APIDocs() {
 	// the previous Swagger integration did.
 	const { origin } = window.location;
 	const version = oldestVersion(registrationInfo?.version, cluster?.instances);
-	const answers = members.flatMap(({ instance }, i) => {
+	const answers: HeldConfiguration[] = members.flatMap(({ instance }, i) => {
 		const configuration = memberConfigurations[i].data;
 		return configuration ? [{ configuration, version: runningVersion(instance) }] : [];
 	});
@@ -88,7 +91,7 @@ export function APIDocs() {
 	if (configurationInfo && (members.length === 0 || memberConfigurations.some(({ isError }) => isError))) {
 		answers.push({ configuration: configurationInfo, version });
 	}
-	const corsRefusal = describeCorsRefusal(answers, clusterId && !instanceId ? 'cluster' : 'instance', origin);
+	const corsRefusal = describeCorsRefusal(answers, clusterId && !instanceId ? 'cluster' : 'instance', origin, version);
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
 	const enableCORS = async () => {

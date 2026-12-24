@@ -17,6 +17,7 @@ export interface ConfigurationInfoResponse {
 		 */
 		corsAccessList?: string | (string | null)[];
 	};
+	operationsApi?: unknown;
 	/** harper-pro only. The mode and threshold the firewall falls back to until `set_waf_mode` stores its own. */
 	waf?: { enabled?: unknown; mode?: unknown; scoreThreshold?: unknown };
 }

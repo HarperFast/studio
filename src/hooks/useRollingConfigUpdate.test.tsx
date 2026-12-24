@@ -54,6 +54,7 @@ import { readConfiguration } from '@/integrations/api/instance/status/getConfigu
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import { restartInstance, waitUntilAnsweringAfterRestart } from '@/integrations/api/instance/status/restartInstance';
 import { setConfiguration } from '@/integrations/api/instance/status/setConfiguration';
+import { RESTARTING_ERROR_CODE } from '@/lib/restart/restartGate';
 import { getRestartState, subscribeToRestarts } from '@/lib/restart/restartTracker';
 import { sleep } from '@/lib/sleep';
 import { toast } from 'sonner';
@@ -1578,8 +1579,8 @@ describe('useRollingConfigUpdate restart tracking', () => {
 describe('useRollingConfigUpdate with settings worked out for each instance', () => {
 	let lists: Record<string, string[]>;
 
-	async function saveEach() {
-		const { result } = renderHook(() => useRollingConfigUpdate(), { wrapper: wrapper() });
+	async function saveEach(params?: Parameters<typeof useRollingConfigUpdate>[0]) {
+		const { result } = renderHook(() => useRollingConfigUpdate(params), { wrapper: wrapper() });
 		await act(async () =>
 			result.current.onConfigUpdate((configuration) => {
 				const { list } = configuration as unknown as { list: string[] };
@@ -1668,7 +1669,6 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 		});
 	});
 
-	/** What the read numbered `at` does instead of answering with an empty list, as the others do. */
 	function onRead(at: number, answer: () => Promise<never>) {
 		let reads = 0;
 		vi.mocked(readConfiguration).mockImplementation(async () => {
@@ -1695,9 +1695,39 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 				status: 409,
 				data: { error: 'HARPER_SET_CONFIG defines it' },
 			} as never),
-			first: ['a'],
+			last: ['a'],
 			description: 'Checking the current configuration failed, so nothing was changed.\n'
 				+ 'ins-b.example.com: ins-b is down\nHarper refused the change: HARPER_SET_CONFIG defines it',
+			refusals: [['HARPER_SET_CONFIG defines it']],
+		},
+		{
+			name: 'changes nothing more when the first instance did not accept who sent them',
+			failure: new AxiosError('Forbidden', AxiosError.ERR_BAD_REQUEST, undefined, undefined, { status: 403 } as never),
+			last: ['a'],
+			description:
+				'Checking the current configuration failed, so nothing was changed.\nins-b.example.com: ins-b is down',
+			refusals: [],
+		},
+		{
+			name: 'changes nothing more when the first instance was restarting, so nothing was sent',
+			failure: new AxiosError('This instance is restarting.', RESTARTING_ERROR_CODE),
+			last: ['a'],
+			description:
+				'Checking the current configuration failed, so nothing was changed.\nins-b.example.com: ins-b is down',
+			refusals: [],
+		},
+		{
+			name: 'carries on when the first instance failed while it saved its settings',
+			failure: new AxiosError(
+				'Server Error',
+				AxiosError.ERR_BAD_RESPONSE,
+				undefined,
+				undefined,
+				{ status: 500 } as never,
+			),
+			last: ['a', 'studio'],
+			description: expect.stringContaining('\nins-b.example.com: ins-b is down'),
+			refusals: [],
 		},
 		{
 			name: 'carries on when the first instance may have saved its settings',
@@ -1705,19 +1735,22 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 				method: 'post',
 				data: { operation: 'set_configuration' },
 			} as InternalAxiosRequestConfig),
-			first: ['a', 'studio'],
+			last: ['a', 'studio'],
 			description: expect.stringContaining('\nins-b.example.com: ins-b is down'),
+			refusals: [],
 		},
-	])('$name and the next one cannot be read', async ({ failure, first, description }) => {
+	])('$name and the next one cannot be read', async ({ failure, last, description, refusals }) => {
+		const onRefused = vi.fn();
 		vi.mocked(setConfiguration).mockImplementationOnce(async () => {
 			vi.mocked(readConfiguration).mockRejectedValueOnce(new Error('ins-b is down'));
 			throw failure;
 		});
 
-		await saveEach();
+		await saveEach({ onRefused });
 
-		expect(lists).toEqual({ 'ins-a': first, 'ins-b': ['b'], 'ins-c': ['c'] });
+		expect(lists).toEqual({ 'ins-a': last, 'ins-b': ['b'], 'ins-c': ['c'] });
 		expect(finalError().description).toEqual(description);
+		expect(onRefused.mock.calls).toEqual(refusals);
 	});
 
 	it('never reports a restart that was not confirmed as a failed check', async () => {
@@ -1802,6 +1835,22 @@ describe('useRollingConfigUpdate with settings worked out for each instance', ()
 			description: 'The config update was partially cancelled.',
 		});
 		expect(sleep).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: 'the first read', at: 1 },
+		{ name: 'the read before a write', at: 4 },
+	])('ends at once when cancelled while $name is still waiting for its answer', async ({ at }) => {
+		onRead(at, () => {
+			setTimeout(cancel);
+			return new Promise(() => {});
+		});
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError().title).toBe('Cancelled');
+		expect(vi.mocked(readConfiguration).mock.lastCall?.[0].signal?.aborted).toBe(true);
 	});
 
 	it('reads past the restart gate, so a member central manager reports as restarting cannot stall the save', async () => {

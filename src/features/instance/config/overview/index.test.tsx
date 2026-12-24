@@ -545,6 +545,13 @@ describe('ConfigOverviewIndex on Fabric', () => {
 		expect(dialog.queryByText(/no longer includes/)).toBeNull();
 	});
 
+	it('warns about that wildcard on a cluster page that has yet to learn what its members run', async () => {
+		page.params = { clusterId: 'c-1' };
+		page.cluster = undefined;
+		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
+		expect(dialog.getByText(/no longer includes/)).toBeTruthy();
+	});
+
 	it.each([
 		{ name: 'runs a Harper that ignores it', member: { version: '5.3.7' } },
 		{ name: 'still runs one mid-upgrade', member: { version: '5.4.0-beta.4', reportedVersion: '5.3.7' } },

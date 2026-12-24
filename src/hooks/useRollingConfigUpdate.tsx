@@ -24,6 +24,7 @@ import {
 import { acknowledgedReplicationNodes, reportedReplicationNodes } from '@/integrations/api/replication';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
+import { errorStatus } from '@/lib/errorStatus';
 import { pluralize } from '@/lib/pluralize';
 import { markRestarting } from '@/lib/restart/restartTracker';
 import { sleep } from '@/lib/sleep';
@@ -100,11 +101,23 @@ async function planRollingConfigUpdate(
 	};
 }
 
-async function settingsFor(update: ConfigUpdate, { instance, instanceClient }: RestartTarget): Promise<Settings> {
+/** Rejects as soon as `signal` aborts, which a request waiting to be replayed after a gateway error does not. */
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+	return Promise.race([
+		pending,
+		new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+	]);
+}
+
+async function settingsFor(
+	update: ConfigUpdate,
+	{ instance, instanceClient }: RestartTarget,
+	signal: AbortSignal,
+): Promise<Settings> {
 	// Ungated, so an instance central manager already reports as restarting fails here instead of stalling the save.
 	const request = { instanceClient, skipRestartGate: true };
 	if (typeof update === 'function') {
-		return update(await readConfiguration(request), instance);
+		return update(await untilAborted(readConfiguration({ ...request, signal }), signal), instance);
 	}
 	await getInstanceUserInfo(request);
 	return update;
@@ -125,12 +138,14 @@ export function useRollingConfigUpdate(
 		setIsPending(true);
 
 		let canceled = false;
+		const cancellation = new AbortController();
 		const toastConfig = {
 			duration: 60_000,
 			action: {
 				label: 'Cancel',
 				onClick: () => {
 					canceled = true;
+					cancellation.abort();
 				},
 			},
 		};
@@ -184,8 +199,9 @@ export function useRollingConfigUpdate(
 			const { allInstances, targets, fanOutAfterCanary } = plan;
 			let justRead: Settings | undefined;
 			if (typeof update === 'function' && !canceled) {
-				// Every instance before any is written, so one that can't be read stops the save with nothing changed.
-				const reads = await Promise.allSettled(targets.map(target => settingsFor(update, target)));
+				const reads = await Promise.allSettled(
+					targets.map(target => settingsFor(update, target, cancellation.signal)),
+				);
 				const failures = reads.flatMap((read, i) =>
 					read.status === 'rejected' ? [describeFailedCheck(targets[i], read.reason)] : []
 				);
@@ -244,7 +260,7 @@ export function useRollingConfigUpdate(
 				let writing = false;
 				try {
 					// Among several, each is read again: what it holds can change while the others are read and restarted.
-					const settings = justRead ?? await settingsFor(update, targets[i]);
+					const settings = justRead ?? await settingsFor(update, targets[i], cancellation.signal);
 					if (canceled) {
 						break;
 					}
@@ -297,6 +313,9 @@ export function useRollingConfigUpdate(
 						}
 						const failedCheck = describeFailedCheck(targets[i], error);
 						if (!anyWritten) {
+							if (refusal) {
+								onRefused?.(refusal);
+							}
 							refuseUnchecked([failedCheck, refusal && `Harper refused the change: ${refusal}`].filter(excludeFalsy));
 							return;
 						}
@@ -319,7 +338,8 @@ export function useRollingConfigUpdate(
 						}
 						// Anything but a refusal may have saved it, whatever the fan-out said for this node.
 						ownWriteRefused.set(entityId, !!ownRefusal);
-						anyWritten ||= !ownRefusal;
+						// A 4xx, or a write the restart gate held back, saved nothing.
+						anyWritten ||= unanswered || (errorStatus(error) ?? 0) >= 500;
 						refusal ??= ownRefusal;
 					}
 					if (unanswered && restartSent) {

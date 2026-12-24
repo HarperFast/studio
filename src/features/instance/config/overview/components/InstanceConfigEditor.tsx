@@ -166,7 +166,7 @@ export function InstanceConfigEditor(
 				draft,
 				pending,
 				window.location.origin,
-				readsOneInstanceOfMany ? oldestVersion(version, clusterInfo?.instances) : version,
+				readsOneInstanceOfMany ? clusterInfo && oldestVersion(version, clusterInfo.instances) : version,
 			)
 			: []),
 		[clusterInfo, draft, pending, readsOneInstanceOfMany, version],
