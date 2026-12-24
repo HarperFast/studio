@@ -45,6 +45,25 @@ describe('runPercentileBand', () => {
 		expect(series.points.map((p) => p.band)).toEqual([[4, 80], null, [4, 80]]);
 	});
 
+	it('leaves a gap where an edge would average other rows than the line, which could put it below p50', () => {
+		const records = [
+			row({}),
+			row({ median: 500, p95: 600, p99: undefined }),
+			row({ time: 120_000 }),
+		];
+		const [series] = runPercentileBand(spec, records, window, ['n1']).series;
+		expect(series.points.map((p) => p.y)).toEqual([310, 20]);
+		expect(series.points.map((p) => p.band)).toEqual([null, [4, 80]]);
+	});
+
+	it('gives the same band when handed the run for its line', () => {
+		const records = [row({}), row({ time: 120_000, p95: 30 })];
+		const lineData = runPipeline(spec, records, window, ['n1']);
+		expect(runPercentileBand(spec, records, window, ['n1'], undefined, lineData)).toEqual(
+			runPercentileBand(spec, records, window, ['n1']),
+		);
+	});
+
 	it('returns a plain series when no row has both edges', () => {
 		const records = [row({ median: undefined })];
 		const { series } = runPercentileBand(spec, records, window, ['n1']);

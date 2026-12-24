@@ -73,11 +73,10 @@ function seriesHeaders(series: Series[]): string[] {
 	) => ((labelCounts.get(s.label) ?? 0) > 1 && s.key !== s.label ? `${s.label} (${s.key})` : s.label));
 }
 
-/** A banded series as one series per line it draws; any other as it is. */
 function bandColumns(series: Series): Series[] {
 	if (!series.band) { return [series]; }
 	return seriesLines(series).map(({ name, value }) => ({
-		key: `${name} (${series.key})`,
+		key: series.key,
 		label: name,
 		points: series.points.map((p) => ({ x: p.x, y: value(p) })),
 	}));

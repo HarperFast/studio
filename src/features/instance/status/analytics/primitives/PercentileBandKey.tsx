@@ -1,7 +1,7 @@
+import { BAND_FILL_OPACITY } from '../lib/seriesLines';
 import type { Series } from '../types/analytics';
-import { BAND_FILL_OPACITY } from './LineChart';
 
-/** Says what a banded chart draws. It takes the percentile picker's place, at the same height. */
+/** As tall as the percentile picker it stands in for, so the chart keeps its place. */
 export function PercentileBandKey({ band, color }: { band: NonNullable<Series['band']>; color: string }) {
 	return (
 		<div className="flex flex-wrap justify-center gap-x-3 gap-y-1 pt-2 text-[11px] text-(--color-text-secondary)">

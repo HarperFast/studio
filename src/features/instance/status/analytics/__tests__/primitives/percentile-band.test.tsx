@@ -87,6 +87,27 @@ describe('percentile band', () => {
 		await waitFor(() => expect(areas().length).toBe(1));
 	});
 
+	it('keeps the picker when the percentile picked is what leaves one line', async () => {
+		const noP90 = rows('n2').map(({ p90: _p90, ...rest }) => rest as AnalyticsDataPoint);
+		renderDuration([...rows('n1'), ...noP90], ['n1', 'n2']);
+		await waitFor(() => expect(lines().length).toBe(2));
+		fireEvent.click(within(picker()!).getByRole('radio', { name: 'p90' }));
+		await waitFor(() => expect(lines().length).toBe(1));
+		expect(areas().length).toBe(0);
+		expect(picker()).toBeTruthy();
+	});
+
+	it('breaks the shading at a gap, and fits the axis to p99', async () => {
+		const records = rows('n1').map((r, i) => (i === 5 ? { ...r, p99: undefined } : r)) as AnalyticsDataPoint[];
+		renderDuration(records, ['n1']);
+		await waitFor(() => {
+			const shape = document.querySelector('.recharts-area-area')?.getAttribute('d') ?? '';
+			expect(shape.match(/M/g)?.length).toBe(2);
+		});
+		const ticks = [...document.querySelectorAll('.recharts-cartesian-axis-tick-value')].map((t) => t.textContent);
+		expect(ticks).toContain('80ms');
+	});
+
 	it('keeps the picker and the plain line when the rows have no p50 or p99', async () => {
 		renderDuration(rows('n1').map(({ median: _median, ...rest }) => rest as AnalyticsDataPoint), ['n1']);
 		await waitFor(() => expect(lines().length).toBe(1));

@@ -13,13 +13,12 @@ export function durationAxisTicks(
 	for (const s of series) {
 		if (!onAxis(s)) { continue; }
 		for (const { y, band } of s.points) {
-			// The axis fits the band's upper edge too, though a spike there flattens
+			// The axis fits the whole band, though a spike in its upper edge flattens
 			// the line: slow outliers are what the band is there to show.
-			for (const value of band ? [y, ...band] : [y]) {
-				if (value === null || !Number.isFinite(value)) { continue; }
-				if (value < 0) { return undefined; }
-				if (value > max) { max = value; }
-			}
+			const top = band ? band[1] : y;
+			if (top === null || !Number.isFinite(top)) { continue; }
+			if (top < 0) { return undefined; }
+			if (top > max) { max = top; }
 		}
 	}
 	return durationTicks(max);

@@ -15,7 +15,7 @@ import {
 } from 'recharts';
 import { useChartSyncProps } from '../context/AnalyticsContext';
 import { NODE_PALETTE } from '../lib/nodeColors';
-import { seriesLines } from '../lib/seriesLines';
+import { BAND_FILL_OPACITY, seriesLines } from '../lib/seriesLines';
 import { getChartColors } from '../lib/theme';
 import { formatAxisTick } from '../lib/time';
 import type { AxisSpec, SeriesData, Threshold } from '../types/analytics';
@@ -48,7 +48,6 @@ interface Props {
 	xTickFormatter?: (timestamp: number) => string;
 }
 
-export const BAND_FILL_OPACITY = 0.2;
 const BAND_EDGE_OPACITY = 0.5;
 
 type DualAxis = { left: AxisSpec; right?: AxisSpec };
@@ -194,9 +193,7 @@ export function LineChart(
 									nodeNames={nodeNames}
 									resolveEntryFormat={(entry: ChartTooltipEntry) => {
 										const nameStr = String(entry.name ?? '');
-										const series = data.series.find((s) =>
-											s.key === nameStr || seriesLines(s).some((line) => line.name === nameStr)
-										);
+										const series = data.series.find((s) => s.label === nameStr || s.key === nameStr);
 										const axisSpec = series?.axis === 'right' ? rightAxis : leftAxis;
 										return { formatter: axisSpec?.formatter, unitSuffix: axisSpec?.unit };
 									}}
@@ -260,7 +257,7 @@ export function LineChart(
 										key={s.band ? `${s.key} ${name}` : s.key}
 										data={s.points}
 										type="monotone"
-										dataKey={value}
+										dataKey={edge ? value : 'y'}
 										name={name}
 										yAxisId={yAxisId}
 										stroke={color}

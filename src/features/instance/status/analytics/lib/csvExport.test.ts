@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalyticsDataPoint, HeatmapData, SeriesData } from '../types/analytics';
+import type { AnalyticsDataPoint, HeatmapData, Series, SeriesData } from '../types/analytics';
 import { chartCsv, computeMetricCsvData, heatmapToCsv, makeCsvFilename, seriesToCsv } from './csvExport';
 
 function lines(csv: string): string[] {
@@ -104,6 +104,17 @@ describe('seriesToCsv', () => {
 			'1970-01-01T00:00:00.000Z,4,20,80',
 			'1970-01-01T00:01:00.000Z,,30,',
 		]);
+	});
+
+	it('tells two banded series with the same label apart by their key', () => {
+		const band = { lower: 'p50', line: 'p95', upper: 'p99' };
+		const points: Series['points'] = [{ x: 0, y: 20, band: [4, 80] }];
+		const data: SeriesData = {
+			series: [{ key: '/a|n1', label: '/a', band, points }, { key: '/a|n2', label: '/a', band, points }],
+		};
+		expect(lines(seriesToCsv(data))[0]).toBe(
+			'timestamp,p50 · /a (/a|n1),p95 · /a (/a|n1),p99 · /a (/a|n1),p50 · /a (/a|n2),p95 · /a (/a|n2),p99 · /a (/a|n2)',
+		);
 	});
 });
 

@@ -79,14 +79,13 @@ export function DimensionSelectorRenderer({
 		return chosen ? withPercentile(spec, chosen) : spec;
 	}, [spec, quantileFields, effectiveQuantile]);
 
+	const pipelineOptions = useMemo(
+		() => ({ perNode, snapToPeriod: true, downsampleToWindow: true }),
+		[perNode],
+	);
 	const fullData = useMemo<SeriesData>(
-		() =>
-			runPipeline(runtimeSpec, records, timeRange, nodes, {
-				perNode,
-				snapToPeriod: true,
-				downsampleToWindow: true,
-			}),
-		[runtimeSpec, records, timeRange, nodes, perNode],
+		() => runPipeline(runtimeSpec, records, timeRange, nodes, pipelineOptions),
+		[runtimeSpec, records, timeRange, nodes, pipelineOptions],
 	);
 
 	// Build the dimension list (the chip-row values) from each series's
@@ -116,22 +115,24 @@ export function DimensionSelectorRenderer({
 
 	const onlyLine = filteredData.series.length === 1 ? filteredData.series[0] : undefined;
 	const drawsBand = onlyLine !== undefined && spec.percentileBand !== undefined;
+	const lineData = effectiveQuantile === spec.percentileBand?.line.field ? fullData : undefined;
 	const bandData = useMemo<SeriesData | undefined>(
 		() =>
 			drawsBand
-				? runPercentileBand(spec, records, timeRange, nodes, {
-					perNode,
-					snapToPeriod: true,
-					downsampleToWindow: true,
-				})
+				? runPercentileBand(spec, records, timeRange, nodes, pipelineOptions, lineData)
 				: undefined,
-		[drawsBand, spec, records, timeRange, nodes, perNode],
+		[drawsBand, spec, records, timeRange, nodes, pipelineOptions, lineData],
 	);
 	const banded = useMemo<Series | undefined>(() => {
-		if (!onlyLine) { return undefined; }
-		const match = bandData?.series.find((s) => s.key === onlyLine.key);
-		return match?.band && { ...onlyLine, points: match.points, band: match.band };
-	}, [onlyLine, bandData]);
+		if (!onlyLine || !bandData) { return undefined; }
+		// The band's own percentile must leave one line too. Hiding the picker
+		// because the one picked is sparse would leave no way back from it.
+		const [match, ...others] = bandData.series.filter((s) =>
+			(s.dim ?? s.key) === effectiveDim && (s.node === undefined || isActive(s.node))
+		);
+		if (others.length || match?.key !== onlyLine.key || !match.band) { return undefined; }
+		return { ...onlyLine, points: match.points, band: match.band };
+	}, [onlyLine, bandData, effectiveDim, isActive]);
 	const chartData = useMemo<SeriesData>(
 		() => (banded ? { ...filteredData, series: [banded] } : filteredData),
 		[filteredData, banded],

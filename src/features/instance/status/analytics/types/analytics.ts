@@ -122,7 +122,6 @@ export type SeriesSource =
 
 export type TabId = 'health' | 'traffic' | 'requests' | 'db-activity' | 'replication' | 'storage' | 'new';
 
-/** A record column holding one percentile, and the name users see for it. */
 export interface PercentileColumn {
 	field: string;
 	label: string;
@@ -242,8 +241,8 @@ export interface Series {
 	points: SeriesPoint[];
 	/** `true` when this series's aggregator produced an approximation. */
 	approx?: boolean;
-	/** Set when the points carry a `band`: what its lower edge, the line (`y`)
-	 *  and its upper edge are called. */
+	/** Names of the lower edge, the line (`y`) and the upper edge, set when the
+	 *  points carry a `band`. */
 	band?: { lower: string; line: string; upper: string };
 	/** Optional per-series rendering opacity (0–1). Used by primitives to dim
 	 *  low-confidence series in line fallbacks where the aggregator's count
