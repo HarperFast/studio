@@ -80,8 +80,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install
       - name: Run unit tests with coverage
-        # Verify PR judges the tests. Coverage slows them, so one can time out only here.
-        continue-on-error: true
         run: pnpm test:coverage
       - name: Report coverage
+        # Runs on test failure too — coverage is still written thanks to
+        # reportOnFailure in vitest.config.ts.
+        if: always()
         uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2.13.2
