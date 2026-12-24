@@ -118,6 +118,20 @@ it.each([
 	expect(sentAs()).toEqual([expected]);
 });
 
+it('sends nothing for a download cancelled during a restart', async () => {
+	const release = goDown();
+	const cancellation = new AbortController();
+	const rejected = expect(downloadComponentArchive({ ...archive, signal: cancellation.signal }))
+		.rejects.toMatchObject({ name: 'AbortError' });
+	await nextTask();
+
+	cancellation.abort();
+	await rejected;
+	release();
+	await nextTask();
+	expect(fetchMock).not.toHaveBeenCalled();
+});
+
 it.each([
 	['a sign-out of the instance', () => authStore.signOutLocally(ID)],
 	['this tab hearing of another signing out of the app', () => authStore.forgetAppSignInEndedElsewhere()],

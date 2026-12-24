@@ -33,8 +33,8 @@ export function DownloadApplicationModal() {
 	const isCluster = instanceParams.entityType === 'cluster';
 	const { openedEntry, rootEntries } = useEditorView();
 	// mutateAsync, not mutate's per-call callbacks, which React Query drops once this modal unmounts.
-	const { mutateAsync: downloadApplication, isPending, isSuccess } = useDownloadApplicationMutation();
-	const actionStatus = isSuccess ? `Downloaded` : isPending ? `Downloading` : 'Download';
+	const { mutateAsync: downloadApplication, isPending, reset } = useDownloadApplicationMutation();
+	const actionStatus = isPending ? 'Downloading' : 'Download';
 
 	// Fabric Connect relays JSON, so only a direct connection can carry the stream. A page opened through the proxy stays
 	// on it: another tab can remove the Fabric Connect flag, and the direct address may be unreachable.
@@ -81,20 +81,35 @@ export function DownloadApplicationModal() {
 		}
 		// Another tab can end the direct connection while this dialog is open, and the other route may need the warning.
 		const direct = connectsDirectly();
-		if (!caution && packageCaution(measured, includeNodeModules, streams && direct)) {
+		if (streams && !direct && packageCaution(measured, includeNodeModules)) {
 			renderAgain();
 			return;
 		}
 		const { project } = openedEntry;
 		closeModal();
-		const toastId = toast.loading('Packaging...');
+		const cancellation = new AbortController();
+		const toastId = toast.loading('Packaging...', {
+			action: {
+				label: 'Cancel',
+				onClick: (event) => {
+					// Otherwise sonner closes the toast, and the message that replaces it goes too.
+					event.preventDefault();
+					cancellation.abort();
+				},
+			},
+		});
+		const settled = { id: toastId, action: undefined };
 		const signOuts = authStore.getSignOutMark(entityId);
 		// Asked before anything names the project, since someone else may be signed in by then.
 		const cancelled = () => {
+			if (cancellation.signal.aborted) {
+				toast.info('Download cancelled.', settled);
+				return true;
+			}
 			if (authStore.getSignOutMark(entityId) === signOuts) {
 				return false;
 			}
-			toast.info('Download cancelled: this connection was signed out.', { id: toastId });
+			toast.info('Download cancelled: this connection was signed out.', settled);
 			return true;
 		};
 		try {
@@ -103,18 +118,21 @@ export function DownloadApplicationModal() {
 				skipNodeModules: !includeNodeModules,
 				entityId,
 				proxiedClient: direct ? undefined : instanceClient,
+				signal: cancellation.signal,
 			});
 			if (cancelled()) {
 				return;
 			}
-			toast.success('Download ready!', { id: toastId });
+			toast.success('Download ready!', settled);
 			triggerBlobDownload(archive, `${project}.tar.gz`);
 		} catch (error) {
 			if (cancelled()) {
 				return;
 			}
 			console.error('[harper] failed to download application', error);
-			toast.error(`Could not download ${project}: ${describeError(error).message}`, { id: toastId });
+			toast.error(`Could not download ${project}: ${describeError(error).message}`, settled);
+		} finally {
+			reset();
 		}
 	};
 
@@ -197,7 +215,7 @@ export function DownloadApplicationModal() {
 						autoFocus={true}
 						onClick={onClickYes}
 					>
-						<DownloadIcon /> {caution && !isPending && !isSuccess ? 'Download anyway' : actionStatus}
+						<DownloadIcon /> {caution && !isPending ? 'Download anyway' : actionStatus}
 						{isPending ? '...' : ''}
 					</Button>
 				</div>

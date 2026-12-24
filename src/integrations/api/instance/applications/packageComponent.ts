@@ -14,13 +14,15 @@ import { useMutation } from '@tanstack/react-query';
 
 /** `project`'s files as a gzipped tarball, which Harper sends as base64 in JSON: all the Fabric Connect proxy relays. */
 async function packageComponent(
-	{ project, skipNodeModules, instanceClient }: ArchiveRequest & InstanceClientConfig,
+	{ project, skipNodeModules, instanceClient, signal }: ArchiveRequest & InstanceClientConfig & {
+		signal?: AbortSignal;
+	},
 ): Promise<Blob> {
 	const { data } = await instanceClient.post(
 		'/',
 		{ operation: 'package_component', project, skip_node_modules: skipNodeModules },
 		// A read, but every attempt builds the whole archive again.
-		{ timeout: 300_000, skipGatewayRetry: true },
+		{ timeout: 300_000, skipGatewayRetry: true, signal },
 	);
 	return decodeArchive(data);
 }
@@ -207,32 +209,35 @@ export async function downloadComponentArchive({
 	connection,
 	project,
 	skipNodeModules,
-}: Omit<ComponentArchiveParams, 'signal'>): Promise<Blob> {
+	signal,
+}: ComponentArchiveParams): Promise<Blob> {
 	const direct = directConnection(
 		connection,
 		'Streaming an application archive needs a direct connection, not Fabric Connect.',
 	);
 	// The instance client's restart gate, which `fetch` doesn't go through.
-	await waitUntilReachable(connection.id ?? OverallAppSignIn, { proxied: false });
+	await waitUntilReachable(connection.id ?? OverallAppSignIn, { proxied: false, signal });
 	if (!direct.isCurrent()) {
 		throw new Error('the connection changed while this download was held for a restart.');
 	}
 	const deadline = timeoutSignal(ARCHIVE_TIMEOUT_MS);
+	const combined = anySignal([deadline.signal, signal]);
 	let response: Response;
-	try {
-		response = await requestArchive(direct, { project, skipNodeModules }, deadline.signal);
-	} finally {
-		deadline.cleanup();
-	}
 	let archive: Blob;
 	try {
+		response = await requestArchive(direct, { project, skipNodeModules }, combined.signal);
+		deadline.cleanup();
 		// Not collected in chunks, to count or time them: at 1 GB Chrome then drops the download without an error, and
 		// Safari holds several times the archive in the tab.
-		archive = await response.blob();
-	} catch (cause) {
-		throw new Error('the transfer stopped partway. The connection dropped, or the browser had no room for it.', {
-			cause,
+		archive = await response.blob().catch((cause: unknown) => {
+			signal?.throwIfAborted();
+			throw new Error('the transfer stopped partway. The connection dropped, or the browser had no room for it.', {
+				cause,
+			});
 		});
+	} finally {
+		deadline.cleanup();
+		combined.cleanup();
 	}
 	if (!archive.size) {
 		throw new Error('Harper’s answer held no archive.');
@@ -254,16 +259,19 @@ interface DownloadApplicationParams {
 	entityId: EntityIds;
 	/** Set on a page whose operations go through Fabric Connect. */
 	proxiedClient?: InstanceClientConfig['instanceClient'];
+	signal?: AbortSignal;
 }
 
 export function useDownloadApplicationMutation() {
 	return useMutation({
-		mutationFn: ({ project, skipNodeModules, entityId, proxiedClient }: DownloadApplicationParams) =>
+		mutationFn: ({ project, skipNodeModules, entityId, proxiedClient, signal }: DownloadApplicationParams) =>
 			proxiedClient
-				? packageComponent({ project, skipNodeModules, instanceClient: proxiedClient })
-				: downloadComponentArchive({ connection: { id: entityId }, project, skipNodeModules }),
+				? packageComponent({ project, skipNodeModules, instanceClient: proxiedClient, signal })
+				: downloadComponentArchive({ connection: { id: entityId }, project, skipNodeModules, signal }),
 		// Paused offline, it would be sent whenever the network returns, however long after the click.
 		networkMode: 'always',
+		// The result is the whole archive, which the modal lets go of once it is saved.
+		gcTime: 0,
 		meta: { skipGlobalErrorToast: true },
 	});
 }

@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
 	triggerBlobDownload: vi.fn(),
 	setWatchedValue: vi.fn(),
 	toast: {
-		loading: vi.fn(() => 'toast-1'),
+		loading: vi.fn((_title: string, _options: { action: { onClick: (event: Event) => void } }) => 'toast-1'),
 		success: vi.fn(),
 		error: vi.fn(),
 		warning: vi.fn(),
@@ -68,8 +68,10 @@ let page: {
 	stale?: 'version' | 'members';
 };
 
+let queryClient: QueryClient;
+
 function mount(files: FileEntry[]) {
-	const queryClient = new QueryClient({
+	queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 	});
@@ -115,6 +117,12 @@ function mount(files: FileEntry[]) {
 			</EditorViewContext.Provider>
 		</QueryClientProvider>,
 	);
+}
+
+function cancelFromToast() {
+	const click = new Event('click', { cancelable: true });
+	mocks.toast.loading.mock.lastCall![1].action.onClick(click);
+	expect(click.defaultPrevented).toBe(true);
 }
 
 function clickDownload() {
@@ -209,6 +217,17 @@ describe('DownloadApplicationModal size warning', () => {
 
 		expect(screen.getByText('This is a large download')).toBeTruthy();
 		expect(screen.getByText(/plus node modules/)).toBeTruthy();
+	});
+
+	it('cancels the request from the toast', async () => {
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
+
+		cancelFromToast();
+
+		const [, , config] = mocks.post.mock.calls.find(([, body]) => body.operation === 'package_component')!;
+		expect(config.signal.aborted).toBe(true);
 	});
 
 	it('downloads with the size known but does not block the request', async () => {
@@ -374,6 +393,54 @@ describe('DownloadApplicationModal on a direct connection', () => {
 
 		clickDownload();
 		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
+	});
+
+	it('replaces the Safari warning with the one for every browser when another tab ends the direct connection', () => {
+		mount([file('assets.bin', 1_000_000_001)]);
+		expect(screen.getByRole('alert').textContent).toContain('Safari and private windows');
+		vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(false);
+		clickDownload();
+
+		expect(screen.getByRole('alert').textContent).toContain('Studio has to hold the whole archive');
+		expect(mocks.packaged).not.toHaveBeenCalled();
+	});
+
+	it('stops an archive that stalled partway when cancelled, and can download again', async () => {
+		mocks.fetch.mockImplementationOnce(async (_url, init) => {
+			const stalled = new ReadableStream({
+				start: (controller) => {
+					controller.enqueue(GZIP_BYTES);
+					init!.signal!.addEventListener('abort', () => controller.error(init!.signal!.reason));
+				},
+			});
+			return new Response(stalled, { headers: { 'content-type': 'application/gzip' } });
+		});
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() =>
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: /Downloading/ }).disabled).toBe(true)
+		);
+
+		cancelFromToast();
+
+		await waitFor(() => expect(mocks.toast.info).toHaveBeenCalledWith('Download cancelled.', { id: 'toast-1' }));
+		expect(mocks.toast.error).not.toHaveBeenCalled();
+
+		mocks.fetch.mockResolvedValue(archiveAnswer());
+		await waitFor(() =>
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: /Download$/ }).disabled).toBe(false)
+		);
+		clickDownload();
+		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledOnce());
+	});
+
+	it('keeps no copy of the archive once it is saved', async () => {
+		mocks.fetch.mockResolvedValue(archiveAnswer());
+		mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledOnce());
+
+		await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
 	});
 
 	it('saves nothing once another tab has signed out of the instance', async () => {
