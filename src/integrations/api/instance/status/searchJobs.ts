@@ -36,14 +36,20 @@ function jobStartTime(job: JobRecord): number {
 	return job.start_datetime ?? job.created_datetime ?? 0;
 }
 
+/** Which jobs to list: those started in the last `windowMs`, or between two fixed times. */
+export type JobWindow = { windowMs: number } | { startTime: number; endTime: number };
+
 /** Newest first: Harper answers in no particular order. */
 export async function searchJobs(
-	{ instanceClient, windowMs, now }: { windowMs: number; now: number } & InstanceClientConfig,
+	{ instanceClient, window, now }: { window: JobWindow; now: number } & InstanceClientConfig,
 ): Promise<JobRecord[]> {
+	const [from, to] = 'windowMs' in window
+		? [now - window.windowMs, now + CLOCK_SKEW_ALLOWANCE_MS]
+		: [window.startTime, window.endTime];
 	const { data } = await instanceClient.post<unknown>('/', {
 		operation: SEARCH_JOBS_OPERATION,
-		from_date: new Date(now - windowMs).toISOString(),
-		to_date: new Date(now + CLOCK_SKEW_ALLOWANCE_MS).toISOString(),
+		from_date: new Date(from).toISOString(),
+		to_date: new Date(to).toISOString(),
 	});
 	if (!Array.isArray(data)) {
 		throw new Error(`Harper answered ${SEARCH_JOBS_OPERATION} with something other than a list of jobs.`);
@@ -54,15 +60,17 @@ export async function searchJobs(
 export function getSearchJobsQueryOptions({
 	entityId,
 	instanceClient,
-	windowMs,
+	window,
 	refreshMs,
 	enabled,
-}: { windowMs: number; refreshMs: number; enabled: boolean } & InstanceClientIdConfig) {
+}: { window: JobWindow; refreshMs: number; enabled: boolean } & InstanceClientIdConfig) {
 	return queryOptions({
-		// The window is computed per fetch, so the key holds its width rather than its bounds: each poll
-		// slides the same query forward instead of minting a new cache entry.
-		queryKey: [SEARCH_JOBS_OPERATION, entityId, windowMs] as const,
-		queryFn: () => searchJobs({ instanceClient, windowMs, now: Date.now() }),
+		// A sliding window is computed per fetch, so the key holds its width rather than its bounds: each
+		// poll slides the same query forward instead of minting a new cache entry.
+		queryKey: 'windowMs' in window
+			? [SEARCH_JOBS_OPERATION, entityId, window.windowMs] as const
+			: [SEARCH_JOBS_OPERATION, entityId, window.startTime, window.endTime] as const,
+		queryFn: () => searchJobs({ instanceClient, window, now: Date.now() }),
 		refetchInterval: pollUnlessForbidden(refreshMs > 0 ? refreshMs : false),
 		// With auto-refresh off, a refocus or reconnect does not refetch either: each fetch reads the whole
 		// window on the server.

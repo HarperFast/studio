@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTickFormatter, formatAxisTick, formatTooltipTime, getTimezoneAbbr } from '../lib/time';
+import { axisTickFormatter, formatAxisTick, formatTimeRange, formatTooltipTime, getTimezoneAbbr } from '../lib/time';
 
 describe('formatAxisTick', () => {
 	it('formats a timestamp to local time string', () => {
@@ -16,6 +16,15 @@ describe('formatTooltipTime', () => {
 		// Should contain both a comma (date separator) and a colon (time)
 		expect(result.includes(':'), `Expected time with colon, got: "${result}"`).toBeTruthy();
 		expect(result.length > 10, `Expected full date+time, got: "${result}"`).toBeTruthy();
+	});
+});
+
+describe('formatTimeRange', () => {
+	it('names the day once when the range ends the same day, and both days otherwise', () => {
+		const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+		const month = new Intl.DateTimeFormat(undefined, { month: 'short' }).format(at(22, 14));
+		expect(formatTimeRange(at(22, 14), at(22, 16)).split(month)).toHaveLength(2);
+		expect(formatTimeRange(at(22, 14), at(24, 16)).split(month)).toHaveLength(3);
 	});
 });
 

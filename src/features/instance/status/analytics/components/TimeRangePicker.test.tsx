@@ -20,6 +20,7 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="1h"
 					onPresetChange={onPresetChange}
+					onCustomRangeChange={vi.fn()}
 					bucketMs={60_000}
 					onBucketChange={vi.fn()}
 					refreshMs={60_000}
@@ -53,6 +54,7 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="24h"
 					onPresetChange={vi.fn()}
+					onCustomRangeChange={vi.fn()}
 					bucketMs={10 * 60_000}
 					onBucketChange={vi.fn()}
 					refreshMs={60_000}
@@ -77,6 +79,7 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="7d"
 					onPresetChange={vi.fn()}
+					onCustomRangeChange={vi.fn()}
 					bucketMs={60 * 60_000}
 					onBucketChange={onBucketChange}
 					refreshMs={60_000}
@@ -110,6 +113,7 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="1h"
 					onPresetChange={vi.fn()}
+					onCustomRangeChange={vi.fn()}
 					bucketMs={60_000}
 					onBucketChange={vi.fn()}
 					refreshMs={60_000}
@@ -137,6 +141,7 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="1h"
 					onPresetChange={vi.fn()}
+					onCustomRangeChange={vi.fn()}
 					bucketMs={60_000}
 					onBucketChange={vi.fn()}
 					refreshMs={60_000}
@@ -163,6 +168,7 @@ describe('TimeRangePicker', () => {
 				<PickerWithFetching
 					presetId="1h"
 					onPresetChange={vi.fn()}
+					onCustomRangeChange={vi.fn()}
 					bucketMs={60_000}
 					onBucketChange={vi.fn()}
 					refreshMs={60_000}

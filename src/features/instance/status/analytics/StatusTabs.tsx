@@ -8,11 +8,26 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { JobsTab } from '../jobs/JobsTab';
 import { ShardOwnershipCard } from '../sharding/ShardOwnershipCard';
-import { type StatusSearch, type StatusTabId, validateStatusSearch } from '../statusSearch';
+import {
+	bucketChoicesOf,
+	CUSTOM_RANGE,
+	customRangeOf,
+	type StatusSearch,
+	type StatusTabId,
+	validateStatusSearch,
+	withCustomRange,
+	withPreset,
+} from '../statusSearch';
 import { AnalyticsOnboardingHint } from './components/AnalyticsOnboardingHint';
 import { TimeRangePicker } from './components/TimeRangePicker';
 import { type AnalyticsContextValue, AnalyticsProvider } from './context/AnalyticsContext';
-import { getPreset, resolveBucketMs, type TimePresetId } from './context/timePresets';
+import {
+	type CustomRange,
+	DEFAULT_PRESET_ID,
+	getPreset,
+	resolveBucketMs,
+	type TimePresetId,
+} from './context/timePresets';
 import { type AnalyticsCapability, useAnalyticsCapability } from './hooks/useAnalyticsCapability';
 import { DatabaseTab } from './tabs/DatabaseTab';
 import { HealthTab } from './tabs/HealthTab';
@@ -113,9 +128,22 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 	// truth (statusSearch.ts) instead of hand-rolled casts.
 	const raw = useSearch({ strict: false });
 	// `jobsRefresh` is only Jobs' own interval; every navigation here passes it through unchanged.
-	const search = validateStatusSearch(raw as Record<string, unknown>);
-	const { tab, range: presetId, bucket, refresh: refreshMs, jobsRefresh } = search;
-	const bucketMs = resolveBucketMs(presetId, bucket);
+	const search = useMemo(() => validateStatusSearch(raw as Record<string, unknown>), [raw]);
+	const { tab, range, start, end, bucket } = search;
+	const customRange = customRangeOf(search);
+	const bucketMs = resolveBucketMs(bucketChoicesOf(search), bucket);
+	// A custom range is a fixed piece of history: nothing may move it on a timer.
+	const refreshMs = customRange ? 0 : search.refresh;
+
+	// Where "Back to …" leads from a custom range. A link opened straight onto one has no preset to
+	// remember, so it leads to the default.
+	const [lastPreset, setLastPreset] = useState<{ id: TimePresetId; bucket: number }>({
+		id: DEFAULT_PRESET_ID,
+		bucket: 0,
+	});
+	if (range !== CUSTOM_RANGE && (range !== lastPreset.id || bucket !== lastPreset.bucket)) {
+		setLastPreset({ id: range, bucket });
+	}
 
 	// The analytics window is a fixed [start, end] snapshot baked into every
 	// panel's query key, so "refresh" means sliding the window forward to a
@@ -163,23 +191,26 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		};
 	}, [refreshMs, refresh, queryClient, tick, instanceParams.entityId]);
 
-	const updateSearch = useCallback((patch: Partial<StatusSearch>) => {
-		const next: StatusSearch = { tab, range: presetId, bucket, refresh: refreshMs, jobsRefresh, ...patch };
-		void navigate({ to: '.', search: next });
-	}, [navigate, tab, presetId, bucket, refreshMs, jobsRefresh]);
+	const updateSearch = useCallback((next: StatusSearch) => void navigate({ to: '.', search: next }), [navigate]);
 
-	// A new range starts at its own default resolution: the old pick was sized
-	// to the old window and may not be offered by the new one.
-	const updatePreset = useCallback((id: TimePresetId) => updateSearch({ range: id, bucket: 0 }), [updateSearch]);
+	const updateCustomRange = useCallback((next: CustomRange) => {
+		updateSearch(withCustomRange(search, next));
+	}, [updateSearch, search]);
+
+	// Going back from a custom range restores the resolution picked on the preset it was opened from.
+	const updatePreset = useCallback((id: TimePresetId) => {
+		const goingBack = search.range === CUSTOM_RANGE && id === lastPreset.id;
+		updateSearch(withPreset(search, id, goingBack ? lastPreset.bucket : 0));
+	}, [updateSearch, search, lastPreset]);
 
 	// The range's default is stored as 0 so it stays out of the URL.
 	const updateBucketMs = useCallback((ms: number) => {
-		updateSearch({ bucket: ms === getPreset(presetId).bucketMs ? 0 : ms });
-	}, [updateSearch, presetId]);
+		updateSearch({ ...search, bucket: ms === bucketChoicesOf(search).bucketMs ? 0 : ms });
+	}, [updateSearch, search]);
 
-	const updateTab = useCallback((id: TabId) => updateSearch({ tab: id }), [updateSearch]);
+	const updateTab = useCallback((id: TabId) => updateSearch({ ...search, tab: id }), [updateSearch, search]);
 
-	const updateRefreshMs = useCallback((ms: number) => updateSearch({ refresh: ms }), [updateSearch]);
+	const updateRefreshMs = useCallback((ms: number) => updateSearch({ ...search, refresh: ms }), [updateSearch, search]);
 
 	// When the probe fails while a chart tab is selected, land on Overview so
 	// the page opens on live data instead of an error. One-shot per failure —
@@ -197,13 +228,13 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		if (!ANALYTICS_FREE_TABS.has(tab)) {
 			void navigate({
 				to: '.',
-				search: { tab: 'overview', range: presetId, bucket, refresh: refreshMs, jobsRefresh },
+				search: { ...search, tab: 'overview' },
 				replace: true,
 			});
 		}
-	}, [capability.error, tab, navigate, presetId, bucket, refreshMs, jobsRefresh]);
+	}, [capability.error, tab, navigate, search]);
 
-	// The window snapshot lives in its own memo keyed ONLY on the preset, the
+	// The window snapshot lives in its own memo keyed ONLY on the range, the
 	// resolution and the refresh tick. Nothing else may mint a new window: it is
 	// baked into every panel's query key, so an extra dep (e.g. `tab`) would
 	// re-key every query on that dep's changes and defeat useAnalyticsRecords'
@@ -212,14 +243,27 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 	// The window carries its resolution so the pipeline folds onto the same
 	// lattice Harper bucketed to (`renderBucketMs`).
 	const timeRange = useMemo(() => {
-		const preset = getPreset(presetId);
-		const endTime = Date.now();
-		const startTime = endTime - preset.durationMs;
 		// `tick` participates in memo deps so every refresh (interval or manual)
 		// produces a fresh window even if the user did not change presets.
 		void tick;
-		return { startTime, endTime, bucketMs };
-	}, [presetId, bucketMs, tick]);
+		const now = Date.now();
+		if (range !== CUSTOM_RANGE) {
+			return { startTime: now - getPreset(range).durationMs, endTime: now, bucketMs };
+		}
+		// A custom range that has not ended yet is drawn up to now: past that there is nothing to draw, and
+		// the KPI deltas would compare the part that has passed with a whole earlier window.
+		return { startTime: start, endTime: start < now ? Math.min(end, now) : end, bucketMs };
+	}, [range, start, end, bucketMs, tick]);
+
+	// Once a custom range is drawn to its end, a new snapshot would be the same window and so the same
+	// cached queries. Reading those again picks up rows Harper stored late.
+	const refreshNow = useCallback(() => {
+		if (range === CUSTOM_RANGE && timeRange.endTime === end) {
+			void queryClient.invalidateQueries({ queryKey: [ANALYTICS_QUERY_KEY_PREFIX, instanceParams.entityId] });
+		} else {
+			refresh();
+		}
+	}, [range, end, timeRange.endTime, queryClient, instanceParams.entityId, refresh]);
 
 	const ctxValue = useMemo<AnalyticsContextValue>(() => ({
 		timeRange,
@@ -235,13 +279,15 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 	const picker = showTimePicker
 		? (
 			<TimeRangePicker
-				presetId={presetId}
+				presetId={range === CUSTOM_RANGE ? lastPreset.id : range}
 				onPresetChange={updatePreset}
+				customRange={customRange}
+				onCustomRangeChange={updateCustomRange}
 				bucketMs={bucketMs}
 				onBucketChange={updateBucketMs}
 				refreshMs={refreshMs}
 				onRefreshChange={updateRefreshMs}
-				onManualRefresh={refresh}
+				onManualRefresh={refreshNow}
 			/>
 		)
 		: null;

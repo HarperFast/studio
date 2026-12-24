@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
 	BUCKET_SIZES,
+	customBucketChoices,
 	DEFAULT_PRESET_ID,
 	DEFAULT_REFRESH_MS,
 	formatBucketLabel,
 	getPreset,
+	isCustomRange,
+	MAX_CUSTOM_RANGE_MS,
 	PANEL_POINT_TARGET,
 	REFRESH_OPTIONS,
 	renderBucketMs,
@@ -104,11 +107,11 @@ describe('timePresets', () => {
 	});
 
 	it('resolveBucketMs keeps an offered pick and falls back to the default otherwise', () => {
-		expect(resolveBucketMs('7d', 15 * MIN)).toBe(15 * MIN);
-		expect(resolveBucketMs('7d', 0)).toBe(HOUR);
-		expect(resolveBucketMs('7d', undefined)).toBe(HOUR);
+		expect(resolveBucketMs(getPreset('7d'), 15 * MIN)).toBe(15 * MIN);
+		expect(resolveBucketMs(getPreset('7d'), 0)).toBe(HOUR);
+		expect(resolveBucketMs(getPreset('7d'), undefined)).toBe(HOUR);
 		// 1 minute is a 1h choice, not a 7d one (10 080 points).
-		expect(resolveBucketMs('7d', MIN)).toBe(HOUR);
+		expect(resolveBucketMs(getPreset('7d'), MIN)).toBe(HOUR);
 	});
 
 	it("renderBucketMs prefers the window's own bucket over the default for its length", () => {
@@ -132,11 +135,24 @@ describe('timePresets', () => {
 
 	it('targetBucketMs is monotonic in the window width', () => {
 		let prev = 0;
-		for (const p of TIME_PRESETS) {
-			const cur = targetBucketMs(p.durationMs);
-			expect(cur).toBeGreaterThanOrEqual(prev);
+		for (let hours = 1; hours <= 40 * 24; hours++) {
+			const cur = targetBucketMs(hours * HOUR);
+			expect(cur, `${hours} h`).toBeGreaterThanOrEqual(prev);
 			prev = cur;
 		}
+	});
+
+	it.each([
+		// The ranges between the presets, which no preset's own default pins.
+		[2 * HOUR, MIN],
+		[3 * HOUR, MIN],
+		[4 * HOUR, 2 * MIN],
+		[12 * HOUR, 5 * MIN],
+		[2 * DAY, 15 * MIN],
+		[3 * DAY, 30 * MIN],
+		[14 * DAY, 2 * HOUR],
+	])('targetBucketMs(%i) is the finest size that keeps to the point target', (windowMs, bucketMs) => {
+		expect(targetBucketMs(windowMs)).toBe(bucketMs);
 	});
 
 	it('getPreset returns the matching preset by id', () => {
@@ -164,6 +180,48 @@ describe('timePresets', () => {
 
 	it('default refresh is at least 30s — the SRE review pushed back on a 15s default', () => {
 		expect(DEFAULT_REFRESH_MS).toBeGreaterThanOrEqual(30_000);
+	});
+});
+
+describe('custom ranges', () => {
+	const START = 1_700_000_000_000;
+	const choicesFor = (durationMs: number) => customBucketChoices({ startTime: START, endTime: START + durationMs });
+
+	it('offers a range as long as a preset what the preset offers', () => {
+		for (const { id, label, ...choices } of TIME_PRESETS) {
+			expect(choicesFor(choices.durationMs), `${id} ${label}`).toEqual(choices);
+		}
+	});
+
+	it('stays within the point limits at every length, with its default on offer', () => {
+		for (let minutes = 24; minutes <= MAX_CUSTOM_RANGE_MS / MIN; minutes += 7) {
+			const { durationMs, bucketMs, resolutions } = choicesFor(minutes * MIN);
+			expect(resolutions, `${minutes} min`).toContain(bucketMs);
+			expect(durationMs / resolutions[0], `${minutes} min`).toBeLessThanOrEqual(RESOLUTION_POINT_LIMITS.max);
+		}
+	});
+
+	it('never offers 1 minute buckets over 30 days', () => {
+		expect(choicesFor(30 * DAY).resolutions[0]).toBe(HOUR);
+	});
+
+	it('draws a range too short for any choice by the minute', () => {
+		expect(choicesFor(23 * MIN)).toEqual({ durationMs: 23 * MIN, bucketMs: MIN, resolutions: [MIN] });
+		expect(choicesFor(1).resolutions).toEqual([MIN]);
+	});
+
+	it.each([
+		['a two hour range', START, START + 2 * HOUR, true],
+		['exactly 30 days', START, START + 30 * DAY, true],
+		['more than 30 days', START, START + 30 * DAY + 1, false],
+		['an end at the start', START, START, false],
+		['an end before the start', START, START - 1, false],
+		['a start at the epoch, which Harper refuses', 0, HOUR, false],
+		['a fraction of a millisecond', START + 0.5, START + HOUR, false],
+		['a missing bound', START, Number.NaN, false],
+		['times past the last date JavaScript has', 8.64e15, 8.64e15 + 1, false],
+	])('isCustomRange: %s', (_name, startTime, endTime, expected) => {
+		expect(isCustomRange(startTime, endTime)).toBe(expected);
 	});
 });
 

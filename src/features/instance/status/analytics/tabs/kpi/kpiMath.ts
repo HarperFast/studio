@@ -97,9 +97,14 @@ const DAY = 24 * HOUR;
 
 /** Compact window-length label for the delta caption ("vs prev 6h").
  *  Whole hours up to 48h stay in hours so the 24h preset reads "24h";
- *  longer whole-day windows read in days; anything else rounds to minutes. */
+ *  longer whole-day windows read in days. A custom range can be any length:
+ *  under two hours it reads in minutes, then as its two largest units. */
 export function formatWindowLabel(durationMs: number): string {
 	if (durationMs % HOUR === 0 && durationMs <= 48 * HOUR) { return `${durationMs / HOUR}h`; }
 	if (durationMs % DAY === 0) { return `${durationMs / DAY}d`; }
-	return `${Math.max(1, Math.round(durationMs / MIN))}m`;
+	const minutes = Math.max(1, Math.round(durationMs / MIN));
+	if (minutes < 120) { return `${minutes}m`; }
+	if (durationMs < 2 * DAY) { return `${Math.floor(minutes / 60)}h ${minutes % 60}m`; }
+	const hours = Math.round(durationMs / HOUR);
+	return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }

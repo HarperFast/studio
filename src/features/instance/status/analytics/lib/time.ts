@@ -55,10 +55,9 @@ export function formatTooltipTime(timestamp: number): string {
 	return tooltipFormatter.format(new Date(timestamp));
 }
 
+/** "Dec 22, 2:00 – 4:00 PM", or both dates when the range ends on another day. */
 export function formatTimeRange(startTime: number, endTime: number): string {
-	const start = rangeFormatter.format(new Date(startTime));
-	const end = rangeFormatter.format(new Date(endTime));
-	return `${start} – ${end}`;
+	return rangeFormatter.formatRange(startTime, endTime);
 }
 
 export function getTimezoneAbbr(): string {
