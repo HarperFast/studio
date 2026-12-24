@@ -47,10 +47,8 @@ const people = ['me', 'morgan', 'robin'].map((name) => ({
 	email: `${name}@example.com`,
 }));
 
-/** Central manager’s side: its answers and refusals follow from this. */
 let held: Record<string, string[]>;
 let stillInvited: string[];
-/** What home and the slow page wait for. */
 let slowGate: Promise<void>;
 
 const inOtherOrg = { admin: ['usr-me'], developer: ['usr-morgan'], support: [] };
@@ -229,6 +227,16 @@ function holdAccountReads() {
 	return () => act(async () => resolve());
 }
 
+function holdListRead() {
+	const { promise, resolve } = deferred();
+	const early = listAnswer();
+	get.mockImplementationOnce(async () => {
+		await promise;
+		return early;
+	});
+	return () => act(async () => resolve());
+}
+
 async function startRemoval() {
 	const release = holdUnlink();
 	await openMember('morgan');
@@ -362,21 +370,14 @@ describe('a role’s checkbox', () => {
 	it('ignores a list read before the save, without closing the dialog of someone between two roles', async () => {
 		const { client } = await renderAt();
 		await openMember('morgan');
-		const answer = deferred();
-		const early = listAnswer();
-		get.mockImplementationOnce(async () => {
-			await answer.promise;
-			return early;
-		});
+		const answerEarlyRead = holdListRead();
 		void client.refetchQueries({ queryKey: ['org-1', 'roles'] });
 
 		await click(box('developer'));
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role removed successfully'));
-		await act(async () => {
-			await pause();
-			answer.resolve();
-			await pause();
-		});
+		await act(pause);
+		await answerEarlyRead();
+		await act(pause);
 
 		expect(box('developer').checked).toBe(false);
 	});
@@ -393,7 +394,23 @@ describe('a role’s checkbox', () => {
 		await waitFor(() => expect(screen.getByRole('row', { name: /morgan/ }).textContent).toContain('support'));
 	});
 
-	// Studio answers a refused cancellation by reading the list again, and drops the roles of someone still invited.
+	it('has its change in the list when you come back, even if an older list is still on its way', async () => {
+		const { client, router, go } = await renderAt();
+		await openMember('morgan');
+		const save = holdSave();
+		await click(box('support'));
+		const answerEarlyRead = holdListRead();
+		void client.refetchQueries({ queryKey: ['org-1', 'roles'] });
+		await goBack(router);
+		await go('/org-1/roles');
+		await save();
+		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
+		await go('/org-1/users');
+		await answerEarlyRead();
+
+		await waitFor(() => expect(screen.getByRole('row', { name: /morgan/ }).textContent).toContain('support'));
+	});
+
 	it('leaves alone someone who has just accepted, when it saves while their invitation is being cancelled', async () => {
 		inviteRobin();
 		const { router } = await renderAt();
@@ -402,17 +419,13 @@ describe('a role’s checkbox', () => {
 		await openMember('morgan');
 		stillInvited = [];
 		const reads = listReads();
-		const answer = deferred();
-		get.mockImplementationOnce(async () => {
-			await answer.promise;
-			return listAnswer();
-		});
+		const answerRead = holdListRead();
 		await answerCancellation(403);
 		await waitFor(() => expect(listReads()).toBe(reads + 1));
 
 		await click(box('support'));
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
-		await act(async () => answer.resolve());
+		await answerRead();
 
 		await waitFor(() => expect(toast.info).toHaveBeenCalledWith(expect.stringMatching(/^The invitation to robin/)));
 		expect(holds('robin')).toEqual(['developer']);
@@ -424,18 +437,13 @@ describe('a role’s checkbox', () => {
 		const answerCancellation = await startCancellingRobinsInvitation();
 		await goBack(router);
 		await openMember('morgan');
-		const answer = deferred();
-		const early = listAnswer();
-		get.mockImplementationOnce(async () => {
-			await answer.promise;
-			return early;
-		});
+		const answerRead = holdListRead();
 		await answerCancellation(403);
 		await click(box('support'));
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
-		// Held, or the next list would put the box right again.
-		get.mockImplementationOnce(() => new Promise(() => undefined));
-		await act(async () => answer.resolve());
+		// Or the next list would put the box right again.
+		holdListRead();
+		await answerRead();
 
 		await waitFor(() => expect(holds('robin')).toEqual([]));
 		await act(pause);
@@ -520,18 +528,31 @@ describe('a removal that finishes after you have moved on', () => {
 		expect(at()).toBe('/org-1/slow');
 	});
 
+	it('is not undone by a list read before it, after you have left the page', async () => {
+		inviteRobin();
+		const { client, router, go } = await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		const answerEarlyRead = holdListRead();
+		void client.refetchQueries({ queryKey: ['org-1', 'roles'] });
+		await goBack(router);
+		await go('/org-1/roles');
+		await answerCancellation();
+		await answerEarlyRead();
+		holdListRead();
+		await go('/org-1/users');
+
+		expect(await screen.findByRole('cell', { name: 'morgan@example.com' })).toBeTruthy();
+		expect(screen.queryByRole('cell', { name: 'robin@example.com' })).toBeNull();
+	});
+
 	it('removes nothing in the name of someone else who has signed in', async () => {
 		inviteRobin();
 		await renderAt();
 		const answerCancellation = await startCancellingRobinsInvitation();
-		const answer = deferred();
-		get.mockImplementationOnce(async () => {
-			await answer.promise;
-			return listAnswer();
-		});
+		const answerRead = holdListRead();
 		await answerCancellation(403);
 		await switchTo('morgan');
-		await act(async () => answer.resolve());
+		await answerRead();
 
 		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t cancel/)));
 		expect(holds('robin')).toEqual(['developer']);
@@ -558,7 +579,6 @@ describe('leaving the organization', () => {
 		expect(at()).toBe('/');
 		expect(listReads()).toBe(reads);
 		expect(toast.error).not.toHaveBeenCalled();
-		// Back would otherwise show the organization from memory.
 		await waitFor(() => expect(client.getQueryState(['org-1', 'roles'])).toBeUndefined());
 	});
 
@@ -697,7 +717,7 @@ describe('leaving the organization', () => {
 		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
 	});
 
-	it('changes nothing for someone else who signs in while home loads', async () => {
+	it.each(['robin', 'me'])('changes nothing for whoever signs in while home loads: %s', async (name) => {
 		const { client } = await renderAt();
 		await client.fetchQuery(getCurrentUserQueryOptions());
 		const gate = deferred();
@@ -705,7 +725,8 @@ describe('leaving the organization', () => {
 		await openMember('me');
 		await leave();
 		await waitFor(left);
-		await switchTo('robin');
+		held.admin = ['usr-me', 'usr-robin'];
+		await switchTo(name);
 		const release = holdAccountReads();
 		await act(async () => gate.resolve());
 

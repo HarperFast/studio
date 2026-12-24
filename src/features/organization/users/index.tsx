@@ -69,14 +69,12 @@ export function OrgConfigUsersIndex() {
 		setIsAddModalOpen(true);
 	}, [setIsAddModalOpen]);
 	// Not `refetch`: a late call would read whichever organization the page shows by then, or one you've left since.
-	const refreshList = useCallback(
-		() =>
-			void queryClient.invalidateQueries({
-				queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey,
-				exact: true,
-			}),
-		[organizationId, queryClient],
-	);
+	const refreshList = useCallback(() => {
+		const list = { queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey, exact: true };
+		// With the page closed, a read already on its way would otherwise finish, and its older list count as the new one.
+		void queryClient.cancelQueries(list);
+		void queryClient.invalidateQueries(list);
+	}, [organizationId, queryClient]);
 	const onUsedAdded = useCallback(() => {
 		refreshList();
 		setIsAddModalOpen(false);
@@ -102,11 +100,11 @@ export function OrgConfigUsersIndex() {
 
 	const onLeft = useCallback(async () => {
 		// You may have signed out by now, and someone else in. To them it's a removal like any other.
-		const isStillYou = () => authStore.getHeldAppUser() === orgUserId;
-		if (!isStillYou()) {
+		if (authStore.getHeldAppUser() !== orgUserId) {
 			onUserUpdated();
 			return;
 		}
+		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
 		const withoutThisOne = ({ [organizationId]: _left, ...roles }: User['roles'] = {}) => roles;
 		for (const queryKey of [[organizationId], currentUserQueryKey]) {
 			void queryClient.cancelQueries({ queryKey });
@@ -126,7 +124,7 @@ export function OrgConfigUsersIndex() {
 				});
 			});
 		}
-		if (!isStillYou()) {
+		if (authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration) {
 			return;
 		}
 		// Or Back would show the organization from memory.

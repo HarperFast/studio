@@ -55,7 +55,10 @@ export function OrgUserRoleCheckbox({
 		}
 		// A list already on its way may have missed this change.
 		const list = { queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey, exact: true };
-		void (isMounted.current ? queryClient.cancelQueries(list) : queryClient.invalidateQueries(list));
+		void queryClient.cancelQueries(list);
+		if (!isMounted.current) {
+			void queryClient.invalidateQueries(list);
+		}
 		setChange({ checked, savedAt: Date.now() });
 		setChangesMade(true);
 		toast.success(checked ? 'Role added successfully' : 'Role removed successfully');
