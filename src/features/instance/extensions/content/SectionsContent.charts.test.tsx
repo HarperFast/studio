@@ -65,7 +65,7 @@ describe('SectionsContent charts, drawn', { timeout: 30_000 }, () => {
 		['a stack', { ...connections, style: 'stacked-area', format: 'percent' }],
 	])('draws %s from records it reads, leaving out those it cannot place', async (_label, section) => {
 		renderChart(section);
-		// Recharts loads with the first chart, which can take over a second on a busy machine.
+		// The first chart, which loads Recharts, can take over a second on a busy machine.
 		const chart = { name: 'Connections: Live, iOS over time' };
 		expect(await screen.findByRole('img', chart, { timeout: 10_000 })).toBeTruthy();
 		await waitFor(() => {

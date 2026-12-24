@@ -286,10 +286,14 @@ class ThreadWorker extends EventTarget {
 
 describe('BoundedMarkdownParser in a thread', () => {
 	const repeat = (text: string, times: number) => text.repeat(times);
-	let worker: ThreadWorker | undefined;
-	const create = () => (worker = new ThreadWorker()) as unknown as Worker;
+	const threads: ThreadWorker[] = [];
+	const create = () => {
+		const thread = new ThreadWorker();
+		threads.push(thread);
+		return thread as unknown as Worker;
+	};
 	const parser = new BoundedMarkdownParser({ create, failed });
-	afterAll(() => worker?.terminate());
+	afterAll(() => Promise.all(threads.map((thread) => thread.terminate())));
 
 	/** Reads a body, noting the longest this thread went without running a timer meanwhile. */
 	async function parseWatching(markdown: string) {

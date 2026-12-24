@@ -275,7 +275,7 @@ describe('ConfigBackupsIndex on a cluster', () => {
 		await act(() => vi.advanceTimersByTimeAsync(1_500));
 		await waitFor(
 			() => expect(nodeCard('alpha').getByText("Backed up 'analytics' as backup 2.")).toBeTruthy(),
-			{ timeout: 4_000 },
+			{ timeout: 2_500 },
 		);
 		expect(toast.success).toHaveBeenCalledWith("Backed up 'analytics' on alpha as backup 2");
 		// The job is only in that node's hdb_job, so only that node is asked about it.
@@ -383,7 +383,7 @@ describe('ConfigBackupsIndex on a cluster', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Take backup' }));
 		await waitFor(() => expect(reads).toBe(1));
 		await act(() => vi.advanceTimersByTimeAsync(1_500));
-		await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2), { timeout: 4_000 });
+		await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2), { timeout: 2_500 });
 		await act(async () => {});
 		expect(nodeCard('alpha').queryByText(/can't find job/)).toBeNull();
 		expect(nodeCard('alpha').getByText(/Backing up 'analytics'… started/)).toBeTruthy();

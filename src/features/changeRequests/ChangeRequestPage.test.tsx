@@ -221,7 +221,7 @@ describe('approving', () => {
 		cm.failNext('GET', `/Cluster/${NEW_CLUSTER_ID}`, { status: 403 });
 
 		await act(() => vi.advanceTimersByTimeAsync(2_000));
-		await waitFor(() => expect(clusterReads()).toBe(2), { timeout: 4_000 });
+		await waitFor(() => expect(clusterReads()).toBe(2), { timeout: 2_000 });
 		await act(() => vi.advanceTimersByTimeAsync(50));
 		expect(state.toastError).not.toHaveBeenCalled();
 	});
@@ -296,7 +296,7 @@ describe('approving', () => {
 		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'APPLIED';
 		cm.requests.get(CHANGE_REQUEST_ID)!.result = { clusterId: NEW_CLUSTER_ID };
 		await act(() => vi.advanceTimersByTimeAsync(2_000));
-		await screen.findByRole('heading', { name: 'Your cluster is being created' });
+		await screen.findByRole('heading', { name: 'Your cluster is being created' }, { timeout: 2_000 });
 	});
 
 	it('shows why the change failed when central-manager could not apply it', async () => {

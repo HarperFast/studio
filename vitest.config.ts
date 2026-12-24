@@ -2,16 +2,15 @@
 import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
-// These cannot take turns in a shared worker, where each file runs in a VM context.
 const OWN_WORKER_FILES = [
-	// Replace `location`, which fails there with "Cannot redefine property: location".
+	// Replace `location`, which fails in a VM context with "Cannot redefine property: location".
 	'src/features/auth/CheckOAuth.test.tsx',
 	'src/features/auth/VerifyEmail.test.tsx',
 	'src/features/auth/hooks/useCloudSignIn.test.tsx',
 	'src/router/__tests__/signedInSignInRedirect.test.ts',
-	// Loads Tailwind, which calls the `registerHooks` that Vitest blocks there.
+	// Loads Tailwind, which calls the `registerHooks` that Vitest blocks in a VM context.
 	'vite.config.test.ts',
-	// Look up globals millions of times, which is slow enough there to run into the test timeout.
+	// Look up globals millions of times, which is slow enough in a VM context to run into the test timeout.
 	'src/features/instance/databases/modals/recordLiteral.test.ts',
 	'src/features/instance/extensions/content/markdownParse.test.ts',
 ];
@@ -23,7 +22,7 @@ export default defineConfig({
 	test: {
 		environment: 'node',
 		// Files take turns in long-lived workers, so jsdom loads once per worker instead of once per file. Each
-		// file still gets its own globals and modules, which vi.mock relies on.
+		// file runs in its own VM context, with its own globals and modules, which vi.mock relies on.
 		// Keep `include` out of the root config: projects add to it, so `own-worker` would run every file.
 		projects: [
 			{ extends: true, test: { name: 'vm', pool: 'vmForks', exclude: OWN_WORKER_FILES } },

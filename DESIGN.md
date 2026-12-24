@@ -286,7 +286,9 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
   it hasn't stubbed with `vi.stubGlobal('WebSocket', …)` (HarperFast/studio#1689).
 - **Unit test files take turns in the same workers.** Each file gets its own globals and modules, but
   `process`, Node's modules and classes, and happy-dom's classes are shared, and a node test's timers
-  keep running, so a test undoes what it does to them
-  ([`vmContextGlobals.ts`](src/testSetup/vmContextGlobals.ts) undoes only `vi.stubEnv`).
+  keep running, so a test undoes what it does to them. What Node makes, such as a `structuredClone`
+  copy, is not `instanceof` the file's own `Map` or `Object`.
+  [`vmContextGlobals.ts`](src/testSetup/vmContextGlobals.ts) undoes `vi.stubEnv` and lets Node's errors
+  pass `instanceof Error`, nothing more.
 
 - [`src/features/search/DESIGN.md`](src/features/search/DESIGN.md) — global search loading, shared-query ownership, session isolation, and shortcut behavior.
