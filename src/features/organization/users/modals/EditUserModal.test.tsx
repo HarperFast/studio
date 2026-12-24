@@ -108,6 +108,7 @@ async function renderModal(data: SchemaUser) {
 					closeModal={closeModal}
 					data={data}
 					isModalOpen
+					onLeft={vi.fn()}
 					onUserUpdated={onUserUpdated}
 					orgUserCount={3}
 					orgAdminCount={1}

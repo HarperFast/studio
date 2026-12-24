@@ -31,6 +31,7 @@ import {
 } from '@/features/organization/mutations/addUserToOrganizationRole';
 import { useInviteUserToOrganizationRole } from '@/features/organization/mutations/inviteUserToOrganizationRole';
 import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
+import { isForbiddenError } from '@/react-query/pollUnlessForbidden';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
@@ -53,8 +54,9 @@ export function AddUserModal({
 	const { organizationId }: { organizationId: string } = useParams({ strict: false });
 	const { data: orgRoles, isLoading: isRolesLoading } = useQuery({
 		...getOrganizationRolesQueryOptions(organizationId),
-		// Keep the previous useSuspenseQuery behavior of surfacing fetch errors to the ErrorBoundary.
-		throwOnError: true,
+		// This dialog is on the Users page even while closed, so throwing here replaces the whole page. That's right with no
+		// list yet, or once you may no longer read it, but not for a refresh that fails.
+		throwOnError: (error, query) => query.state.data === undefined || isForbiddenError(error),
 	});
 	const [shouldInvite, setShouldInvite] = useState(false);
 

@@ -27,6 +27,7 @@ export function EditUserModal({
 	closeModal,
 	data,
 	isModalOpen,
+	onLeft,
 	onUserUpdated,
 	orgUserCount,
 	orgAdminCount,
@@ -34,6 +35,7 @@ export function EditUserModal({
 	closeModal: () => void;
 	data: SchemaUser;
 	isModalOpen: boolean;
+	onLeft: () => void;
 	onUserUpdated: () => void;
 	orgUserCount: number;
 	orgAdminCount: number;
@@ -115,10 +117,14 @@ export function EditUserModal({
 					: `${data.email} was removed from the organization.`,
 			);
 		}
+		if (isSelf && failures.length === 0) {
+			onLeft();
+			return;
+		}
 		// Refetch either way so the list reflects whatever actually changed, then close.
 		setIsRemoving(false);
 		onUserUpdated();
-	}, [unlinkOrgRoles, data.roles, data.email, isSelf, onUserUpdated]);
+	}, [unlinkOrgRoles, data.roles, data.email, isSelf, onLeft, onUserUpdated]);
 
 	// Not `unlinkOrgRoles`: that leaves the PENDING user holding the email's account claim, so a later
 	// sign-up with the address would still resolve to this invitation.
@@ -165,8 +171,7 @@ export function EditUserModal({
 	}, [cancelUserInvite, rolesStillPendingHere, unlinkOrgRoles, dropFromMemberList, data.id, data.email, onUserUpdated]);
 
 	return (
-		// Not dismissable mid-removal: the latch above would go with it, and the removal's closing navigation
-		// could then shut another user's dialog.
+		// Not dismissable mid-removal: the latch above would go with it.
 		<Dialog onOpenChange={isRemoving ? undefined : changesMade ? onUserUpdated : closeModal} open={isModalOpen}>
 			<DialogContent resizable>
 				<DialogHeader>
@@ -250,7 +255,7 @@ function EditUserRolesList({
 	canRemove: boolean;
 	setChangesMade: (value: boolean) => void;
 }) {
-	const { data: orgRoles } = useSuspenseQuery(getOrganizationRolesQueryOptions(organizationId));
+	const { data: orgRoles, dataUpdatedAt } = useSuspenseQuery(getOrganizationRolesQueryOptions(organizationId));
 	const selectedRoles = useMemo(() => data.roles ? keyBy(data.roles, 'id') : {}, [data]);
 
 	return (
@@ -261,7 +266,9 @@ function EditUserRolesList({
 					readOnly={!update}
 					canRemove={canRemove}
 					data={data}
+					organizationId={organizationId}
 					orgRole={orgRole}
+					rolesReadAt={dataUpdatedAt}
 					selectedRoles={selectedRoles}
 					setChangesMade={setChangesMade}
 				/>

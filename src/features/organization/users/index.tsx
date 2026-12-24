@@ -2,6 +2,7 @@ import { Loading } from '@/components/Loading';
 import { SimpleBrowseDataTable } from '@/components/SimpleBrowseDataTable';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { Button } from '@/components/ui/button';
+import { currentUserQueryKey, getCurrentUserQueryOptions } from '@/features/auth/queries/getCurrentUser';
 import { OrgPageLayout } from '@/features/organization/components/OrgPageLayout';
 import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
 import { dataTableColumns } from '@/features/organization/users/constants/tableDefinition';
@@ -12,14 +13,21 @@ import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
 import { SchemaUser } from '@/integrations/api/api.gen';
 import { Row } from '@/lib/table';
-import { useSuspenseQuery } from '@tanstack/react-query';
-import { useNavigate, useParams } from '@tanstack/react-router';
+import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { PlusIcon, RefreshCwIcon } from 'lucide-react';
 import { Suspense, useCallback, useMemo, useState } from 'react';
 
+interface UsersPageParams {
+	organizationId: string;
+	orgUserId?: string;
+}
+
 export function OrgConfigUsersIndex() {
 	const navigate = useNavigate();
-	const { organizationId, orgUserId }: { organizationId: string; orgUserId?: string } = useParams({ strict: false });
+	const router = useRouter();
+	const queryClient = useQueryClient();
+	const { organizationId, orgUserId }: UsersPageParams = useParams({ strict: false });
 	const { update } = useOrganizationRolePermissions(organizationId);
 	const {
 		data: organizationRoles,
@@ -32,12 +40,10 @@ export function OrgConfigUsersIndex() {
 
 	const selectedUser = useMemo(() => cloudUsers?.find((user) => user.id === orgUserId), [cloudUsers, orgUserId]);
 
-	const onSelectUser = useCallback(
-		(newUserId: string | undefined) => {
-			const parts = [orgUserId ? '..' : '', newUserId].filter(Boolean);
-			void navigate({ to: parts.join('/') });
-		},
-		[orgUserId, navigate],
+	// Where Studio is, or is on its way to: an answer can arrive after you've gone somewhere else.
+	const currentParams = useCallback(
+		(): Partial<UsersPageParams> => router.matchRoutes(router.state.location).at(-1)?.params ?? {},
+		[router],
 	);
 
 	const isEditModalOpen = !!orgUserId && !!selectedUser;
@@ -67,18 +73,38 @@ export function OrgConfigUsersIndex() {
 
 	const onRowClick = useCallback(
 		(rowData: Row<SchemaUser>) => {
-			onSelectUser(rowData.original.id);
+			void navigate({ to: `/${organizationId}/users/${rowData.original.id}` });
 		},
-		[onSelectUser],
+		[navigate, organizationId],
 	);
 	const closeEditModal = useCallback(() => {
-		onSelectUser(undefined);
-	}, [onSelectUser]);
+		const current = currentParams();
+		if (current.organizationId === organizationId && current.orgUserId === orgUserId) {
+			void navigate({ to: `/${organizationId}/users` });
+		}
+	}, [currentParams, navigate, organizationId, orgUserId]);
 
 	const onUserUpdated = useCallback(() => {
 		void refetch();
-		onSelectUser(undefined);
-	}, [onSelectUser, refetch]);
+		closeEditModal();
+	}, [closeEditModal, refetch]);
+
+	// Nothing here may be read any more, so this goes home instead of refreshing a list that would be refused.
+	const onLeft = useCallback(async () => {
+		await Promise.all(
+			[[organizationId], currentUserQueryKey].map((queryKey) => queryClient.cancelQueries({ queryKey })),
+		);
+		queryClient.setQueryData(getCurrentUserQueryOptions().queryKey, (user) => {
+			const { [organizationId]: _left, ...roles } = user?.roles ?? {};
+			return user && { ...user, roles };
+		});
+		if (currentParams().organizationId === organizationId) {
+			await navigate({ to: '/' });
+		}
+		// Only now that nothing shows them, or they would be read again.
+		queryClient.removeQueries({ queryKey: [organizationId] });
+		void queryClient.prefetchQuery(getCurrentUserQueryOptions());
+	}, [currentParams, navigate, organizationId, queryClient]);
 
 	const onRefreshClick = useRefreshClick(refetch);
 
@@ -125,9 +151,11 @@ export function OrgConfigUsersIndex() {
 					)}
 					{isEditModalOpen && (
 						<EditUserModal
+							key={selectedUser.id}
 							closeModal={closeEditModal}
 							data={selectedUser}
 							isModalOpen={isEditModalOpen}
+							onLeft={onLeft}
 							onUserUpdated={onUserUpdated}
 							orgUserCount={cloudUsers.length}
 							orgAdminCount={orgAdminCount}
