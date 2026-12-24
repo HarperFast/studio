@@ -744,14 +744,18 @@ describe('a delete', () => {
 		await listed();
 	});
 
-	it('of an application moves the keyboard focus to the first row', async () => {
-		seed({ 'app/a.js': 'saved a' });
+	it('of an application moves the keyboard focus to the first row, and the reloaded tree leaves it there', async () => {
+		seed({ 'app/a.js': 'saved a', 'other/b.js': 'saved b' });
 		renderEditor();
 		await open('app');
+		const listed = hold('get_components', 'undefined');
 
 		fireEvent.click(await askToDelete('Delete Application', 'app'));
-
 		await waitFor(() => expect(focusedRow()).toBe('newApplication'));
+
+		await listed();
+		await waitFor(() => expect(view.entryExists('app')).toBe(false));
+		expect(focusedRow()).toBe('newApplication');
 	});
 
 	it('takes the directory that was just added, even in a folder that was collapsed', async () => {

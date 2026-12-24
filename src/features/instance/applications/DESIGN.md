@@ -70,7 +70,7 @@ focus and the selection, and could turn a question about a file into one about i
 covers the selection, a rename or move replaces the paths that were selected and adds none.
 
 The same paths can exist on another instance. So the dialog closes when the page moves to one, and what finishes after
-that can't touch the focus or the selection there: the setters belong to the instance they were made for
+that can't change the focused row or the selection there: the setters belong to the instance they were made for
 (`useInstanceSessionStorage`).
 
 A row that gets the keyboard focus becomes the focused row. So a modal that closes sends `FocusFileTree` with the row it
