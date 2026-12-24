@@ -164,8 +164,12 @@ test('Enable CORS adds Studio to the origins an instance allows, and keeps the o
 		await expect(blocked).toBeHidden({ timeout: 1_000 });
 	}).toPass();
 	await expect(page.getByRole('heading', { name: 'Harper HTTP REST interface' })).toBeVisible();
-	expect(sent(operations, 'set_configuration', 'restart_service')).toEqual([
-		{ operation: 'set_configuration', http_corsAccessList: ['https://shop.example.test', studio] },
-		{ operation: 'restart_service', service: 'http', replicated: false },
-	]);
+	const [save, ...restarts] = sent(operations, 'set_configuration', 'restart_service');
+	// CORS is on already, so the save may leave `http_cors` out.
+	expect({ http_cors: true, ...save }).toEqual({
+		operation: 'set_configuration',
+		http_cors: true,
+		http_corsAccessList: ['https://shop.example.test', studio],
+	});
+	expect(restarts).toEqual([{ operation: 'restart_service', service: 'http', replicated: false }]);
 });
