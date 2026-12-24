@@ -28,8 +28,8 @@ function patch(owner: object, name: string, descriptor: PropertyDescriptor) {
 // skips this hook for a file that fails to load or has no test to run, so those leave nothing behind either.
 if (typeof globalThis.Element !== 'undefined') {
 	aroundAll(async (runSuite) => {
-		patchSizes();
 		try {
+			patchSizes();
 			await runSuite();
 		} finally {
 			undo.forEach((restore) => restore());
