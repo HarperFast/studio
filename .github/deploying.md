@@ -18,8 +18,8 @@ Four workflows own the deploy path, plus three composite actions. (`verify-pr.ya
 
 - **`.github/actions/studio-verify`** — install, test, lint, optionally build. **Takes no
   credentials, by design.**
-- **`.github/actions/studio-deploy`** — release, version, build, sourcemap upload, staging the
-  component, deploy. Every credentialed step lives here. Assumes verify installed first.
+- **`.github/actions/studio-deploy`** — release, version, build, sourcemap upload, compression,
+  staging the component, deploy. Every credentialed step lives here. Assumes verify installed first.
 - **`.github/actions/studio-e2e`** — after a deploy, wait until the environment serves the new
   build, then run `e2e/` against it. Takes e2e test-account credentials, never deploy ones — see
   [Post-deploy e2e](#post-deploy-e2e).
@@ -56,8 +56,9 @@ does: a preview's JavaScript runs with its visitor's dev CM session.
 central manager, and without `VITE_TELEMETRY_ENABLED`, so it reports nothing to Datadog or GTM. It
 uploads `web/` as an artifact. `preview.yaml` runs from `stage`, waits for that build, writes its
 own `config.yaml` serving `web/` with Harper's static plugin, and deploys the result as `hdbms-pr-<N>`.
-The deploy template is not used, so a template change is not exercised by its PR's preview, and an
-unknown path gets Harper's plain 404 rather than Studio's page. When the build fails, takes over 30
+The deploy template is not used, so a template change is not exercised by its PR's preview, an
+unknown path gets Harper's plain 404 rather than Studio's page, and nothing is compressed: Harper's
+static plugin doesn't look for compressed copies (HarperFast/harper#5543). When the build fails, takes over 30
 minutes, or doesn't start within 10, the deploy job fails; re-run it once a build of that commit
 succeeds.
 
@@ -156,11 +157,38 @@ Two consequences:
   fastify major, Studio works or 404s depending on which node the load balancer picks. Move the
   range at the boundary of such a rollout, not during one.
 
+## Compressed copies
+
+`studio-deploy` writes a Brotli (`.br`) and a gzip (`.gz`) copy next to every file of 1 KB or more
+that isn't in an already compressed format, and the template's static server (`preCompressed`) sends
+whichever copy the browser accepts. A file without copies goes out as it is.
+
+A copy is sent _instead of_ its file, so a stale one would serve another build's code and a missing one
+would go unnoticed. `precompress.ts check deploy/web` therefore runs on the folder that ships, right
+before it ships, and fails the deploy unless every copy is there and decodes to exactly its file. Keep
+it the last step before the deploy: `src/lib/workflowPrivilege.test.ts` pins the order.
+
+To see whether an environment sends them:
+
+```bash
+curl -sI -H 'accept-encoding: br' https://dev.studio.harperfabric.com/ | grep -i content-encoding
+```
+
+No `content-encoding: br` means the CM has not restarted since the template that sends the copies
+reached it — see the next section.
+
 ## The manual restart
 
 Exposed on every environment's **Run workflow** button, and only there: **Restart the component
 after deploying** — off by default. This replaced three `… with Restart` workflows, now deleted,
 that differed only in `restart=`.
+
+**Turn it on once per environment after a change to `deploy-template/` reaches it.** Harper loads the
+template when a worker starts, while `web/` is read from disk on every request. So a push puts the new
+`static.js` on disk, serves the new bundle through the old one, and leaves the new one to load at some
+later, unrelated restart. Until then the two run mixed, and so do a rollback and the template it
+replaced, so a template change has to work with the bundles on either side of it. The restart replaces
+the CM's HTTP workers on every node, and those workers also serve its API.
 
 `inputs.*` is empty for anything but a manual run, and an empty value _overrides_ an action
 input's declared default rather than falling back to it — so the callers default it themselves

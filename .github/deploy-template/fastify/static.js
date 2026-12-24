@@ -22,6 +22,10 @@ const appleAppSiteAssociation = JSON.stringify({
 	webcredentials: { apps: [iosAppId] },
 });
 
+// The deploy puts these next to the files they are copies of, for `preCompressed` to choose from. Requested by
+// name, one would go out as compressed bytes with no `content-encoding`.
+const isCompressedCopy = (path) => /\.(?:br|gz)$/i.test(path);
+
 async function isFile(path) {
 	try {
 		return (await stat(path)).isFile();
@@ -41,7 +45,7 @@ export default async (fastify) => {
 	// `serve: false` decorates `reply.sendFile` without registering routes. Routing must not be a
 	// snapshot of the files present at boot: deploys land a new `web/` with `restart=false`, so a
 	// per-file route table 404s every newly hashed bundle until something restarts the component.
-	fastify.register(fastifyStatic, { root, serve: false });
+	fastify.register(fastifyStatic, { root, serve: false, preCompressed: true });
 
 	// A route rather than a file: `@fastify/static` ignores dotfile paths, and Apple needs JSON with no extension.
 	fastify.get('/.well-known/apple-app-site-association', function(req, reply) {
@@ -56,7 +60,8 @@ export default async (fastify) => {
 	fastify.get('/*', async function(req, reply) {
 		const relative = req.params['*'] ?? '';
 		const absolute = resolve(root, relative);
-		if ((absolute === root || absolute.startsWith(root + sep)) && await isFile(absolute)) {
+		const contained = absolute === root || absolute.startsWith(root + sep);
+		if (contained && !isCompressedCopy(relative) && await isFile(absolute)) {
 			return relative.endsWith('.html')
 				? sendDocument(reply, relative, relative === 'index.html' ? '1m' : 0)
 				: reply.sendFile(relative, { maxAge: '30d', immutable: true });
