@@ -17,10 +17,9 @@ const baseURL = (process.env.PLAYWRIGHT_BASE_URL ?? 'https://dev.studio.harperfa
 	.replace(/\/$/, '');
 const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(baseURL);
 
-// Deployed builds report to Datadog RUM, which would count every test as a user session. This is the
-// intake host for the `site` in src/integrations/datadog/datadog.ts; keep the two in step.
-// Chromium ignores these rules for proxied requests, so a PLAYWRIGHT_PROXY must refuse the host itself.
-const blockRum = '--host-resolver-rules=MAP browser-intake-datadoghq.com ~NOTFOUND';
+// Deployed builds report to Datadog RUM, which would count every test as a user session.
+const rumHosts = ['browser-intake-datadoghq.com', '*.browser-intake-datadoghq.com'];
+const blockRum = `--host-resolver-rules=${rumHosts.map((host) => `MAP ${host} ~NOTFOUND`).join(', ')}`;
 
 export default defineConfig({
 	testDir: './tests',
@@ -59,9 +58,10 @@ export default defineConfig({
 		// is set (the PR-lane sandbox sets it). Never set it for local/CI runs.
 		launchOptions: { args: process.env.PLAYWRIGHT_NO_SANDBOX ? [blockRum, '--no-sandbox'] : [blockRum] },
 		// Route the browser through the sandbox's egress proxy so its requests obey the same
-		// allowlist (only the backend). localhost (the served build) bypasses the proxy.
+		// allowlist (only the backend). localhost (the served build) bypasses the proxy, and so do the
+		// RUM hosts: a proxy resolves names itself, so `blockRum` only applies to direct requests.
 		proxy: process.env.PLAYWRIGHT_PROXY
-			? { server: process.env.PLAYWRIGHT_PROXY, bypass: 'localhost,127.0.0.1' }
+			? { server: process.env.PLAYWRIGHT_PROXY, bypass: ['localhost', '127.0.0.1', ...rumHosts].join(',') }
 			: undefined,
 		// Force a single theme so screenshot baselines are stable regardless of the
 		// runner's OS appearance. (Confirm the app honors this vs. a stored theme —

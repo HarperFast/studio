@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test';
 
-test('the browser cannot reach the Datadog RUM intake', async ({ page }) => {
-	await page.goto('/');
+for (const host of ['browser-intake-datadoghq.com', 'quota.browser-intake-datadoghq.com']) {
+	test(`the browser cannot resolve ${host}`, async ({ page }) => {
+		await page.goto('/');
+		const failed = page.waitForEvent('requestfailed', (request) => new URL(request.url()).host === host);
 
-	const outcome = await page.evaluate(() =>
-		fetch('https://browser-intake-datadoghq.com/', { mode: 'no-cors' }).then(() => 'reached', () => 'blocked')
-	);
+		await page.evaluate(
+			(url) => fetch(url, { mode: 'no-cors' }).then(() => {}, () => {}),
+			`https://${host}/`,
+		);
 
-	expect(outcome).toBe('blocked');
-});
+		expect((await failed).failure()?.errorText).toBe('net::ERR_NAME_NOT_RESOLVED');
+	});
+}
