@@ -224,7 +224,8 @@ but omits the trailing `//# sourceMappingURL=` comment, which under `true` would
 404 once the files are gone. `datadog-ci sourcemaps upload` pairs each `.js.map` with its bundle
 by filename and never needs that comment (verified with `--dry-run`: 173/173 paired). The strip
 step now lives once, in `.github/actions/studio-deploy`, so a new environment workflow inherits
-it by calling that action rather than repeating it.
+it by calling that action rather than repeating it. The same action then writes a `.br` and a `.gz`
+next to each file worth compressing; `pnpm build` itself never does, so `localstudio` ships none.
 
 (The repo is public, so none of this is about keeping `sourcesContent` unreadable — it is purely
 size containment.)
@@ -318,8 +319,14 @@ Any `.html` under `web/` is a document — frame guards, short max-age — and e
 hashed asset served `immutable`. The extra `stat` (on top of `send`'s own) is the deliberate price
 of owning the fallback.
 
-`verify-static.mjs` next to the template pins all of it — 15 checks against a real build behind
-Harper's own not-found handler, including the post-boot asset. Run it after touching this file or
+`preCompressed: true` makes `reply.sendFile` send a file's `.br` or `.gz` sibling to a client that
+accepts it. A file with no copy costs up to three failed lookups first. The route refuses a request for a
+copy by its own name: that would go out as compressed bytes with no `content-encoding`. A change to this
+file reaches a CM only when its workers restart, which a push doesn't do — see "The manual restart" in
+`.github/deploying.md`.
+
+`verify-static.mjs` next to the template pins all of it against a real, compressed build behind
+Harper's own not-found handler, including assets that land after boot. Run it after touching this file or
 the template's `@fastify/static` range; its header carries the install line, which pins fastify
 to the major Harper embeds rather than whatever `latest` is.
 
@@ -338,7 +345,7 @@ supply the page. That middleware must skip `/` by hand rather than simply runnin
 registers its own index.html middleware **after** plugin post hooks, so an unconditional
 catch-all there 404s the app itself.
 
-None of this is exercised by CI — nothing in the repo evaluates `.github/` — so the verifier above
+None of this is exercised by CI — nothing in the repo loads the deploy template — so the verifier above
 is the whole safety net on the deployed side; hit a bogus path on `pnpm dev` for the dev side.
 
 Both sides answer HTML only to a client that actually accepts it, and `text/html;q=0` is a refusal,
