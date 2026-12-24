@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { newApplication } from '@/features/instance/applications/components/ApplicationsSidebar/specialItems';
 import { isProtectedPath } from '@/features/instance/applications/context/isProtectedComponentPackage';
 import {
 	invalidateApplicationConfiguration,
@@ -62,7 +63,7 @@ function DeleteDialog() {
 	const droppedApplications = useMemo(() => paths.filter(path => !path.includes('/')), [paths]);
 	const { settings, known } = useApplicationsBranchedDatabases(droppedApplications);
 	const privateCopies = known ? settings : [];
-	const discardsDropped = useDiscardsDroppedBranches(isModalOpen && privateCopies.length > 0);
+	const discardsDropped = useDiscardsDroppedBranches(isOpen && privateCopies.length > 0);
 	const plural = privateCopies.length > 1;
 	const copies = plural ? 'those copies' : 'that copy';
 	const droppedCopyFate = discardsDropped === true
@@ -162,8 +163,8 @@ function DeleteDialog() {
 			setFocusedItem(itemToFocus || undefined);
 			setSelectedItems(itemToFocus ? [itemToFocus] : []);
 			void reloadRootEntries();
-			// Land keyboard focus on the parent directory of what was just deleted.
-			setWatchedValue('FocusFileTree', true);
+			// Land keyboard focus on the parent directory of what was just deleted, or on the row the tree falls back to.
+			setWatchedValue('FocusFileTree', itemToFocus || newApplication);
 		}
 	}, [
 		action,

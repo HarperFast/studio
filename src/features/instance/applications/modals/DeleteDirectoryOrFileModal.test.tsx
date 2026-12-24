@@ -142,7 +142,6 @@ function confirmDelete(name: string) {
 	fireEvent.click(screen.getByRole('button', { name }));
 }
 
-/** The dialog's title and every path it lists. */
 function expectDialog(name: string, paths: string[]) {
 	const dialog = screen.getByRole('dialog', { name });
 	expect(within(dialog).getByText((_, node) => node?.textContent === paths.join('\n'))).toBeTruthy();
@@ -180,9 +179,10 @@ describe('DeleteDirectoryOrFileModal', () => {
 	);
 
 	it.each([
-		['a protected component', ['status-check'], 'Remove Imported Application'],
-		['a selection containing one', ['anvils', 'status-check'], 'Delete Items'],
-	])('refuses to delete %s', async (_, paths, name) => {
+		['a protected component', 'status-check', ['status-check'], 'Remove Imported Application'],
+		['a selection containing one', 'status-check', ['anvils', 'status-check'], 'Delete Items'],
+		['a selection containing a row of the tree itself', 'newApplication', ['anvils', 'newApplication'], 'Delete Items'],
+	])('refuses to delete %s', async (_, refused, paths, name) => {
 		focus(paths[0], paths);
 		renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
@@ -191,7 +191,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith(
 				expect.stringMatching(/ refused$/),
-				{ description: expect.stringContaining('status-check is managed by Harper') },
+				{ description: expect.stringContaining(`${refused} is managed by Harper`) },
 			)
 		);
 		expect(deleteSelectedItems).not.toHaveBeenCalled();

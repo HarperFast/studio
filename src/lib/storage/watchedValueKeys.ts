@@ -28,7 +28,8 @@ export interface WatchedValuesTypeMap {
 	ShowImportData: { databaseName?: string; tableName?: string; method?: ImportMethod } | false;
 	ReloadApplicationRootEntries: true;
 	FocusEditor: true;
-	FocusFileTree: true;
+	/** The path of the row to focus, sent once it is the tree's focused row. */
+	FocusFileTree: string;
 }
 
 export type WatchedValueKeys = keyof WatchedValuesTypeMap;

@@ -100,6 +100,10 @@ export function RenameFileModal() {
 		}
 	}, [isModalOpen, canRename]);
 	const instanceParams = useInstanceClientIdParams();
+	const shownEntityId = useRef(instanceParams.entityId);
+	useEffect(() => {
+		shownEntityId.current = instanceParams.entityId;
+	}, [instanceParams.entityId]);
 	const queryClient = useQueryClient();
 	const RenameFileSchema = z.object({
 		name: z
@@ -202,10 +206,16 @@ export function RenameFileModal() {
 					}
 					await dropComponent({ ...instanceParams, project: openedEntry.project, file: relative(openedEntry.path) });
 					forgetDeletedPath(queryClient, instanceParams.entityId, openedEntry.path);
-					// The files' moves carried their own rows along, but not the folder's.
-					const followFolder = <T,>(item: T) => item === openedEntry.path ? to : item;
-					setSelectedItems(selectedItems => [...new Set(selectedItems.map(followFolder))]);
-					setFocusedItem(followFolder);
+					// The files' moves carried their own rows along, but not those of the folder and the folders in it.
+					const followFolder = <T,>(item: T) => {
+						const path = String(item);
+						return `${path}/`.startsWith(`${openedEntry.path}/`) ? to + path.slice(openedEntry.path.length) : item;
+					};
+					// The page can have moved to another instance, where the same folder can be selected.
+					if (shownEntityId.current === instanceParams.entityId) {
+						setSelectedItems(selectedItems => [...new Set(selectedItems.map(followFolder))]);
+						setFocusedItem(followFolder);
+					}
 					await reloadRootEntries();
 				} catch (error) {
 					const { title, description } = isUnansweredWrite(error) ? describeError(error) : {
@@ -227,7 +237,11 @@ export function RenameFileModal() {
 			closeModal();
 			form.reset();
 			// Restore focus: a renamed directory stays in the tree; a renamed file is back in the editor.
-			setWatchedValue(isDir ? 'FocusFileTree' : 'FocusEditor', true);
+			if (isDir) {
+				setWatchedValue('FocusFileTree', to);
+			} else {
+				setWatchedValue('FocusEditor', true);
+			}
 		}
 	}, [
 		closeModal,

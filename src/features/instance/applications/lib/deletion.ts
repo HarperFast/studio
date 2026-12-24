@@ -8,16 +8,15 @@ import type { FileEntry } from '@/features/instance/applications/context/fileEnt
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import type { TreeItemIndex } from 'react-complex-tree';
 
-export interface Deletion {
-	/** Everything that will be deleted. The other fields describe these paths and nothing else. */
+interface Deletion {
+	/** The other fields describe these and nothing else. */
 	paths: string[];
 	action: 'Delete' | 'Remove';
 	thing: 'Imported Application' | 'Application' | 'Directory' | 'File' | 'Item' | 'Items';
-	/** False when only rows the tree adds itself are covered, or nothing is. */
+	/** False when nothing but rows the tree adds itself is covered. Beside others, `isProtectedPath` refuses those. */
 	hasTarget: boolean;
 }
 
-/** What a delete at `item` covers: the whole selection when `item` is part of it, otherwise `item` alone. */
 export function deletionScope(item: TreeItemIndex, selectedItems: TreeItemIndex[]): TreeItemIndex[] {
 	return selectedItems.includes(item) ? selectedItems : [item];
 }
@@ -37,10 +36,7 @@ function thingOf(entry: DirectoryEntry | FileEntry | undefined): Exclude<Deletio
 	return isRoot ? 'Application' : 'Directory';
 }
 
-/**
- * The focused row is the one on screen, and it isn't always selected: arrow keys, right-clicks and Ctrl+click can move
- * the focus alone.
- */
+/** Goes by the focused row: it is the one on screen, and it isn't always selected. */
 export function describeDeletion(
 	focusedItem: TreeItemIndex | undefined,
 	selectedItems: TreeItemIndex[],

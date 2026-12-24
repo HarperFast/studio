@@ -45,14 +45,14 @@ export function ApplicationsSidebar() {
 	useGlobalShortcutKeys();
 
 	// Move DOM focus into the tree after a modal closes (e.g. adding a directory, or
-	// deleting an entry and falling back to its parent), once the tree lists what the modal
-	// set as `focusedItem`. Focusing any other row would make that one `focusedItem` again,
+	// deleting an entry and falling back to its parent), once the tree lists the row it named.
+	// Only while that row is `focusedItem`: focusing another would make that one `focusedItem`,
 	// and a delete goes by it.
 	const treeScrollRef = useRef<HTMLDivElement>(null);
-	const [isFocusWanted, setIsFocusWanted] = useState(false);
-	useListener('FocusFileTree', setIsFocusWanted, []);
-	useEffect(function focusRowOfFocusedItem() {
-		if (!isFocusWanted || !focusedItem || !items[focusedItem]) {
+	const [rowToFocus, setRowToFocus] = useState('');
+	useListener('FocusFileTree', setRowToFocus, []);
+	useEffect(function focusRequestedRow() {
+		if (!rowToFocus || rowToFocus !== focusedItem || !items[rowToFocus]) {
 			return;
 		}
 		// Timers fire in order, so this follows the closing dialog's own (`attemptToRestoreFocus`).
@@ -60,10 +60,10 @@ export function ApplicationsSidebar() {
 			const row = treeScrollRef.current?.querySelector<HTMLElement>('[data-rct-item-focus="true"]');
 			row?.focus();
 			row?.scrollIntoView({ block: 'nearest' });
-			setIsFocusWanted(false);
+			setRowToFocus('');
 		}, 1);
 		return () => clearTimeout(timer);
-	}, [isFocusWanted, focusedItem, items]);
+	}, [rowToFocus, focusedItem, items]);
 
 	useEffect(function setOpenedEntryFromFocusedItem() {
 		if (openedEntry?.path !== focusedItem && focusedItem) {

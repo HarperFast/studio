@@ -70,8 +70,8 @@ focus and the selection, and could turn a question about a file into one about i
 when the page moves to another instance, where the same paths can exist. And because a delete covers the selection, a
 rename or move replaces the paths that were selected and adds none.
 
-A row that gets the keyboard focus becomes the focused row. So when a modal closes and sends `FocusFileTree`, the sidebar
-moves the keyboard only to the row that modal made the focused one, and waits until the tree lists it.
+A row that gets the keyboard focus becomes the focused row. So a modal that closes sends `FocusFileTree` with the row it
+made the focused one, and the sidebar moves the keyboard to that row alone, once the tree lists it.
 
 ## A protected `.env` file can't be renamed or moved
 

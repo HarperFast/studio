@@ -100,6 +100,14 @@ export function useRenameFiles() {
 			});
 		}
 
+		// Adds no others to the selection, since a delete covers all of it.
+		function followMovedFiles() {
+			const moved = actualChanges.slice(0, Math.floor(currentStep / stepsPerFile));
+			const newPaths = new Map<TreeItemIndex | undefined, string>(moved.map(({ from, to }) => [from, to]));
+			setSelectedItems(selectedItems => [...new Set(selectedItems.map(item => newPaths.get(item) ?? item))]);
+			setFocusedItem(focusedItem => newPaths.get(focusedItem) ?? focusedItem);
+		}
+
 		const endRename = await starting;
 		if (!endRename || givenUp()) {
 			endRename?.();
@@ -183,6 +191,7 @@ export function useRenameFiles() {
 			});
 			if (!signedOut()) {
 				void reloadRootEntries();
+				followMovedFiles();
 			}
 			return false;
 		} finally {
@@ -224,12 +233,7 @@ export function useRenameFiles() {
 			return false;
 		}
 		void reloadRootEntries();
-
-		const moved = actualChanges.slice(0, Math.floor(currentStep / stepsPerFile));
-		const newPaths = new Map<TreeItemIndex | undefined, string>(moved.map(({ from, to }) => [from, to]));
-		// Follows the files that were selected and adds no others, since a delete covers the whole selection.
-		setSelectedItems(selectedItems => [...new Set(selectedItems.map(item => newPaths.get(item) ?? item))]);
-		setFocusedItem(focusedItem => newPaths.get(focusedItem) ?? focusedItem);
+		followMovedFiles();
 
 		// false when Cancel stopped it partway, so callers don't treat a partial move as a completed rename.
 		return currentStep >= totalSteps;

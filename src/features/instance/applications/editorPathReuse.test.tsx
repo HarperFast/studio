@@ -475,22 +475,20 @@ async function deleteSelection(paths: string[]) {
 	});
 }
 
-/** What an arrow key does: the row it reaches opens, and the selection stays where it was. */
+/** As an arrow key does. */
 async function moveFocus(path: string) {
 	await waitFor(() => expect(view.entryExists(path)).toBe(true));
 	act(() => view.setFocusedItem(path));
 	await waitFor(() => expect(view.openedEntry?.path).toBe(path));
 }
 
-/** Opens the delete dialog on whatever it covers, and returns its confirm button. */
-async function askToDelete(name: 'Delete File' | 'Delete Directory', path: string) {
+async function askToDelete(name: 'Delete File' | 'Delete Directory' | 'Delete Application', path: string) {
 	act(() => setWatchedValue('ShowDeleteDirectoryOrFileModal', true));
 	const dialog = await screen.findByRole('dialog', { name });
 	expect(within(dialog).getByText(path)).toBeTruthy();
 	return within(dialog).getByRole('button', { name });
 }
 
-/** The path of the tree row that has the keyboard focus. */
 function focusedRow() {
 	return document.activeElement?.getAttribute('data-rct-item-id');
 }
@@ -746,6 +744,16 @@ describe('a delete', () => {
 		await listed();
 	});
 
+	it('of an application moves the keyboard focus to the first row', async () => {
+		seed({ 'app/a.js': 'saved a' });
+		renderEditor();
+		await open('app');
+
+		fireEvent.click(await askToDelete('Delete Application', 'app'));
+
+		await waitFor(() => expect(focusedRow()).toBe('newApplication'));
+	});
+
 	it('takes the directory that was just added, even in a folder that was collapsed', async () => {
 		seed({ 'app/lib/a.js': 'saved a' });
 		renderEditor();
@@ -769,14 +777,33 @@ describe('a delete', () => {
 		act(() => view.setExpandedItems(['app']));
 		fireEvent.click(await askToDelete('Delete File', 'app/a.js'));
 		await waitFor(() => expect(focusedRow()).toBe('app'));
-		await openFile('app/b.js', 'saved b');
-		editor().focus();
+		const elsewhere = document.body.appendChild(document.createElement('input'));
+		elsewhere.focus();
 
 		files.set('app/c.js', 'saved c');
 		await act(() => view.reloadRootEntries());
 		await waitFor(() => expect(view.entryExists('app/c.js')).toBe(true));
 		await act(() => sleep(1));
 
+		expect(document.activeElement).toBe(elsewhere);
+		elsewhere.remove();
+	});
+
+	it('leaves the keyboard in the editor when it goes to another file before the tree lists a new directory', async () => {
+		seed({ 'app/a.js': 'saved a', 'app/b.js': 'saved b' });
+		renderEditor();
+		await openFile('app/a.js', 'saved a');
+		const listed = hold('get_components', 'undefined');
+		await newEntry('directory', 'added');
+		await act(() => sleep(1));
+		editor().focus();
+		await open('app/b.js');
+		await act(() => sleep(1));
+		expect(document.activeElement).toBe(editor());
+
+		await listed();
+		await waitFor(() => expect(view.entryExists('app/added')).toBe(true));
+		await act(() => sleep(1));
 		expect(document.activeElement).toBe(editor());
 	});
 
@@ -2074,6 +2101,27 @@ describe('files moved together by drag and drop', () => {
 	});
 });
 
+describe('files moved together when a later one fails', () => {
+	it('are selected where each of them now is', async () => {
+		seed({ 'app/a.js': 'saved a', 'app/b.js': 'saved b', 'app/lib/z.js': 'saved z' });
+		renderEditor();
+		await open('app/a.js');
+		act(() => view.setSelectedItems(['app/a.js', 'app/b.js']));
+		harness.refused.add('drop_component:app/b.js');
+
+		await act(() =>
+			harness.tree.onDrop!([{ index: 'app/a.js' }, { index: 'app/b.js' }], {
+				targetType: 'item',
+				targetItem: 'app/lib',
+			})
+		);
+
+		expect(files.has('app/a.js')).toBe(false);
+		expect(files.has('app/b.js')).toBe(true);
+		expect(view.selectedItems).toEqual(['app/lib/a.js', 'app/b.js']);
+	});
+});
+
 describe('a file with unsaved edits moved onto the open file', () => {
 	it('shows the moved edits, and Ctrl+Z cannot bring the replaced file back', async () => {
 		seed({ 'app/a.js': 'saved a', 'app/lib/a.js': 'saved lib a' });
@@ -2153,6 +2201,36 @@ describe('a renamed folder', () => {
 		fireEvent.click(await askToDelete('Delete Directory', 'app/src'));
 
 		await waitFor(() => expect([...files.keys()]).toEqual(['app/a.js']));
+	});
+
+	it('takes the folders in it that were selected too along, so a delete lists only paths that exist', async () => {
+		seed({ 'app/lib/x.js': 'saved x', 'app/lib/deep/y.js': 'saved y', 'app/library/z.js': 'saved z' });
+		renderEditor();
+		await open('app/lib');
+		act(() => view.setSelectedItems(['app/lib', 'app/lib/deep', 'app/library']));
+
+		await renameOpenedEntry('src');
+
+		await waitFor(() => expect(view.openedEntry?.path).toBe('app/src'));
+		expect(view.selectedItems).toEqual(['app/src', 'app/src/deep', 'app/library']);
+	});
+
+	it('leaves the selection of another instance alone when it finishes after the page moved there', async () => {
+		seed({ 'app/lib/x.js': 'saved x' });
+		const { rerender } = renderEditor();
+		await open('app/lib');
+		sessionStorage.setItem('FileFocused/ins-2', JSON.stringify('app/lib'));
+		sessionStorage.setItem('FileSelected/ins-2', JSON.stringify(['app/lib']));
+		const dropped = hold('drop_component', 'app/lib');
+		const renamed = renameOpenedEntry('src');
+		await waitFor(() => expect(harness.holds.size).toBe(0));
+
+		act(() => switchInstance(rerender, 'ins-2'));
+		await dropped();
+		await renamed;
+
+		expect(view.focusedItem).toBe('app/lib');
+		expect(view.selectedItems).toEqual(['app/lib']);
 	});
 
 	it('takes the unsaved edits of every file in it along, and leaves nothing under its old name', async () => {
