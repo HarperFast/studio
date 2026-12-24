@@ -16,7 +16,9 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 // Recharts' ResponsiveContainer measures its parent and refuses to render at
 // 0×0. Both jsdom and happy-dom report 0×0 for everything, so override
 // getBoundingClientRect on Element to give charts a usable viewport.
-if (typeof globalThis.Element !== 'undefined') {
+// happy-dom's classes outlive the file in a shared worker, so an earlier file may have patched them already.
+const isPatched = () => Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')?.value === 800;
+if (typeof globalThis.Element !== 'undefined' && !isPatched()) {
 	const origGetBoundingClientRect = Element.prototype.getBoundingClientRect;
 	Element.prototype.getBoundingClientRect = function() {
 		const rect = origGetBoundingClientRect.call(this);

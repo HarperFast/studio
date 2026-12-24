@@ -115,7 +115,7 @@ async function renderModal(data: SchemaUser) {
 			)}
 		</QueryClientProvider>
 	);
-	const { rerender } = render(page(true));
+	const { rerender } = await act(async () => render(page(true)));
 	await screen.findByText('developer');
 	return { onUserUpdated, closeModal, client, closeDialog: () => rerender(page(false)) };
 }

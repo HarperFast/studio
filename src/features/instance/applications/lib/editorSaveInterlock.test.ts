@@ -43,8 +43,8 @@ function editorSaveInFlight({ interlock, client }: Tab, entityId: string) {
 
 type Locks = Pick<LockManager, 'request' | 'query'>;
 
-// Node shares one lock manager across the worker threads vitest runs files on, so each test takes its
-// names under a scope of its own, and a lock a failed test left held stalls nothing after it.
+// Node's lock manager outlives this file in its worker, so each test takes its names under a scope of
+// its own, and a lock a failed test left held stalls nothing after it.
 const nodeLocks = navigator.locks;
 function scopedNodeLocks(): Locks {
 	const scope = `${crypto.randomUUID()}:`;

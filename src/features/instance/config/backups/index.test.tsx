@@ -182,6 +182,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	queryClient.clear();
 	vi.clearAllMocks();
 });
@@ -246,6 +247,7 @@ describe('ConfigBackupsIndex on a cluster', () => {
 	});
 
 	it('takes a backup on the chosen node and follows its job there until it finishes', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		let jobReads = 0;
 		state.handlers['ins-a:create_backup'] = () => ({ message: 'Starting job with id job-1', job_id: 'job-1' });
 		state.handlers['ins-a:get_job'] = () => {
@@ -270,9 +272,8 @@ describe('ConfigBackupsIndex on a cluster', () => {
 		// While it runs, a second write would only be refused by Harper's lock.
 		expect((nodeCard('alpha').getByRole('button', { name: 'Take backup' }) as HTMLButtonElement).disabled).toBe(true);
 
-		await waitFor(() => expect(nodeCard('alpha').getByText("Backed up 'analytics' as backup 2.")).toBeTruthy(), {
-			timeout: 4_000,
-		});
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		await waitFor(() => expect(nodeCard('alpha').getByText("Backed up 'analytics' as backup 2.")).toBeTruthy());
 		expect(toast.success).toHaveBeenCalledWith("Backed up 'analytics' on alpha as backup 2");
 		// The job is only in that node's hdb_job, so only that node is asked about it.
 		expect(nodes.get('ins-b')!.bodies().map((body) => body.operation)).not.toContain('get_job');
@@ -366,6 +367,7 @@ describe('ConfigBackupsIndex on a cluster', () => {
 	});
 
 	it('keeps following a job that reads as missing once, then turns up', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		let reads = 0;
 		state.handlers['ins-a:create_backup'] = () => ({ job_id: 'job-late' });
 		state.handlers['ins-a:get_job'] = () => {
@@ -376,7 +378,9 @@ describe('ConfigBackupsIndex on a cluster', () => {
 		await waitFor(() => expect(nodeCard('alpha').getByRole('row', { name: 'Backup 1' })).toBeTruthy());
 		fireEvent.click(nodeCard('alpha').getByRole('button', { name: 'Take backup' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Take backup' }));
-		await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2), { timeout: 4_000 });
+		await waitFor(() => expect(reads).toBe(1));
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
 		await act(async () => {});
 		expect(nodeCard('alpha').queryByText(/can't find job/)).toBeNull();
 		expect(nodeCard('alpha').getByText(/Backing up 'analytics'… started/)).toBeTruthy();

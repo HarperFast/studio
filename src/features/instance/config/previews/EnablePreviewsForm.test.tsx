@@ -3,7 +3,7 @@
  */
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildEnablePreviewsRequest, EnablePreviewsForm } from './EnablePreviewsForm';
 
@@ -65,10 +65,16 @@ function renderForm() {
 
 const repositoryField = () => screen.getByLabelText('GitHub repository') as HTMLInputElement;
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
+// The lookup starts once the typing pauses.
+async function typeRepository(name: string) {
+	type(repositoryField(), name);
+	await act(() => vi.advanceTimersByTimeAsync(400));
+}
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Enable previews' }));
 const enableRequest = () => post.mock.calls[0]?.[1];
 
 beforeEach(() => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
 	state.operationsUrl = 'https://cluster.example.com:9925/';
 	state.clusterId = undefined;
 	getCluster.mockReset();
@@ -79,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -96,7 +103,7 @@ describe('EnablePreviewsForm', () => {
 	it("sends GitHub's spelling, id and default branch for what was typed", async () => {
 		stubGitHub(200, FOUND);
 		renderForm();
-		type(repositoryField(), 'https://github.com/harperfast/studio.git');
+		await typeRepository('https://github.com/harperfast/studio.git');
 		expect(await screen.findByText('HarperFast/studio, id 219919692.')).toBeTruthy();
 		await waitFor(() => expect((screen.getByLabelText('Branch') as HTMLInputElement).value).toBe('stage'));
 		submit();
@@ -119,7 +126,7 @@ describe('EnablePreviewsForm', () => {
 		stubGitHub(200, FOUND);
 		renderForm();
 		type(screen.getByLabelText('Branch'), 'trunk');
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		expect((screen.getByLabelText('Branch') as HTMLInputElement).value).toBe('trunk');
 	});
@@ -127,7 +134,7 @@ describe('EnablePreviewsForm', () => {
 	it("takes GitHub's spelling from the command when it can't see the repository", async () => {
 		stubGitHub(404, { message: 'Not Found' });
 		renderForm();
-		type(repositoryField(), 'acme/private');
+		await typeRepository('acme/private');
 		const identityField = await screen.findByLabelText('Repository id and name');
 		expect(screen.getByText(/paste its id and name below/)).toBeTruthy();
 		expect(screen.getByText('gh api repos/acme/private --jq \'"\\(.id) \\(.full_name)"\'')).toBeTruthy();
@@ -147,11 +154,11 @@ describe('EnablePreviewsForm', () => {
 	it('is not held back by an error left on the id field once a found repository hides it', async () => {
 		stubBothRepositories();
 		renderForm();
-		type(repositoryField(), 'acme/private');
+		await typeRepository('acme/private');
 		type(await screen.findByLabelText('Repository id and name'), 'not a line');
 		submit();
 		expect(await screen.findByText(/Paste the line the command prints/)).toBeTruthy();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		expect(screen.queryByLabelText('Repository id and name')).toBeNull();
 		submit();
@@ -162,7 +169,7 @@ describe('EnablePreviewsForm', () => {
 	it('refuses a pasted line for another repository', async () => {
 		stubGitHub(404, { message: 'Not Found' });
 		renderForm();
-		type(repositoryField(), 'acme/private');
+		await typeRepository('acme/private');
 		type(await screen.findByLabelText('Repository id and name'), '123456 Acme/Other');
 		submit();
 		expect(await screen.findByText('That line is for Acme/Other, not acme/private.')).toBeTruthy();
@@ -182,9 +189,9 @@ describe('EnablePreviewsForm', () => {
 	it('drops an id left behind by a repository that turned out not to need one', async () => {
 		stubBothRepositories();
 		renderForm();
-		type(repositoryField(), 'acme/private');
+		await typeRepository('acme/private');
 		type(await screen.findByLabelText('Repository id and name'), 'not-a-number');
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		submit();
 		await waitFor(() => expect(post).toHaveBeenCalled());
@@ -194,9 +201,9 @@ describe('EnablePreviewsForm', () => {
 	it('goes back to main when the next repository has no default branch to offer', async () => {
 		stubBothRepositories();
 		renderForm();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await waitFor(() => expect((screen.getByLabelText('Branch') as HTMLInputElement).value).toBe('stage'));
-		type(repositoryField(), 'acme/private');
+		await typeRepository('acme/private');
 		await screen.findByLabelText('Repository id and name');
 		await waitFor(() => expect((screen.getByLabelText('Branch') as HTMLInputElement).value).toBe('main'));
 	});
@@ -204,7 +211,7 @@ describe('EnablePreviewsForm', () => {
 	it("does not call the name wrong when GitHub's rate limit answered", async () => {
 		stubGitHub(403);
 		renderForm();
-		type(repositoryField(), 'acme/shop');
+		await typeRepository('acme/shop');
 		expect(await screen.findByText(/limit on lookups/)).toBeTruthy();
 		expect(screen.getByLabelText('Repository id and name')).toBeTruthy();
 	});
@@ -224,7 +231,7 @@ describe('EnablePreviewsForm', () => {
 	it('warns about shared data, and sends the limits as numbers', async () => {
 		stubGitHub(200, FOUND);
 		renderForm();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		expect(screen.queryByText("Previews share this cluster's data")).toBeNull();
 		fireEvent.click(screen.getByRole('radio', { name: /^Shared/ }));
@@ -239,7 +246,7 @@ describe('EnablePreviewsForm', () => {
 	it('refuses limits Harper would', async () => {
 		stubGitHub(200, FOUND);
 		renderForm();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		type(screen.getByLabelText('Most previews at once'), '1.5');
 		type(screen.getByLabelText('Longest life, in days'), '0');
@@ -257,7 +264,7 @@ describe('EnablePreviewsForm', () => {
 
 		state.operationsUrl = 'http://localhost:9925';
 		renderForm();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		submit();
 		expect(await screen.findByText('Enter the domain previews are served under.')).toBeTruthy();
@@ -275,7 +282,7 @@ describe('EnablePreviewsForm', () => {
 		stubGitHub(200, FOUND);
 		post.mockRejectedValue(httpError(409, conflict));
 		renderForm();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		submit();
 		const alert = await screen.findByRole('alert');
@@ -289,7 +296,7 @@ describe('EnablePreviewsForm', () => {
 		stubGitHub(200, FOUND);
 		post.mockRejectedValue(httpError(500, 'Previews of shop did not verify'));
 		renderForm();
-		type(repositoryField(), 'HarperFast/studio');
+		await typeRepository('HarperFast/studio');
 		await screen.findByText('HarperFast/studio, id 219919692.');
 		submit();
 		await screen.findByRole('alert');
