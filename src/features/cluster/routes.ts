@@ -4,6 +4,7 @@ import { ClusterInstanceSignIn } from '@/features/auth/ClusterInstanceSignIn';
 import { authStore } from '@/features/auth/store/authStore';
 import { appRedirectTarget } from '@/lib/urls/postSignInRedirect';
 import { createRoute, redirect } from '@tanstack/react-router';
+import { AlertsPage } from './alerts/AlertsPage';
 import { ClusterHome } from './ClusterHome';
 import { clusterLayoutRoute } from './clusterLayoutRoute';
 import { DomainsPage } from './domains/Page';
@@ -52,6 +53,14 @@ const clusterRecordLocksRoute = createRoute({
 	head: () => ({ meta: [{ title: 'Record Locks — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
 	component: RecordLocksPage,
+});
+
+const clusterAlertsRoute = createRoute({
+	getParentRoute: () => clusterLayoutRoute,
+	path: 'alerts',
+	head: () => ({ meta: [{ title: 'Alerts — Harper Fabric' }] }),
+	beforeLoad: redirectAwayFromDeletedCluster,
+	component: AlertsPage,
 });
 
 const clusterUsageRoute = createRoute({
@@ -149,6 +158,7 @@ export const clusterRoutes = [
 	clusterScalingRoute,
 	clusterDomainsRoute,
 	clusterRecordLocksRoute,
+	clusterAlertsRoute,
 	clusterUsageRoute,
 	clusterFinishSetupRoute,
 	clusterSignInRoute,
