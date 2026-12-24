@@ -1,4 +1,3 @@
-import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
@@ -10,6 +9,7 @@ import { JobsTab } from '../jobs/JobsTab';
 import { ShardOwnershipCard } from '../sharding/ShardOwnershipCard';
 import { type StatusSearch, type StatusTabId, validateStatusSearch } from '../statusSearch';
 import { AnalyticsOnboardingHint } from './components/AnalyticsOnboardingHint';
+import { AnalyticsProblemNotice } from './components/AnalyticsProblemNotice';
 import { TimeRangePicker } from './components/TimeRangePicker';
 import { type AnalyticsContextValue, AnalyticsProvider } from './context/AnalyticsContext';
 import { getPreset, resolveBucketMs, type TimePresetId } from './context/timePresets';
@@ -42,7 +42,7 @@ const TAB_DEFS = [
 
 type TabId = StatusTabId;
 
-/** Tabs that read no `get_analytics` data, so the capability probe neither gates nor redirects them. */
+/** Tabs that read no `get_analytics` data, so the capability probe doesn't gate them. */
 const ANALYTICS_FREE_TABS: ReadonlySet<TabId> = new Set(['overview', 'jobs']);
 
 export function StatusTabs({ instanceParams, isLocalStudio }: Props) {
@@ -58,47 +58,6 @@ export function StatusTabs({ instanceParams, isLocalStudio }: Props) {
 			isLocalStudio={isLocalStudio}
 			capability={capability}
 		/>
-	);
-}
-
-/** Explains a failed capability probe inside a chart tab's body and offers
- *  the Retry the hook promises. 401/403 get an auth-flavored message —
- *  "analytics unavailable" would misdirect the user toward the instance
- *  when their credentials are the problem. */
-function AnalyticsUnavailableNotice({ capability }: { capability: AnalyticsCapability }) {
-	return (
-		<div role="alert" className="px-4 py-8 text-sm text-muted-foreground">
-			{capability.isAuthError
-				? (
-					<>
-						<p className="mb-1 font-medium text-foreground">Analytics request was not authorized.</p>
-						<p>
-							The Harper instance rejected <code>get_analytics</code>{' '}
-							as unauthorized. Your credentials for this instance may have expired — re-enter them, then retry.
-						</p>
-					</>
-				)
-				: (
-					<>
-						<p className="mb-1 font-medium text-foreground">Analytics unavailable on this instance.</p>
-						<p>
-							The Harper instance returned an error from{' '}
-							<code>get_analytics</code>. Check that the instance is reachable and that analytics is enabled, then
-							retry.
-						</p>
-					</>
-				)}
-			<Button
-				type="button"
-				variant="defaultOutline"
-				size="sm"
-				className="mt-3"
-				onClick={capability.retry}
-				disabled={capability.isFetching}
-			>
-				{capability.isFetching ? 'Retrying…' : 'Retry'}
-			</Button>
-		</div>
 	);
 }
 
@@ -181,28 +140,6 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 
 	const updateRefreshMs = useCallback((ms: number) => updateSearch({ refresh: ms }), [updateSearch]);
 
-	// When the probe fails while a chart tab is selected, land on Overview so
-	// the page opens on live data instead of an error. One-shot per failure —
-	// mark the error handled even when already on Overview, or the first
-	// click into a chart tab would bounce straight back; the user can always
-	// visit chart tabs to see the unavailable notice and its Retry button.
-	const landedOnOverviewRef = useRef(false);
-	useEffect(() => {
-		if (!capability.error) {
-			landedOnOverviewRef.current = false;
-			return;
-		}
-		if (landedOnOverviewRef.current) { return; }
-		landedOnOverviewRef.current = true;
-		if (!ANALYTICS_FREE_TABS.has(tab)) {
-			void navigate({
-				to: '.',
-				search: { tab: 'overview', range: presetId, bucket, refresh: refreshMs, jobsRefresh },
-				replace: true,
-			});
-		}
-	}, [capability.error, tab, navigate, presetId, bucket, refreshMs, jobsRefresh]);
-
 	// The window snapshot lives in its own memo keyed ONLY on the preset, the
 	// resolution and the refresh tick. Nothing else may mint a new window: it is
 	// baked into every panel's query key, so an extra dep (e.g. `tab`) would
@@ -247,7 +184,9 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		: null;
 
 	// Chart tabs need get_analytics; substitute their bodies while the probe
-	// is pending / failed. Overview renders unconditionally below.
+	// is pending / failed, leaving the user on the tab they opened, and put
+	// the notice above the charts when Harper answers but isn't recording.
+	// Overview renders unconditionally below.
 	const chartBody = (content: ReactNode) => {
 		if (capability.isLoading) {
 			return (
@@ -256,10 +195,19 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 				</div>
 			);
 		}
-		if (capability.error) {
-			return <AnalyticsUnavailableNotice capability={capability} />;
-		}
-		return <TabBody picker={picker}>{content}</TabBody>;
+		return (
+			<>
+				{capability.problem && (
+					<AnalyticsProblemNotice
+						problem={capability.problem}
+						capability={capability}
+						instanceParams={instanceParams}
+						onOpenOverview={() => updateTab('overview')}
+					/>
+				)}
+				{capability.supported && <TabBody picker={picker}>{content}</TabBody>}
+			</>
+		);
 	};
 
 	return (
@@ -269,7 +217,7 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 					/* Hint applies to chart interactions; hide it on the tabs that
 				    have none of those affordances. */
 				}
-				{!ANALYTICS_FREE_TABS.has(tab) && !capability.isLoading && !capability.error && <AnalyticsOnboardingHint />}
+				{!ANALYTICS_FREE_TABS.has(tab) && capability.supported && !capability.problem && <AnalyticsOnboardingHint />}
 				{
 					/*
 					 * Tab strip layout:
