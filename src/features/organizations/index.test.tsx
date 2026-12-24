@@ -15,7 +15,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('@/config/apiClient', () => ({ apiClient: { get } }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	get.mockReset();
+});
 
 it.each([
 	{ from: 'a page', wrapInSuspense: false },
