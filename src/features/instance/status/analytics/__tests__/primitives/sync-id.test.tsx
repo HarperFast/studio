@@ -8,7 +8,8 @@ import type { SeriesData } from '../../types/analytics';
 
 // Capture the props the primitives hand to the Recharts wrapper components.
 // Rendering real Recharts gives no DOM signal for syncId (it lives in
-// Recharts' internal store), so swap the two wrappers for prop recorders.
+// Recharts' internal store), so swap the wrappers for prop recorders. The
+// LineChart primitive draws with ComposedChart, TableSizeTrend with LineChart.
 // All three charts route through useChartSyncProps (AnalyticsContext.tsx);
 // exercising them here covers the hook's tab/dialog/no-provider branches.
 const lineChartCalls: Record<string, unknown>[] = [];
@@ -16,12 +17,14 @@ const areaChartCalls: Record<string, unknown>[] = [];
 
 vi.mock('recharts', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('recharts')>();
+	const recordLineChart = (props: Record<string, unknown>) => {
+		lineChartCalls.push(props);
+		return null;
+	};
 	return {
 		...actual,
-		LineChart: (props: Record<string, unknown>) => {
-			lineChartCalls.push(props);
-			return null;
-		},
+		ComposedChart: recordLineChart,
+		LineChart: recordLineChart,
 		AreaChart: (props: Record<string, unknown>) => {
 			areaChartCalls.push(props);
 			return null;

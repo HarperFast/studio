@@ -1,10 +1,12 @@
 import { formatValue } from '@/lib/formatValue';
 import { useMemo } from 'react';
 import {
+	Area,
 	CartesianGrid,
+	// Not Recharts' LineChart: that is the same chart, but it won't draw an Area.
+	ComposedChart,
 	Legend,
 	Line,
-	LineChart as RLineChart,
 	ReferenceLine,
 	ResponsiveContainer,
 	Tooltip,
@@ -13,6 +15,7 @@ import {
 } from 'recharts';
 import { useChartSyncProps } from '../context/AnalyticsContext';
 import { NODE_PALETTE } from '../lib/nodeColors';
+import { seriesLines } from '../lib/seriesLines';
 import { getChartColors } from '../lib/theme';
 import { formatAxisTick } from '../lib/time';
 import type { AxisSpec, SeriesData, Threshold } from '../types/analytics';
@@ -45,6 +48,9 @@ interface Props {
 	xTickFormatter?: (timestamp: number) => string;
 }
 
+export const BAND_FILL_OPACITY = 0.2;
+const BAND_EDGE_OPACITY = 0.5;
+
 type DualAxis = { left: AxisSpec; right?: AxisSpec };
 
 function isDualAxis(a: Props['yAxis']): a is DualAxis {
@@ -57,8 +63,9 @@ function isDualAxis(a: Props['yAxis']): a is DualAxis {
  *  fallback. Better than silent. */
 function composeAriaLabel(data: SeriesData): string {
 	const seriesNames = data.series.map((s) => s.label);
+	const band = data.series[0].band;
 	const summary = seriesNames.length === 1
-		? `Chart of ${seriesNames[0]}`
+		? `Chart of ${seriesNames[0]}${band ? `: ${band.line} line over a band from ${band.lower} to ${band.upper}` : ''}`
 		: `Chart with ${seriesNames.length} series: ${seriesNames.slice(0, 5).join(', ')}${
 			seriesNames.length > 5 ? '…' : ''
 		}`;
@@ -128,7 +135,7 @@ export function LineChart(
 			}
 			<div aria-hidden="true" style={{ width: '100%', height: '100%' }}>
 				<ResponsiveContainer width="100%" height="100%">
-					<RLineChart margin={{ top: 12, right: 12, bottom: 8, left: 8 }} {...syncProps}>
+					<ComposedChart margin={{ top: 12, right: 12, bottom: 8, left: 8 }} {...syncProps}>
 						<CartesianGrid stroke={chartColors.gridColor} strokeDasharray="3 3" />
 						<XAxis
 							dataKey="x"
@@ -187,7 +194,9 @@ export function LineChart(
 									nodeNames={nodeNames}
 									resolveEntryFormat={(entry: ChartTooltipEntry) => {
 										const nameStr = String(entry.name ?? '');
-										const series = data.series.find((s) => s.label === nameStr || s.key === nameStr);
+										const series = data.series.find((s) =>
+											s.key === nameStr || seriesLines(s).some((line) => line.name === nameStr)
+										);
 										const axisSpec = series?.axis === 'right' ? rightAxis : leftAxis;
 										return { formatter: axisSpec?.formatter, unitSuffix: axisSpec?.unit };
 									}}
@@ -217,30 +226,54 @@ export function LineChart(
 								/>
 							);
 						})}
-						{data.series.map((s, idx) => {
+						{data.series.flatMap((s, idx) => {
 							// Per-node mode often produces series with 1-2 points
 							// (sparse data, short window). Recharts won't draw a
 							// line with a single point, so force a small dot when
 							// the series is sparse — otherwise the chart looks
 							// blank even though data is present.
 							const showDots = s.points.length <= 5;
-							return (
-								<Line
-									key={s.key}
-									data={s.points}
-									type="monotone"
-									dataKey="y"
-									name={s.label}
-									yAxisId={s.axis === 'right' ? 'right' : 'left'}
-									stroke={s.color ?? NODE_PALETTE[idx % NODE_PALETTE.length]}
-									strokeWidth={2}
-									strokeOpacity={s.opacity ?? 1}
-									dot={showDots ? { r: 2 } : false}
-									connectNulls={false}
-								/>
-							);
+							const yAxisId = s.axis === 'right' ? 'right' : 'left';
+							const color = s.color ?? NODE_PALETTE[idx % NODE_PALETTE.length];
+							const opacity = s.opacity ?? 1;
+							return [
+								s.band && (
+									<Area
+										key={`${s.key} band`}
+										data={s.points}
+										type="monotone"
+										dataKey="band"
+										yAxisId={yAxisId}
+										stroke="none"
+										fill={color}
+										fillOpacity={BAND_FILL_OPACITY * opacity}
+										activeDot={false}
+										connectNulls={false}
+										legendType="none"
+										tooltipType="none"
+									/>
+								),
+								...seriesLines(s).map(({ name, value, edge }) => (
+									<Line
+										// Recharts lists tooltip rows in the order lines mount, so a
+										// band's three lines all mount afresh when a plain line gains one.
+										key={s.band ? `${s.key} ${name}` : s.key}
+										data={s.points}
+										type="monotone"
+										dataKey={value}
+										name={name}
+										yAxisId={yAxisId}
+										stroke={color}
+										strokeWidth={edge ? 1 : 2}
+										strokeOpacity={edge ? BAND_EDGE_OPACITY * opacity : opacity}
+										dot={showDots ? { r: 2 } : false}
+										connectNulls={false}
+										legendType={edge ? 'none' : undefined}
+									/>
+								)),
+							];
 						})}
-					</RLineChart>
+					</ComposedChart>
 				</ResponsiveContainer>
 			</div>
 		</div>

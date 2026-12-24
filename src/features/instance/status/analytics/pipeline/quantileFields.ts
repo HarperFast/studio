@@ -24,3 +24,9 @@ export const QUANTILE_FIELDS: ReadonlyArray<QuantileField> = [
 ];
 
 export const QUANTILE_DEFAULT: QuantileField['field'] = 'p95';
+
+export const P50_TO_P99_BAND = {
+	lower: { field: 'median', label: 'p50' },
+	line: { field: 'p95', label: 'p95' },
+	upper: { field: 'p99', label: 'p99' },
+} as const satisfies Record<string, QuantileField>;

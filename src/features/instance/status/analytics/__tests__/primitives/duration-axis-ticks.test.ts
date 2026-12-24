@@ -20,6 +20,14 @@ describe('durationAxisTicks', () => {
 			42 * DAY,
 		);
 	});
+	it('fits the top of a band, not only its line', () => {
+		const banded: Series[] = [{
+			key: 'b',
+			label: 'b',
+			points: [{ x: 1, y: 20, band: [4, 80] }, { x: 2, y: 30, band: null }],
+		}];
+		expect(durationAxisTicks({ unit: '', formatter: 'ms' }, banded)?.ticks.at(-1)).toBe(80);
+	});
 	it('leaves other axes, explicit domains, log scales and negative values to the chart', () => {
 		expect(durationAxisTicks({ unit: '', formatter: 'bytes-si' }, lag)).toBeUndefined();
 		expect(durationAxisTicks({ unit: '', formatter: 'ms', domain: [0, 'auto'] }, lag)).toBeUndefined();

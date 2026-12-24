@@ -13,7 +13,7 @@ import type { ComponentType } from 'react';
 import { DimensionSelectorRenderer } from '../primitives/DimensionSelectorRenderer';
 import { TrafficByTypeRenderer } from '../primitives/TrafficByTypeRenderer';
 import type { MetricSpec, SpecRegistryRendererProps } from '../types/analytics';
-import { QUANTILE_DEFAULT, QUANTILE_FIELDS } from './quantileFields';
+import { P50_TO_P99_BAND, QUANTILE_DEFAULT, QUANTILE_FIELDS } from './quantileFields';
 
 export interface WrapperMetric {
 	spec: MetricSpec;
@@ -67,6 +67,7 @@ function makeLatencyQuantileMetric(
 		tab: MetricSpec['tab'];
 		/** series.field label, e.g. 'p95 read (ms)'. */
 		label: string;
+		percentileBand?: MetricSpec['percentileBand'];
 	},
 ): WrapperMetric {
 	return makeDimensionSelectorMetric({
@@ -128,6 +129,7 @@ export const wrapperMetrics = {
 		description: 'Per-table DB read p95 (count-weighted-mean) — top 10 tables + Other.',
 		tab: 'db-activity',
 		label: 'p95 read (ms)',
+		percentileBand: P50_TO_P99_BAND,
 	}),
 	'db-write': makeLatencyQuantileMetric({
 		ariaLabel: 'Table',
@@ -135,6 +137,7 @@ export const wrapperMetrics = {
 		description: 'Per-table DB write p95 (count-weighted-mean) — top 10 tables + Other.',
 		tab: 'db-activity',
 		label: 'p95 write (ms)',
+		percentileBand: P50_TO_P99_BAND,
 	}),
 	'db-message': makeLatencyQuantileMetric({
 		ariaLabel: 'Table',
@@ -142,6 +145,7 @@ export const wrapperMetrics = {
 		description: 'Per-table DB message p95 (count-weighted-mean) — top 10 tables + Other.',
 		tab: 'db-activity',
 		label: 'p95 message (ms)',
+		percentileBand: P50_TO_P99_BAND,
 	}),
 	'duration': makeLatencyQuantileMetric({
 		ariaLabel: 'Path',
@@ -149,6 +153,7 @@ export const wrapperMetrics = {
 		description: 'Per-path request duration p95 (count-weighted-mean) — top 10 paths + Other bucket.',
 		tab: 'requests',
 		label: 'p95 duration (ms)',
+		percentileBand: P50_TO_P99_BAND,
 	}),
 	'transfer': makeLatencyQuantileMetric({
 		ariaLabel: 'Path',
@@ -156,6 +161,7 @@ export const wrapperMetrics = {
 		description: 'Per-path transfer p95 (count-weighted-mean) — top 10 paths + Other.',
 		tab: 'requests',
 		label: 'p95 transfer (ms)',
+		percentileBand: P50_TO_P99_BAND,
 	}),
 	// Schema (per Harper get_analytics metric: 'cache-resolution'):
 	//   { time, node, path, method, type, period, count, mean,
