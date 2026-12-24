@@ -17,6 +17,11 @@ const baseURL = (process.env.PLAYWRIGHT_BASE_URL ?? 'https://dev.studio.harperfa
 	.replace(/\/$/, '');
 const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(baseURL);
 
+// Deployed builds report to Datadog RUM, which would count every test as a user session. This is the
+// intake host for the `site` in src/integrations/datadog/datadog.ts; keep the two in step.
+// Chromium ignores these rules for proxied requests, so a PLAYWRIGHT_PROXY must refuse the host itself.
+const blockRum = '--host-resolver-rules=MAP browser-intake-datadoghq.com ~NOTFOUND';
+
 export default defineConfig({
 	testDir: './tests',
 	// Auth state produced by auth.setup.ts and consumed by the "authed" project.
@@ -52,7 +57,7 @@ export default defineConfig({
 		// In a hardened container (--cap-drop=ALL) Chromium's own sandbox can't initialize, and
 		// the container already IS the sandbox — so disable Chromium's when PLAYWRIGHT_NO_SANDBOX
 		// is set (the PR-lane sandbox sets it). Never set it for local/CI runs.
-		launchOptions: process.env.PLAYWRIGHT_NO_SANDBOX ? { args: ['--no-sandbox'] } : undefined,
+		launchOptions: { args: process.env.PLAYWRIGHT_NO_SANDBOX ? [blockRum, '--no-sandbox'] : [blockRum] },
 		// Route the browser through the sandbox's egress proxy so its requests obey the same
 		// allowlist (only the backend). localhost (the served build) bypasses the proxy.
 		proxy: process.env.PLAYWRIGHT_PROXY

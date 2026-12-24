@@ -140,6 +140,8 @@ Naming drives which project runs a spec: `*.anon.spec.ts` = no session,
   and retryable failures** (5xx/429/transport) inline and still toasts the rest, so assert on the
   toast for a 4xx there. Don't write a case that expects the toast to reveal whether an account
   exists — that page deliberately answers the same way either way. Errors elsewhere are Sonner toasts (`[data-sonner-toast]`).
+- **Tests send nothing to Datadog RUM.** `playwright.config.ts` blocks its intake host, so runs against
+  a deployed site don't count as user sessions; `rum-blocked.anon.spec.ts` checks it.
 - **Verification is link/token-based** (`/#/verify-email?token=`) — no numeric code.
 
 ## Email round-trip (Mailosaur)
