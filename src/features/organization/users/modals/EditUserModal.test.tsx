@@ -468,6 +468,25 @@ describe('EditUserModal — an active member', () => {
 		expect(roleUnlinks()).toEqual(expect.arrayContaining([unlinkOf('role-admin'), unlinkOf('role-dev')]));
 	});
 
+	it('does not settle for an older read of the same person that is still in flight', async () => {
+		const older = deferred<{ data: unknown }>();
+		del.mockImplementation((url: string) =>
+			url.startsWith('/UserInvite/') ? Promise.reject(httpError(403)) : Promise.resolve({ data: { deleted: true } })
+		);
+		const { closeDialog, openDialog } = await renderModal(user({}));
+		get.mockReturnValueOnce(older.promise);
+		await cancelInvite();
+
+		closeDialog();
+		get.mockResolvedValue({ data: membersWith('ACTIVE', ['role-admin', 'role-dev']) });
+		openDialog(member);
+		await removeFromOrg();
+		await act(async () => older.resolve({ data: membersWith('ACTIVE') }));
+
+		expect(roleUnlinks()).toHaveLength(2);
+		expect(roleUnlinks()).toEqual(expect.arrayContaining([unlinkOf('role-admin'), unlinkOf('role-dev')]));
+	});
+
 	it.each([
 		['they have', member, 'invitee@example.com was removed from the organization.'],
 		['you have', yourself, 'You’ve left the organization.'],
