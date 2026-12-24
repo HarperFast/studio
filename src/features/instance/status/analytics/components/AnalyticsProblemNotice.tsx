@@ -19,7 +19,6 @@ interface NoticeProps {
 
 const SETTING = <code>analytics.aggregatePeriod</code>;
 
-/** Says why a chart tab can't show its charts, what still works, and what to do about it. */
 export function AnalyticsProblemNotice({ problem, capability, instanceParams, onOpenOverview }: NoticeProps) {
 	const target = instanceParams.entityType === 'cluster' ? 'cluster' : 'instance';
 	const retry = (label: string) => (
@@ -79,8 +78,8 @@ export function AnalyticsProblemNotice({ problem, capability, instanceParams, on
 					actions={retry('Check again')}
 				>
 					<p>
-						Harper may have just started, or analytics may be turned off. Studio couldn't read this{' '}
-						{target}'s configuration to tell which.
+						Harper may have just started, it may record less often than that, or analytics may be turned off. Studio
+						couldn't read this {target}'s configuration to tell which.
 					</p>
 					<p>
 						If the charts stay empty, ask someone who can open the configuration to check that {SETTING}{' '}

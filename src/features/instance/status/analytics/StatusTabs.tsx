@@ -184,9 +184,7 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		: null;
 
 	// Chart tabs need get_analytics; substitute their bodies while the probe
-	// is pending / failed, leaving the user on the tab they opened, and put
-	// the notice above the charts when Harper answers but isn't recording.
-	// Overview renders unconditionally below.
+	// is pending / failed. Overview renders unconditionally below.
 	const chartBody = (content: ReactNode) => {
 		if (capability.isLoading) {
 			return (

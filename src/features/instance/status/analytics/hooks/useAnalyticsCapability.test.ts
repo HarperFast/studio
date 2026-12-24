@@ -2,7 +2,7 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { queryErrorHandler } from '@/react-query/queryClient';
-import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { createElement, type ReactNode } from 'react';
@@ -28,7 +28,6 @@ type Answer = (request: Request) => unknown;
 
 const ROWS = [{ id: 1, metric: 'resource-usage' }];
 
-/** A Harper that records analytics and reads everything, but for the operations a test answers itself. */
 function harper(answers: Record<string, Answer> = {}) {
 	const answer: Record<string, Answer> = {
 		registration_info: () => ({ version: '5.4.6' }),
@@ -52,18 +51,22 @@ function throws(error: Error): Answer {
 	};
 }
 
-function mount(post: ReturnType<typeof harper>['post']) {
+function mountInstance(post: ReturnType<typeof harper>['post']) {
 	const client = new QueryClient({
 		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		defaultOptions: { queries: { gcTime: 0 } },
 	});
 	const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
-	const params: InstanceClientIdConfig & InstanceTypeConfig = {
+	const params = (entityId: string): InstanceClientIdConfig & InstanceTypeConfig => ({
 		instanceClient: { post } as never,
-		entityId: 'inst-X' as never,
+		entityId: entityId as never,
 		entityType: 'instance',
-	};
-	return renderHook(() => useAnalyticsCapability(params), { wrapper }).result;
+	});
+	return renderHook((entityId) => useAnalyticsCapability(params(entityId)), { wrapper, initialProps: 'inst-X' });
+}
+
+function mount(post: ReturnType<typeof harper>['post']) {
+	return mountInstance(post).result;
 }
 
 async function settle(post: ReturnType<typeof harper>['post']) {
@@ -75,7 +78,6 @@ async function settle(post: ReturnType<typeof harper>['post']) {
 	return result.current;
 }
 
-/** Drives the probe's retries through their backoff without waiting for it. */
 async function settleWithRetries(post: ReturnType<typeof harper>['post']) {
 	const result = mount(post);
 	await act(async () => {
@@ -91,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	onlineManager.setOnline(true);
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.mocked(toast.error).mockClear();
@@ -165,6 +168,58 @@ describe('useAnalyticsCapability', () => {
 			expect(result.current.supported).toBe(true);
 			expect(result.current.problem).toBeUndefined();
 		});
+
+		it('keeps giving the reason while retry() is checking', async () => {
+			vi.useFakeTimers();
+			let hang = false;
+			const { post } = harper({
+				get_analytics: () => {
+					if (hang) { return new Promise(() => {}); }
+					throw refusal(503);
+				},
+			});
+			const result = await settleWithRetries(post);
+			hang = true;
+			await act(async () => {
+				result.current.retry();
+				await vi.advanceTimersByTimeAsync(100);
+			});
+			expect(result.current.isFetching).toBe(true);
+			expect(result.current.isLoading).toBe(false);
+			expect(result.current.problem).toMatchObject({ kind: 'check-failed' });
+		});
+
+		it('does not carry a failure over to another instance', async () => {
+			let hang = false;
+			const { post } = harper({
+				get_analytics: () => {
+					if (hang) { return new Promise(() => {}); }
+					throw refusal(401);
+				},
+			});
+			const { result, rerender } = mountInstance(post);
+			await waitFor(() => expect(result.current.problem).toEqual({ kind: 'sign-in-refused' }));
+			hang = true;
+			rerender('inst-Y');
+			expect(result.current.problem).toBeUndefined();
+			expect(result.current.isLoading).toBe(true);
+		});
+
+		it('is still loading, rather than settled with nothing to say, while the browser is offline', async () => {
+			let answerVersion: (answer: unknown) => void = () => {};
+			const { post, asked } = harper({
+				registration_info: () => new Promise((resolve) => (answerVersion = resolve)),
+			});
+			const result = mount(post);
+			await waitFor(() => expect(asked('registration_info')).toBe(1));
+			await act(async () => {
+				onlineManager.setOnline(false);
+				answerVersion({ version: '5.4.6' });
+			});
+			await waitFor(() => expect(result.current.isFetching).toBe(false));
+			expect(asked('get_analytics')).toBe(0);
+			expect(result.current.isLoading).toBe(true);
+		});
 	});
 
 	describe('a Harper too old for get_analytics', () => {
@@ -234,6 +289,27 @@ describe('useAnalyticsCapability', () => {
 			act(() => result.current.retry());
 			await waitFor(() => expect(result.current.problem).toBeUndefined());
 		});
+
+		it('is not repeated from an old answer once neither read gets through', async () => {
+			vi.useFakeTimers();
+			let down = false;
+			const unlessDown = (answer: unknown) => () => {
+				if (down) { throw refusal(503); }
+				return answer;
+			};
+			const { post } = harper({
+				get_configuration: unlessDown({ analytics: { aggregatePeriod: -1 } }),
+				get_analytics: unlessDown([]),
+			});
+			const result = await settleWithRetries(post);
+			expect(result.current.problem?.kind).toBe('off');
+			down = true;
+			await act(async () => {
+				result.current.retry();
+				await vi.advanceTimersByTimeAsync(20_000);
+			});
+			expect(result.current.problem).toMatchObject({ kind: 'check-failed' });
+		});
 	});
 
 	describe('an instance that has recorded nothing', () => {
@@ -245,6 +321,19 @@ describe('useAnalyticsCapability', () => {
 			expect(capability.supported).toBe(true);
 			expect(capability.problem).toBeUndefined();
 		});
+
+		it.each([-1, 60])(
+			'is not polled when its configuration already gives aggregatePeriod %i',
+			async (aggregatePeriod) => {
+				vi.useFakeTimers();
+				const { post, asked } = harper({ ...quiet, get_configuration: () => ({ analytics: { aggregatePeriod } }) });
+				mount(post);
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(180_000);
+				});
+				expect(asked('get_analytics')).toBe(1);
+			},
+		);
 
 		it("says it may be off when this role can't read the configuration, without asking for it", async () => {
 			permission = PLAIN_ROLE;
@@ -288,6 +377,47 @@ describe('useAnalyticsCapability', () => {
 				await vi.advanceTimersByTimeAsync(300_000);
 			});
 			expect(asked('get_analytics')).toBe(2);
+		});
+
+		it('keeps the charts through a failed look, and goes on looking', async () => {
+			vi.useFakeTimers();
+			permission = PLAIN_ROLE;
+			let answer: Answer = () => [];
+			const { post } = harper({ get_analytics: (request) => answer(request) });
+			const result = mount(post);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1_000);
+			});
+			answer = throws(refusal(503));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(70_000);
+			});
+			expect(result.current.problem).toMatchObject({ kind: 'check-failed' });
+			expect(result.current.supported).toBe(true);
+			answer = () => ROWS;
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(70_000);
+			});
+			expect(result.current.problem).toBeUndefined();
+		});
+
+		it('hides them, and stops looking, once this role is refused', async () => {
+			vi.useFakeTimers();
+			permission = PLAIN_ROLE;
+			let answer: Answer = () => [];
+			const { post, asked } = harper({ get_analytics: (request) => answer(request) });
+			const result = mount(post);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1_000);
+			});
+			expect(result.current.supported).toBe(true);
+			answer = throws(refusal(403));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(300_000);
+			});
+			expect(asked('get_analytics')).toBe(2);
+			expect(result.current.problem).toEqual({ kind: 'role-refused' });
+			expect(result.current.supported).toBe(false);
 		});
 	});
 

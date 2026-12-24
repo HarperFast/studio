@@ -1,31 +1,31 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import type { EntityIds } from '@/features/auth/store/authStore';
 import { checkInstanceOperationAllowed } from '@/hooks/checkOperationPermission';
 import { useInstanceAuth } from '@/hooks/useAuth';
 import { predatesGetAnalytics } from '@/integrations/api/instance/status/getAnalytics';
 import { getConfigurationQueryOptions, readAnalyticsOff } from '@/integrations/api/instance/status/getConfiguration';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { errorStatus } from '@/lib/errorStatus';
+import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 
-/** Why the chart tabs show a notice. */
 export type AnalyticsProblem =
 	| { kind: 'too-old'; version: string }
 	| { kind: 'sign-in-refused' }
 	| { kind: 'role-refused' }
-	/** `aggregatePeriod` is the setting's value, `undefined` when it isn't set. */
 	| { kind: 'off'; aggregatePeriod: number | undefined }
 	| { kind: 'check-failed'; error: Error }
 	/** Nothing recorded lately, on an instance whose configuration can't be read, so it may be off or just quiet. */
 	| { kind: 'maybe-off' };
 
 export interface AnalyticsCapability {
-	/** Whether `get_analytics` answers. It still does with analytics off, returning what was recorded before, so
-	 *  `problem` can be set beside it: the notice then goes above the charts rather than in their place. */
+	/** Whether `get_analytics` has answered, so the charts have something to draw. It answers with analytics off too,
+	 *  returning what was recorded before, so `problem` can be set beside it. */
 	supported: boolean;
 	problem?: AnalyticsProblem;
 	isLoading: boolean;
-	/** True while a check is in flight, including a `retry()` refetch (during which `isLoading` stays false and
-	 *  `problem` stays populated) — lets the Retry button show progress. */
+	/** True while a check is in flight, including a `retry()`, during which `problem` stays set. */
 	isFetching: boolean;
 	retry: () => void;
 }
@@ -100,6 +100,18 @@ export function useAnalyticsCapability(
 	const awaitingVersion = versionPending && versionFailures === 0;
 	const canAsk = !awaitingVersion && !tooOld;
 
+	const permission = useInstanceAuth(instanceParams.entityId).user?.role?.permission;
+	const canReadConfig = checkInstanceOperationAllowed(permission, 'get_configuration', version ?? null);
+	const configuration = useQuery({
+		...getConfigurationQueryOptions(instanceParams),
+		enabled: canAsk && canReadConfig === true,
+		select: readAnalyticsOff,
+		retry: false,
+		meta: { quietErrors: true },
+	});
+	// Not `isError`, which turns false while a failed read is tried again.
+	const configUnreadable = canReadConfig === false || (!configuration.isSuccess && configuration.errorUpdateCount > 0);
+
 	const probe = useQuery({
 		queryKey: ['analytics-capability', instanceParams.entityId] as const,
 		queryFn: async () => {
@@ -131,38 +143,37 @@ export function useAnalyticsCapability(
 		retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
 		// An instance that had recorded nothing may start to at any moment, so that answer isn't kept.
 		staleTime: (query) => query.state.data?.nothingRecorded ? 0 : PROBE_STALE_TIME_MS,
-		refetchInterval: ({ state }) =>
-			state.status === 'success' && state.data?.nothingRecorded ? NOTHING_RECORDED_POLL_MS : false,
+		// Rows can only change the notice where the configuration hasn't already settled it.
+		refetchInterval: (query) =>
+			pollUnlessForbidden(configUnreadable && query.state.data?.nothingRecorded && NOTHING_RECORDED_POLL_MS)(query),
 		gcTime: PROBE_STALE_TIME_MS,
 		// The chart tabs show every failure in place. A role's refusal is an answer, so it isn't reported either.
 		meta: { reportsOwnFailure: true, refusalIsAnAnswer: true },
 	});
 
-	const permission = useInstanceAuth(instanceParams.entityId).user?.role?.permission;
-	const canReadConfig = checkInstanceOperationAllowed(permission, 'get_configuration', version ?? null);
-	const configuration = useQuery({
-		...getConfigurationQueryOptions(instanceParams),
-		enabled: canAsk && canReadConfig === true,
-		select: readAnalyticsOff,
-		retry: false,
-		meta: { quietErrors: true },
-	});
+	const [lastFailure, setLastFailure] = useState<{ entityId: EntityIds; error: Error }>();
+	if (probe.error && probe.error !== lastFailure?.error) {
+		setLastFailure({ entityId: instanceParams.entityId, error: probe.error });
+	}
+	// React Query drops the error of a query with no data as soon as it tries again, which would take the notice and
+	// its Retry button away until that attempt settles.
+	const heldError = probe.isPending && lastFailure?.entityId === instanceParams.entityId ? lastFailure.error : null;
+	const probeError = probe.error ?? heldError;
+	const failure = probeError ? describeProbeError(probeError) : undefined;
+	const refused = !!failure && failure.kind !== 'check-failed';
 
 	const describeProblem = (): AnalyticsProblem | undefined => {
 		if (tooOld && version) { return { kind: 'too-old', version }; }
-		const failure = probe.error ? describeProbeError(probe.error) : undefined;
-		if (failure && failure.kind !== 'check-failed') { return failure; }
-		if (configuration.data) { return { kind: 'off', ...configuration.data }; }
+		if (refused) { return failure; }
+		if (configuration.isSuccess && configuration.data) { return { kind: 'off', ...configuration.data }; }
 		if (failure) { return failure; }
-		const configUnreadable = canReadConfig === false || configuration.isError;
 		return probe.data?.nothingRecorded && configUnreadable ? { kind: 'maybe-off' } : undefined;
 	};
 
 	return {
-		supported: probe.isSuccess && !tooOld,
+		supported: probe.data !== undefined && !tooOld && !refused,
 		problem: describeProblem(),
-		// The version can be re-read while an earlier probe's answer still stands.
-		isLoading: probe.isPending && (awaitingVersion || probe.isLoading),
+		isLoading: probe.isPending && !tooOld && !failure,
 		isFetching: probe.isFetching || configuration.isFetching,
 		retry: () => {
 			void probe.refetch();
