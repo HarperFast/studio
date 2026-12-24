@@ -85,7 +85,7 @@ function read(tables: Record<string, Table>, table: Table, rows: Row[], wanted: 
 		}
 		return table.attributes
 			? row
-			: Object.assign({}, ...attributesOf(table).map(({ attribute }) => bring(row, attribute)));
+			: Object.fromEntries(attributesOf(table).map(({ attribute }) => [attribute, row[attribute] ?? null]));
 	};
 	const brought = wanted[0] === '*' ? ['*'] : wanted;
 	return rows.map(row => Object.assign({}, ...brought.map(one => bring(row, one))));

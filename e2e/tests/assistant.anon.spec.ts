@@ -4,7 +4,6 @@ import { account, currentUser } from './mockCentralManager';
 import { clusterPath, connectToCluster, mockSignedInStudio, organization, sent } from './mockStudio';
 import { chunkLoads } from './monaco';
 
-/** What central manager streams for one turn of the assistant. */
 function turn(text: string, write?: { toolCallId: string; input: object }) {
 	const tool = { toolCallId: write?.toolCallId, toolName: 'setComponentFile' };
 	const parts: object[] = [

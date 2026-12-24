@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { clusterPath, type Operation, Refusal } from './mockStudio';
 import { chunkLoads, monacoEditor } from './monaco';
 
-/** `files` holds each file's text by `<application>/<file>`; `packages`, the package an imported application came from. */
+/** `files` holds each file's text by `<application>/<file>`. */
 export function applicationsOnDisk(files: Record<string, string>, packages: Record<string, string> = {}) {
 	const disk = { files, readOnly: false };
 	const timestamp = '2026-12-01T00:00:00.000Z';

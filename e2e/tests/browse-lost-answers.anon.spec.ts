@@ -16,7 +16,6 @@ import { chunkLoads, monacoEditor, replaceEditorText } from './monaco';
 const anvil = () => ({ id: 'prod-01', name: 'Anvil', stock: 3, note: 'Heavy' });
 const productsPath = `${clusterPath}/databases/shop/products`;
 
-/** `take` does what Harper does with the operation before the connection drops. */
 async function loseAnswerTo(
 	page: Page,
 	operations: Operation[],
@@ -75,7 +74,6 @@ test('a save that stored nothing says so, and the edit stays in the editor to be
 		update: (operation: Operation) => busy ? tooBusy : answers.update(operation),
 	});
 	const { dialog, save } = await dentAnvil(page);
-	// Someone else has deleted the record, and puts it back before the second try.
 	products.rows = [];
 	await save.click();
 	await expect(toast(page, "The record wasn't updated")).toContainText('nothing is stored under its primary key');

@@ -5,7 +5,6 @@ import { monacoEditor, replaceEditorText } from './monaco';
 const restAPI = 'https://clu-fixture.example.test/';
 const token = 'fixture-operation-token';
 
-/** What Harper writes for one exported table, cut to the endpoints of a single record. */
 function apiDocument(server: string) {
 	const security = [{ basicAuth: [], bearerAuth: [] }];
 	const schema = { $ref: '#/components/schemas/orders' };
