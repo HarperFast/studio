@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { auditQueryString } from '@/features/admin/audit/auditAdminApi';
+import { AuditSearch } from '@/features/admin/audit/auditSearch';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { parseSearch, stringifySearch } from '@/router/searchParams';
 import { QueryClient } from '@tanstack/react-query';
@@ -39,6 +41,7 @@ describe('admin section routes', () => {
 		['/admin/api-token', '/api-token'],
 		['/admin/workflows', '/workflows'],
 		['/admin/workflows/wf-1', '/workflows/$workflowId'],
+		['/admin/audit', '/audit'],
 	])('%s resolves to its own route', (path, expectedId) => {
 		expect(matchLeaf(path).routeId).toContain(expectedId);
 	});
@@ -84,5 +87,49 @@ describe('monitoring muteCluster search param', () => {
 		['12345678901234567890', '12345678901234567890'],
 	])('?muteCluster=%s → %s', (value, expected) => {
 		expect(searchAt(`/admin/monitoring?muteCluster=${value}`)).toEqual({ muteCluster: expected });
+	});
+});
+
+describe('audit search params', () => {
+	const searchAt = (path: string) => {
+		const router = createRouter({
+			routeTree: rootRouteTree,
+			history: createMemoryHistory({ initialEntries: [path] }),
+			context: { queryClient: new QueryClient(), authentication: {} },
+			parseSearch,
+			stringifySearch,
+		});
+		return router.matchRoutes(router.state.location).at(-1)!.search;
+	};
+
+	it('keeps the filters a History link carries', () => {
+		expect(searchAt('/admin/audit?table=Plan&recordId=pln-1&action=UPDATE&from=2026-12-01')).toEqual({
+			table: 'Plan',
+			recordId: 'pln-1',
+			action: 'UPDATE',
+			from: '2026-12-01',
+		});
+	});
+
+	it('round-trips an id that reads as JSON through a link the router built', () => {
+		const router = createRouter({
+			routeTree: rootRouteTree,
+			history: createMemoryHistory({ initialEntries: ['/admin'] }),
+			context: { queryClient: new QueryClient(), authentication: {} },
+			parseSearch,
+			stringifySearch,
+		});
+		const href = router.buildLocation({ to: '/admin/audit', search: { recordId: '12345678901234567890' } }).href;
+		expect(searchAt(href)).toEqual({ recordId: '12345678901234567890' });
+	});
+
+	it('reads a hand-typed id that looks like JSON as the text typed', () => {
+		expect(searchAt('/admin/audit?recordId=1e5')).toEqual({ recordId: '1e5' });
+		expect(searchAt('/admin/audit?userId=true&table=null')).toEqual({ userId: 'true', table: 'null' });
+	});
+
+	it('asks central manager for the id the URL spells, spaces and all', () => {
+		const search = searchAt('/admin/audit?recordId=%201e5%20') as AuditSearch;
+		expect(auditQueryString(search, 0)).toBe('recordId=%201e5%20&limit(0,101)');
 	});
 });
