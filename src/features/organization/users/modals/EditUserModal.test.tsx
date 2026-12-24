@@ -4,7 +4,7 @@
 import { ResendInviteButton } from '@/features/organization/users/components/ResendInviteButton';
 import type { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
 import { mutationErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	onlineManager.setOnline(true);
 });
 
 function httpError(status: number) {
@@ -543,17 +544,34 @@ describe('EditUserModal — an active member', () => {
 		'says it did not %s, and unlinks nothing, when the roles cannot be read',
 		async (_case, data, title, description) => {
 			del.mockResolvedValue({ data: { deleted: true } });
+			const failure = httpError(500);
 			const { onUserUpdated } = await renderModal(data);
-			get.mockRejectedValue(httpError(500));
+			get.mockRejectedValue(failure);
 
 			await removeFromOrg();
 
 			expect(del).not.toHaveBeenCalled();
+			expect(consoleError.mock.calls).toEqual([[failure]]);
 			expect(toast.error.mock.calls).toEqual([[title, { description }]]);
 			expect(toast.success).not.toHaveBeenCalled();
 			expect(onUserUpdated).toHaveBeenCalledTimes(1);
 		},
 	);
+
+	it('says so at once when you are offline, and removes nobody when you reconnect', async () => {
+		del.mockResolvedValue({ data: { deleted: true } });
+		const { onUserUpdated } = await renderModal(member);
+		get.mockRejectedValue(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
+		onlineManager.setOnline(false);
+
+		await removeFromOrg();
+		expect(toast.error).toHaveBeenCalledTimes(1);
+		expect(onUserUpdated).toHaveBeenCalledTimes(1);
+
+		get.mockResolvedValue({ data: membersWith('ACTIVE') });
+		await act(async () => onlineManager.setOnline(true));
+		expect(del).not.toHaveBeenCalled();
+	});
 
 	it.each([
 		['admin', ['role-dev']],

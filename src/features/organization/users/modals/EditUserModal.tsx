@@ -127,6 +127,8 @@ export function EditUserModal({
 
 	const { mutate: removeFromOrg } = useMutation({
 		mutationKey: removalMutationKey,
+		// React Query's default would hold an offline removal and run it on reconnect.
+		networkMode: 'always',
 		mutationFn: async () => {
 			const notRemoved = isSelf
 				? 'Something went wrong leaving the organization. Please try again.'
@@ -153,7 +155,8 @@ export function EditUserModal({
 							: `${data.email} was removed from the organization.`,
 					);
 				}
-			} catch {
+			} catch (error) {
+				console.error(error);
 				toast.error(notRemoved, {
 					description: `${isSelf ? 'Your' : 'Their'} current roles couldn’t be read, so none of them were removed.`,
 				});
