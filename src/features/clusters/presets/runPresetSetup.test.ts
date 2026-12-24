@@ -69,8 +69,8 @@ function run(entityType: 'cluster' | 'instance' = 'cluster') {
 const listed = (...names: string[]) => ({ name: 'components', entries: names.map((name) => ({ name, entries: [] })) });
 
 // Each test takes the real Web Locks under names of its own. Shared names would let a run that a failed
-// assertion left holding the lock stall every later test, and Node shares its lock manager across the
-// worker threads vitest runs files on.
+// assertion left holding the lock stall every later test, and Node's lock manager outlives this file in
+// its worker.
 const locks = navigator.locks;
 beforeEach(() => {
 	const scope = `${crypto.randomUUID()}:`;
