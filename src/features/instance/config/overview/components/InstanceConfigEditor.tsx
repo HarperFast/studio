@@ -161,8 +161,10 @@ export function InstanceConfigEditor(
 		? 'Saving writes the changes to each instance in the cluster and restarts the instances one at a time.'
 		: 'Saving writes the changes to this instance and restarts it.';
 	const warnings = useMemo(
-		() => (!isLocalStudio && draft ? describeStudioAccessWarnings(draft, pending, window.location.origin) : []),
-		[draft, pending],
+		() => (!isLocalStudio && draft
+			? describeStudioAccessWarnings(draft, pending, window.location.origin, version)
+			: []),
+		[draft, pending, version],
 	);
 
 	const handleFieldChange = useCallback((path: readonly string[], value: unknown) => {

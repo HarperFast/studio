@@ -5,6 +5,7 @@ import { useEntityRestURL } from '@/config/useEntityRestURL';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { ApiExplorer } from '@/features/instance/apis/explorer/ApiExplorer';
 import { OpenApiSpec } from '@/features/instance/apis/explorer/types';
+import { allowsEveryOrigin, corsAccessListAllows } from '@/features/instance/config/overview/studioAccessWarning';
 import { useRollingConfigUpdate } from '@/hooks/useRollingConfigUpdate';
 import {
 	createInstanceAuthenticationTokens,
@@ -62,11 +63,9 @@ export function APIDocs() {
 
 	let apiInaccessibleWarning: string = '';
 
-	const corsDisabled = http?.cors === false;
-	const missingFromCORSList = http?.corsAccessList?.length !== undefined
-		&& !http.corsAccessList.includes('*')
-		&& !http.corsAccessList.includes('null')
-		&& !http.corsAccessList.includes(window.location.origin);
+	const corsDisabled = !!http && !http.cors;
+	const missingFromCORSList = !!http
+		&& !corsAccessListAllows(http.corsAccessList, window.location.origin, registrationInfo?.version);
 	if (corsDisabled) {
 		apiInaccessibleWarning = `This ${
 			clusterId && !instanceId ? 'cluster' : 'instance'
@@ -75,22 +74,27 @@ export function APIDocs() {
 		apiInaccessibleWarning = `This ${
 			clusterId && !instanceId ? 'cluster' : 'instance'
 		} has CORS enabled, but ${window.location.origin} is not allowed, so you won't be able to execute API requests from the browser.`;
+		if (allowsEveryOrigin(http?.corsAccessList)) {
+			apiInaccessibleWarning +=
+				' If its apps have Fastify routes, every site can use them now, and the button below limits them to Studio and the origins already on the CORS access list. If another site uses them, add it to that list in Config first.';
+		}
 	}
 
 	const { onConfigUpdate, isPending: isSettingConfiguration } = useRollingConfigUpdate();
 	const enableCORS = useCallback(() => {
+		const listed = http?.corsAccessList ?? [];
+		// Harper's default list is [null], and its Fastify routes answer every origin when a list starts with null.
+		const origins = listed.filter(entry => typeof entry === 'string');
+		if (missingFromCORSList) { origins.push(window.location.origin); }
 		onConfigUpdate({
 			...(corsDisabled
 				? {
 					'http_cors': true,
 				}
 				: {}),
-			...(missingFromCORSList
+			...(missingFromCORSList || origins.length < listed.length
 				? {
-					'http_corsAccessList': [
-						...(http?.corsAccessList ?? []),
-						window.location.origin,
-					],
+					'http_corsAccessList': origins,
 				}
 				: {}),
 		});

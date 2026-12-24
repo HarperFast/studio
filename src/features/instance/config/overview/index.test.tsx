@@ -1,5 +1,6 @@
 /**
  * @vitest-environment jsdom
+ * @vitest-environment-options { "url": "https://fabric.harper.fast/" }
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -513,19 +514,27 @@ describe('ConfigOverviewIndex on Fabric', () => {
 		expect(screen.queryByText('Managed by Fabric')).toBeNull();
 	});
 
-	it('warns before a CORS change that would lock this Studio out', async () => {
+	async function reviewOperationsCorsList(value: string) {
 		page.config = {
 			...structuredClone(CONFIG),
 			operationsApi: { network: { cors: true, corsAccessList: [window.location.origin] } },
 		};
 		renderPage();
 		await openSection('Operations API');
-		fireEvent.change(screen.getByRole('textbox', { name: 'CORS access list' }), {
-			target: { value: 'https://elsewhere.example' },
-		});
+		fireEvent.change(screen.getByRole('textbox', { name: 'CORS access list' }), { target: { value } });
 		fireEvent.click(screen.getByRole('button', { name: /^Review & Save/ }));
-		const dialog = await screen.findByRole('alertdialog');
-		expect(within(dialog).getByText(/no longer includes/)).toBeTruthy();
-		expect(within(dialog).getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
+		return within(await screen.findByRole('alertdialog'));
+	}
+
+	it('warns before a CORS change that would lock this Studio out', async () => {
+		const dialog = await reviewOperationsCorsList('https://elsewhere.example');
+		expect(dialog.getByText(/no longer includes/)).toBeTruthy();
+		expect(dialog.getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
+	});
+
+	it('does not warn when a wildcard origin still lets this Studio in', async () => {
+		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
+		expect(dialog.getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
+		expect(dialog.queryByText(/no longer includes/)).toBeNull();
 	});
 });

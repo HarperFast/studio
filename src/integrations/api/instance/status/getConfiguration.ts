@@ -9,8 +9,9 @@ interface ConfigurationInfoResponse {
 	http: {
 		port: number | null;
 		securePort: number | null;
-		cors: boolean;
-		corsAccessList: string[];
+		cors?: boolean;
+		/** `[null]` in Harper's default config. */
+		corsAccessList?: (string | null)[];
 	};
 	/** harper-pro only. The mode and threshold the firewall falls back to until `set_waf_mode` stores its own. */
 	waf?: { enabled?: unknown; mode?: unknown; scoreThreshold?: unknown };
