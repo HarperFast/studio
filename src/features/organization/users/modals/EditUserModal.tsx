@@ -23,7 +23,7 @@ import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
 import { keyBy } from '@/lib/keyBy';
 import { shouldToastOwnFailure } from '@/react-query/queryClient';
-import { useIsMutating, useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { onlineManager, useIsMutating, useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { AxiosError } from 'axios';
 import { TriangleAlertIcon } from 'lucide-react';
@@ -69,8 +69,6 @@ export function EditUserModal({
 	);
 
 	const { mutateAsync: removeUserFromRole } = useRemoveUserFromOrganizationRole();
-	// For a removal, which a lost connection should end: on reconnect, the roles it read could be out of date.
-	const { mutateAsync: removeUserFromRoleNow } = useRemoveUserFromOrganizationRole({ networkMode: 'always' });
 	const { mutateAsync: cancelUserInvite } = useCancelUserInvite(data.id);
 	const queryClient = useQueryClient();
 	const [isRemovingHere, setIsRemoving] = useState(false);
@@ -87,22 +85,25 @@ export function EditUserModal({
 
 	// The roles come from this org's roles payload, so this never touches another organization.
 	// A role that's already gone (404) counts as success, so a partial attempt can be retried.
-	const unlinkOrgRoles = useCallback(async (roles: SchemaOrganizationRole[], unlink = removeUserFromRole) => {
+	const unlinkOrgRoles = useCallback(async (roles: SchemaOrganizationRole[]) => {
 		const results = await Promise.allSettled(
-			roles.map((role) => unlink({ userId: data.id, roleId: role.id })),
+			roles.map((role) => removeUserFromRole({ userId: data.id, roleId: role.id })),
 		);
 		return results.flatMap((result) =>
 			result.status === 'rejected' && (result.reason as AxiosError)?.response?.status !== 404 ? [result.reason] : []
 		);
 	}, [data.id, removeUserFromRole]);
 
+	// For a removal. React Query would hold an offline unlink until reconnect, when the roles read could be out of date.
+	const unlinkIfOnline = async (roles: SchemaOrganizationRole[]) =>
+		roles.length > 0 && !onlineManager.isOnline() ? [new Error('Offline')] : unlinkOrgRoles(roles);
+
 	// Central manager checks your own roles on every unlink, so your admin role goes last: without it, dropping
 	// whatever is left would be refused.
-	const unlinkOwnOrgRoles = useCallback(async (roles: SchemaOrganizationRole[]) => {
-		const adminRoles = roles.filter((role) => isAdminRoleName(role.roleName));
-		const failures = await unlinkOrgRoles(roles.filter((role) => !adminRoles.includes(role)), removeUserFromRoleNow);
-		return failures.length > 0 ? failures : unlinkOrgRoles(adminRoles, removeUserFromRoleNow);
-	}, [unlinkOrgRoles, removeUserFromRoleNow]);
+	const unlinkOwnOrgRoles = async (roles: SchemaOrganizationRole[]) => {
+		const failures = await unlinkIfOnline(roles.filter((role) => !isAdminRoleName(role.roleName)));
+		return failures.length > 0 ? failures : unlinkIfOnline(roles.filter((role) => isAdminRoleName(role.roleName)));
+	};
 
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.
@@ -148,7 +149,7 @@ export function EditUserModal({
 					toast.error(`You’re the only ${last} of this organization, so you can’t leave.`);
 					return;
 				}
-				const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkOrgRoles(roles, removeUserFromRoleNow));
+				const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkIfOnline(roles));
 				if (failures.some(shouldToastOwnFailure)) {
 					toast.error(notRemoved);
 				} else if (failures.length === 0) {

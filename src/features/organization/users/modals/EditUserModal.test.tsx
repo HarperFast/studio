@@ -374,6 +374,15 @@ async function removeFromOrg() {
 	});
 }
 
+function dropConnectionAfter(request: typeof get) {
+	const answer = request.getMockImplementation()!;
+	request.mockImplementationOnce(async (...args) => {
+		const response = await answer(...args);
+		onlineManager.setOnline(false);
+		return response;
+	});
+}
+
 async function toggleRole(name: string) {
 	await act(async () => {
 		fireEvent.click(roleBox(name));
@@ -574,28 +583,39 @@ describe('EditUserModal — an active member', () => {
 	});
 
 	it.each([
-		['reading someone’s roles', member, 'get', ['role-dev']],
-		['reading your own roles', yourselfAsAdmin, 'get', ['role-dev']],
-		['dropping the first of your roles', yourselfAsAdmin, 'delete', ['role-dev', 'role-admin']],
-	])('ends if the connection drops after %s, and does not go on when it returns', async (_case, data, last, sent) => {
+		['reading someone’s roles', member, get, [], 'Couldn’t remove invitee@example.com from the organization.'],
+		['reading your own roles', yourselfAsAdmin, get, [], 'Something went wrong leaving the organization.'],
+		[
+			'dropping one of your roles',
+			yourselfAsAdmin,
+			del,
+			['role-dev'],
+			'Something went wrong leaving the organization.',
+		],
+	])('stops if the connection drops after %s, even once it is back', async (_case, data, request, sent, failed) => {
 		const { onUserUpdated } = await renderModal(data);
-		const answer = (method: string, body: unknown) => async () => {
-			if (!onlineManager.isOnline()) {
-				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, { method, headers: new AxiosHeaders() });
-			}
-			onlineManager.setOnline(method !== last);
-			return { data: body };
-		};
-		get.mockImplementation(answer('get', membersWith('ACTIVE', data.roles?.map((role) => role.id))));
-		del.mockImplementation(answer('delete', { deleted: true }));
+		del.mockResolvedValue({ data: { deleted: true } });
+		dropConnectionAfter(request);
 
 		await removeFromOrg();
 		await waitFor(() => expect(onUserUpdated).toHaveBeenCalledTimes(1));
 		await act(async () => onlineManager.setOnline(true));
 
 		expect(roleUnlinks()).toEqual(sent.map(unlinkOf));
-		expect(toast.error.mock.calls).toEqual([['Outcome unknown', expect.anything()]]);
+		expect(toast.error.mock.calls).toEqual([[`${failed} Please try again.`]]);
 		expect(toast.success).not.toHaveBeenCalled();
+	});
+
+	it('still says you have left when the connection drops after your last role', async () => {
+		await renderModal(yourself);
+		del.mockResolvedValue({ data: { deleted: true } });
+		dropConnectionAfter(del);
+
+		await removeFromOrg();
+
+		expect(roleUnlinks()).toEqual([unlinkOf('role-dev')]);
+		expect(toast.success).toHaveBeenCalledWith('You’ve left the organization.');
+		expect(toast.error).not.toHaveBeenCalled();
 	});
 
 	it.each([
