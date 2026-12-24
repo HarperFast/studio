@@ -25,7 +25,9 @@ it('sends RUM only to the intake host the e2e suite blocks', async () => {
 	// How the SDK builds the host: `buildEndpointUrl` in @datadog/js-core's endpointBuilder.
 	const [extension, ...rest] = site.split('.').reverse();
 	const intakeHost = `browser-intake-${rest.reverse().join('-')}.${extension}`;
-	const config = readFileSync(path.join(import.meta.dirname, '../../../e2e/playwright.config.ts'), 'utf8');
+	const readE2e = (file: string) => readFileSync(path.join(import.meta.dirname, '../../../e2e', file), 'utf8');
+	const config = readE2e('playwright.config.ts');
 	expect(config).toContain(`'${intakeHost}'`);
 	expect(config).toContain(`'*.${intakeHost}'`);
+	expect(readE2e('tests/rum-blocked.anon.spec.ts')).toContain(`'${intakeHost}'`);
 });

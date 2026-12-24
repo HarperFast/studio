@@ -142,6 +142,7 @@ Naming drives which project runs a spec: `*.anon.spec.ts` = no session,
   exists — that page deliberately answers the same way either way. Errors elsewhere are Sonner toasts (`[data-sonner-toast]`).
 - **Tests send nothing to Datadog RUM.** `playwright.config.ts` blocks its intake host, so runs against
   a deployed site don't count as user sessions; `rum-blocked.anon.spec.ts` checks it.
+  `PLAYWRIGHT_PROXY` runs are covered; a system proxy or `HTTPS_PROXY` is not.
 - **Verification is link/token-based** (`/#/verify-email?token=`) — no numeric code.
 
 ## Email round-trip (Mailosaur)
