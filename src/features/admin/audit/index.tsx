@@ -322,7 +322,7 @@ export function AuditAdminIndex() {
 	const search = validateAuditSearch(useSearch({ strict: false }) as Record<string, unknown>);
 	const navigate = useNavigate();
 	const searchKey = JSON.stringify(search);
-	const [visit] = useState(() => ++visits);
+	const [visit, setVisit] = useState(() => ++visits);
 	const queryClient = useQueryClient();
 	useEffect(() => () => removeAuditPages(queryClient, visit), [queryClient, visit]);
 	const [start, setStart] = useState(0);
@@ -330,6 +330,7 @@ export function AuditAdminIndex() {
 	if (pagedKey !== searchKey) {
 		setPagedKey(searchKey);
 		setStart(0);
+		setVisit(++visits);
 	}
 	// This render still holds the old page; asking for it under the new filters would cache a page nobody reads.
 	const pageStart = pagedKey === searchKey ? start : 0;

@@ -68,6 +68,16 @@ describe('getAuditPage', () => {
 		expect(await getAuditPage({}, 0)).toEqual({ rows: [row(1), row(2)], hasNext: false });
 	});
 
+	it('drops an unreadable row without moving a later one onto this page', async () => {
+		const rows: unknown[] = Array.from({ length: AUDIT_PAGE_SIZE + 1 }, (_, n) => row(n));
+		rows[3] = { id: null };
+		get.mockResolvedValue({ data: rows });
+		const page = await getAuditPage({}, 0);
+		expect(page.rows).toHaveLength(AUDIT_PAGE_SIZE - 1);
+		expect(page.rows.at(-1)?.id).toBe(`aud-${AUDIT_PAGE_SIZE - 1}`);
+		expect(page.hasNext).toBe(true);
+	});
+
 	it('refuses an answer that is not a list', async () => {
 		get.mockResolvedValue({ data: { id: 'aud-1' } });
 		await expect(getAuditPage({}, 0)).rejects.toThrow('did not answer with a list');

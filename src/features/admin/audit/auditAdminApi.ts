@@ -64,14 +64,15 @@ interface AuditPage {
 export async function getAuditPage(filters: AuditSearch, start: number): Promise<AuditPage> {
 	const { data } = await apiClient.get(`/Admin/Audit/?${auditQueryString(filters, start)}` as '/Admin/Region/');
 	if (!Array.isArray(data)) { throw new Error('Central manager did not answer with a list of audit entries.'); }
-	const rows = (data as unknown[]).filter((row): row is AuditRow => isObject(row) && typeof row.id === 'string');
-	return { rows: rows.slice(0, AUDIT_PAGE_SIZE), hasNext: data.length > AUDIT_PAGE_SIZE };
+	const rows = (data as unknown[]).slice(0, AUDIT_PAGE_SIZE)
+		.filter((row): row is AuditRow => isObject(row) && typeof row.id === 'string');
+	return { rows, hasNext: data.length > AUDIT_PAGE_SIZE };
 }
 
 /**
  * A page never refetches: offsets count from the newest entry, so a refetch after new writes would shift the rows under
- * the reader. An older page beside a fresher newer one would skip the entries written in between, so `visit` gives each
- * opening of the page its own pages, and none of them expires while the page is open: the caller drops them on leaving.
+ * the reader. An older page beside a fresher newer one would skip the entries written in between, so every opening of the
+ * page and every change of filters is a new `visit` with its own pages. None expires during it: the caller drops them after.
  */
 export function auditPageQueryOptions(filters: AuditSearch, start: number, visit: number) {
 	return queryOptions({

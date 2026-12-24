@@ -467,6 +467,33 @@ describe('AuditAdminIndex — paging', () => {
 		expect(client.getQueryCache().getAll()).toEqual([]);
 	});
 
+	it('reads afresh when the filters return to an earlier choice, and drops the pages it left', async () => {
+		answer = async () => ({
+			data: requested().length === 3 ? [{ ...ENTRIES[0], id: 'aud-new' }, ...ENTRIES] : ENTRIES,
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const tree = () => (
+			<QueryClientProvider client={client}>
+				<AuditAdminIndex />
+			</QueryClientProvider>
+		);
+		const view = render(tree());
+		await screen.findByText('Admin/Plan');
+		route.search = { table: 'Plan' };
+		view.rerender(tree());
+		await waitFor(() => expect(requested()).toHaveLength(2));
+		await screen.findByText('Admin/Plan');
+		route.search = {};
+		view.rerender(tree());
+		expect(await screen.findByRole('button', { name: 'Show changes for aud-new' })).toBeTruthy();
+		expect(requested()).toEqual([
+			'/Admin/Audit/?limit(0,101)',
+			'/Admin/Audit/?table=Plan&limit(0,101)',
+			'/Admin/Audit/?limit(0,101)',
+		]);
+		expect(client.getQueryCache().getAll()).toHaveLength(1);
+	});
+
 	it('holds an open page still when the window regains focus, and reads afresh when reopened', async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const other = vi.fn(async () => 'other');
