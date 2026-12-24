@@ -32,10 +32,20 @@ import {
 } from '@/integrations/api/instance/applications/setComponentFile';
 import { useListener } from '@/lib/events/listener';
 import { setWatchedValue } from '@/lib/events/watcher';
+import type { SessionStorageKeys } from '@/lib/storage/sessionStorageKeys';
 import { isBinaryFile } from '@/lib/string/binaryFileType';
 import { type QueryClient, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { PropsWithChildren, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+	PropsWithChildren,
+	useCallback,
+	useEffect,
+	useInsertionEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { TreeItemIndex } from 'react-complex-tree/src/types';
 import { toast } from 'sonner';
 import { DirectoryEntry } from './directoryEntry';
@@ -73,6 +83,24 @@ interface SaveRefusal {
 
 function savedEntryKeyOf({ entityId, project, file }: SetComponentFileRequest) {
 	return entryKeyOf(entityId, `${project}/${file}`);
+}
+
+/**
+ * `useSessionStorage` with a setter that does nothing once `key` names another instance. A delete, rename or import can
+ * finish after the page has moved there, where the same paths can exist.
+ */
+function useInstanceSessionStorage<T, K extends keyof SessionStorageKeys>(key: K, defaultValue: T) {
+	const [value, setLatestValue] = useSessionStorage(key, defaultValue);
+	const latestKey = useRef(key);
+	useInsertionEffect(() => {
+		latestKey.current = key;
+	}, [key]);
+	const setValue = useCallback<typeof setLatestValue>(next => {
+		if (latestKey.current === key) {
+			setLatestValue(next);
+		}
+	}, [key, setLatestValue]);
+	return [value, setValue] as const;
 }
 
 export function EditorViewProvider({ children }: PropsWithChildren) {
@@ -151,15 +179,15 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 		defaultFocusedItem = newApplication;
 		defaultSelectedItem = [newApplication];
 	}
-	const [focusedItem, setFocusedItem] = useSessionStorage(
+	const [focusedItem, setFocusedItem] = useInstanceSessionStorage(
 		`FileFocused/${instanceParams.entityId}` as 'FileFocused/{entityId}',
 		defaultFocusedItem as TreeItemIndex | undefined,
 	);
-	const [expandedItems, setExpandedItems] = useSessionStorage(
+	const [expandedItems, setExpandedItems] = useInstanceSessionStorage(
 		`FolderOpened/${instanceParams.entityId}` as 'FolderOpened/{entityId}',
 		defaultFolderExpansions,
 	);
-	const [selectedItems, setSelectedItems] = useSessionStorage(
+	const [selectedItems, setSelectedItems] = useInstanceSessionStorage(
 		`FileSelected/${instanceParams.entityId}` as 'FileSelected/{entityId}',
 		defaultSelectedItem,
 	);

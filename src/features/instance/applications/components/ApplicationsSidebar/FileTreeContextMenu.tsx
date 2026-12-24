@@ -10,6 +10,7 @@ import type { DirectoryEntry } from '@/features/instance/applications/context/di
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { useEntryActions } from '@/features/instance/applications/hooks/useEntryActions';
+import { deletionScope } from '@/features/instance/applications/lib/deletion';
 import { useCopyTextToClipboard } from '@/hooks/useCopyToClipboard';
 import { setWatchedValue } from '@/lib/events/watcher';
 import {
@@ -109,7 +110,7 @@ export function FileTreeContextMenu({
 		// it — that only happens on a left click (or when an action runs, via `act`).
 		// Keep an existing multi-selection if the clicked row is part of it (so a
 		// multi-delete still spans every selected row); otherwise target just this one.
-		const next: ContextTarget = { entry, id, selection: selectedItems.includes(id) ? selectedItems : [id] };
+		const next: ContextTarget = { entry, id, selection: deletionScope(id, selectedItems) };
 		setTarget(next);
 		// Radix keeps an already-open context menu anchored to its first position (its exit animation
 		// prevents a re-measure on reopen), so remount the content -- keyed by the cursor point -- to

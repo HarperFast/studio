@@ -57,6 +57,26 @@ session storage persisted and from the keys the store holds only in memory (`ref
 The assistant's `setComponentFile` tool leaves the buffer alone: it writes to a file the person may be editing, which
 is a conflict between two editors rather than a path naming a different file.
 
+## A delete takes what its dialog names
+
+The focused row is the one open in the editor, and it isn't always selected: arrow keys, right-clicks and Ctrl+click can
+move the focus alone. So a delete takes the whole selection only when the focused row is part of it, and otherwise that
+row alone. The tree's right-click menu goes by the same rule (`deletionScope`). The dialog's wording, its private-copy
+notes, its refusal of protected components and the drops all read one answer, from
+[`describeDeletion`](lib/deletion.ts).
+
+The dialog keeps that answer from the moment it opens. A delete, an import or a rename that finishes behind it moves the
+focus and the selection, and could turn a question about a file into one about its whole application. And because a delete
+covers the selection, a rename or move replaces the paths that were selected and adds none.
+
+The same paths can exist on another instance. So the dialog closes when the page moves to one, and what finishes after
+that can't change the focused row or the selection there: the setters belong to the instance they were made for
+(`useInstanceSessionStorage`).
+
+A row that gets the keyboard focus becomes the focused row. So a modal that closes sends `FocusFileTree` with the row it
+made the focused one, and the sidebar moves the keyboard to the focused row alone, once the tree lists the one named. A
+click or a key press before that calls it off.
+
 ## A protected `.env` file can't be renamed or moved
 
 A rename or move copies each file and drops the old path, and from Harper 5.2 the copy of a protected `.env` file
