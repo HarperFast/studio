@@ -4,12 +4,12 @@ import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { getClusterRestartTargets } from '@/hooks/getClusterRestartTargets';
 import {
 	ModelKind,
-	readConfiguration,
 	readModelsBlock,
 	setModelsBlock,
 	StoredRecord,
 	supportsModelsWrite,
 } from '@/integrations/api/instance/models/models';
+import { readConfiguration } from '@/integrations/api/instance/status/getConfiguration';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { stableJson } from '@/lib/stableJson';
 import { describeError } from '@/react-query/queryClient';

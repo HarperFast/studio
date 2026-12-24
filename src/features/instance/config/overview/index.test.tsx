@@ -1,5 +1,6 @@
 /**
  * @vitest-environment jsdom
+ * @vitest-environment-options { "url": "https://fabric.harper.fast/" }
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -8,11 +9,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const { post, page } = vi.hoisted(() => ({
 	post: vi.fn(),
-	page: { local: true, cluster: undefined as unknown, config: {} as Record<string, unknown>, entityId: 'ins-1' },
+	page: {
+		local: true,
+		params: {},
+		cluster: undefined as unknown,
+		config: {} as Record<string, unknown>,
+		entityId: 'ins-1',
+	},
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-	useParams: () => ({ instanceId: 'ins-1' }),
+	useParams: () => page.params,
 	useLoaderData: () => ({ version: '5.4.0-beta.4' }),
 }));
 vi.mock('@/config/constants', async (importOriginal) => ({
@@ -135,6 +142,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	page.local = true;
+	page.params = { instanceId: 'ins-1' };
 	page.cluster = undefined;
 	page.config = structuredClone(CONFIG);
 	page.entityId = 'ins-1';
@@ -513,19 +521,46 @@ describe('ConfigOverviewIndex on Fabric', () => {
 		expect(screen.queryByText('Managed by Fabric')).toBeNull();
 	});
 
-	it('warns before a CORS change that would lock this Studio out', async () => {
+	async function reviewOperationsCorsList(value: string) {
 		page.config = {
 			...structuredClone(CONFIG),
 			operationsApi: { network: { cors: true, corsAccessList: [window.location.origin] } },
 		};
 		renderPage();
 		await openSection('Operations API');
-		fireEvent.change(screen.getByRole('textbox', { name: 'CORS access list' }), {
-			target: { value: 'https://elsewhere.example' },
-		});
+		fireEvent.change(screen.getByRole('textbox', { name: 'CORS access list' }), { target: { value } });
 		fireEvent.click(screen.getByRole('button', { name: /^Review & Save/ }));
-		const dialog = await screen.findByRole('alertdialog');
-		expect(within(dialog).getByText(/no longer includes/)).toBeTruthy();
-		expect(within(dialog).getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
+		return within(await screen.findByRole('alertdialog'));
+	}
+
+	it('warns before a CORS change that would lock this Studio out', async () => {
+		const dialog = await reviewOperationsCorsList('https://elsewhere.example');
+		expect(dialog.getByText(/no longer includes/)).toBeTruthy();
+		expect(dialog.getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
+	});
+
+	it('does not warn when a wildcard origin still lets this Studio in', async () => {
+		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
+		expect(dialog.getByText('Saving writes the changes to this instance and restarts it.')).toBeTruthy();
+		expect(dialog.queryByText(/no longer includes/)).toBeNull();
+	});
+
+	it('warns about that wildcard on a cluster page that has yet to learn what its members run', async () => {
+		page.params = { clusterId: 'c-1' };
+		page.cluster = undefined;
+		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
+		expect(dialog.getByText(/no longer includes/)).toBeTruthy();
+	});
+
+	it.each([
+		{ name: 'runs a Harper that ignores it', member: { version: '5.3.7' } },
+		{ name: 'still runs one mid-upgrade', member: { version: '5.4.0-beta.4', reportedVersion: '5.3.7' } },
+		{ name: 'has not reported back from its upgrade', member: { version: '5.4.0-beta.4', reportedVersion: null } },
+		{ name: 'reports no version', member: {} },
+	])('warns about that wildcard on a cluster page while one member $name', async ({ member }) => {
+		page.params = { clusterId: 'c-1' };
+		page.cluster = { id: 'c-1', instances: [{ version: '5.4.0-beta.4' }, member] };
+		const dialog = await reviewOperationsCorsList('https://*.harper.fast');
+		expect(dialog.getByText(/no longer includes/)).toBeTruthy();
 	});
 });
