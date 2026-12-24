@@ -251,8 +251,7 @@ export function shouldKeepEvent(event: DatadogErrorEvent) {
 		return false;
 	}
 
-	// The same class: the request got no answer at all. This report never says which host was unreachable, and the
-	// `resource` event RUM records for the same request does (#1669).
+	// No answer at all. The `resource` event for the request names the host, which this report never does (#1669).
 	if (isNetworkError(errorName, message)) {
 		return false;
 	}
