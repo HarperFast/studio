@@ -487,8 +487,9 @@ export function useRollingConfigUpdate(
 			releaseCluster?.();
 			setIsPending(false);
 			const queryKey = ['get_configuration', operationsParams.entityId];
-			// A refresh would wait for a first read still on its way, which can hold what was there before the save.
-			await queryClient.cancelQueries({ queryKey });
+			// The refresh would wait for a page's first read still on its way, which can hold what was there before the save.
+			// Any other read stays: cancelling it would hand its caller the older answer, or none.
+			await queryClient.cancelQueries({ queryKey, type: 'active', predicate: ({ state }) => state.data === undefined });
 			void queryClient.invalidateQueries({ queryKey });
 		}
 	}, [operationsParams, onRestartedSuccessfully, onRefused, queryClient, restartOperation]);

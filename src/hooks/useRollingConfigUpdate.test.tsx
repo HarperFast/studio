@@ -4,7 +4,7 @@
 import type { Cluster, Instance } from '@/integrations/api/api.patch';
 import { RestartUnconfirmedError } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { describeUnansweredWrites, OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { PropsWithChildren } from 'react';
@@ -95,8 +95,7 @@ function acknowledging(...nodes: string[]) {
 	};
 }
 
-function wrapper() {
-	const queryClient = new QueryClient();
+function wrapper(queryClient = new QueryClient()) {
 	return ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}
 	</QueryClientProvider>;
 }
@@ -1102,6 +1101,46 @@ describe('useRollingConfigUpdate cancellation', () => {
 			'Cancelled',
 			expect.objectContaining({ description: 'The config update was partially cancelled.' }),
 		);
+	});
+});
+
+describe('useRollingConfigUpdate refreshing the configuration', () => {
+	it.each([
+		{ cache: 'an older answer', cached: 'before the save' },
+		{ cache: 'no answer', cached: undefined },
+	])('leaves a read that no page shows to whoever waits for it, with $cache in the cache', async ({ cached }) => {
+		useCluster([instance('ins-a', '5.3.0')]);
+		const queryClient = new QueryClient();
+		const queryKey = ['get_configuration', 'clu-1'];
+		queryClient.setQueryData(queryKey, cached);
+		let answer: (configuration: string) => void = () => {};
+		const read = queryClient.fetchQuery({
+			queryKey,
+			queryFn: () =>
+				new Promise<string>((resolve) => {
+					answer = resolve;
+				}),
+		});
+		const { result } = renderHook(() => useRollingConfigUpdate(), { wrapper: wrapper(queryClient) });
+		await act(() => result.current.onConfigUpdate(CHANGES));
+		answer('after the save');
+		expect(await read).toBe('after the save');
+	});
+
+	it('gives whoever waits for a read that a page does show the answer of the refresh', async () => {
+		useCluster([instance('ins-a', '5.3.0')]);
+		const queryClient = new QueryClient();
+		const queryKey = ['get_configuration', 'clu-1'];
+		queryClient.setQueryData(queryKey, 'before the save');
+		const queryFn = vi.fn<() => Promise<string>>()
+			.mockReturnValueOnce(new Promise(() => {}))
+			.mockResolvedValue('after the save');
+		const leavePage = new QueryObserver(queryClient, { queryKey, queryFn, staleTime: Infinity }).subscribe(() => {});
+		const read = queryClient.fetchQuery({ queryKey, queryFn });
+		const { result } = renderHook(() => useRollingConfigUpdate(), { wrapper: wrapper(queryClient) });
+		await act(() => result.current.onConfigUpdate(CHANGES));
+		expect(await read).toBe('after the save');
+		leavePage();
 	});
 });
 
