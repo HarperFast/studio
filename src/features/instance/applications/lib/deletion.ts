@@ -9,11 +9,10 @@ import { isDirectory } from '@/features/instance/applications/context/isDirector
 import type { TreeItemIndex } from 'react-complex-tree';
 
 interface Deletion {
-	/** The other fields describe these and nothing else. */
 	paths: string[];
 	action: 'Delete' | 'Remove';
 	thing: 'Imported Application' | 'Application' | 'Directory' | 'File' | 'Item' | 'Items';
-	/** False when nothing but rows the tree adds itself is covered. Beside others, `isProtectedPath` refuses those. */
+	/** False for the rows the tree adds itself, which `isProtectedPath` refuses when they're selected along with others. */
 	hasTarget: boolean;
 }
 
@@ -36,7 +35,6 @@ function thingOf(entry: DirectoryEntry | FileEntry | undefined): Exclude<Deletio
 	return isRoot ? 'Application' : 'Directory';
 }
 
-/** Goes by the focused row: it is the one on screen, and it isn't always selected. */
 export function describeDeletion(
 	focusedItem: TreeItemIndex | undefined,
 	selectedItems: TreeItemIndex[],

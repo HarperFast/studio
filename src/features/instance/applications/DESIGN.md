@@ -66,12 +66,16 @@ notes, its refusal of protected components and the drops all read one answer, fr
 [`describeDeletion`](lib/deletion.ts).
 
 The dialog keeps that answer from the moment it opens. A delete, an import or a rename that finishes behind it moves the
-focus and the selection, and could turn a question about a file into one about its whole application. The dialog closes
-when the page moves to another instance, where the same paths can exist. And because a delete covers the selection, a
-rename or move replaces the paths that were selected and adds none.
+focus and the selection, and could turn a question about a file into one about its whole application. And because a delete
+covers the selection, a rename or move replaces the paths that were selected and adds none.
+
+The same paths can exist on another instance. So the dialog closes when the page moves to one, and what finishes after
+that can't touch the focus or the selection there: the setters belong to the instance they were made for
+(`useInstanceSessionStorage`).
 
 A row that gets the keyboard focus becomes the focused row. So a modal that closes sends `FocusFileTree` with the row it
-made the focused one, and the sidebar moves the keyboard to that row alone, once the tree lists it.
+made the focused one, and the sidebar moves the keyboard to that row alone, once the tree lists it. Moving to another row
+first calls it off.
 
 ## A protected `.env` file can't be renamed or moved
 

@@ -163,7 +163,7 @@ function DeleteDialog() {
 			setFocusedItem(itemToFocus || undefined);
 			setSelectedItems(itemToFocus ? [itemToFocus] : []);
 			void reloadRootEntries();
-			// Land keyboard focus on the parent directory of what was just deleted, or on the row the tree falls back to.
+			// Land keyboard focus on the parent directory of what was just deleted. Without one, the tree focuses its first row.
 			setWatchedValue('FocusFileTree', itemToFocus || newApplication);
 		}
 	}, [

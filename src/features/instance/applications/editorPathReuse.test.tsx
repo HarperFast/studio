@@ -789,22 +789,26 @@ describe('a delete', () => {
 		elsewhere.remove();
 	});
 
-	it('leaves the keyboard in the editor when it goes to another file before the tree lists a new directory', async () => {
+	it('never moves the keyboard to a new directory once another file opened before the tree listed it', async () => {
 		seed({ 'app/a.js': 'saved a', 'app/b.js': 'saved b' });
 		renderEditor();
-		await openFile('app/a.js', 'saved a');
+		await open('app/a.js');
 		const listed = hold('get_components', 'undefined');
 		await newEntry('directory', 'added');
 		await act(() => sleep(1));
-		editor().focus();
+		const elsewhere = document.body.appendChild(document.createElement('input'));
+		elsewhere.focus();
 		await open('app/b.js');
-		await act(() => sleep(1));
-		expect(document.activeElement).toBe(editor());
 
 		await listed();
 		await waitFor(() => expect(view.entryExists('app/added')).toBe(true));
 		await act(() => sleep(1));
-		expect(document.activeElement).toBe(editor());
+		expect(document.activeElement).toBe(elsewhere);
+
+		await open('app/added');
+		await act(() => sleep(1));
+		expect(document.activeElement).toBe(elsewhere);
+		elsewhere.remove();
 	});
 
 	it('is called off when the person goes to another instance, where the same paths can exist', async () => {
@@ -2122,6 +2126,51 @@ describe('files moved together when a later one fails', () => {
 	});
 });
 
+describe('another instance, where the same paths exist', () => {
+	it.each<[string, { opened: string; held: [operation: string, path: string]; start: () => Promise<unknown> }]>([
+		['a delete', {
+			opened: 'app/lib/x.js',
+			held: ['drop_component', 'app/lib/x.js'],
+			start: async () => fireEvent.click(await askToDelete('Delete File', 'app/lib/x.js')),
+		}],
+		['a file rename', {
+			opened: 'app/lib/x.js',
+			held: ['drop_component', 'app/lib/x.js'],
+			start: () => renameOpenedEntry('y.js'),
+		}],
+		['a folder rename', {
+			opened: 'app/lib',
+			held: ['drop_component', 'app/lib'],
+			start: () => renameOpenedEntry('src'),
+		}],
+		['New Directory', {
+			opened: 'app/lib',
+			held: ['set_component_file', 'app/lib/added'],
+			start: () => newEntry('directory', 'added'),
+		}],
+	])(
+		'keeps its focus and selection when %s finishes after the page moved there',
+		async (_, { opened, held, start }) => {
+			seed({ 'app/lib/x.js': 'saved x' });
+			const { rerender } = renderEditor();
+			await open(opened);
+			sessionStorage.setItem('FileFocused/ins-2', JSON.stringify(opened));
+			sessionStorage.setItem('FileSelected/ins-2', JSON.stringify([opened]));
+			const answered = hold(...held);
+			const started = start();
+			await waitFor(() => expect(harness.holds.size).toBe(0));
+
+			act(() => switchInstance(rerender, 'ins-2'));
+			await answered();
+			await started;
+			await act(() => sleep(1));
+
+			expect(view.focusedItem).toBe(opened);
+			expect(view.selectedItems).toEqual([opened]);
+		},
+	);
+});
+
 describe('a file with unsaved edits moved onto the open file', () => {
 	it('shows the moved edits, and Ctrl+Z cannot bring the replaced file back', async () => {
 		seed({ 'app/a.js': 'saved a', 'app/lib/a.js': 'saved lib a' });
@@ -2205,32 +2254,15 @@ describe('a renamed folder', () => {
 
 	it('takes the folders in it that were selected too along, so a delete lists only paths that exist', async () => {
 		seed({ 'app/lib/x.js': 'saved x', 'app/lib/deep/y.js': 'saved y', 'app/library/z.js': 'saved z' });
+		directories.add('app/lib/empty');
 		renderEditor();
 		await open('app/lib');
-		act(() => view.setSelectedItems(['app/lib', 'app/lib/deep', 'app/library']));
+		act(() => view.setSelectedItems(['app/lib', 'app/lib/deep', 'app/lib/empty', 'app/library']));
 
 		await renameOpenedEntry('src');
 
 		await waitFor(() => expect(view.openedEntry?.path).toBe('app/src'));
 		expect(view.selectedItems).toEqual(['app/src', 'app/src/deep', 'app/library']);
-	});
-
-	it('leaves the selection of another instance alone when it finishes after the page moved there', async () => {
-		seed({ 'app/lib/x.js': 'saved x' });
-		const { rerender } = renderEditor();
-		await open('app/lib');
-		sessionStorage.setItem('FileFocused/ins-2', JSON.stringify('app/lib'));
-		sessionStorage.setItem('FileSelected/ins-2', JSON.stringify(['app/lib']));
-		const dropped = hold('drop_component', 'app/lib');
-		const renamed = renameOpenedEntry('src');
-		await waitFor(() => expect(harness.holds.size).toBe(0));
-
-		act(() => switchInstance(rerender, 'ins-2'));
-		await dropped();
-		await renamed;
-
-		expect(view.focusedItem).toBe('app/lib');
-		expect(view.selectedItems).toEqual(['app/lib']);
 	});
 
 	it('takes the unsaved edits of every file in it along, and leaves nothing under its old name', async () => {

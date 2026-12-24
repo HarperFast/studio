@@ -42,6 +42,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { PencilIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TreeItemIndex } from 'react-complex-tree';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import z from 'zod';
@@ -100,10 +101,6 @@ export function RenameFileModal() {
 		}
 	}, [isModalOpen, canRename]);
 	const instanceParams = useInstanceClientIdParams();
-	const shownEntityId = useRef(instanceParams.entityId);
-	useEffect(() => {
-		shownEntityId.current = instanceParams.entityId;
-	}, [instanceParams.entityId]);
 	const queryClient = useQueryClient();
 	const RenameFileSchema = z.object({
 		name: z
@@ -206,16 +203,15 @@ export function RenameFileModal() {
 					}
 					await dropComponent({ ...instanceParams, project: openedEntry.project, file: relative(openedEntry.path) });
 					forgetDeletedPath(queryClient, instanceParams.entityId, openedEntry.path);
-					// The files' moves carried their own rows along, but not those of the folder and the folders in it.
-					const followFolder = <T,>(item: T) => {
-						const path = String(item);
-						return `${path}/`.startsWith(`${openedEntry.path}/`) ? to + path.slice(openedEntry.path.length) : item;
+					// The files' moves carried their own rows along, but not those of the folder and the folders in it. One that
+					// held no file isn't recreated.
+					const followFolder = (item: TreeItemIndex) => {
+						if (!`${item}/`.startsWith(`${openedEntry.path}/`)) { return [item]; }
+						const newPath = to + String(item).slice(openedEntry.path.length);
+						return newPath === to || changes.some(change => change.to.startsWith(`${newPath}/`)) ? [newPath] : [];
 					};
-					// The page can have moved to another instance, where the same folder can be selected.
-					if (shownEntityId.current === instanceParams.entityId) {
-						setSelectedItems(selectedItems => [...new Set(selectedItems.map(followFolder))]);
-						setFocusedItem(followFolder);
-					}
+					setSelectedItems(selectedItems => [...new Set(selectedItems.flatMap(followFolder))]);
+					setFocusedItem(focusedItem => focusedItem === openedEntry.path ? to : focusedItem);
 					await reloadRootEntries();
 				} catch (error) {
 					const { title, description } = isUnansweredWrite(error) ? describeError(error) : {
