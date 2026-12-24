@@ -7,13 +7,12 @@
  * `node_modules`, which makes the total an exact match for the modal's default
  * (`skip_node_modules: true`) and a floor for the include-node_modules case.
  *
- * Why it matters: by default `package_component` returns the whole archive as base64 inside JSON,
- * and decoding that costs roughly 5x the archive size in the renderer (response text, the parsed
+ * Why it matters: `package_component` returns the whole archive as base64 inside JSON, and
+ * decoding that costs roughly 5x the archive size in the renderer (response text, the parsed
  * string, the `atob` copy, the byte array, the Blob). Past a few hundred MB Chrome kills the
  * tab mid-download with a generic "Aw, Snap!" and no explanation — HarperFast/studio#1591.
- * The modal skips the caution only when it can write Harper's streamed archive straight to a
- * picked file (`DownloadApplicationModal`'s `file` transport); every other transport holds the
- * whole archive before saving it.
+ * From 5.2.3 a direct connection streams the archive instead, which Chrome and Firefox keep on
+ * disk, so only a far larger one is worth a caution (`LARGE_STREAMED_PACKAGE_BYTES`).
  */
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
@@ -46,6 +45,12 @@ export interface ProjectPackageSize {
  */
 export const LARGE_PACKAGE_BYTES = 100_000_000;
 
+/**
+ * The same for an archive Harper streams. An 801 MB one (1 GB of source) cost Chrome 156 MB (studio#2310), but Safari
+ * and private windows still hold it all in memory.
+ */
+export const LARGE_STREAMED_PACKAGE_BYTES = 1_000_000_000;
+
 /** Why the modal should caution before packaging, or undefined when it shouldn't. */
 export type PackageCaution =
 	/** Measured, and big enough that the browser may not survive decoding it. */
@@ -66,7 +71,11 @@ export type PackageCaution =
 export function packageCaution(
 	measured: ProjectPackageSize | undefined,
 	includeNodeModules: boolean,
+	streams = false,
 ): PackageCaution | undefined {
+	if (streams) {
+		return measured && measured.bytes > LARGE_STREAMED_PACKAGE_BYTES ? 'large' : undefined;
+	}
 	if (!measured || !measured.exact) {
 		return 'unmeasured';
 	}

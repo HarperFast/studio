@@ -2,6 +2,7 @@ import { DirectoryEntry } from '@/features/instance/applications/context/directo
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import {
 	LARGE_PACKAGE_BYTES,
+	LARGE_STREAMED_PACKAGE_BYTES,
 	measureProjectPackage,
 	packageCaution,
 } from '@/features/instance/applications/lib/projectPackageSize';
@@ -110,5 +111,15 @@ describe('packageCaution', () => {
 	// can't support.
 	it('reports unmeasured rather than large when an inexact total is itself over the threshold', () => {
 		expect(packageCaution({ bytes: 800_000_000, fileCount: 10, exact: false }, false)).toBe('unmeasured');
+	});
+
+	it.each<[string, number, boolean, boolean, string | undefined]>([
+		['quiet at a size that warns when it is not', 800_000_000, true, false, undefined],
+		['quiet with node modules', 1_000, true, true, undefined],
+		['quiet when sizes are not reported', 0, false, false, undefined],
+		['quiet at the threshold', LARGE_STREAMED_PACKAGE_BYTES, true, false, undefined],
+		['large past it', LARGE_STREAMED_PACKAGE_BYTES + 1, true, false, 'large'],
+	])('is %s, when Harper streams', (_what, bytes, exact, includeNodeModules, expected) => {
+		expect(packageCaution({ bytes, fileCount: 3, exact }, includeNodeModules, true)).toBe(expected);
 	});
 });

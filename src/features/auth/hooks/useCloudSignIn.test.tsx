@@ -232,27 +232,6 @@ describe('useCloudSignIn — while the completion decides where to land', () => 
 	});
 });
 
-describe('useCloudSignIn — other tabs', () => {
-	it('tells them of the new session even when the form has gone by the time it answers', async () => {
-		const isCurrent = authStore.captureSignIn(OverallAppSignIn);
-		let answer = (_response: { data: unknown }) => {};
-		post.mockImplementation(() =>
-			new Promise((resolve) => {
-				answer = resolve;
-			})
-		);
-		const { result, unmount } = renderHook(() => useCloudSignIn(), { wrapper: wrapper() });
-		act(() => result.current.submitForm({ email: EMAIL, password: 'correct-horse' }));
-		await waitFor(() => expect(post).toHaveBeenCalled());
-
-		unmount();
-		expect(isCurrent()).toBe(true);
-		answer({ data: { id: 'usr-new', roles: {} } });
-
-		await waitFor(() => expect(isCurrent()).toBe(false));
-	});
-});
-
 describe('useCloudSignIn — retryable failures', () => {
 	it('tells the user a bodyless 503 is worth reattempting, and still reports it', async () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});

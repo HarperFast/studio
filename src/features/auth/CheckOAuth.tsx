@@ -84,11 +84,9 @@ export function CheckOAuth() {
 			}
 			if (redeeming) {
 				await redeeming.done;
-			}
-			// The provider's answer has replaced the session by now, even if this page no longer wants it.
-			authStore.stampSignIn(OverallAppSignIn);
-			if (!stillCurrent()) {
-				return;
+				if (!stillCurrent()) {
+					return;
+				}
 			}
 
 			const user = await fetchCurrentUser().catch(() => null);

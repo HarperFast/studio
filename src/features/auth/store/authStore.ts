@@ -86,7 +86,6 @@ class AuthStore {
 	private readonly basicAuthKeyPrefix = 'Studio:BasicAuth:';
 	private readonly fabricConnectKeyPrefix = 'Studio:FabricConnect:';
 	private readonly lastConnectModeKeyPrefix = 'Studio:LastConnectMode:';
-	private readonly signInStampKeyPrefix = 'Studio:SignInStamp:';
 	// Storage can refuse a removal yet still answer reads, so a credential it kept belongs to the session
 	// that ended. This tab reads such a key as absent until a write replaces it.
 	private readonly unremovedKeys = new Set<string>();
@@ -403,10 +402,6 @@ class AuthStore {
 				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
-			// Any tab makes a Fabric Connect sign-in by itself on opening the entity, so it is no change to the others.
-			if (!this.isSharedFabricConnect(id)) {
-				this.stampSignIn(id);
-			}
 			this.holdSignInCluster(id, clusterId);
 			this.flagKeyAsSignedIn(id, key);
 			this.updateConnectionIfChanged(id, false, user);
@@ -935,68 +930,20 @@ class AuthStore {
 		return [...ids];
 	}
 
-	/** Raw, unlike `readStoredItem`, because another tab may have written it. */
-	private readSharedItem(key: string): string | null {
-		try {
-			return localStorage.getItem(key);
-		} catch {
-			return null;
-		}
-	}
-
-	private isSharedFabricConnect(id: EntityIds): boolean {
-		return this.readSharedItem(this.fabricConnectKeyPrefix + id) === 'true';
-	}
-
+	/** Read raw, not through `readStoredItem`, because another tab may have written them. */
 	private signInSnapshot(id: EntityIds): string {
+		const stored = (key: string) => {
+			try {
+				return localStorage.getItem(key);
+			} catch {
+				return null;
+			}
+		};
 		return JSON.stringify([
-			this.readSharedItem(this.basicAuthKeyPrefix + id),
-			this.readSharedItem(this.fabricConnectKeyPrefix + id),
+			stored(this.basicAuthKeyPrefix + id),
+			stored(this.fabricConnectKeyPrefix + id),
 			this.getConnectionGeneration(id),
 		]);
-	}
-
-	/**
-	 * Remembers the sign-in `id` has now, for work that sends its request later. The returned check turns false once Studio
-	 * records, in any tab, a sign-out of `id` or the app, or another sign-in to `id`. A refreshed token, or another tab's
-	 * own Fabric Connect connection, is still the same sign-in. A cookie replaced before its sign-in is recorded, or by one
-	 * to another instance on the same cookie domain, goes unseen. `proxied` is for work sent with a client already built for
-	 * the Fabric Connect proxy, which stays on it whatever another tab changes.
-	 */
-	public captureSignIn(id: EntityIds, { proxied = false }: { proxied?: boolean } = {}): () => boolean {
-		const signIn = (of: EntityIds) => [
-			this.signInSnapshot(of),
-			this.getSignOutGeneration(of),
-			this.getSignInRevision(of),
-			// These two are what other tabs move: the first when they sign out, the second when they sign in.
-			this.getExplorerAuthEpoch(of),
-			this.readSharedItem(this.signInStampKeyPrefix + of),
-		];
-		// Fabric Connect goes through the central manager, as whoever is signed in to the app. This tab keeps its connection
-		// when another tab removes the flag.
-		const throughApp = () => proxied || this.fabricConnectAuth.has(id) || this.isSharedFabricConnect(id);
-		const current = () => JSON.stringify([signIn(id), throughApp() ? signIn(OverallAppSignIn) : null]);
-		const captured = current();
-		return () => current() === captured;
-	}
-
-	/**
-	 * Tells the other tabs that `id`'s session changed, since a cookie replaced with no sign-out changes nothing else they
-	 * can read. Call it as soon as the server has answered: the cookie is already the new one.
-	 */
-	public stampSignIn(id: EntityIds): void {
-		const key = this.signInStampKeyPrefix + id;
-		try {
-			localStorage.setItem(key, `${Date.now()}:${Math.random()}`);
-		} catch (error) {
-			console.debug('Could not tell the other tabs about this sign-in', error);
-			try {
-				// Full storage still lets a key go, and a stamp that disappears is a change too.
-				localStorage.removeItem(key);
-			} catch {
-				// Storage is closed altogether.
-			}
-		}
 	}
 
 	private clearSignIn(id: EntityIds): void {
@@ -1009,10 +956,6 @@ class AuthStore {
 		// What the session read, too, or the next sign-in to this entity would start from it.
 		removeEntityQueries(queryClient, id);
 		this.bumpExplorerAuthEpoch(id);
-		if (!this.fullSignOutInProgress) {
-			// The epoch is one record for every entity, so another tab writing it at the same moment can undo that bump.
-			this.stampSignIn(id);
-		}
 	}
 
 	/** Every in-memory Fabric Connect token and in-flight connect, for all entities. */

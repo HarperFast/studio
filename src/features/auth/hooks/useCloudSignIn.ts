@@ -296,7 +296,6 @@ async function onLoginSubmit({ email, password }: z.infer<typeof EmailSignInSche
 		email,
 		password,
 	});
-	authStore.stampSignIn(OverallAppSignIn);
 	if (data) {
 		// TODO: The OpenAPI response for this endpoint isn't defined.
 		return data as unknown as User;

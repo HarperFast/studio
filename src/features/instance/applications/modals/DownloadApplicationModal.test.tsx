@@ -7,27 +7,20 @@
  * #1591-sized application, the two failure paths that used to leave the "Packaging..."
  * toast spinning forever, and which transport carries the archive (HarperFast/studio#1618).
  */
-import { authStore, EntityIds } from '@/features/auth/store/authStore';
+import { authStore } from '@/features/auth/store/authStore';
 import { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import { EditorViewContext, EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
 import { FileEntry } from '@/features/instance/applications/context/fileEntry';
-import {
-	ArchiveNotStreamedError,
-	FileFilledError,
-	SignInChangedError,
-} from '@/integrations/api/instance/applications/packageComponent';
-import { HarperRefusalError } from '@/integrations/api/readResponseRefusal';
-import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
+import type { Instance } from '@/integrations/api/api.patch';
 import { mutationErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	post: vi.fn(),
-	getInstanceClient: vi.fn(),
+	fetch: vi.fn<typeof fetch>(),
 	packaged: vi.fn(),
-	downloadComponentArchive: vi.fn(),
 	triggerBlobDownload: vi.fn(),
 	setWatchedValue: vi.fn(),
 	toast: {
@@ -39,21 +32,17 @@ const mocks = vi.hoisted(() => ({
 	},
 }));
 
-vi.mock('@/config/getInstanceClient', async (importOriginal) => ({
-	...await importOriginal<typeof import('@/config/getInstanceClient')>(),
-	getInstanceClient: mocks.getInstanceClient,
-}));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({
-		entityId: 'instance-1',
-		entityType: 'instance',
-		instanceClient: { post: mocks.post, defaults: { baseURL: pageUrl } },
+		entityId: page.entityId,
+		entityType: page.entityId.startsWith('clu-') ? 'cluster' : 'instance',
+		instanceClient: { post: mocks.post, defaults: { baseURL: page.url } },
 	}),
 }));
-vi.mock('@/integrations/api/instance/applications/packageComponent', async (importOriginal) => ({
-	...await importOriginal<typeof import('@/integrations/api/instance/applications/packageComponent')>(),
-	downloadComponentArchive: mocks.downloadComponentArchive,
+vi.mock('@/integrations/api/sse/resolveInstanceConnection', () => ({
+	resolveInstanceConnection: () => ({ url: DIRECT_URL, headers: {}, credentials: 'include', mode: 'direct' }),
 }));
+vi.mock('@/config/apiClient', () => ({ apiClient: { get: () => new Promise(() => {}) } }));
 vi.mock('@/lib/download', () => ({ triggerBlobDownload: mocks.triggerBlobDownload }));
 vi.mock('@/lib/events/watcher', () => ({
 	useWatchedValue: () => ({ value: true, trigger: undefined }),
@@ -68,18 +57,21 @@ function file(name: string, size?: number): FileEntry {
 	return { name, path: `my-app/${name}`, project: 'my-app', size } as FileEntry;
 }
 
-let harperVersion: string | undefined;
 const DIRECT_URL = 'https://instance-1.example.com:9925/';
-let pageUrl = DIRECT_URL;
-let versionAnswered: boolean;
+const PROXY_URL = 'https://central.example.com/HDBInstance/instance-1/operation';
+/** The page the modal is on, and what its version reads have answered so far. */
+let page: { entityId: 'instance-1' | 'clu-1'; url: string; harperVersion?: string; members?: Instance[] };
 
 function mount(files: FileEntry[]) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 	});
-	if (versionAnswered) {
-		queryClient.setQueryData(['registration_info', 'instance-1'], { version: harperVersion });
+	if (page.harperVersion) {
+		queryClient.setQueryData(['registration_info', page.entityId], { version: page.harperVersion });
+	}
+	if (page.members) {
+		queryClient.setQueryData([page.entityId], { id: page.entityId, instances: page.members });
 	}
 	const root: DirectoryEntry = { name: 'my-app', path: 'my-app', project: 'my-app', entries: files };
 	const openedEntry: FileEntry = {
@@ -124,12 +116,11 @@ function clickDownload() {
 }
 
 beforeEach(() => {
-	harperVersion = undefined;
-	pageUrl = DIRECT_URL;
-	versionAnswered = true;
+	page = { entityId: 'instance-1', url: PROXY_URL };
+	vi.stubGlobal('fetch', mocks.fetch);
 	vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(true);
 	mocks.packaged.mockReturnValue(new Promise(() => {}));
-	mocks.getInstanceClient.mockImplementation(() => ({ post: mocks.post }));
+	mocks.fetch.mockReturnValue(new Promise(() => {}));
 	mocks.post.mockImplementation(async (_url: string, body: { operation: string }) => {
 		if (body.operation === 'package_component') {
 			return { data: await mocks.packaged(body) };
@@ -142,8 +133,7 @@ afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
 	vi.restoreAllMocks();
-	resetRestartTracker();
-	delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+	vi.unstubAllGlobals();
 });
 
 describe('DownloadApplicationModal size warning', () => {
@@ -251,7 +241,7 @@ describe('DownloadApplicationModal failure reporting', () => {
 		clickDownload();
 
 		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith('Could not package my-app: Project not found', { id: 'toast-1' })
+			expect(mocks.toast.error).toHaveBeenCalledWith('Could not download my-app: Project not found', { id: 'toast-1' })
 		);
 		expect(mocks.toast.error).toHaveBeenCalledOnce();
 		expect(logged).toHaveBeenCalledOnce();
@@ -287,426 +277,121 @@ describe('DownloadApplicationModal failure reporting', () => {
 	});
 });
 
-function pickedFile(parts: Record<string, unknown> = {}): FileSystemFileHandle {
-	return {
-		name: 'my-app.tar.gz',
-		getFile: async () => new File([], 'my-app.tar.gz'),
-		...parts,
-	} as unknown as FileSystemFileHandle;
-}
+const GZIP_BYTES = new Uint8Array([0x1f, 0x8b, 1, 2]);
+const archiveAnswer = () => new Response(GZIP_BYTES, { headers: { 'content-type': 'application/gzip' } });
+const member = (version: string, rest: Partial<Instance> = {}) =>
+	({ status: 'RUNNING', version, reportedVersion: version, ...rest }) as Instance;
+const HUGE = 800_000_000;
 
-function offerSavePicker(
-	result: Promise<FileSystemFileHandle> = Promise.resolve(pickedFile()),
-) {
-	const picker = vi.fn(() => result);
-	(window as { showSaveFilePicker?: unknown }).showSaveFilePicker = picker;
-	return picker;
-}
-
-describe('DownloadApplicationModal transport', () => {
+describe('DownloadApplicationModal on a direct connection', () => {
 	beforeEach(() => {
-		harperVersion = '5.4.2';
+		page = { entityId: 'instance-1', url: DIRECT_URL, harperVersion: '5.4.2' };
 	});
 
-	it('streams into a picked file, with no memory warning even for a #1591-sized application', async () => {
-		const picker = offerSavePicker();
-		mocks.downloadComponentArchive.mockResolvedValue(undefined);
-		mount([file('assets.bin', 800_000_000)]);
+	it('streams the archive and saves it, with no memory warning even for a #1591-sized application', async () => {
+		mocks.fetch.mockResolvedValue(archiveAnswer());
+		mount([file('assets.bin', HUGE)]);
 
-		expect(screen.queryByText('This is a large download')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
 		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
 
-		expect(picker).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: 'my-app.tar.gz' }));
-		await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Saved my-app.tar.gz', { id: 'toast-1' }));
-		expect(mocks.downloadComponentArchive).toHaveBeenCalledWith({
-			connection: { id: 'instance-1' },
+		await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Download ready!', { id: 'toast-1' }));
+		const [blob, name] = mocks.triggerBlobDownload.mock.calls[0] as [Blob, string];
+		expect(new Uint8Array(await blob.arrayBuffer())).toEqual(GZIP_BYTES);
+		expect(name).toBe('my-app.tar.gz');
+		expect(JSON.parse(String(mocks.fetch.mock.calls[0][1]?.body))).toMatchObject({
 			project: 'my-app',
-			skipNodeModules: true,
-			isSignInCurrent: expect.any(Function),
-			file: expect.objectContaining({ name: 'my-app.tar.gz' }),
-		});
-		expect(mocks.packaged).not.toHaveBeenCalled();
-		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
-	});
-
-	it('opens one picker however often Download is pressed while it is open', () => {
-		const picker = offerSavePicker(new Promise(() => {}));
-		mount([file('index.js', 1_000)]);
-		const download = screen.getByRole('button', { name: /Download$/ });
-
-		fireEvent.click(download);
-		fireEvent.click(download);
-
-		expect(picker).toHaveBeenCalledOnce();
-	});
-
-	it('leaves the modal open and asks Harper for nothing when the picker is dismissed', async () => {
-		offerSavePicker(Promise.reject(new DOMException('The user aborted a request.', 'AbortError')));
-		mount([file('index.js', 1_000)]);
-
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await new Promise(resolve => setTimeout(resolve, 0));
-
-		expect(mocks.downloadComponentArchive).not.toHaveBeenCalled();
-		expect(mocks.setWatchedValue).not.toHaveBeenCalled();
-		expect(mocks.toast.error).not.toHaveBeenCalled();
-	});
-
-	it('reports a picker that fails rather than being dismissed, then saves through the browser', async () => {
-		const picker = offerSavePicker(Promise.reject(new DOMException('Not allowed in this frame', 'SecurityError')));
-		mocks.downloadComponentArchive.mockResolvedValue(new Blob(['gzip-bytes']));
-		mount([file('assets.bin', 800_000_000)]);
-		expect(screen.queryByText('This is a large download')).toBeNull();
-
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				expect.stringContaining('Not allowed in this frame'),
-				expect.objectContaining({ description: expect.stringContaining('through the browser') }),
-			)
-		);
-		expect(mocks.downloadComponentArchive).not.toHaveBeenCalled();
-
-		expect(screen.getByText('This is a large download')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: /Download anyway/ }));
-
-		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalled());
-		expect(mocks.downloadComponentArchive.mock.calls[0][0]).toMatchObject({ file: undefined });
-		expect(picker).toHaveBeenCalledOnce();
-	});
-
-	it('streams into a Blob without a picker, and still warns about a large one', async () => {
-		const archive = new Blob(['gzip-bytes']);
-		mocks.downloadComponentArchive.mockResolvedValue(archive);
-		mount([file('assets.bin', 800_000_000)]);
-
-		expect(screen.getByText('This is a large download')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: /Download anyway/ }));
-
-		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledWith(archive, 'my-app.tar.gz'));
-		expect(mocks.downloadComponentArchive.mock.calls[0][0]).toMatchObject({ file: undefined });
-		expect(mocks.toast.success).toHaveBeenCalledWith('Download ready!', { id: 'toast-1' });
-		expect(mocks.packaged).not.toHaveBeenCalled();
-	});
-
-	it("reports a streamed failure in Harper's words", async () => {
-		offerSavePicker();
-		mocks.downloadComponentArchive.mockRejectedValue(new HarperRefusalError('Project not found'));
-		mount([file('index.js', 1_000)]);
-
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith('Could not download my-app: Project not found', {
-				id: 'toast-1',
-				description: 'my-app.tar.gz was left empty.',
-			})
-		);
-		expect(mocks.toast.success).not.toHaveBeenCalled();
-	});
-
-	function warningAction() {
-		const [, options] = mocks.toast.warning.mock.calls[0] as unknown as [
-			string,
-			{ description: string; action: { onClick: () => void } },
-		];
-		return options;
-	}
-
-	it('offers the buffered download, warned, and writes it into the picked file', async () => {
-		const writable = { write: vi.fn(), close: vi.fn(), abort: vi.fn() };
-		offerSavePicker(
-			Promise.resolve(
-				pickedFile({ createWritable: async () => writable }),
-			),
-		);
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mocks.packaged.mockResolvedValue({ payload: btoa('gzip-bytes') });
-		mount([file('index.js', 1_000)]);
-
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
-		expect(warningAction().description).toContain('browser memory');
-		expect(warningAction().description).toContain('my-app.tar.gz is empty');
-		expect(mocks.packaged).not.toHaveBeenCalled();
-
-		warningAction().action.onClick();
-
-		await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Saved my-app.tar.gz', { id: 'toast-1' }));
-		expect(mocks.packaged).toHaveBeenCalledOnce();
-		expect(mocks.packaged.mock.calls[0][0]).toMatchObject({
-			project: 'my-app',
-			package: 'npm:my-app@2',
 			skip_node_modules: true,
+			stream: true,
 		});
-		expect((writable.write.mock.calls[0][0] as Blob).size).toBe('gzip-bytes'.length);
-		expect(writable.close).toHaveBeenCalledOnce();
-		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
+		expect(mocks.packaged).not.toHaveBeenCalled();
 	});
 
-	it('says the picked file was left empty when the buffered download fails too', async () => {
-		offerSavePicker();
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mocks.packaged.mockRejectedValue(new Error('Project not found'));
-		mount([file('index.js', 1_000)]);
+	it('names the browsers that still hold a streamed archive in memory, once it is far larger', () => {
+		mount([file('assets.bin', 1_000_000_001)]);
 
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
-		warningAction().action.onClick();
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith('Could not package my-app: Project not found', {
-				id: 'toast-1',
-				description: 'my-app.tar.gz was left empty.',
-			})
-		);
+		expect(screen.getByRole('alert').textContent).toContain('Safari and private windows');
 	});
 
-	it('still saves the buffered download when the warning is answered after the modal is gone', async () => {
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mocks.packaged.mockResolvedValue({ payload: btoa('gzip-bytes') });
+	it('saves the archive though the modal has gone by the time it arrives', async () => {
+		let answer!: (response: Response) => void;
+		mocks.fetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		const { unmount } = mount([file('index.js', 1_000)]);
+		clickDownload();
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
 
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
 		unmount();
-
-		warningAction().action.onClick();
+		answer(archiveAnswer());
 
 		await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledOnce());
-		expect(mocks.toast.success).toHaveBeenCalledWith('Download ready!', { id: 'toast-1' });
 	});
 
-	const signOut = () => authStore.signOutLocally('instance-1' as EntityIds);
-
-	it('packages nothing, and leaves the file alone, when the warning is answered after a sign-out', async () => {
-		const createWritable = vi.fn();
-		offerSavePicker(
-			Promise.resolve(pickedFile({ createWritable })),
-		);
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
+	it('saves nothing once whoever asked for it has signed out', async () => {
+		let answer!: (response: Response) => void;
+		mocks.fetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
+		clickDownload();
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
 
-		signOut();
-		warningAction().action.onClick();
+		authStore.signOutLocally('instance-1');
+		answer(archiveAnswer());
 
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining('your sign-in to this instance changed'), {
-				id: 'toast-1',
-				description: 'my-app.tar.gz was left empty.',
-			})
-		);
-		expect(mocks.packaged).not.toHaveBeenCalled();
-		expect(createWritable).not.toHaveBeenCalled();
-	});
-
-	it('ties a picked download to the sign-in it was started under, not the one there when the picker closes', async () => {
-		let pick = (_file: FileSystemFileHandle) => {};
-		offerSavePicker(
-			new Promise((resolve) => {
-				pick = resolve;
-			}),
-		);
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		mocks.downloadComponentArchive.mockImplementation(async ({ isSignInCurrent }) => {
-			if (!isSignInCurrent()) { throw new SignInChangedError(); }
-		});
-		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-
-		signOut();
-		pick(pickedFile());
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				expect.stringContaining('your sign-in to this instance changed'),
-				expect.anything(),
-			)
-		);
+		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
+		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
 		expect(mocks.toast.success).not.toHaveBeenCalled();
-		// An error logged here is reported to RUM, and this one is no fault.
-		expect(logged).not.toHaveBeenCalled();
 	});
 
-	it('packages nothing when a download paused offline resumes after a sign-out', async () => {
+	it("reports a failure once, in Harper's words", async () => {
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		harperVersion = '5.2.2';
-		onlineManager.setOnline(false);
-		try {
-			mount([file('index.js', 1_000)]);
-			clickDownload();
-			// Long enough for React Query to pause it.
-			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-			expect(mocks.toast.error).not.toHaveBeenCalled();
-			signOut();
-		} finally {
-			onlineManager.setOnline(true);
-		}
+		mocks.fetch.mockResolvedValue(new Response('{"error":"Project not found"}', { status: 404 }));
+		mount([file('index.js', 1_000)]);
+
+		clickDownload();
 
 		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				expect.stringContaining('your sign-in to this instance changed'),
-				{ id: 'toast-1' },
-			)
+			expect(mocks.toast.error).toHaveBeenCalledWith('Could not download my-app: Project not found', { id: 'toast-1' })
 		);
-		expect(mocks.packaged).not.toHaveBeenCalled();
 		expect(mocks.toast.error).toHaveBeenCalledOnce();
-		expect(logged).not.toHaveBeenCalled();
-	});
-
-	it('refuses "Download anyway" at once after a sign-out, even while the instance is restarting', async () => {
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
-
-		signOut();
-		markRestarting(['instance-1'], { reach: 'down', ttlMs: 60_000 });
-		warningAction().action.onClick();
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				expect.stringContaining('your sign-in to this instance changed'),
-				{ id: 'toast-1' },
-			)
-		);
-	});
-
-	it('names the file, and reports no app error, when another download filled it during a streamed one', async () => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		harperVersion = '5.4.2';
-		offerSavePicker();
-		mocks.downloadComponentArchive.mockRejectedValue(new FileFilledError());
-		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				'Could not save my-app.tar.gz: it is no longer empty, so it was left as it is.',
-				{ id: 'toast-1' },
-			)
-		);
-		expect(logged).not.toHaveBeenCalled();
-	});
-
-	it('leaves a file alone that a later download has filled since the warning', async () => {
-		const createWritable = vi.fn();
-		offerSavePicker(Promise.resolve(pickedFile({ createWritable, getFile: async () => new File(['newer'], 'f') })));
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
-
-		warningAction().action.onClick();
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				'Could not save my-app.tar.gz: it is no longer empty, so it was left as it is.',
-				{ id: 'toast-1' },
-			)
-		);
-		expect(mocks.packaged).not.toHaveBeenCalled();
-		expect(createWritable).not.toHaveBeenCalled();
-	});
-
-	it('leaves a file alone that another download fills while this one is packaged', async () => {
-		const createWritable = vi.fn();
-		let contents = '';
-		offerSavePicker(Promise.resolve(pickedFile({ createWritable, getFile: async () => new File([contents], 'f') })));
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mocks.packaged.mockImplementation(async () => {
-			contents = 'newer';
-			return { payload: btoa('older') };
-		});
-		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
-
-		warningAction().action.onClick();
-
-		await waitFor(() =>
-			expect(mocks.toast.error).toHaveBeenCalledWith(
-				'Could not save my-app.tar.gz: it is no longer empty, so it was left as it is.',
-				{ id: 'toast-1' },
-			)
-		);
-		expect(createWritable).not.toHaveBeenCalled();
+		expect(logged).toHaveBeenCalledOnce();
 	});
 
 	it.each([
-		['NotFoundError', 1],
-		['NotAllowedError', 0],
-	])('packages for a picked file whose check fails with %s: %i', async (name, packaged) => {
-		const getFile = async () => {
-			throw new DOMException('Not now', name);
-		};
-		offerSavePicker(Promise.resolve(pickedFile({ getFile })));
-		mocks.downloadComponentArchive.mockRejectedValue(new ArchiveNotStreamedError('my-app'));
-		mocks.packaged.mockRejectedValue(new Error('packaged'));
-		mount([file('index.js', 1_000)]);
-		fireEvent.click(screen.getByRole('button', { name: /Download$/ }));
-		await waitFor(() => expect(mocks.toast.warning).toHaveBeenCalled());
+		['is too old', '5.2.2'],
+		['is not known yet', undefined],
+	])('warns, and still downloads, when the version %s', async (_what, harperVersion) => {
+		page.harperVersion = harperVersion;
+		mount([file('assets.bin', HUGE)]);
 
-		warningAction().action.onClick();
+		expect(screen.getByText('This is a large download')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: /Download anyway/ }));
 
-		await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledOnce());
-		expect(mocks.packaged).toHaveBeenCalledTimes(packaged);
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce());
 	});
 
-	it('stays on the proxy the page was opened through, though the entity now reads as direct', async () => {
-		harperVersion = '5.4.2';
-		pageUrl = 'https://fabric.example.com/HDBInstance/instance-1/operation';
-		const capture = vi.spyOn(authStore, 'captureSignIn');
-		const picker = offerSavePicker();
-		mount([file('index.js', 1_000)]);
+	it.each<[string, Instance[] | undefined, boolean]>([
+		['every instance can stream', [member('5.4.2'), member('5.2.3')], false],
+		['one cannot', [member('5.4.2'), member('5.2.2')], true],
+		['one is still being upgraded', [member('5.4.2'), member('5.4.2', { reportedVersion: null })], true],
+		['its instances are not known yet', undefined, true],
+	])('at a cluster address, when %s, warns: %s', (_what, members, warned) => {
+		page = { entityId: 'clu-1', url: DIRECT_URL, harperVersion: '5.4.2', members };
+		mount([file('assets.bin', HUGE)]);
 
-		clickDownload();
-
-		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
-		expect(picker).not.toHaveBeenCalled();
-		expect(mocks.getInstanceClient).not.toHaveBeenCalledWith({ id: 'instance-1' });
-		expect(capture).toHaveBeenCalledWith('instance-1', { proxied: true });
-	});
-
-	it('packages with a client built then, not the one the page opened with', async () => {
-		harperVersion = '5.2.2';
-		mount([file('index.js', 1_000)]);
-		expect(mocks.getInstanceClient).not.toHaveBeenCalledWith({ id: 'instance-1' });
-
-		clickDownload();
-
-		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
-		expect(mocks.getInstanceClient).toHaveBeenCalledWith({ id: 'instance-1' });
-	});
-
-	it('waits for the version before choosing a download, or warning about one', () => {
-		versionAnswered = false;
-		offerSavePicker();
-		mount([file('assets.bin', 800_000_000)]);
-
-		expect(screen.queryByText('This is a large download')).toBeNull();
-		expect((screen.getByRole('button', { name: /Download/ }) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByText('This is a large download') !== null).toBe(warned);
 	});
 
 	it.each([
-		['a Fabric Connect proxy connection', '5.4.2', false],
-		['a Harper that predates the stream', '5.2.2', true],
-		['an unreadable version', undefined, true],
-	])('keeps the buffered download, and its warning, on %s', async (_case, version, direct) => {
-		harperVersion = version;
-		vi.mocked(authStore.isDirectConnection).mockReturnValue(direct);
-		const picker = offerSavePicker();
-		mount([file('assets.bin', 800_000_000)]);
+		['the page was opened through the proxy', PROXY_URL, true],
+		['the entity is reached through the proxy', DIRECT_URL, false],
+	])("warns and uses the page's own client when %s", async (_what, url, isDirect) => {
+		page.url = url;
+		vi.spyOn(authStore, 'isDirectConnection').mockReturnValue(isDirect);
+		mount([file('assets.bin', HUGE)]);
 
 		expect(screen.getByText('This is a large download')).toBeTruthy();
 		clickDownload();
 
 		await waitFor(() => expect(mocks.packaged).toHaveBeenCalledOnce());
-		expect(picker).not.toHaveBeenCalled();
-		expect(mocks.downloadComponentArchive).not.toHaveBeenCalled();
+		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
 });

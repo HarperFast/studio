@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { getInstanceClient } from '@/config/getInstanceClient';
-import { usePackageComponentMutation } from '@/integrations/api/instance/applications/packageComponent';
+import { useDownloadApplicationMutation } from '@/integrations/api/instance/applications/packageComponent';
 import { OUTCOME_UNKNOWN_TITLE, UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { describeError, mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -103,19 +103,18 @@ describe('a write that got no verdict, through a real instance client', () => {
 			return answering(504)(config);
 		});
 		const queryClient = new QueryClient();
-		const { result } = renderHook(() => usePackageComponentMutation(), {
+		const { result } = renderHook(() => useDownloadApplicationMutation(), {
 			wrapper: ({ children }: PropsWithChildren) => (
 				<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 			),
 		});
 
-		const error = await failureOf(
-			result.current.mutateAsync({
-				project: 'app',
-				instanceClient: client,
-				isSignInCurrent: () => true,
-			}),
-		);
+		const error = await failureOf(result.current.mutateAsync({
+			project: 'app',
+			skipNodeModules: true,
+			entityId: 'ins-1',
+			proxiedClient: client,
+		}));
 
 		expect(sent).toHaveLength(1);
 		expect(describeError(error).message).toBe(GATEWAY_BODY);

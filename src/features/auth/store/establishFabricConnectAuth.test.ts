@@ -219,16 +219,6 @@ describe('authStore.recoverExpiredOperationToken', () => {
 		expect(createInstanceAuthenticationTokens).toHaveBeenCalledTimes(1);
 	});
 
-	it('is still the same sign-in after its token is refreshed', async () => {
-		await seedDirect();
-		const isCurrent = authStore.captureSignIn('ins-1');
-		refreshInstanceOperationToken.mockResolvedValue('refreshed-token');
-
-		await authStore.recoverExpiredOperationToken('ins-1');
-
-		expect(isCurrent()).toBe(true);
-	});
-
 	it('re-mints a fresh pair through the proxy when the refresh token is rejected', async () => {
 		await seedDirect();
 		refreshInstanceOperationToken.mockRejectedValue(new Error('refresh expired'));
