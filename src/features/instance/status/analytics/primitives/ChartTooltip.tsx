@@ -119,8 +119,9 @@ export function ChartTooltip(
 			}));
 	}, [nodeNames]);
 
-	const payload = allEntries?.filter((entry) => entry.type !== 'none');
-	if (hidden || !active || !payload || payload.length === 0) { return null; }
+	if (hidden || !active || !allEntries) { return null; }
+	const payload = allEntries.filter((entry) => entry.type !== 'none');
+	if (payload.length === 0) { return null; }
 
 	const displayName = (raw: string): string => {
 		let out = raw;

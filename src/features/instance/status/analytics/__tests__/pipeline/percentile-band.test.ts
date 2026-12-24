@@ -38,22 +38,29 @@ describe('runPercentileBand', () => {
 		expect(series.band).toEqual({ lower: 'p50', line: 'p95', upper: 'p99' });
 	});
 
-	it('leaves a gap in the band, not in the line, where a row has only one edge', () => {
-		const records = [row({}), row({ time: 120_000, p99: undefined }), row({ time: 180_000 })];
-		const [series] = runPercentileBand(spec, records, window, ['n1']).series;
-		expect(series.points.map((p) => p.y)).toEqual([20, 20, 20]);
-		expect(series.points.map((p) => p.band)).toEqual([[4, 80], null, [4, 80]]);
+	it.each([
+		['one row lacks an edge', [row({}), row({ median: 500, p95: 600, p99: undefined })]],
+		['the counts match by chance', [
+			row({ median: undefined, p99: undefined }),
+			row({ median: 500, p95: undefined, p99: 800 }),
+		]],
+		['one row lacks a percentile only the picker offers', [row({ p90: 12 }), row({ time: 120_000 })]],
+	])('draws the line alone when rows carry different percentiles: %s', (_, records) => {
+		expect(runPercentileBand(spec, records, window, ['n1'])).toEqual(runPipeline(spec, records, window, ['n1']));
 	});
 
-	it('leaves a gap where an edge would average other rows than the line, which could put it below p50', () => {
-		const records = [
-			row({}),
-			row({ median: 500, p95: 600, p99: undefined }),
-			row({ time: 120_000 }),
-		];
-		const [series] = runPercentileBand(spec, records, window, ['n1']).series;
-		expect(series.points.map((p) => p.y)).toEqual([310, 20]);
-		expect(series.points.map((p) => p.band)).toEqual([null, [4, 80]]);
+	it('bands around a row without any percentile', () => {
+		const empty = row({ time: 120_000, median: undefined, p95: undefined, p99: undefined });
+		const [series] = runPercentileBand(spec, [row({}), empty, row({ time: 180_000 })], window, ['n1']).series;
+		expect(series.points.map((p) => [p.x, p.band])).toEqual([[60_000, [4, 80]], [180_000, [4, 80]]]);
+	});
+
+	it('bands every path and Other', () => {
+		const records = Array.from({ length: 12 }, (_, i) => row({ path: `/p${i}`, p99: 80 + i, count: 1000 - i }));
+		const { series } = runPercentileBand(spec, records, window, ['n1']);
+		expect(series.map((s) => s.key)).toEqual([...records.slice(0, 10).map((r) => r.path), 'Other']);
+		expect(series.slice(0, 3).map((s) => s.points[0].band)).toEqual([[4, 80], [4, 81], [4, 82]]);
+		expect(series[10].points[0].band?.[1]).toBeCloseTo(90.5, 1);
 	});
 
 	it('gives the same band when handed the run for its line', () => {

@@ -14,8 +14,7 @@ export function withPercentile(spec: MetricSpec, column: PercentileColumn): Metr
 	return { ...spec, series: { ...spec.series, field: { ...spec.series.field, field, label } } };
 }
 
-/** `runPipeline`, with the range of the spec's `percentileBand` on every series
- *  that has one. `lineData` is the run for the band's line, when the caller has it. */
+/** `lineData` spares a run when the caller already has the one for the band's line. */
 export function runPercentileBand(
 	spec: MetricSpec,
 	records: AnalyticsDataPoint[],
@@ -28,15 +27,18 @@ export function runPercentileBand(
 	if (!band) { return runPipeline(spec, records, window, nodes, options); }
 	const run = (column: PercentileColumn) => runPipeline(withPercentile(spec, column), records, window, nodes, options);
 	const data = lineData ?? run(band.line);
-	const lower = pointsBySeries(run(band.lower));
-	const upper = pointsBySeries(run(band.upper));
+	const columns = [band.lower, band.line, band.upper, ...(spec.quantileSelector?.fields ?? [])];
+	if (!rowsCarryTheSame(columns, records)) { return data; }
+	// The same rows went into each run, so their series and points line up by index.
+	const lower = run(band.lower).series;
+	const upper = run(band.upper).series;
 	const names = { lower: band.lower.label, line: band.line.label, upper: band.upper.label };
 	return {
 		...data,
-		series: data.series.map((s) => {
-			const points = s.points.map((p): SeriesPoint => {
-				const from = edgeAt(p, lower.get(s.key));
-				const to = edgeAt(p, upper.get(s.key));
+		series: data.series.map((s, i) => {
+			const points = s.points.map((p, j): SeriesPoint => {
+				const from = lower[i]?.points[j].y ?? null;
+				const to = upper[i]?.points[j].y ?? null;
 				return { ...p, band: from === null || to === null ? null : [from, to] };
 			});
 			return points.some((p) => p.band) ? { ...s, points, band: names } : s;
@@ -44,15 +46,14 @@ export function runPercentileBand(
 	};
 }
 
-type PointsByTime = Map<number, SeriesPoint>;
-
-function pointsBySeries(data: SeriesData): Map<string, PointsByTime> {
-	return new Map(data.series.map((s) => [s.key, new Map(s.points.map((p) => [p.x, p]))]));
-}
-
-/** The pipeline skips rows without the column it averages. An edge averaged over
- *  other rows than the line could cross it, so it counts as missing. */
-function edgeAt(line: SeriesPoint, edge: PointsByTime | undefined): number | null {
-	const point = edge?.get(line.x);
-	return point && point.count === line.count ? point.y : null;
+/** The pipeline skips a row without the column it averages. Percentiles averaged
+ *  over different rows can cross, rank other paths into `Other`, or draw other
+ *  lines. Harper writes a row's percentiles together, so this holds for its rows. */
+function rowsCarryTheSame(columns: PercentileColumn[], records: AnalyticsDataPoint[]): boolean {
+	let expected = 0;
+	return records.every((record) => {
+		const carried = columns.reduce((bits, { field }, i) => typeof record[field] === 'number' ? bits | 1 << i : bits, 0);
+		expected ||= carried;
+		return !carried || carried === expected;
+	});
 }

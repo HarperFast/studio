@@ -217,7 +217,7 @@ export interface SeriesPoint {
 	x: number;
 	y: number | null;
 	count?: number;
-	/** `[lower, upper]` of the band at this point (`Series.band`); null is a gap in it. */
+	/** `[lower, upper]`; null is a gap in the band. */
 	band?: [number, number] | null;
 }
 
@@ -241,8 +241,7 @@ export interface Series {
 	points: SeriesPoint[];
 	/** `true` when this series's aggregator produced an approximation. */
 	approx?: boolean;
-	/** Names of the lower edge, the line (`y`) and the upper edge, set when the
-	 *  points carry a `band`. */
+	/** Names for the edges and the line of a series whose points carry a `band`. */
 	band?: { lower: string; line: string; upper: string };
 	/** Optional per-series rendering opacity (0–1). Used by primitives to dim
 	 *  low-confidence series in line fallbacks where the aggregator's count

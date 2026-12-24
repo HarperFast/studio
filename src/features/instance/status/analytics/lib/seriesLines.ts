@@ -5,7 +5,6 @@ export const BAND_FILL_OPACITY = 0.2;
 interface SeriesLine {
 	name: string;
 	value: (point: SeriesPoint) => number | null;
-	/** One of the band's two edges, rather than the line drawn through it. */
 	edge: boolean;
 }
 

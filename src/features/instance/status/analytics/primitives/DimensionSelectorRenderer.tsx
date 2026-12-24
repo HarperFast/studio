@@ -124,15 +124,10 @@ export function DimensionSelectorRenderer({
 		[drawsBand, spec, records, timeRange, nodes, pipelineOptions, lineData],
 	);
 	const banded = useMemo<Series | undefined>(() => {
-		if (!onlyLine || !bandData) { return undefined; }
-		// The band's own percentile must leave one line too. Hiding the picker
-		// because the one picked is sparse would leave no way back from it.
-		const [match, ...others] = bandData.series.filter((s) =>
-			(s.dim ?? s.key) === effectiveDim && (s.node === undefined || isActive(s.node))
-		);
-		if (others.length || match?.key !== onlyLine.key || !match.band) { return undefined; }
-		return { ...onlyLine, points: match.points, band: match.band };
-	}, [onlyLine, bandData, effectiveDim, isActive]);
+		if (!onlyLine) { return undefined; }
+		const match = bandData?.series.find((s) => s.key === onlyLine.key);
+		return match?.band && { ...onlyLine, points: match.points, band: match.band };
+	}, [onlyLine, bandData]);
 	const chartData = useMemo<SeriesData>(
 		() => (banded ? { ...filteredData, series: [banded] } : filteredData),
 		[filteredData, banded],

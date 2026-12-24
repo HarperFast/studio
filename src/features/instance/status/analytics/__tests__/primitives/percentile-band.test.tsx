@@ -3,13 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it } from 'vitest';
 import { wrapperMetrics } from '../../pipeline/wrapperMetrics';
 import { LineChart } from '../../primitives/LineChart';
-import type { AnalyticsDataPoint } from '../../types/analytics';
+import type { AnalyticsDataPoint, SeriesPoint } from '../../types/analytics';
 
 const MINUTE = 60_000;
 const START = 1_700_000_040_000;
 const timeRange = { startTime: START, endTime: START + 10 * MINUTE };
 
-/** Percentiles in ms: p50 is 4, p90 is 12, p95 is 20 and p99 is 80, times `scale`. */
 function rows(node: string, path = '/orders', scale = 1): AnalyticsDataPoint[] {
 	return Array.from({ length: 10 }, (_, i) => ({
 		time: START + i * MINUTE,
@@ -98,8 +97,11 @@ describe('percentile band', () => {
 	});
 
 	it('breaks the shading at a gap, and fits the axis to p99', async () => {
-		const records = rows('n1').map((r, i) => (i === 5 ? { ...r, p99: undefined } : r)) as AnalyticsDataPoint[];
-		renderDuration(records, ['n1']);
+		const points = rows('n1').map(({ time }, i): SeriesPoint => (
+			i === 5 ? { x: time, y: null, band: null } : { x: time, y: 20, band: [4, 80] }
+		));
+		const series = [{ key: 'a', label: 'A', points, band: { lower: 'p50', line: 'p95', upper: 'p99' } }];
+		render(<LineChart data={{ series }} yAxis={{ unit: '', formatter: 'ms' }} hideLegend />);
 		await waitFor(() => {
 			const shape = document.querySelector('.recharts-area-area')?.getAttribute('d') ?? '';
 			expect(shape.match(/M/g)?.length).toBe(2);
