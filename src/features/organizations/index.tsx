@@ -27,10 +27,19 @@ import { detectEntityId } from '@/lib/string/entityId';
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { Link, Navigate, useSearch } from '@tanstack/react-router';
 import { ArrowLeftIcon, ArrowRightIcon, PlusIcon } from 'lucide-react';
-import { FormEvent, useCallback, useMemo, useState } from 'react';
+import { FormEvent, Suspense, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 export function OrganizationsIndex() {
+	return (
+		// Otherwise the whole app goes blank while this reads who you are, and the page you came from polls on unseen.
+		<Suspense fallback={null}>
+			<Organizations />
+		</Suspense>
+	);
+}
+
+function Organizations() {
 	const { data: user } = useSuspenseQuery(getCurrentUserQueryOptions());
 	const { mutate: deleteOrg, isPending: isDeletingOrgPending } = useDeleteOrganizationMutation();
 
