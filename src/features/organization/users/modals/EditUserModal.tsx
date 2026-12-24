@@ -2,7 +2,10 @@ import { Loading } from '@/components/Loading';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useCancelUserInvite } from '@/features/organization/mutations/cancelUserInvite';
 import { useRemoveUserFromOrganizationRole } from '@/features/organization/mutations/removeUserFromOrganizationRole';
-import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
+import {
+	getOrganizationRoles,
+	getOrganizationRolesQueryOptions,
+} from '@/features/organization/queries/getOrganizationRoles';
 import { OrgUserRoleCheckbox } from '@/features/organization/users/components/OrgUserRoleCheckbox';
 import { RemoveUserFromOrgButton } from '@/features/organization/users/components/RemoveUserFromOrgButton';
 import {
@@ -80,10 +83,10 @@ export function EditUserModal({
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.
 	const rolesStillPendingHere = useCallback(async () => {
-		const options = getOrganizationRolesQueryOptions(organizationId);
-		// fetchQuery would join a poll already in flight, which may have read the user before they accepted.
-		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
-		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+		// Not through the page's query. That could join a poll sent before they accepted, or be cancelled by a role change,
+		// which answers with the old list.
+		const roles = await getOrganizationRoles(organizationId);
+		queryClient.setQueryData(getOrganizationRolesQueryOptions(organizationId).queryKey, (list) => list && roles);
 		const member = collectOrgUsers(roles).find((user) => user.id === data.id);
 		return member?.status === 'PENDING' ? member.roles : [];
 	}, [queryClient, organizationId, data.id]);

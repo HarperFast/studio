@@ -49,15 +49,15 @@ const people = ['me', 'morgan', 'robin'].map((name) => ({
 
 /** Who holds each role in org-1, as central manager has it. Its answers follow, refusals included. */
 let held: Record<string, string[]>;
-/** Those who haven't accepted their invitation yet. */
-let invited: string[];
-/** What home and the slow page wait for before they load. */
+let stillInvited: string[];
+/** What home and the slow page wait for. */
 let slowGate: Promise<void>;
 
 const inOtherOrg = { admin: ['usr-me'], developer: ['usr-morgan'], support: [] };
 
 const rolesPath = '/OrganizationRole/org-1';
 const listReads = () => get.mock.calls.filter(([url]) => url === rolesPath).length;
+const signedIn = () => authStore.getHeldAppUser()!.replace('usr-', '');
 const holds = (name: string) => Object.keys(held).filter((role) => held[role].includes(`usr-${name}`));
 
 function httpError(status: number) {
@@ -79,7 +79,7 @@ function deferred() {
 const pause = () => new Promise((done) => setTimeout(done, 5));
 
 function listAnswer(membership = held) {
-	if (membership === held && holds('me').length === 0) { throw httpError(403); }
+	if (membership === held && holds(signedIn()).length === 0) { throw httpError(403); }
 	return {
 		data: Object.entries(membership).map(([roleName, userIds]) => ({
 			id: `rol-${roleName}`,
@@ -87,12 +87,12 @@ function listAnswer(membership = held) {
 			userIds: [...userIds],
 			users: people
 				.filter(({ id }) => userIds.includes(id))
-				.map((person) => ({ ...person, status: invited.includes(person.id) ? 'PENDING' : 'ACTIVE' })),
+				.map((person) => ({ ...person, status: stillInvited.includes(person.id) ? 'PENDING' : 'ACTIVE' })),
 		})),
 	};
 }
 
-function currentUserAnswer(name = 'me') {
+function currentUserAnswer(name = signedIn()) {
 	const other = { 'org-2': { organizationName: 'Other', role: 'admin' } };
 	const roles = holds(name).length > 0 ? { 'org-1': { organizationName: 'Acme', role: 'admin' }, ...other } : other;
 	return { data: { ...people.find(({ id }) => id === `usr-${name}`)!, roles } };
@@ -115,7 +115,7 @@ async function dropRole(url: string) {
 beforeEach(() => {
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
 	held = { admin: ['usr-me', 'usr-robin'], developer: ['usr-morgan'], support: [] };
-	invited = [];
+	stillInvited = [];
 	slowGate = Promise.resolve();
 	get.mockImplementation(async (url: string) =>
 		url === '/User/current' ? currentUserAnswer() : listAnswer(url === rolesPath ? held : inOtherOrg)
@@ -212,6 +212,16 @@ function holdSave() {
 	return () => act(async () => resolve());
 }
 
+function holdAccountReads() {
+	const { promise, resolve } = deferred();
+	const answerNow = get.getMockImplementation()!;
+	get.mockImplementation(async (url: string) => {
+		if (url === '/User/current') { await promise; }
+		return answerNow(url);
+	});
+	return () => act(async () => resolve());
+}
+
 async function startRemoval() {
 	const release = holdUnlink();
 	await openMember('morgan');
@@ -226,11 +236,10 @@ async function startRemoval() {
 
 function inviteRobin() {
 	held = { admin: ['usr-me', 'usr-morgan'], developer: ['usr-robin'], support: [] };
-	invited = ['usr-robin'];
+	stillInvited = ['usr-robin'];
 }
 
-/** Cancels Robin's invitation. Central manager answers when the returned function is called, with a refusal if given. */
-async function startCancelling() {
+async function startCancellingRobinsInvitation() {
 	const { promise, resolve } = deferred();
 	let refusal: number | undefined;
 	del.mockImplementationOnce(async () => {
@@ -240,9 +249,9 @@ async function startCancelling() {
 	});
 	await openMember('robin');
 	await confirm('Cancel invite', 'Confirm cancellation');
-	return (status?: number) =>
+	return (refuseWith?: number) =>
 		act(async () => {
-			refusal = status;
+			refusal = refuseWith;
 			resolve();
 		});
 }
@@ -343,7 +352,7 @@ describe('a role’s checkbox', () => {
 		expect(['admin', 'developer', 'support'].filter((role) => box(role).checked)).toEqual(['admin']);
 	});
 
-	it('ignores a list read before the save that arrives after it', async () => {
+	it('ignores a list read before the save, without closing the dialog of someone between two roles', async () => {
 		const { client } = await renderAt();
 		await openMember('morgan');
 		const answer = deferred();
@@ -354,18 +363,18 @@ describe('a role’s checkbox', () => {
 		});
 		void client.refetchQueries({ queryKey: ['org-1', 'roles'] });
 
-		await click(box('support'));
-		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
+		await click(box('developer'));
+		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role removed successfully'));
 		await act(async () => {
 			await pause();
 			answer.resolve();
 			await pause();
 		});
 
-		expect(box('support').checked).toBe(true);
+		expect(box('developer').checked).toBe(false);
 	});
 
-	it('says the change was saved even when you have closed the dialog', async () => {
+	it('says so and updates the list when it saves after you have closed the dialog', async () => {
 		const { router } = await renderAt();
 		await openMember('morgan');
 		const save = holdSave();
@@ -374,23 +383,25 @@ describe('a role’s checkbox', () => {
 		await save();
 
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
+		await waitFor(() => expect(screen.getByRole('row', { name: /morgan/ }).textContent).toContain('support'));
 	});
 
 	// Studio answers a refused cancellation by reading the list again, and drops the roles of someone still invited.
 	it('leaves alone someone who has just accepted, when it saves while their invitation is being cancelled', async () => {
 		inviteRobin();
-		const { client, router } = await renderAt();
-		const answerCancellation = await startCancelling();
+		const { router } = await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
 		await goBack(router);
 		await openMember('morgan');
-		invited = [];
+		stillInvited = [];
+		const reads = listReads();
 		const answer = deferred();
 		get.mockImplementationOnce(async () => {
 			await answer.promise;
 			return listAnswer();
 		});
 		await answerCancellation(403);
-		await waitFor(() => expect(client.isFetching({ queryKey: ['org-1', 'roles'] })).toBe(1));
+		await waitFor(() => expect(listReads()).toBe(reads + 1));
 
 		await click(box('support'));
 		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Role added successfully'));
@@ -482,8 +493,7 @@ describe('a removal that finishes after you have moved on', () => {
 describe('leaving the organization', () => {
 	const leave = () => confirm('Leave organization', 'Confirm leave');
 	const left = () => expect(toast.success).toHaveBeenCalledWith('You’ve left the organization.');
-	/** What search and the account menu list. */
-	const accountRoles = () => Object.keys((authStore.getConnectionById(OverallAppSignIn).user as User).roles);
+	const inSearchAndMenu = () => Object.keys((authStore.getConnectionById(OverallAppSignIn).user as User).roles);
 
 	it('takes you home, without reading a list you may no longer see', async () => {
 		const { client, at } = await renderAt();
@@ -507,23 +517,18 @@ describe('leaving the organization', () => {
 	it('lists the organization nowhere, even while your organizations are read again', async () => {
 		const { client } = await renderAt();
 		await client.fetchQuery(getCurrentUserQueryOptions());
-		expect(accountRoles()).toEqual(['org-1', 'org-2']);
+		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
 		await openMember('me');
-		const answer = deferred();
-		const answerNow = get.getMockImplementation()!;
-		get.mockImplementation(async (url: string) => {
-			if (url === '/User/current') { await answer.promise; }
-			return answerNow(url);
-		});
+		const release = holdAccountReads();
 		await leave();
 
 		expect(await screen.findByText(/^Your organizations/)).toHaveProperty('textContent', 'Your organizations: Other');
 		await waitFor(() => expect(client.isFetching({ queryKey: ['current-user'] })).toBe(1));
-		expect(accountRoles()).toEqual(['org-2']);
-		await act(async () => answer.resolve());
+		expect(inSearchAndMenu()).toEqual(['org-2']);
+		await release();
 		await waitFor(() => expect(client.isFetching()).toBe(0));
 		expect(screen.getByText('Your organizations: Other')).toBeTruthy();
-		expect(accountRoles()).toEqual(['org-2']);
+		expect(inSearchAndMenu()).toEqual(['org-2']);
 	});
 
 	it('calls off a refresh that was already on its way, even if home is slow to load', async () => {
@@ -584,13 +589,13 @@ describe('leaving the organization', () => {
 		await waitFor(left);
 		await waitFor(() => expect(client.getQueryState(['org-1', 'roles'])).toBeUndefined());
 		expect(at()).toBe(to);
+		expect(inSearchAndMenu()).toEqual(['org-2']);
 		await waitFor(() => expect(get).toHaveBeenLastCalledWith('/User/current', undefined));
-		expect(accountRoles()).toEqual(['org-2']);
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
-	it('does not take the list from a page that is still on screen while the next one loads', async () => {
-		const { router, go } = await renderAt();
+	it('keeps the list of a page that is still on screen while the next one loads, and no longer', async () => {
+		const { client, router, go } = await renderAt();
 		const gate = deferred();
 		slowGate = gate.promise;
 		const release = holdUnlink();
@@ -607,12 +612,13 @@ describe('leaving the organization', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 		await act(async () => gate.resolve());
 		expect(await screen.findByText('Slow page')).toBeTruthy();
+		await waitFor(() => expect(client.getQueryState(['org-1', 'roles'])).toBeUndefined());
 	});
 
 	it('does not read the list for something else that finishes after you have left', async () => {
 		inviteRobin();
 		const { router } = await renderAt();
-		const answerCancellation = await startCancelling();
+		const answerCancellation = await startCancellingRobinsInvitation();
 		await goBack(router);
 		await openMember('me');
 		await leave();
@@ -628,22 +634,65 @@ describe('leaving the organization', () => {
 		expect(toast.error).not.toHaveBeenCalled();
 	});
 
-	it('changes nothing for someone else who has signed in before it finishes', async () => {
+	it('does not bring the list back when an answer to it arrives after you have left', async () => {
+		inviteRobin();
+		const { client, router } = await renderAt();
+		const answerCancellation = await startCancellingRobinsInvitation();
+		await goBack(router);
+		await openMember('me');
+		const answer = deferred();
+		const early = listAnswer();
+		get.mockImplementationOnce(async () => {
+			await answer.promise;
+			return early;
+		});
+		await answerCancellation(403);
+		await leave();
+		expect(await screen.findByText('Your organizations: Other')).toBeTruthy();
+		await act(async () => answer.resolve());
+
+		await waitFor(() => expect(holds('robin')).toEqual([]));
+		await act(pause);
+		expect(client.getQueryState(['org-1', 'roles'])).toBeUndefined();
+	});
+
+	const switchToRobin = () =>
+		act(async () => {
+			authStore.signOutAllLocally();
+			signIn('robin');
+		});
+
+	it('is like any other removal to someone else who has signed in before it finishes', async () => {
 		const { at } = await renderAt();
 		const release = holdUnlink();
 		await openMember('me');
 		await leave();
-		await act(async () => {
-			authStore.signOutAllLocally();
-			signIn('robin');
-		});
+		await switchToRobin();
 		await release();
 		await waitFor(left);
 
+		await waitFor(() => expect(at()).toBe('/org-1/users'));
+		await waitFor(() => expect(screen.queryByRole('cell', { name: 'me@example.com' })).toBeNull());
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
+	});
+
+	it('changes nothing for someone else who signs in while home loads', async () => {
+		const { client } = await renderAt();
+		await client.fetchQuery(getCurrentUserQueryOptions());
+		const gate = deferred();
+		slowGate = gate.promise;
+		await openMember('me');
+		await leave();
+		await waitFor(left);
+		await switchToRobin();
+		const release = holdAccountReads();
+		await act(async () => gate.resolve());
+
+		expect(await screen.findByText(/^Your organizations/)).toBeTruthy();
 		await act(pause);
-		expect(at()).toBe('/org-1/users/usr-me');
-		expect(accountRoles()).toEqual(['org-1', 'org-2']);
-		expect(get).not.toHaveBeenCalledWith('/User/current', undefined);
+		expect(inSearchAndMenu()).toEqual(['org-1', 'org-2']);
+		await release();
 	});
 
 	it('stays on the Users page, with a fresh list, when it fails', async () => {

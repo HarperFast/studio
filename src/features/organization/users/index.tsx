@@ -101,8 +101,10 @@ export function OrgConfigUsersIndex() {
 	}, [closeEditModal, refreshList]);
 
 	const onLeft = useCallback(async () => {
-		// You may have signed out by now, and someone else in.
-		if (authStore.getHeldAppUser() !== orgUserId) {
+		// You may have signed out by now, and someone else in. To them it's a removal like any other.
+		const isStillYou = () => authStore.getHeldAppUser() === orgUserId;
+		if (!isStillYou()) {
+			onUserUpdated();
 			return;
 		}
 		const withoutThisOne = ({ [organizationId]: _left, ...roles }: User['roles'] = {}) => roles;
@@ -113,21 +115,27 @@ export function OrgConfigUsersIndex() {
 			getCurrentUserQueryOptions().queryKey,
 			(user) => user && { ...user, roles: withoutThisOne(user.roles) },
 		);
+		// This page stays on screen until the next one is ready, and would read what's dropped below again.
 		if (currentParams().organizationId === organizationId) {
 			await navigate({ to: '/' });
+		} else if (router.state.status === 'pending') {
+			await new Promise<void>((resolve) => {
+				const unsubscribe = router.subscribe('onResolved', () => {
+					unsubscribe();
+					resolve();
+				});
+			});
 		}
-		// Or Back would show the organization from memory. Not under a page still on screen, which would read it again.
-		const isOnScreen = router.state.matches.some(({ params }: { params: Partial<UsersPageParams> }) =>
-			params.organizationId === organizationId
-		);
-		if (!isOnScreen) {
-			queryClient.removeQueries({ queryKey: [organizationId] });
+		if (!isStillYou()) {
+			return;
 		}
-		// For search and the account menu. Last, as the page you're leaving also reads from it what you may do.
+		// Or Back would show the organization from memory.
+		queryClient.removeQueries({ queryKey: [organizationId] });
+		// For search and the account menu.
 		const user = authStore.getConnectionById(OverallAppSignIn).user as User | null;
 		authStore.updateUserForEntity(OverallAppSignIn, { roles: withoutThisOne(user?.roles) });
 		void queryClient.prefetchQuery(getCurrentUserQueryOptions());
-	}, [currentParams, navigate, organizationId, orgUserId, queryClient, router]);
+	}, [currentParams, navigate, onUserUpdated, organizationId, orgUserId, queryClient, router]);
 
 	const onRefreshClick = useRefreshClick(refetch);
 

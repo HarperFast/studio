@@ -5,7 +5,7 @@ import { useRemoveUserFromOrganizationRole } from '@/features/organization/mutat
 import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
 import { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChangeEvent, useState } from 'react';
+import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 export function OrgUserRoleCheckbox({
@@ -34,6 +34,14 @@ export function OrgUserRoleCheckbox({
 	const [change, setChange] = useState({ checked: false, savedAt: 0 });
 	const isChecked = change.savedAt >= rolesReadAt ? change.checked : !!selectedRoles[orgRole.id];
 
+	const isMounted = useRef(false);
+	useEffect(() => {
+		isMounted.current = true;
+		return () => {
+			isMounted.current = false;
+		};
+	}, []);
+
 	const onChange = async (event: ChangeEvent<HTMLInputElement>) => {
 		const checked = event.target.checked;
 		setChange({ checked, savedAt: Infinity });
@@ -45,13 +53,9 @@ export function OrgUserRoleCheckbox({
 			setChange(change);
 			return;
 		}
-		// A read already on its way may have missed this change. Asked again rather than cancelled: cancelling answers
-		// whoever is waiting for it with the old list.
-		void queryClient.refetchQueries({
-			queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey,
-			exact: true,
-			fetchStatus: 'fetching',
-		});
+		// Drop a list already on its way, which may have missed this change. With the dialog closed, ask for a new one.
+		const list = { queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey, exact: true };
+		void (isMounted.current ? queryClient.cancelQueries(list) : queryClient.invalidateQueries(list));
 		setChange({ checked, savedAt: Date.now() });
 		setChangesMade(true);
 		toast.success(checked ? 'Role added successfully' : 'Role removed successfully');

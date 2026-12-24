@@ -13,6 +13,8 @@ const orgsIndexRoute = createRoute({
 	path: '/',
 	head: () => ({ meta: [{ title: 'Organizations — Harper Fabric' }] }),
 	component: OrganizationsIndex,
+	// Without it, the whole app goes blank while this page reads who you are, and the page you came from polls on unseen.
+	wrapInSuspense: true,
 });
 
 const newOrgRoute = createRoute({
