@@ -208,10 +208,10 @@ describe('AuditAdminIndex — changes', () => {
 		await screen.findByText('Admin/Plan');
 		const created = expand('aud-create');
 		expect(headers(created)).toEqual(['Attribute', 'Value']);
-		expect(within(created).getByText('us-east')).toBeTruthy();
+		expect(within(created).getByText('"us-east"')).toBeTruthy();
 		const deleted = expand('aud-delete');
 		expect(headers(deleted)).toEqual(['Attribute', 'Value']);
-		expect(within(deleted).getByText('Holiday freeze')).toBeTruthy();
+		expect(within(deleted).getByText('"Holiday freeze"')).toBeTruthy();
 		expect(within(deleted).getByText('The record as it was deleted')).toBeTruthy();
 	});
 
@@ -224,7 +224,38 @@ describe('AuditAdminIndex — changes', () => {
 		expect(within(fleet).getByText(/"clu-2"/)).toBeTruthy();
 		const role = expand('aud-operation');
 		expect(headers(role)).toEqual(['Attribute', 'Before', 'Requested']);
-		expect(within(role).getByText('fabric_staff')).toBeTruthy();
+		expect(within(role).getByText('"fabric_staff"')).toBeTruthy();
+	});
+
+	it('shows what an operation replaced when that is not an object of attributes', async () => {
+		answer = async () => ({ data: [{ ...ENTRIES[4], from: ['clu-1'], to: ['clu-2'] }] });
+		renderPage();
+		await screen.findByText('Admin/UpdateClusters');
+		const changes = expand('aud-fleet');
+		expect(headers(changes)).toEqual(['Attribute', 'Before', 'Requested']);
+		expect(within(changes).getByText(/"clu-1"/)).toBeTruthy();
+		expect(within(changes).getByText(/"clu-2"/)).toBeTruthy();
+	});
+
+	it("shows a change of type alone, and tells text from the page's own words", async () => {
+		answer = async () => ({
+			data: [{
+				...ENTRIES[0],
+				from: { value: 10, on: false, note: null, text: '' },
+				to: { value: '10', on: 'false', note: 'null', text: ' ' },
+			}],
+		});
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		const cells = within(expand('aud-update')).getAllByRole('row').slice(1).map((row) =>
+			[...row.querySelectorAll('td')].map((td) => td.textContent)
+		);
+		expect(cells).toEqual([
+			['value', '10', '"10"'],
+			['on', 'false', '"false"'],
+			['note', 'null', '"null"'],
+			['text', '""', '" "'],
+		]);
 	});
 
 	it('never renders a credential-named value', async () => {
@@ -273,6 +304,19 @@ describe('AuditAdminIndex — filters', () => {
 		expect(requested()).toHaveLength(1);
 	});
 
+	it('keeps an id the URL carried exact when another filter is applied, and tidies one typed over it', async () => {
+		route.search = { recordId: ' 1e5 ' };
+		renderPage();
+		await screen.findByText('Admin/Plan');
+		expect(requested()).toEqual(['/Admin/Audit/?recordId=%201e5%20&limit(0,101)']);
+		fireEvent.change(screen.getByLabelText('Table'), { target: { value: ' Plan ' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(navigate).toHaveBeenLastCalledWith({ to: '.', search: { table: 'Plan', recordId: ' 1e5 ' } });
+		fireEvent.change(screen.getByLabelText('Record id'), { target: { value: ' pln-1 ' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(navigate).toHaveBeenLastCalledWith({ to: '.', search: { table: 'Plan', recordId: 'pln-1' } });
+	});
+
 	it('picks an action', async () => {
 		renderPage();
 		await screen.findByText('Admin/Plan');
@@ -303,20 +347,20 @@ describe('AuditAdminIndex — filters', () => {
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
-	it('refuses a day past 9999 rather than dropping it', async () => {
-		renderPage();
-		await screen.findByText('Admin/Plan');
-		// Browsers accept a five-digit year in a date input; jsdom sanitizes it away, so it goes in as text.
-		const to = screen.getByLabelText('To (UTC, included)') as HTMLInputElement;
-		to.setAttribute('type', 'text');
-		fireEvent.change(to, { target: { value: '20266-12-01' } });
-		const form = screen.getByRole('form', { name: 'Filters' }) as HTMLFormElement;
-		// The browser's own check stops Apply first; the page's check covers a submit that skips it.
-		expect(form.checkValidity()).toBe(false);
-		fireEvent.submit(form);
-		expect(screen.getByRole('alert').textContent).toBe('Pick days up to 9999-12-31.');
-		expect(navigate).not.toHaveBeenCalled();
-	});
+	it.each(['From (UTC)', 'To (UTC, included)'])(
+		'refuses a day past 9999 in %s rather than dropping it',
+		async (label) => {
+			renderPage();
+			await screen.findByText('Admin/Plan');
+			fireEvent.change(screen.getByLabelText(label), { target: { value: '20266-12-01' } });
+			const form = screen.getByRole('form', { name: 'Filters' }) as HTMLFormElement;
+			// The browser's own check stops Apply first; the page's check covers a submit that skips it.
+			expect(form.checkValidity()).toBe(false);
+			fireEvent.submit(form);
+			expect(screen.getByRole('alert').textContent).toBe('Pick days up to 9999-12-31.');
+			expect(navigate).not.toHaveBeenCalled();
+		},
+	);
 
 	it('clears every filter', async () => {
 		route.search = { table: 'Plan' };

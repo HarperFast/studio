@@ -27,8 +27,15 @@ describe('auditQueryString', () => {
 		expect(auditQueryString({ userId: 'usr-1', endpoint: 'Admin/Plan', action: 'DELETE', table: 'Plan' }, 0))
 			.toBe('userId=usr-1&endpoint=Admin%2FPlan&table=Plan&action=DELETE&limit(0,101)');
 		expect(auditQueryString({ recordId: 'a&b=c|d' }, 0)).toBe('recordId=a%26b%3Dc%7Cd&limit(0,101)');
-		// Harper reads a bare `=!` as an operator.
+	});
+
+	it('encodes the punctuation encodeURIComponent leaves bare, which could read as query syntax', () => {
 		expect(auditQueryString({ recordId: '!abc' }, 0)).toBe('recordId=%21abc&limit(0,101)');
+		expect(auditQueryString({ recordId: "(it's)*" }, 0)).toBe('recordId=%28it%27s%29%2A&limit(0,101)');
+	});
+
+	it('sends the spaces around an id', () => {
+		expect(auditQueryString({ recordId: ' 1e5 ' }, 0)).toBe('recordId=%201e5%20&limit(0,101)');
 	});
 
 	it('bounds the day range as whole UTC days, the last one included', () => {

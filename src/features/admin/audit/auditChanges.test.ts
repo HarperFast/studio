@@ -43,6 +43,7 @@ describe('isCredentialName', () => {
 		'tokenCount',
 		'maxTokens',
 		'PASSWORD_MIN_LENGTH',
+		'FABRIC_ADMIN_API_TOKEN_TTL_MINUTES',
 		'priceUsd',
 		'HOST_SSH_KEYS',
 		'AGENT_SLACK_CONFIDENCE_FLOOR',
@@ -72,16 +73,17 @@ describe('hideCredentials', () => {
 		});
 	});
 
-	it('keeps flags, counts and nulls readable, which hold no secret', () => {
-		expect(hideCredentials({ resetPassword: true, maxTokens: 4096, token: null })).toEqual({
-			resetPassword: true,
-			maxTokens: 4096,
-			token: null,
-		});
+	it('keeps counts and nulls readable, which hold no secret', () => {
+		expect(hideCredentials({ maxTokens: 4096, token: null })).toEqual({ maxTokens: 4096, token: null });
 	});
 
-	it('hides a credential that happens to be a number', () => {
+	it('hides a credential that happens to be a number or a boolean', () => {
 		expect(hideCredentials({ apiKey: 123456, port: 9925 })).toEqual({ apiKey: HIDDEN, port: 9925 });
+		expect(hideCredentials({ apiKey: true, secret: false, dryRun: true })).toEqual({
+			apiKey: HIDDEN,
+			secret: HIDDEN,
+			dryRun: true,
+		});
 	});
 });
 
@@ -93,6 +95,10 @@ describe('changeColumns', () => {
 		['OPERATION', null, ['after']],
 		['OPERATION', {}, ['after']],
 		['OPERATION', { role: 'fabric_staff' }, ['before', 'after']],
+		['OPERATION', ['clu-1'], ['before', 'after']],
+		['OPERATION', [], ['before', 'after']],
+		['OPERATION', false, ['before', 'after']],
+		['OPERATION', undefined, ['after']],
 		['SOMETHING_NEW', null, ['before', 'after']],
 	])('%s with from %j shows %j', (action, from, columns) => {
 		expect(changeColumns({ action, from })).toEqual(columns);
@@ -140,6 +146,9 @@ describe('changeRows', () => {
 		)
 			.toEqual([{ attribute: 'value', before: 14, after: 30 }]);
 		expect(changeRows({ ...secretKey, from: null, to: 'sk_raw' })).toEqual([{ attribute: WHOLE_VALUE, after: HIDDEN }]);
+		expect(changeRows({ ...secretKey, from: { value: false }, to: { value: true } })).toEqual([
+			{ attribute: 'value', before: HIDDEN, after: HIDDEN },
+		]);
 		expect(changeRows({ ...secretKey, from: { value: null }, to: { value: 'sk_new' } })).toEqual([
 			{ attribute: 'value', before: null, after: HIDDEN },
 		]);

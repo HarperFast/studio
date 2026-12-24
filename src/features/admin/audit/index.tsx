@@ -67,7 +67,6 @@ function ChangeValue({ present, value }: { present: boolean; value: unknown }) {
 		return <span className="italic text-muted-foreground" title="Credentials are never shown">hidden</span>;
 	}
 	if (value === null) { return <span className="font-mono text-muted-foreground">null</span>; }
-	if (value === '') { return <span className="italic text-muted-foreground">empty</span>; }
 	if (typeof value === 'object') {
 		return (
 			<pre className="max-h-60 overflow-auto whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">
@@ -75,7 +74,12 @@ function ChangeValue({ present, value }: { present: boolean; value: unknown }) {
 			</pre>
 		);
 	}
-	return <span className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{String(value)}</span>;
+	// Quoted, so a change of type alone (`10` to `"10"`) shows.
+	return (
+		<span className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+			{typeof value === 'string' ? `"${value}"` : String(value)}
+		</span>
+	);
 }
 
 const CHANGE_CAPTION: Record<string, string> = {
@@ -222,7 +226,12 @@ function FilterForm({ search, onApply }: { search: AuditSearch; onApply: (next: 
 
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
-		const next = validateAuditSearch(draft);
+		// A stray space in what was typed goes; an id the URL carried stays exactly as it came.
+		const tidied = Object.entries(draft).map(([name, value]) => [
+			name,
+			value === search[name as keyof AuditSearch] ? value : value?.trim(),
+		]);
+		const next = validateAuditSearch(Object.fromEntries(tidied));
 		// Page URLs reach RUM and third-party pixels, so an address never goes into one.
 		if (AUDIT_TEXT_FILTERS.some((name) => next[name]?.includes('@'))) {
 			setProblem('Filter by ids, not e-mail addresses.');

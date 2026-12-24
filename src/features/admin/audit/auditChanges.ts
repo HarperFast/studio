@@ -4,10 +4,10 @@ import type { AuditRow } from '@/features/admin/audit/auditAdminApi';
 export const HIDDEN = Symbol('hidden');
 
 const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|apikey|privatekey|credential|cookie|authorization/;
-// A token's id or expiry, or a count or limit of them, names the credential without holding it. Read by word, so
+// A token's id, expiry or lifetime, or a count or limit of them, names the credential without holding it. Read by word, so
 // `token_pat` and `cookieSid` stay hidden.
 const LAST_WORD_ABOUT = new Set(['id', 'ids', 'at']);
-const MEASURE_WORD = new Set(['count', 'max', 'min', 'limit', 'length', 'size']);
+const MEASURE_WORD = new Set(['count', 'max', 'min', 'limit', 'length', 'size', 'ttl']);
 
 export function isCredentialName(name: string): boolean {
 	const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -19,10 +19,10 @@ export function isCredentialName(name: string): boolean {
 /**
  * The value with every credential-named attribute's value replaced by {@link HIDDEN}, at any depth. Central manager's
  * recorder stores what each endpoint hands it and redacts nothing itself, so this guards the endpoints that might.
- * A flag (`resetPassword: true`) stays readable: one bit holds no secret.
+ * A null stays readable: it says no credential was set.
  */
 export function hideCredentials(value: unknown, name?: string): unknown {
-	if (value === null || value === undefined || typeof value === 'boolean') { return value; }
+	if (value === null || value === undefined) { return value; }
 	if (name !== undefined && isCredentialName(name)) { return HIDDEN; }
 	if (Array.isArray(value)) { return value.map((item) => hideCredentials(item)); }
 	if (typeof value === 'object') {
@@ -46,7 +46,7 @@ export function changeColumns(entry: Pick<AuditRow, 'action' | 'from'>): ChangeC
 		case 'DELETE':
 			return ['before'];
 		case 'OPERATION':
-			return isPlainObject(entry.from) && Object.keys(entry.from).length ? ['before', 'after'] : ['after'];
+			return isRecorded(entry.from) ? ['before', 'after'] : ['after'];
 		default:
 			return ['before', 'after'];
 	}
@@ -54,6 +54,9 @@ export function changeColumns(entry: Pick<AuditRow, 'action' | 'from'>): ChangeC
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isRecorded = (value: unknown) =>
+	value !== null && value !== undefined && !(isPlainObject(value) && Object.keys(value).length === 0);
 
 export const WHOLE_VALUE = '(value)';
 

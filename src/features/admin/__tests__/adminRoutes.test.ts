@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { auditQueryString } from '@/features/admin/audit/auditAdminApi';
+import { AuditSearch } from '@/features/admin/audit/auditSearch';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { parseSearch, stringifySearch } from '@/router/searchParams';
 import { QueryClient } from '@tanstack/react-query';
@@ -124,5 +126,10 @@ describe('audit search params', () => {
 	it('reads a hand-typed id that looks like JSON as the text typed', () => {
 		expect(searchAt('/admin/audit?recordId=1e5')).toEqual({ recordId: '1e5' });
 		expect(searchAt('/admin/audit?userId=true&table=null')).toEqual({ userId: 'true', table: 'null' });
+	});
+
+	it('asks central manager for the id the URL spells, spaces and all', () => {
+		const search = searchAt('/admin/audit?recordId=%201e5%20') as AuditSearch;
+		expect(auditQueryString(search, 0)).toBe('recordId=%201e5%20&limit(0,101)');
 	});
 });

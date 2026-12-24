@@ -24,15 +24,12 @@ export function isUtcDay(value: unknown): value is string {
 	return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
 }
 
-function filterText(value: unknown): string | undefined {
-	return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
 export function validateAuditSearch(search: Record<string, unknown>): AuditSearch {
 	const result: AuditSearch = {};
 	for (const name of AUDIT_TEXT_FILTERS) {
-		const value = filterText(search[name]);
-		if (value) { result[name] = value; }
+		const value = search[name];
+		// Kept as given: a record id may start or end with a space, and trimming it would name another record.
+		if (typeof value === 'string' && value.trim()) { result[name] = value; }
 	}
 	if (AUDIT_ACTIONS.includes(search.action as AuditAction)) { result.action = search.action as AuditAction; }
 	if (isUtcDay(search.from)) { result.from = search.from; }

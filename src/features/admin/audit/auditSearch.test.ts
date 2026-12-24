@@ -2,9 +2,9 @@ import { isUtcDay, validateAuditSearch } from '@/features/admin/audit/auditSearc
 import { describe, expect, it } from 'vitest';
 
 describe('validateAuditSearch', () => {
-	it('keeps each filter it knows, trimmed', () => {
+	it('keeps each filter it knows', () => {
 		expect(validateAuditSearch({
-			userId: ' usr-1 ',
+			userId: 'usr-1',
 			endpoint: 'Admin/Plan',
 			action: 'UPDATE',
 			table: 'Plan',
@@ -20,6 +20,11 @@ describe('validateAuditSearch', () => {
 			from: '2026-10-01',
 			to: '2026-10-07',
 		});
+	});
+
+	it('keeps the spaces an id starts or ends with, which make it another id', () => {
+		const spaced = { userId: ' usr-1', endpoint: 'Admin/Plan ', table: ' Plan ', recordId: ' 1e5 ' };
+		expect(validateAuditSearch(spaced)).toEqual(spaced);
 	});
 
 	it('drops what it does not know or cannot read', () => {

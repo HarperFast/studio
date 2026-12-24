@@ -31,6 +31,10 @@ function dayAfter(day: string): string | undefined {
 	return date.getUTCFullYear() > 9999 ? undefined : date.toISOString().slice(0, 10);
 }
 
+// `encodeURIComponent` leaves these five bare. Harper reads `=!` as an operator; the other four it takes literally today.
+const encodeValue = (value: string) =>
+	encodeURIComponent(value).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+
 /**
  * The list request's query string: one row past the page, so a next page is known to exist. Days go as bare dates,
  * which Harper reads as UTC midnight; a value holding `:` would be read as a type prefix by its comparison syntax.
@@ -38,9 +42,8 @@ function dayAfter(day: string): string | undefined {
 export function auditQueryString(filters: AuditSearch, start: number, pageSize = AUDIT_PAGE_SIZE): string {
 	const params: string[] = [];
 	for (const name of AUDIT_TEXT_FILTERS) {
-		const value = filters[name]?.trim();
-		// Harper reads `=!` as an operator, so a value starting with `!` has to arrive encoded.
-		if (value) { params.push(`${name}=${encodeURIComponent(value).replaceAll('!', '%21')}`); }
+		const value = filters[name];
+		if (value) { params.push(`${name}=${encodeValue(value)}`); }
 	}
 	if (filters.action) { params.push(`action=${filters.action}`); }
 	if (filters.from) { params.push(`createdAt=ge=${filters.from}`); }
