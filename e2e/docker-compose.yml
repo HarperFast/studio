@@ -24,7 +24,7 @@ services:
       - ./playwright-report:/e2e/playwright-report
       - ./test-results:/e2e/test-results
 
-  # Photographs the build in ../web, so it takes no credentials and needs no deployed site.
+  # Takes no credentials: it photographs the build in ../web, not a deployed site.
   visual:
     build: .
     command: pnpm test:visual

@@ -106,7 +106,8 @@ Text is drawn differently on macOS and Windows, so only pictures from the contai
 gitignored.
 
 To photograph another page, call `serveBuiltStudio(page)`, then add the page's API mocks: the last route
-added answers first. Tag the test `@visual`, and add what draws the page to the workflow's `paths`.
+added answers first. Tag the test `@visual`, keep it in an `*.anon.spec.ts`, and add the page's feature to the
+workflow's `paths`.
 
 ## Layout
 

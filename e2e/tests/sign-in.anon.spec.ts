@@ -80,10 +80,9 @@ test.describe('sign-in page', () => {
 	}
 });
 
-// Runs only through `pnpm test:e2e:visual` at the repo root, which builds the page and starts the container.
+// Needs a `web/` build and the container: run `pnpm test:e2e:visual` at the repo root.
 test.describe('sign-in page look @visual', () => {
 	test.use({ baseURL: builtStudioOrigin });
-	// Nothing here depends on timing or a network, so a retry would only repeat the same difference.
 	test.describe.configure({ retries: 0 });
 
 	for (const theme of ['Light', 'Dark'] as const) {

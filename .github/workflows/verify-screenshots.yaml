@@ -6,20 +6,21 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [dev, stage, prod]
-    # What draws the pages in the pictures. A PR that changes none of it can't change them.
+    # Later patterns win. Other features' pages aren't photographed, but their stylesheets are global.
     paths:
+      - '.github/deploy-public-env/**'
       - '.github/workflows/verify-screenshots.yaml'
       - 'e2e/**'
       - 'index.html'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'public/**'
-      - 'src/*'
-      - 'src/assets/**'
-      - 'src/components/**'
-      - 'src/features/auth/**'
-      - 'src/hooks/*Theme*'
       - 'vite.config.ts'
+      - 'src/**'
+      - '!src/features/**'
+      - 'src/features/**/*.css'
+      - 'src/features/auth/**'
+      - 'src/features/notifications/**'
       - '!**/*.test.ts'
       - '!**/*.test.tsx'
 
@@ -78,5 +79,5 @@ jobs:
           No artifact? Then the check broke before it compared anything: read the log.
 
           - **You meant to change it:** start Docker, run `pnpm test:e2e:snapshots`, look at the new pictures, and commit them.
-          - **You did not:** the same command shows the change on your machine, in `git diff`.
+          - **You did not:** `pnpm test:e2e:visual` shows the same difference on your machine, in `e2e/test-results`.
           SUMMARY

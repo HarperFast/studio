@@ -185,6 +185,9 @@ importers:
 
   .:
     devDependencies:
+      '@fontsource/jetbrains-mono':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/ubuntu':
         specifier: ^5.3.1
         version: 5.3.1
@@ -205,6 +208,9 @@ importers:
         version: 7.0.2
 
 packages:
+
+  '@fontsource/jetbrains-mono@5.3.1':
+    resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
 
   '@fontsource/ubuntu@5.3.1':
     resolution: {integrity: sha512-AZ5H+B8rfUn9to13UsIG5olX+PX4f6kEMXqcHdL37n4cQqui8eL5aFvv/DnpLjJkpmZU4vK90yuUuGkUISlANQ==}
@@ -390,6 +396,8 @@ packages:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
 snapshots:
+
+  '@fontsource/jetbrains-mono@5.3.1': {}
 
   '@fontsource/ubuntu@5.3.1': {}
 

@@ -1,30 +1,43 @@
 import type { Page } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const buildDir = path.join(import.meta.dirname, '../../web');
+const npm = createRequire(import.meta.url);
 
-/** No server: `serveBuiltStudio` answers every request to it. HTTPS, so the page counts as secure. */
+/** Answered by `serveBuiltStudio`, not a server. HTTPS, so the page counts as secure. */
 export const builtStudioOrigin = 'https://studio.test';
 
-/**
- * Loads Studio from the `web/` build and lets nothing out to the network, so a picture of a page depends only on this
- * checkout and the container. Google Fonts is answered from the same font files, installed from npm.
- */
+/** Loads Studio from the `web/` build and reaches nothing else, so a live site can't change a picture. */
 export async function serveBuiltStudio(page: Page) {
-	const fontDir = path.dirname(createRequire(import.meta.url).resolve('@fontsource/ubuntu/package.json'));
-	const fontCss = await Promise.all(
-		['400', '500', '700'].map(weight => readFile(path.join(fontDir, `latin-${weight}.css`), 'utf8')),
-	);
+	await page.routeWebSocket('**/*', () => {});
 	await page.route('**/*', route => {
-		const { hostname, origin, pathname } = new URL(route.request().url());
-		if (origin === builtStudioOrigin) {
-			return route.fulfill({ path: path.join(buildDir, pathname === '/' ? 'index.html' : pathname) });
+		const url = new URL(route.request().url());
+		if (url.origin === builtStudioOrigin) {
+			return route.fulfill({ path: path.join(buildDir, url.pathname === '/' ? 'index.html' : url.pathname) });
 		}
-		if (hostname !== 'fonts.googleapis.com') { return route.abort(); }
-		return pathname.startsWith('/files/')
-			? route.fulfill({ path: path.join(fontDir, pathname) })
-			: route.fulfill({ contentType: 'text/css', body: fontCss.join('\n') });
+		// Every page asks for the notices. Refusing it draws an error toast about 6 seconds later.
+		if (url.pathname === '/SystemStatus/') { return route.fulfill({ json: [] }); }
+		if (url.hostname !== 'fonts.googleapis.com') { return route.abort(); }
+		return url.searchParams.has('family')
+			? route.fulfill({ contentType: 'text/css', body: googleFontsCss(url.searchParams.getAll('family')) })
+			: route.fulfill({ path: npm.resolve(`@fontsource${url.pathname}`) });
 	});
+}
+
+/**
+ * Google's font files, from their npm packages. A family is `Ubuntu:ital,wght@0,400;1,700` or `Ubuntu:wght@400;700`.
+ * One that isn't installed throws, which fails the test: add its `@fontsource` package.
+ */
+function googleFontsCss(families: string[]) {
+	return families.flatMap(family => {
+		const [name, axes] = family.split(':');
+		const font = name.toLowerCase().replaceAll(' ', '-');
+		return axes.split('@')[1].split(';').map(variant => {
+			const [weight, italic] = variant.split(',').reverse();
+			const css = npm.resolve(`@fontsource/${font}/latin-${weight}${italic === '1' ? '-italic' : ''}.css`);
+			return readFileSync(css, 'utf8').replaceAll('./files/', `/${font}/files/`);
+		});
+	}).join('\n');
 }
