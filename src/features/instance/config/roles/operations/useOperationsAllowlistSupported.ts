@@ -11,6 +11,7 @@ import { useMemo } from 'react';
 export interface AllowlistVersion {
 	supported: boolean;
 	band: GrantBand;
+	version?: string;
 }
 
 /**
@@ -32,7 +33,7 @@ export function useAllowlistVersion(): AllowlistVersion | undefined {
 		() =>
 			registrationInfo === undefined
 				? undefined
-				: { supported: supportsOperationsAllowlist(version), band: resolveGrantBand(version ?? '') },
+				: { supported: supportsOperationsAllowlist(version), band: resolveGrantBand(version ?? ''), version },
 		[registrationInfo, version],
 	);
 }

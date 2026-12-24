@@ -69,7 +69,7 @@ export function OperationsAllowlistEditor({
 	const gatesEveryPath = allowlistGatesEveryPath(band);
 	const selectedSet = new Set(value ?? []);
 	const selectedOperations = (value ?? []).filter((entry) => !isOperationGroupName(entry));
-	const effective = value ? expandEffectiveOperations(value, band) : [];
+	const effective = value ? expandEffectiveOperations(value, band, version) : [];
 	// expandEffectiveOperations already drops grants the server cannot honor, so anything left that
 	// is su-only is a delegation the role really receives.
 	const delegatesSu = effective.some((name) => getOperationInfo(name)?.su);

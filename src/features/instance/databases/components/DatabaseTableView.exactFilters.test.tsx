@@ -56,6 +56,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 	useInstanceSchemaTablePermission: () => true,
 	useInstanceSchemaTableReadDenied: () => false,
 	useInstanceTablePutPermission: () => true,
+	useInstanceTableInvalidatePermission: () => false,
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
 vi.mock('@/hooks/useMonacoTheme', () => ({ useMonacoTheme: () => 'light' }));

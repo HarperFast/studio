@@ -138,10 +138,11 @@ const selectableRows: Record<string, unknown>[] = [
 ];
 
 function SelectionHarness(
-	{ onRowClick, rows = selectableRows, resultSetKey = 'page-0' }: {
+	{ onRowClick, rows = selectableRows, resultSetKey = 'page-0', primaryKeyType }: {
 		onRowClick?: () => void;
 		rows?: Record<string, unknown>[];
 		resultSetKey?: string;
+		primaryKeyType?: string;
 	} = {},
 ) {
 	const columnFiltersForm = useForm<z.infer<typeof ColumnFiltersSchema>>({ defaultValues: {} });
@@ -160,6 +161,7 @@ function SelectionHarness(
 			pageIndex={0}
 			pageSize={20}
 			primaryKey="id"
+			primaryKeyType={primaryKeyType}
 			resultSetKey={resultSetKey}
 			tableIdentity="dev.dog"
 			rowSelection={{
@@ -252,6 +254,25 @@ describe('TableView row selection', () => {
 			expect(cell.className).toContain('shadow-[inset_-1px_0_0_var(--color-border)]');
 			expect(cell.className).not.toMatch(/\bborder-[lr]\b/);
 		}
+	});
+
+	it('will not select a row whose integer key was rounded when the page was parsed', () => {
+		// 9007199254740993 parses to 9007199254740992, so a delete or invalidate would name that record instead.
+		const rows = JSON.parse(
+			'[{"id":9007199254740993},{"id":9007199254740991},{"id":["tenant",9007199254740993]},{"id":["tenant",7]},{"id":1e999}]',
+		);
+		render(<SelectionHarness rows={rows} />);
+		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([true, false, true, false, true]);
+	});
+
+	it('selects a row whose Float key is past the safe integer range, since a double holds it as stored', () => {
+		render(<SelectionHarness rows={[{ id: 2 ** 54 }, { id: 1.5 }]} primaryKeyType="Float" />);
+		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([false, false]);
+	});
+
+	it('will not select a row whose Float key overflowed when the page was parsed, since it would be sent as null', () => {
+		render(<SelectionHarness rows={JSON.parse('[{"id":1e309},{"id":-1e309},{"id":1.5}]')} primaryKeyType="Float" />);
+		expect(rowCheckboxes().map((box) => box.disabled)).toEqual([true, true, false]);
 	});
 
 	it('will not select a row that only inherits its primary key from Object.prototype', () => {

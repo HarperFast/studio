@@ -175,6 +175,33 @@ describe('EditTableRowModal', () => {
 		expect(screen.queryByRole('button', { name: /Delete Record/i })).toBeNull();
 	});
 
+	it('holds a record that is being reloaded read-only until the reloaded record arrives', () => {
+		const { rerender } = renderAddressableModal({ reloadPending: true });
+
+		expect(screen.getByText("A cache action on this record hasn't finished")).toBeTruthy();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /Delete Record/i }) as HTMLButtonElement).disabled).toBe(true);
+
+		rerender(modal({ primaryKey: 'id', data: [{ ...row, city: 'Paris' }] }));
+
+		expect(screen.queryByText("A cache action on this record hasn't finished")).toBeNull();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
+		expect(screen.queryByText('This record changed while you were editing it')).toBeNull();
+	});
+
+	it('holds a record whose cache action went unanswered read-only until the user reloads it', () => {
+		const onReload = vi.fn();
+		renderAddressableModal({ reloadUnconfirmed: true, onReload });
+
+		expect(screen.getByText("Harper didn't confirm the cache action on this record")).toBeTruthy();
+		expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+		expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /Delete Record/i }) as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.click(screen.getByRole('button', { name: /Reload Record/i }));
+		expect(onReload).toHaveBeenCalledTimes(1);
+	});
+
 	it('shows a row whose key the grid may have rounded read-only, with its own explanation', () => {
 		renderModal({ keyTooLarge: true });
 
@@ -320,11 +347,11 @@ describe('EditTableRowModal', () => {
 	it('resets the draft when a different record is opened', () => {
 		const onSaveChanges = vi.fn();
 		const setIsModalOpen = vi.fn();
-		const { rerender } = renderModal({ onSaveChanges, setIsModalOpen, data: [{ id: 'a', name: 'A' }] });
+		const { rerender } = renderAddressableModal({ onSaveChanges, setIsModalOpen, data: [{ id: 'a', name: 'A' }] });
 
 		// Edit the first row, then open a different row without touching it.
 		fireEvent.change(screen.getByTestId('editor'), { target: { value: '[{"name":"edited A"}]' } });
-		rerender(modal({ onSaveChanges, setIsModalOpen, data: [{ id: 'b', name: 'B' }] }));
+		rerender(modal({ primaryKey: 'id', onSaveChanges, setIsModalOpen, data: [{ id: 'b', name: 'B' }] }));
 		fireEvent.click(saveButton());
 
 		// The stale "edited A" draft was discarded, so Save just closes rather than persisting it.
@@ -332,16 +359,94 @@ describe('EditTableRowModal', () => {
 		expect(setIsModalOpen).toHaveBeenCalledWith(false);
 	});
 
-	// Same reset, but from a refetch under an open editor: it used to take the unsaved edits with
-	// it, and Save then just closed the modal — no save, no warning, edits gone.
-	it('warns when a record that changed on the server discards unsaved edits', () => {
-		const onSaveChanges = vi.fn();
-		const { rerender } = renderModal({ onSaveChanges, data: [{ id: 'a', name: 'A' }] });
+	it('explains a failed lookup as one, with a reload, not as a record missing under its key', () => {
+		const onReload = vi.fn();
+		renderAddressableModal({ recordReadError: 'Request failed with status 502', onReload });
 
-		fireEvent.change(screen.getByTestId('editor'), { target: { value: '[{"id":"a","name":"edited A"}]' } });
-		rerender(modal({ onSaveChanges, data: [{ id: 'a', name: 'A (changed elsewhere)' }] }));
+		expect(screen.queryByText("This record couldn't be loaded")).not.toBeNull();
+		expect(screen.queryByText('Request failed with status 502')).not.toBeNull();
+		expect(screen.queryByText(/recreate the table/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /Save Changes/i })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: /Reload Record/i }));
+		expect(onReload).toHaveBeenCalledTimes(1);
+	});
 
-		expect(screen.getByText('This record changed while you were editing it')).toBeTruthy();
+	// A refetch under an open editor -- a cache action, focus, another writer -- used to replace the draft with the
+	// stored record. The draft is the user's, so it stays, and Save waits for them to choose between the two.
+	describe('when the open record changes while a draft is unsaved', () => {
+		const draft = '[{"id":"a","name":"edited A"}]';
+		const changed = [{ id: 'a', name: 'A (changed elsewhere)' }];
+		const keepButton = () => screen.getByRole('button', { name: 'Keep My Changes' });
+		const reloadButton = () => screen.getByRole('button', { name: /Reload Record/i });
+		const warning = () => screen.queryByText('This record changed while you were editing it');
+
+		it('keeps the draft in the editor and holds Save', () => {
+			const onSaveChanges = vi.fn();
+			const { rerender } = renderAddressableModal({ onSaveChanges, data: [{ id: 'a', name: 'A' }] });
+
+			edit(draft);
+			rerender(modal({ primaryKey: 'id', onSaveChanges, data: changed }));
+
+			expect(warning()).not.toBeNull();
+			expect((screen.getByTestId('editor') as HTMLTextAreaElement).value).toBe(draft);
+			expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+			// Typing more doesn't answer the question.
+			edit('[{"id":"a","name":"edited A again"}]');
+			expect(warning()).not.toBeNull();
+			expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+		});
+
+		it('saves the draft once the user keeps it', () => {
+			const onSaveChanges = vi.fn();
+			const { rerender } = renderAddressableModal({ onSaveChanges, data: [{ id: 'a', name: 'A' }] });
+
+			edit(draft);
+			rerender(modal({ primaryKey: 'id', onSaveChanges, data: changed }));
+			fireEvent.click(keepButton());
+			fireEvent.click(saveButton());
+
+			expect(warning()).toBeNull();
+			expect(onSaveChanges).toHaveBeenCalledWith([{ id: 'a', name: 'edited A' }]);
+		});
+
+		it('shows the stored record and drops the draft on Reload', () => {
+			const onSaveChanges = vi.fn();
+			const setIsModalOpen = vi.fn();
+			const { rerender } = renderAddressableModal({ onSaveChanges, setIsModalOpen, data: [{ id: 'a', name: 'A' }] });
+
+			edit(draft);
+			rerender(modal({ primaryKey: 'id', onSaveChanges, setIsModalOpen, data: changed }));
+			fireEvent.click(reloadButton());
+
+			expect(warning()).toBeNull();
+			expect(JSON.parse((screen.getByTestId('editor') as HTMLTextAreaElement).value)).toEqual(changed);
+			fireEvent.click(saveButton());
+			expect(onSaveChanges).not.toHaveBeenCalled();
+			expect(setIsModalOpen).toHaveBeenCalledWith(false);
+		});
+
+		it('leaves the question to the cache-action alert while the record waits on a reread', () => {
+			const { rerender } = renderAddressableModal({ data: [{ id: 'a', name: 'A' }] });
+
+			edit(draft);
+			rerender(modal({ primaryKey: 'id', data: changed, reloadUnconfirmed: true }));
+
+			expect(warning()).toBeNull();
+			expect(screen.queryByText("Harper didn't confirm the cache action on this record")).not.toBeNull();
+		});
+
+		it('stops warning when the stored record is back to the one the draft was typed over', () => {
+			const original = [{ id: 'a', name: 'A' }];
+			const { rerender } = renderAddressableModal({ data: original });
+
+			edit(draft);
+			rerender(modal({ primaryKey: 'id', data: changed }));
+			rerender(modal({ primaryKey: 'id', data: [...original] }));
+
+			expect(warning()).toBeNull();
+			expect((screen.getByTestId('editor') as HTMLTextAreaElement).value).toBe(draft);
+			expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
+		});
 	});
 
 	it('explains an emptied editor rather than closing as if there were nothing to save', () => {
@@ -770,9 +875,9 @@ describe('EditTableRowModal', () => {
 			expect(setIsModalOpen).not.toHaveBeenCalled();
 		});
 
-		// A refetch of the record resets the draft the question was about, so a yes must not step on
-		// the strength of edits that are already gone.
-		it('drops the question once the record it was about is replaced', () => {
+		// A refetch of the record keeps the draft the question is about, so the question stands. A Reload drops that
+		// draft, and a yes must not step on the strength of edits that are already gone.
+		it('keeps the question through a refetch, and drops it with the draft', () => {
 			const onNext = vi.fn();
 			const recordNavigation = navigation({ onNext });
 			const { rerender } = renderAddressableModal({ recordNavigation, data: [{ id: 'a', name: 'A' }] });
@@ -781,8 +886,10 @@ describe('EditTableRowModal', () => {
 			fireEvent.click(nextButton());
 			expect(discardQuestion()).not.toBeNull();
 			rerender(modal({ primaryKey: 'id', recordNavigation, data: [{ id: 'a', name: 'A, saved elsewhere' }] }));
-			expect(discardQuestion()).toBeNull();
+			expect(discardQuestion()).not.toBeNull();
 
+			fireEvent.click(screen.getByRole('button', { name: /Reload Record/i }));
+			expect(discardQuestion()).toBeNull();
 			// Edits typed after that are a new draft, which the old question never asked about.
 			edit('[{"id":"a","name":"edited again"}]');
 			expect(discardQuestion()).toBeNull();
