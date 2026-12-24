@@ -25,6 +25,7 @@ interface Props {
 	bucketMs: number;
 	windowRows: AnalyticsDataPoint[];
 	windowRowsSettled: boolean;
+	windowRowsFailed?: boolean;
 }
 
 function setup(initial: Props) {
@@ -38,10 +39,10 @@ function setup(initial: Props) {
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
-	const hook = renderHook((props: Props) => useNewestRows({ metric: 'table-size', instanceParams, ...props }), {
-		wrapper,
-		initialProps: initial,
-	});
+	const hook = renderHook(
+		(props: Props) => useNewestRows({ metric: 'table-size', instanceParams, windowRowsFailed: false, ...props }),
+		{ wrapper, initialProps: initial },
+	);
 	return { post, client, ...hook };
 }
 
@@ -159,13 +160,11 @@ describe('useNewestRows across a change of resolution', () => {
 		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
 	});
 
-	it('does not cover the error of a range whose own rows failed to load', async () => {
-		const { post, result, rerender } = setup(sevenDays);
-		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
-
-		const weekBefore = { startTime: sevenDays.window.startTime - 7 * 24 * HOUR, endTime: sevenDays.window.startTime };
-		rerender({ ...sevenDays, window: weekBefore, windowRows: [], windowRowsSettled: false });
-		await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+	it.each([HOUR, MIN])('leaves the error of a window that failed to load on screen (%i ms buckets)', (bucketMs) => {
+		const { result, rerender } = setup(sevenDays);
+		expect(result.current.isLoading).toBe(true);
+		const dayBefore = { startTime: sevenDays.window.startTime - 24 * HOUR, endTime: sevenDays.window.startTime };
+		rerender({ window: dayBefore, bucketMs, windowRows: [], windowRowsSettled: false, windowRowsFailed: true });
 		expect(result.current).toMatchObject({ rows: null, isLoading: false });
 	});
 

@@ -70,6 +70,7 @@ export function useNewestRows({
 	instanceParams,
 	windowRows,
 	windowRowsSettled,
+	windowRowsFailed,
 }: {
 	metric: string;
 	window: TimeRange;
@@ -78,6 +79,8 @@ export function useNewestRows({
 	windowRows: readonly AnalyticsDataPoint[];
 	/** True once `windowRows` are this window's own loaded rows. */
 	windowRowsSettled: boolean;
+	/** The caller has an error to show, which a loading result from here would cover. */
+	windowRowsFailed: boolean;
 }): NewestRows {
 	const scope = `${String(instanceParams.entityId)}:${bucketMs}`;
 	const folded = useMemo(() => hasFoldedRows(windowRows, bucketMs), [windowRows, bucketMs]);
@@ -99,6 +102,7 @@ export function useNewestRows({
 	});
 	const last = useRef<{ scope: string; window: TimeRange; result: NewestRows } | null>(null);
 	const idle: NewestRows = { rows: null, isLoading: false, span };
+	if (windowRowsFailed) { return idle; }
 	if (!decided) { return last.current?.result ?? idle; }
 	let result: NewestRows;
 	if (!needed || newest.isError) {
@@ -109,8 +113,7 @@ export function useNewestRows({
 			? last.current.result
 			: null;
 		if (held && (held.rows !== null || held.isLoading)) { return held; }
-		// Until the window's own rows settle, their state is the caller's to show: they may have failed.
-		result = { rows: null, isLoading: windowRowsSettled, span };
+		result = { rows: null, isLoading: true, span };
 	} else {
 		result = { rows: newest.data, isLoading: false, span };
 	}

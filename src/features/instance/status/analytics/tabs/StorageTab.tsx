@@ -77,6 +77,7 @@ function TableSizePanels() {
 		instanceParams,
 		windowRows: data,
 		windowRowsSettled: isSuccess && !isPlaceholderData,
+		windowRowsFailed: isError,
 	});
 	const newestRaw = useMemo(() => (newest.rows ? toTableSizeRecords(newest.rows) : undefined), [newest.rows]);
 	// bucketMs aligns the trend's bucket grid with the metric panels' so the

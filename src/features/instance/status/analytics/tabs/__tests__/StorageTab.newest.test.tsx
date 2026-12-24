@@ -97,6 +97,25 @@ describe('StorageTab on Harper that averages buckets', () => {
 		expect(screen.queryByTestId('snapshot')).toBeNull();
 	});
 
+	it('shows why a refresh failed, rather than wait for the newest rows', () => {
+		route(FOLDED, result([], true));
+		const ui = () => (
+			<AnalyticsTestWrapper>
+				<StorageTab />
+			</AnalyticsTestWrapper>
+		);
+		const { container, rerender } = render(ui());
+		mockHook.mockImplementation(({ metric, bucketMs }) => {
+			if (metric !== 'table-size') { return result([]); }
+			if (bucketMs === undefined) { return result([], true); }
+			return { ...result([]), isError: true, isSuccess: false, error: new Error('Harper is restarting') };
+		});
+		rerender(ui());
+
+		expect(container.querySelector('[aria-label="Loading"]')).toBeNull();
+		expect(screen.getByText(/Harper is restarting/)).toBeTruthy();
+	});
+
 	it('leaves the newest-rows query disabled when the rows are raw', () => {
 		route([row(0, 1_000_000)], result(NEWEST));
 		render(

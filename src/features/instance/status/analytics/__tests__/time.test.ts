@@ -22,9 +22,10 @@ describe('formatTooltipTime', () => {
 describe('formatTimeRange', () => {
 	it('names the day once when the range ends the same day, and both days otherwise', () => {
 		const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
-		const days = (range: string) => range.match(/22|24/g);
-		expect(days(formatTimeRange(at(22, 14), at(22, 16)))).toEqual(['22']);
-		expect(days(formatTimeRange(at(22, 14), at(24, 16)))).toEqual(['22', '24']);
+		const formatter = new Intl.DateTimeFormat(undefined, { day: 'numeric' });
+		const day = (time: number) => formatter.formatToParts(time).find((part) => part.type === 'day')!.value;
+		expect(formatTimeRange(at(22, 14), at(22, 16)).split(day(at(22, 14)))).toHaveLength(2);
+		expect(formatTimeRange(at(22, 14), at(24, 16))).toContain(day(at(24, 16)));
 	});
 });
 
