@@ -533,7 +533,10 @@ class AuthStore {
 		return (this.signOutGenerations.get(id) ?? 0) + (this.signOutGenerations.get('*') ?? 0);
 	}
 
-	/** Differs after any sign-out of `id`, in this tab or another. The generation above is this tab's own. */
+	/**
+	 * Differs after a sign-out of `id` in this tab or another, where the generation above is this tab's own. Two tabs
+	 * signing out at the same instant can lose one.
+	 */
 	public getSignOutMark(id: EntityIds): string {
 		return `${this.getSignOutGeneration(id)}:${this.getExplorerAuthEpoch(id)}`;
 	}

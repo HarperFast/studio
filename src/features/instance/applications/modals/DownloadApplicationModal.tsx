@@ -81,7 +81,14 @@ export function DownloadApplicationModal() {
 		closeModal();
 		const toastId = toast.loading('Packaging...');
 		const signOuts = authStore.getSignOutMark(entityId);
-		const signedOut = () => authStore.getSignOutMark(entityId) !== signOuts;
+		// Asked before anything names the project, since someone else may be signed in by then.
+		const cancelled = () => {
+			if (authStore.getSignOutMark(entityId) === signOuts) {
+				return false;
+			}
+			toast.info('Download cancelled: this connection was signed out.', { id: toastId });
+			return true;
+		};
 		try {
 			const archive = await downloadApplication({
 				project,
@@ -89,16 +96,13 @@ export function DownloadApplicationModal() {
 				entityId,
 				proxiedClient: isDirect ? undefined : instanceClient,
 			});
-			if (signedOut()) {
-				toast.dismiss(toastId);
+			if (cancelled()) {
 				return;
 			}
 			toast.success('Download ready!', { id: toastId });
 			triggerBlobDownload(archive, `${project}.tar.gz`);
 		} catch (error) {
-			// The message names the project, and someone else may be signed in by now.
-			if (signedOut()) {
-				toast.dismiss(toastId);
+			if (cancelled()) {
 				return;
 			}
 			console.error('[harper] failed to download application', error);

@@ -1,5 +1,4 @@
 /** @vitest-environment jsdom */
-/** Requests sent late or again, against the real auth store and connection resolver. */
 import { authStore, EntityIds } from '@/features/auth/store/authStore';
 import type { LocalUser } from '@/integrations/api/api.patch';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';

@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 		success: vi.fn(),
 		error: vi.fn(),
 		warning: vi.fn(),
-		dismiss: vi.fn(),
+		info: vi.fn(),
 	},
 }));
 
@@ -344,7 +344,11 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		authStore.signOutLocally('instance-1');
 		answer(archiveAnswer());
 
-		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
+		await waitFor(() =>
+			expect(mocks.toast.info).toHaveBeenCalledWith('Download cancelled: this connection was signed out.', {
+				id: 'toast-1',
+			})
+		);
 		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
 		expect(mocks.toast.success).not.toHaveBeenCalled();
 	});
@@ -359,7 +363,11 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		localStorage.setItem('Studio:ExplorerAuthEpoch', '{"instance-1":1}');
 		answer(archiveAnswer());
 
-		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
+		await waitFor(() =>
+			expect(mocks.toast.info).toHaveBeenCalledWith('Download cancelled: this connection was signed out.', {
+				id: 'toast-1',
+			})
+		);
 		expect(mocks.triggerBlobDownload).not.toHaveBeenCalled();
 	});
 
@@ -374,7 +382,11 @@ describe('DownloadApplicationModal on a direct connection', () => {
 		authStore.signOutLocally('instance-1');
 		answer(new Response('{"error":"Must login"}', { status: 401 }));
 
-		await waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledWith('toast-1'));
+		await waitFor(() =>
+			expect(mocks.toast.info).toHaveBeenCalledWith('Download cancelled: this connection was signed out.', {
+				id: 'toast-1',
+			})
+		);
 		expect(mocks.toast.error).not.toHaveBeenCalled();
 		expect(logged).not.toHaveBeenCalled();
 	});
