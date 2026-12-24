@@ -15,10 +15,12 @@ import { useClusterInstanceSignIn } from '@/features/auth/hooks/useClusterInstan
 import { authStore } from '@/features/auth/store/authStore';
 import { allClusterInstancesRunning } from '@/features/cluster/allInstancesRunning';
 import { ClusterTerminated } from '@/features/cluster/components/ClusterTerminated';
+import { InstanceNotInCluster } from '@/features/cluster/components/InstanceNotInCluster';
+import { instanceMembership } from '@/features/cluster/instanceMembership';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useContainerOpsPermission, useOrganizationClusterInstancePermissions } from '@/hooks/usePermissions';
-import { Cluster, Instance } from '@/integrations/api/api.patch';
+import { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { UsernameSignInSchema } from '@/integrations/api/instance/auth/signInSchema';
 import { getInstanceHealthQueryOptions } from '@/integrations/api/instance/status/getInstanceHealth';
@@ -39,10 +41,10 @@ export function ClusterInstanceSignIn() {
 		getClusterInfoQueryOptions(clusterId, true),
 	);
 
-	const instance: Instance | undefined = useMemo(
-		() => instanceId && cluster && cluster?.instances?.find(i => i.id === instanceId) || undefined,
-		[cluster, instanceId],
-	);
+	const membership = instanceId ? instanceMembership(cluster, instanceId) : undefined;
+	const instance = membership === 'member' ? cluster?.instances?.find(i => i.id === instanceId) : undefined;
+	// Never the cluster in place of an instance it doesn't list: this page signs its entity out.
+	const entity = instanceId ? instance : cluster;
 	const isActive = useMemo(() => cluster?.status && activeClusterStatuses.includes(cluster.status), [cluster?.status]);
 	const isTerminated = isDeletedCluster(cluster);
 
@@ -50,10 +52,9 @@ export function ClusterInstanceSignIn() {
 	const commonNoun = isLocalStudio ? 'instance' : instanceId ? 'instance' : 'cluster';
 
 	const operationsUrl = useMemo(() => {
-		if (!cluster) {
+		if (!entity) {
 			return null;
 		}
-		const entity = instance ?? cluster;
 		const url = instance ? getOperationsUrlForInstance(instance) : getOperationsUrlForCluster(cluster);
 		// Clear the Fabric Connect flag synchronously here (before the instance client is built below)
 		// so the sign-in / health requests go directly to the instance rather than through the proxy.
@@ -63,17 +64,15 @@ export function ClusterInstanceSignIn() {
 			authStore.flagForFabricConnect(entity.id, false);
 		}
 		return url;
-	}, [cluster, instance]);
+	}, [cluster, entity, instance]);
 
 	// Drop any existing connected user ONCE on entering the sign-in form (keyed on the stable entity id,
 	// not the poll-refreshed cluster object) so an abandoned sign-in isn't mislabeled as "Direct Connect"
 	// (HarperFast/studio#1333) — without wiping a user that a successful sign-in sets on a later poll tick.
-	const signInEntityId = instance?.id ?? cluster?.id;
+	const signInEntityId = entity?.id;
 	useEffect(() => {
-		if (instance) {
-			authStore.setUserForEntity(instance, null);
-		} else if (cluster) {
-			authStore.setUserForEntity(cluster, null);
+		if (entity) {
+			authStore.setUserForEntity(entity, null);
 		}
 		// Intentionally keyed on the stable id, not the entity object (which changes on every poll).
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,14 +87,13 @@ export function ClusterInstanceSignIn() {
 		() => detectCrossLocalhostUrls(navigator.userAgent, location.hostname, operationsUrl),
 		[operationsUrl],
 	);
-	const hasNoAddress = !!cluster && (!instanceId || !!instance) && !operationsUrl;
-	// Without its own URL the client would fall back to a stored sign-in URL or this page's origin, and for an
-	// instance the cluster doesn't list `operationsUrl` is the cluster's. Local Studio has no cluster, and its
-	// fallback is the instance.
-	const knowsWhereToProbe = isLocalStudio || (!!operationsUrl && (!instanceId || !!instance));
+	const hasNoAddress = !!entity && !operationsUrl;
+	// Without its own URL the client would fall back to a stored sign-in URL or this page's origin. Local Studio has no
+	// cluster, and its fallback is the instance.
+	const knowsWhereToSignIn = isLocalStudio || !!operationsUrl;
 	const { data: healthy } = useQuery({
 		...getInstanceHealthQueryOptions(instanceParams),
-		enabled: !isTerminated && knowsWhereToProbe,
+		enabled: !isTerminated && knowsWhereToSignIn,
 	});
 
 	const methods = useForm({
@@ -121,15 +119,6 @@ export function ClusterInstanceSignIn() {
 		);
 	}
 
-	if (cluster && hasNoAddress) {
-		return (
-			<Navigate
-				to={buildAbsoluteLinkToPage({ organizationId: cluster.organizationId, clusterId: cluster.id }, 'instances')}
-				replace={true}
-			/>
-		);
-	}
-
 	// Setup is only ready once the cluster is active AND every instance is running — on an initial
 	// deploy the cluster can report RUNNING while instances are still cloning (FinishSetup enforces
 	// the same gate).
@@ -140,6 +129,23 @@ export function ClusterInstanceSignIn() {
 				to={`/${cluster.organizationId}/${cluster.id}/${readyForSetup ? 'finish-setup' : 'starting-up'}`}
 				replace={true}
 			/>
+		);
+	}
+
+	if (cluster && (hasNoAddress || membership === 'unknown')) {
+		return (
+			<Navigate
+				to={buildAbsoluteLinkToPage({ organizationId: cluster.organizationId, clusterId: cluster.id }, 'instances')}
+				replace={true}
+			/>
+		);
+	}
+
+	if (cluster && instanceId && membership === 'gone') {
+		return (
+			<div className="flex flex-col items-center mt-24">
+				<InstanceNotInCluster cluster={cluster} instanceId={instanceId} />
+			</div>
 		);
 	}
 
@@ -206,7 +212,12 @@ export function ClusterInstanceSignIn() {
 									</FormItem>
 								)}
 							/>
-							<Button disabled={isPending} type="submit" variant="submit" className="w-full my-2">
+							<Button
+								disabled={isPending || !knowsWhereToSignIn}
+								type="submit"
+								variant="submit"
+								className="w-full my-2"
+							>
 								Sign In
 							</Button>
 							{healthy === false && (

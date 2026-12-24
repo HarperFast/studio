@@ -213,6 +213,23 @@ refuses a bound domain, and the cluster can no longer change
 The workflow delete's `releaseDomains` step fails on a domain that stays bound, which pauses the delete before the
 cluster reads `TERMINATED`: the overview then shows the paused delete even though every member is gone.
 
+## An instance that left its cluster keeps its row, and a cached cluster may predate a new one
+
+Central manager never deletes a removed instance from a cluster's `instances`: the row stays, as `TERMINATING`,
+`TERMINATED` or, for a self-hosted one, `REMOVED`. So [`instanceMembership`](instanceMembership.ts) counts those as
+`gone`, as the Instances list does, along with an id the cluster doesn't list at all. Whatever signs in to, resumes or
+connects to an instance asks it first, and never falls back to the cluster for an id that isn't a `member`: opening the
+link would sign the user out of the cluster
+([HarperFast/studio#2165](https://github.com/HarperFast/studio/issues/2165)).
+
+- **A guard says `gone` only from a fresh read** (`readInstanceMembership`), since the cached cluster the route hands
+  it may predate a scale-up. It takes `member` from that cache, so that moving between an instance's pages waits for no
+  request. The cost: an instance removed since is still connected to until something reads the cluster again.
+- **`unknown` says nothing and touches no sign-in.** The read failed, or a change holds the cluster and may be adding
+  the instance. It goes to the Instances list, like an instance with no address yet.
+- **The message is on the instance's sign-in page**, where the in-cluster pages' guard redirects. So
+  `guardInstanceSignIn` keeps a `gone` id there even with a live sign-in, or the two guards redirect to each other.
+
 ## Custom domains: cert intent is cluster-wide, and certificate progress is polled
 
 `generateDomainCerts` is one flag for the whole cluster. Central manager reads an absent flag on a `domainIds` edit as
