@@ -1,41 +1,58 @@
-import { ConfigAiModelsIndex } from '@/features/instance/config/aiModels';
-import { ConfigBackupsIndex } from '@/features/instance/config/backups';
-import { ConfigCertificatesIndex } from '@/features/instance/config/certificates';
-import { ConfigDeployFromGitHubIndex } from '@/features/instance/config/deployFromGitHub';
 import { validateDeployFromGitHubSearch } from '@/features/instance/config/deployFromGitHub/deployFromGitHubSearch';
-import { ConfigDeploymentsIndex } from '@/features/instance/config/deployments';
 import { validateDeploymentsSearch } from '@/features/instance/config/deployments/deploymentsSearch';
-import { ConfigDomainsIndex } from '@/features/instance/config/domains';
-import { ConfigIndex } from '@/features/instance/config/index';
-import { ConfigMcpIndex } from '@/features/instance/config/mcp';
-import { ConfigOverviewIndex } from '@/features/instance/config/overview';
-import { ConfigPreviewsIndex } from '@/features/instance/config/previews';
 import { validatePreviewsSearch } from '@/features/instance/config/previews/previewsSearch';
-import { ConfigRolesIndex } from '@/features/instance/config/roles';
-import { ConfigScheduledJobsIndex } from '@/features/instance/config/scheduledJobs';
-import { ConfigSecretsIndex } from '@/features/instance/config/secrets';
-import { ConfigSSHKeysIndex } from '@/features/instance/config/sshKeys';
-import { ConfigTrustPoliciesIndex } from '@/features/instance/config/trustPolicies';
-import { ConfigUsersIndex } from '@/features/instance/config/users';
-import { ConfigWafIndex } from '@/features/instance/config/waf';
 import { extensionConfigPageComponent } from '@/features/instance/extensions/routes';
 import { createInstanceLayoutRoute } from '@/features/instance/instanceLayoutRoute';
 import { registrationInfoLoader } from '@/features/instance/registrationInfoLoader';
+import { lazyPage } from '@/router/lazyPage';
 import { createRoute } from '@tanstack/react-router';
+
+const configAiModelsPage = lazyPage(() => import('@/features/instance/config/aiModels'), 'ConfigAiModelsIndex');
+const configBackupsPage = lazyPage(() => import('@/features/instance/config/backups'), 'ConfigBackupsIndex');
+const configCertificatesPage = lazyPage(
+	() => import('@/features/instance/config/certificates'),
+	'ConfigCertificatesIndex',
+);
+const configDeployFromGitHubPage = lazyPage(
+	() => import('@/features/instance/config/deployFromGitHub'),
+	'ConfigDeployFromGitHubIndex',
+);
+const configDeploymentsPage = lazyPage(
+	() => import('@/features/instance/config/deployments'),
+	'ConfigDeploymentsIndex',
+);
+const configDomainsPage = lazyPage(() => import('@/features/instance/config/domains'), 'ConfigDomainsIndex');
+const configPage = lazyPage(() => import('@/features/instance/config/index'), 'ConfigIndex');
+const configMcpPage = lazyPage(() => import('@/features/instance/config/mcp'), 'ConfigMcpIndex');
+const configOverviewPage = lazyPage(() => import('@/features/instance/config/overview'), 'ConfigOverviewIndex');
+const configPreviewsPage = lazyPage(() => import('@/features/instance/config/previews'), 'ConfigPreviewsIndex');
+const configRolesPage = lazyPage(() => import('@/features/instance/config/roles'), 'ConfigRolesIndex');
+const configScheduledJobsPage = lazyPage(
+	() => import('@/features/instance/config/scheduledJobs'),
+	'ConfigScheduledJobsIndex',
+);
+const configSecretsPage = lazyPage(() => import('@/features/instance/config/secrets'), 'ConfigSecretsIndex');
+const configSSHKeysPage = lazyPage(() => import('@/features/instance/config/sshKeys'), 'ConfigSSHKeysIndex');
+const configTrustPoliciesPage = lazyPage(
+	() => import('@/features/instance/config/trustPolicies'),
+	'ConfigTrustPoliciesIndex',
+);
+const configUsersPage = lazyPage(() => import('@/features/instance/config/users'), 'ConfigUsersIndex');
+const configWafPage = lazyPage(() => import('@/features/instance/config/waf'), 'ConfigWafIndex');
 
 export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof createInstanceLayoutRoute>) {
 	const instanceConfigRoute = createRoute({
 		getParentRoute: () => instanceLayoutRoute,
 		path: 'config',
 		head: () => ({ meta: [{ title: 'Config — Harper Fabric' }] }),
-		component: ConfigIndex,
+		...configPage,
 		loader: registrationInfoLoader,
 	});
 	const instanceOverviewRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: '/',
 		head: () => ({ meta: [{ title: 'Overview — Harper Fabric' }] }),
-		component: ConfigOverviewIndex,
+		...configOverviewPage,
 		loader: registrationInfoLoader,
 	});
 
@@ -43,67 +60,67 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 		getParentRoute: () => instanceConfigRoute,
 		path: 'ai-models',
 		head: () => ({ meta: [{ title: 'AI Models — Harper Fabric' }] }),
-		component: ConfigAiModelsIndex,
+		...configAiModelsPage,
 	});
 
 	const instanceConfigBackupsRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'backups',
 		head: () => ({ meta: [{ title: 'Backups — Harper Fabric' }] }),
-		component: ConfigBackupsIndex,
+		...configBackupsPage,
 	});
 
 	const instanceConfigRolesRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'roles',
 		head: () => ({ meta: [{ title: 'Instance Roles — Harper Fabric' }] }),
-		component: ConfigRolesIndex,
+		...configRolesPage,
 	});
 	const instanceConfigRoleRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'roles/$roleId',
 		head: () => ({ meta: [{ title: 'Instance Roles — Harper Fabric' }] }),
-		component: ConfigRolesIndex,
+		...configRolesPage,
 	});
 
 	const instanceConfigUsersRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'users',
 		head: () => ({ meta: [{ title: 'Instance Users — Harper Fabric' }] }),
-		component: ConfigUsersIndex,
+		...configUsersPage,
 	});
 	const instanceConfigUserRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'users/$username',
 		head: () => ({ meta: [{ title: 'Instance Users — Harper Fabric' }] }),
-		component: ConfigUsersIndex,
+		...configUsersPage,
 	});
 
 	const instanceConfigDomainsRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'domains',
 		head: () => ({ meta: [{ title: 'Instance Domains — Harper Fabric' }] }),
-		component: ConfigDomainsIndex,
+		...configDomainsPage,
 	});
 
 	const instanceConfigWafRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'firewall',
 		head: () => ({ meta: [{ title: 'Firewall — Harper Fabric' }] }),
-		component: ConfigWafIndex,
+		...configWafPage,
 	});
 
 	const instanceConfigSSHKeysRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'ssh-keys',
 		head: () => ({ meta: [{ title: 'SSH Keys — Harper Fabric' }] }),
-		component: ConfigSSHKeysIndex,
+		...configSSHKeysPage,
 	});
 	const instanceConfigSSHKeyRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'ssh-keys/$keyName',
 		head: () => ({ meta: [{ title: 'SSH Keys — Harper Fabric' }] }),
-		component: ConfigSSHKeysIndex,
+		...configSSHKeysPage,
 	});
 
 	const instanceConfigDeploymentsRoute = createRoute({
@@ -111,14 +128,14 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 		path: 'deployments',
 		validateSearch: validateDeploymentsSearch,
 		head: () => ({ meta: [{ title: 'Deployments — Harper Fabric' }] }),
-		component: ConfigDeploymentsIndex,
+		...configDeploymentsPage,
 	});
 	const instanceConfigDeploymentRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'deployments/$deploymentId',
 		validateSearch: validateDeploymentsSearch,
 		head: () => ({ meta: [{ title: 'Deployments — Harper Fabric' }] }),
-		component: ConfigDeploymentsIndex,
+		...configDeploymentsPage,
 	});
 
 	const instanceConfigDeployFromGitHubRoute = createRoute({
@@ -126,7 +143,7 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 		path: 'deploy-from-github',
 		validateSearch: validateDeployFromGitHubSearch,
 		head: () => ({ meta: [{ title: 'Deploy from GitHub — Harper Fabric' }] }),
-		component: ConfigDeployFromGitHubIndex,
+		...configDeployFromGitHubPage,
 	});
 
 	const instanceConfigPreviewsRoute = createRoute({
@@ -134,21 +151,21 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 		path: 'previews',
 		validateSearch: validatePreviewsSearch,
 		head: () => ({ meta: [{ title: 'Previews — Harper Fabric' }] }),
-		component: ConfigPreviewsIndex,
+		...configPreviewsPage,
 	});
 
 	const instanceConfigMcpRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'mcp',
 		head: () => ({ meta: [{ title: 'MCP Server — Harper Fabric' }] }),
-		component: ConfigMcpIndex,
+		...configMcpPage,
 	});
 
 	const instanceConfigScheduledJobsRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'scheduled-jobs',
 		head: () => ({ meta: [{ title: 'Scheduled Jobs — Harper Fabric' }] }),
-		component: ConfigScheduledJobsIndex,
+		...configScheduledJobsPage,
 		loader: registrationInfoLoader,
 	});
 
@@ -156,33 +173,33 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 		getParentRoute: () => instanceConfigRoute,
 		path: 'secrets',
 		head: () => ({ meta: [{ title: 'Secrets — Harper Fabric' }] }),
-		component: ConfigSecretsIndex,
+		...configSecretsPage,
 	});
 	const instanceConfigSecretRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'secrets/$secretName',
 		head: () => ({ meta: [{ title: 'Secrets — Harper Fabric' }] }),
-		component: ConfigSecretsIndex,
+		...configSecretsPage,
 	});
 
 	const instanceConfigTrustPoliciesRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'trust-policies',
 		head: () => ({ meta: [{ title: 'Trust Policies — Harper Fabric' }] }),
-		component: ConfigTrustPoliciesIndex,
+		...configTrustPoliciesPage,
 	});
 
 	const instanceConfigCertificatesRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'certificates',
 		head: () => ({ meta: [{ title: 'Certificates — Harper Fabric' }] }),
-		component: ConfigCertificatesIndex,
+		...configCertificatesPage,
 	});
 	const instanceConfigCertificateRoute = createRoute({
 		getParentRoute: () => instanceConfigRoute,
 		path: 'certificates/$certName',
 		head: () => ({ meta: [{ title: 'Certificates — Harper Fabric' }] }),
-		component: ConfigCertificatesIndex,
+		...configCertificatesPage,
 	});
 
 	const instanceConfigExtensionRoute = createRoute({

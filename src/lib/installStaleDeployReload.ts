@@ -42,6 +42,21 @@ interface ReloadState {
 	reload: () => void;
 }
 
+let backgroundLoads = 0;
+
+/**
+ * Runs a load that nobody is waiting for. If its chunk is gone, the page is left alone rather than reloaded under
+ * whoever is typing in it; opening what the chunk holds asks for it again, and that failure does reload.
+ */
+export async function withoutStaleDeployReload(load: () => Promise<unknown>): Promise<void> {
+	backgroundLoads++;
+	try {
+		await load();
+	} finally {
+		backgroundLoads--;
+	}
+}
+
 function reloadState(): ReloadState | undefined {
 	if (typeof window === 'undefined') {
 		return undefined;
@@ -91,5 +106,9 @@ export function installStaleDeployReload(reload: () => void = () => window.locat
 	}
 	globalScope[stateFlag] = { reload };
 
-	window.addEventListener('vite:preloadError', () => reportPossibleStaleDeploy());
+	window.addEventListener('vite:preloadError', () => {
+		if (backgroundLoads === 0) {
+			reportPossibleStaleDeploy();
+		}
+	});
 }

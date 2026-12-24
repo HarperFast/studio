@@ -2,8 +2,10 @@
 import { seedSignInMarkers } from '@/features/auth/store/signInMarkersTestHelpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Transformed here, while the file is collected, which has no timeout, rather than inside the first test's 5s.
-// Each test still evaluates a fresh copy.
+// Each test still evaluates a fresh copy. The two pages are the lazy ones these links open.
 import '@/router/rootRouteTree';
+import '@/features/cluster/ClusterHome';
+import '@/features/instance/log/index';
 
 const { get, getInstanceUserInfo, registrationInfo, createInstanceAuthenticationTokens } = vi.hoisted(() => ({
 	get: vi.fn(),

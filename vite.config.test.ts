@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { Rolldown } from 'vite';
 import { describe, expect, it } from 'vitest';
 import viteConfig from './vite.config';
 
@@ -10,27 +11,53 @@ function buildConfig() {
 	return config;
 }
 
-function buildOutput() {
-	return buildConfig().build?.rollupOptions?.output as { manualChunks?: unknown; chunkFileNames?: unknown };
+type ChunkGroup = Rolldown.CodeSplittingGroup;
+
+function chunkOutput() {
+	const output = buildConfig().build?.rollupOptions?.output;
+	if (!output || Array.isArray(output)) { throw new Error('vite.config.ts no longer has a single build output'); }
+	const { codeSplitting, chunkFileNames } = output;
+	if (typeof codeSplitting !== 'object') { throw new Error('vite.config.ts no longer groups chunks'); }
+	return { groups: codeSplitting.groups ?? [], chunkFileNames };
 }
 
-// `shouldKeepEvent` reads a `vendor-datadog` frame as neutral instrumentation (#1696).
-describe('manualChunks', () => {
-	it('builds the translation DOM guard into the Datadog chunk', () => {
-		const { manualChunks, chunkFileNames } = buildOutput();
-		const guard = path.resolve(__dirname, 'src/lib/installBrowserTranslationDomGuard.ts');
-		const chunkOf = manualChunks as (id: string) => string | undefined;
+const inRepo = (file: string) => path.resolve(__dirname, file);
 
-		expect(chunkOf(guard)).toBe('vendor-datadog');
-		expect(chunkOf(path.resolve(__dirname, 'node_modules/@datadog/browser-rum/esm/index.js'))).toBe('vendor-datadog');
-		expect(chunkFileNames).toBe('assets/[name]-[hash].js');
+/** The chunk `file` is built into, given whether Studio's first screen imports it; undefined leaves it to the bundler. */
+function chunkOf(file: string, { firstScreen }: { firstScreen: boolean }): string | undefined {
+	const id = inRepo(file);
+	const nameFor = ({ name, tags, test }: ChunkGroup) => {
+		if (tags?.includes('$initial') && !firstScreen) { return undefined; }
+		if (typeof test === 'function' && !test(id)) { return undefined; }
+		return (typeof name === 'function' ? name(id, { getModuleInfo: () => null }) : name) ?? undefined;
+	};
+	return chunkOutput().groups.map(nameFor).find((name) => name !== undefined);
+}
+
+describe('chunk groups', () => {
+	// `shouldKeepEvent` reads a `vendor-datadog` frame as neutral instrumentation (#1696).
+	it.each([true, false])(
+		'builds Datadog and the translation DOM guard into one chunk (first screen: %s)',
+		(firstScreen) => {
+			expect(chunkOf('src/lib/installBrowserTranslationDomGuard.ts', { firstScreen })).toBe('vendor-datadog');
+			expect(chunkOf('node_modules/@datadog/browser-rum/esm/index.js', { firstScreen })).toBe('vendor-datadog');
+			expect(chunkOutput().chunkFileNames).toBe('assets/[name]-[hash].js');
+		},
+	);
+
+	it('names a library chunk only for what the first screen imports', () => {
+		const dialog = 'node_modules/@radix-ui/react-dialog/dist/index.mjs';
+
+		expect(chunkOf(dialog, { firstScreen: true })).toBe('vendor-ui');
+		expect(chunkOf(dialog, { firstScreen: false })).toBeUndefined();
 	});
 
-	it('leaves the rest of Studio to the automatic split', () => {
-		const chunkOf = buildOutput().manualChunks as (id: string) => string | undefined;
-
-		expect(chunkOf(path.resolve(__dirname, 'src/main.tsx'))).toBeUndefined();
-		expect(chunkOf(path.resolve(__dirname, 'src/lib/installStaleDeployReload.ts'))).toBeUndefined();
+	it('gives lazy pages one file for the code they share, and leaves each page and Monaco to the bundler', () => {
+		expect(chunkOf('src/components/DataTable.tsx', { firstScreen: false })).toBe('shared');
+		expect(chunkOf('node_modules/lucide-react/dist/esm/icons/trash.js', { firstScreen: false })).toBe('shared');
+		expect(chunkOf('src/features/instance/log/index.tsx', { firstScreen: false })).toBeUndefined();
+		expect(chunkOf('src/lib/monaco/setup.ts', { firstScreen: false })).toBeUndefined();
+		expect(chunkOf('node_modules/monaco-editor/esm/vs/editor/editor.api.js', { firstScreen: false })).toBeUndefined();
 	});
 });
 

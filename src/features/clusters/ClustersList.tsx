@@ -13,8 +13,8 @@ import {
 	selectClusters,
 } from '@/features/clusters/lib/clusterListModel';
 import { getRegionLocationsOptions } from '@/features/clusters/queries/getRegionLocationsQuery';
-import { UpsertCluster } from '@/features/clusters/upsert';
 import { draftClusterIdOf } from '@/features/clusters/upsert/draftClusterIdOf';
+import { upsertClusterPage } from '@/features/clusters/upsert/upsertClusterPage';
 import { OrgPageLayout } from '@/features/organization/components/OrgPageLayout';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
@@ -23,7 +23,9 @@ import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from '@tanstack/react-router';
 import { CircleAlert, CircleCheck, Layers, Plus, SearchIcon, TriangleAlert } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+
+const { component: UpsertCluster, pendingComponent: UpsertClusterLoading } = upsertClusterPage;
 
 const summaryTiles = [
 	{ category: 'all', label: 'Total clusters', Icon: Layers, color: 'text-primary dark:text-violet-300 bg-primary/10' },
@@ -69,7 +71,11 @@ export function ClustersList() {
 	const hasFilters = !!controls.search || controls.category !== 'all' || !!controls.region;
 
 	if (orgInfo && model.items.length === 0 && create) {
-		return <UpsertCluster />;
+		return (
+			<Suspense fallback={<UpsertClusterLoading />}>
+				<UpsertCluster />
+			</Suspense>
+		);
 	}
 	if (savedClusterState) {
 		const draftClusterId = draftClusterIdOf(savedClusterState);

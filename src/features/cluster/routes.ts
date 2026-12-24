@@ -3,31 +3,33 @@ import { defaultInstanceRouteUpOne } from '@/config/constants';
 import { ClusterInstanceSignIn } from '@/features/auth/ClusterInstanceSignIn';
 import { authStore } from '@/features/auth/store/authStore';
 import { appRedirectTarget } from '@/lib/urls/postSignInRedirect';
+import { lazyPage } from '@/router/lazyPage';
 import { createRoute, redirect } from '@tanstack/react-router';
-import { ClusterHome } from './ClusterHome';
 import { clusterLayoutRoute } from './clusterLayoutRoute';
-import { DomainsPage } from './domains/Page';
-import { FinishSetup } from './FinishSetup';
-import { Instances } from './Instances';
-import { RecordLocksPage } from './recordLocks/RecordLocksPage';
 import { redirectAwayFromDeletedCluster } from './redirectAwayFromDeletedCluster';
-import { Scaling } from './Scaling';
-import { StartingUp } from './StartingUp';
-import { UsagePage } from './usage/Page';
+
+const clusterHomePage = lazyPage(() => import('./ClusterHome'), 'ClusterHome');
+const domainsPage = lazyPage(() => import('./domains/Page'), 'DomainsPage');
+const finishSetupPage = lazyPage(() => import('./FinishSetup'), 'FinishSetup');
+const instancesPage = lazyPage(() => import('./Instances'), 'Instances');
+const recordLocksPage = lazyPage(() => import('./recordLocks/RecordLocksPage'), 'RecordLocksPage');
+const scalingPage = lazyPage(() => import('./Scaling'), 'Scaling');
+const startingUpPage = lazyPage(() => import('./StartingUp'), 'StartingUp');
+const usagePage = lazyPage(() => import('./usage/Page'), 'UsagePage');
 
 const clusterInstancesRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
 	path: 'instances',
 	head: () => ({ meta: [{ title: 'Instances — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
-	component: Instances,
+	...instancesPage,
 });
 
 const clusterStartingUpRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
 	path: 'starting-up',
 	head: () => ({ meta: [{ title: 'Starting Up — Harper Fabric' }] }),
-	component: StartingUp,
+	...startingUpPage,
 });
 
 const clusterScalingRoute = createRoute({
@@ -35,7 +37,7 @@ const clusterScalingRoute = createRoute({
 	path: 'scaling',
 	head: () => ({ meta: [{ title: 'Scaling — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
-	component: Scaling,
+	...scalingPage,
 });
 
 const clusterDomainsRoute = createRoute({
@@ -43,7 +45,7 @@ const clusterDomainsRoute = createRoute({
 	path: 'domains',
 	head: () => ({ meta: [{ title: 'Domains — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
-	component: DomainsPage,
+	...domainsPage,
 });
 
 const clusterRecordLocksRoute = createRoute({
@@ -51,14 +53,14 @@ const clusterRecordLocksRoute = createRoute({
 	path: 'record-locks',
 	head: () => ({ meta: [{ title: 'Record Locks — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
-	component: RecordLocksPage,
+	...recordLocksPage,
 });
 
 const clusterUsageRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
 	path: 'usage',
 	head: () => ({ meta: [{ title: 'Usage — Harper Fabric' }] }),
-	component: UsagePage,
+	...usagePage,
 });
 
 // These guards intentionally read live `authStore` state rather than the `context.authentication`
@@ -130,7 +132,7 @@ const clusterFinishSetupRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
 	path: 'finish-setup',
 	head: () => ({ meta: [{ title: 'Create Admin User — Harper Fabric' }] }),
-	component: FinishSetup,
+	...finishSetupPage,
 });
 
 // The cluster home is the cluster index (/{org}/{clusterId}). The within-cluster tabs (apps,
@@ -140,7 +142,7 @@ const clusterHomeRoute = createRoute({
 	getParentRoute: () => clusterLayoutRoute,
 	path: '/',
 	head: () => ({ meta: [{ title: 'Cluster — Harper Fabric' }] }),
-	component: ClusterHome,
+	...clusterHomePage,
 });
 
 export const clusterRoutes = [
