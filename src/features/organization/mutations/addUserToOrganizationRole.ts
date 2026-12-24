@@ -1,5 +1,5 @@
 import { apiClient } from '@/config/apiClient';
-import { roleMembershipMutationKey } from '@/features/organization/mutations/removeUserFromOrganizationRole';
+import { roleMembershipMutationKey } from '@/features/organization/mutations/roleMembershipMutationKeys';
 import { zodRequireEmail } from '@/lib/zod/email';
 import { useMutation } from '@tanstack/react-query';
 import z from 'zod';

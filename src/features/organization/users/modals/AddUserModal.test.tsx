@@ -1,8 +1,9 @@
 /**
  * @vitest-environment jsdom
  */
+import { memberRemovalMutationKey } from '@/features/organization/mutations/roleMembershipMutationKeys';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -66,6 +67,26 @@ async function showInviteNotice() {
 }
 
 describe('AddUserModal', () => {
+	it('adds nobody while a member is being removed from the organization', async () => {
+		get.mockResolvedValue({ data: [{ id: 'role-1', roleName: 'admin' }] });
+		const client = new QueryClient();
+		let finish: () => void = () => undefined;
+		void client.getMutationCache().build(client, {
+			mutationKey: memberRemovalMutationKey('org-1', 'usr-1'),
+			mutationFn: () => new Promise<void>((resolve) => (finish = resolve)),
+		}).execute(undefined);
+		render(
+			<QueryClientProvider client={client}>
+				<AddUserModal isModalOpen onChangesSaved={vi.fn()} setIsModalOpen={vi.fn()} />
+			</QueryClientProvider>,
+		);
+		const add = await screen.findByRole('button', { name: /Add User/ });
+		expect(add.hasAttribute('disabled')).toBe(true);
+
+		await act(async () => finish());
+		await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false));
+	});
+
 	it('offers an invitation when the address has no Fabric account', async () => {
 		await showInviteNotice();
 		expect(post).toHaveBeenCalledWith('/OrganizationRole/', { email: 'new.person@example.com', roleId: 'role-1' });
