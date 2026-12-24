@@ -3,6 +3,7 @@ import { SimpleBrowseDataTable } from '@/components/SimpleBrowseDataTable';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { Button } from '@/components/ui/button';
 import { currentUserQueryKey, getCurrentUserQueryOptions } from '@/features/auth/queries/getCurrentUser';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { OrgPageLayout } from '@/features/organization/components/OrgPageLayout';
 import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
 import { dataTableColumns } from '@/features/organization/users/constants/tableDefinition';
@@ -12,6 +13,7 @@ import { collectOrgUsers, countOrgAdmins } from '@/features/organization/users/o
 import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
 import { SchemaUser } from '@/integrations/api/api.gen';
+import type { User } from '@/integrations/api/api.patch';
 import { Row } from '@/lib/table';
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { useNavigate, useParams, useRouter } from '@tanstack/react-router';
@@ -66,10 +68,19 @@ export function OrgConfigUsersIndex() {
 	const onAddClicked = useCallback(() => {
 		setIsAddModalOpen(true);
 	}, [setIsAddModalOpen]);
+	// Not `refetch`: a late call would read whichever organization the page shows by then, or one you've left since.
+	const refreshList = useCallback(
+		() =>
+			void queryClient.invalidateQueries({
+				queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey,
+				exact: true,
+			}),
+		[organizationId, queryClient],
+	);
 	const onUsedAdded = useCallback(() => {
-		void refetch();
+		refreshList();
 		setIsAddModalOpen(false);
-	}, [refetch, setIsAddModalOpen]);
+	}, [refreshList, setIsAddModalOpen]);
 
 	const onRowClick = useCallback(
 		(rowData: Row<SchemaUser>) => {
@@ -85,26 +96,38 @@ export function OrgConfigUsersIndex() {
 	}, [currentParams, navigate, organizationId, orgUserId]);
 
 	const onUserUpdated = useCallback(() => {
-		void refetch();
+		refreshList();
 		closeEditModal();
-	}, [closeEditModal, refetch]);
+	}, [closeEditModal, refreshList]);
 
-	// Nothing here may be read any more, so this goes home instead of refreshing a list that would be refused.
 	const onLeft = useCallback(async () => {
+		// You may have signed out by now, and someone else in.
+		if (authStore.getHeldAppUser() !== orgUserId) {
+			return;
+		}
+		const withoutThisOne = ({ [organizationId]: _left, ...roles }: User['roles'] = {}) => roles;
 		await Promise.all(
 			[[organizationId], currentUserQueryKey].map((queryKey) => queryClient.cancelQueries({ queryKey })),
 		);
-		queryClient.setQueryData(getCurrentUserQueryOptions().queryKey, (user) => {
-			const { [organizationId]: _left, ...roles } = user?.roles ?? {};
-			return user && { ...user, roles };
-		});
+		queryClient.setQueryData(
+			getCurrentUserQueryOptions().queryKey,
+			(user) => user && { ...user, roles: withoutThisOne(user.roles) },
+		);
 		if (currentParams().organizationId === organizationId) {
 			await navigate({ to: '/' });
 		}
-		// Only now that nothing shows them, or they would be read again.
-		queryClient.removeQueries({ queryKey: [organizationId] });
+		// Or Back would show the organization from memory. Not under a page still on screen, which would read it again.
+		const isOnScreen = router.state.matches.some(({ params }: { params: Partial<UsersPageParams> }) =>
+			params.organizationId === organizationId
+		);
+		if (!isOnScreen) {
+			queryClient.removeQueries({ queryKey: [organizationId] });
+		}
+		// For search and the account menu. Last, as the page you're leaving also reads from it what you may do.
+		const user = authStore.getConnectionById(OverallAppSignIn).user as User | null;
+		authStore.updateUserForEntity(OverallAppSignIn, { roles: withoutThisOne(user?.roles) });
 		void queryClient.prefetchQuery(getCurrentUserQueryOptions());
-	}, [currentParams, navigate, organizationId, queryClient]);
+	}, [currentParams, navigate, organizationId, orgUserId, queryClient, router]);
 
 	const onRefreshClick = useRefreshClick(refetch);
 
@@ -151,7 +174,7 @@ export function OrgConfigUsersIndex() {
 					)}
 					{isEditModalOpen && (
 						<EditUserModal
-							key={selectedUser.id}
+							key={`${organizationId}/${selectedUser.id}`}
 							closeModal={closeEditModal}
 							data={selectedUser}
 							isModalOpen={isEditModalOpen}

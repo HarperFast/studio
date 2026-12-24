@@ -23,40 +23,38 @@ export function OrgUserRoleCheckbox({
 	readOnly: boolean;
 	canRemove: boolean;
 	orgRole: SchemaOrganizationRole;
-	/** When `selectedRoles` was read, in ms since the epoch. */
 	rolesReadAt: number;
 	selectedRoles: Record<string, SchemaOrganizationRole>;
 	setChangesMade: (value: boolean) => void;
 }) {
 	const queryClient = useQueryClient();
-	const { mutate: addUser, isPending: isAddPending } = useAddUserToOrganizationRole();
-	const { mutate: removeUser, isPending: isRemovePending } = useRemoveUserFromOrganizationRole();
-	// A save doesn't read the list again, which would close the dialog of someone between two roles. So the box shows a
-	// change made here until the list is next read, and goes back if it doesn't save.
+	const { mutateAsync: addUser, isPending: isAddPending } = useAddUserToOrganizationRole();
+	const { mutateAsync: removeUser, isPending: isRemovePending } = useRemoveUserFromOrganizationRole();
+	// Shown until the list is next read. A save doesn't read it, which would close the dialog of someone between two roles.
 	const [change, setChange] = useState({ checked: false, savedAt: 0 });
 	const isChecked = change.savedAt >= rolesReadAt ? change.checked : !!selectedRoles[orgRole.id];
 
-	const onChange = (event: ChangeEvent<HTMLInputElement>) => {
+	const onChange = async (event: ChangeEvent<HTMLInputElement>) => {
 		const checked = event.target.checked;
-		const save = {
-			onSuccess: () => {
-				// A read already on its way may have missed this change.
-				void queryClient.cancelQueries({
-					queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey,
-					exact: true,
-				});
-				setChange({ checked, savedAt: Date.now() });
-				setChangesMade(true);
-				toast.success(checked ? 'Role added successfully' : 'Role removed successfully');
-			},
-			onError: () => setChange(change),
-		};
 		setChange({ checked, savedAt: Infinity });
-		if (checked) {
-			addUser({ email: data.email, roleId: orgRole.id }, save);
-		} else {
-			removeUser({ userId: data.id, roleId: orgRole.id }, save);
+		try {
+			await (checked
+				? addUser({ email: data.email, roleId: orgRole.id })
+				: removeUser({ userId: data.id, roleId: orgRole.id }));
+		} catch {
+			setChange(change);
+			return;
 		}
+		// A read already on its way may have missed this change. Asked again rather than cancelled: cancelling answers
+		// whoever is waiting for it with the old list.
+		void queryClient.refetchQueries({
+			queryKey: getOrganizationRolesQueryOptions(organizationId).queryKey,
+			exact: true,
+			fetchStatus: 'fetching',
+		});
+		setChange({ checked, savedAt: Date.now() });
+		setChangesMade(true);
+		toast.success(checked ? 'Role added successfully' : 'Role removed successfully');
 	};
 
 	return (
