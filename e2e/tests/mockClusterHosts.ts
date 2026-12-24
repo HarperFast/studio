@@ -27,7 +27,7 @@ const hosts = { [cluster.id]: 'production', 'ins-a': 'node-a', 'ins-b': 'node-b'
 
 const superUser = { id: 'super_user', role: 'super_user', permission: { super_user: true } };
 
-type Answer = object | ((operation: Operation) => unknown);
+type Answer = object | ((operation: Operation, username: string) => unknown);
 /** `to` is the first label of the address it went to, or `proxy`. */
 type Sent = { to: string; operation: Operation; authorization?: string };
 
@@ -55,6 +55,7 @@ export async function mockClusterHosts(
 		openSessions: () => [...sessions.keys()],
 	};
 	const known: Record<string, Answer> = {
+		user_info: (_, username) => ({ username, active: true, role: superUser }),
 		registration_info: { version: '5.4.6' },
 		get_studio_configuration: { pages: [] },
 		get_status: { systemStatus: [], componentStatus: [], restartRequired: false },
@@ -78,11 +79,8 @@ export async function mockClusterHosts(
 	};
 
 	const answerAs = async (username: string, operation: Operation) => {
-		if (operation.operation === 'user_info') {
-			return { username, active: true, role: superUser };
-		}
 		const answer = known[operation.operation] ?? new Refusal(400, `Operation '${operation.operation}' not found`);
-		return typeof answer === 'function' ? await answer(operation) : answer;
+		return typeof answer === 'function' ? await answer(operation, username) : answer;
 	};
 	const answerDirectly = (host: string, operation: Operation, { authorization, cookie }: Record<string, string>) => {
 		const session = cookie?.match(/(?:^|;\s*)hdb-session=([^;]*)/)?.[1] ?? '';

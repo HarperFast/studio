@@ -77,8 +77,8 @@ function read(tables: Record<string, Table>, table: Table, rows: Row[], wanted: 
 	}
 	const bring = (row: Row, one: Wanted): object => {
 		if (typeof one !== 'string') {
-			const related = tables[declared(table, one.name)!.type!].rows.find(({ id }) => id === row[`${one.name}Id`])!;
-			return { [one.name]: Object.fromEntries(one.select.map(name => [name, related[name]])) };
+			const related = tables[declared(table, one.name)!.type!].rows.find(({ id }) => id === row[`${one.name}Id`]);
+			return { [one.name]: related ? Object.fromEntries(one.select.map(name => [name, related[name]])) : null };
 		}
 		if (one !== '*') {
 			return { [one]: row[one] ?? null };

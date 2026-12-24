@@ -11,7 +11,7 @@ export function monacoEditor(scope: Locator) {
 /** Replaces everything a Monaco editor holds by pasting: typed text would gain the brackets Monaco closes by itself. */
 export async function replaceEditorText(editor: Locator, text: string) {
 	const { keyboard } = editor.page();
-	await editor.click();
+	await editor.click(chunkLoads);
 	// Never Meta: Monaco reads the platform from the user agent, and Playwright's Desktop Chrome says Windows on every host.
 	await keyboard.press('Control+A');
 	await keyboard.press('Delete');
