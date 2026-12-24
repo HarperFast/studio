@@ -69,6 +69,8 @@ export function EditUserModal({
 	);
 
 	const { mutateAsync: removeUserFromRole } = useRemoveUserFromOrganizationRole();
+	// For a removal, which a lost connection should end: on reconnect, the roles it read could be out of date.
+	const { mutateAsync: removeUserFromRoleNow } = useRemoveUserFromOrganizationRole({ networkMode: 'always' });
 	const { mutateAsync: cancelUserInvite } = useCancelUserInvite(data.id);
 	const queryClient = useQueryClient();
 	const [isRemovingHere, setIsRemoving] = useState(false);
@@ -85,9 +87,9 @@ export function EditUserModal({
 
 	// The roles come from this org's roles payload, so this never touches another organization.
 	// A role that's already gone (404) counts as success, so a partial attempt can be retried.
-	const unlinkOrgRoles = useCallback(async (roles: SchemaOrganizationRole[]) => {
+	const unlinkOrgRoles = useCallback(async (roles: SchemaOrganizationRole[], unlink = removeUserFromRole) => {
 		const results = await Promise.allSettled(
-			roles.map((role) => removeUserFromRole({ userId: data.id, roleId: role.id })),
+			roles.map((role) => unlink({ userId: data.id, roleId: role.id })),
 		);
 		return results.flatMap((result) =>
 			result.status === 'rejected' && (result.reason as AxiosError)?.response?.status !== 404 ? [result.reason] : []
@@ -97,9 +99,10 @@ export function EditUserModal({
 	// Central manager checks your own roles on every unlink, so your admin role goes last: without it, dropping
 	// whatever is left would be refused.
 	const unlinkOwnOrgRoles = useCallback(async (roles: SchemaOrganizationRole[]) => {
-		const failures = await unlinkOrgRoles(roles.filter((role) => !isAdminRoleName(role.roleName)));
-		return failures.length > 0 ? failures : unlinkOrgRoles(roles.filter((role) => isAdminRoleName(role.roleName)));
-	}, [unlinkOrgRoles]);
+		const adminRoles = roles.filter((role) => isAdminRoleName(role.roleName));
+		const failures = await unlinkOrgRoles(roles.filter((role) => !adminRoles.includes(role)), removeUserFromRoleNow);
+		return failures.length > 0 ? failures : unlinkOrgRoles(adminRoles, removeUserFromRoleNow);
+	}, [unlinkOrgRoles, removeUserFromRoleNow]);
 
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.
@@ -145,7 +148,7 @@ export function EditUserModal({
 					toast.error(`You’re the only ${last} of this organization, so you can’t leave.`);
 					return;
 				}
-				const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkOrgRoles(roles));
+				const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkOrgRoles(roles, removeUserFromRoleNow));
 				if (failures.some(shouldToastOwnFailure)) {
 					toast.error(notRemoved);
 				} else if (failures.length === 0) {

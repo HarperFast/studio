@@ -574,6 +574,31 @@ describe('EditUserModal — an active member', () => {
 	});
 
 	it.each([
+		['reading someone’s roles', member, 'get', ['role-dev']],
+		['reading your own roles', yourselfAsAdmin, 'get', ['role-dev']],
+		['dropping the first of your roles', yourselfAsAdmin, 'delete', ['role-dev', 'role-admin']],
+	])('ends if the connection drops after %s, and does not go on when it returns', async (_case, data, last, sent) => {
+		const { onUserUpdated } = await renderModal(data);
+		const answer = (method: string, body: unknown) => async () => {
+			if (!onlineManager.isOnline()) {
+				throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, { method, headers: new AxiosHeaders() });
+			}
+			onlineManager.setOnline(method !== last);
+			return { data: body };
+		};
+		get.mockImplementation(answer('get', membersWith('ACTIVE', data.roles?.map((role) => role.id))));
+		del.mockImplementation(answer('delete', { deleted: true }));
+
+		await removeFromOrg();
+		await waitFor(() => expect(onUserUpdated).toHaveBeenCalledTimes(1));
+		await act(async () => onlineManager.setOnline(true));
+
+		expect(roleUnlinks()).toEqual(sent.map(unlinkOf));
+		expect(toast.error.mock.calls).toEqual([['Outcome unknown', expect.anything()]]);
+		expect(toast.success).not.toHaveBeenCalled();
+	});
+
+	it.each([
 		['admin', ['role-dev']],
 		['member', []],
 	])('keeps your roles and says why when a fresh read shows you are the only %s', async (last, colleagueRoleIds) => {
