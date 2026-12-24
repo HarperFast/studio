@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { NotificationBell } from '@/components/NotificationBell';
+import { forgetActivities, startActivity } from '@/lib/activity/activityStore';
 import { queryClient } from '@/react-query/queryClient';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -76,6 +77,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	forgetActivities();
 	queryClient.clear();
 	localStorage.clear();
 });
@@ -88,13 +90,24 @@ describe('NotificationBell', () => {
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {
 		renderBell();
 		// 3 fixtures, but the expired notice is filtered out by the real active-window check → 2 unread.
-		expect(screen.getByRole('button', { name: /notifications \(2 unread\)/i })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /notifications \(2 not dismissed\)/i })).toBeTruthy();
 	});
 
 	it('drops an acknowledged notification from the unread count', () => {
 		localStorage.setItem('AckedNotificationIds', JSON.stringify(['sta-info']));
 		renderBell();
-		expect(screen.getByRole('button', { name: /notifications \(1 unread\)/i })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /notifications \(1 not dismissed\)/i })).toBeTruthy();
+	});
+
+	it('counts failed and unknown work with the notices, and lists all of it', () => {
+		startActivity({ title: 'Importing into dev.Dog' }).fail();
+		startActivity({ title: 'Exporting dev.Dog' }).succeed();
+		startActivity({ title: 'Restarting Production' });
+		renderBell();
+
+		expect(screen.getByRole('button', { name: 'Notifications (3 not dismissed, 1 in progress)' })).toBeTruthy();
+		openMenu();
+		expect(screen.getAllByRole('listitem')).toHaveLength(5);
 	});
 
 	it('lists active notices, excludes expired, and orders un-acked before acked', () => {

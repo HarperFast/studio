@@ -13,12 +13,13 @@ export function describeImportJob(job: HarperJob, elapsedMs: number): string {
 	return `${state} · ${formatDuration(elapsedMs)} · job ${job.id}`;
 }
 
-/** Lists an import as an activity from the moment it is submitted, and returns what follows it. */
 export function startImportActivity(
 	{ database, table }: { database: string; table: string },
 	now: () => number = Date.now,
 ): ImportProgressListener {
 	const submittedAt = now();
+	// Read now: the job can end while the person is on another page.
+	const [instancePage] = currentPage().split('/databases');
 	const activity = startActivity({ title: `Importing into ${database}.${table}` });
 	return {
 		onJobUpdate(job: HarperJob) {
@@ -27,7 +28,6 @@ export function startImportActivity(
 		},
 		onSuccess({ message }: ImportDataResult) {
 			// The dialog goes on to the table, so that is where its result belongs.
-			const [instancePage] = currentPage().split('/databases');
 			const page = [instancePage, 'databases', encodeURIComponent(database), encodeURIComponent(table)].join('/');
 			activity.succeed({ serverMessage: message, page });
 		},

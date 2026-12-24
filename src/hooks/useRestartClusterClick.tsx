@@ -53,7 +53,7 @@ export function useRestartClusterClick(
 		function report(text: string, next = '', progress?: ActivityProgress) {
 			step = [text, next];
 			activity.update({
-				detail: canceled ? `${text} No other instance will be restarted.`.trim() : text + next,
+				detail: !canceled ? text + next : `${text} No ${text && 'other '}instance will be restarted.`.trim(),
 				progress,
 			});
 		}
@@ -132,7 +132,7 @@ export function useRestartClusterClick(
 									break;
 								}
 							}
-							if (i + 1 !== targets.length) {
+							if (i + 1 !== targets.length && !canceled) {
 								// If it fails to restart, or wasn't available, warn for a bit then move on.
 								report(
 									unanswered ? `Could not confirm ${nth}.` : `Failed to restart ${nth}.`,
@@ -150,6 +150,7 @@ export function useRestartClusterClick(
 				releaseCluster();
 			}
 
+			const untouched = targets.length - instancesRestarted - instancesFailed;
 			const uncertain = describeUncertainRollingOutcome({
 				total: allInstances.length,
 				confirmed: instancesRestarted,
@@ -167,15 +168,20 @@ export function useRestartClusterClick(
 			} else if (allInstances.length > 0 && allInstances.length === instancesRestarted) {
 				activity.succeed({ detail: `${pluralize(instancesRestarted, 'instance', 'instances')} restarted.` });
 				onRestartedSuccessfully?.();
-			} else if (canceled) {
-				const untouched = targets.length - instancesRestarted - instancesFailed;
-				activity.cancelled({
+			} else if (canceled && untouched > 0) {
+				const outcome = {
 					detail: [
 						`${instancesRestarted} of ${pluralize(targets.length, 'instance', 'instances')} restarted.`,
 						instancesFailed > 0 && `${pluralize(instancesFailed, 'instance', 'instances')} failed to restart.`,
-						untouched > 0 && `${pluralize(untouched, 'instance was', 'instances were')} left alone.`,
+						`${pluralize(untouched, 'instance was', 'instances were')} left alone.`,
 					].filter(excludeFalsy).join(' '),
-				});
+				};
+				// An instance that failed may be down, so a Cancel doesn't make the result any quieter.
+				if (instancesFailed > 0) {
+					activity.fail({ ...outcome, label: 'Cancelled after a failure' });
+				} else {
+					activity.cancelled(outcome);
+				}
 			} else {
 				const allTheInstances = pluralize(allInstances.length, 'instance', 'instances');
 				const someRunningInstancesWere = pluralize(

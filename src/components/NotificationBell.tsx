@@ -65,7 +65,7 @@ export function NotificationBell() {
 			<DropdownMenuContent align="end" className="w-96 p-0" {...notificationPanelProps}>
 				<div className="flex items-center justify-between px-4 py-3">
 					<span className="text-sm font-semibold">Notifications</span>
-					{count > 0 && <span className="text-xs text-muted-foreground">{count} unread</span>}
+					{count > 0 && <span className="text-xs text-muted-foreground">{count} not dismissed</span>}
 				</div>
 				<div className="border-t border-border" />
 				<ActivityMenuSection onNavigate={() => setOpen(false)} />

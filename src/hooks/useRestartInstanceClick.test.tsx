@@ -8,6 +8,7 @@ import {
 import { OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
 import { forgetActivities, getActivities, subscribeToActivityEvents } from '@/lib/activity/activityStore';
 import { isRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
+import * as restartTracker from '@/lib/restart/restartTracker';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
@@ -105,6 +106,19 @@ describe('useRestartInstanceClick', () => {
 			serverMessage: undefined,
 		});
 		expect(console.error).toHaveBeenCalledTimes(1);
+	});
+
+	it('sends no restart, and says it failed, when the target cannot be marked', async () => {
+		vi.spyOn(restartTracker, 'markRestarting').mockImplementationOnce(() => {
+			throw new Error('tracker broke');
+		});
+		const instance = restartAccepted(async () => ({}));
+		const result = render(instance as unknown as AxiosInstance);
+
+		await act(() => result.current.onRestartClick());
+
+		expect(instance.restarts()).toBe(0);
+		expect(onlyActivity()).toMatchObject({ state: 'failed', serverMessage: 'tracker broke' });
 	});
 
 	it('keeps a restart that got no answer marked until its target answers again', async () => {

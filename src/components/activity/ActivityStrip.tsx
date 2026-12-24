@@ -4,8 +4,11 @@ import { type Activity, pageOf } from '@/lib/activity/activityStore';
 import { useLocation } from '@tanstack/react-router';
 import { useState } from 'react';
 
-/** Some work ends by moving on to the page its result is on, which its success has to reach too. */
-const CARRIED_OVER_MS = 30_000;
+/**
+ * An import ends by moving on to its table, where its success has to show too. It first waits for the list of tables,
+ * for as long as an instance request may take (60 seconds).
+ */
+const CARRIED_OVER_MS = 65_000;
 
 /**
  * What the person started on this page, so they see whether it worked without opening the bell. An unknown outcome
@@ -22,7 +25,7 @@ export function ActivityStrip({ className }: { className?: string }) {
 
 	const latestSuccess = activities.reduce<Activity | undefined>(
 		(latest, activity) =>
-			activity.state === 'succeeded' && activity.page === page && (activity.endedAt ?? 0) >= (latest?.endedAt ?? 0)
+			activity.state === 'succeeded' && activity.page === page && (activity.endedAt ?? 0) > (latest?.endedAt ?? 0)
 				? activity
 				: latest,
 		undefined,

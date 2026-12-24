@@ -8,7 +8,8 @@ Work that outlives a click (a restart, an import, an export) is listed as an act
 
 - **An activity ends once, in one of four ways, and "unknown" is not "failed".** A write nobody answered, a restart not
   seen back and an import Studio stopped following end `unknown`, under the copy from `describeError`. So a result that
-  mixes both kinds ends `unknown`: a Cancel or a failure must not hide a write that may have landed.
+  mixes both kinds ends `unknown`: a Cancel or a failure must not hide a write that may have landed. In the same way, a
+  cancelled run in which something failed ends `failed`, which the bell counts and a reload keeps.
 - **"Accepted" is not "done".** A container operation succeeds with the label "Request accepted", because central manager
   answers before the containers have changed.
 - **Unknown outcomes are never dropped or cleared together.** They follow the person to every page until each is
@@ -22,7 +23,7 @@ Work that outlives a click (a restart, an import, an export) is listed as an act
 - **Only `detail` is stored, so it must be Studio's own words.** What a server said goes in `serverMessage`, which stays in
   memory. Only running work, failures and unknown outcomes are stored, and never on a progress update.
 - **The list belongs to one account in one tab.** `clearSessionStorage`, which every sign-out runs, empties it and asks
-  running work to stop. The stored owner covers a sign-out whose write was refused.
+  the work that offers a Cancel to stop. The rest ends unseen. The stored owner covers a sign-out whose write was refused.
 - **A failure ended here is still reported to RUM.** Its mutation opts out of the global toast, whose handler also does the
   reporting, so `settleWithError` calls `console.error`.
 - **Screen readers hear it from one place**, [`ActivityAnnouncer`](../../components/activity/ActivityAnnouncer.tsx):

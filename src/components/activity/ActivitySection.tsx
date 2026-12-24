@@ -3,7 +3,6 @@ import { ActivityList } from '@/components/activity/ActivityList';
 import { useActivities } from '@/hooks/useActivities';
 import { cn } from '@/lib/cn';
 
-/** The notifications page's list of what was started in this tab. Nothing shows until something was. */
 export function ActivitySection() {
 	const activities = useActivities();
 	return (

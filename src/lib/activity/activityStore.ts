@@ -1,10 +1,7 @@
 import { getSessionStorage } from '@/lib/storage/getSessionStorage';
 import { setSessionStorage } from '@/lib/storage/setSessionStorage';
 
-/**
- * The work this tab started, while it runs and after it ends: what the notification center lists instead of a toast
- * that fades. `DESIGN.md` in this folder holds the rules.
- */
+/** `DESIGN.md` in this folder holds the rules. */
 
 export type ActivityState = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
 
@@ -82,7 +79,7 @@ export const LOST_TRACK_DETAIL =
 	+ 'Check before you try again.';
 
 /** What a reload does to work that changes nothing: it stopped, and starting it again is safe. */
-export const STOPPED_LABEL = 'Stopped';
+const STOPPED_LABEL = 'Stopped';
 export const STOPPED_DETAIL = 'The page was reloaded or copied to a new tab before this finished. '
 	+ 'Start it again if you still need it.';
 
@@ -285,8 +282,8 @@ export function clearEndedActivities(): void {
 }
 
 /**
- * For a sign-out, however it came about. Asks running work to stop too: its session has ended, and nothing would show
- * what it did next.
+ * For a sign-out, however it came about. Asks the work that offers a Cancel to stop too: its session has ended, and
+ * nothing would show what it did next.
  */
 export function forgetActivities(): void {
 	const running = [...cancellers.values()];

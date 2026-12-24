@@ -11,7 +11,6 @@ import { useState } from 'react';
 
 const SHOWN_IN_BELL = 5;
 
-/** Over the bell while something runs. The bell's label says the same. */
 export function ActivityRunningMark({ running }: { running: number }) {
 	return running > 0
 		? (
@@ -23,7 +22,6 @@ export function ActivityRunningMark({ running }: { running: number }) {
 		: null;
 }
 
-/** The first rows of the notification center's bell. */
 export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) {
 	const activities = useActivities();
 	return (
@@ -59,7 +57,7 @@ export function ActivityBell() {
 					size="icon"
 					className="relative"
 					aria-haspopup="dialog"
-					aria-label={notificationBellLabel(needsAttention, running)}
+					aria-label={notificationBellLabel(needsAttention, running, 'Activity')}
 				>
 					<BellIcon />
 					<ActivityRunningMark running={running} />
@@ -73,7 +71,12 @@ export function ActivityBell() {
 					)}
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="w-96 max-w-[calc(100vw-1rem)] p-0" {...notificationPanelProps}>
+			<DropdownMenuContent
+				align="end"
+				className="w-96 max-w-[calc(100vw-1rem)] p-0"
+				{...notificationPanelProps}
+				aria-label="Activity"
+			>
 				<LocalActivity onNavigate={() => setOpen(false)} />
 			</DropdownMenuContent>
 		</DropdownMenu>

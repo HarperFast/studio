@@ -44,7 +44,12 @@ export function ActivityAnnouncer({ owner }: { owner: string }) {
 					...previous.filter((message) => !progressOf || message.progressOf !== progressOf),
 					{ key, progressOf, ...announcementFor(event) },
 				]);
-				after(SPOKEN_WITHIN_MS, () => setMessages((previous) => previous.filter((message) => message.key !== key)));
+				after(SPOKEN_WITHIN_MS, () =>
+					setMessages((previous) =>
+						previous.some((message) => message.key === key)
+							? previous.filter((message) => message.key !== key)
+							: previous
+					));
 			});
 		});
 		return () => {

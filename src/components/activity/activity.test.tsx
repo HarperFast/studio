@@ -77,7 +77,7 @@ describe('ActivityStrip', () => {
 
 		await goTo('/org/clu/ins/logs');
 		expect(shown()).toEqual(['unknown · Outcome unknown']);
-		expect(screen.getByRole('link', { name: 'Go to where it started: unknown' }).getAttribute('href')).toBe(
+		expect(screen.getByRole('link', { name: 'Go to page: unknown' }).getAttribute('href')).toBe(
 			`#${CONFIG}`,
 		);
 
@@ -95,17 +95,29 @@ describe('ActivityStrip', () => {
 		expect(shown()).toEqual(['second · Done']);
 
 		await goTo('/org/clu/ins/logs');
-		vi.setSystemTime(Date.now() + 60_000);
+		vi.setSystemTime(Date.now() + 120_000);
 		await goTo(CONFIG);
 		expect(shown()).toEqual([]);
 		expect(getActivities()).toHaveLength(2);
 	});
 
-	it('shows a success on the page it led to', async () => {
+	it('shows the newer of two successes that ended together', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		await renderAt(CONFIG, <ActivityStrip />);
+		act(() => {
+			startActivity({ title: 'first' }).succeed();
+			startActivity({ title: 'second' }).succeed();
+		});
+		expect(shown()).toEqual(['second · Done']);
+	});
+
+	it('shows a success on the page it led to, however long the list of tables took', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
 		const table = '/org/clu/ins/databases/dev/Dog%20breeds';
 		const { goTo } = await renderAt('/org/clu/ins/databases', <ActivityStrip />);
 		act(() => startActivity({ title: 'Importing into dev.Dog breeds' }).succeed({ page: table }));
 		expect(shown()).toEqual([]);
+		vi.setSystemTime(Date.now() + 60_000);
 
 		await goTo('/org/clu/ins/databases/dev/Dog breeds');
 
@@ -177,7 +189,7 @@ describe('ActivitySection', () => {
 		act(() => startActivity({ title: 'Restarting Production' }).fail());
 
 		expect(screen.getByRole('heading', { name: 'Activity' })).toBeTruthy();
-		const link = screen.getByRole('link', { name: 'Go to where it started: Restarting Production' });
+		const link = screen.getByRole('link', { name: 'Go to page: Restarting Production' });
 		expect(link.getAttribute('href')).toBe(`#${CONFIG}`);
 	});
 
@@ -203,18 +215,18 @@ describe('ActivityBell', () => {
 		await act(async () => {
 			fireEvent.keyDown(screen.getByRole('button', { name }), { key: 'Enter' });
 		});
-		return screen.getByRole('dialog', { name: 'Notifications' });
+		return screen.getByRole('dialog', { name: 'Activity' });
 	}
 
 	it('names what is running and what needs attention, and lists everything', async () => {
 		await renderAt(CONFIG, <ActivityBell />);
-		expect(screen.getByRole('button', { name: 'Notifications' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Activity' })).toBeTruthy();
 		act(() => {
 			startActivity({ title: 'Restarting Harper' });
 			startActivity({ title: 'Importing into dev.Dog' }).fail();
 		});
 
-		const panel = await openBell('Notifications (1 unread, 1 in progress)');
+		const panel = await openBell('Activity (1 not dismissed, 1 in progress)');
 
 		expect(within(panel).getAllByRole('listitem')).toHaveLength(2);
 	});
@@ -222,7 +234,7 @@ describe('ActivityBell', () => {
 	it('lets Tab through, which a menu keeps for itself', async () => {
 		await renderAt(CONFIG, <ActivityBell />);
 		act(() => startActivity({ title: 'Importing into dev.Dog' }).fail());
-		const panel = await openBell('Notifications (1 unread)');
+		const panel = await openBell('Activity (1 not dismissed)');
 		const dismiss = within(panel).getByRole('button', { name: 'Dismiss: Importing into dev.Dog' });
 
 		expect(fireEvent.keyDown(dismiss, { key: 'Tab' })).toBe(true);

@@ -34,7 +34,7 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 		let canceled = false;
 		const total = pluralize(licenses.length, 'license', 'licenses');
 		const activity = startActivity({
-			title: `Applying ${total} to ${entityName('instance')}`,
+			title: `Applying ${total} to ${entityName(instanceParams.entityType)}`,
 			onCancel: () => {
 				canceled = true;
 			},
@@ -98,8 +98,12 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 				));
 			} else if (licenses.length === licensesApplied) {
 				activity.succeed(say(`${total} applied.`));
-			} else if (canceled) {
-				activity.cancelled(say(applied, failed, leftAlone));
+			} else if (canceled && untouched > 0) {
+				if (licensesFailed > 0) {
+					activity.fail({ ...say(applied, failed, leftAlone), label: 'Cancelled after a failure' });
+				} else {
+					activity.cancelled(say(applied, leftAlone));
+				}
 			} else {
 				activity.fail(say(applied));
 			}
@@ -107,7 +111,7 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 			activity.unknown({ detail: LOST_TRACK_DETAIL });
 			setIsApplyLicensesPending(false);
 		}
-	}, [entityName, instanceClient, instanceParams.entityId, licenses, queryClient]);
+	}, [entityName, instanceClient, instanceParams.entityId, instanceParams.entityType, licenses, queryClient]);
 
 	return {
 		onApplyLicensesClick,

@@ -1,10 +1,11 @@
 import type { DropdownMenuContent } from '@/components/ui/dropdownMenu';
 import type { ComponentProps } from 'react';
 
-/** `waiting` is the badge's number: notices and outcomes nobody has dealt with yet. */
-export function notificationBellLabel(waiting: number, running: number): string {
-	const counts = [waiting > 0 && `${waiting} unread`, running > 0 && `${running} in progress`].filter(Boolean);
-	return counts.length ? `Notifications (${counts.join(', ')})` : 'Notifications';
+export function notificationBellLabel(notDismissed: number, running: number, name = 'Notifications'): string {
+	const counts = [notDismissed > 0 && `${notDismissed} not dismissed`, running > 0 && `${running} in progress`].filter(
+		Boolean,
+	);
+	return counts.length ? `${name} (${counts.join(', ')})` : name;
 }
 
 /**

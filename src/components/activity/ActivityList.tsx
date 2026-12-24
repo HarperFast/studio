@@ -64,7 +64,6 @@ function ActivityRow(
 	const { title, state, detail, serverMessage, progress, cancel, endedAt, page } = activity;
 	const { Icon, className: iconClass } = STATE_ICONS[state];
 	const row = useRef<HTMLLIElement>(null);
-	const now = useNow();
 	return (
 		<li ref={row} tabIndex={-1} className="flex gap-3 px-4 py-3 outline-none">
 			<Icon aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', iconClass)} />
@@ -77,11 +76,7 @@ function ActivityRow(
 							{activityStateLabel(activity)}
 						</span>
 					</p>
-					{endedAt && (
-						<p className="text-xs text-muted-foreground">
-							{formatRelativeTime(new Date(endedAt), Math.max(now, endedAt))}
-						</p>
-					)}
+					{endedAt && <EndedAt at={endedAt} />}
 				</div>
 				{detail && <p className="mt-0.5 break-words whitespace-pre-line text-foreground">{detail}</p>}
 				{serverMessage && (
@@ -95,7 +90,7 @@ function ActivityRow(
 						<a
 							href={`#${page}`}
 							onClick={onNavigate}
-							aria-label={`Go to where it started: ${title}`}
+							aria-label={`Go to page: ${title}`}
 							className="font-medium text-primary hover:underline dark:text-white"
 						>
 							Go to page
@@ -117,6 +112,10 @@ function ActivityRow(
 			)}
 		</li>
 	);
+}
+
+function EndedAt({ at }: { at: number }) {
+	return <p className="text-xs text-muted-foreground">{formatRelativeTime(new Date(at), Math.max(useNow(), at))}</p>;
 }
 
 /**

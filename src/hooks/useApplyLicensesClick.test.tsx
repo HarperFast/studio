@@ -9,12 +9,12 @@ import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const routeParams = vi.hoisted(() => ({ entityType: 'instance', entityId: 'ins-a' }));
 vi.mock('@/config/useInstanceClient', () => {
 	const instanceClient = { target: 'ins-a' };
-	const params = { entityType: 'instance', entityId: 'ins-a', instanceClient };
 	return {
 		useInstanceClient: () => instanceClient,
-		useInstanceClientIdParams: () => params,
+		useInstanceClientIdParams: () => routeParams,
 	};
 });
 vi.mock('@/integrations/api/instance/status/getInstanceUserInfo', () => ({ getInstanceUserInfo: vi.fn() }));
@@ -53,6 +53,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	routeParams.entityType = 'instance';
 	forgetActivities();
 	vi.clearAllMocks();
 });
@@ -68,6 +69,44 @@ describe('useApplyLicensesClick', () => {
 			title: 'Applying 2 licenses to Production east',
 			state: 'succeeded',
 			detail: '2 licenses applied.',
+		});
+	});
+
+	it("names the cluster on a cluster's page", async () => {
+		routeParams.entityType = 'cluster';
+
+		await applyLicenses();
+
+		expect(getActivities()[0].title).toBe('Applying 2 licenses to Production');
+	});
+
+	it('ends as failed, not cancelled, when a license failed before the Cancel', async () => {
+		vi.mocked(installUsageLicense).mockImplementationOnce(async () => {
+			cancel();
+			throw new Error('License is expired');
+		});
+
+		await applyLicenses();
+
+		expect(getActivities()[0]).toMatchObject({
+			state: 'failed',
+			label: 'Cancelled after a failure',
+			detail: '0 of 2 licenses applied. 1 license failed to apply. 1 license was left alone.',
+		});
+	});
+
+	it('does not call a run cancelled when the Cancel had nothing left to stop', async () => {
+		vi.mocked(installUsageLicense).mockResolvedValueOnce({} as never).mockImplementationOnce(async () => {
+			cancel();
+			throw new Error('License is expired');
+		});
+
+		await applyLicenses();
+
+		expect(getActivities()[0]).toMatchObject({
+			state: 'failed',
+			label: undefined,
+			detail: '1 of 2 licenses applied.',
 		});
 	});
 

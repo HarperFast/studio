@@ -45,18 +45,19 @@ export function useRestartInstanceClick({
 		// Only a full `restart` takes the target down; `restart_service` keeps answering. A cluster
 		// target restarts whichever member the load balancer picked, so the cluster stays reachable.
 		const entityId = isLocalStudio ? OverallAppSignIn : instanceId ?? clusterId;
-		const releaseTarget = operation === 'restart' && entityId
-			? markRestarting([entityId], {
-				reach: targetNoun === 'Instance' ? 'down' : 'rolling',
-				ttlMs: RESTART_MARK_TTL_MS,
-			})
-			: undefined;
+		let releaseTarget: (() => void) | undefined;
 		// Await the mutation directly rather than using the mutate() callbacks. Those callbacks are
 		// dropped if the component unmounts before the restart finishes (e.g. the user navigates to
 		// another tab while the instance comes back up), which would leave the activity running forever.
 		// The awaited continuation runs regardless.
 		let holdUntilAnswering = false;
 		try {
+			if (operation === 'restart' && entityId) {
+				releaseTarget = markRestarting([entityId], {
+					reach: targetNoun === 'Instance' ? 'down' : 'rolling',
+					ttlMs: RESTART_MARK_TTL_MS,
+				});
+			}
 			await restartInstance({
 				operation,
 				replicated: operation === 'restart_service' && targetNoun === 'Cluster',

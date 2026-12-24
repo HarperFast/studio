@@ -57,6 +57,15 @@ describe('startImportActivity', () => {
 		});
 	});
 
+	it('still names the instance it was started on when it ends while the person is elsewhere', () => {
+		const progress = startImportActivity(target);
+		window.location.hash = '#/org/clu/other/databases/data';
+
+		progress.onSuccess({ message: 'successfully loaded 10 of 10 records' });
+
+		expect(getActivities()[0].page).toBe('/org/clu/ins/databases/dev/Dog%20breeds');
+	});
+
 	it('says a job Harper ended with an error failed, in its own words', () => {
 		startImportActivity(target).onError(new ImportJobError('CSV was malformed'));
 

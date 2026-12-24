@@ -45,6 +45,7 @@ import { getInstanceClient } from '@/config/getInstanceClient';
 import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import { restartInstance, waitUntilAnsweringAfterRestart } from '@/integrations/api/instance/status/restartInstance';
+import { sleep } from '@/lib/sleep';
 import { useRestartClusterClick } from './useRestartClusterClick';
 
 function instance(id: string, overrides: Partial<Instance> = {}): Instance {
@@ -570,11 +571,58 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 
 		await clickRestart();
 
-		expect(details.slice(-2)).toEqual([
+		expect(details.at(-1)).toBe(
 			'Could not confirm instance 2 of 3. Waiting for it to answer. No other instance will be restarted.',
-			'Could not confirm instance 2 of 3. No other instance will be restarted.',
-		]);
+		);
+		expect(sleep).not.toHaveBeenCalled();
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
+	});
+
+	it('ends as failed, not cancelled, when an instance failed before the Cancel', async () => {
+		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
+			restarted.push(targetOf(instanceClient));
+			if (targetOf(instanceClient) === 'ins-c') { return { message: 'ok' }; }
+			cancel();
+			throw new Error('Not allowed');
+		});
+
+		await clickRestart();
+
+		expect(restarted).toEqual(['ins-c', 'ins-b']);
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: 'Cancelled after a failure',
+			detail: '1 of 3 instances restarted. 1 instance failed to restart. 1 instance was left alone.',
+		});
+	});
+
+	it('does not call a run cancelled when the Cancel had nothing left to stop', async () => {
+		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
+			restarted.push(targetOf(instanceClient));
+			if (targetOf(instanceClient) !== 'ins-a') { return { message: 'ok' }; }
+			cancel();
+			throw new Error('Not allowed');
+		});
+
+		await clickRestart();
+
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: 'Not fully restarted',
+			detail: 'Only 2 "RUNNING" instances were restarted of 3 instances.',
+		});
+	});
+
+	it('says no instance will be restarted when Cancel is clicked before the first one', async () => {
+		vi.mocked(getClusterInfo).mockImplementation(async () => {
+			cancel();
+			return { id: 'clu-1', instances: [instance('ins-a'), instance('ins-b')] } as Cluster;
+		});
+
+		await clickRestart();
+
+		expect(details).toEqual(['No instance will be restarted.']);
+		expect(restarted).toEqual([]);
 	});
 
 	it('still says Cancelled when nothing was left uncertain', async () => {
