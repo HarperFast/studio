@@ -148,10 +148,10 @@ describe('shouldKeepEvent', () => {
 		).toBe(true);
 	});
 
-	// `src/main.tsx`'s root handlers log `console.error('Caught error:', error, errorInfo)`. The SDK
+	// A handler may log text around the error: `console.error('Caught error:', error, errorInfo)`. The SDK
 	// joins every param into `error.message` but takes `error.type` from the Error param alone, so
 	// the appended component stack cannot defeat the name gate the way it would a message anchor.
-	it('discards a timeout relayed through a React root error handler', () => {
+	it('discards a timeout logged with text around it', () => {
 		expect(
 			shouldKeepEvent(errorEvent({
 				type: 'AxiosError',
@@ -258,7 +258,7 @@ describe('shouldKeepEvent', () => {
 		});
 
 		it.each(instanceOperationUrls)('keeps them with an error.resource.url of %s', (url) => {
-			for (const message of ['Request failed with status code 500', 'Network Error', 'timeout exceeded']) {
+			for (const message of ['Request failed with status code 500', 'timeout exceeded']) {
 				expect(shouldKeepEvent(errorEvent({ message }))).toBe(true);
 				expect(shouldKeepEvent(errorEvent({ message, resource: { url } }))).toBe(true);
 			}

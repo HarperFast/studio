@@ -6,6 +6,8 @@ import { SecretsOperationError } from '../api/instance/secrets/secrets';
 import { beforeSend } from './beforeSend';
 import { DatadogErrorEvent } from './shouldKeepEvent';
 
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+
 /**
  * Runs `beforeSend` inside the installed SDK's own error collection and assembly, because which of
  * its writes survive is decided there (`limitModification`), not by the hook. The modules are
@@ -50,19 +52,18 @@ function sent(error: Error, hook: (event: SentEvent) => boolean) {
 	return events;
 }
 
-/** What the SDK sends for whatever `run` writes to `console.error`. */
 function sentFromConsole(run: () => void) {
 	const { lifeCycle, events } = assemble(beforeSend);
 	const silenced = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 	let console$: { unsubscribe: () => void } | undefined;
-	rumCore('error/errorCollection.js').startErrorCollection(lifeCycle, {
-		subscribe: (notify: (entry: unknown) => void) => {
-			console$ = initConsoleObservable(['error']).subscribe((data: unknown) =>
-				notify({ type: BufferedDataType.CONSOLE, data })
-			);
-		},
-	});
 	try {
+		rumCore('error/errorCollection.js').startErrorCollection(lifeCycle, {
+			subscribe: (notify: (entry: unknown) => void) => {
+				console$ = initConsoleObservable(['error']).subscribe((data: unknown) =>
+					notify({ type: BufferedDataType.CONSOLE, data })
+				);
+			},
+		});
 		run();
 	} finally {
 		console$?.unsubscribe();

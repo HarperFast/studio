@@ -83,7 +83,6 @@ const BARE_TIMEOUT_MESSAGE = /\btimeout exceeded\b/i;
  */
 const NETWORK_ERROR_MESSAGE = /^(?:AxiosError: )?Network Error$/;
 
-/** Errors that end with the failed request's own message, to be reported exactly when that request would be. */
 const REQUEST_FAILURE_QUOTERS = new Set(['ImportJobUnconfirmedError', 'RestartUnconfirmedError']);
 const QUOTED_NETWORK_ERROR_MESSAGE = /: Network Error$/;
 
