@@ -1,5 +1,6 @@
 import { Loading } from '@/components/Loading';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { useCancelUserInvite } from '@/features/organization/mutations/cancelUserInvite';
 import { useRemoveUserFromOrganizationRole } from '@/features/organization/mutations/removeUserFromOrganizationRole';
 import {
@@ -94,15 +95,21 @@ export function EditUserModal({
 		);
 	}, [data.id, removeUserFromRole]);
 
-	// For a removal. React Query would hold an offline unlink until reconnect, when the roles read could be out of date.
-	const unlinkIfOnline = async (roles: SchemaOrganizationRole[]) =>
-		roles.length > 0 && !onlineManager.isOnline() ? [new Error('Offline')] : unlinkOrgRoles(roles);
+	// For a removal, which sends these after a wait. By the time a lost connection returns, the roles it read could be
+	// out of date, and after a sign-out the next session would carry them.
+	const unlinkForRemoval = async (roles: SchemaOrganizationRole[], signOutGeneration: number) => {
+		const canSend = onlineManager.isOnline()
+			&& authStore.getSignOutGeneration(OverallAppSignIn) === signOutGeneration;
+		return canSend || roles.length === 0 ? unlinkOrgRoles(roles) : [new Error('Offline or signed out')];
+	};
 
 	// Central manager checks your own roles on every unlink, so your admin role goes last: without it, dropping
 	// whatever is left would be refused.
-	const unlinkOwnOrgRoles = async (roles: SchemaOrganizationRole[]) => {
-		const failures = await unlinkIfOnline(roles.filter((role) => !isAdminRoleName(role.roleName)));
-		return failures.length > 0 ? failures : unlinkIfOnline(roles.filter((role) => isAdminRoleName(role.roleName)));
+	const unlinkOwnOrgRoles = async (roles: SchemaOrganizationRole[], signOutGeneration: number) => {
+		const otherRoles = roles.filter((role) => !isAdminRoleName(role.roleName));
+		const adminRoles = roles.filter((role) => isAdminRoleName(role.roleName));
+		const failures = await unlinkForRemoval(otherRoles, signOutGeneration);
+		return failures.length > 0 ? failures : unlinkForRemoval(adminRoles, signOutGeneration);
 	};
 
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
@@ -134,6 +141,7 @@ export function EditUserModal({
 		// React Query's default would hold an offline removal and run it on reconnect.
 		networkMode: 'always',
 		mutationFn: async () => {
+			const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
 			const notRemoved = isSelf
 				? 'Something went wrong leaving the organization. Please try again.'
 				: `Couldn’t remove ${data.email} from the organization. Please try again.`;
@@ -149,7 +157,7 @@ export function EditUserModal({
 					toast.error(`You’re the only ${last} of this organization, so you can’t leave.`);
 					return;
 				}
-				const failures = await (isSelf ? unlinkOwnOrgRoles(roles) : unlinkIfOnline(roles));
+				const failures = await (isSelf ? unlinkOwnOrgRoles : unlinkForRemoval)(roles, signOutGeneration);
 				if (failures.some(shouldToastOwnFailure)) {
 					toast.error(notRemoved);
 				} else if (failures.length === 0) {
