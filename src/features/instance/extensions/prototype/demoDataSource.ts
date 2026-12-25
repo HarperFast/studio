@@ -225,6 +225,15 @@ export const demoDataSource: ExtensionDataSource = {
 		await latency();
 		return { records: rows(database, table).map((record) => ({ ...record })), truncated: false };
 	},
+	async exceedsRowLimit() {
+		return false;
+	},
+	async listPage() {
+		throw new Error("The demo cluster doesn't page its tables");
+	},
+	async describeAttributes() {
+		throw new Error("The demo cluster doesn't describe its tables");
+	},
 	async count(database, table, where) {
 		await latency();
 		const conditions = Object.entries(where ?? {});

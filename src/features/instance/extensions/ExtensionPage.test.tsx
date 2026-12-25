@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
 	dataSource: {
 		id: 'test',
 		list: vi.fn(async () => ({ records: [], truncated: false })),
+		exceedsRowLimit: vi.fn(async () => false),
+		listPage: vi.fn(),
+		describeAttributes: vi.fn(),
 		count: vi.fn(),
 		get: vi.fn(),
 		insert: vi.fn(),

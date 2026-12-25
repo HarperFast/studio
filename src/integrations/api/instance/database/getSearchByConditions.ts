@@ -25,6 +25,8 @@ interface GetSearchByConditionsParams extends InstanceClientIdConfig {
 	allowFullScan?: boolean;
 	responseType?: ResponseType;
 	encoding?: RecordEncoding;
+	/** Not to replay the search after a 502, 503 or 504, which is another read of every record for a full scan. */
+	skipGatewayRetry?: boolean;
 }
 
 export type SearchComparator =
@@ -170,6 +172,7 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 	allowFullScan,
 	responseType,
 	encoding = 'json',
+	skipGatewayRetry,
 }: Omit<GetSearchByConditionsParams, 'enabled'> & { limit?: number }) {
 	const body = {
 		operation: 'search_by_conditions',
@@ -187,7 +190,7 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 		noCacheStore: onlyIfCached,
 	} satisfies SearchByConditionsRequest;
 	if (encoding === 'cbor') {
-		return postOperation<T[]>(instanceClient, body, 'cbor', { timeout: 0 });
+		return postOperation<T[]>(instanceClient, body, 'cbor', { timeout: 0, skipGatewayRetry });
 	}
 	if (holdsBigInt(body.conditions)) {
 		if (recordEncodingFor(instanceClient) === 'json') {
@@ -196,10 +199,11 @@ export function getSearchByConditions<T = Record<string, unknown>>({
 		// A JSON body would round the BigInt; the answer stays JSON, as a list holding a Blob needs (harper#127).
 		return postOperation<T[]>(instanceClient, body, 'cbor', {
 			timeout: 0,
+			skipGatewayRetry,
 			answer: responseType === 'text' ? 'text' : 'json',
 		});
 	}
-	return instanceClient.post<T[]>('/', body, { timeout: 0, responseType });
+	return instanceClient.post<T[]>('/', body, { timeout: 0, responseType, skipGatewayRetry });
 }
 
 const BIGINT_OVER_JSON = "This connection sends searches as JSON, which can't hold an integer this large exactly.";
