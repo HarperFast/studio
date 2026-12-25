@@ -14,7 +14,12 @@ import { Input } from '@/components/ui/input';
 import { PAGE_SIZE_OPTIONS, TablePagination } from '@/features/instance/databases/components/TablePagination';
 import { fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { describeReadError, ReadError } from '@/features/instance/extensions/content/ReadError';
-import { readAgain, refreshOptions, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
+import {
+	isOutOfDate,
+	readAgain,
+	refreshOptions,
+	tableQueryKey,
+} from '@/features/instance/extensions/content/sectionQueries';
 import type {
 	ExtensionDataSource,
 	ExtensionPageRequest,
@@ -97,8 +102,9 @@ export function PagedTable(
 	const searchKey = search ? searchFiltersIdentity(search.conditions) : null;
 	const tablePagesKey = [...tableQueryKey(dataSource, database, tableName), 'page', primaryKey, attributes];
 	const pagesKey = [...tablePagesKey, { search: searchKey, sort, pageSize }];
+	const pageKey = [...pagesKey, pageIndex];
 	const rows = useQuery({
-		queryKey: [...pagesKey, pageIndex],
+		queryKey: pageKey,
 		queryFn: () =>
 			dataSource.listPage(database, tableName, primaryKey, attributes, {
 				pageIndex,
@@ -115,7 +121,7 @@ export function PagedTable(
 		...(search ? SEARCH_OPTIONS : refreshOptions(section.refreshSeconds)),
 	});
 	// A search is read again only after a write or a Refresh, so until that succeeds its rows may be out of date.
-	const isStale = rows.isPlaceholderData
+	const isStale = rows.isPlaceholderData || isOutOfDate(queryClient, pageKey)
 		|| (!!search && !!rows.data && (rows.fetchStatus !== 'idle' || rows.isError));
 
 	const applySearch = (next: AppliedSearch | undefined) => {
@@ -195,7 +201,10 @@ export function PagedTable(
 					<Button
 						variant="defaultOutline"
 						onClick={() => {
-							void readAgain(queryClient, { queryKey: tablePagesKey });
+							void rows.refetch();
+							// Only pages off screen: this key also matches a section with the same first columns, whose search
+							// would read every record again.
+							void readAgain(queryClient, { queryKey: tablePagesKey, type: 'inactive', refetchType: 'none' });
 							if (description.isError) {
 								void description.refetch();
 							}
