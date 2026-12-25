@@ -532,19 +532,19 @@ describe('a session', () => {
 	});
 
 	it("leaves out none of the agent's words that Markdown can't show", async () => {
-		const table = `| a | b |\n| - | - |\n${'| cell | cell |\n'.repeat(2_600)}`;
+		const tooDeep = `${'>'.repeat(30)} 1,204 orders`;
 		alone([storedSession({
 			messages: [
 				{ role: 'user', content: 'count the orders' },
 				{ role: 'assistant', content: 'Set the port to <port> and use it.' },
-				{ role: 'assistant', content: table },
+				{ role: 'assistant', content: tooDeep },
 			],
 		})]);
 		show();
 		const view = await open();
 		expect(await view.findByText('Set the port to <port> and use it.')).toBeTruthy();
 		expect(await view.findByText(/Studio doesn't draw this Markdown/)).toBeTruthy();
-		expect(view.getAllByRole('article').at(-1)!.textContent).toContain(table);
+		expect(view.getAllByRole('article').at(-1)!.textContent).toContain(tooDeep);
 	});
 
 	it('takes the focus when it is opened', async () => {
