@@ -1,6 +1,5 @@
 import { ConfirmDeletionModal } from '@/components/ConfirmDeletionModal';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { useInstanceBrowseManagePermission } from '@/hooks/usePermissions';
 import { useDeleteTableMutation } from '@/integrations/api/instance/database/deleteTable';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,7 +20,6 @@ export function DeleteTableModal({ onDeleted }: {
 		setWatchedValue('ShowDeleteTable', false);
 	}, []);
 
-	const canManageBrowseInstance = useInstanceBrowseManagePermission();
 	const queryClient = useQueryClient();
 	const instanceParams = useInstanceClientIdParams();
 	const router = useRouter();
@@ -50,7 +48,7 @@ export function DeleteTableModal({ onDeleted }: {
 		);
 	}, [closeModal, databaseName, deleteTable, instanceParams, onDeleted, queryClient, router, tableName]);
 
-	if (!canManageBrowseInstance || !databaseName) {
+	if (!databaseName) {
 		return <></>;
 	}
 

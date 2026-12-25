@@ -750,12 +750,13 @@ The two facts that decide Studio's permission hooks (`src/hooks/checkOperationPe
 
 - **Gate admin chrome on the allowlist and you hide UI that works.** No stored super user fails the
   gate on any version (see above), so `useInstanceManagePermission` is deliberately NOT gated.
-  `useInstanceBrowseManagePermission` isn't either, but only pre-5.3 makes that exact: there its DDL
-  half returns before the gate for a structure user. From v5.3.0-alpha.1 nothing does, so an
-  allowlisted structure user is offered DDL the server refuses unless the list names it. The hooks
-  can't see the version, and gating them on the list would hide DDL that works on 5.2, so they stay
-  open and the server's 403 names the operation (HarperFast/studio#1894 tracks per-operation checks).
-  The application-editor operations behind browse-manage (`set_component_file`, `drop_component`,
+  `useInstanceBrowseManagePermission(operation)` hides an operation a structure user's list leaves out
+  only where the refusal is certain: every member that can answer is known to run v5.3.0-alpha.1 or
+  later (`useAllowlistGatesStructureUser`). On an older, mixed or unreadable version the action stays,
+  and the server's 403 names the operation. It answers no while the role or a version is loading, so an
+  action can appear late but never shows and then goes. The drop dialogs don't ask again, since a
+  version that became known would close one under the person confirming it.
+  The application-editor operations (`set_component_file`, `drop_component`,
   `deploy_component`, `set_env_value`, `restart_service`) are not in `STRUCTURE_USER_OPS`, so for a
   non-super role they reach the gate on every version — where an allowlist listing them _grants_ them
   via gate 2. Denying that half on the allowlist would hide UI a scoped role can legitimately use.

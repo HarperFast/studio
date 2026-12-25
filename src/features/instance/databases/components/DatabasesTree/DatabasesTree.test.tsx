@@ -26,9 +26,10 @@ vi.mock('@/config/useInstanceClient', () => {
 	return { useInstanceClientIdParams: () => params };
 });
 
-const permission = vi.hoisted(() => ({ canManage: true }));
+const everyOperation = vi.hoisted(() => ['create_table', 'drop_table', 'drop_database']);
+const permission = vi.hoisted(() => ({ operations: everyOperation }));
 vi.mock('@/hooks/usePermissions', () => ({
-	useInstanceBrowseManagePermission: () => permission.canManage,
+	useInstanceBrowseManagePermission: (operation: string) => permission.operations.includes(operation),
 	useInstanceSchemaTablePermission: () => true,
 	useInstanceImportDataPermission: () => true,
 	useInstanceSchemaTableReadDenied: () => false,
@@ -78,7 +79,7 @@ afterEach(() => {
 	clearSessionStorage();
 	route.params = {};
 	route.navigate.mockReset();
-	permission.canManage = true;
+	permission.operations = everyOperation;
 	fired.mockReset();
 	exportTableMock.mockReset();
 });
@@ -137,8 +138,8 @@ describe('DatabasesTree navigation', () => {
 		expect(route.navigate).not.toHaveBeenCalled();
 	});
 
-	it('offers no Create a Table row to a role that cannot manage', () => {
-		permission.canManage = false;
+	it('offers no Create a Table row to a role that cannot create one', () => {
+		permission.operations = ['drop_table', 'drop_database'];
 		renderTree();
 		expect(row(createTableId)).toBeNull();
 		expect(row('data')).not.toBeNull();
@@ -226,11 +227,29 @@ describe('DatabasesTree context menus', () => {
 		expect(screen.queryByRole('menu')).toBeNull();
 	});
 
-	it('offers no database actions to a role that cannot manage', () => {
-		permission.canManage = false;
+	it.each([
+		['create_table', 'Create a Table'],
+		['drop_database', 'Drop Database'],
+	])('offers only what %s allows on a database, with nothing to separate', (operation, item) => {
+		permission.operations = [operation];
 		renderTree();
 		rightClick('data');
-		expect(menuItems()).toEqual([]);
+		expect(menuItems()).toEqual([item]);
+		expect(screen.queryByRole('separator')).toBeNull();
+	});
+
+	it('opens no menu on a database for a role that can do nothing to it', () => {
+		permission.operations = ['drop_table'];
+		renderTree();
+		rightClick('data');
+		expect(screen.queryByRole('menu')).toBeNull();
+	});
+
+	it('withholds Drop Table from a role that cannot drop one', () => {
+		permission.operations = ['create_table', 'drop_database'];
+		renderTree({ databaseName: 'data' });
+		rightClick('data/dog');
+		expect(menuItems()).toEqual(['Add New Record(s)', 'Import Data', 'Export CSV', 'Export JSON']);
 	});
 
 	it('re-anchors an open menu on a second right-click', () => {

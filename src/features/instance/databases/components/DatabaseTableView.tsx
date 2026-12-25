@@ -215,7 +215,9 @@ export function DatabaseTableView({
 	const importCapabilities = useInstanceImportCapabilities();
 	const canEditRecords = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'update');
 	const canDeleteRecords = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'delete');
-	const canManageBrowseInstance = useInstanceBrowseManagePermission();
+	const canDropTables = useInstanceBrowseManagePermission('drop_table');
+	const canDropDatabase = useInstanceBrowseManagePermission('drop_database');
+	const canCleanupOrphanBlobs = useInstanceBrowseManagePermission('cleanup_orphan_blobs');
 
 	const { data: describeTableData, isFetching: isDescribeFetching, refetch: refetchDescribe } = useQuery(
 		getDescribeTableQueryOptions({
@@ -332,8 +334,8 @@ export function DatabaseTableView({
 	// answers `false` when it simply doesn't know, which would offer an irreversible action on a
 	// guess): dropping a table needs positive evidence that another one remains.
 	const canDropTable = useMemo(
-		() => canManageBrowseInstance && describedTableNames(instanceDatabaseMap, databaseName).length > 1,
-		[canManageBrowseInstance, instanceDatabaseMap, databaseName],
+		() => canDropTables && describedTableNames(instanceDatabaseMap, databaseName).length > 1,
+		[canDropTables, instanceDatabaseMap, databaseName],
 	);
 
 	const { toggled: filtersToggled, toggleOn: showFilters, toggleOff: hideFilters } = useToggler(false);
@@ -1585,7 +1587,7 @@ export function DatabaseTableView({
 									<ExternalLinkIcon />
 								</Link>
 							</DropdownMenuItem>
-							{canManageBrowseInstance
+							{canCleanupOrphanBlobs
 								&& isStaffInstanceOperator
 								&& !!instanceId && (
 								<DropdownMenuItem
@@ -1597,7 +1599,7 @@ export function DatabaseTableView({
 									Cleanup Orphan Blobs
 								</DropdownMenuItem>
 							)}
-							{canManageBrowseInstance && <DropdownMenuSeparator />}
+							{(canDropTable || canDropDatabase) && <DropdownMenuSeparator />}
 							{canDropTable && (
 								<DropdownMenuItem
 									className="focus:bg-red/70 focus:text-white"
@@ -1607,7 +1609,7 @@ export function DatabaseTableView({
 									Drop Table
 								</DropdownMenuItem>
 							)}
-							{canManageBrowseInstance
+							{canDropDatabase
 								&& (
 									<DropdownMenuItem
 										className="focus:bg-red/70 focus:text-white"

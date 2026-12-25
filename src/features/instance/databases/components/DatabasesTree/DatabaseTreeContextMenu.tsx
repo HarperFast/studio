@@ -26,7 +26,9 @@ export function DatabaseTreeContextMenu({ items, instanceDatabaseMap, children }
 	instanceDatabaseMap?: InstanceDatabaseMap;
 	children: ReactNode;
 }) {
-	const canManage = useInstanceBrowseManagePermission();
+	const canCreateTable = useInstanceBrowseManagePermission('create_table');
+	const canDropDatabase = useInstanceBrowseManagePermission('drop_database');
+	const hasDatabaseActions = canCreateTable || canDropDatabase;
 	const [target, setTarget] = useState<DbTreeData | undefined>(undefined);
 	// Bumped to the cursor position on every right-click so the content remounts and re-anchors there
 	// -- without it Radix leaves an already-open menu at its first position.
@@ -35,16 +37,19 @@ export function DatabaseTreeContextMenu({ items, instanceDatabaseMap, children }
 	const onContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
 		const id = (event.target as HTMLElement).closest('[data-rct-item-id]')?.getAttribute('data-rct-item-id');
 		const data = id ? items[id]?.data : undefined;
-		// Suppress on empty space / the synthetic root + create-table rows. Clearing the target keeps a
-		// stale menu from flashing if the open-on-right-click still fires with nothing to show.
-		if (!data || data.kind === 'root' || data.kind === 'createTable') {
+		// Suppress on empty space / the synthetic root + create-table rows, and on a database the role can do
+		// nothing to. Clearing the target keeps a stale menu from flashing if the open-on-right-click still
+		// fires with nothing to show.
+		if (
+			!data || data.kind === 'root' || data.kind === 'createTable' || (data.kind === 'database' && !hasDatabaseActions)
+		) {
 			setTarget(undefined);
 			event.preventDefault();
 			return;
 		}
 		setTarget(data);
 		setAnchorKey(`${event.clientX},${event.clientY}`);
-	}, [items]);
+	}, [items, hasDatabaseActions]);
 
 	return (
 		<ContextMenu modal={false}>
@@ -59,22 +64,26 @@ export function DatabaseTreeContextMenu({ items, instanceDatabaseMap, children }
 					className="min-w-44"
 					onCloseAutoFocus={event => event.preventDefault()}
 				>
-					{target.kind === 'database' && canManage && (
+					{target.kind === 'database' && (
 						<>
-							<ContextMenuItem
-								onSelect={() => setWatchedValue('ShowCreateTable', { databaseName: target.databaseName })}
-							>
-								<PlusIcon />
-								Create a Table
-							</ContextMenuItem>
-							<ContextMenuSeparator />
-							<ContextMenuItem
-								variant="destructive"
-								onSelect={() => setWatchedValue('ShowDeleteDatabase', { databaseName: target.databaseName })}
-							>
-								<Trash2Icon />
-								Drop Database
-							</ContextMenuItem>
+							{canCreateTable && (
+								<ContextMenuItem
+									onSelect={() => setWatchedValue('ShowCreateTable', { databaseName: target.databaseName })}
+								>
+									<PlusIcon />
+									Create a Table
+								</ContextMenuItem>
+							)}
+							{canCreateTable && canDropDatabase && <ContextMenuSeparator />}
+							{canDropDatabase && (
+								<ContextMenuItem
+									variant="destructive"
+									onSelect={() => setWatchedValue('ShowDeleteDatabase', { databaseName: target.databaseName })}
+								>
+									<Trash2Icon />
+									Drop Database
+								</ContextMenuItem>
+							)}
 						</>
 					)}
 

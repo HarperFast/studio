@@ -34,6 +34,9 @@ vi.mock('@/hooks/useAuth', () => ({
 	useCloudAuth: () => ({ user: null }),
 }));
 
+// Which versions check the list first is covered in usePermissions.browseManage.test.tsx.
+vi.mock('@/hooks/useAllowlistGatesStructureUser', () => ({ useAllowlistGatesStructureUser: () => true }));
+
 vi.mock('@/features/instance/databases/hooks/useExportTable', () => ({
 	useExportTable: () => ({ exportTable: exportTableSpy }),
 }));
@@ -59,6 +62,7 @@ function renderMenuOver(rolePermission: Record<string, unknown>, instanceDatabas
 
 const addRecords = () => screen.queryByText('Add New Record(s)');
 const importData = () => screen.queryByText('Import Data');
+const dropTable = () => screen.queryByRole('menuitem', { name: 'Drop Table' });
 const exportCsv = () => screen.getByRole('menuitem', { name: 'Export CSV' });
 const exportJson = () => screen.getByRole('menuitem', { name: 'Export JSON' });
 
@@ -101,6 +105,17 @@ describe('TableContextMenuItems allowlist gating', () => {
 		expect(importData()).not.toBeNull();
 	});
 
+	it.each([
+		['offers Drop Table to a structure user whose list names it', ['drop_table'], true],
+		['hides Drop Table from one whose list names only the other structure operations', [
+			'create_table',
+			'drop_database',
+		], false],
+	])('%s', (_what, operations, offered) => {
+		renderMenu({ super_user: false, structure_user: true, operations });
+		expect(dropTable() !== null).toBe(offered);
+	});
+
 	it('offers neither while the permission is still loading', () => {
 		renderMenu(undefined as never);
 		expect(addRecords()).toBeNull();
@@ -133,7 +148,6 @@ describe('TableContextMenuItems on a table with no primary key', () => {
 });
 
 describe('TableContextMenuItems on a table the map does not describe', () => {
-	const dropTable = () => screen.queryByRole('menuitem', { name: 'Drop Table' });
 	// Two other tables, so the database's last table is not what withholds Drop Table.
 	const otherTables = { cat: keyedTable, cow: keyedTable };
 

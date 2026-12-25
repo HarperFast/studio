@@ -56,7 +56,8 @@ export function DatabaseOverview({ instanceDatabaseMap, databaseName }: {
 	} = useParams({ strict: false });
 	const navigate = useNavigate();
 	const instanceParams = useInstanceClientIdParams();
-	const canManage = useInstanceBrowseManagePermission();
+	const canCreateTable = useInstanceBrowseManagePermission('create_table');
+	const canDropDatabase = useInstanceBrowseManagePermission('drop_database');
 	const canImport = useInstanceImportOperationsPermission();
 
 	const tables = describedDatabase(instanceDatabaseMap, databaseName) ?? {};
@@ -89,16 +90,18 @@ export function DatabaseOverview({ instanceDatabaseMap, databaseName }: {
 				<div className="flex items-center gap-2 min-w-0">
 					<h1 className="text-3xl truncate">{databaseName}</h1>
 				</div>
-				{canManage && (
+				{(canCreateTable || canDropDatabase) && (
 					<div className="flex space-x-2 shrink-0">
-						<Button
-							variant="positiveOutline"
-							onClick={() => setWatchedValue('ShowCreateTable', { databaseName })}
-						>
-							<PlusIcon />
-							<span>Create a Table</span>
-						</Button>
-						{canImport && (
+						{canCreateTable && (
+							<Button
+								variant="positiveOutline"
+								onClick={() => setWatchedValue('ShowCreateTable', { databaseName })}
+							>
+								<PlusIcon />
+								<span>Create a Table</span>
+							</Button>
+						)}
+						{canCreateTable && canImport && (
 							<Button
 								variant="positiveOutline"
 								onClick={() => setWatchedValue('ShowImportData', { databaseName })}
@@ -107,22 +110,24 @@ export function DatabaseOverview({ instanceDatabaseMap, databaseName }: {
 								<span>Import Data</span>
 							</Button>
 						)}
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button variant="ghost" size="icon">
-									<EllipsisIcon aria-label="Database options" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent side="bottom" align="end">
-								<DropdownMenuItem
-									className="focus:bg-red/70 focus:text-white"
-									onClick={() => setWatchedValue('ShowDeleteDatabase', { databaseName })}
-								>
-									<Trash2Icon />
-									Drop Database
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
+						{canDropDatabase && (
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button variant="ghost" size="icon">
+										<EllipsisIcon aria-label="Database options" />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent side="bottom" align="end">
+									<DropdownMenuItem
+										className="focus:bg-red/70 focus:text-white"
+										onClick={() => setWatchedValue('ShowDeleteDatabase', { databaseName })}
+									>
+										<Trash2Icon />
+										Drop Database
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						)}
 					</div>
 				)}
 			</div>
@@ -138,7 +143,7 @@ export function DatabaseOverview({ instanceDatabaseMap, databaseName }: {
 				? (
 					<div className="rounded-md border border-border dark:border-grey-700 p-8 text-center text-muted-foreground">
 						<p className="pb-2">This database has no tables yet.</p>
-						{canManage && <p>Use “Create a Table” above, or right-click the database in the sidebar.</p>}
+						{canCreateTable && <p>Use “Create a Table” above, or right-click the database in the sidebar.</p>}
 					</div>
 				)
 				: (

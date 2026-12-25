@@ -31,7 +31,7 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 	instanceDatabaseMap?: InstanceDatabaseMap;
 }) {
 	const { clusterId, instanceId }: { clusterId?: string; instanceId?: string } = useParams({ strict: false });
-	const canManage = useInstanceBrowseManagePermission();
+	const canDropTable = useInstanceBrowseManagePermission('drop_table');
 	const canInsert = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'insert');
 	const canImport = useInstanceImportDataPermission(instanceId ?? clusterId, databaseName, tableName);
 	const readDenied = useInstanceSchemaTableReadDenied(instanceId ?? clusterId, databaseName, tableName);
@@ -84,7 +84,7 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 					<SchemaFileLink links={schemaFileLinks} schemaFile={schemaFile} />
 				</ContextMenuItem>
 			))}
-			{canManage && instanceTable && !isLastTable && (
+			{canDropTable && instanceTable && !isLastTable && (
 				<>
 					<ContextMenuSeparator />
 					<ContextMenuItem
