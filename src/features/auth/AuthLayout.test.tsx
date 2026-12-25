@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,20 +16,48 @@ afterEach(() => {
 	document.documentElement.classList.remove('dark');
 });
 
+const readArtwork = (container: HTMLElement) =>
+	[...container.querySelectorAll('.sign-in-artwork img')].map(image => ({
+		src: image.getAttribute('src'),
+		width: Number(image.getAttribute('width')),
+		height: Number(image.getAttribute('height')),
+		fetchPriority: image.getAttribute('fetchpriority'),
+	}));
+
+/** A WebP file's own size: VP8X (with transparency) and VP8 (without) keep it in different places. */
+function webpSize(src: string) {
+	const file = readFileSync(path.resolve(import.meta.dirname, '../../../public', `.${src}`));
+	expect(file.toString('latin1', 8, 12)).toBe('WEBP');
+	return file.toString('latin1', 12, 16) === 'VP8X'
+		? { width: file.readUIntLE(24, 3) + 1, height: file.readUIntLE(27, 3) + 1 }
+		: { width: file.readUInt16LE(26) & 0x3fff, height: file.readUInt16LE(28) & 0x3fff };
+}
+
 describe('shared cloud authentication layout', () => {
-	it('follows the explicit light and dark theme choices for the artwork', async () => {
-		render(
+	it('shows only the chosen theme’s artwork, at the size of its files', async () => {
+		const { container } = render(
 			<ThemeProvider>
 				<AuthLayout />
 			</ThemeProvider>,
 		);
-		const artwork = screen.getByAltText(
-			'App, database, cache, and messaging together on a globally distributed platform.',
-		);
-		fireEvent.click(screen.getByTitle('Light'));
-		await waitFor(() => expect(artwork.getAttribute('src')).toBe('/auth/fabric-platform-light.png'));
-		fireEvent.click(screen.getByTitle('Dark'));
-		await waitFor(() => expect(artwork.getAttribute('src')).toBe('/auth/fabric-platform-dark.png'));
+		for (const theme of ['Light', 'Dark']) {
+			fireEvent.click(screen.getByTitle(theme));
+			const name = theme.toLowerCase();
+			await waitFor(() =>
+				expect(readArtwork(container)).toEqual([
+					{
+						src: `/auth/fabric-globe-${name}.webp`,
+						...webpSize(`/auth/fabric-globe-${name}.webp`),
+						fetchPriority: null,
+					},
+					{
+						src: `/auth/fabric-platform-${name}.webp`,
+						...webpSize(`/auth/fabric-platform-${name}.webp`),
+						fetchPriority: 'high',
+					},
+				])
+			);
+		}
 	});
 
 	it('renders the active authentication form in the shared account card', () => {
