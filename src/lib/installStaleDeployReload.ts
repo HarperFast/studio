@@ -42,6 +42,20 @@ interface ReloadState {
 	reload: () => void;
 }
 
+const handledFailures = new WeakSet<object>();
+
+/** Runs an import whose failure must not reload the page on its own: the caller decides, with `reportPossibleStaleDeploy`. */
+export async function withoutStaleDeployReload<T>(load: () => Promise<T>): Promise<T> {
+	try {
+		return await load();
+	} catch (error) {
+		if (error instanceof Error) {
+			handledFailures.add(error);
+		}
+		throw error;
+	}
+}
+
 function reloadState(): ReloadState | undefined {
 	if (typeof window === 'undefined') {
 		return undefined;
@@ -91,5 +105,12 @@ export function installStaleDeployReload(reload: () => void = () => window.locat
 	}
 	globalScope[stateFlag] = { reload };
 
-	window.addEventListener('vite:preloadError', () => reportPossibleStaleDeploy());
+	window.addEventListener('vite:preloadError', ({ payload }) => {
+		// Vite rejects the import with this same error straight after the event, which is when its caller claims it.
+		setTimeout(() => {
+			if (!handledFailures.has(payload)) {
+				reportPossibleStaleDeploy();
+			}
+		});
+	});
 }

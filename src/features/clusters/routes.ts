@@ -1,7 +1,7 @@
 import { clusterLayoutRoute } from '@/features/cluster/clusterLayoutRoute';
 import { redirectAwayFromDeletedCluster } from '@/features/cluster/redirectAwayFromDeletedCluster';
 import { ClustersList as ClusterList } from '@/features/clusters/ClustersList';
-import { UpsertCluster } from '@/features/clusters/upsert';
+import { upsertClusterPage } from '@/features/clusters/upsert/upsertClusterPage';
 import { orgLayoutRoute } from '@/features/organization/routes';
 import { createRoute } from '@tanstack/react-router';
 
@@ -21,7 +21,7 @@ const newClusterRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/new-cluster',
 	head: () => ({ meta: [{ title: 'New Cluster — Harper Fabric' }] }),
-	component: UpsertCluster,
+	...upsertClusterPage,
 });
 
 // /edit and /edit/$mode render UpsertCluster in the same outlet, so unkeyed React keeps one editor
@@ -32,7 +32,7 @@ const editClusterRoute = createRoute({
 	head: () => ({ meta: [{ title: 'Edit Cluster — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
 	remountDeps: ({ params }) => params,
-	component: UpsertCluster,
+	...upsertClusterPage,
 });
 
 const editClusterVersionRoute = createRoute({
@@ -41,7 +41,7 @@ const editClusterVersionRoute = createRoute({
 	head: () => ({ meta: [{ title: 'Edit Cluster — Harper Fabric' }] }),
 	beforeLoad: redirectAwayFromDeletedCluster,
 	remountDeps: ({ params }) => params,
-	component: UpsertCluster,
+	...upsertClusterPage,
 });
 
 // Each route must be wired into the tree (in rootRouteTree) under the same route

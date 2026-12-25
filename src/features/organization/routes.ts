@@ -4,12 +4,14 @@ import {
 	getOrganizationQueryOptions,
 	isValidOrganizationId,
 } from '@/features/organization/queries/getOrganizationQuery';
-import { OrgConfigRolesIndex } from '@/features/organization/roles';
-import { OrgSettingsIndex } from '@/features/organization/settings';
-import { OrgConfigUsersIndex } from '@/features/organization/users';
 import { orgsLayoutRoute } from '@/features/organizations/routes';
 import { ensureRouteQueryData } from '@/router/ensureRouteQueryData';
+import { lazyPage } from '@/router/lazyPage';
 import { createRoute, redirect } from '@tanstack/react-router';
+
+const orgConfigRolesPage = lazyPage(() => import('@/features/organization/roles'), 'OrgConfigRolesIndex');
+const orgSettingsPage = lazyPage(() => import('@/features/organization/settings'), 'OrgSettingsIndex');
+const orgConfigUsersPage = lazyPage(() => import('@/features/organization/users'), 'OrgConfigUsersIndex');
 
 export const orgLayoutRoute = createRoute({
 	getParentRoute: () => orgsLayoutRoute,
@@ -35,32 +37,32 @@ const orgRolesRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/roles',
 	head: () => ({ meta: [{ title: 'Organization Roles — Harper Fabric' }] }),
-	component: OrgConfigRolesIndex,
+	...orgConfigRolesPage,
 });
 const orgRoleRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/roles/$orgRoleId',
 	head: () => ({ meta: [{ title: 'Organization Roles — Harper Fabric' }] }),
-	component: OrgConfigRolesIndex,
+	...orgConfigRolesPage,
 });
 
 const orgUsersRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/users',
 	head: () => ({ meta: [{ title: 'Organization Users — Harper Fabric' }] }),
-	component: OrgConfigUsersIndex,
+	...orgConfigUsersPage,
 });
 const orgUserRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/users/$orgUserId',
 	head: () => ({ meta: [{ title: 'Organization Users — Harper Fabric' }] }),
-	component: OrgConfigUsersIndex,
+	...orgConfigUsersPage,
 });
 
 const orgSettingsRoute = createRoute({
 	getParentRoute: () => orgLayoutRoute,
 	path: '/settings',
-	component: OrgSettingsIndex,
+	...orgSettingsPage,
 });
 
 export const orgRoutes = [

@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
+import { firstDownloadBudget } from './tools/vite-plugins/firstDownloadBudget';
 
 /**
  * Fix the monaco-yaml language worker dropping every provider call (studio#1376).
@@ -149,12 +150,76 @@ function sourcemapFor(mode: string): boolean | 'hidden' {
 	return true;
 }
 
+/**
+ * The most JavaScript a first visit may download before Studio can draw, minified and uncompressed. Its main chunk
+ * had grown to 2 MB, and the first screen can't appear until all of it has arrived and run (#1405).
+ */
+const FIRST_DOWNLOAD_BUDGET = 1_450_000;
+
+/** The named chunk for a library that Studio's first screen uses, or undefined for everything else. */
+function vendorChunk(id: string): string | undefined {
+	const file = id.replace(/\\/g, '/');
+	// The translation DOM guard wraps `Node.prototype.insertBefore`, so it is on the stack of
+	// every script that inserts a node, vendor tags included. `shouldKeepEvent` treats frames
+	// from this chunk as neutral instrumentation; in the app entry they would read as Studio's.
+	if (file.endsWith('/src/lib/installBrowserTranslationDomGuard.ts')) {
+		return 'vendor-datadog';
+	}
+	if (!file.includes('node_modules')) { return; }
+
+	// Resolve the npm package name from the module path so rules match on
+	// exact names rather than greedy substrings. Taking the segment after
+	// the LAST `node_modules/` handles pnpm's nested layout and nested
+	// transitive deps alike.
+	const segments = file.split('node_modules/');
+	const pkg = segments[segments.length - 1].match(/^(@[^/]+\/[^/]+|[^/]+)/)?.[1] ?? '';
+
+	if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler') {
+		return 'vendor-react';
+	}
+	if (pkg.startsWith('@tanstack')) {
+		return 'vendor-tanstack';
+	}
+	if (
+		pkg.startsWith('@radix-ui') || pkg === 'vaul' || pkg === 'cmdk' || pkg === 'sonner'
+		|| pkg === 'react-hook-form' || pkg.startsWith('@hookform')
+	) {
+		return 'vendor-ui';
+	}
+	if (pkg.startsWith('@datadog')) {
+		return 'vendor-datadog';
+	}
+	if (
+		pkg === 'zod' || pkg === 'axios' || pkg === 'clsx' || pkg === 'tailwind-merge'
+		|| pkg === 'class-variance-authority'
+	) {
+		return 'vendor-core';
+	}
+}
+
+/**
+ * Studio's general-purpose code and icons, which nearly every page draws on. Whatever these modules import comes
+ * along, so the heavy integrations stay out: Monaco's registration order depends on its own chunks (#1614).
+ */
+function isSharedByPages(id: string): boolean {
+	const file = id.replace(/\\/g, '/');
+	return /\/src\/(?:components|config|hooks|integrations|lib|react-query)\//.test(file)
+		? !/\/src\/(?:lib\/monaco|integrations\/stripe)\//.test(file)
+		: file.includes('/node_modules/lucide-react/');
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
 	envDir: PUBLIC_ENV_MODES.has(mode) ? path.resolve(__dirname, '.github/deploy-public-env') : undefined,
 	// `fixMonacoYamlWorkerInit` is also in `worker.plugins` below; see its doc comment for
 	// why it has to be registered in both places.
-	plugins: [react(), tailwindcss(), fixMonacoYamlWorkerInit(), serveNotFoundPage()],
+	plugins: [
+		react(),
+		tailwindcss(),
+		fixMonacoYamlWorkerInit(),
+		serveNotFoundPage(),
+		firstDownloadBudget(FIRST_DOWNLOAD_BUDGET),
+	],
 	appType: 'mpa',
 	// Monaco's language workers (bundled locally — see src/lib/monaco/setup.ts) are ES
 	// modules; the default 'iife' worker format breaks them. `plugins` here applies to the
@@ -201,58 +266,21 @@ export default defineConfig(({ mode }) => ({
 				chunkFileNames: 'assets/[name]-[hash].js',
 				entryFileNames: 'assets/[name]-[hash].js',
 				assetFileNames: 'assets/[name]-[hash].[ext]',
-				// Only group the genuinely *eager*, app-wide libraries into named
-				// vendor chunks. They load on first paint regardless, so naming them
-				// costs no extra initial bytes — it just keeps this stable code in its
-				// own cacheable chunk instead of churning with the app on every deploy.
-				//
-				// Heavy, route-specific libraries (Monaco, the AI SDK, recharts,
-				// mermaid/viz, motion, katex, react-markdown, …) are deliberately NOT
-				// listed: they're reachable only through dynamic imports (lazy routes,
-				// the lazy <MonacoEditor> wrapper, the lazy FloatingChat), and rolldown's
-				// automatic splitting keeps them in async chunks off the critical path.
-				// Forcing them into manual chunks does the opposite — it promotes them to
-				// eager — so leave them to auto-split.
-				manualChunks(id) {
-					// The translation DOM guard wraps `Node.prototype.insertBefore`, so it is on the stack of
-					// every script that inserts a node, vendor tags included. `shouldKeepEvent` treats frames
-					// from this chunk as neutral instrumentation; in the app entry they would read as Studio's.
-					if (id.replace(/\\/g, '/').endsWith('/src/lib/installBrowserTranslationDomGuard.ts')) {
-						return 'vendor-datadog';
-					}
-					if (!id.includes('node_modules')) { return; }
-
-					// Resolve the npm package name from the module path so rules match on
-					// exact names rather than greedy substrings. Taking the segment after
-					// the LAST `node_modules/` handles pnpm's nested layout and nested
-					// transitive deps alike.
-					const segments = id.replace(/\\/g, '/').split('node_modules/');
-					const pkg = segments[segments.length - 1].match(/^(@[^/]+\/[^/]+|[^/]+)/)?.[1] ?? '';
-
-					if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler') {
-						return 'vendor-react';
-					}
-					if (pkg.startsWith('@tanstack')) {
-						return 'vendor-tanstack';
-					}
-					if (
-						pkg.startsWith('@radix-ui') || pkg === 'vaul' || pkg === 'cmdk' || pkg === 'sonner'
-						|| pkg === 'react-hook-form' || pkg.startsWith('@hookform')
-					) {
-						return 'vendor-ui';
-					}
-					if (pkg.startsWith('@datadog')) {
-						return 'vendor-datadog';
-					}
-					if (
-						pkg === 'zod' || pkg === 'axios' || pkg === 'clsx' || pkg === 'tailwind-merge'
-						|| pkg === 'class-variance-authority'
-					) {
-						return 'vendor-core';
-					}
-
-					// Everything else: let rolldown decide so lazy-only libraries stay lazy.
-					return;
+				codeSplitting: {
+					// A module goes to the first group that takes it.
+					groups: [
+						// Whole, lazy parts included: `shouldKeepEvent` knows Datadog's frames by this name.
+						{ name: (id) => vendorChunk(id) === 'vendor-datadog' ? 'vendor-datadog' : null },
+						// Libraries that change less often than Studio stay cached across a deploy. Only what the
+						// first screen imports: naming the rest would add it to the first download.
+						{ name: (id) => vendorChunk(id) ?? null, tags: ['$initial'] },
+						// The rest of the first download is one file. Left alone, every icon and helper that a lazy
+						// page also uses gets a file of its own, and they queue six at a time over HTTP/1.1. It holds
+						// main.tsx, so Vite calls it `index`, which is where the deploy check reads Studio's version.
+						{ name: 'studio', tags: ['$initial'] },
+						// The same for what lazy pages share.
+						{ name: 'shared', test: isSharedByPages, minShareCount: 2 },
+					],
 				},
 			},
 		},

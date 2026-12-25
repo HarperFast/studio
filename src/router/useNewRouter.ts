@@ -1,11 +1,13 @@
 import { ErrorComponent } from '@/components/ErrorComponent';
 import { NotFoundComponent } from '@/components/NotFoundComponent';
-import { AuthenticatedConnection, EntityIds } from '@/features/auth/store/authStore';
+import { AuthenticatedConnection, authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { browserIsTouchBased } from '@/lib/browserIsTouchBased';
+import { reportPossibleStaleDeploy } from '@/lib/installStaleDeployReload';
 import { queryClient } from '@/react-query/queryClient';
+import { loadLazyPagesInBackground } from '@/router/lazyPage';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { parseSearch, stringifySearch } from '@/router/searchParams';
-import { createHashHistory, createRouter } from '@tanstack/react-router';
+import { type AnyRoute, type AnyRouter, createHashHistory, createRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 
 export function useNewRouter({ routeTree = rootRouteTree, authentication }: {
@@ -18,8 +20,8 @@ export function useNewRouter({ routeTree = rootRouteTree, authentication }: {
 	// reports as "Cannot update a component (Transitioner) while rendering a different
 	// component (AppRouted)". `authentication` is only the INITIAL context here — updates flow
 	// through the RouterProvider `context` prop and `router.invalidate()` (see AppRouted).
-	const [router] = useState(() =>
-		createRouter({
+	const [router] = useState(() => {
+		const created = createRouter({
 			routeTree,
 			history: createHashHistory(),
 			defaultNotFoundComponent: NotFoundComponent,
@@ -36,7 +38,50 @@ export function useNewRouter({ routeTree = rootRouteTree, authentication }: {
 				queryClient,
 				authentication: authentication || {},
 			},
-		})
-	);
+		});
+		loadPageCodeOnNavigate(created);
+		// Production only: in development and tests every page is transformed on demand.
+		if (import.meta.env.PROD) {
+			const stop = created.subscribe('onRendered', () => {
+				stop();
+				void loadLazyPagesInBackground(appIsLoading);
+			});
+		}
+		return created;
+	});
 	return router;
+}
+
+/** What the first screen, and then the open page, still waits for. It shares the connection with a background load. */
+export function appIsLoading(): boolean {
+	return authStore.getConnectionById(OverallAppSignIn).isLoading
+		// A failing query counts as fetching through all of its retries, so only a first attempt is waited for.
+		|| queryClient.isFetching({ predicate: ({ state }) => state.fetchFailureCount === 0 }) > 0
+		|| [...document.images].some((image) => !image.complete && image.loading !== 'lazy');
+}
+
+/**
+ * Fetches a page's code as soon as its address is opened, and recovers when a deploy has replaced it. On its own the
+ * router asks only after every `beforeLoad` has answered, which puts the code behind organization and cluster requests.
+ */
+export function loadPageCodeOnNavigate(router: AnyRouter) {
+	return router.subscribe('onBeforeNavigate', ({ toLocation }) => {
+		const [matchedRoutes] = router.getMatchedRoutes(toLocation.pathname);
+		for (const route of matchedRoutes) {
+			void loadPageCode(router, route, toLocation.pathname);
+		}
+	});
+}
+
+async function loadPageCode(router: AnyRouter, route: AnyRoute, pathname: string) {
+	try {
+		await router.loadRouteChunk(route);
+	} catch {
+		// The router loads the same chunk itself, and shows its failure.
+	}
+	// The router drops `preload` once a component's code is in, and swallows the failure when it isn't.
+	const failed = !!route.options.component?.preload;
+	if (failed && router.latestLocation.pathname === pathname) {
+		reportPossibleStaleDeploy();
+	}
 }

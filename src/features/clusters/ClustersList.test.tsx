@@ -36,7 +36,10 @@ vi.mock(
 	'@/features/clusters/components/ClusterCard',
 	() => ({ ClusterCard: ({ item }: { item: { cluster: Cluster } }) => <article>{item.cluster.name}</article> }),
 );
-vi.mock('@/features/clusters/upsert', () => ({ UpsertCluster: () => <p>Create cluster form</p> }));
+vi.mock(
+	'@/features/clusters/upsert/upsertClusterPage',
+	() => ({ upsertClusterPage: { component: () => <p>Create cluster form</p>, pendingComponent: () => null } }),
+);
 vi.mock('@/hooks/usePermissions', () => ({ useOrganizationClusterPermissions: () => ({ create: state.create }) }));
 vi.mock('@/hooks/useLocalStorage', () => ({ useLocalStorage: () => [state.saved] }));
 vi.mock('@/features/organization/queries/getOrganizationQuery', () => ({ getOrganizationQueryOptions: () => ({}) }));
