@@ -30,7 +30,7 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 	const params = {
 		entityId: 'ended',
 		entityType: 'instance',
-		instanceClient: { post: vi.fn().mockResolvedValue({ data: [later] }) },
+		instanceClient: { post: vi.fn().mockResolvedValueOnce({ data: [] }).mockResolvedValue({ data: [later] }) },
 	} as unknown as UseInstanceLogsParams['params'];
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -39,9 +39,47 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 		() => useInstanceLogs({ params, live: true, replicated: false, logFilters: DEFAULT_LOG_FILTERS }),
 		{ wrapper },
 	);
-	await waitFor(() => expect(result.current.transport).toBe('polling'));
+	await waitFor(() => expect(result.current).toMatchObject({ transport: 'polling', isLoading: false }));
 	await act(() => result.current.refetch());
+	await waitFor(() => expect(result.current.logs).toContainEqual(later));
 	expect(result.current.logs).toEqual([later, streamed]);
+	client.clear();
+});
+
+it('keeps the newest line when Live is turned on and the one before it differs only in its indentation', async () => {
+	state.supportsSSE = true;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const inner: ReadLogItem = {
+		level: 'info',
+		message: '  }',
+		node: '',
+		thread: 'main/0',
+		timestamp: '2026-11-19T21:00:00Z',
+		tags: [],
+	};
+	const read = [{ ...inner, message: '}' }, inner];
+	state.stream.mockImplementation(({ onEntry }) => {
+		onEntry({ ...inner });
+		return new Promise(() => {});
+	});
+	const params = {
+		entityId: 'indented',
+		entityType: 'instance',
+		instanceClient: { post: vi.fn().mockResolvedValue({ data: read }) },
+	} as unknown as UseInstanceLogsParams['params'];
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+	const { result, rerender } = renderHook(
+		({ live }) => useInstanceLogs({ params, live, replicated: false, logFilters: DEFAULT_LOG_FILTERS }),
+		{ wrapper, initialProps: { live: false } },
+	);
+	const texts = () => result.current.logs.map(({ message }) => message).sort();
+	await waitFor(() => expect(texts()).toEqual(['  }', '}']));
+	const before = result.current.logs;
+	rerender({ live: true });
+	await waitFor(() => expect(result.current.logs).not.toBe(before));
+	expect(texts()).toEqual(['  }', '}']);
 	client.clear();
 });
 it('preserves repeat occurrences on initial load and polling without leaking between entities', async () => {

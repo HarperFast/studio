@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { rememberAppSignIn } from './signInMarkers';
 
 type Line = { level: string; timestamp: string; node: string; thread: string; tags: string[]; message: string };
@@ -14,7 +14,7 @@ function line(message: string, node: string, offset = 0): Line {
 	};
 }
 
-async function openApplications(page: Page, logs: () => Line[]) {
+async function openApplications(page: Page, logs: () => Line[], configuration = {}) {
 	const reads: Record<string, unknown>[] = [];
 	await rememberAppSignIn(page);
 	await page.addInitScript(() => {
@@ -46,6 +46,7 @@ async function openApplications(page: Page, logs: () => Line[]) {
 		registration_info: { version: '5.4.6' },
 		get_studio_configuration: { navigation: {}, pages: [] },
 		get_status: { restartRequired: false },
+		get_configuration: configuration,
 		get_components: {
 			name: 'components',
 			entries: [
@@ -75,8 +76,8 @@ async function openApplications(page: Page, logs: () => Line[]) {
 
 const tray = (page: Page) => page.locator('#file-explorer-sidebar');
 
-async function openResourcesFile(page: Page, logs: () => Line[]) {
-	const opened = await openApplications(page, logs);
+async function openResourcesFile(page: Page, logs: () => Line[], configuration = {}) {
+	const opened = await openApplications(page, logs, configuration);
 	await tray(page).locator('.rct-tree-item-li', { hasText: 'orders' }).locator('.rct-tree-item-arrow').click();
 	await tray(page).getByText('resources.js', { exact: true }).click();
 	await expect(page.locator('.monaco-editor .view-line').first()).toBeVisible({ timeout: 40_000 });
@@ -93,6 +94,16 @@ async function openImportedApplication(page: Page) {
 }
 
 const toggle = (page: Page) => page.getByRole('button', { name: 'Logs', exact: true });
+
+async function expectMenusBesideLogs(page: Page, widths: number[]) {
+	for (const width of widths) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect.poll(async () => {
+			const menu = (await page.getByRole('button', { name: 'Application', exact: true }).boundingBox())!;
+			return menu.x + menu.width - (await toggle(page).boundingBox())!.x;
+		}, { message: `the Application menu at ${width}px` }).toBeLessThanOrEqual(1);
+	}
+}
 
 test("the log panel follows every node of a cluster without moving the editor's focus", async ({ page }) => {
 	let logs = [line('order 1182 took 2.4 s', 'node-a'), line('card service refused', 'node-b', -4000)];
@@ -143,12 +154,18 @@ test('an expanded line fits a phone', async ({ page }) => {
 test("an imported application's menus all show beside the Logs button", async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('ApplicationsSidebarWidth', '320'));
 	await openImportedApplication(page);
-	for (const width of [880, 960, 1024]) {
-		await page.setViewportSize({ width, height: 900 });
-		const menu = (await page.getByRole('button', { name: 'Application', exact: true }).boundingBox())!;
-		const logs = (await toggle(page).boundingBox())!;
-		expect(menu.x + menu.width).toBeLessThanOrEqual(logs.x + 1);
-	}
+	await expectMenusBesideLogs(page, [880, 960, 1024]);
+});
+
+test('the menus of an application with a private database copy all show beside the Logs button', async ({ page }) => {
+	await openResourcesFile(page, () => [], { orders: { branchedDatabases: true } });
+	await expect(tray(page)).toHaveCSS('width', '224px');
+	const label = page.getByRole('button', { name: 'Private copy: all databases except system' });
+	await expect(label).toBeVisible();
+	await expectMenusBesideLogs(page, [860, 944, 960, 1024, 1070]);
+	await page.setViewportSize({ width: 1280, height: 900 });
+	const text = label.getByText('Private copy');
+	await expect.poll(() => text.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
 });
 
 test('the focus outline on the menus is not cut off', async ({ page }) => {
@@ -201,21 +218,60 @@ test('a very short window keeps the editor, and the way to close the panel', asy
 	await expect.poll(async () => (await panel.boundingBox())!.height).toBe(280);
 });
 
-test('the missing-lines notice stays off the newest line, oldest first', async ({ page }) => {
-	await page.addInitScript(() => localStorage.setItem('LogsOrderReversed', 'true'));
-	const batch = (name: string, start: number) =>
-		Array.from({ length: 100 }, (_, index) => line(`${name} ${index}`, 'node-a', start - index * 10));
-	let logs = batch('earlier', -10_000);
+/** At the latest line the notice belongs above the list, and `message` is in full view below the column headings. */
+async function expectNoticeOffTheList(panel: Locator, message: string) {
+	const notice = panel.getByText(/Some lines before the latest may be missing/);
+	await expect(notice).toHaveText('Some lines before the latest may be missing · Updates every 5 seconds');
+	await expect(panel.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
+	expect(await notice.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+	const box = (await notice.boundingBox())!;
+	const list = (await panel.locator('[data-slot="table-container"]').boundingBox())!;
+	const headings = (await panel.getByRole('columnheader', { name: 'Message' }).boundingBox())!;
+	const text = (await panel.getByText(message, { exact: true }).first().boundingBox())!;
+	expect(box.y + box.height).toBeLessThanOrEqual(list.y);
+	expect(text.y).toBeGreaterThanOrEqual(headings.y + headings.height);
+	expect(text.y + text.height).toBeLessThanOrEqual(list.y + list.height);
+}
+
+for (
+	const [order, width, height] of [
+		['newest', 1024, 330],
+		['oldest', 1024, 330],
+		['newest', 375, 812],
+		['oldest', 375, 812],
+	] as const
+) {
+	test(`the missing-lines notice stays off the latest line at ${width}x${height}, ${order} first`, async ({ page }) => {
+		await page.addInitScript(([oldestFirst]) => {
+			localStorage.setItem('LogsOrderReversed', String(oldestFirst));
+			localStorage.setItem('ApplicationsLogPanelHeight', '160');
+		}, [order === 'oldest']);
+		const batch = (name: string, start: number) =>
+			Array.from({ length: 100 }, (_, index) => line(`${name} ${index}`, 'node-a', start - index * 10));
+		let logs = batch('earlier', -10_000);
+		await page.setViewportSize({ width, height });
+		const { panel } = await openResourcesFile(page, () => logs);
+		if (width < 768) { await page.getByRole('button', { name: 'Close sidebar' }).click(); }
+		await toggle(page).click();
+		// By keyboard, because a development build's own tools float over the corners of a window this small.
+		await panel.getByRole('button', { name: `Expand log ${order === 'newest' ? 1 : 100}`, exact: true }).press('Enter');
+		logs = batch('later', 0);
+		await expect(panel.getByText('Some lines before the latest may be missing.')).toBeVisible();
+		await panel.getByRole('button', { name: 'Jump to latest' }).press('Enter');
+		await expectNoticeOffTheList(panel, 'later 0');
+	});
+}
+
+test('the missing-lines notice stays off a list that fits its panel, oldest first', async ({ page }) => {
+	await page.addInitScript(() => {
+		localStorage.setItem('LogsOrderReversed', 'true');
+		localStorage.setItem('ApplicationsLogPanelHeight', '380');
+	});
+	await page.setViewportSize({ width: 1280, height: 900 });
+	let logs = [line('second error', 'node-a', -1000), line('first error', 'node-a', -2000)];
 	const { panel } = await openResourcesFile(page, () => logs);
 	await toggle(page).click();
-	await panel.getByRole('button', { name: 'Expand log 100', exact: true }).click();
-	logs = batch('later', 0);
-	const notice = panel.getByText('Some lines before the latest may be missing.');
-	await expect(notice).toBeVisible();
-	await panel.getByRole('button', { name: 'Jump to latest' }).click();
-	await expect(panel.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
-	await expect(notice).toBeVisible();
-	const newest = (await panel.getByText('later 0', { exact: true }).boundingBox())!;
-	const box = (await notice.boundingBox())!;
-	expect(box.y + box.height <= newest.y || box.y >= newest.y + newest.height).toBe(true);
+	await panel.getByRole('button', { name: 'Expand log 2', exact: true }).click();
+	logs = [];
+	await expectNoticeOffTheList(panel, 'first error');
 });

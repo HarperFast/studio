@@ -378,8 +378,8 @@ Logs page's hook and table. What holds it together:
   `import { logger } from 'harper'` are tagged. Filtering by tag would hide the errors someone opened the panel for.
 - **An instance page streams and reads.** Harper's stream delivers a line once the next one starts (harper v5.4.6
   `utility/logging/readLog.ts:443`), so on a quiet instance the line someone is waiting for stays hidden. The 5-second
-  read beside the stream (`pollBesideStream`) shows it. When the stream ends, its lines are dropped once a read gets past
-  them: nothing says what was written in between, and the panel has no Live switch to resume it.
+  read beside the stream (`pollBesideStream`) shows it. When the stream ends, its lines are dropped once the reads no
+  longer reach back to them: nothing says what was written in between, and the panel has no Live switch to resume it.
 - **A cluster page only reads.** A replicated `read_log` answers for every node and names each line's, but a stream
   covers just the node that answers it (`readLog.ts:40`), so the panel polls there even on a direct connection.
 - **Polling can trail the newest lines.** A buffered read picks its tail assuming 200-byte lines, so a log of shorter

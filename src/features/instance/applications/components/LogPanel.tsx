@@ -11,6 +11,8 @@ import { Link, useParams } from '@tanstack/react-router';
 import { XIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
+const LINES_MISSING = 'Some lines before the latest may be missing';
+
 /**
  * The instance's log under the editor. Mounted only while it is open, because mounting is what starts the reads.
  *
@@ -54,7 +56,10 @@ export function LogPanel({ id, pane, onClose }: {
 		? 'The log is empty. New lines appear here as they are written.'
 		: `The latest lines have nothing at the ${levelLabel} level. New ones appear here as they are written.`;
 	const description = [
-		covers === 'cluster'
+		view.skipsEntries && !view.away
+			// Here rather than over the list, where nothing can be scrolled out from under it.
+			? LINES_MISSING
+			: covers === 'cluster'
 			? 'Every instance in this cluster, not only this application'
 			: 'The whole instance, not only this application',
 		transport === 'polling' && 'Updates every 5 seconds',
@@ -86,7 +91,7 @@ export function LogPanel({ id, pane, onClose }: {
 			<div className="flex flex-wrap items-center gap-x-3 border-b border-border px-3 py-1 text-xs">
 				<h2 className="text-sm font-medium">Logs</h2>
 				<p
-					className="order-last basis-full pb-1 text-muted-foreground md:order-none md:min-w-0 md:flex-1 md:basis-0 md:truncate md:pb-0"
+					className="order-last basis-full pb-1 text-muted-foreground md:order-none md:min-w-0 md:flex-1 md:basis-0 md:line-clamp-2 md:pb-0"
 					title={description}
 				>
 					{description}
@@ -126,24 +131,16 @@ export function LogPanel({ id, pane, onClose }: {
 					compact={covers}
 					emptyMessage={emptyMessage}
 				/>
-				{(view.away || view.skipsEntries) && (
-					<div
-						className={cn(
-							'pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-1 px-4',
-							// At the end of an oldest-first list, nothing can be scrolled out from under the bottom.
-							reversed && !view.away ? 'top-12' : 'bottom-3',
-						)}
-					>
+				{view.away && (
+					<div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-1 px-4">
 						{view.skipsEntries && (
 							<p className="rounded-md border border-border bg-card px-2 py-0.5 text-xs text-muted-foreground">
-								Some lines before the latest may be missing.
+								{LINES_MISSING}.
 							</p>
 						)}
-						{view.away && (
-							<Button size="sm" className="pointer-events-auto" onClick={view.jumpToLatest}>
-								Jump to latest
-							</Button>
-						)}
+						<Button size="sm" className="pointer-events-auto" onClick={view.jumpToLatest}>
+							Jump to latest
+						</Button>
 					</div>
 				)}
 			</div>

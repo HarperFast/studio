@@ -13,13 +13,21 @@ describe('streamReducer', () => {
 			entries: [entry('a', '2026-07-08T00:00:01.000Z')],
 			cap: 10,
 		});
-		const read = [entry('b', '2026-07-08T00:00:02.000Z'), entry('0', '2026-07-08T00:00:00.000Z')];
-		expect(streamReducer(running, { kind: 'superseded', read })).toBe(running);
+		const past = [entry('c', '2026-07-08T00:00:03.000Z'), entry('b', '2026-07-08T00:00:02.000Z')];
+		expect(streamReducer(running, { kind: 'superseded', read: past })).toBe(running);
 		const ended = streamReducer(running, { kind: 'fellBack' });
-		expect(streamReducer(ended, { kind: 'superseded', read: [] })).toBe(ended);
-		expect(streamReducer(ended, { kind: 'superseded', read: read.slice(1) })).toBe(ended);
-		expect(streamReducer(ended, { kind: 'superseded', read })).toEqual({ entries: [], fellBack: true });
-		expect(streamReducer(ended, { kind: 'superseded', read: running.entries }).entries).toEqual([]);
+		expect(streamReducer(ended, { kind: 'superseded', read: past })).toEqual({ entries: [], fellBack: true });
+		expect(streamReducer(ended, { kind: 'superseded', read: [] })).toEqual({ entries: [], fellBack: true });
+	});
+
+	it('keeps the entries while a read still reaches back to them', () => {
+		const at = (second: number, message = String(second)) => entry(message, `2026-07-08T00:00:0${second}.000Z`);
+		const ended = { entries: [at(1), at(2), at(3, 'burst 1'), at(3, 'burst 2')], fellBack: true };
+		const read = (...entries: ReadLogItem[]) => streamReducer(ended, { kind: 'superseded', read: entries });
+		expect(read(at(4), at(3, 'burst 2'), at(3, 'burst 1'))).toBe(ended);
+		expect(read(at(3, 'burst 1'), at(2))).toBe(ended);
+		expect(read(at(3, 'burst 1'))).toBe(ended);
+		expect(read(at(2), at(1))).toBe(ended);
 	});
 
 	it('append accumulates entries under the cap', () => {

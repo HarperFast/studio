@@ -77,6 +77,10 @@ function renderPane() {
 const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Logs' }));
 const panel = () => screen.queryByRole('region', { name: 'Logs' });
 const reads = () => state.post.mock.calls.map(([, body]) => body);
+const rows = () =>
+	[...panel()!.querySelectorAll('[data-log-toggle]')]
+		.map(button => button.closest('tr')!.lastElementChild!.textContent)
+		.sort();
 
 beforeAll(() => {
 	Element.prototype.scrollTo = vi.fn();
@@ -257,12 +261,17 @@ describe('what the log panel covers', () => {
 		state.post.mockResolvedValue({ data: [line('much later', { timestamp: '2026-12-24T22:00:00.000Z' })] });
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(await screen.findByText('Some lines before the latest may be missing.')).toBeTruthy();
+		expect(screen.getByText('The whole instance, not only this application · Updates every 5 seconds')).toBeTruthy();
 		expect(screen.getByLabelText('Full log message').textContent).toBe('order 1182 took 2.4 s');
 
 		fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
 		await waitFor(() => expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull());
 		expect(screen.getByText('much later')).toBeTruthy();
-		expect(screen.getByText('Some lines before the latest may be missing.')).toBeTruthy();
+		// At the latest line nothing can be scrolled out from under a notice, so the panel's header says it.
+		const notice = screen.getByText(/may be missing/);
+		expect(notice.textContent).toBe('Some lines before the latest may be missing · Updates every 5 seconds');
+		expect(notice.contains(screen.getByRole('heading', { name: 'Logs' }))).toBe(false);
+		expect(notice.parentElement!.contains(screen.getByRole('heading', { name: 'Logs' }))).toBe(true);
 	});
 
 	it("sizes its own columns to a phone's width, whatever the Logs page's are", async () => {
@@ -320,14 +329,17 @@ describe('what the log panel covers', () => {
 		expect(screen.queryByText('from the first instance')).toBeNull();
 	});
 
-	it('drops the lines of a stream that ended once a read gets past them, and not before', async () => {
+	it('drops the lines of a stream that ended once the reads no longer reach back to them, and not before', async () => {
 		state.post.mockResolvedValue({ data: [] });
 		let end: (error: Error) => void = () => {};
 		state.stream.mockReturnValue(new Promise((_, reject) => end = reject));
 		renderPane();
 		toggle();
 		await screen.findByText(/The log is empty/);
-		act(() => state.stream.mock.lastCall![0].onEntry(line('last words before the restart')));
+		act(() => {
+			state.stream.mock.lastCall![0].onEntry(line('shutting down', { timestamp: '2026-12-24T21:00:00.500Z' }));
+			state.stream.mock.lastCall![0].onEntry(line('last words before the restart'));
+		});
 		await screen.findByText('last words before the restart');
 
 		state.post.mockRejectedValue(new Error('restarting'));
@@ -342,10 +354,43 @@ describe('what the log panel covers', () => {
 		expect(await screen.findByText('one before')).toBeTruthy();
 		expect(screen.getByText('last words before the restart')).toBeTruthy();
 
-		state.post.mockResolvedValue({ data: [line('back up', { timestamp: '2026-12-24T21:05:00.000Z' }), earlier] });
+		const backUp = line('back up', { timestamp: '2026-12-24T21:05:00.000Z' });
+		state.post.mockResolvedValue({ data: [backUp, line('last words before the restart')] });
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(await screen.findByText('back up')).toBeTruthy();
+		expect(screen.getByText('shutting down')).toBeTruthy();
+
+		state.post.mockResolvedValue({ data: [line('open again', { timestamp: '2026-12-24T21:06:00.000Z' }), backUp] });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(await screen.findByText('open again')).toBeTruthy();
 		expect(screen.queryByText('last words before the restart')).toBeNull();
+	});
+
+	it("doesn't leave an ended stream's errors up as the latest when the reads have none", async () => {
+		let end: (error: Error) => void = () => {};
+		state.stream.mockReturnValue(new Promise((_, reject) => end = reject));
+		state.post.mockResolvedValue({ data: [] });
+		renderPane();
+		toggle();
+		fireEvent.change(await screen.findByRole('combobox', { name: 'Level' }), { target: { value: 'error' } });
+		await screen.findByText(/The latest lines have nothing at the Error level/);
+		act(() => state.stream.mock.lastCall![0].onEntry(line('card service refused', { level: 'error' })));
+		await screen.findByText('card service refused');
+
+		await act(async () => end(new Error('connection closed')));
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(await screen.findByText(/The latest lines have nothing at the Error level/)).toBeTruthy();
+		expect(screen.queryByText('card service refused')).toBeNull();
+	});
+
+	it('shows the line the stream holds back when the one before it differs only in its indentation', async () => {
+		state.post.mockResolvedValue({ data: [line('}'), line('  }')] });
+		renderPane();
+		toggle();
+		await waitFor(() => expect(rows()).toEqual(['  }', '}']));
+		act(() => state.stream.mock.lastCall![0].onEntry(line('  }')));
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(rows()).toEqual(['  }', '}']);
 	});
 
 	it('reports a failed read in the panel, not in a toast every 5 seconds, and holds it while the next read runs', async () => {

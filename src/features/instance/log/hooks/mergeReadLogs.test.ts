@@ -66,13 +66,41 @@ it("matches Harper's trimmed copy of the newest line with the stream's, whose te
 	expect(mergeReadLogs([streamed], [], 100)[0]).toBe(streamed);
 });
 
+const AT = '2026-07-07T00:00:01.000Z';
+const texts = (entries: ReadLogItem[]) => entries.map(({ message }) => message);
+
+it('shows two lines that differ only in the space around them, whichever of them the stream has', () => {
+	const [open, inner, outer] = [entry('{', AT), entry('  }', AT), entry('}', AT)];
+	const read = [outer, inner, open];
+	expect(texts(mergeReadLogs(read, [], 100))).toEqual(['}', '  }', '{']);
+	expect(texts(mergeReadLogs(read, [{ ...open }, { ...inner }], 100))).toEqual(['{', '  }', '}']);
+	expect(texts(mergeReadLogs(read, [{ ...outer }], 100))).toEqual(['}', '  }', '{']);
+	expect(texts(mergeReadLogs(read, [{ ...inner }, { ...outer }], 100))).toEqual(['  }', '}', '{']);
+});
+
+it('takes the trimmed newest line for a streamed one only when no other line of the read is that one', () => {
+	const [first, second] = [entry('  retrying', AT), entry('  retrying', AT)];
+	const read = [{ ...second, message: 'retrying' }, first];
+	expect(texts(mergeReadLogs(read, [{ ...first }], 100))).toEqual(['  retrying', 'retrying']);
+	expect(texts(mergeReadLogs(read, [{ ...first }, { ...second }], 100))).toEqual(['  retrying', '  retrying']);
+});
+
+it("keeps each line's key when the stream delivers it", () => {
+	const [inner, outer] = [entry('  }', AT), entry('}', AT)];
+	const keysOf = (entries: ReadLogItem[]) => new Map(entries.map(item => [item.message, logKey(item)]));
+	const alone = keysOf(mergeReadLogs([outer, inner], [], 100));
+	expect(new Set(alone.values()).size).toBe(2);
+	expect(keysOf(mergeReadLogs([outer, inner], [{ ...inner }], 100))).toEqual(alone);
+	expect(keysOf(mergeReadLogs([outer, inner], [{ ...inner }, { ...outer }], 100))).toEqual(alone);
+});
+
 it('preserves repeated emissions and tags while reconciling source overlap', () => {
 	const a = entry('repeat', '2026-07-07T00:00:01.000Z');
 	const snapshot = [a, { ...a }, { ...a, tags: ['different'] }];
 	const result = mergeReadLogs(snapshot, [{ ...a }, { ...a }], 100);
 	expect(result).toHaveLength(3);
 	expect(new Set(result.map(logKey)).size).toBe(3);
-	expect(mergeReadLogs(snapshot, [], 100).map(logKey)).toEqual(result.map(logKey));
+	expect(new Set(mergeReadLogs(snapshot, [], 100).map(logKey))).toEqual(new Set(result.map(logKey)));
 	expect(logKey({ ...a })).toBe(logKey(a));
 });
 
