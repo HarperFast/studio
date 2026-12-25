@@ -19,6 +19,7 @@ import { useSearch } from '@tanstack/react-router';
 import { ChevronDownIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { ApplicationLogNote } from './components/ApplicationLogNote';
 import { DownloadLogsMenu } from './components/DownloadLogsMenu';
 import { LogsFiltersForm } from './components/LogsFiltersForm';
 import { logKey } from './hooks/mergeReadLogs';
@@ -26,10 +27,13 @@ import { useInstanceLogs } from './hooks/useInstanceLogs';
 import { useLogViewport } from './hooks/useLogViewport';
 import { LogsDataTable } from './LogsDataTable';
 import {
+	applicationFilters,
 	DEFAULT_LOG_FILTERS,
 	localDateTime,
+	LogFileName,
 	LogFilters,
 	logMatchesTarget,
+	parseLogApplication,
 	parseLogTarget,
 	surroundingFilters,
 	TimeRange,
@@ -85,19 +89,34 @@ function Facet({ label, field, logs, value, onChange }: {
 export function Logs() {
 	const params = useInstanceClientIdParams();
 	const target = useSearch({ strict: false, select: search => parseLogTarget(search.log) });
+	const application = useSearch({ strict: false, select: search => parseLogApplication(search.application) });
 	const search = target ? new URLSearchParams({ log: JSON.stringify(target) }).toString() : '';
-	return <LogsExplorer key={`${params.entityId}:${search}`} params={params} search={search} />;
+	return (
+		<LogsExplorer
+			key={JSON.stringify([params.entityId, search, application])}
+			params={params}
+			search={search}
+			application={application}
+		/>
+	);
 }
 
-export function LogsExplorer({ params, search = '' }: { params: InstanceParams; search?: string }) {
+export function LogsExplorer({ params, search = '', application }: {
+	params: InstanceParams;
+	search?: string;
+	/** The application a link opened the page for; a bookmark in `search` wins over it. */
+	application?: string;
+}) {
 	const [target, setTarget] = useState(() => parseLogTarget(new URLSearchParams(search).get('log')));
 	const [initialFilters] = useState(() =>
 		target
 			? surroundingFilters({ ...DEFAULT_LOG_FILTERS, log_name: target.source }, target.timestamp)
+			: application
+			? applicationFilters(application)
 			: withTimeRange(DEFAULT_LOG_FILTERS, '15')
 	);
 	const [logFilters, setLogFilters] = useState(initialFilters);
-	const [range, setRange] = useState<TimeRange>(target ? 'custom' : '15');
+	const [range, setRange] = useState<TimeRange>(target ? 'custom' : application ? 'latest' : '15');
 	const [isLive, setIsLive] = useState(false);
 	const [isReversed, setIsReversed] = useLocalStorage<boolean>(LocalStorageKeys.LogsOrderReversed, false);
 	const [isFiltersOpen, setIsFiltersOpen] = useState(false);
@@ -190,6 +209,12 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 		form.reset(formDates(next));
 		setLogFilters(next);
 		setTarget(undefined);
+		setExpandedKeys(new Set());
+	};
+	/** Changes only the file: `apply` would also apply, or drop, what is typed in the other fields. */
+	const searchLogFile = (log_name: LogFileName) => {
+		form.setValue('log_name', log_name);
+		setLogFilters(current => ({ ...current, log_name }));
 		setExpandedKeys(new Set());
 	};
 	const refresh = () => {
@@ -335,6 +360,14 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 						? 'Multiple logs match this link. Expand an entry to inspect it.'
 						: 'The linked log was not found in this loaded window. It may have expired or been excluded by the result limit.'}
 				</p>
+			)}
+			{application && logFilters.filter === application && (
+				<ApplicationLogNote
+					application={application}
+					logName={showLogName ? logFilters.log_name ?? 'hdb.log' : undefined}
+					isNewestOnly={!logFilters.from && !logFilters.until}
+					onLogNameChange={searchLogFile}
+				/>
 			)}
 			<div className="flex flex-col gap-3 md:flex-row">
 				{isFiltersOpen && (

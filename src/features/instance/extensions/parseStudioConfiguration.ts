@@ -15,6 +15,8 @@ import {
 	type ExtensionSection,
 	type ExtensionTableGrant,
 	type FormSection,
+	type LinkAction,
+	type LinkSection,
 	type MarkdownSection,
 	MAX_ACTION_INPUTS,
 	MAX_CHART_SERIES,
@@ -29,6 +31,7 @@ import {
 	type StatsSection,
 	type StatValue,
 	STUDIO_CAPABILITIES,
+	type StudioLink,
 	type TableSection,
 	type UnsupportedNotice,
 } from '@/features/instance/extensions/manifest';
@@ -77,7 +80,7 @@ const MAX_KEY = 128;
 const PAGE_ID = /^[a-z0-9-]{1,64}$/;
 const TABLE_ACTIONS = new Set<string>(['read', 'insert', 'update', 'delete']);
 const FIELD_INPUTS = new Set<string>(['text', 'url', 'number', 'textarea', 'select', 'switch']);
-const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime']);
+const COLUMN_FORMATS = new Set<string>(['text', 'code', 'badge', 'boolean', 'number', 'datetime', 'link']);
 const CHART_STYLES = new Set<string>(['line', 'stacked-area']);
 const RESULT_KINDS = new Set<string>(['json', 'table', 'code', 'download']);
 const CHART_FORMATS = new Set<string>(['number', 'count', 'percent', 'bytes', 'duration']);
@@ -91,6 +94,8 @@ const IDENTIFIER = /^[\w.:-]{1,64}$/;
 const ANSWER_PATH = /^[^.]+(\.[^.]+)*$/;
 const MAX_PATH = 256;
 const MAX_OPERATION = 128;
+/** Harper's own limit on a database or table name (`validation/common_validators.ts`). */
+const MAX_NAME = 250;
 const UNREADABLE_CONFIRM = "Studio couldn't read what this action asks you to confirm.";
 
 /**
@@ -400,6 +405,8 @@ function readSection(
 			return parseForm(raw, title, description);
 		case 'actions':
 			return parseActions(raw, title, description, capabilities, requires);
+		case 'link':
+			return parseLinkSection(raw, title, description);
 	}
 	return unknownName(raw.type, 'type');
 }
@@ -737,7 +744,61 @@ function parseColumn(raw: unknown): ExtensionColumn | undefined {
 		format: typeof raw.format === 'string' && COLUMN_FORMATS.has(raw.format)
 			? raw.format as ExtensionColumn['format']
 			: undefined,
+		...(raw.format === 'link' ? { link: parseLink(raw.link) } : {}),
 	};
+}
+
+function parseLinkSection(
+	raw: Record<string, unknown>,
+	title: string | undefined,
+	description: string | undefined,
+): LinkSection | UnsupportedNotice {
+	const label = text(raw.label, 60);
+	if (!label) {
+		return unreadable('It has no label.');
+	}
+	const link = parseLink(raw.link);
+	return link.page === 'unsupported'
+		? { cause: link.cause, reason: link.reason }
+		: { type: 'link', title, description, label, icon: text(raw.icon, 64), link };
+}
+
+function parseLink(raw: unknown): StudioLink {
+	if (!isRecord(raw)) {
+		return { page: 'unsupported', ...unreadable("Its link isn't a map naming one of Studio's pages.") };
+	}
+	switch (raw.page) {
+		case 'databases': {
+			const { database, table } = raw;
+			if ((database !== undefined && !isNameToOpen(database)) || (table !== undefined && !isNameToOpen(table))) {
+				return { page: 'unsupported', ...unreadable("Its link has a database or table name Studio can't read.") };
+			}
+			if (table !== undefined && database === undefined) {
+				return { page: 'unsupported', ...unreadable("Its link names a table but not the table's database.") };
+			}
+			return {
+				page: 'databases',
+				...(database === undefined ? {} : { database }),
+				...(table === undefined ? {} : { table }),
+			};
+		}
+		case 'logs':
+		case 'roles':
+		case 'secrets':
+			return { page: raw.page };
+	}
+	return {
+		page: 'unsupported',
+		...(raw.page === undefined ? unreadable("Its link doesn't name a page.") : unknownName(raw.page, "link's page")),
+	};
+}
+
+/**
+ * `.` and `..` are refused: no table is called either, and whatever reads one in a path may take it as a step.
+ * So is half a surrogate pair, which JSON can hold and `encodeURIComponent` throws on.
+ */
+function isNameToOpen(value: unknown): value is string {
+	return typeof value === 'string' && value !== '' && value.length <= MAX_NAME && !/^\.\.?$|\p{Surrogate}/u.test(value);
 }
 
 /** Every field, or why not: a form or editor with a field left out would write records without it. */
@@ -848,7 +909,7 @@ function parseActions(
 		.map((action) => parseAction(action, capabilities, requires))
 		.filter((action) => action !== undefined);
 	if (!actions.length) {
-		return unreadable('It has no actions with a label and an operation to run.');
+		return unreadable('It has no actions with a label and an operation to run or a page to open.');
 	}
 	return { type: 'actions', title, description, actions };
 }
@@ -858,9 +919,17 @@ function parseAction(
 	raw: unknown,
 	capabilities: ReadonlySet<string>,
 	requires: readonly string[],
-): ExtensionAction | undefined {
+): ExtensionAction | LinkAction | undefined {
 	if (!isRecord(raw) || !text(raw.label, 60)) {
 		return undefined;
+	}
+	if (raw.link !== undefined) {
+		const refused = checkRequires(raw.requires, capabilities) ?? checkLinkAction(raw, requires);
+		return {
+			label: text(raw.label, 60)!,
+			icon: text(raw.icon, 64),
+			link: refused ? { page: 'unsupported', ...refused } : parseLink(raw.link),
+		};
 	}
 	const request = parseRequest(raw.request);
 	if (!request) {
@@ -879,6 +948,20 @@ function parseAction(
 		// What Studio lacks comes first: a newer Studio may read inputs or a result this one can't.
 		unsupported: checkRequires(raw.requires, capabilities) ?? (isNotice(io) ? io : undefined),
 	};
+}
+
+/**
+ * `link`: why an action that links would go wrong on a Studio without it, refused here where its author sees
+ * it. That Studio would send a `request` beside the link, and drops an action with no request before reading
+ * the action's own `requires`, so only the section's or the content's counts.
+ */
+function checkLinkAction(raw: Record<string, unknown>, requires: readonly string[]): UnsupportedNotice | undefined {
+	if (raw.request !== undefined) {
+		return unreadable('It has both a request and a link, and can have only one.');
+	}
+	return requires.includes('link') ? undefined : unreadable(
+		"It opens a page but its section doesn't require link, so an older Studio would leave it out.",
+	);
 }
 
 /**

@@ -1,7 +1,8 @@
 # Logs â€” design notes
 
-[`MAP.md`](MAP.md) indexes the code. This file is the contract for the bookmark URL: an inbound link that opens the
-explorer on one log entry and the minute around it. The bare `/logs` path, with no bookmark, opens the default view.
+[`MAP.md`](MAP.md) indexes the code. This file is the contract for the route's two search parameters: `log`, the bookmark
+that opens the explorer on one log entry and the minute around it, and `application`, which opens it searching for one
+application's name. The bare `/logs` path, with neither, opens the default view.
 
 ## The bookmark URL
 
@@ -45,8 +46,8 @@ The route's `validateSearch` ([`routes.ts`](routes.ts)) is `validateLogSearch` â
   string is accepted too. A string longer than 2,048 characters, or one that isn't JSON, fails before the schema. A
   repeated `log` arrives as an array and fails.
 - Keys the schema doesn't name are stripped, not rejected. They were still in the URL, though: see the last section.
-- **`log` is the route's only search parameter.** There is no filter, level, range or limit parameter, and anything
-  else in the query is ignored. A link to Logs filtered to a component (#2036) needs a new parameter, not this one.
+- **`log` and `application` (below) are the route's only search parameters.** There is no filter, level, range or limit
+  parameter, and anything else in the query is ignored. A valid `log` wins over `application`.
 
 `logView.test.ts` pins every accepted and rejected case above.
 
@@ -88,7 +89,7 @@ The route's `validateSearch` ([`routes.ts`](routes.ts)) is `validateLogSearch` â
 - `source` names a file the instance doesn't have: Harper refuses the read (`'log_name' 'â€¦' does not exist.`, harper
   `validation/readLogValidator.ts:62`), and the page shows "Could not load logs." with Retry.
 
-## Who builds these links
+## Who builds bookmarks
 
 Nobody yet. Checked on 2026-11-25:
 
@@ -121,6 +122,40 @@ Changing the format:
 - `stableRoutes.ts` pins the bare path, not the `log` parameter, because no system outside Studio sends it. When one
   does, pin that producer's output with a test the way `stableRoutes.test.ts` pins the paths.
 
+## Logs for one application
+
+`?application=<name>` opens the explorer searching for that name, over any time ("Latest"). A component page's Logs
+link builds it (`resolveStudioLink` in `../extensions/studioLink.ts`) with the application the page belongs to, never
+a name from the manifest. `parseLogApplication` takes the names Harper gives a page's component (letters, digits and
+`_ @ . / -`, at most 128), and drops anything else as if it weren't there. The router keeps it as text, so `2026` and
+`true` are names too (`src/router/searchParams.ts`).
+
+**It is a text search, because `read_log` has no tag parameter.** Its `filter` keeps a line that contains the text
+anywhere, case included. Checked on Harper 5.4.6 with an application and a plugin of its own:
+
+- **Found**: lines from the `logger` an application imports from `harper`, and from a plugin's `scope.logger`. Harper
+  tags both with the application's name (harper v5.4.6 `components/ApplicationScope.ts:43`, `components/Scope.ts:145`), a
+  plugin's own name appearing nowhere. An error Harper logs itself, such as one a request threw, is found only when its
+  stack trace holds the application's path.
+- **Missed**: lines from the global `logger`, which has no tag under the default module loader, and `console.log`, which
+  isn't written to a log unless `logging.console` is on. Then it has no tag or level either, so `read_log` returns it as
+  the end of the entry above it.
+- **Found by accident**: any other line holding the name, another application's included.
+
+**Harper can write these to two files, as on Fabric, where the page's own picker lists both.** Its own log is at `logging.path` and
+applications' at `logging.external.path`. Checked on 5.4.6 with `system.log` and `hdb.log`: `scope.logger` and the errors
+Harper logs itself are in `system.log`, both forms of `logger` and `console.log` in `hdb.log`. `read_log` reads one file, so
+where the page offers a choice of file, the link's search starts in `hdb.log` and `ApplicationLogNote` says what the file
+shown holds and has a button that searches the other. Local Studio offers no choice, so there the note takes both
+loggers to share a file, which is Harper's default. On a Harper set up with two it doesn't know better.
+
+The note is there while that search is the one shown. The parameter names the application rather than the
+text searched for, so it can become a tag filter once `read_log` has one, with the same links.
+
+The limit is 1,000, `read_log`'s own default. For the newest lines Harper reads only the last `(limit + 5) * 200` bytes
+of the log (v5.4.6 `utility/logging/readLog.ts`): the page's usual 100 would search 21 KB, which a busy instance fills
+without the application writing a line.
+
 ## No address or credential in the URL
 
 AGENTS.md's "Never put an address or a credential in a URL" applies here: Datadog RUM and every third-party pixel read
@@ -135,6 +170,8 @@ neither reaches the link. What it does hand those parties:
 - `thread`, `timestamp` and `source`, which are Harper's own identifiers.
 - `fingerprint`, 32 bits for matching and not a cryptographic hash: anyone who can guess a message can check the
   guess against it.
+
+`application` is an application's directory name, already in the path of every page a component adds.
 
 A producer must not add keys. Studio strips unknown keys only after the URL has been read, so they reach RUM and the
 pixels anyway.

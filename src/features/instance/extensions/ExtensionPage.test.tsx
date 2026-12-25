@@ -40,6 +40,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/features/instance/applications/useApplicationsEditorPath', () => ({
 	useApplicationsEditorPath: () => mocks.editorPath,
 }));
+vi.mock('@/hooks/useInstanceOperationPermission', () => ({ useInstanceOperationVersion: () => '5.4.6' }));
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
 	useExtensionPages: () => mocks.pages,
 	useExtensionDataSource: () => mocks.dataSource,

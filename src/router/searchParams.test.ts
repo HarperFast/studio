@@ -15,6 +15,10 @@ describe('parseSearch', () => {
 		expect(parseSearch(`?token=t&flow=${encodeURIComponent(flow)}`)).toEqual({ token: 't', flow });
 	});
 
+	it.each(JSON_LOOKING)('keeps an application of %j as the URL spells it', (application) => {
+		expect(parseSearch(`?application=${encodeURIComponent(application)}`)).toEqual({ application });
+	});
+
 	it('decodes them the way the default parse decodes a string', () => {
 		expect(parseSearch('?token=a%2Bb+c%3D')).toEqual(defaultParseSearch('?token=a%2Bb+c%3D'));
 	});

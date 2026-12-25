@@ -1,12 +1,21 @@
 /** @vitest-environment jsdom */
 import { LogContextLimitError, ReadLogItem } from '@/integrations/api/instance/status/getReadLog';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	RouterProvider,
+} from '@tanstack/react-router';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UseInstanceLogsParams } from './hooks/useInstanceLogs';
-import { LogsExplorer } from './index';
+import { Logs, LogsExplorer } from './index';
+import { parseLogTarget, validateLogSearch } from './logView';
 import { buildLogLink } from './test/logLinks';
 
 const state = vi.hoisted(() => ({
+	isLocalStudio: false,
 	logs: [] as ReadLogItem[],
 	version: '5.4.0',
 	args: {} as UseInstanceLogsParams,
@@ -34,6 +43,15 @@ vi.mock(
 		useQuery: () => ({ data: { version: state.version } }),
 	}),
 );
+vi.mock('@/config/constants', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/config/constants')>()),
+	get isLocalStudio() {
+		return state.isLocalStudio;
+	},
+}));
+vi.mock('@/config/useInstanceClient', () => ({
+	useInstanceClientIdParams: () => ({ entityId: 'cluster-a', entityType: 'cluster', instanceClient: {} }),
+}));
 const log = (message: string, node = 'node-a', second = 1): ReadLogItem => ({
 	level: 'error',
 	timestamp: `2026-11-19T21:00:0${second}.123Z`,
@@ -61,6 +79,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
 	state.logs = [log('first error'), log('second error', 'node-b', 2)];
+	state.isLocalStudio = false;
 	state.version = '5.4.0';
 	state.error = null;
 	state.loading = false;
@@ -379,6 +398,119 @@ it('preserves modified arrow keys and native search/menu keyboard behavior', () 
 	fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), { button: 0, ctrlKey: false });
 	fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
 	expect(screen.getByLabelText('Full log message').textContent).toBe('first error');
+});
+
+describe('opened for one application', () => {
+	const note = () => screen.queryByRole('note');
+	const searchBox = () => screen.getByRole('searchbox', { name: 'Search logs' }) as HTMLInputElement;
+	const search = (text: string) => {
+		fireEvent.change(searchBox(), { target: { value: text } });
+		fireEvent.submit(searchBox().closest('form')!);
+	};
+
+	it('searches for its name, however long ago', () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		expect(state.args.logFilters).toMatchObject({ filter: 'shop-admin', limit: '1000', relative_minutes: undefined });
+		expect(state.args.contextTimestamp).toBeUndefined();
+		expect(searchBox().value).toBe('shop-admin');
+		expect((screen.getByLabelText('Time range') as HTMLSelectElement).value).toBe('latest');
+	});
+
+	it('says what one log for everything holds, where the page has no file to choose', () => {
+		state.isLocalStudio = true;
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		expect(note()!.textContent).toBe(
+			"Showing lines that contain “shop-admin”. Harper adds the application's name to lines written with the logger"
+				+ " imported from harper or a plugin's scope.logger. Lines from the global logger and console.log don't have"
+				+ " it, so clear the search to find those. console.log writes here only when Harper's logging.console"
+				+ ' setting is on. Only the newest part of the log is searched: choose “Custom range” to look further back.',
+		);
+		expect(within(note()!).queryByRole('button')).toBeNull();
+	});
+
+	it('promises only what each file holds, where there are two', () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		expect(note()!.textContent).toContain('“shop-admin” in the application log.');
+		expect(note()!.textContent).toContain('written with the logger imported from harper. Lines from the global logger');
+		expect(note()!.textContent).toContain(
+			"A plugin's scope.logger lines, and errors Harper logs itself, can be in the system log.",
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Search the system log' }));
+		expect(note()!.textContent).toContain('“shop-admin” in the system log.');
+		expect(note()!.textContent).toContain('lines a plugin writes with scope.logger. The errors Harper logs itself');
+		expect(note()!.textContent).not.toContain('console.log');
+		expect(note()!.textContent).toContain('Lines from logger, imported or global, are in the application log.');
+	});
+
+	it('searches the other file and back, keeping the search, limit, range and what is typed but not applied', async () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		fireEvent.change(screen.getByLabelText('Time range'), { target: { value: '1440' } });
+		await waitFor(() => expect(state.args.logFilters.relative_minutes).toBe('1440'));
+		fireEvent.change(searchBox(), { target: { value: 'typed' } });
+		const before = state.args.logFilters;
+		expect(before).toMatchObject({ log_name: 'hdb.log', filter: 'shop-admin', limit: '1000' });
+
+		fireEvent.click(screen.getByRole('button', { name: 'Search the system log' }));
+		expect(state.args.logFilters).toEqual({ ...before, log_name: 'system.log' });
+		expect(searchBox().value).toBe('typed');
+		expect((screen.getByLabelText('Time range') as HTMLSelectElement).value).toBe('1440');
+		fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		expect(screen.getAllByRole('combobox').map((picker) => picker.textContent)).toContain('System (system.log)');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Search the application log' }));
+		expect(state.args.logFilters).toEqual(before);
+	});
+
+	it('says only the newest part is searched, but not once a custom range reads the whole log', async () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		fireEvent.change(screen.getByLabelText('Time range'), { target: { value: '60' } });
+		await waitFor(() => expect(state.args.logFilters.relative_minutes).toBe('60'));
+		expect(note()!.textContent).toContain('Only the newest part of the log is searched');
+		fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		fireEvent.change(screen.getByLabelText('Start date (local time)'), { target: { value: '2026-11-18T00:00' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+		await waitFor(() => expect(state.args.logFilters.from).toBe('2026-11-18T00:00'));
+		expect(note()!.textContent).not.toContain('Only the newest part');
+	});
+
+	it('says so only while that is what it is showing', async () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		search('');
+		await waitFor(() => expect(state.args.logFilters.filter).toBe(''));
+		expect(note()).toBeNull();
+		search('shop-admin');
+		await waitFor(() => expect(note()).toBeTruthy());
+	});
+
+	it('opens the ordinary view, with no note, without one', () => {
+		render(<LogsExplorer params={params} />);
+		expect(state.args.logFilters).toMatchObject({ filter: '', limit: '100', relative_minutes: '15' });
+		expect(note()).toBeNull();
+	});
+
+	it('starts over for the next link, and gives way to a bookmark', async () => {
+		const root = createRootRoute();
+		const router = createRouter({
+			routeTree: root.addChildren([
+				createRoute({ getParentRoute: () => root, path: 'logs', validateSearch: validateLogSearch, component: Logs }),
+			]),
+			history: createMemoryHistory({ initialEntries: ['/logs?application=shop-admin'] }),
+		});
+		render(<RouterProvider router={router as never} />);
+		await waitFor(() => expect(state.args.logFilters.filter).toBe('shop-admin'));
+		search('typed');
+		await waitFor(() => expect(state.args.logFilters.filter).toBe('typed'));
+
+		await act(() => router.navigate({ to: '/logs', search: { application: 'billing' } } as never));
+		expect(state.args.logFilters.filter).toBe('billing');
+
+		const bookmark = buildLogLink('https://studio.example/#/logs', state.logs[0], 'hdb.log');
+		const log = parseLogTarget(new URLSearchParams(new URL(bookmark).hash.split('?')[1]).get('log'));
+		await act(() => router.navigate({ to: '/logs', search: { application: 'billing', log } } as never));
+		expect(state.args.logFilters.filter).toBe('');
+		expect(state.args.contextTimestamp).toBe(state.logs[0].timestamp);
+		expect(note()).toBeNull();
+	});
 });
 
 it('changes the time range without submitting or discarding pending search text', async () => {

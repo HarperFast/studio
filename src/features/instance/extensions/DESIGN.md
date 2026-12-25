@@ -26,8 +26,8 @@ it. Every signed-in role gets the whole declaration, so it must hold no secrets 
 
 `parseStudioConfiguration` drops a page only when its component, id, name or placement is unusable: the
 Studio bundled into Harper reads pages written long after it shipped. Past that, only an action without
-a label or operation, a column without an attribute or label, and a stat without a label are left out.
-Anything else it can't draw, including whatever `requires` a capability missing from
+a label, or with neither an operation nor a link, a column without an attribute or label, and a stat
+without a label are left out. Anything else it can't draw, including whatever `requires` a capability missing from
 `STUDIO_CAPABILITIES`, becomes a placeholder that says why; an action is drawn disabled, and a table
 loses its editor. Access it can't fully read denies the page to every role, super users included, since
 skipping a requirement would open the page to roles it was meant to exclude. An action with keys Studio
@@ -298,6 +298,29 @@ component in another repo is written against these names, so they don't change.
   section's or its content's: a Studio without it ignores both keys and would send the bare request, so one
   that doesn't is refused here, where its author sees it, and an older Studio shows it disabled instead of
   running it without its inputs. Its request goes to `access.operations`, never `access.reads`.
+- **`link`** (#2036): a `type: link` section, an action with a `link` in place of a `request`, or a column with
+  `format: link` opens one of Studio's own pages. `link.page` is `databases` (with a `database`, and a `table`
+  in it, if it names them), `logs`, `roles` or `secrets`: the key `studio.navigation` or Config's own route uses. It
+  names a page and never holds an address. `resolveStudioLink` picks a route template for the cluster or
+  instance the component page is on, and a database or table name is only ever that route's own param, so
+  `/`, `%`, `?` or `#` in one stays in the name (`studioLink.test.ts` checks it on the real route tree). `.`
+  and `..` are refused all the same.
+
+  A link goes nowhere Studio would refuse the viewer: `resolveStudioLink` judges the role with the check the
+  page itself uses: `checkInstanceManageAllowed` for Roles and Secrets, `read_log` for Logs, and for Databases
+  `describe_all` with anything granted in the database, or for a table its read grant and either describe
+  operation. For a role it refuses, a section or action is a disabled button saying why, and a column plain text,
+  since the value still belongs to the table. It doesn't check that a database or table exists: Databases handles a
+  missing one, as for an old bookmark. A tab that `studio.navigation` hides still opens.
+
+  A link it can't read is never dropped in silence: a section becomes a placeholder, an action a disabled
+  button with the reason, and a table is marked "Links unavailable". An action with both a `request` and a
+  `link` is refused rather than guessing which was meant. Every row of a column opens the same page: a name
+  taken from a row would let data choose where a link leads. Logs opens searching for the application the
+  page belongs to, which is a text match (`../log/DESIGN.md`). An action's section or content must list
+  `link` in its `requires`, and the action's own doesn't count: a Studio without it drops an action that has
+  no request before it reads what the action requires, so one listed nowhere else is refused here, where its
+  author sees it.
 
 ## Presets (cluster creation)
 

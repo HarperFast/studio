@@ -10,8 +10,9 @@ export async function execute(
 	{ instanceClientParams, params }: ExecuteParams<z.infer<typeof inputSchema>>,
 ): Promise<Output> {
 	const url = currentUrlAfterHash();
+	const [path] = url.split('?');
 
-	if (url.includes('/databases')) {
+	if (path.includes('/databases')) {
 		const { databaseName, tableName } = params;
 		return {
 			success: true,
@@ -23,35 +24,35 @@ export async function execute(
 		};
 	}
 
-	if (url.endsWith('/apis')) {
+	if (path.endsWith('/apis')) {
 		return {
 			success: true,
 			description: 'viewing the APIs',
 		};
 	}
 
-	if (url.endsWith('/operations')) {
+	if (path.endsWith('/operations')) {
 		return {
 			success: true,
 			description: 'sending raw requests from the operations API console',
 		};
 	}
 
-	if (url.endsWith('/status')) {
+	if (path.endsWith('/status')) {
 		return {
 			success: true,
 			description: 'viewing the status graphs',
 		};
 	}
 
-	if (url.endsWith('/logs')) {
+	if (path.endsWith('/logs')) {
 		return {
 			success: true,
 			description: 'viewing the logs',
 		};
 	}
 
-	if (url.includes('/config/')) {
+	if (path.includes('/config/')) {
 		return {
 			success: true,
 			description: 'viewing the configuration pages',

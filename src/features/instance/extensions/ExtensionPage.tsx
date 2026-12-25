@@ -1,6 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { useApplicationsEditorPath } from '@/features/instance/applications/useApplicationsEditorPath';
 import { SectionsContent, UnsupportedNoticeCard } from '@/features/instance/extensions/content/SectionsContent';
+import { StudioLinkProvider } from '@/features/instance/extensions/content/studioLinks';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
 import { pageApplication, type ResolvedExtensionPage } from '@/features/instance/extensions/manifest';
 import {
@@ -60,15 +61,17 @@ function AllowedExtensionPage({ page }: { page: PlacedExtensionPage }) {
 			{page.content.kind === 'unsupported'
 				? <UnsupportedNoticeCard notice={page.content} subject="page" />
 				: (
-					<SectionsContent
-						// A new page, or the same page on another cluster, starts over: kept, a form's unsaved edits would be
-						// saved against the record the next page opened, which may not even be in the same table.
-						key={JSON.stringify([dataSource.id, page.key])}
-						sections={page.content.sections}
-						dataSource={dataSource}
-						permission={permission}
-						access={page.access}
-					/>
+					<StudioLinkProvider application={pageApplication(page)}>
+						<SectionsContent
+							// A new page, or the same page on another cluster, starts over: kept, a form's unsaved edits would be
+							// saved against the record the next page opened, which may not even be in the same table.
+							key={JSON.stringify([dataSource.id, page.key])}
+							sections={page.content.sections}
+							dataSource={dataSource}
+							permission={permission}
+							access={page.access}
+						/>
+					</StudioLinkProvider>
 				)}
 		</>
 	);
