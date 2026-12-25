@@ -49,7 +49,7 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 		queries: (list.data?.sessions ?? [])
 			.filter((session) => session.id !== open?.id && mayBeMoving(session))
 			.slice(0, MAX_FOLLOWED)
-			.map(({ id }) => listedSessionQueryOptions(target, id)),
+			.map((session) => listedSessionQueryOptions(target, session)),
 	});
 	const { data: setup, error: setupError } = useQuery({
 		...agentSetupQueryOptions(target, version),
@@ -204,7 +204,7 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 	);
 }
 
-/** What someone should know before they ask or approve anything. Only what Harper does, not what it should do. */
+/** Only what Harper does, not what it should do. */
 function AgentFacts({ setup, shared, overviewLink }: {
 	setup: AgentSetup | undefined;
 	shared: boolean;

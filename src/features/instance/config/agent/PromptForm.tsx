@@ -13,7 +13,7 @@ import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
 import { describeError } from '@/react-query/queryClient';
 import { FormEvent, useId, useRef, useState } from 'react';
 
-/** Starts a session, or continues `session`. What was typed, and why it wasn't sent, stay until Harper has it. */
+/** What was typed, and why it wasn't sent, stay until Harper has it. */
 export function PromptForm({ target, session, listed, blocked = false, secondRun, onSend, onSent }: {
 	target: AgentInstanceTarget;
 	session?: AgentSession;

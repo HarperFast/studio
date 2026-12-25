@@ -62,7 +62,7 @@ If Harper starts recording the node, replace this with that field.
 
 `list_agent_sessions` answers with every session's whole transcript, and Harper has nothing smaller. So the list is read
 when the page opens or gets focus again, on Refresh and after a new session, never on a timer. Listed sessions that may
-be moving (`mayBeMoving`) are read one by one, at most `MAX_FOLLOWED` of them, and each read updates its entry. Someone
+be moving (`mayBeMoving`) are read one by one, at most `MAX_FOLLOWED` of them, and only a summary of each is kept. Someone
 else's new session appears on the next read of the list.
 
 Before 5.4 Harper keeps a tool's result however long it is, so the transcript draws a long one in steps.

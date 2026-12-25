@@ -80,11 +80,11 @@ function rememberPlace(
 	queryClient.setQueryData(agentSessionPlaceQueryOptions(sessionId).queryKey, { entityId, label, handoffs });
 }
 
-export function agentSessionsQueryKey(entityId: string) {
+function agentSessionsQueryKey(entityId: string) {
 	return [entityId, 'list_agent_sessions'] as const;
 }
 
-export function agentSessionQueryKey(entityId: string, sessionId: string) {
+function agentSessionQueryKey(entityId: string, sessionId: string) {
 	return [entityId, 'get_agent_session', sessionId] as const;
 }
 
@@ -182,18 +182,20 @@ function retrySessionRead(failureCount: number, error: Error): boolean {
 	return errorStatus(error) !== 404 && retryUnlessRejected()(failureCount, error);
 }
 
+async function readSession(client: QueryClient, target: AgentInstanceTarget, sessionId: string): Promise<AgentSession> {
+	const session = await fetchSession(target, sessionId);
+	if (session.runInFlight) {
+		rememberPlace(client, sessionId, target, countHandoffs(session));
+	}
+	updateListed(client, target.entityId, summarizeAgentSession(session, Date.now()));
+	return session;
+}
+
 /** `startingUntil`: a run just asked for, which the record may not show yet, is followed until then. */
 export function agentSessionQueryOptions(target: AgentInstanceTarget, sessionId: string, startingUntil = 0) {
 	return queryOptions({
 		queryKey: agentSessionQueryKey(target.entityId, sessionId),
-		queryFn: async ({ client }) => {
-			const session = await fetchSession(target, sessionId);
-			if (session.runInFlight) {
-				rememberPlace(client, sessionId, target, countHandoffs(session));
-			}
-			updateListed(client, target.entityId, summarizeAgentSession(session, Date.now()));
-			return session;
-		},
+		queryFn: ({ client }) => readSession(client, target, sessionId),
 		refetchInterval: (query) => {
 			const starting = Date.now() < startingUntil;
 			return pollUnlessForbidden(starting ? RUNNING_POLL_MS : sessionPollInterval(query.state.data))(query);
@@ -225,8 +227,18 @@ export function runsSessionQueryOptions(target: AgentInstanceTarget, session: Ag
 	});
 }
 
-export function listedSessionQueryOptions(target: AgentInstanceTarget, sessionId: string) {
-	return { ...agentSessionQueryOptions(target, sessionId), refetchInterval: pollUnlessForbidden(LISTED_POLL_MS) };
+/** Starts from what the list just brought, and keeps only a summary: nobody has opened this session. */
+export function listedSessionQueryOptions(target: AgentInstanceTarget, listed: AgentSessionSummary) {
+	return queryOptions({
+		queryKey: [target.entityId, 'listed_agent_session', listed.id] as const,
+		queryFn: async ({ client }) => summarizeAgentSession(await readSession(client, target, listed.id), Date.now()),
+		initialData: listed,
+		initialDataUpdatedAt: listed.readAt,
+		staleTime: LISTED_POLL_MS,
+		refetchInterval: pollUnlessForbidden(LISTED_POLL_MS),
+		retry: retrySessionRead,
+		meta: SESSION_READ_META,
+	});
 }
 
 export interface AgentSetup {

@@ -62,8 +62,8 @@ function AgentPage() {
 	const onRefreshClick = useRefreshClick(() =>
 		Promise.all([
 			queryClient.invalidateQueries({ predicate: ({ queryKey }) => AGENT_QUERIES.has(queryKey[1]) }),
-			isVersionError && readVersion({ throwOnError: true }),
-			isClusterError && readCluster({ throwOnError: true }),
+			canManage && !onClusterPage && readVersion({ throwOnError: true }),
+			!isLocalStudio && clusterId && readCluster({ throwOnError: true }),
 		])
 	);
 

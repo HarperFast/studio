@@ -35,7 +35,12 @@ function approvalNote(approval: AgentApproval, session: AgentSession): string | 
 	return hasEnded(session) ? 'Never answered' : 'Waiting for an answer';
 }
 
-function ToolCall({ call, result, note }: { call: AgentToolCall; result?: AgentMessage; note?: string }) {
+function ToolCall({ call, result, note, onToggle }: {
+	call: AgentToolCall;
+	result?: AgentMessage;
+	note?: string;
+	onToggle: () => void;
+}) {
 	const [open, setOpen] = useState(false);
 	const inputs = useMemo(() => open && readToolCall(call.name, call.arguments), [open, call]);
 	return (
@@ -44,7 +49,10 @@ function ToolCall({ call, result, note }: { call: AgentToolCall; result?: AgentM
 				type="button"
 				className="flex min-w-0 items-start gap-1.5 text-left text-xs"
 				aria-expanded={open}
-				onClick={() => setOpen(!open)}
+				onClick={() => {
+					onToggle();
+					setOpen(!open);
+				}}
 			>
 				<ChevronRightIcon className={`mt-px size-3.5 shrink-0 ${open ? 'rotate-90' : ''}`} aria-hidden />
 				<span className="min-w-0">
@@ -72,16 +80,18 @@ const RESULT_STEP = 50_000;
 
 function ToolResult({ content }: { content: string }) {
 	const [shown, setShown] = useState(RESULT_STEP);
+	// Half of a pair would be drawn as a hidden character.
+	const end = /[\uD800-\uDBFF\r]/.test(content[shown - 1] ?? '') ? shown - 1 : shown;
 	return (
 		<div
 			className="max-h-96 overflow-y-auto rounded-md border bg-muted/60 p-2 font-mono text-xs leading-relaxed"
 			tabIndex={0}
 		>
-			<RevealedText text={content.slice(0, shown) || 'Nothing'} />
-			{content.length > shown && (
+			<RevealedText text={content.slice(0, end) || 'Nothing'} />
+			{content.length > end && (
 				<div className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2 font-sans">
 					<p>
-						This is the first {shown.toLocaleString()} of {content.length.toLocaleString()} characters.
+						This is the first {end.toLocaleString()} of {content.length.toLocaleString()} characters.
 					</p>
 					<Button type="button" size="sm" variant="defaultOutline" onClick={() => setShown(shown + RESULT_STEP)}>
 						Show more
@@ -143,6 +153,10 @@ export const AgentTranscript = memo(function AgentTranscript({ session }: { sess
 									call={call}
 									result={results.get(call)}
 									note={approval && approvalNote(approval, session)}
+									onToggle={() => {
+										// The next message would scroll away what is being read.
+										following.current = false;
+									}}
 								/>
 							);
 						})}

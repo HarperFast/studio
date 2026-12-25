@@ -223,15 +223,56 @@ describe('who sees the agent, and where', () => {
 			.toBeTruthy();
 	});
 
-	it.each([
-		["the instance's version", () => alone(), /version could not be read/],
-		["the cluster's instances", () => onCluster(), /instances could not be listed/],
-	])('reads %s again on Refresh', async (_what, setUp, failure) => {
-		setUp();
-		state.unreachable = true;
+	it.each<[string, () => void, () => void, RegExp]>([
+		[
+			'the version of an instance that was upgraded',
+			() => {
+				alone();
+				state.version = '5.1.9';
+			},
+			() => {
+				state.version = '5.4.6';
+			},
+			/This instance runs 5\.1\.9/,
+		],
+		[
+			'the version it could not read',
+			() => {
+				alone();
+				state.unreachable = true;
+			},
+			() => {
+				state.unreachable = false;
+			},
+			/version could not be read/,
+		],
+		[
+			'the instances of a cluster it could not list',
+			() => {
+				onCluster();
+				state.unreachable = true;
+			},
+			() => {
+				state.unreachable = false;
+			},
+			/instances could not be listed/,
+		],
+		[
+			'the instances of a cluster once one has started',
+			() => {
+				onCluster();
+				state.cluster = { id: 'clu-1', instances: [member('ins-a', { status: 'STOPPED' })] };
+			},
+			() => {
+				state.cluster = { id: 'clu-1', instances: [member('ins-a')] };
+			},
+			/isn't running/,
+		],
+	])('reads %s again on Refresh', async (_what, before, change, notice) => {
+		before();
 		show();
-		expect(await screen.findByText(failure)).toBeTruthy();
-		state.unreachable = false;
+		expect(await screen.findByText(notice)).toBeTruthy();
+		change();
 		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
 		expect(await screen.findByLabelText('What should the agent do?')).toBeTruthy();
 	});
@@ -456,6 +497,42 @@ it('draws a long tool result in steps', async () => {
 	fireEvent.click(view.getByRole('button', { name: 'Show more' }));
 	expect(view.getByText(/END OF THE FIRST STEP/)).toBeTruthy();
 	expect(view.queryByRole('button', { name: 'Show more' })).toBeNull();
+});
+
+it("doesn't split a character where a long tool result is cut", async () => {
+	const content = `${'a'.repeat(49_999)}\u{1F600}`;
+	alone([storedSession({ messages: [{ role: 'user', content: 'count the orders' }, { role: 'tool', content }] })]);
+	show();
+	const view = await open();
+	expect(view.getByText('This is the first 49,999 of 50,001 characters.')).toBeTruthy();
+	expect(view.queryByText(/U\+D83D/)).toBeNull();
+});
+
+it('stops following the conversation once a tool call is opened to read', async () => {
+	vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+	const calls = [{ id: 't-1', name: 'describe_all', arguments: {} }];
+	const harper = alone([waiting({
+		status: 'running',
+		runInFlight: true,
+		pendingApprovals: [],
+		messages: [{ role: 'user', content: 'count the orders' }, { role: 'assistant', toolCalls: calls }],
+	})]);
+	show();
+	const view = await open();
+	const log = view.getByRole('log');
+	expect(log.scrollTop).toBe(900);
+	log.scrollTop = 0;
+	const say = async (content: string) => {
+		harper.sessions[0].messages.push({ role: 'assistant', content });
+		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+		expect(await view.findByText(content)).toBeTruthy();
+	};
+	await say('still counting');
+	expect(log.scrollTop).toBe(900);
+	log.scrollTop = 0;
+	fireEvent.click(view.getByRole('button', { name: /describe_all/ }));
+	await say('nearly there');
+	expect(log.scrollTop).toBe(0);
 });
 
 describe('an approval', () => {
@@ -1168,10 +1245,9 @@ describe('polling', () => {
 				messages: [{ role: 'user', content: 'something else' }],
 			}),
 		]);
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		show();
 		await open();
-		vi.useFakeTimers();
-		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
 		await act(() => vi.advanceTimersByTimeAsync(10));
 		const lists = harper.sentFor('list_agent_sessions').length;
 		const others = () => harper.sentFor('get_agent_session').filter(({ session_id }) => session_id === 's-2').length;
@@ -1195,10 +1271,13 @@ describe('polling', () => {
 				runInFlight: true,
 				messages: [{ role: 'user', content: `request ${index}` }],
 			})));
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		show();
 		await sessionList();
-		await waitFor(() => expect(harper.sentFor('get_agent_session')).toHaveLength(5));
-		await act(async () => {});
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		// The list has just brought them all.
+		expect(harper.sentFor('get_agent_session')).toHaveLength(0);
+		await act(() => vi.advanceTimersByTimeAsync(16_000));
 		expect(harper.sentFor('get_agent_session')).toHaveLength(5);
 	});
 
