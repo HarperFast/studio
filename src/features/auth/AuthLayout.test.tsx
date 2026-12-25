@@ -24,13 +24,14 @@ const readArtwork = (container: HTMLElement) =>
 		fetchPriority: image.getAttribute('fetchpriority'),
 	}));
 
-/** A WebP file's own size: VP8X (with transparency) and VP8 (without) keep it in different places. */
 function webpSize(src: string) {
 	const file = readFileSync(path.resolve(import.meta.dirname, '../../../public', `.${src}`));
-	expect(file.toString('latin1', 8, 12)).toBe('WEBP');
-	return file.toString('latin1', 12, 16) === 'VP8X'
-		? { width: file.readUIntLE(24, 3) + 1, height: file.readUIntLE(27, 3) + 1 }
-		: { width: file.readUInt16LE(26) & 0x3fff, height: file.readUInt16LE(28) & 0x3fff };
+	const format = file.toString('latin1', 8, 16);
+	if (format === 'WEBPVP8X') {
+		return { width: file.readUIntLE(24, 3) + 1, height: file.readUIntLE(27, 3) + 1 };
+	}
+	expect(format).toBe('WEBPVP8 ');
+	return { width: file.readUInt16LE(26) & 0x3fff, height: file.readUInt16LE(28) & 0x3fff };
 }
 
 describe('shared cloud authentication layout', () => {
