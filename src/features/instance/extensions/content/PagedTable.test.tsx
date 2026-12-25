@@ -485,8 +485,10 @@ describe('a table section with more rows than Studio loads whole', () => {
 		renderTable(dataSource);
 		await search('Summer');
 		await act(async () => answers[0].resolve());
+		expect(await screen.findByText('1 matching record')).toBeTruthy();
 		fireEvent.click(await screen.findByText('search 1'));
 		await saveRule('/new');
+		expect(screen.queryByText('1 matching record')).toBeNull();
 		expect(dataSource.update).toHaveBeenCalledTimes(1);
 		expect(answers).toHaveLength(2);
 		expect(screen.getByText('Reading every record to find “Summer”…')).toBeTruthy();
@@ -530,6 +532,33 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await act(async () => answers[0].resolve());
 		await settle();
 		expect(screen.queryByText('search 1')).toBeNull();
+	});
+
+	it('drops an older read of a page the user has left when they save on the next', async () => {
+		const answers: (() => void)[] = [];
+		let reading = 'old';
+		const dataSource = largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, { pageIndex }) => {
+				const id = `${reading} page ${pageIndex + 1}`;
+				if (reading === 'refreshed') {
+					await new Promise<void>((resolve) => answers.push(resolve));
+				}
+				return { records: [{ id, source: '/old' }], hasNextPage: true };
+			}),
+		});
+		renderTable(dataSource);
+		await screen.findByText('old page 1');
+		reading = 'refreshed';
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await waitFor(() => expect(answers).toHaveLength(1));
+
+		reading = 'later';
+		await nextPage();
+		fireEvent.click(await screen.findByText('later page 2'));
+		await saveRule('/new');
+		await act(async () => answers[0]());
+		fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+		expect(await screen.findByText('later page 1')).toBeTruthy();
 	});
 
 	it('reads every page again after Refresh, not only the one on screen', async () => {
@@ -673,7 +702,11 @@ describe("a table section the viewer's role can't fully read", () => {
 				throw refusal({ unauthorized_access: ["Operation 'describe_table' is not permitted"] });
 			}),
 		}));
-		expect(await screen.findByText(/so it can't sort by them, and a search may match a date by its stored/))
+		expect(
+			await screen.findByText(
+				/so it can't sort by them, and a search may match dates and yes\/no values as they are stored/,
+			),
+		)
 			.toBeTruthy();
 		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Key' })).toBeNull();

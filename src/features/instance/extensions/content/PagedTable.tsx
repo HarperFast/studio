@@ -220,8 +220,8 @@ export function PagedTable(
 					)}
 					{!!descriptionError && !described && (
 						<p>
-							Studio couldn't read this table's columns, so it can't sort by them, and a search may match a date by its
-							stored number instead of the date shown. {describeReadError(descriptionError)}
+							Studio couldn't read this table's columns, so it can't sort by them, and a search may match dates and
+							yes/no values as they are stored, not as they are shown. {describeReadError(descriptionError)}
 						</p>
 					)}
 					<div role="status" className="grid gap-1">
@@ -280,7 +280,8 @@ export function PagedTable(
 						pageIndex={pageIndex}
 						pageSize={pageSize}
 						uncountedPage={{
-							...(!rows.isPlaceholderData && {
+							// Unknown while a search is repeated, so that turning the page doesn't start another beside it.
+							...(!rows.isPlaceholderData && !(search && rows.isFetching) && {
 								rowCount: rows.data?.records.length,
 								hasNextPage: rows.data?.hasNextPage,
 							}),
