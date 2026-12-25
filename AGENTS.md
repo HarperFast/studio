@@ -959,6 +959,10 @@ file to match. Queries keep the default and wait for the connection.
   and the write goes out on reconnect after all. Send the read itself, as `currentSecretsPublicKey` does,
   or cancel the query and fetch it with `networkMode: 'always'`, which stays on the query until a mounted reader
   next sets its options.
+- **Sign Out is the one mutation that waits** (`networkMode: 'online'` in
+  [`useLogoutMutation`](src/features/auth/hooks/useLogout.ts)). It forgets every sign-in before telling the servers, so
+  run offline it would leave sessions open that Studio can no longer end. Any other mutation that clears
+  sign-ins or saved state before its request needs the same.
 - Local Studio opened on Harper's own computer is never offline
   ([`installLocalStudioOnline`](src/lib/installLocalStudioOnline.ts)).
 

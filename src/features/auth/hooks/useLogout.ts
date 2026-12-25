@@ -20,6 +20,9 @@ export function useLogoutMutation() {
 	const instanceClient = useInstanceClient();
 	return useMutation({
 		mutationFn: () => onLogoutSubmit({ instanceClient }),
+		// Unlike every other mutation, waits for the connection: it forgets each sign-in before telling its server, and
+		// one forgotten offline leaves a session open that Studio can no longer end.
+		networkMode: 'online',
 		onSuccess: logoutOnSuccess,
 	});
 }
