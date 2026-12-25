@@ -1,8 +1,12 @@
+import { errorHandler } from '@/react-query/queryClient';
+import { AxiosError } from 'axios';
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SecretsOperationError } from '../api/instance/secrets/secrets';
 import { beforeSend } from './beforeSend';
 import { DatadogErrorEvent } from './shouldKeepEvent';
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 /**
  * Runs `beforeSend` inside the installed SDK's own error collection and assembly, because which of
@@ -12,28 +16,59 @@ import { DatadogErrorEvent } from './shouldKeepEvent';
  */
 const sdkRequire = createRequire(createRequire(import.meta.url).resolve('@datadog/browser-rum'));
 const rumCore = (path: string) => sdkRequire(`@datadog/browser-rum-core/cjs/domain/${path}`);
+const { BufferedDataType, initConsoleObservable } = createRequire(
+	sdkRequire.resolve('@datadog/browser-rum-core'),
+)('@datadog/browser-core');
 
 interface SentEvent extends DatadogErrorEvent {
 	error: { message: string; causes?: { message: string; stack?: string }[] };
 }
 
-function sent(error: Error, hook: (event: SentEvent) => boolean) {
+function assemble(hook: (event: SentEvent) => boolean) {
 	const { LifeCycle, LifeCycleEventType } = rumCore('lifeCycle.js');
 	const lifeCycle = new LifeCycle();
 	const events: SentEvent[] = [];
+	const hooks = rumCore('hooks.js').createHooks();
+	// Every real event has one, from the SDK's global context; without it, assembly throws on a console error.
+	hooks.assembleEventDefaults.register(() => ({ context: {} }));
 	lifeCycle.subscribe(LifeCycleEventType.RUM_EVENT_COLLECTED, (event: SentEvent) => events.push(event));
 	rumCore('assembly.js').startRumAssembly(
 		{ beforeSend: hook },
 		lifeCycle,
-		rumCore('hooks.js').createHooks(),
+		hooks,
 		() => {},
 		100,
 	);
+	return { lifeCycle, events };
+}
+
+function sent(error: Error, hook: (event: SentEvent) => boolean) {
+	const { lifeCycle, events } = assemble(hook);
 	rumCore('error/errorCollection.js').doStartErrorCollection(lifeCycle).addError({
 		error,
 		context: {},
 		startClocks: { relative: 0, timeStamp: Date.now() },
 	});
+	return events;
+}
+
+function sentFromConsole(run: () => void) {
+	const { lifeCycle, events } = assemble(beforeSend);
+	const silenced = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+	let console$: { unsubscribe: () => void } | undefined;
+	try {
+		rumCore('error/errorCollection.js').startErrorCollection(lifeCycle, {
+			subscribe: (notify: (entry: unknown) => void) => {
+				console$ = initConsoleObservable(['error']).subscribe((data: unknown) =>
+					notify({ type: BufferedDataType.CONSOLE, data })
+				);
+			},
+		});
+		run();
+	} finally {
+		console$?.unsubscribe();
+		silenced.mockRestore();
+	}
 	return events;
 }
 
@@ -78,6 +113,23 @@ describe('beforeSend in the RUM SDK pipeline', () => {
 		});
 		expect(events[0].error.message).toBe('rewritten');
 		expect(events[0].error.causes?.[0].message).toBe('Failed to clone acme-corp/billing');
+	});
+
+	it('sends nothing for an unanswered request, logged by React Query or caught by an error boundary', () => {
+		const unanswered = withStudioStack(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
+		expect(sentFromConsole(() => errorHandler(unanswered))).toEqual([]);
+		expect(sent(unanswered, beforeSend)).toEqual([]);
+	});
+
+	it('sends a request Harper answered with an error, under the name and message the filter reads', () => {
+		const refused = withStudioStack(new AxiosError('Request failed with status code 503', AxiosError.ERR_BAD_RESPONSE));
+		const events = sentFromConsole(() => errorHandler(refused));
+		expect(events).toHaveLength(1);
+		expect(events[0].error).toMatchObject({
+			type: 'AxiosError',
+			source: 'console',
+			message: 'AxiosError: Request failed with status code 503',
+		});
 	});
 
 	it('withholds a failed secrets operation by the type the SDK reads off the thrown class', () => {

@@ -50,7 +50,7 @@ describe('beforeSend', () => {
 		expect(event.error?.resource?.url).toBe('https://api.github.com/<redacted>');
 	});
 
-	// The endpoint is the whole point of a kept 5xx/network error, and it is Harper's own host.
+	// The endpoint is the whole point of a kept 5xx, and it is Harper's own host.
 	it('leaves an instance operation endpoint in the resource URL intact', () => {
 		const event = errorEvent({
 			message: 'Request failed with status code 403',
