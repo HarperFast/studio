@@ -1,6 +1,6 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { SearchStreamError } from '@/integrations/api/instance/database/searchStreamError';
-import { reportUnlessOffline } from '@/integrations/api/offlineError';
+import { OfflineError, reportUnlessOffline } from '@/integrations/api/offlineError';
 import { describeError } from '@/react-query/queryClient';
 import { isAxiosError } from 'axios';
 import { TriangleAlertIcon } from 'lucide-react';
@@ -34,11 +34,13 @@ export function reportSearchFailure(error: unknown): void {
 
 /** Harper's own words for a failed search, shown inline: in a tester that is the answer. */
 export function SearchFailureAlert({ error }: { error: unknown }) {
+	const { title, description, message } = describeError(error);
+	const offline = error instanceof OfflineError;
 	return (
 		<Alert variant="destructive">
 			<TriangleAlertIcon />
-			<AlertTitle>{FAILURE_TITLE[failureKind(error)]}</AlertTitle>
-			<AlertDescription>{describeError(error).message}</AlertDescription>
+			<AlertTitle>{offline ? title : FAILURE_TITLE[failureKind(error)]}</AlertTitle>
+			<AlertDescription>{offline ? description : message}</AlertDescription>
 		</Alert>
 	);
 }

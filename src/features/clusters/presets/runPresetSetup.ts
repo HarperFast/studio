@@ -217,7 +217,6 @@ async function runOnce({ preset, onStep, signal, ...args }: RunArgs): Promise<vo
 			if (error instanceof SSEInconclusiveError || isUnansweredWrite(error)) {
 				// No verdict: the `unconfirmed` mark stays.
 			} else if (error instanceof OfflineError || refusedBeforeStarting(error)) {
-				// Back to what an earlier attempt left, which this one didn't change.
 				if (mark) {
 					markDeploy(args.entityId, project, mark);
 				} else {

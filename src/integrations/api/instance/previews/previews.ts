@@ -122,7 +122,7 @@ export interface EnablePreviewsResponse extends PreviewPolicy {
 
 /**
  * Each of these panels renders its failure beside what failed, so the global toast would repeat it. A 4xx is Harper's
- * answer to this request, such as enable's 409; anything else still has to reach RUM, which only `console.error` does.
+ * answer to this request, such as enable's 409; anything else still has to reach RUM.
  */
 const panelMutationOptions = {
 	meta: { skipGlobalErrorToast: true },

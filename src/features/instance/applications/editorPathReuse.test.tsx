@@ -1760,6 +1760,26 @@ describe('a New File clicked while offline', () => {
 });
 
 describe('a New File asking whether to overwrite', () => {
+	it('sends nothing once confirmed if the instance was signed out of meanwhile', async () => {
+		let answer!: (confirmed: boolean) => void;
+		vi.mocked(confirmOverwrite).mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
+		fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'x.js' } });
+		fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		await waitFor(() => expect(answer).toBeDefined());
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await act(async () => answer(true));
+
+		await waitFor(() =>
+			expect(queryClient.getMutationCache().getAll().map(mutation => mutation.state.status)).toEqual(['error'])
+		);
+		expect(writesOf('app/lib/x.js')).toEqual([]);
+	});
+
 	it('sends nothing once confirmed if its dialog closed on lost write access meanwhile', async () => {
 		let answer!: (confirmed: boolean) => void;
 		vi.mocked(confirmOverwrite).mockImplementationOnce(() =>

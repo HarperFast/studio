@@ -318,7 +318,7 @@ export async function setUpCiDeploy(
 
 /**
  * The panel renders every failure beside the form, so the global toast would repeat it. Refusals and 4xx answers are
- * expected; the rest still has to reach RUM, which only `console.error` does (AGENTS.md, "Dropping `errorHandler`").
+ * expected; the rest still has to reach RUM (AGENTS.md, "Dropping `errorHandler`").
  */
 export function useSetUpCiDeploy() {
 	return useMutation({

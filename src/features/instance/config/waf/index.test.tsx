@@ -4,7 +4,8 @@
 import { ConfigWafIndex } from '@/features/instance/config/waf';
 import { type WafRule, WafRuleChangedError, type WafRuleList } from '@/integrations/api/instance/waf/waf';
 import { OfflineError } from '@/integrations/api/offlineError';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { defaultOptions } from '@/react-query/queryClient';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -104,7 +105,7 @@ function card(id: string) {
 }
 
 function renderPage() {
-	const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+	const queryClient = new QueryClient({ defaultOptions });
 	return render(<ConfigWafIndex />, {
 		wrapper: ({ children }: { children: ReactNode }) => (
 			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -279,17 +280,25 @@ describe('ConfigWafIndex', () => {
 			fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Renamed' } });
 			fireEvent.click(screen.getByRole('button', { name: /Save Rule/ }));
 		}],
-	])('leaves a card usable after a %s tried offline, whose read waits for the connection', async (_write, write) => {
-		state.list = { available: true, rules: [starterRule({ id: 'a' })] };
-		heldRefetch({ data: state.list });
-		renderPage();
-		write();
-		await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+	])(
+		'leaves a card usable after its %s fails with the connection gone, when the re-read has to wait',
+		async (_write, write) => {
+			state.list = { available: true, rules: [starterRule({ id: 'a' })] };
+			heldRefetch({ data: state.list });
+			renderPage();
+			onlineManager.setOnline(false);
+			try {
+				write();
+				await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+			} finally {
+				onlineManager.setOnline(true);
+			}
 
-		const buttons = document.querySelectorAll<HTMLButtonElement>('li[aria-label="Firewall rule a"] button');
-		expect(buttons.length).toBeGreaterThan(0);
-		expect([...buttons].map((button) => button.disabled)).not.toContain(true);
-	});
+			const buttons = document.querySelectorAll<HTMLButtonElement>('li[aria-label="Firewall rule a"] button');
+			expect(buttons.length).toBeGreaterThan(0);
+			expect([...buttons].map((button) => button.disabled)).not.toContain(true);
+		},
+	);
 
 	it('lets toggles on two rules overlap, each reporting its own result', async () => {
 		state.list = { available: true, rules: [starterRule({ id: 'a' }), starterRule({ id: 'b' })] };

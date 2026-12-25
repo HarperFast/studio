@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { nativeSelectStub } from '@/components/ui/__tests__/nativeSelectStub';
 import { FullTextIndexDescription } from '@/integrations/api/api.patch';
+import { OFFLINE_ADVICE, OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
 import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -347,6 +348,15 @@ describe('FullTextSearchDialog edges', () => {
 		await search('trail');
 		expect(await screen.findByText('The search got no answer')).toBeTruthy();
 		expect(screen.queryByText('Harper refused the search')).toBeNull();
+	});
+
+	it('says a search tried offline is offline, once', async () => {
+		server.answer = () => {
+			throw new OfflineError(undefined);
+		};
+		renderDialog();
+		await search('trail');
+		expect((await screen.findByRole('alert')).textContent).toBe(OFFLINE_TITLE + OFFLINE_ADVICE);
 	});
 
 	it('keeps the last checked source checked, since searching nothing isn’t a search', () => {

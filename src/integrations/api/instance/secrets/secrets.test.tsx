@@ -203,7 +203,6 @@ describe('useSetSecret', () => {
 		expect(decodeEnvelope(setCall![1].envelope).kid).toBe(key.fingerprint);
 	});
 
-	// The page reads the key too, and offline that read waits. A save that joined it would be sent on reconnect.
 	it('fails a save made offline at once, even while the page is still waiting to read the key', async () => {
 		const { post, wrapper, params } = harness();
 		const offline = new OfflineError(undefined);
@@ -241,7 +240,6 @@ describe('useSetSecret', () => {
 
 		const keyFetches = post.mock.calls.filter(([, body]) => body.operation === 'get_secrets_public_key');
 		expect(keyFetches).toHaveLength(1);
-		// And the read filled the query's own cache entry.
 		await waitFor(() => expect(queryClient.getQueryData(secretsPublicKeyQueryOptions(params).queryKey)).toBeTruthy());
 	});
 });

@@ -570,6 +570,18 @@ describe('while the browser is offline', () => {
 		queryClient.unmount();
 	});
 
+	it.each([
+		['shows its own failure', { reportsOwnFailure: true }],
+		['is a search nobody is watching', { inlineSearchError: true }],
+	])('keeps a read that %s out of RUM', (_which, meta) => {
+		const query = { queryKey: ['any'], meta, getObserversCount: () => 0 };
+
+		queryErrorHandler(offline, query as unknown as Parameters<typeof queryErrorHandler>[1]);
+
+		expect(console.error).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
 	it('gives a form one sentence, and tells a mutation’s caller not to add a "failed" toast of its own', () => {
 		expect(describeError(offline).message).toBe(OFFLINE_MESSAGE);
 		expect(shouldToastOwnFailure(offline)).toBe(false);

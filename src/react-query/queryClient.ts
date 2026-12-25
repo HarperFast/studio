@@ -236,7 +236,7 @@ export const queryErrorHandler: NonNullable<QueryCache['config']['onError']> = (
 		return;
 	}
 	if (query.meta?.reportsOwnFailure) {
-		console.error(error);
+		reportUnlessOffline(error);
 		return;
 	}
 	if (isClaimedByRoute(query)) {
@@ -247,7 +247,7 @@ export const queryErrorHandler: NonNullable<QueryCache['config']['onError']> = (
 		return;
 	}
 	if (query.meta?.inlineSearchError && query.getObserversCount() === 0) {
-		console.error(error);
+		reportUnlessOffline(error);
 		return;
 	}
 	errorHandler(error);

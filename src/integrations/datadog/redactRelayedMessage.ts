@@ -54,7 +54,7 @@ export function redactRelayedMessage(type: string | undefined, message: string) 
  * Removed as one span rather than by keeping the lines that look like frames, because server text
  * can be shaped like a frame: a customer pastes `  at x @ https://…` into the import field and
  * Harper interpolates it. The SDK prefixes the error's name on the handled path
- * (`console.error(rawErr)`, `src/react-query/queryClient.ts`) but not on the unhandled one, so
+ * (`errorHandler`, `src/react-query/queryClient.ts`) but not on the unhandled one, so
  * either header is accepted; an unrecognised shape goes whole, losing Studio's frames with it.
  */
 export function redactRelayedStack(type: string | undefined, message: string, stack: string) {

@@ -129,6 +129,25 @@ describe('saveAppJobs beside the Applications editor', () => {
 		expect(writes(post)).toEqual([]);
 	});
 
+	it("sends nothing when the instance is signed out of while it waits for another tab's rename", async () => {
+		const locks = new FakeLockManager();
+		vi.stubGlobal('navigator', { locks });
+		const { post, params } = fakeInstance({ files: ['config.yaml'], text: ORIGINAL });
+		const [app] = schedulerApps(tree(['config.yaml']));
+		const endRename = (await startRename(new QueryClient(), 'instance-1', {
+			paths: ['app/config.yaml', 'app/old-config.yaml'],
+		}))!;
+
+		const saving = saveAppJobs(params, { app, baseText: ORIGINAL, change: () => 'x' });
+		const refused = expect(saving).rejects.toThrow('The session ended before app/config.yaml was written.');
+		await vi.waitFor(async () => expect((await locks.query()).pending).toHaveLength(1));
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		endRename();
+
+		await refused;
+		expect(post).not.toHaveBeenCalled();
+	});
+
 	it("checks and writes the file only once another tab's rename of it is done", async () => {
 		const locks = new FakeLockManager();
 		vi.stubGlobal('navigator', { locks });
