@@ -10,6 +10,8 @@ const LOG_PANEL: ResizablePaneOptions = {
 	edge: 'top',
 	/** The page's header and navigation, above the editor. */
 	reserved: 128,
+	/** The editor's toolbar, which has the button that closes the panel, and two lines of the file. */
+	mainMinSize: 80,
 };
 
 export function useResizableLogPanel() {

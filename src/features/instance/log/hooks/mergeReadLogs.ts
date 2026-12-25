@@ -30,7 +30,8 @@ function contentKey(entry: ReadLogItem): string {
 		entry.level,
 		entry.tags ?? [],
 	]);
-	const message = entry.message;
+	// Harper trims the newest line of a read, and no other line of it or of the stream.
+	const message = entry.message?.trim();
 	let messages = identities.get(metadata);
 	if (!messages) { identities.set(metadata, messages = new Map()); }
 	let identity = messages.get(message);

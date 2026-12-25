@@ -2,7 +2,7 @@
 import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { act, renderHook } from '@testing-library/react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ResizablePaneOptions, useResizablePane } from './useResizablePane';
 
 const OPTIONS: ResizablePaneOptions = {
@@ -12,10 +12,11 @@ const OPTIONS: ResizablePaneOptions = {
 	cssVariable: '--test-pane-height',
 	edge: 'top',
 	reserved: 128,
+	mainMinSize: 80,
 };
 
-function renderPane() {
-	const { result } = renderHook(() => useResizablePane(OPTIONS));
+function renderPane(options = OPTIONS) {
+	const { result } = renderHook(() => useResizablePane(options));
 	const node = document.createElement('div');
 	act(() => {
 		result.current.paneRef(node);
@@ -45,8 +46,17 @@ function renderPane() {
 	};
 }
 
+const resizeTo = (height: number) =>
+	act(() => {
+		vi.stubGlobal('innerHeight', height);
+		window.dispatchEvent(new Event('resize'));
+	});
+
 describe('useResizablePane dragged by its top edge', () => {
-	afterEach(() => localStorage.clear());
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		localStorage.clear();
+	});
 
 	it('grows as the edge is dragged up and saves the height on release', () => {
 		const pane = renderPane();
@@ -67,6 +77,27 @@ describe('useResizablePane dragged by its top edge', () => {
 		expect(pane.painted()).toBe('320px');
 		pane.release();
 		expect(pane.result.current.maxSize).toBe(320);
+	});
+
+	it('gives up its minimum rather than the main pane in a short window, and gets its height back', () => {
+		const pane = renderPane();
+		resizeTo(375);
+		expect(pane.painted()).toBe('160px');
+		resizeTo(300);
+		expect(pane.painted()).toBe('92px');
+		resizeTo(240);
+		expect(pane.painted()).toBe('56px');
+		expect(pane.result.current).toMatchObject({ minSize: 56, maxSize: 56 });
+		pane.press('ArrowUp');
+		expect(pane.painted()).toBe('56px');
+		resizeTo(768);
+		expect(pane.painted()).toBe('280px');
+	});
+
+	it('keeps its minimum in any window when the main pane has none, as for the sidebars', () => {
+		const pane = renderPane({ ...OPTIONS, mainMinSize: undefined });
+		resizeTo(240);
+		expect(pane.painted()).toBe('160px');
 	});
 
 	it('resizes with the Up and Down arrows, and leaves Left and Right alone', () => {

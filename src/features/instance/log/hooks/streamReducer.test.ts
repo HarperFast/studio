@@ -7,6 +7,17 @@ function entry(message: string, timestamp: string): ReadLogItem {
 }
 
 describe('streamReducer', () => {
+	it('drops the entries once a read supersedes a tail that ended, and leaves a running one alone', () => {
+		const running = streamReducer(INITIAL_STREAM_STATE, {
+			kind: 'append',
+			entries: [entry('a', '2026-07-08T00:00:01.000Z')],
+			cap: 10,
+		});
+		expect(streamReducer(running, { kind: 'superseded' })).toBe(running);
+		const ended = streamReducer(running, { kind: 'fellBack' });
+		expect(streamReducer(ended, { kind: 'superseded' })).toEqual({ entries: [], fellBack: true });
+	});
+
 	it('append accumulates entries under the cap', () => {
 		const a = entry('a', '2026-07-08T00:00:01.000Z');
 		const b = entry('b', '2026-07-08T00:00:02.000Z');

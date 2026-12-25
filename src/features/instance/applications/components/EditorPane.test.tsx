@@ -11,6 +11,7 @@ import { EditorPane } from './EditorPane';
 const state = vi.hoisted(() => ({
 	canReadLog: true,
 	openedPath: 'orders/resources.js' as string | undefined,
+	entityId: 'entity-1',
 	entityType: 'instance' as 'cluster' | 'instance',
 	direct: true,
 	post: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock('@/features/instance/applications/hooks/useEditorView', () => ({
 }));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => ({
-		entityId: 'entity-1',
+		entityId: state.entityId,
 		entityType: state.entityType,
 		instanceClient: { post: state.post },
 	}),
@@ -87,6 +88,7 @@ beforeEach(() => {
 	Object.assign(state, {
 		canReadLog: true,
 		openedPath: 'orders/resources.js',
+		entityId: 'entity-1',
 		entityType: 'instance',
 		direct: true,
 	});
@@ -99,6 +101,7 @@ afterEach(() => {
 	cleanup();
 	client.clear();
 	vi.useRealTimers();
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
 
@@ -123,14 +126,26 @@ describe('EditorPane log panel', () => {
 		const signal: AbortSignal = state.stream.mock.lastCall![0].signal;
 		expect(signal.aborted).toBe(false);
 
+		const logsButton = screen.getByRole('button', { name: 'Logs' });
+		const focus = vi.spyOn(logsButton, 'focus');
 		fireEvent.click(screen.getByRole('button', { name: 'Close logs' }));
 		expect(panel()).toBeNull();
-		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Logs' }));
+		expect(document.activeElement).toBe(logsButton);
+		// The button scrolls away with a README, so a plain focus would take the reader back to the top.
+		expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 		expect(signal.aborted).toBe(true);
 		const read = reads().length;
 		await act(() => vi.advanceTimersByTimeAsync(20_000));
 		expect(reads()).toHaveLength(read);
 		expect(editor.className).not.toContain('--app-log-panel-height');
+	});
+
+	it('leaves the editor its toolbar in a very short window', () => {
+		vi.stubGlobal('innerHeight', 300);
+		const { editor } = renderPane();
+		toggle();
+		// 172 of the 300 pixels are below the page's header and navigation.
+		expect(editor.style.getPropertyValue('--app-log-panel-height')).toBe('92px');
 	});
 
 	it('remembers whether it was open', async () => {
@@ -273,18 +288,58 @@ describe('what the log panel covers', () => {
 		expect(screen.getByRole('link', { name: 'Open Logs page' }).getAttribute('href')).toBe('/org-1/clu-1/logs');
 	});
 
-	it('does not reopen an expanded line that a level change took away', async () => {
+	it('lets go of an expanded line from the stream when the level changes, and does not reopen it', async () => {
+		state.post.mockResolvedValue({ data: [] });
 		renderPane();
 		toggle();
+		await screen.findByText(/The log is empty/);
+		act(() => state.stream.mock.lastCall![0].onEntry(line('order 1182 took 2.4 s')));
 		fireEvent.click(await screen.findByRole('button', { name: 'Expand log 1' }));
 		expect(screen.getByLabelText('Full log message').textContent).toBe('order 1182 took 2.4 s');
 		const level = screen.getByRole('combobox', { name: 'Level' });
-		state.post.mockResolvedValue({ data: [] });
 		fireEvent.change(level, { target: { value: 'error' } });
-		await screen.findByText(/The latest lines have nothing at the Error level/);
+		expect(await screen.findByText(/The latest lines have nothing at the Error level/)).toBeTruthy();
+		expect(screen.queryByText('order 1182 took 2.4 s')).toBeNull();
+		expect(screen.queryByText(/may be missing/)).toBeNull();
 		state.post.mockResolvedValue({ data: [line('order 1182 took 2.4 s')] });
 		fireEvent.change(level, { target: { value: 'undefined' } });
 		expect(await screen.findByRole('button', { name: 'Expand log 1' })).toBeTruthy();
+	});
+
+	it("lets go of an expanded line when it moves to another instance's log", async () => {
+		state.post.mockResolvedValue({ data: [] });
+		const { rerender } = renderPane();
+		toggle();
+		await screen.findByText(/The log is empty/);
+		act(() => state.stream.mock.lastCall![0].onEntry(line('from the first instance')));
+		fireEvent.click(await screen.findByRole('button', { name: 'Expand log 1' }));
+		state.entityId = 'entity-2';
+		state.post.mockResolvedValue({ data: [line('from the second instance')] });
+		rerender();
+		expect(await screen.findByText('from the second instance')).toBeTruthy();
+		expect(screen.queryByText('from the first instance')).toBeNull();
+	});
+
+	it('drops the lines of a stream that ended once a later read answers, and not before', async () => {
+		state.post.mockResolvedValue({ data: [] });
+		let end: (error: Error) => void = () => {};
+		state.stream.mockReturnValue(new Promise((_, reject) => end = reject));
+		renderPane();
+		toggle();
+		await screen.findByText(/The log is empty/);
+		act(() => state.stream.mock.lastCall![0].onEntry(line('last words before the restart')));
+		await screen.findByText('last words before the restart');
+
+		state.post.mockRejectedValue(new Error('restarting'));
+		await act(async () => end(new Error('connection closed')));
+		expect(await screen.findByText(/Updates every 5 seconds/)).toBeTruthy();
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(screen.getByText('last words before the restart')).toBeTruthy();
+
+		state.post.mockResolvedValue({ data: [line('back up', { timestamp: '2026-12-24T21:05:00.000Z' })] });
+		await act(() => vi.advanceTimersByTimeAsync(15_000));
+		expect(await screen.findByText('back up')).toBeTruthy();
+		expect(screen.queryByText('last words before the restart')).toBeNull();
 	});
 
 	it('reports a failed read in the panel, not in a toast every 5 seconds, and holds it while the next read runs', async () => {

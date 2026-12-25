@@ -80,7 +80,7 @@ export function EditorPane({ sidebarRef, isResizingSidebar, toggledSidebar, togg
 						pane={logPane}
 						onClose={() => {
 							setKeepLogsOpen(false);
-							logsButtonRef.current?.focus();
+							logsButtonRef.current?.focus({ preventScroll: true });
 						}}
 					/>
 				</div>

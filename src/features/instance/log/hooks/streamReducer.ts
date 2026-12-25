@@ -10,7 +10,8 @@ export type StreamAction =
 	| { kind: 'reset' }
 	| { kind: 'retry' }
 	| { kind: 'append'; entries: ReadLogItem[]; cap: number }
-	| { kind: 'fellBack' };
+	| { kind: 'fellBack' }
+	| { kind: 'superseded' };
 
 export const INITIAL_STREAM_STATE: StreamState = { entries: [], fellBack: false };
 
@@ -39,5 +40,8 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
 		}
 		case 'fellBack':
 			return { ...state, fellBack: true };
+		case 'superseded':
+			// A read has answered since the tail ended, so whatever lies between the two is unknown.
+			return state.fellBack && state.entries.length ? { ...state, entries: [] } : state;
 	}
 }

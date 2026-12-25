@@ -6,9 +6,43 @@ import { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_LOG_FILTERS } from '../logView';
 import { useInstanceLogs, UseInstanceLogsParams } from './useInstanceLogs';
-vi.mock('./useSupportsLogSSE', () => ({ useSupportsLogSSE: () => false }));
-vi.mock('@/integrations/api/instance/status/streamReadLog', () => ({ streamReadLog: vi.fn() }));
-afterEach(cleanup);
+const state = vi.hoisted(() => ({ supportsSSE: false, stream: vi.fn() }));
+vi.mock('./useSupportsLogSSE', () => ({ useSupportsLogSSE: () => state.supportsSSE }));
+vi.mock('@/integrations/api/instance/status/streamReadLog', () => ({ streamReadLog: state.stream }));
+afterEach(() => {
+	cleanup();
+	state.supportsSSE = false;
+});
+
+it("keeps an ended stream's lines for a caller that doesn't read beside it, whose Live switch can resume it", async () => {
+	state.supportsSSE = true;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const streamed: ReadLogItem = {
+		level: 'info',
+		message: 'streamed',
+		node: '',
+		thread: 'main/0',
+		timestamp: '2026-11-19T21:00:00Z',
+		tags: [],
+	};
+	state.stream.mockImplementation(async ({ onEntry }) => onEntry(streamed));
+	const params = {
+		entityId: 'ended',
+		entityType: 'instance',
+		instanceClient: { post: vi.fn().mockResolvedValue({ data: [] }) },
+	} as unknown as UseInstanceLogsParams['params'];
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
+	);
+	const { result } = renderHook(
+		() => useInstanceLogs({ params, live: true, replicated: false, logFilters: DEFAULT_LOG_FILTERS }),
+		{ wrapper },
+	);
+	await waitFor(() => expect(result.current.transport).toBe('polling'));
+	await act(() => result.current.refetch());
+	expect(result.current.logs).toEqual([streamed]);
+	client.clear();
+});
 it('preserves repeat occurrences on initial load and polling without leaking between entities', async () => {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const a: ReadLogItem = {

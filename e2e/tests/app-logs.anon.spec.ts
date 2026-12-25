@@ -14,7 +14,7 @@ function line(message: string, node: string, offset = 0): Line {
 	};
 }
 
-async function openResourcesFile(page: Page, logs: () => Line[]) {
+async function openApplications(page: Page, logs: () => Line[]) {
 	const reads: Record<string, unknown>[] = [];
 	await rememberAppSignIn(page);
 	await page.addInitScript(() => {
@@ -48,9 +48,11 @@ async function openResourcesFile(page: Page, logs: () => Line[]) {
 		get_status: { restartRequired: false },
 		get_components: {
 			name: 'components',
-			entries: [{ name: 'orders', entries: [{ name: 'resources.js', size: 40 }] }],
+			entries: [
+				{ name: 'orders', entries: [{ name: 'resources.js', size: 40 }] },
+				{ name: 'billing', package: 'npm:billing', entries: [{ name: 'README.md', size: 40 }] },
+			],
 		},
-		get_component_file: { message: 'export class Orders extends Resource {}\n', size: 40 },
 	};
 	await page.route('**/app-logs-operations/**', route => {
 		const body = route.request().postDataJSON();
@@ -58,15 +60,36 @@ async function openResourcesFile(page: Page, logs: () => Line[]) {
 			reads.push({ ...body, accept: route.request().headers().accept });
 			return route.fulfill({ json: logs() });
 		}
+		if (body.operation === 'get_component_file') {
+			const message = body.file.endsWith('.md')
+				? Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join('\n\n')
+				: 'export class Orders extends Resource {}\n';
+			return route.fulfill({ json: { message, size: message.length } });
+		}
 		return route.fulfill({ json: operations[body.operation] ?? [] });
 	});
 
 	await page.goto('/#/org-logs/clu-app-logs/apps');
-	const tray = page.locator('#file-explorer-sidebar');
-	await tray.locator('.rct-tree-item-li', { hasText: 'orders' }).locator('.rct-tree-item-arrow').click();
-	await tray.getByText('resources.js', { exact: true }).click();
-	await expect(page.locator('.monaco-editor .view-line').first()).toBeVisible({ timeout: 40_000 });
 	return { reads, panel: page.getByRole('region', { name: 'Logs', exact: true }) };
+}
+
+const tray = (page: Page) => page.locator('#file-explorer-sidebar');
+
+async function openResourcesFile(page: Page, logs: () => Line[]) {
+	const opened = await openApplications(page, logs);
+	await tray(page).locator('.rct-tree-item-li', { hasText: 'orders' }).locator('.rct-tree-item-arrow').click();
+	await tray(page).getByText('resources.js', { exact: true }).click();
+	await expect(page.locator('.monaco-editor .view-line').first()).toBeVisible({ timeout: 40_000 });
+	return opened;
+}
+
+async function openImportedApplication(page: Page) {
+	const opened = await openApplications(page, () => []);
+	await tray(page).locator('.rct-tree-item-li', { hasText: 'Imported Applications' }).locator('.rct-tree-item-arrow')
+		.click();
+	await tray(page).getByText('billing', { exact: true }).click();
+	await expect(page.getByText('Paragraph 0', { exact: true })).toBeVisible({ timeout: 40_000 });
+	return opened;
 }
 
 const toggle = (page: Page) => page.getByRole('button', { name: 'Logs', exact: true });
@@ -115,4 +138,82 @@ test('an expanded line fits a phone', async ({ page }) => {
 	const box = (await panel.getByLabel('Full log message').boundingBox())!;
 	expect(box.x).toBeGreaterThanOrEqual(0);
 	expect(box.x + box.width).toBeLessThanOrEqual(375);
+});
+
+test("an imported application's menus all show beside the Logs button", async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('ApplicationsSidebarWidth', '320'));
+	await openImportedApplication(page);
+	for (const width of [880, 960, 1024]) {
+		await page.setViewportSize({ width, height: 900 });
+		const menu = (await page.getByRole('button', { name: 'Application', exact: true }).boundingBox())!;
+		const logs = (await toggle(page).boundingBox())!;
+		expect(menu.x + menu.width).toBeLessThanOrEqual(logs.x + 1);
+	}
+});
+
+test('the focus outline on the menus is not cut off', async ({ page }) => {
+	await openImportedApplication(page);
+	for (const name of ['Directory', 'Application']) {
+		await page.getByRole('button', { name, exact: true }).focus();
+		await page.keyboard.press('Shift+Tab');
+		await page.keyboard.press('Tab');
+		const cut = await page.getByRole('button', { name, exact: true }).evaluate(button => {
+			const { boxShadow, outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(button);
+			const reach = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+			const clip = button.parentElement!.getBoundingClientRect();
+			const box = button.getBoundingClientRect();
+			return outlineStyle === 'none' || !boxShadow.includes('inset') || box.top - reach < clip.top
+				|| box.right + reach > clip.right
+				|| box.bottom + reach > clip.bottom || box.left - reach < clip.left;
+		});
+		expect(cut).toBe(false);
+	}
+});
+
+test('closing the panel leaves a README where it was', async ({ page }) => {
+	const { panel } = await openImportedApplication(page);
+	await toggle(page).click();
+	const content = page.locator('.applications-content');
+	await content.evaluate(element => element.scrollTo({ top: 600, behavior: 'instant' }));
+	await panel.getByRole('button', { name: 'Close logs' }).click();
+	await expect(panel).toHaveCount(0);
+	expect(await content.evaluate(element => element.scrollTop)).toBe(600);
+	await expect(toggle(page)).toBeFocused();
+});
+
+test('a very short window keeps the editor, and the way to close the panel', async ({ page }) => {
+	const { panel } = await openResourcesFile(page, () => [line('order 1182 took 2.4 s', 'node-a')]);
+	await toggle(page).click();
+	await page.setViewportSize({ width: 1000, height: 240 });
+	const navigation = (await page.locator('.studio-subnav').boundingBox())!;
+	const editor = (await page.locator('.applications-content').boundingBox())!;
+	const close = (await panel.getByRole('button', { name: 'Close logs' }).boundingBox())!;
+	expect(editor.height).toBeGreaterThanOrEqual(50);
+	expect(close.y).toBeGreaterThanOrEqual(navigation.y + navigation.height);
+	expect(close.y + close.height).toBeLessThanOrEqual(240);
+	await toggle(page).click({ timeout: 3000 });
+	await expect(panel).toHaveCount(0);
+	await toggle(page).click({ timeout: 3000 });
+	await expect(panel).toBeVisible();
+	await page.setViewportSize({ width: 1000, height: 900 });
+	expect((await panel.boundingBox())!.height).toBe(280);
+});
+
+test('the missing-lines notice stays off the newest line, oldest first', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('LogsOrderReversed', 'true'));
+	const batch = (name: string, start: number) =>
+		Array.from({ length: 100 }, (_, index) => line(`${name} ${index}`, 'node-a', start - index * 10));
+	let logs = batch('earlier', -10_000);
+	const { panel } = await openResourcesFile(page, () => logs);
+	await toggle(page).click();
+	await panel.getByRole('button', { name: 'Expand log 100', exact: true }).click();
+	logs = batch('later', 0);
+	const notice = panel.getByText('Some lines before the latest may be missing.');
+	await expect(notice).toBeVisible();
+	await panel.getByRole('button', { name: 'Jump to latest' }).click();
+	await expect(panel.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
+	await expect(notice).toBeVisible();
+	const newest = (await panel.getByText('later 0', { exact: true }).boundingBox())!;
+	const box = (await notice.boundingBox())!;
+	expect(box.y + box.height <= newest.y || box.y >= newest.y + newest.height).toBe(true);
 });

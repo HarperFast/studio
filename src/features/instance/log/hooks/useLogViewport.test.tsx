@@ -56,6 +56,29 @@ it('keeps expanded records through buffer eviction and Jump until they are close
 	expect(result.current.logs).toEqual([latest]);
 	expect(result.current.skipsEntries).toBe(false);
 });
+it("doesn't take the line Harper adds for a node that never answered for a skipped one", () => {
+	const real = entry('real');
+	const older = { ...entry('older'), timestamp: '2026-11-20T11:59:00Z' };
+	// Harper stamps it afresh on every read, and gives it no thread.
+	const failure = (second: number) => ({
+		...entry('Error retrieving logs: timeout'),
+		thread: undefined as unknown as string,
+		timestamp: `2026-11-20T12:00:0${second}Z`,
+	});
+	const first = failure(1);
+	const { result, rerender } = renderHook(props => useLogViewport({ ...defaults, ...props }), {
+		initialProps: { incoming: [first, real, older], expandedKeys: new Set([logKey(first)]) },
+	});
+	act(() => result.current.onInspect());
+	rerender({ incoming: [failure(2), real], expandedKeys: new Set([logKey(first)]) });
+	expect(result.current.logs).toHaveLength(4);
+	expect(result.current.skipsEntries).toBe(false);
+	act(() => result.current.jumpToLatest());
+	expect(result.current.logs).toHaveLength(3);
+	expect(result.current.skipsEntries).toBe(false);
+	rerender({ incoming: [failure(3), entry('later')], expandedKeys: new Set([logKey(real)]) });
+	expect(result.current.skipsEntries).toBe(true);
+});
 it('releases retained data on query and facet changes', () => {
 	const original = entry('old');
 	const other = { ...entry('other'), node: 'node-b' };

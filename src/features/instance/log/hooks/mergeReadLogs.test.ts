@@ -56,6 +56,16 @@ describe('mergeReadLogs', () => {
 	});
 });
 
+it("matches Harper's trimmed copy of the newest line with the stream's, whose text is the one kept", () => {
+	const streamed = entry('  retrying\n', '2026-07-07T00:00:01.000Z');
+	const trimmed = { ...streamed, message: 'retrying' };
+	const [only, ...rest] = mergeReadLogs([trimmed], [streamed], 100);
+	expect(rest).toEqual([]);
+	expect(only.message).toBe('  retrying\n');
+	expect(logKey(trimmed)).toBe(logKey(only));
+	expect(mergeReadLogs([streamed], [], 100)[0]).toBe(streamed);
+});
+
 it('preserves repeated emissions and tags while reconciling source overlap', () => {
 	const a = entry('repeat', '2026-07-07T00:00:01.000Z');
 	const snapshot = [a, { ...a }, { ...a, tags: ['different'] }];

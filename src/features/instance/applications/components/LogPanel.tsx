@@ -127,7 +127,13 @@ export function LogPanel({ id, pane, onClose }: {
 					emptyMessage={emptyMessage}
 				/>
 				{(view.away || view.skipsEntries) && (
-					<div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-1 px-4">
+					<div
+						className={cn(
+							'pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-1 px-4',
+							// At the end of an oldest-first list, nothing can be scrolled out from under the bottom.
+							reversed && !view.away ? 'top-12' : 'bottom-3',
+						)}
+					>
 						{view.skipsEntries && (
 							<p className="rounded-md border border-border bg-card px-2 py-0.5 text-xs text-muted-foreground">
 								Some lines before the latest may be missing.

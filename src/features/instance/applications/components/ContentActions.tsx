@@ -200,8 +200,9 @@ export function ContentActions({
 			</Button>
 
 			{openedEntry && openedEntry?.path !== newApplication && (
-				// Where the menus are wider than the pane they scroll, so Logs stays in reach beside them.
-				<div className="flex min-w-0 overflow-x-auto [scrollbar-width:none]">
+				// Where the menus are wider than the pane they scroll, so Logs stays in reach beside them. That clips
+				// whatever is drawn outside a button, so their focus ring is drawn inside.
+				<div className="flex min-w-0 overflow-x-auto [scrollbar-width:none] [&_button]:ring-inset [&_button]:-outline-offset-1">
 					<Button
 						type="button"
 						variant="ghost"
@@ -228,9 +229,9 @@ export function ContentActions({
 					{openedEntry.package && (
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button variant="ghost" type="button" className="cursor-help">
+								<Button variant="ghost" type="button" className="cursor-help lg:min-w-14">
 									<LockIcon width={16} height={16} />
-									<span className="hidden md:inline-block">Imported applications are read-only</span>
+									<span className="truncate max-lg:sr-only">Imported applications are read-only</span>
 								</Button>
 							</TooltipTrigger>
 							<TooltipContent>

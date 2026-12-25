@@ -1,6 +1,6 @@
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import type { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 const KEYBOARD_STEP = 10;
 
@@ -29,6 +29,8 @@ export interface ResizablePaneOptions {
 	edge: keyof typeof EDGES;
 	/** Viewport the pane doesn't share with the main pane, so the main pane's half doesn't count it. */
 	reserved?: number;
+	/** What the main pane keeps: `minSize` gives way to it, down to an even split where there isn't room for both. */
+	mainMinSize?: number;
 }
 
 interface Gesture {
@@ -66,7 +68,7 @@ export function clampPaneSize(
  * can't lose the user's preference.
  */
 export function useResizablePane(
-	{ storageKey, defaultSize, minSize, cssVariable, edge, reserved = 0 }: ResizablePaneOptions,
+	{ storageKey, defaultSize, minSize, cssVariable, edge, reserved = 0, mainMinSize }: ResizablePaneOptions,
 ) {
 	const { position, viewport, growKey, shrinkKey } = EDGES[edge];
 	const [persistedSize, setPersistedSize] = useLocalStorage(storageKey, defaultSize);
@@ -75,11 +77,15 @@ export function useResizablePane(
 		persistedSizeRef.current = persistedSize;
 	}, [persistedSize]);
 
-	const bounds = useMemo(() => ({ minSize, defaultSize }), [minSize, defaultSize]);
-	const clamp = useCallback(
-		(value: number) => clampPaneSize(value, viewport() - reserved, bounds),
-		[viewport, reserved, bounds],
-	);
+	const measure = useCallback(() => {
+		const available = Math.max(0, viewport() - reserved);
+		const spare = mainMinSize === undefined ? minSize : Math.max(Math.floor(available / 2), available - mainMinSize);
+		return { available, minSize: Math.min(minSize, spare) };
+	}, [viewport, reserved, mainMinSize, minSize]);
+	const clamp = useCallback((value: number) => {
+		const { available, minSize } = measure();
+		return clampPaneSize(value, available, { minSize, defaultSize });
+	}, [measure, defaultSize]);
 
 	const [size, setSize] = useState(() => clamp(persistedSize));
 	const sizeRef = useRef(size);
@@ -224,10 +230,11 @@ export function useResizablePane(
 		}
 	}, [growKey, shrinkKey, clamp, showSize, setPersistedSize]);
 
+	const limits = measure();
 	return {
 		size,
-		minSize,
-		maxSize: maxPaneSize(minSize, viewport() - reserved),
+		minSize: limits.minSize,
+		maxSize: maxPaneSize(limits.minSize, limits.available),
 		isResizing,
 		paneRef,
 		startResizing,
