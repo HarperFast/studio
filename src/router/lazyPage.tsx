@@ -2,12 +2,7 @@ import { Loading } from '@/components/Loading';
 import { withoutStaleDeployReload } from '@/lib/installStaleDeployReload';
 import { lazyRouteComponent } from '@tanstack/react-router';
 
-interface PreloadableComponent {
-	/** Fetches the page's code. The router clears it once the code has arrived. */
-	preload?: () => Promise<unknown> | undefined;
-}
-
-const lazyPages: PreloadableComponent[] = [];
+const lazyPages: (() => Promise<unknown>)[] = [];
 
 function PageLoading() {
 	return <Loading className="flex flex-col items-center justify-center py-24" />;
@@ -24,34 +19,28 @@ export function lazyPage<T extends Record<string, any>, K extends keyof T>(
 	importer: () => Promise<T>,
 	exportName: K,
 ) {
-	const component = lazyRouteComponent(importer, exportName);
-	lazyPages.push(component);
-	return { component, pendingComponent: PageLoading };
+	// Hovering a link loads its page too, and must not reload Studio under whoever is typing in it.
+	const load = () => withoutStaleDeployReload(importer);
+	lazyPages.push(load);
+	return { component: lazyRouteComponent(load, exportName), pendingComponent: PageLoading };
 }
 
 /**
- * Fetches the code of every lazy page in the background, one page at a time, so the next click doesn't wait for it.
- * Waits for the first screen's images, which would otherwise share the connection with it. Stops at the first page
- * that can't be fetched: opening a page tries again.
+ * Loads every lazy page's code, one page at a time, so the next click doesn't wait for it. Each page gives way while
+ * `appIsLoading`. Stops at the first failure: opening a page tries again.
  */
-export async function loadLazyPagesInBackground(pages: readonly PreloadableComponent[] = lazyPages): Promise<void> {
-	await Promise.allSettled([...document.images].map((image) => image.decode()));
-	for (const page of pages) {
-		await browserIsIdle();
-		await withoutStaleDeployReload(async () => page.preload?.());
-		if (page.preload) {
+export async function loadLazyPagesInBackground(
+	appIsLoading: () => boolean,
+	pages: readonly (() => Promise<unknown>)[] = lazyPages,
+): Promise<void> {
+	for (const load of pages) {
+		do {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		} while (appIsLoading());
+		try {
+			await load();
+		} catch {
 			return;
 		}
 	}
-}
-
-function browserIsIdle(): Promise<void> {
-	return new Promise((resolve) => {
-		// Safari has no requestIdleCallback.
-		if (typeof requestIdleCallback === 'function') {
-			requestIdleCallback(() => resolve());
-		} else {
-			setTimeout(resolve, 200);
-		}
-	});
 }

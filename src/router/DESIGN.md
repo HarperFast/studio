@@ -41,6 +41,16 @@
   Every loader today reads the same registration-info query. A caller that catches the rejection
   instead of letting it reach the route also takes on reporting it.
 
+# Router — loading a page's code
+
+- **Only opening a page may reload Studio over its missing code.** A deploy replaces every hashed file, so a tab from
+  before it can't load a page it hasn't fetched yet, and a reload is the fix. But a hover and the background load ask
+  for that code too, while someone may be typing. So [`lazyPage`](lazyPage.tsx) keeps its failures from the
+  `vite:preloadError` listener, and `loadPageCodeOnNavigate` in [`useNewRouter.ts`](useNewRouter.ts) reports the one
+  that stops a navigation. A plain `lazyRouteComponent` still reloads on a hover.
+- **A `lazyPage` is loaded in the background on every visit, so nothing that imports Monaco may be one.** Applications
+  and APIs stay on `lazyRouteComponent` and `.lazy()`, which load when opened.
+
 # Router — routes other systems link to
 
 - **A route in [`stableRoutes.ts`](stableRoutes.ts) is a public URL, not an implementation detail.**

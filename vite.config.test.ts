@@ -23,7 +23,7 @@ function chunkOutput() {
 
 const inRepo = (file: string) => path.resolve(__dirname, file);
 
-/** The chunk `file` is built into, given whether Studio's first screen imports it; undefined leaves it to the bundler. */
+/** Undefined leaves the file to the bundler. */
 function chunkOf(file: string, { firstScreen }: { firstScreen: boolean }): string | undefined {
 	const id = inRepo(file);
 	const nameFor = ({ name, tags, test }: ChunkGroup) => {

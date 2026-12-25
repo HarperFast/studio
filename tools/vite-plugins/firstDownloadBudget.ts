@@ -6,7 +6,7 @@ type Bundle = Record<
 	Pick<Rolldown.OutputChunk, 'type' | 'fileName' | 'code' | 'isEntry' | 'imports' | 'modules'> | { type: 'asset' }
 >;
 
-/** The entry chunks and everything they import statically: what a browser downloads before Studio can draw. */
+/** A browser needs every static import before Studio can draw. An `import()` can wait. */
 function firstDownload(bundle: Bundle) {
 	const chunks = new Map(
 		Object.values(bundle).flatMap((output) => output.type === 'chunk' ? [[output.fileName, output] as const] : []),
@@ -32,7 +32,8 @@ function sourceOf(moduleId: string): string {
 	return inSource.split('/').slice(0, -1).slice(0, 4).join('/') || inSource;
 }
 
-const kilobytes = (bytes: number) => `${Math.round(bytes / 1000).toLocaleString('en-US')} kB`;
+const count = (bytes: number) => bytes.toLocaleString('en-US');
+const kilobytes = (bytes: number) => `${count(Math.round(bytes / 1000))} kB`;
 
 export function overBudgetMessage(bundle: Bundle, maxBytes: number): string | undefined {
 	const chunks = firstDownload(bundle);
@@ -49,8 +50,8 @@ export function overBudgetMessage(bundle: Bundle, maxBytes: number): string | un
 	}
 	const largest = [...sizes].sort(([, a], [, b]) => b - a).slice(0, 15);
 	return [
-		`Studio downloads ${kilobytes(bytes)} of JavaScript before it can draw anything, over the budget of ${
-			kilobytes(maxBytes)
+		`Studio downloads ${count(bytes)} bytes of JavaScript before it can draw anything, over the budget of ${
+			count(maxBytes)
 		} (FIRST_DOWNLOAD_BUDGET in vite.config.ts).`,
 		'',
 		'Move what the first screen does not need out of it: `lazyPage` (src/router/lazyPage.tsx) for a page, or '
@@ -61,7 +62,7 @@ export function overBudgetMessage(bundle: Bundle, maxBytes: number): string | un
 	].join('\n');
 }
 
-/** Fails a production build whose first download outgrows `maxBytes` of minified, uncompressed JavaScript (#1405). */
+/** `maxBytes` counts minified, uncompressed JavaScript (#1405). */
 export function firstDownloadBudget(maxBytes: number): Plugin {
 	return {
 		name: 'first-download-budget',

@@ -75,7 +75,7 @@ function resolve(template: StableExternalRoute) {
 	return { leaf, component: route.options.component };
 }
 
-/** The page a `lazyPage` component opens. Once its code is in, calling the component returns the page's element. */
+/** Once a lazy component's code is in, calling it returns its page's element. */
 async function pageBehind(component: unknown) {
 	const lazy = component as { (props: object): ReactElement; preload?: () => Promise<unknown> };
 	await lazy.preload?.();

@@ -42,18 +42,17 @@ interface ReloadState {
 	reload: () => void;
 }
 
-let backgroundLoads = 0;
+const handledFailures = new WeakSet<object>();
 
-/**
- * Runs a load that nobody is waiting for. If its chunk is gone, the page is left alone rather than reloaded under
- * whoever is typing in it; opening what the chunk holds asks for it again, and that failure does reload.
- */
-export async function withoutStaleDeployReload(load: () => Promise<unknown>): Promise<void> {
-	backgroundLoads++;
+/** Runs an import whose failure must not reload the page on its own: the caller decides, with `reportPossibleStaleDeploy`. */
+export async function withoutStaleDeployReload<T>(load: () => Promise<T>): Promise<T> {
 	try {
-		await load();
-	} finally {
-		backgroundLoads--;
+		return await load();
+	} catch (error) {
+		if (error instanceof Error) {
+			handledFailures.add(error);
+		}
+		throw error;
 	}
 }
 
@@ -106,9 +105,12 @@ export function installStaleDeployReload(reload: () => void = () => window.locat
 	}
 	globalScope[stateFlag] = { reload };
 
-	window.addEventListener('vite:preloadError', () => {
-		if (backgroundLoads === 0) {
-			reportPossibleStaleDeploy();
-		}
+	window.addEventListener('vite:preloadError', ({ payload }) => {
+		// Vite rejects the import with this same error straight after the event, which is when its caller claims it.
+		setTimeout(() => {
+			if (!handledFailures.has(payload)) {
+				reportPossibleStaleDeploy();
+			}
+		});
 	});
 }

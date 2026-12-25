@@ -2,8 +2,9 @@
  * @vitest-environment jsdom
  */
 import { installStaleDeployReload } from '@/lib/installStaleDeployReload';
+import { queryClient } from '@/react-query/queryClient';
 import { lazyPage, loadLazyPagesInBackground } from '@/router/lazyPage';
-import { loadPageCodeOnNavigate } from '@/router/useNewRouter';
+import { appIsLoading, loadPageCodeOnNavigate } from '@/router/useNewRouter';
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -31,7 +32,6 @@ function deferred<T>() {
 const Report = () => <p>report</p>;
 const Plain = () => <p>plain</p>;
 
-/** A home page, a lazy report behind a slow guard, and a plain page to click instead. */
 function openHome({ importReport, guard = () => undefined }: {
 	importReport: () => Promise<{ Report: typeof Report }>;
 	guard?: () => unknown;
@@ -127,53 +127,92 @@ describe('lazyPage', () => {
 });
 
 describe('loadLazyPagesInBackground', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	it('loads the pages one at a time, giving way while the app is loading', async () => {
+		let appIsLoading = true;
+		const first = deferred<void>();
+		const loadFirst = vi.fn(() => first.promise);
+		const loadSecond = vi.fn(async () => undefined);
+		void loadLazyPagesInBackground(() => appIsLoading, [loadFirst, loadSecond]);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(loadFirst).not.toHaveBeenCalled();
+
+		appIsLoading = false;
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(loadFirst).toHaveBeenCalledTimes(1);
+		expect(loadSecond).not.toHaveBeenCalled();
+
+		appIsLoading = true;
+		first.resolve();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(loadSecond).not.toHaveBeenCalled();
+
+		appIsLoading = false;
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(loadSecond).toHaveBeenCalledTimes(1);
+	});
+
+	it('stops at a page it cannot load', async () => {
+		const loadSecond = vi.fn(async () => undefined);
+		void loadLazyPagesInBackground(() => false, [() => Promise.reject(new Error('offline')), loadSecond]);
+		await vi.advanceTimersByTimeAsync(5_000);
+
+		expect(loadSecond).not.toHaveBeenCalled();
+	});
+});
+
+describe('appIsLoading', () => {
+	afterEach(() => queryClient.clear());
+
+	it('waits for a query, but not through the retries of one that is failing', async () => {
+		const answer = deferred<string>();
+		expect(appIsLoading()).toBe(false);
+		void queryClient.fetchQuery({ queryKey: ['page data'], queryFn: () => answer.promise });
+		expect(appIsLoading()).toBe(true);
+		answer.resolve('data');
+		await vi.waitFor(() => expect(appIsLoading()).toBe(false));
+
+		const failing = vi.fn(() => Promise.reject(new Error('down')));
+		queryClient.fetchQuery({ queryKey: ['failing'], queryFn: failing, retry: 3, retryDelay: 60_000 })
+			.catch(() => undefined);
+		await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+		await vi.waitFor(() => expect(queryClient.isFetching()).toBe(1));
+		await vi.waitFor(() => expect(appIsLoading()).toBe(false));
+	});
+});
+
+describe('a page whose code a deploy has replaced', () => {
 	const reload = vi.fn();
 
 	beforeEach(() => {
 		sessionStorage.clear();
 		reload.mockClear();
 		installStaleDeployReload(reload);
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 	});
 
-	/** What Vite's build does around a dynamic import whose chunk is gone. */
-	async function importMissingChunk(): Promise<never> {
-		window.dispatchEvent(new Event('vite:preloadError'));
-		throw new TypeError('Failed to fetch dynamically imported module: https://studio.test/assets/page.js');
+	afterEach(() => vi.restoreAllMocks());
+
+	/** What Vite's build does around a dynamic import that fails: its own CSS counts too. */
+	async function importReplacedPage(): Promise<never> {
+		const payload = new Error('Unable to preload CSS for /assets/report-old.css');
+		window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload }));
+		throw payload;
 	}
 
-	it('fetches the pages one at a time', async () => {
-		const first = deferred<{ Report: typeof Report }>();
-		const importSecond = vi.fn(async () => ({ Plain }));
-		const loading = loadLazyPagesInBackground([
-			lazyPage(() => first.promise, 'Report').component,
-			lazyPage(importSecond, 'Plain').component,
-		]);
-		await new Promise((resolve) => setTimeout(resolve, 250));
-		expect(importSecond).not.toHaveBeenCalled();
+	it('leaves Studio alone when only a hover asked for it, then reloads when it is opened', async () => {
+		const importReport = vi.fn(importReplacedPage);
+		const router = openHome({ importReport });
+		await screen.findByText('home');
 
-		first.resolve({ Report });
-		await loading;
-		expect(importSecond).toHaveBeenCalledTimes(1);
-	});
-
-	it('stops at a page it cannot fetch, without reloading under the user', async () => {
-		const importSecond = vi.fn(async () => ({ Plain }));
-
-		await loadLazyPagesInBackground([
-			lazyPage(importMissingChunk, 'Report' as never).component,
-			lazyPage(importSecond, 'Plain').component,
-		]);
-
+		await act(() => router.preloadRoute({ to: '/report' as never }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+		expect(importReport).toHaveBeenCalled();
 		expect(reload).not.toHaveBeenCalled();
-		expect(importSecond).not.toHaveBeenCalled();
-	});
 
-	it('still reloads when someone opens the page whose code is gone', async () => {
-		const { component } = lazyPage(importMissingChunk, 'Report' as never);
-		await loadLazyPagesInBackground([component]);
-
-		await (component as { preload?: () => Promise<unknown> }).preload?.();
-
+		await act(() => router.navigate({ to: '/report' as never }));
 		expect(reload).toHaveBeenCalledTimes(1);
 	});
 });

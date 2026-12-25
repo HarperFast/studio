@@ -51,8 +51,8 @@ describe('overBudgetMessage', () => {
 	it('names the size, the budget and what to do when static imports take it over', () => {
 		const message = overBudgetMessage(bundle, 6_999);
 
-		expect(message).toContain('downloads 7 kB of JavaScript');
-		expect(message).toContain('FIRST_DOWNLOAD_BUDGET in vite.config.ts');
+		expect(message).toContain('downloads 7,000 bytes of JavaScript');
+		expect(message).toContain('budget of 6,999 (FIRST_DOWNLOAD_BUDGET in vite.config.ts)');
 		expect(message).toContain('lazyPage');
 	});
 
