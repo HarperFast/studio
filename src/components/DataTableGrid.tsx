@@ -13,7 +13,6 @@ interface DataTableGridProps<TData extends RowData> {
 	onColumnClick?: (accessorKey: string, isAscending: boolean) => void;
 }
 
-/** A table's headers and rows, however it was searched, sorted and paged. */
 export function DataTableGrid<TData extends RowData>(
 	{ table, isFetching, isStale, onRowClick, onColumnClick }: DataTableGridProps<TData>,
 ) {

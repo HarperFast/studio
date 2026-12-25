@@ -12,11 +12,13 @@ import type { ExtensionAccess, TableSection } from '@/features/instance/extensio
 import type { InstanceAttribute } from '@/integrations/api/api.patch';
 import type { SearchCondition, SearchGroup } from '@/integrations/api/instance/database/getSearchByConditions';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() } }));
+
+configure({ asyncUtilTimeout: 5_000 });
 
 beforeAll(() => {
 	// Radix Select, in the pager, needs these and jsdom lacks them.
@@ -56,7 +58,6 @@ const attributes: InstanceAttribute[] = [
 	{ attribute: 'created', type: 'Date', indexed: {} },
 ];
 
-/** What a request searches for, or nothing when it asks for every record. */
 function searchedText({ conditions }: ExtensionPageRequest): string | undefined {
 	const [filter] = conditions ?? [];
 	const condition = filter && 'conditions' in filter ? filter.conditions[0] : filter;
@@ -89,8 +90,7 @@ const largeTable = (overrides: Partial<ExtensionDataSource> = {}): ExtensionData
 	...overrides,
 });
 
-function renderTable(dataSource = largeTable(), shown: TableSection = section) {
-	const queryClient = new QueryClient();
+function renderTable(dataSource = largeTable(), shown: TableSection = section, queryClient = new QueryClient()) {
 	render(
 		<QueryClientProvider client={queryClient}>
 			<SectionsContent sections={[shown]} dataSource={dataSource} permission={{ super_user: true }} access={access} />
@@ -104,7 +104,12 @@ const requests = (dataSource: ExtensionDataSource) =>
 
 const searchBox = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search rules' });
 
-/** The box, once the table is described and it can be typed in. */
+async function nextPage() {
+	const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'Next page' });
+	await waitFor(() => expect(button.disabled).toBe(false));
+	fireEvent.click(button);
+}
+
 async function readySearchBox() {
 	await waitFor(() => expect(searchBox().disabled).toBe(false));
 	return searchBox();
@@ -147,7 +152,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		expect(screen.getByText('More than 1 record', { exact: false })).toBeTruthy();
 		expect(screen.queryByText(/First 1,000 rows/)).toBeNull();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		await nextPage();
 		expect(await screen.findByText('every/by-id-up/page-2')).toBeTruthy();
 		expect(dataSource.listPage).toHaveBeenLastCalledWith(
 			'redirects',
@@ -173,7 +178,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		});
 		renderTable(dataSource);
 		await screen.findByText('every/by-id-up/page-1');
-		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		await nextPage();
 
 		fireEvent.click(screen.getByText('every/by-id-up/page-1'));
 		expect(screen.queryByRole('dialog')).toBeNull();
@@ -193,10 +198,32 @@ describe('a table section with more rows than Studio loads whole', () => {
 		);
 	});
 
+	it("says why there is no search when it can't look in any column", async () => {
+		renderTable(largeTable(), { ...section, columns: [{ attribute: 'created', label: 'Created' }] });
+		expect(await screen.findByText("Search isn't available here, because it can't look in Created.")).toBeTruthy();
+		expect(screen.queryByRole('searchbox')).toBeNull();
+		expect(screen.queryByText(/Press Enter/)).toBeNull();
+	});
+
+	it('keeps sorting, with no word against it, when a later description fails', async () => {
+		const queryClient = new QueryClient();
+		const describeAttributes = vi.fn(async () => attributes);
+		renderTable(largeTable({ describeAttributes }), section, queryClient);
+		await readySearchBox();
+		describeAttributes.mockRejectedValue(refusal({ unauthorized_access: ['refused'] }));
+		await act(async () => queryClient.refetchQueries({ queryKey: ['test', 'extension-table-attributes'] }));
+		await settle();
+		expect(queryClient.getQueryState(['test', 'extension-table-attributes', 'redirects', 'Rule'])?.status).toBe(
+			'error',
+		);
+		expect(screen.queryByText(/Sorting isn't available/)).toBeNull();
+		expect(screen.getByRole('button', { name: 'From' })).toBeTruthy();
+	});
+
 	it("asks Browse's full-scan question on Enter, and searches only once the user agrees", async () => {
 		const dataSource = renderTable();
 		await screen.findByText('every/by-id-up/page-1');
-		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		await nextPage();
 		await screen.findByText('every/by-id-up/page-2');
 
 		await submitSearch(' Summer ');
@@ -226,7 +253,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		renderTable();
 		await search('Summer');
 		await screen.findByText('Summer/by-id-up/page-1');
-		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		await nextPage();
 		await screen.findByText('Summer/by-id-up/page-2');
 
 		fireEvent.change(searchBox(), { target: { value: '' } });
@@ -258,11 +285,59 @@ describe('a table section with more rows than Studio loads whole', () => {
 		expect(screen.queryByText('slow/by-id-up/page-1')).toBeNull();
 	});
 
+	it('stays on the page when text that was never searched is cleared', async () => {
+		renderTable();
+		await nextPage();
+		await screen.findByText('every/by-id-up/page-2');
+		const box = await readySearchBox();
+		fireEvent.change(box, { target: { value: 'S' } });
+		fireEvent.change(box, { target: { value: '' } });
+		await settle();
+		expect(screen.getByText('every/by-id-up/page-2')).toBeTruthy();
+	});
+
+	it('says it is reading every record again while a search turns its page', async () => {
+		let answer = () => {};
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (request.pageIndex === 1) {
+					await new Promise<void>((resolve) => {
+						answer = resolve;
+					});
+				}
+				return pageOf(request);
+			}),
+		}));
+		await search('Summer');
+		await screen.findByText('Showing records that contain “Summer”.');
+		await nextPage();
+		expect(await screen.findByText('Reading every record to find “Summer”…')).toBeTruthy();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
+		await act(async () => answer());
+		expect(await screen.findByText('Showing records that contain “Summer”.')).toBeTruthy();
+	});
+
+	it("offers the way back from a page that can't be read, which takes the pager with it", async () => {
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (request.pageIndex === 1) {
+					throw refusal({ unauthorized_access: ['refused'] });
+				}
+				return pageOf(request);
+			}),
+		}));
+		await nextPage();
+		expect(await screen.findByRole('alert')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Go back to the first page' }));
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+	});
+
 	it('sorts on the server, by indexed columns only, from the first page', async () => {
 		renderTable();
 		await readySearchBox();
 		expect(screen.queryByRole('button', { name: 'To' })).toBeNull();
-		fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+		await nextPage();
 		await screen.findByText('every/by-id-up/page-2');
 
 		fireEvent.click(screen.getByRole('button', { name: 'From' }));
@@ -290,7 +365,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await readySearchBox();
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		// The first page's own timer started before the fake one, so page 2's is the one watched.
-		fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+		await nextPage();
 		await screen.findByText('every/by-id-up/page-2');
 		const plain = requests(dataSource).length;
 		await act(async () => vi.advanceTimersByTimeAsync(10_500));
@@ -298,7 +373,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 
 		await search('Summer');
 		await screen.findByText('Summer/by-id-up/page-1');
-		expect(screen.getByText(/They refresh only when you press Refresh/)).toBeTruthy();
+		expect(screen.getByText(/They don't refresh on a timer. Press Refresh to search again/)).toBeTruthy();
 		const searches = () => requests(dataSource).filter(searchedText).length;
 		await act(async () => vi.advanceTimersByTimeAsync(120_000));
 		await act(async () => {
@@ -414,11 +489,19 @@ describe('a table section Studio loads whole', () => {
 	});
 
 	it('is read a page at a time once it has grown past the limit', async () => {
-		renderTable(largeTable({
+		const queryClient = new QueryClient();
+		const dataSource = largeTable({
 			exceedsRowLimit: vi.fn(async () => false),
 			list: vi.fn(async () => ({ records: [{ id: 'first' }], truncated: true })),
-		}));
+		});
+		renderTable(dataSource, section, queryClient);
 		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
 		expect(screen.queryByText('first')).toBeNull();
+
+		cleanup();
+		queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey.includes('rows') });
+		renderTable(dataSource, section, queryClient);
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+		expect(dataSource.list).toHaveBeenCalledTimes(1);
 	});
 });

@@ -383,20 +383,28 @@ function useWholeTable(
 	attributes: readonly string[],
 ) {
 	const { database, table } = section;
+	const queryClient = useQueryClient();
+	const sizeKey = useMemo(
+		() => [dataSource.id, 'extension-table-size', database, table, primaryKey],
+		[dataSource.id, database, table, primaryKey],
+	);
 	const size = useQuery({
-		queryKey: [dataSource.id, 'extension-table-size', database, table, primaryKey],
+		queryKey: sizeKey,
 		queryFn: () => dataSource.exceedsRowLimit(database, table, primaryKey),
-		// Asked once: a table that has grown past the limit since says so in `truncated`.
 		staleTime: Infinity,
 		retry: retryUnlessRejected(),
 		meta: { reportsOwnFailure: true },
 	});
-	const [outgrown, setOutgrown] = useState(false);
-	const isSmall = size.data === false && !outgrown;
-	const rows = useTableRows(dataSource, database, table, primaryKey, attributes, section.refreshSeconds, isSmall);
-	if (isSmall && rows.data?.truncated) {
-		setOutgrown(true);
-	}
+	const fits = size.data === false;
+	const rows = useTableRows(dataSource, database, table, primaryKey, attributes, section.refreshSeconds, fits);
+	// The size is asked once, so a table that has grown past the limit since says so here.
+	const outgrown = fits && rows.data?.truncated === true;
+	useEffect(() => {
+		if (outgrown) {
+			queryClient.setQueryData(sizeKey, true);
+		}
+	}, [outgrown, queryClient, sizeKey]);
+	const isSmall = fits && !outgrown;
 	const read = isSmall ? rows : size;
 	return {
 		isLarge: size.data === true || outgrown,

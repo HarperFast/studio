@@ -4,7 +4,10 @@ import {
 	type DeleteTableRecordsResponse,
 	describeIncompleteDelete,
 } from '@/integrations/api/instance/database/deleteTableRecords';
-import { getSearchByConditions, type SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
+import {
+	getSearchByConditionsPage,
+	type SearchFilter,
+} from '@/integrations/api/instance/database/getSearchByConditions';
 import { isMalformedHashes } from '@/integrations/api/instance/database/incompleteWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { type AxiosInstance, isAxiosError } from 'axios';
@@ -325,44 +328,41 @@ export function createHarperDataSource(entityId: string, instanceClient: AxiosIn
 		},
 		exceedsRowLimit: async (database, table, primaryKey) => {
 			const past = readRecords(
-				await readProjected([primaryKey], (getAttributes) =>
-					operation({
-						operation: 'search_by_value',
-						database,
-						table,
-						search_attribute: primaryKey,
-						search_value: '*',
-						get_attributes: getAttributes,
-						offset: EXTENSION_ROW_LIMIT,
-						limit: 1,
-					})),
+				await operation({
+					operation: 'search_by_value',
+					database,
+					table,
+					search_attribute: primaryKey,
+					search_value: '*',
+					get_attributes: [primaryKey],
+					offset: EXTENSION_ROW_LIMIT,
+					limit: 1,
+				}),
 			);
 			return past.length > 0;
 		},
 		listPage: async (database, table, primaryKey, attributes, { pageIndex, pageSize, sort, conditions }) => {
-			// One past the page, which says whether another follows.
-			const limit = pageSize + 1;
+			if (conditions) {
+				const { data, hasNextPage } = await readProjected(attributes, (getAttributes) =>
+					getSearchByConditionsPage({
+						entityId,
+						instanceClient,
+						databaseName: database,
+						tableName: table,
+						conditions,
+						sort,
+						pageIndex,
+						pageSize,
+						onlyIfCached: false,
+						getAttributes: [...getAttributes],
+						allowFullScan: true,
+					}));
+				return { records: readRecords(data), hasNextPage };
+			}
+			// Not a search matching everything: an operations allowlist can permit this and not that.
 			const records = readRecords(
-				await readProjected(attributes, async (getAttributes) => {
-					if (conditions) {
-						const { data } = await getSearchByConditions({
-							entityId,
-							instanceClient,
-							databaseName: database,
-							tableName: table,
-							conditions,
-							sort,
-							pageIndex,
-							pageSize,
-							limit,
-							onlyIfCached: false,
-							getAttributes: [...getAttributes],
-							allowFullScan: true,
-						});
-						return data;
-					}
-					// Not a search matching everything: an operations allowlist can permit this and not that.
-					return operation({
+				await readProjected(attributes, (getAttributes) =>
+					operation({
 						operation: 'search_by_value',
 						database,
 						table,
@@ -371,9 +371,8 @@ export function createHarperDataSource(entityId: string, instanceClient: AxiosIn
 						get_attributes: getAttributes,
 						sort,
 						offset: pageIndex * pageSize,
-						limit,
-					});
-				}),
+						limit: pageSize + 1,
+					})),
 			);
 			return { records: records.slice(0, pageSize), hasNextPage: records.length > pageSize };
 		},

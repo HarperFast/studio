@@ -4,7 +4,6 @@ import type { ExtensionColumn } from '@/features/instance/extensions/manifest';
 import type { InstanceAttribute } from '@/integrations/api/api.patch';
 import type { SearchCondition, SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 
-/** A table's attributes by name, as `describe_table` lists them to the viewer's role. */
 export type AttributeMap = Readonly<Record<string, InstanceAttribute>>;
 
 /**
@@ -31,16 +30,22 @@ function isSearchable(attribute: InstanceAttribute | undefined): boolean {
 	return type === undefined || SEARCHABLE_TYPES.has(type);
 }
 
+/** Formats that draw a stored value as something other than its text, whatever its type. */
+const UNSEARCHABLE_FORMATS: ReadonlySet<ExtensionColumn['format']> = new Set(['boolean', 'datetime']);
+
 /**
  * Which of a section's columns a search on the server looks in, and the labels of those it doesn't. Harper
  * refuses a whole search naming an attribute it doesn't know, so an undescribed one is left out. Without a
- * description at all, every column is searched and Harper's refusal says what it couldn't.
+ * description at all only a column's format can rule it out, and Harper's refusal says what it couldn't search.
  */
 export function searchedColumns(
 	columns: readonly ExtensionColumn[],
 	attributes: AttributeMap | undefined,
 ): { attributes: string[]; notSearched: string[] } {
-	const searched = columns.filter((column) => !attributes || isSearchable(ownEntry(attributes, column.attribute)));
+	const searched = columns.filter((column) =>
+		!UNSEARCHABLE_FORMATS.has(column.format)
+		&& (!attributes || isSearchable(ownEntry(attributes, column.attribute)))
+	);
 	return {
 		attributes: [...new Set(searched.map((column) => column.attribute))],
 		notSearched: columns.filter((column) => !searched.includes(column)).map((column) => column.label),
@@ -66,7 +71,11 @@ export function isSortable(attributes: AttributeMap | undefined, attribute: stri
  * Whether sorting by the attribute can leave records out: Harper walks its index from just above null
  * (harper v5.4.6 resources/search.ts:1264, 1367-1374), so a record without a value isn't in the answer.
  */
-export function sortSkipsRecords(attributes: AttributeMap | undefined, attribute: string): boolean {
+export function sortSkipsRecords(
+	attributes: AttributeMap | undefined,
+	attribute: string,
+	primaryKey: string,
+): boolean {
 	const described = ownEntry(attributes, attribute);
-	return described !== undefined && !described.is_primary_key && described.nullable !== false;
+	return described !== undefined && attribute !== primaryKey && described.nullable !== false;
 }

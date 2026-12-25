@@ -100,6 +100,12 @@ describe('createHarperDataSource', () => {
 		}]);
 	});
 
+	it("doesn't widen a refused size check to every attribute, since the key is never what was refused", async () => {
+		const { post, dataSource } = refusingNamedAttributes(403);
+		await expect(dataSource.exceedsRowLimit('prerender', 'Page', 'id')).rejects.toThrow();
+		expect(post).toHaveBeenCalledTimes(1);
+	});
+
 	it('reads a page and the row past it, sorted by Harper, and says whether another follows', async () => {
 		const { post, dataSource } = harper((body) => rows(body.offset === 40 ? 21 : 7));
 		const sort = { attribute: 'renderedAt', descending: true };

@@ -35,12 +35,22 @@ describe('searchedColumns', () => {
 		});
 	});
 
-	it('searches every column of a table that was never described', () => {
-		expect(searchedColumns(['source', 'created', 'source'].map(column), undefined)).toEqual({
-			attributes: ['source', 'created'],
-			notSearched: [],
-		});
-	});
+	it.each([['described', attributes], ['undescribed', undefined]])(
+		'skips a column of a table %s whose format shows something other than the stored text',
+		(_case, described) => {
+			const columns: ExtensionColumn[] = [
+				column('source'),
+				{ ...column('code'), format: 'badge' },
+				{ ...column('status'), format: 'datetime' },
+				{ ...column('untyped'), format: 'boolean' },
+				column('source'),
+			];
+			expect(searchedColumns(columns, described)).toEqual({
+				attributes: ['source', 'code'],
+				notSearched: ['STATUS', 'UNTYPED'],
+			});
+		},
+	);
 });
 
 describe('containsAnywhere', () => {
@@ -61,8 +71,9 @@ describe('sorting', () => {
 	});
 
 	it('leaves out records without a value, which a key or a required attribute always has', () => {
-		expect(['id', 'code', 'source', 'created'].filter((name) => sortSkipsRecords(attributes, name)))
+		expect(['id', 'code', 'source', 'created'].filter((name) => sortSkipsRecords(attributes, name, 'id')))
 			.toEqual(['source', 'created']);
-		expect(sortSkipsRecords(undefined, 'id')).toBe(false);
+		expect(sortSkipsRecords({ key: { attribute: 'key' } }, 'key', 'key')).toBe(false);
+		expect(sortSkipsRecords(undefined, 'source', 'id')).toBe(false);
 	});
 });

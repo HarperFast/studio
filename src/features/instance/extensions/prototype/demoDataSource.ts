@@ -225,7 +225,6 @@ export const demoDataSource: ExtensionDataSource = {
 		await latency();
 		return { records: rows(database, table).map((record) => ({ ...record })), truncated: false };
 	},
-	// No demo table is large enough to be read a page at a time.
 	async exceedsRowLimit() {
 		return false;
 	},

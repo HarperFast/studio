@@ -61,12 +61,10 @@ export function PagedTable(
 		section: TableSection;
 		dataSource: ExtensionDataSource;
 		primaryKey: string;
-		/** What each row carries: what the section shows and edits. */
 		attributes: readonly string[];
 		columns: ColumnDef<ExtensionRecord>[];
 		searchLabel: string;
 		onRowClick?: (row: Row<ExtensionRecord>) => void;
-		/** Buttons that follow Refresh. */
 		children?: ReactNode;
 	},
 ) {
@@ -180,7 +178,7 @@ export function PagedTable(
 								value={text}
 								onChange={(event) => {
 									setText(event.target.value);
-									if (!event.target.value) {
+									if (!event.target.value && search) {
 										applySearch(undefined);
 									}
 								}}
@@ -203,36 +201,36 @@ export function PagedTable(
 					{children}
 				</div>
 				<div className="grid gap-1 text-xs text-muted-foreground">
+					{searched.attributes.length === 0 && (
+						<p>Search isn't available here, because it can't look in {orList.format(searched.notSearched)}.</p>
+					)}
 					{searched.attributes.length > 0 && (
 						<p id={hintId}>
 							Press Enter to search. Search is case-sensitive{searched.notSearched.length > 0
 								&& ` and doesn't look in ${orList.format(searched.notSearched)}`}.
 						</p>
 					)}
-					{description.isError && (
+					{description.isLoadingError && (
 						<p>
 							Sorting isn't available, because Studio couldn't read how this table is indexed.{' '}
 							{describeReadError(description.error)}
 						</p>
 					)}
 					<div role="status" className="grid gap-1">
-						{search && rows.data && (
+						{search && (rows.isLoading || rows.isPlaceholderData) && (
+							<p>Reading every record to find “{search.text}”…</p>
+						)}
+						{search && rows.data && !rows.isPlaceholderData && (
 							<p>
 								Showing records that contain “{search.text}”.
-								{section.refreshSeconds !== undefined && ' They refresh only when you press Refresh.'}
+								{section.refreshSeconds !== undefined
+									&& " They don't refresh on a timer. Press Refresh to search again."}
 							</p>
 						)}
-						{search && rows.isLoading && <p>Reading every record to find “{search.text}”…</p>}
-						{sortSkipsRecords(described, sort.attribute) && (
+						{sortSkipsRecords(described, sort.attribute, primaryKey) && (
 							<p>
 								Records with no {sortLabel} are left out while the table is sorted by it.{' '}
-								<button
-									type="button"
-									className="underline underline-offset-4 hover:text-foreground"
-									onClick={() => applySort(keyOrder)}
-								>
-									Include them
-								</button>
+								<TextButton onClick={() => applySort(keyOrder)}>Include them</TextButton>
 							</p>
 						)}
 					</div>
@@ -246,9 +244,14 @@ export function PagedTable(
 						retrying={rows.isFetching}
 						onRetry={() => rows.refetch()}
 					/>
+					{/* The pager and the headers go with the rows, so this is the way back from a page or a sort that fails. */}
+					{!rows.data && (pageIndex > 0 || sort.attribute !== primaryKey || sort.descending) && (
+						<p className="pt-2 text-xs text-muted-foreground">
+							<TextButton onClick={() => applySort(keyOrder)}>Go back to the first page</TextButton>
+						</p>
+					)}
 				</div>
 			)}
-			{/* A later refetch that fails keeps the rows already shown, beneath the error. */}
 			{(!rows.isError || rows.data) && (
 				<>
 					<DataTableGrid
@@ -291,6 +294,14 @@ export function PagedTable(
 				)}
 			</AlertDialog>
 		</>
+	);
+}
+
+function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+	return (
+		<button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={onClick}>
+			{children}
+		</button>
 	);
 }
 
