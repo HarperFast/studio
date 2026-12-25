@@ -251,7 +251,7 @@ export function GrantsAdminIndex() {
 							}
 							{report?.truncated && (
 								<p
-									className="mb-4 rounded-md border border-amber-500/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-600 dark:bg-amber-950/20 dark:text-amber-400"
+									className="mb-4 rounded-md border border-amber-500/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/20 dark:text-amber-400"
 									role="alert"
 								>
 									<span className="font-medium">This list is incomplete.</span> {report.matched != null

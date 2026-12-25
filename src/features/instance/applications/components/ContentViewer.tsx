@@ -190,7 +190,7 @@ function MermaidDiagram({ chart }: { chart: string }) {
 
 	if (error) {
 		return (
-			<pre className="text-red-500 bg-red-50 p-3 rounded text-sm overflow-auto">
+			<pre className="text-red-700 bg-red-50 p-3 rounded text-sm overflow-auto">
 				<code>{chart}</code>
 			</pre>
 		);

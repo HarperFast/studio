@@ -44,7 +44,7 @@ export function RevokeApiTokenButton({ token }: { token: OrganizationApiToken })
 				<Button
 					variant="destructiveGhost"
 					size="sm"
-					className="text-destructive/75 hover:text-destructive focus-visible:text-destructive"
+					className="text-destructive/90 hover:text-destructive focus-visible:text-destructive"
 					aria-label={`Revoke ${token.name}`}
 				>
 					<BanIcon /> Revoke

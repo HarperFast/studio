@@ -9,7 +9,7 @@ const CRITICAL_PERCENT = 95;
 
 function meterTone(percent: number) {
 	if (percent >= CRITICAL_PERCENT) {
-		return { fill: 'bg-destructive', track: 'bg-destructive/25' };
+		return { fill: 'bg-red-500', track: 'bg-red-500/25' };
 	}
 	if (percent >= WARNING_PERCENT) {
 		return { fill: 'bg-warning', track: 'bg-warning/25' };

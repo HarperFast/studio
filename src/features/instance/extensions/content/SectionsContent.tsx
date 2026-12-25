@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alertDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/buttonVariants';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { CodeBlock } from '@/features/instance/apis/explorer/CodeBlock';
@@ -1468,7 +1469,7 @@ function PlainAction({ action, dataSource, blocked }: SectionProps & {
 						<AlertDialogFooter>
 							<AlertDialogCancel>Cancel</AlertDialogCancel>
 							<AlertDialogAction
-								className={destructive ? 'bg-destructive text-white hover:bg-destructive/90' : undefined}
+								className={destructive ? buttonVariants({ variant: 'destructive' }) : undefined}
 								onClick={() => run.mutate()}
 							>
 								{action.label}
