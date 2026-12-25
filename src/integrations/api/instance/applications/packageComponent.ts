@@ -270,8 +270,6 @@ export function useDownloadApplicationMutation() {
 			proxiedClient
 				? packageComponent({ project, skipNodeModules, instanceClient: proxiedClient, signal })
 				: downloadComponentArchive({ connection: { id: entityId }, project, skipNodeModules, signal }),
-		// Paused offline, it would be sent whenever the network returns, however long after the click.
-		networkMode: 'always',
 		// Short, since the result is the whole archive. Not 0: React Query re-arms this timer for as long as a download
 		// outlives its page.
 		gcTime: 1_000,

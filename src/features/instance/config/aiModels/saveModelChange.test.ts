@@ -1,4 +1,5 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { AxiosError, type AxiosInstance } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fabricModelKeys } from './modelEntries';
@@ -241,6 +242,17 @@ describe('saving to a cluster', () => {
 			"Saved on 1 of 2 instances, then node-2 didn't answer. Check whether the model changed there before you try again.",
 		);
 		expect((failure as Error).cause).toBe(unanswered);
+	});
+
+	it('says a later write tried offline could not be reached, not that it was refused', async () => {
+		const first = instance({});
+		const second = Object.assign(instance({}, new OfflineError(undefined)), { name: 'node-2' });
+		members(first, second);
+		const failure = await saveModelChange(params, { kind: 'generative', name: 'mine', entry: mine }, undefined)
+			.catch((error: unknown) => error);
+		expect((failure as Error).message).toBe(
+			`Saved on 1 of 2 instances, then node-2 couldn't be reached. ${OFFLINE_MESSAGE}`,
+		);
 	});
 
 	it('says how far it got when an instance refuses part-way, and stops there', async () => {

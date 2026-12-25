@@ -10,6 +10,7 @@ import {
 	StoredRecord,
 	supportsModelsWrite,
 } from '@/integrations/api/instance/models/models';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { stableJson } from '@/lib/stableJson';
 import { describeError } from '@/react-query/queryClient';
@@ -144,6 +145,8 @@ export async function saveModelChange(
 			throw new ModelSaveError(
 				isUnansweredWrite(error)
 					? `${reached}didn't answer. Check whether the model changed there before you try again.`
+					: error instanceof OfflineError
+					? `${reached}couldn't be reached. ${error.message}`
 					: `${reached}refused: ${describeError(error).message}`,
 				{ cause: error },
 			);

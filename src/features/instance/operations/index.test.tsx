@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { OperationsIndex } from '@/features/instance/operations/index';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios, { AxiosError, CanceledError, type InternalAxiosRequestConfig } from 'axios';
@@ -227,6 +228,18 @@ describe('OperationsIndex', () => {
 		expect(await screen.findByText('No response from Harper.')).toBeTruthy();
 		expect(screen.getByText('Network Error')).toBeTruthy();
 		expect(screen.getByText(/may or may not have run/)).toBeTruthy();
+		expect(invalidateEntityQueries).toHaveBeenCalledTimes(1);
+	});
+
+	it('says a write tried offline is offline, without claiming whether it ran', async () => {
+		adapter.mockRejectedValue(new OfflineError(undefined));
+		renderPage();
+		typeRequest('{"operation": "drop_table"}');
+		send();
+		fireEvent.click(screen.getByRole('button', { name: 'Run drop_table' }));
+
+		expect(await screen.findByText(OFFLINE_MESSAGE)).toBeTruthy();
+		expect(screen.queryByText(/was not sent|may or may not/)).toBeNull();
 		expect(invalidateEntityQueries).toHaveBeenCalledTimes(1);
 	});
 

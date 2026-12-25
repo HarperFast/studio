@@ -207,7 +207,7 @@ describe('useVerifyEmailMutation', () => {
 		await expect(settled).resolves.toBe(rejection);
 		expect(toast.error).not.toHaveBeenCalled();
 		expect(consoleError).not.toHaveBeenCalled();
-		expect(consoleDebug).toHaveBeenCalledWith(expect.any(String), rejection);
+		expect(consoleDebug).toHaveBeenCalledWith(expect.any(String), rejection.message);
 	});
 
 	it.each([

@@ -113,7 +113,6 @@ describe('while the browser is offline', () => {
 		expect(screen.getAllByRole('button', { name: 'Dismiss notification' })).toHaveLength(NOTIFICATIONS.length);
 	});
 
-	// Local Studio has no central manager to read notices from, so its banner reads none.
 	it('shows alone in local Studio, and holds its height open for the page', () => {
 		bannerHeight = 47;
 		render(<OfflineBanner />);

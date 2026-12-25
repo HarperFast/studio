@@ -2,6 +2,7 @@
 import { authStore, EntityIds } from '@/features/auth/store/authStore';
 import type { LocalUser } from '@/integrations/api/api.patch';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
+import { defaultOptions } from '@/react-query/queryClient';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook } from '@testing-library/react';
 import { createElement, type PropsWithChildren } from 'react';
@@ -192,7 +193,7 @@ it.each([
 	onlineManager.setOnline(false);
 	const { result } = renderHook(() => useDownloadApplicationMutation(), {
 		wrapper: ({ children }: PropsWithChildren) =>
-			createElement(QueryClientProvider, { client: new QueryClient() }, children),
+			createElement(QueryClientProvider, { client: new QueryClient({ defaultOptions }) }, children),
 	});
 
 	const saved = await result.current.mutateAsync({

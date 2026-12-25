@@ -19,11 +19,5 @@ export function useAddDomainToOrganization() {
 	return useMutation({
 		mutationFn: (formData: z.infer<typeof AddOrganizationDomainSchema>) => onAddDomainToOrganizationSubmit(formData),
 		meta: { skipGlobalErrorToast: true },
-		// Not React Query's default `'online'`: that pauses the mutation before `mutationFn` runs
-		// while `onlineManager` says offline, so `mutateAsync` never settles, the sequential loop
-		// hangs on its first await with the form locked and no message, and the queued POST fires
-		// later for a submit the user abandoned. Letting it run means axios rejects with
-		// `ERR_NETWORK` immediately, which the caller reports inline like any other failure.
-		networkMode: 'always',
 	});
 }

@@ -28,7 +28,6 @@ import { useResetPasswordMutation } from './hooks/useResetPassword';
 import { useSignUpMutation } from './hooks/useSignUp';
 import { useVerifyEmailMutation } from './hooks/useVerifyEmail';
 
-// What both axios clients reject with offline (`installOfflineErrors`, which has its own tests).
 const offlineError = new OfflineError(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
 
 const instancePost = vi.fn();
@@ -133,7 +132,7 @@ describe('auth mutations while offline', () => {
 
 		await waitFor(() => expect(result.current.isError).toBe(true));
 		expect(consoleError).not.toHaveBeenCalled();
-		expect(consoleDebug).toHaveBeenCalledWith(expect.any(String), offlineError);
+		expect(consoleDebug).toHaveBeenCalledWith(expect.any(String), offlineError.message);
 		if (c.shownIn === 'toast') {
 			expect(toast.error).toHaveBeenCalledTimes(1);
 			expect(toast.error).toHaveBeenCalledWith(OFFLINE_TITLE, expect.objectContaining({ id: 'offline' }));
@@ -147,7 +146,6 @@ describe('auth mutations while offline', () => {
 		}
 	});
 
-	// What offline is told apart from: any other failure reads as it always has.
 	it.each(cases.filter(([, c]) => c.shownIn === 'toast'))(
 		'%s still toasts and reports an online failure exactly once, as before',
 		async (_label, c) => {

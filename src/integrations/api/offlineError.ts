@@ -3,7 +3,6 @@ import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig, isAxio
 
 declare module 'axios' {
 	interface AxiosRequestConfig {
-		/** Whether the browser reported no connection when this request was sent ({@link installOfflineErrors}). */
 		sentOffline?: boolean;
 	}
 }
@@ -13,7 +12,7 @@ export const OFFLINE_ADVICE = "We can't reach the server. Check your connection,
 export const OFFLINE_MESSAGE = "You're offline, so we can't reach the server. Check your connection, then try again.";
 
 // The browser's flag describes its network, and an instance on this computer answers without one.
-const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$|\.localhost$/i;
+const LOOPBACK_HOST = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 
 /**
  * A request that failed because the browser has no connection. Its message is for the person to read. Not an
@@ -79,7 +78,6 @@ export function installOfflineErrors(client: Pick<AxiosInstance, 'interceptors'>
 	});
 }
 
-/** `fetch`, with the rule {@link installOfflineErrors} gives the axios clients. */
 export async function fetchOrOfflineError(url: string, init: RequestInit): Promise<Response> {
 	const sentOffline = !onlineManager.isOnline();
 	try {
@@ -92,17 +90,25 @@ export async function fetchOrOfflineError(url: string, init: RequestInit): Promi
 	}
 }
 
-function causedByOffline(error: unknown): boolean {
-	return error instanceof OfflineError || (error instanceof Error && causedByOffline(error.cause));
+function offlineCause(error: unknown): OfflineError | undefined {
+	const seen = new Set<unknown>();
+	for (let cause = error; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
+		if (cause instanceof OfflineError) {
+			return cause;
+		}
+		seen.add(cause);
+	}
+	return undefined;
 }
 
 /**
  * `console.error`, which RUM collects, unless the browser had no connection: that is no failure of Studio's. For a
- * failure Studio already shows.
+ * failure Studio already shows. Only the message of an offline one, since the request behind it can hold a password.
  */
 export function reportUnlessOffline(error: unknown, ...context: unknown[]) {
-	if (causedByOffline(error)) {
-		console.debug('Failed while offline', ...context, error);
+	const offline = offlineCause(error);
+	if (offline) {
+		console.debug('Failed while offline', ...context, offline.message);
 	} else {
 		console.error(...context, error);
 	}

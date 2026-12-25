@@ -2,7 +2,6 @@ import { getSeverityConfig } from '@/features/notifications/notificationHelpers'
 import { cn } from '@/lib/cn';
 import { WifiOffIcon } from 'lucide-react';
 
-/** Leaves by itself when the connection is back, so it has no dismiss button. */
 export function OfflineStrip() {
 	const { iconClass, bannerClass } = getSeverityConfig('info');
 	return (

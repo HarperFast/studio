@@ -157,8 +157,12 @@ describe('sendOperation', () => {
 	});
 
 	it.each([
-		['sent with no connection never ran', false, { message: OFFLINE_MESSAGE, mayHaveRun: false }],
-		['whose connection dropped after it went may have run', true, { message: 'Network Error', mayHaveRun: true }],
+		['tried with no connection is offline', false, { message: OFFLINE_MESSAGE, offline: true }],
+		['whose connection dropped after it went may have run', true, {
+			message: 'Network Error',
+			mayHaveRun: true,
+			offline: false,
+		}],
 	])('says a write %s', async (_case, connectedWhenSent, expected) => {
 		onlineManager.setOnline(connectedWhenSent);
 		const client = clientServing(async (config) => {

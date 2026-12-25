@@ -812,7 +812,7 @@ export function DatabaseTableView({
 	// set. The epoch reset and the refresh clear bound what can accumulate, but neither fires when
 	// the list query swaps its rows under unchanged parameters -- adding a record invalidates this
 	// query and can push a checked row onto another page, and React Query refetches on window focus
-	// (this app registers no `defaultOptions`, so that default is live). Either leaves a key in the
+	// (this app sets no default options for queries, so that default is live). Either leaves a key in the
 	// set with no row to show for it, and "Delete Selected" armed for a record nobody can see.
 	// Deriving makes "the selection describes rows on screen" hold by construction rather than by
 	// remembering to clear at every moment that could break it.

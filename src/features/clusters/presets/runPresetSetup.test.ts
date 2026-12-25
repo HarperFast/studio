@@ -315,6 +315,18 @@ describe('runPresetSetup when a deploy fails', () => {
 		expect(getDeployMarks('clu-1')).toEqual({});
 	});
 
+	it.each([
+		['a 404', () => answered(404)],
+		['a deploy tried offline', () => new OfflineError(undefined)],
+	])('keeps an earlier attempt’s partial mark on %s', async (_case, error) => {
+		markDeploy('clu-1', 'harper-redirects', 'partial');
+		getComponents.mockResolvedValue(listed('harper-redirects'));
+		deployAndFollowComponent.mockRejectedValueOnce(error());
+		await expect(run().promise).rejects.toThrow();
+		expect(deployAndFollowComponent).toHaveBeenCalledTimes(1);
+		expect(getDeployMarks('clu-1')).toEqual({ 'harper-redirects': 'partial' });
+	});
+
 	it('keeps the mark unconfirmed on a 503, which may have been applied', async () => {
 		deployAndFollowComponent.mockRejectedValueOnce(answered(503));
 		await expect(run().promise).rejects.toThrow();

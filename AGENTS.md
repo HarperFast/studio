@@ -952,8 +952,8 @@ file to match. Queries keep the default and wait for the connection.
   and the host isn't loopback. A request already on its way when the connection dropped stays an unknown
   outcome (`isUnansweredWrite`). Send with `fetchOrOfflineError` where a write uses `fetch`.
 - `OfflineError` isn't an `AxiosError`, and its `message` is written for the person. Code that rewords failures
-  as "couldn't confirm" has to let it through. No copy may say nothing was saved: a save of several requests
-  can lose the connection between two of them.
+  as "couldn't confirm" or "refused" has to let it through. No copy may say nothing was saved: a save of several
+  requests can lose the connection between two of them.
 - Report a failure you show yourself with `reportUnlessOffline`, not `console.error` (next section).
 - **A save must not await a query's read**, by `ensureQueryData` or `fetchQuery`: offline it joins the paused read
   and the write goes out on reconnect after all. Send the read itself, as `currentSecretsPublicKey` does,

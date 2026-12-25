@@ -119,7 +119,6 @@ const harness = vi.hoisted(() => {
 		unanswered: new Set<string>(),
 		/** Writes, keyed `operation:path`, that the instance refuses without applying them. */
 		refused: new Set<string>(),
-		/** Every request fails the way it does with no connection. */
 		offline: false,
 		modelReads: 0,
 		holds: new Map<string, { promise: Promise<void>; release: () => void }>(),

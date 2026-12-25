@@ -131,8 +131,7 @@ its write too. A write of any kind whose instance was signed out of while it wai
 session's credentials would carry it. The Scheduled jobs page checks again after its re-read. An upload checks each file
 against the session it began in, so a sign-out and sign-in between two of its files stops it there, with the error toast
 and the rest unsent. New File, a `.env` key write and the Scheduled jobs page's save check against the session the
-person clicked in, and take their locks inside their mutation like a save. So one paused for a lost connection holds
-nothing meanwhile, and sends nothing if the instance was signed out of before it ran. A save that waited out another
+person clicked in, and take their locks inside their mutation like a save. A save that waited out another
 tab's rename of its file still writes the path it was sent for, so the file comes back there with what was saved, beside
 the renamed copy, rather than being lost. Without Web Locks (an insecure context, an older browser), or when they refuse
 a request (logged with `console.debug`, which RUM doesn't collect), only the tab's own interlock holds, and the other

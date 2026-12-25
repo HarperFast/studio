@@ -217,7 +217,12 @@ async function runOnce({ preset, onStep, signal, ...args }: RunArgs): Promise<vo
 			if (error instanceof SSEInconclusiveError || isUnansweredWrite(error)) {
 				// No verdict: the `unconfirmed` mark stays.
 			} else if (error instanceof OfflineError || refusedBeforeStarting(error)) {
-				clearDeployMark(args.entityId, project);
+				// Back to what an earlier attempt left, which this one didn't change.
+				if (mark) {
+					markDeploy(args.entityId, project, mark);
+				} else {
+					clearDeployMark(args.entityId, project);
+				}
 			} else {
 				// Harper failed it after starting (a 5xx, such as one deployed on the origin node that failed to
 				// replicate, or a failed rollout), so some node may have it and Retry deploys it again.

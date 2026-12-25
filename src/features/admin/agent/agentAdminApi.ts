@@ -347,7 +347,6 @@ export function invalidateRunLists(queryClient: ReturnType<typeof useQueryClient
 export function useCancelRunMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		networkMode: 'always',
 		mutationFn: async (id: string) => {
 			const { data } = await apiClient.delete(runPath(id) as '/Cluster/{id}');
 			return data as unknown as { id: string; status: string };
@@ -405,7 +404,6 @@ async function startRun({ clusterId, lookBackMinutes, ref }: StartRunRequest): P
 export function useStartRunMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		networkMode: 'always',
 		mutationFn: startRun,
 		onSettled: () => {
 			void invalidateRunLists(queryClient);
@@ -460,7 +458,6 @@ export function useSaveAgentSettingsMutation(
 ) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		networkMode: 'always',
 		mutationFn: saveAgentSettings,
 		onMutate: (changes) => onSend?.(changes),
 		onSuccess: (saved) =>

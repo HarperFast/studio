@@ -2,7 +2,13 @@ import { apiClient } from '@/config/apiClient';
 import { onlineManager } from '@tanstack/react-query';
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchOrOfflineError, installOfflineErrors, OfflineError, reportUnlessOffline } from './offlineError';
+import {
+	fetchOrOfflineError,
+	installOfflineErrors,
+	OFFLINE_MESSAGE,
+	OfflineError,
+	reportUnlessOffline,
+} from './offlineError';
 import { isUnansweredWrite } from './unansweredWrite';
 
 const REMOTE = 'https://ins-1.example.com:9925/';
@@ -23,7 +29,6 @@ const send = (instance: ReturnType<typeof client>) =>
 	instance.post('/', { operation: 'insert' }).then(() => 'answered', (error: unknown) => error);
 
 beforeEach(() => {
-	// Only the page's address matters here: a relative `baseURL` is resolved against it.
 	vi.stubGlobal('window', { location: new URL('https://studio.example.com/') });
 });
 
@@ -98,6 +103,7 @@ describe('installOfflineErrors', () => {
 
 	it.each([
 		'http://localhost:9925',
+		'http://localhost.:9925/',
 		'http://harper.localhost:9925/',
 		'http://127.0.0.1:9925/',
 		'http://[::1]:9925/',
@@ -183,18 +189,23 @@ describe('reportUnlessOffline', () => {
 	it('keeps an offline failure, and one that wraps it, out of RUM, which collects console.error', () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
-		const offline = new OfflineError(undefined);
+		const request = { data: 'password=hunter2' } as InternalAxiosRequestConfig;
+		const offline = new OfflineError(networkError(request));
 
 		reportUnlessOffline(offline);
 		reportUnlessOffline(new Error("Couldn't package it", { cause: offline }), 'while deploying');
 
 		expect(consoleError).not.toHaveBeenCalled();
-		expect(consoleDebug).toHaveBeenCalledTimes(2);
+		expect(consoleDebug.mock.calls).toEqual([
+			['Failed while offline', OFFLINE_MESSAGE],
+			['Failed while offline', 'while deploying', OFFLINE_MESSAGE],
+		]);
 	});
 
 	it('reports anything else, in the caller’s words', () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const failure = new Error('boom', { cause: new Error('why') });
+		(failure.cause as Error).cause = failure;
 
 		reportUnlessOffline(failure);
 		reportUnlessOffline(failure, 'while deploying');

@@ -287,14 +287,10 @@ export function workflowSummaryQueryOptions() {
  * Failures toast through the global MutationCache handler, which shows a 409's reason as central manager words it and
  * an unanswered write as "outcome unknown". Every settle refetches, because a refused command means the row moved on
  * since it was read and an unanswered one may have landed.
- *
- * `networkMode: 'always'`: React Query's default pauses an offline mutation and sends it on reconnect, which would
- * deliver an abandon or undo long after the operator stopped looking. Failing at once leaves the decision with them.
  */
 export function useWorkflowCommandMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		networkMode: 'always',
 		mutationFn: async ({ id, command, reason }: { id: string; command: WorkflowCommand; reason?: string }) => {
 			await apiClient.post(
 				`${workflowPath(id)}/${command}` as '/Admin/Region/',
@@ -313,7 +309,6 @@ export function useWorkflowCommandMutation() {
 export function useSetIntakeMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		networkMode: 'always',
 		mutationFn: async (mode: IntakeMode) => {
 			await apiClient.post(`${BASE}intake` as '/Admin/Region/', { mode });
 		},

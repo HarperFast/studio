@@ -4,8 +4,8 @@
 import { ResendInviteButton } from '@/features/organization/users/components/ResendInviteButton';
 import type { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
 import { OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
-import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { defaultOptions, mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, onlineManager, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -94,8 +94,9 @@ async function renderModal(data: SchemaUser) {
 	get.mockResolvedValue({ data: membersWith(data.status ?? null) });
 	const onUserUpdated = vi.fn();
 	const closeModal = vi.fn();
-	// The app's own mutation cache, so a test sees the shared error toast exactly when production would.
+	// The app's own caches, so a test sees the shared error toast exactly when production would.
 	const client = new QueryClient({
+		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
 		defaultOptions: { ...defaultOptions, queries: { retry: false } },
 	});
@@ -321,6 +322,7 @@ describe('EditUserModal — a pending invitation', () => {
 		try {
 			await cancelInvite();
 
+			expect(toast.error.mock.calls.map(([title]) => title)).toEqual([OFFLINE_TITLE]);
 			expect(onUserUpdated).toHaveBeenCalledTimes(1);
 		} finally {
 			get.mockResolvedValue({ data: membersWith('PENDING') });
