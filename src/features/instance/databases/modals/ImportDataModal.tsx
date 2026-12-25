@@ -608,7 +608,7 @@ export function ImportDataModal({
 	);
 }
 
-/** The activity list is behind the dialog, so the form says it too. Not an alert: the list has announced it. */
+/** The activity card is behind the dialog, so the form says it too. Not an alert: `ActivityAnnouncer` has said it. */
 function ImportFailure({ error }: { error: Error }) {
 	const { title, message } = describeError(error);
 	const failed = shouldToastOwnFailure(error);

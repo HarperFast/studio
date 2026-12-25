@@ -24,7 +24,6 @@ vi.mock(
 );
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-a' }),
-	useLocation: () => '/org-a',
 	Link: ({ children, to, ...props }: { children: ReactNode; to: string }) => <a href={to} {...props}>{children}</a>,
 	Navigate: ({ to, replace }: { to: string; replace?: boolean }) => <p>{replace ? 'Replace' : 'Push'} {to}</p>,
 }));

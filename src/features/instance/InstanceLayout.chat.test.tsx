@@ -10,7 +10,6 @@ vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	useCloudAuth: () => ({ user: auth.user }),
 }));
 vi.mock('@/features/instance/InstanceNavBar', () => ({ InstanceNavBar: () => null }));
-vi.mock('@/components/activity/ActivityStrip', () => ({ ActivityStrip: () => null }));
 vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => null }));
 vi.mock('./applications/components/Chat/FloatingChat', () => ({ FloatingChat: () => <div>chat widget</div> }));
 // The dev-only panel reads Studio configuration through React Query, and this render has no QueryClient.

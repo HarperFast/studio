@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/hooks/usePermissions', () => ({ useChatPermission: () => false }));
 vi.mock('@/features/instance/InstanceNavBar', () => ({ InstanceNavBar: () => null }));
-vi.mock('@/components/activity/ActivityStrip', () => ({ ActivityStrip: () => null }));
 vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => null }));
 vi.mock('./extensions/prototype/PrototypePanel', () => ({ PrototypePanel: () => null }));
 vi.mock('@/features/cluster/components/ClusterExpiryStrip', () => ({

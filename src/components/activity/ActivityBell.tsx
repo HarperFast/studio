@@ -1,3 +1,4 @@
+import { ActivityCard } from '@/components/activity/ActivityCard';
 import { ActivityList } from '@/components/activity/ActivityList';
 import { notificationBellLabel, notificationPanelProps } from '@/components/activity/notificationPanel';
 import { Badge } from '@/components/ui/badge';
@@ -7,7 +8,7 @@ import { useActivities, useActivitySummary } from '@/hooks/useActivities';
 import { clearEndedActivities } from '@/lib/activity/activityStore';
 import { Link } from '@tanstack/react-router';
 import { BellIcon, LoaderCircleIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 const SHOWN_IN_BELL = 5;
 
@@ -48,11 +49,13 @@ export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) 
 /** Local Studio's bell. It has no system notices and no notifications page, so the whole list is here. */
 export function ActivityBell() {
 	const [open, setOpen] = useState(false);
+	const bell = useRef<HTMLButtonElement>(null);
 	const { running, needsAttention } = useActivitySummary();
 	return (
 		<DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenuTrigger asChild>
 				<Button
+					ref={bell}
 					variant="ghost"
 					size="icon"
 					className="relative"
@@ -79,6 +82,7 @@ export function ActivityBell() {
 			>
 				<LocalActivity onNavigate={() => setOpen(false)} />
 			</DropdownMenuContent>
+			<ActivityCard bell={bell} listOpen={open} onOpenList={() => setOpen(true)} />
 		</DropdownMenu>
 	);
 }

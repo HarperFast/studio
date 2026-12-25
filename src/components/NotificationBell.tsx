@@ -1,4 +1,5 @@
 import { ActivityMenuSection, ActivityRunningMark } from '@/components/activity/ActivityBell';
+import { ActivityCard } from '@/components/activity/ActivityCard';
 import { notificationBellLabel, notificationPanelProps } from '@/components/activity/notificationPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,10 +19,11 @@ import { useNow } from '@/hooks/useNow';
 import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
 import { Link } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 export function NotificationBell() {
 	const [open, setOpen] = useState(false);
+	const bell = useRef<HTMLButtonElement>(null);
 	const active = useActiveNotifications();
 	const unacked = useUnackedActiveNotifications();
 	const acks = useNotificationAcks();
@@ -44,6 +46,7 @@ export function NotificationBell() {
 		<DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenuTrigger asChild>
 				<Button
+					ref={bell}
 					variant="ghost"
 					size="icon"
 					className="relative"
@@ -99,6 +102,7 @@ export function NotificationBell() {
 					View all notifications
 				</Link>
 			</DropdownMenuContent>
+			<ActivityCard bell={bell} listOpen={open} onOpenList={() => setOpen(true)} />
 		</DropdownMenu>
 	);
 }

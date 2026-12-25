@@ -13,7 +13,7 @@ import { formatRelativeTime } from '@/lib/timeText';
 import { BanIcon, CircleAlertIcon, CircleCheckIcon, CircleHelpIcon, LoaderCircleIcon, XIcon } from 'lucide-react';
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 
-const STATE_ICONS: Record<ActivityState, { Icon: typeof BanIcon; className: string }> = {
+export const STATE_ICONS: Record<ActivityState, { Icon: typeof BanIcon; className: string }> = {
 	running: { Icon: LoaderCircleIcon, className: 'animate-spin motion-reduce:animate-none text-muted-foreground' },
 	succeeded: { Icon: CircleCheckIcon, className: 'text-green-700 dark:text-green' },
 	failed: { Icon: CircleAlertIcon, className: 'text-destructive' },
@@ -25,13 +25,11 @@ interface ActivityListProps {
 	activities: readonly Activity[];
 	label: string;
 	className?: string;
-	/** The page this list is about. A row whose work was started anywhere else links there. */
-	page?: string;
 	onNavigate?: () => void;
 }
 
 /** The group stays mounted when empty, so focus has somewhere to go once the last row is dismissed. */
-export function ActivityList({ activities, label, className, page, onNavigate }: ActivityListProps) {
+export function ActivityList({ activities, label, className, onNavigate }: ActivityListProps) {
 	const group = useRef<HTMLDivElement>(null);
 	return (
 		<div ref={group} role="group" aria-label={label} tabIndex={-1} className="outline-none">
@@ -41,7 +39,6 @@ export function ActivityList({ activities, label, className, page, onNavigate }:
 						<ActivityRow
 							key={activity.id}
 							activity={activity}
-							showPageLink={activity.page !== page}
 							onNavigate={onNavigate}
 							onDismiss={() => {
 								group.current?.focus();
@@ -56,8 +53,8 @@ export function ActivityList({ activities, label, className, page, onNavigate }:
 }
 
 function ActivityRow(
-	{ activity, showPageLink, onNavigate, onDismiss }:
-		& { activity: Activity; showPageLink: boolean; onDismiss: () => void }
+	{ activity, onNavigate, onDismiss }:
+		& { activity: Activity; onDismiss: () => void }
 		& Pick<ActivityListProps, 'onNavigate'>,
 ) {
 	const { title, state, detail, serverMessage, progress, cancel, endedAt, page } = activity;
@@ -82,20 +79,18 @@ function ActivityRow(
 					<p className="mt-0.5 break-words whitespace-pre-line text-muted-foreground">{serverMessage}</p>
 				)}
 				{progress && <ActivityProgressBar title={title} progress={progress} />}
-				{cancel && <CancelButton activity={activity} row={row} />}
-				{showPageLink && (
-					<p className="mt-1 text-xs">
-						{/* Not a router Link, which would encode the path again and read a `$` in it as a parameter. */}
-						<a
-							href={`#${page}`}
-							onClick={onNavigate}
-							aria-label={`Go to page: ${title}`}
-							className="font-medium text-primary hover:underline dark:text-white"
-						>
-							Go to page
-						</a>
-					</p>
-				)}
+				{cancel && <CancelButton activity={activity} leaveFocusOn={row} className="mt-2" />}
+				<p className="mt-1 text-xs">
+					{/* Not a router Link, which would encode the path again and read a `$` in it as a parameter. */}
+					<a
+						href={`#${page}`}
+						onClick={onNavigate}
+						aria-label={`Go to page: ${title}`}
+						className="font-medium text-primary hover:underline dark:text-white"
+					>
+						Go to page
+					</a>
+				</p>
 			</div>
 			{state !== 'running' && (
 				<Button
@@ -117,27 +112,39 @@ function EndedAt({ at }: { at: number }) {
 	return <p className="text-xs text-muted-foreground">{formatRelativeTime(new Date(at), Math.max(useNow(), at))}</p>;
 }
 
-/**
- * Away from Dismiss, and never turned into it: a press landing just as the work ends would throw away a result nobody
- * has read. Focus goes to the row when this button leaves.
- */
-function CancelButton({ activity, row }: { activity: Activity; row: RefObject<HTMLLIElement | null> }) {
+/** For a button that can leave while it has focus. The browser would send focus back to the top of the page. */
+export function useLeaveFocusOn(place: RefObject<HTMLElement | null>): RefObject<HTMLButtonElement | null> {
 	const button = useRef<HTMLButtonElement>(null);
 	useLayoutEffect(() => {
 		const element = button.current;
 		return () => {
 			if (element && element.ownerDocument.activeElement === element) {
-				row.current?.focus();
+				place.current?.focus();
 			}
 		};
-	}, [row]);
+	}, [place]);
+	return button;
+}
+
+/**
+ * Away from Dismiss and Hide, and never turned into one: a press landing just as the work ends would put away a result
+ * nobody has read.
+ */
+export function CancelButton(
+	{ activity, leaveFocusOn, className }: {
+		activity: Activity;
+		leaveFocusOn: RefObject<HTMLElement | null>;
+		className?: string;
+	},
+) {
+	const button = useLeaveFocusOn(leaveFocusOn);
 	const requested = activity.cancel === 'requested';
 	return (
 		<Button
 			ref={button}
 			variant="outline"
 			size="sm"
-			className="mt-2"
+			className={className}
 			aria-disabled={requested}
 			aria-label={`${requested ? 'Cancelling' : 'Cancel'}: ${activity.title}`}
 			onClick={() => requestCancel(activity.id)}
@@ -147,7 +154,9 @@ function CancelButton({ activity, row }: { activity: Activity; row: RefObject<HT
 	);
 }
 
-function ActivityProgressBar({ title, progress: { done, total } }: { title: string; progress: ActivityProgress }) {
+export function ActivityProgressBar(
+	{ title, progress: { done, total } }: { title: string; progress: ActivityProgress },
+) {
 	const percent = total > 0 ? Math.round(Math.min(Math.max(done / total, 0), 1) * 100) : 0;
 	return (
 		<div

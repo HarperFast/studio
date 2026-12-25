@@ -1,7 +1,7 @@
 # Activity in the notification center
 
 Work that outlives a click (a restart, an import, an export) is listed as an activity instead of a toast that fades
-(#1616): in the bell, on the notifications page, and in a strip on the page it was started from. `startActivity`
+(#1616): in the bell, on the notifications page, and in a small card that comes out of the bell. `startActivity`
 ([`activityStore.ts`](activityStore.ts)) lists it and returns the handle that reports on it.
 [`settleWithError`](settleWithError.ts) ends it with whatever its work threw. New `sonner` imports fail lint
 (`.oxlintrc.toasts.json`), whose list of exempt files may only shrink (`toastAllowlist.test.ts`).
@@ -12,8 +12,16 @@ Work that outlives a click (a restart, an import, an export) is listed as an act
   cancelled run in which something failed ends `failed`, which the bell counts and a reload keeps.
 - **"Accepted" is not "done".** A container operation succeeds with the label "Request accepted", because central manager
   answers before the containers have changed.
-- **Unknown outcomes are never dropped or cleared together.** They follow the person to every page until each is
-  dismissed, `clearEndedActivities` leaves them, and `MAX_ENDED` doesn't count them.
+- **Unknown outcomes are never dropped or cleared together.** `clearEndedActivities` leaves them, `MAX_ENDED` doesn't
+  count them, and the bell counts each until it is dismissed.
+- **The card shows, the bell keeps.** [`ActivityCard`](../../components/activity/ActivityCard.tsx) stays out while work
+  runs. A success or a cancellation leaves by itself, but a failure or an unknown outcome waits for Hide or for the bell's
+  list to open. Putting a card away only marks the entry `tucked`: it stays listed and counted. The mark lives in the
+  store because both navbars (desktop and phone) are always mounted, each with a bell and a card. Ending clears it, so
+  work hidden while it ran still shows its result.
+- **The card hangs below the navigation**, since it can stay out for minutes: `--shell-nav-height` in `Dashboard.css` is
+  where that ends. It covers what is under it until it is hidden. It sits in the header's layer, so dialogs, menus and
+  their backdrops cover it.
 - **Reporting never affects the work.** No handle method throws, and each does nothing after the end or a sign-out, so a
   loop that outlives its page can go on calling it. Work that can throw past its own `catch` ends `unknown` in a
   `finally` (`LOST_TRACK_DETAIL`), or it would run forever.
@@ -29,7 +37,7 @@ Work that outlives a click (a restart, an import, an export) is listed as an act
 - **A failure ended here is still reported to RUM.** Its mutation opts out of the global toast, whose handler also does the
   reporting, so `settleWithError` calls `console.error`.
 - **Screen readers hear it from one place**, [`ActivityAnnouncer`](../../components/activity/ActivityAnnouncer.tsx):
-  failures and unknown outcomes interrupt, the rest waits. So the lists aren't live regions, and a dialog that repeats a
-  failure must not be an alert.
-- **Cancel and Dismiss are separate buttons in separate places.** A press meant for Cancel that lands as the work ends
-  would otherwise throw away a result nobody has read.
+  failures and unknown outcomes interrupt, the rest waits. So the lists and the card aren't live regions, and a dialog
+  that repeats a failure must not be an alert.
+- **Cancel stays apart from Dismiss and Hide.** A press meant for Cancel that lands as the work ends would otherwise put
+  away a result nobody has read.

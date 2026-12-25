@@ -1,4 +1,3 @@
-import { ActivityStrip } from '@/components/activity/ActivityStrip';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -100,7 +99,6 @@ export function ClustersList() {
 							</Button>
 						)}
 					</header>
-					<ActivityStrip className="mb-4" />
 					<div
 						className="mb-3 hidden grid-cols-2 gap-3 sm:grid lg:grid-cols-4"
 						role="group"

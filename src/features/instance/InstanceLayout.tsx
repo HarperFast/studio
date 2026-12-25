@@ -1,4 +1,3 @@
-import { ActivityStrip } from '@/components/activity/ActivityStrip';
 import { isLocalStudio } from '@/config/constants';
 import { OverallAppSignIn } from '@/features/auth/store/authStore';
 import { ClusterExpiryStrip } from '@/features/cluster/components/ClusterExpiryStrip';
@@ -44,7 +43,6 @@ export function InstanceLayout() {
 						noun={isLocalStudio || instanceId ? 'instance' : 'cluster'}
 						className="px-4 pt-4 md:px-12"
 					/>
-					<ActivityStrip className="px-4 pt-4 md:px-12" />
 				</div>
 				<Outlet />
 			</div>

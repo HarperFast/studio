@@ -2,8 +2,14 @@
 import { ActivityAnnouncer } from '@/components/activity/ActivityAnnouncer';
 import { ActivityBell } from '@/components/activity/ActivityBell';
 import { ActivitySection } from '@/components/activity/ActivitySection';
-import { ActivityStrip } from '@/components/activity/ActivityStrip';
-import { forgetActivities, getActivities, restoreActivities, startActivity } from '@/lib/activity/activityStore';
+import {
+	dismissActivity,
+	forgetActivities,
+	getActivities,
+	getActivitySummary,
+	restoreActivities,
+	startActivity,
+} from '@/lib/activity/activityStore';
 import { createHashHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -45,90 +51,9 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe('ActivityStrip', () => {
-	it('shows how work started on this page is going, and how it ended', async () => {
-		await renderAt(CONFIG, <ActivityStrip />);
-		expect(shown()).toEqual([]);
-
-		let restart: ReturnType<typeof startActivity>;
-		act(() => {
-			restart = startActivity({ title: 'Restarting Production' });
-			restart.update({ detail: 'Restarting instance 2 of 4.', progress: { done: 1, total: 4 } });
-		});
-		expect(shown()).toEqual(['Restarting Production · In progress']);
-		expect(screen.getByText('Restarting instance 2 of 4.')).toBeTruthy();
-		const bar = screen.getByRole('progressbar', { name: 'Restarting Production' });
-		expect(bar.getAttribute('aria-valuenow')).toBe('25');
-
-		act(() => restart.fail({ serverMessage: 'Not allowed' }));
-		expect(shown()).toEqual(['Restarting Production · Failed']);
-		expect(screen.getByText('Not allowed')).toBeTruthy();
-		expect(screen.queryByRole('progressbar')).toBeNull();
-	});
-
-	it('follows the person to another page only with an unknown outcome', async () => {
-		const { goTo } = await renderAt(CONFIG, <ActivityStrip />);
-		act(() => {
-			startActivity({ title: 'running' });
-			startActivity({ title: 'failed' }).fail();
-			startActivity({ title: 'unknown' }).unknown();
-		});
-		expect(shown()).toHaveLength(3);
-
-		await goTo('/org/clu/ins/logs');
-		expect(shown()).toEqual(['unknown · Outcome unknown']);
-		expect(screen.getByRole('link', { name: 'Go to page: unknown' }).getAttribute('href')).toBe(
-			`#${CONFIG}`,
-		);
-
-		await goTo(CONFIG);
-		expect(shown()).toHaveLength(3);
-		expect(screen.queryByRole('link')).toBeNull();
-	});
-
-	it('shows only the latest success, and not one from long before this visit', async () => {
-		vi.useFakeTimers({ toFake: ['Date'] });
-		const { goTo } = await renderAt(CONFIG, <ActivityStrip />);
-		act(() => startActivity({ title: 'first' }).succeed());
-		vi.setSystemTime(Date.now() + 1_000);
-		act(() => startActivity({ title: 'second' }).succeed());
-		expect(shown()).toEqual(['second · Done']);
-
-		await goTo('/org/clu/ins/logs');
-		vi.setSystemTime(Date.now() + 120_000);
-		await goTo(CONFIG);
-		expect(shown()).toEqual([]);
-		expect(getActivities()).toHaveLength(2);
-	});
-
-	it('shows the newer of two successes that ended together', async () => {
-		vi.useFakeTimers({ toFake: ['Date'] });
-		await renderAt(CONFIG, <ActivityStrip />);
-		act(() => {
-			startActivity({ title: 'first' }).succeed();
-			startActivity({ title: 'second' }).succeed();
-		});
-		expect(shown()).toEqual(['second · Done']);
-	});
-
-	it('shows a success on the page it led to, however long the list of tables took', async () => {
-		vi.useFakeTimers({ toFake: ['Date'] });
-		const table = '/org/clu/ins/databases/dev/Dog%20breeds';
-		const { goTo } = await renderAt('/org/clu/ins/databases', <ActivityStrip />);
-		act(() => startActivity({ title: 'Importing into dev.Dog breeds' }).succeed({ page: table }));
-		expect(shown()).toEqual([]);
-		vi.setSystemTime(Date.now() + 60_000);
-
-		await goTo('/org/clu/ins/databases/dev/Dog breeds');
-
-		expect(window.location.hash).toBe(`#${table}`);
-		expect(shown()).toEqual(['Importing into dev.Dog breeds · Done']);
-	});
-});
-
 describe('the buttons on a row', () => {
 	it('keeps focus in the list when a row is dismissed, even the last one', async () => {
-		await renderAt(CONFIG, <ActivityStrip />);
+		await renderAt(CONFIG, <ActivitySection />);
 		act(() => startActivity({ title: 'Restarting Production' }).fail());
 		const dismiss = screen.getByRole('button', { name: 'Dismiss: Restarting Production' });
 		dismiss.focus();
@@ -136,11 +61,11 @@ describe('the buttons on a row', () => {
 		fireEvent.click(dismiss);
 
 		expect(shown()).toEqual([]);
-		expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Activity on this page' }));
+		expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Activity list' }));
 	});
 
 	it('moves focus from Cancel to the row, not to Dismiss, when the work ends', async () => {
-		await renderAt(CONFIG, <ActivityStrip />);
+		await renderAt(CONFIG, <ActivitySection />);
 		const onCancel = vi.fn();
 		let restart: ReturnType<typeof startActivity>;
 		act(() => {
@@ -164,7 +89,7 @@ describe('the buttons on a row', () => {
 		await renderAt(
 			CONFIG,
 			<>
-				<ActivityStrip />
+				<ActivitySection />
 				<input aria-label="Name" />
 			</>,
 		);
@@ -241,6 +166,291 @@ describe('ActivityBell', () => {
 	});
 });
 
+describe('ActivityCard', () => {
+	function card() {
+		return screen.queryByRole('group', { name: 'Latest activity' });
+	}
+	function cardTitle() {
+		return card()?.querySelector('p')?.textContent;
+	}
+	const button = (name: string | RegExp) => screen.getByRole('button', { name });
+	const seconds = (count: number) => act(() => void vi.advanceTimersByTime(count * 1_000));
+
+	async function mount(beside?: ReactNode) {
+		const rendered = await renderAt(
+			CONFIG,
+			<>
+				<ActivityBell />
+				{beside}
+			</>,
+		);
+		vi.useFakeTimers();
+		return rendered;
+	}
+
+	it('comes out when work starts, and stays out on every page while it runs', async () => {
+		const { goTo } = await mount();
+		expect(card()).toBeNull();
+
+		act(() => {
+			startActivity({ title: 'Restarting Production' }).update({
+				detail: 'Restarting instance 2 of 4.',
+				progress: { done: 1, total: 4 },
+			});
+		});
+		expect(cardTitle()).toBe('Restarting Production · In progress');
+		expect(within(card()!).getByText('Restarting instance 2 of 4.')).toBeTruthy();
+		expect(within(card()!).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
+
+		await goTo('/org/clu/ins/logs');
+		seconds(600);
+		expect(cardTitle()).toBe('Restarting Production · In progress');
+	});
+
+	it('stays away once hidden, until that work ends', async () => {
+		await mount();
+		let restart: ReturnType<typeof startActivity>;
+		act(() => {
+			restart = startActivity({ title: 'Restarting Production' });
+		});
+
+		fireEvent.click(button('Hide: Restarting Production'));
+		expect(card()).toBeNull();
+		act(() => restart.update({ detail: 'Restarting instance 2 of 4.' }));
+		expect(card()).toBeNull();
+		expect(getActivities()).toHaveLength(1);
+
+		act(() => restart.fail({ serverMessage: 'Not allowed' }));
+		expect(cardTitle()).toBe('Restarting Production · Failed');
+		expect(within(card()!).getByText('Not allowed')).toBeTruthy();
+	});
+
+	it.each(['succeed', 'cancelled'] as const)(
+		'leaves by itself after work that %s, but keeps the entry',
+		async (end) => {
+			await mount();
+			act(() => startActivity({ title: 'Restarting Production' })[end]());
+			seconds(5);
+			expect(card()).toBeTruthy();
+			seconds(1);
+			expect(card()).toBeNull();
+			expect(getActivities()).toHaveLength(1);
+		},
+	);
+
+	it.each(['fail', 'unknown'] as const)(
+		'stays after work that ended in %s until hidden, and still counts',
+		async (end) => {
+			await mount();
+			act(() => startActivity({ title: 'Restarting Production' })[end]());
+			seconds(600);
+			expect(card()).toBeTruthy();
+
+			fireEvent.click(button('Hide: Restarting Production'));
+
+			expect(card()).toBeNull();
+			expect(getActivitySummary().needsAttention).toBe(1);
+		},
+	);
+
+	it('waits while the pointer is on it, then gives the full time again', async () => {
+		await mount();
+		act(() => startActivity({ title: 'Restarting Production' }).succeed());
+		seconds(4);
+		fireEvent.pointerEnter(card()!);
+		seconds(60);
+		expect(card()).toBeTruthy();
+		fireEvent.pointerLeave(card()!);
+		seconds(5);
+		expect(card()).toBeTruthy();
+		seconds(1);
+		expect(card()).toBeNull();
+	});
+
+	it('waits while focus is in it, then gives the full time again', async () => {
+		await mount(<input aria-label="Name" />);
+		act(() => startActivity({ title: 'Restarting Production' }).succeed());
+		seconds(4);
+		button('Hide: Restarting Production').focus();
+		seconds(60);
+		expect(card()).toBeTruthy();
+		screen.getByLabelText('Name').focus();
+		seconds(5);
+		expect(card()).toBeTruthy();
+		seconds(1);
+		expect(card()).toBeNull();
+	});
+
+	it.each([
+		['the tab is in the background', () => vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)],
+		['a dialog covers it', () => {
+			const app = card()!.parentElement!.parentElement!;
+			app.setAttribute('aria-hidden', 'true');
+			return { mockRestore: () => app.removeAttribute('aria-hidden') };
+		}],
+		['its navbar is the one not showing', () => {
+			const element = card()! as HTMLElement & { checkVisibility: () => boolean };
+			element.checkVisibility = () => false;
+			return { mockRestore: () => void (element.checkVisibility = () => true) };
+		}],
+	])('does not count time in which %s', async (_, cover) => {
+		await mount();
+		act(() => startActivity({ title: 'Restarting Production' }).succeed());
+		const covered = cover();
+		seconds(60);
+		covered.mockRestore();
+		expect(card()).toBeTruthy();
+		seconds(6);
+		expect(card()).toBeNull();
+	});
+
+	it('shows one of several, results that need attention first, and says how many more there are', async () => {
+		await mount();
+		act(() => {
+			startActivity({ title: 'unknown' }).unknown();
+			startActivity({ title: 'done' }).succeed();
+			startActivity({ title: 'running' });
+		});
+		expect(cardTitle()).toBe('unknown · Outcome unknown');
+		expect(button('Details and 2 more')).toBeTruthy();
+
+		fireEvent.click(button('Hide: unknown'));
+		expect(cardTitle()).toBe('done · Done');
+		expect(button('1 more')).toBeTruthy();
+
+		seconds(6);
+		expect(cardTitle()).toBe('running · In progress');
+		expect(screen.queryByRole('button', { name: /more/ })).toBeNull();
+	});
+
+	it('gives way to the list, which counts as having seen the results but not the work in progress', async () => {
+		await mount();
+		act(() => {
+			startActivity({ title: 'running' });
+			startActivity({ title: 'failed' }).fail();
+		});
+
+		fireEvent.click(button('Details and 1 more'));
+		const list = screen.getByRole('dialog', { name: 'Activity' });
+		expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
+
+		act(() => startActivity({ title: 'failed while the list is open' }).fail());
+		fireEvent.keyDown(list, { key: 'Escape' });
+		await act(async () => void vi.advanceTimersByTime(1_000));
+		expect(cardTitle()).toBe('running · In progress');
+		expect(getActivitySummary().needsAttention).toBe(2);
+	});
+
+	it('shows what a reload left unknown until it is hidden, and not after the next reload', async () => {
+		const reload = () =>
+			act(() => {
+				const stored = sessionStorage.getItem('Activity')!;
+				forgetActivities();
+				sessionStorage.setItem('Activity', stored);
+				restoreActivities('user-1');
+			});
+		await mount();
+		act(() => {
+			restoreActivities('user-1');
+			startActivity({ title: 'Restarting Production' });
+		});
+		fireEvent.click(button('Hide: Restarting Production'));
+
+		reload();
+		expect(cardTitle()).toBe('Restarting Production · Outcome unknown');
+		fireEvent.click(button('Hide: Restarting Production'));
+
+		reload();
+		expect(getActivities()).toHaveLength(1);
+		expect(card()).toBeNull();
+	});
+
+	it('takes no focus when it comes out, comes right after the bell, and is not a live region', async () => {
+		await mount(<input aria-label="Name" />);
+		screen.getByLabelText('Name').focus();
+		act(() => {
+			startActivity({ title: 'Restarting Production', onCancel: () => {} });
+		});
+		expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+		expect(screen.getAllByRole('button').map((element) => element.getAttribute('aria-label'))).toEqual([
+			'Activity (1 in progress)',
+			'Cancel: Restarting Production',
+			'Hide: Restarting Production',
+		]);
+		expect(card()!.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+		expect(card()!.querySelector('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+	});
+
+	it('is hidden by Escape only from inside, which gives focus back to the bell', async () => {
+		await mount(<input aria-label="Name" />);
+		act(() => startActivity({ title: 'Restarting Production' }).fail());
+		const name = screen.getByLabelText('Name');
+		name.focus();
+		fireEvent.keyDown(name, { key: 'Escape' });
+		expect(card()).toBeTruthy();
+
+		const hide = button('Hide: Restarting Production');
+		hide.focus();
+		fireEvent.keyDown(hide, { key: 'Escape' });
+
+		expect(card()).toBeNull();
+		expect(document.activeElement).toBe(button('Activity (1 not dismissed)'));
+	});
+
+	it('leaves focus alone when it is hidden with a pointer from elsewhere', async () => {
+		await mount(<input aria-label="Name" />);
+		act(() => startActivity({ title: 'Restarting Production' }).fail());
+		screen.getByLabelText('Name').focus();
+		fireEvent.click(button('Hide: Restarting Production'));
+		expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+	});
+
+	it('moves focus from Cancel to the card, never to the Cancel of other work', async () => {
+		await mount();
+		const cancelFirst = vi.fn();
+		const cancelSecond = vi.fn();
+		act(() => {
+			startActivity({ title: 'first', onCancel: cancelFirst });
+		});
+		button('Cancel: first').focus();
+
+		act(() => {
+			startActivity({ title: 'second', onCancel: cancelSecond });
+		});
+		expect(cardTitle()).toBe('second · In progress');
+		expect(document.activeElement).toBe(card());
+
+		button('Cancel: second').focus();
+		fireEvent.click(button('Cancel: second'));
+		expect(cancelSecond).toHaveBeenCalledTimes(1);
+		expect(cancelFirst).not.toHaveBeenCalled();
+	});
+
+	it('moves focus from the button for the others to the card when they are gone', async () => {
+		await mount();
+		let first: ReturnType<typeof startActivity>;
+		act(() => {
+			first = startActivity({ title: 'first' });
+			startActivity({ title: 'second' });
+		});
+		button('1 more').focus();
+		act(() => {
+			first.cancelled();
+			dismissActivity(getActivities()[1].id);
+		});
+		expect(cardTitle()).toBe('second · In progress');
+		expect(document.activeElement).toBe(card());
+	});
+
+	it('goes when the person signs out', async () => {
+		await mount();
+		act(() => startActivity({ title: 'Restarting Production' }).fail());
+		act(() => forgetActivities());
+		expect(card()).toBeNull();
+	});
+});
+
 describe('ActivityAnnouncer', () => {
 	function regions() {
 		const [polite, assertive] = ['polite', 'assertive'].map((live) =>
@@ -302,7 +512,7 @@ describe('ActivityAnnouncer', () => {
 		act(() => void vi.advanceTimersByTime(100));
 
 		expect(regions().assertive).toEqual([
-			expect.stringContaining('Restarting Production: Outcome unknown. Studio stopped following this'),
+			expect.stringContaining('Restarting Production: Outcome unknown. Check before you try again.'),
 		]);
 	});
 

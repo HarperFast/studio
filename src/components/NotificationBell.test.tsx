@@ -5,7 +5,7 @@ import { NotificationBell } from '@/components/NotificationBell';
 import { forgetActivities, startActivity } from '@/lib/activity/activityStore';
 import { queryClient } from '@/react-query/queryClient';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -96,6 +96,23 @@ describe('NotificationBell', () => {
 		expect(screen.getByRole('button', { name: 'Notifications (3 not dismissed, 1 in progress)' })).toBeTruthy();
 		openMenu();
 		expect(screen.getAllByRole('listitem')).toHaveLength(5);
+	});
+
+	it('shows work in the card until the list is open, and not again once its result was in the list', () => {
+		startActivity({ title: 'Importing into dev.Dog' }).fail();
+		renderBell();
+		const hide = screen.getByRole('button', { name: 'Hide: Importing into dev.Dog' });
+		hide.focus();
+		fireEvent.keyDown(hide, { key: 'Escape' });
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Notifications/ }));
+
+		act(() => startActivity({ title: 'Exporting dev.Dog' }).fail());
+		fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+		expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeTruthy();
+		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
 	});
 
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {

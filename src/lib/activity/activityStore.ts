@@ -24,6 +24,8 @@ export interface Activity {
 	readonly page: string;
 	/** It only reads, so stopping halfway leaves nothing to check. */
 	readonly readOnly?: true;
+	/** Put away in the bell, so the card that comes out of it leaves this out. Its result comes out again. */
+	readonly tucked?: true;
 }
 
 export interface ActivityOutcome {
@@ -70,13 +72,12 @@ interface StoredActivities {
 	entries: Activity[];
 }
 
-export const INTERRUPTED_DETAIL = 'Studio stopped following this when the page was reloaded or copied to a new tab, '
-	+ "so it doesn't know how it ended. Check before you try again.";
+export const INTERRUPTED_DETAIL = 'Check before you try again. The page was reloaded or copied to a new tab, '
+	+ "so Studio can't tell how this ended.";
 
 /** For a `finally` after work whose loop may have thrown before saying how it ended. */
-export const LOST_TRACK_DETAIL =
-	"Studio hit an unexpected problem while following this, so it doesn't know how it ended. "
-	+ 'Check before you try again.';
+export const LOST_TRACK_DETAIL = 'Check before you try again. Studio hit an unexpected problem while following this, '
+	+ "so it can't tell how it ended.";
 
 /** What a reload does to work that changes nothing: it stopped, and starting it again is safe. */
 const STOPPED_LABEL = 'Stopped';
@@ -152,10 +153,10 @@ function emit(event: ActivityEvent): void {
 
 function persist(): void {
 	const entries = activities.filter(({ state }) => STORED_STATES.has(state)).map((activity) => {
-		const { id, title, state, label, detail, startedAt, endedAt, page, readOnly } = activity;
+		const { id, title, state, label, detail, startedAt, endedAt, page, readOnly, tucked } = activity;
 		return state === 'running'
 			? { id, title, state, startedAt, page, readOnly }
-			: { id, title, state, label, detail, startedAt, endedAt, page };
+			: { id, title, state, label, detail, startedAt, endedAt, page, tucked };
 	});
 	try {
 		setSessionStorage('Activity', entries.length ? { owner, entries } : undefined);
@@ -198,6 +199,7 @@ function end(id: string, state: Exclude<ActivityState, 'running'>, outcome: Acti
 		serverMessage: clip(outcome.serverMessage, MAX_TEXT),
 		progress: undefined,
 		cancel: undefined,
+		tucked: undefined,
 		endedAt: Date.now(),
 		...(outcome.page && { page: outcome.page }),
 	});
@@ -271,6 +273,23 @@ export function requestCancel(id: string): void {
 	if (activity) {
 		emit({ type: 'cancelRequested', activity });
 	}
+}
+
+function tuck(which: (activity: Activity) => boolean): void {
+	if (activities.some((activity) => !activity.tucked && which(activity))) {
+		publish(activities.map((activity) => which(activity) ? { ...activity, tucked: true } : activity));
+		persist();
+	}
+}
+
+/** Puts it away in the bell, where it stays listed and counted. */
+export function tuckActivity(id: string): void {
+	tuck((activity) => activity.id === id);
+}
+
+/** For when the bell's list is open: whoever opened it has the results in front of them. */
+export function tuckEndedActivities(): void {
+	tuck(({ state }) => state !== 'running');
 }
 
 export function dismissActivity(id: string): void {
@@ -355,6 +374,7 @@ export function restoreActivities(currentOwner: string): void {
 			startedAt,
 			endedAt: typeof entry.endedAt === 'number' ? entry.endedAt : now,
 			page,
+			tucked: entry.tucked ? true : undefined,
 		};
 	});
 	if (stored) {
