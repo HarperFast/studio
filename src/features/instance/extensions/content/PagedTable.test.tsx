@@ -97,11 +97,15 @@ const largeTable = (overrides: Partial<ExtensionDataSource> = {}): ExtensionData
 	...overrides,
 });
 
-function renderTable(dataSource = largeTable(), shown: TableSection = section, queryClient = new QueryClient()) {
+function renderTable(
+	dataSource = largeTable(),
+	shown: TableSection | TableSection[] = section,
+	queryClient = new QueryClient(),
+) {
 	render(
 		<QueryClientProvider client={queryClient}>
 			<SectionsContent
-				sections={[shown, purge]}
+				sections={[shown, purge].flat()}
 				dataSource={dataSource}
 				permission={{ super_user: true }}
 				access={access}
@@ -562,9 +566,9 @@ describe('a table section with more rows than Studio loads whole', () => {
 		expect(await screen.findByText('later page 1')).toBeTruthy();
 	});
 
-	it('reads every page again after Refresh, not only the one on screen', async () => {
+	it('reads every page again after Refresh, each when it is shown', async () => {
 		let reading = 'old';
-		renderTable(largeTable({
+		const dataSource = renderTable(largeTable({
 			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, { pageIndex }) => ({
 				records: [{ id: `${reading} page ${pageIndex + 1}` }],
 				hasNextPage: true,
@@ -576,10 +580,94 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await screen.findByText('old page 1');
 
 		reading = 'new';
+		const reads = requests(dataSource).length;
 		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
 		await screen.findByText('new page 1');
+		await settle();
+		expect(requests(dataSource).slice(reads).map(({ pageIndex }) => pageIndex)).toEqual([0]);
 		await nextPage();
 		expect(await screen.findByText('new page 2')).toBeTruthy();
+	});
+
+	it("doesn't repeat another section's search of the same table on Refresh", async () => {
+		const keys: TableSection = { ...section, title: 'Keys', columns: section.columns.slice(0, 2), fields: undefined };
+		const dataSource = renderTable(largeTable(), [keys, section]);
+		await search('Summer');
+		await screen.findByText('Showing records that contain “Summer”.');
+		const reads = requests(dataSource).length;
+
+		fireEvent.click(screen.getAllByRole('button', { name: 'Refresh' })[0]);
+		await waitFor(() => expect(requests(dataSource).length).toBeGreaterThan(reads));
+		await settle();
+		expect(requests(dataSource).slice(reads).map(searchedText)).toEqual([undefined]);
+	});
+
+	it('keeps rows from before a save shut, once the search is cleared, until they are read again', async () => {
+		let refused = false;
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (refused && !searchedText(request)) {
+					throw refusal({ unauthorized_access: ['refused'] });
+				}
+				return pageOf(request);
+			}),
+		}));
+		await screen.findByText('every/by-id-up/page-1');
+		await search('Summer');
+		fireEvent.click(await screen.findByText('Summer/by-id-up/page-1'));
+		await saveRule('/new');
+
+		refused = true;
+		fireEvent.change(searchBox(), { target: { value: '' } });
+		fireEvent.click(screen.getByText('every/by-id-up/page-1'));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		await screen.findByRole('alert');
+		fireEvent.click(screen.getByText('every/by-id-up/page-1'));
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		refused = false;
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		fireEvent.click(screen.getByText('every/by-id-up/page-1'));
+		expect(screen.getByRole('dialog')).toBeTruthy();
+	});
+
+	it('keeps rows open through a timed read, even one that fails, and on a later return to their page', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let answer: Promise<void> = Promise.resolve();
+		const dataSource = renderTable(
+			largeTable({
+				listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+					await answer;
+					return pageOf(request);
+				}),
+			}),
+			{ ...section, refreshSeconds: 10 },
+		);
+		const opens = async (page: string) => {
+			fireEvent.click(screen.getByText(page));
+			fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		};
+		await nextPage();
+		await screen.findByText('every/by-id-up/page-2');
+		let refuse = (_error: unknown) => {};
+		answer = new Promise<void>((_resolve, reject) => {
+			refuse = reject;
+		});
+		answer.catch(() => {});
+		const reads = requests(dataSource).length;
+		await act(async () => vi.advanceTimersByTimeAsync(10_500));
+		expect(requests(dataSource).length).toBeGreaterThan(reads);
+		await opens('every/by-id-up/page-2');
+
+		await act(async () => refuse(refusal({ unauthorized_access: ['refused'] })));
+		await screen.findByRole('alert');
+		await opens('every/by-id-up/page-2');
+
+		answer = new Promise(() => {});
+		fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+		await opens('every/by-id-up/page-1');
 	});
 
 	it('says that nothing matched, on the first page and on a later one', async () => {
@@ -611,6 +699,18 @@ describe('a table section with more rows than Studio loads whole', () => {
 
 		act(() => onlineManager.setOnline(true));
 		expect(await screen.findByText('every/by-source-up/page-1')).toBeTruthy();
+	});
+
+	it("doesn't say there are no results while the table's size is waiting for the connection", async () => {
+		onlineManager.setOnline(false);
+		const dataSource = renderTable();
+		await settle();
+		expect(dataSource.exceedsRowLimit).not.toHaveBeenCalled();
+		expect(screen.getByRole('table')).toBeTruthy();
+		expect(screen.queryByText('No results.')).toBeNull();
+
+		act(() => onlineManager.setOnline(true));
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
 	});
 
 	it('puts focus back in the search box when the scan question closes', async () => {

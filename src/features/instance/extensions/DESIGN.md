@@ -98,8 +98,8 @@ unchanged.
   `resources/search.ts:1264`), so the section says so. A search there runs on Enter, as an `or` of `contains`
   over the columns `contains` can match (`searchedColumns`), and only after Browse's full-scan question. The
   section says it is case-sensitive and names the columns it skips. A search isn't repeated on a timer, on
-  focus or on a failure, and a write doesn't wait for its reread (`rereadTable`): until that
-  succeeds its old rows are dimmed and don't open. Every page is keyed by its search, sort and place, so a late
+  focus or on a failure, and a write doesn't wait for its reread (`rereadTable`). Until it is read
+  again, a page that a write or Refresh marked out of date (`isOutOfDate`) is dimmed and its rows don't open. Every page is keyed by its search, sort and place, so a late
   answer can't replace a newer one. Charts and operation tables still stop at
   the limit, and say so. A table section and a settings form ask for the key and the attributes their columns
   or fields name (`*` again if Harper refuses one). A count is `describe_table`'s (Harper's estimate on a large table), or,

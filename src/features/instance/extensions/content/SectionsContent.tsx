@@ -758,7 +758,8 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 				<SimpleBrowseDataTable
 					columns={sortableColumns}
 					data={records ?? []}
-					isFetching={isFetching}
+					// Offline, a read waits without being fetched, and nothing read isn't nothing found.
+					isFetching={isFetching || !records}
 					// How the table is searched isn't known until its size is.
 					filter={isSmall ? { label: searchLabel } : undefined}
 					paginated
