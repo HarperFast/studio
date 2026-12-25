@@ -68,19 +68,20 @@ export function loadPageCodeOnNavigate(router: AnyRouter) {
 	return router.subscribe('onBeforeNavigate', ({ toLocation }) => {
 		const [matchedRoutes] = router.getMatchedRoutes(toLocation.pathname);
 		for (const route of matchedRoutes) {
-			void loadPageCode(router, route);
+			void loadPageCode(router, route, toLocation.pathname);
 		}
 	});
 }
 
-async function loadPageCode(router: AnyRouter, route: AnyRoute) {
+async function loadPageCode(router: AnyRouter, route: AnyRoute, pathname: string) {
 	try {
 		await router.loadRouteChunk(route);
 	} catch {
 		// The router loads the same chunk itself, and shows its failure.
 	}
 	// The router drops `preload` once a component's code is in, and swallows the failure when it isn't.
-	if (route.options.component?.preload) {
+	const failed = !!route.options.component?.preload;
+	if (failed && router.latestLocation.pathname === pathname) {
 		reportPossibleStaleDeploy();
 	}
 }

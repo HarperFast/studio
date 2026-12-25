@@ -202,6 +202,36 @@ describe('a page whose code a deploy has replaced', () => {
 		throw payload;
 	}
 
+	it('leaves Studio alone when the page opens, or the visitor has moved on before it fails', async () => {
+		const code = deferred<{ Report: typeof Report }>();
+		const gone = deferred<void>();
+		const root = createRootRoute({ component: Outlet });
+		const router = createRouter({
+			routeTree: root.addChildren([
+				createRoute({ getParentRoute: () => root, path: '/', component: Plain }),
+				createRoute({ getParentRoute: () => root, path: '/report', ...lazyPage(() => code.promise, 'Report') }),
+				createRoute({
+					getParentRoute: () => root,
+					path: '/gone',
+					...lazyPage(() => gone.promise.then(importReplacedPage), 'Report' as never),
+				}),
+			]),
+			history: createMemoryHistory({ initialEntries: ['/'] }),
+		});
+		loadPageCodeOnNavigate(router);
+		render(<RouterProvider router={router as never} />);
+		await screen.findByText('plain');
+
+		act(() => void router.navigate({ to: '/gone' as never }));
+		act(() => void router.navigate({ to: '/report' as never }));
+		await act(async () => code.resolve({ Report }));
+		await screen.findByText('report');
+		await act(async () => gone.resolve());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+		expect(reload).not.toHaveBeenCalled();
+	});
+
 	it('leaves Studio alone when only a hover asked for it, then reloads when it is opened', async () => {
 		const importReport = vi.fn(importReplacedPage);
 		const router = openHome({ importReport });
