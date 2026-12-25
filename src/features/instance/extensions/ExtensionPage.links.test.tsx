@@ -60,7 +60,6 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-/** A page's sections on the cluster's route, as `get_studio_configuration` answers with them. */
 function open(sections: unknown[], page: Record<string, unknown> = {}) {
 	mocks.pages = parseStudioConfiguration({
 		pages: [{
