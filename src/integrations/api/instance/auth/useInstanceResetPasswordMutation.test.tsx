@@ -3,6 +3,9 @@ import { defaultClusterUsername } from '@/config/constants';
 import { getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import type { LocalUser } from '@/integrations/api/api.patch';
+import { OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
+import { beforeSend } from '@/integrations/datadog/beforeSend';
+import { describeError } from '@/react-query/queryClient';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook } from '@testing-library/react';
 import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios';
@@ -44,7 +47,7 @@ import { onAlterUser } from './alterUser';
 import { onDeleteUser } from './deleteUser';
 import { getListUsers } from './getListUsers';
 import { onInstanceLogoutSubmit } from './onInstanceLogoutSubmit';
-import { useInstanceResetPasswordMutation } from './useInstanceResetPasswordMutation';
+import { SetupClusterUnreachableError, useInstanceResetPasswordMutation } from './useInstanceResetPasswordMutation';
 
 const OWNER = 'owner@example.com';
 const CLUSTER_URL = 'https://clu-1.example.com:9925/';
@@ -135,6 +138,9 @@ function resetPassword(desiredUsername: string) {
 	});
 }
 
+const failureOf = (attempt: Promise<unknown>) =>
+	attempt.then(() => expect.fail('setup did not fail'), (error: unknown) => error as Error);
+
 describe(useInstanceResetPasswordMutation, () => {
 	it.each([
 		[
@@ -175,6 +181,50 @@ describe(useInstanceResetPasswordMutation, () => {
 		expect(onInstanceLoginSubmit).toHaveBeenCalledTimes(1);
 		expect(onDeleteUser).not.toHaveBeenCalled();
 		expect(user?.username).toBe(defaultClusterUsername);
+	});
+
+	it.each([
+		['is refused by the network', {}],
+		['times out', { code: AxiosError.ECONNABORTED, message: 'timeout of 15000ms exceeded' }],
+	])("says the new cluster can't be reached, and that nothing changed, when the first login %s", async (_, failure) => {
+		onInstanceLoginSubmit.mockRejectedValueOnce(Object.assign(failedRequest(), failure));
+
+		const error = await failureOf(resetPassword(OWNER));
+
+		expect(error).toBeInstanceOf(SetupClusterUnreachableError);
+		expect(describeError(error)).toMatchObject({
+			title: "Can't reach the new cluster yet",
+			message:
+				"Can't reach the new cluster yet: This browser got no answer from the cluster's address. Nothing was changed. Wait a minute and try again, or try another network.",
+		});
+		expect(onAddUserSubmit).not.toHaveBeenCalled();
+	});
+
+	it('reports an unreachable new cluster under its own name, without the request that held the password', async () => {
+		onInstanceLoginSubmit.mockRejectedValueOnce(failedRequest());
+
+		const error = await failureOf(resetPassword(OWNER));
+
+		const message = `SetupClusterUnreachableError: ${error.message}`;
+		const event = { type: 'error', error: { type: error.name, source: 'console', message } };
+		expect(beforeSend(event)).toBe(true);
+		expect(event.error).toEqual({ type: 'SetupClusterUnreachableError', source: 'console', message });
+		expect(error.cause).toBeUndefined();
+	});
+
+	it.each([
+		['add_user', () => vi.mocked(onAddUserSubmit).mockRejectedValueOnce(failedRequest(undefined, 'add_user'))],
+		[
+			"the new admin's login",
+			() =>
+				onInstanceLoginSubmit
+					.mockResolvedValueOnce({ message: 'Login successful', user: localUser(defaultClusterUsername) })
+					.mockRejectedValueOnce(failedRequest()),
+		],
+	])('leaves the outcome unknown when a later write gets no answer: %s', async (_, arrange) => {
+		arrange();
+
+		expect(describeError(await failureOf(resetPassword(OWNER))).title).toBe(OUTCOME_UNKNOWN_TITLE);
 	});
 
 	describe('when an earlier attempt created the admin but never dropped the setup account', () => {
@@ -488,7 +538,7 @@ describe('an interrupted setup: the setup account is gone, the admin exists, and
 
 	it.each([
 		['a 5xx from login', () => failedRequest(503)],
-		['a network error on login', () => failedRequest()],
+		["no answer to a request that isn't login", () => failedRequest(undefined, 'create_authentication_tokens')],
 		["a 401 from a request that isn't login", () => failedRequest(401, 'create_authentication_tokens')],
 	])('does not take the recovery path, or hide the error, on %s', async (_, failure) => {
 		const original = failure();

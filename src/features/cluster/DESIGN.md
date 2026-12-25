@@ -129,7 +129,9 @@ Central manager's `ResetPasswordUpdater` takes no body and only clears `resetPas
 ([`Cluster.js#L465-L469`](https://github.com/HarperFast/central-manager/blob/63bba08b/src/resources/cluster/Cluster.js#L465-L469)).
 So an attempt that got past `drop_user` (or `alter_user`) but not that PATCH leaves the cluster pending setup, with the
 admin already created and the temporary password refused. A retry tells that state apart only by Harper's own refusal:
-the `login` request itself answering 401. A network error or a 5xx stays an ordinary failure.
+the `login` request itself answering 401. A 5xx or no answer stays an ordinary failure. An unanswered first `login`
+can't have changed a user even if it arrived, so setup says nothing was changed (`SetupClusterUnreachableError`). A
+later write may have run, so an unanswered one keeps "Outcome unknown".
 
 From there the form's credentials are tried first, and if they sign in as a super user of that name, only the PATCH is
 re-sent. Otherwise setup falls back to Fabric Connect, which is safe only once nothing but that admin is left to resolve
