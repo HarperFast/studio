@@ -1,10 +1,15 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Card, CardContent } from '@/components/ui/card';
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { useInstanceAuth } from '@/hooks/useAuth';
+import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { getStatusQueryOptions } from '@/integrations/api/instance/status/getStatus';
-import { getSystemInformationQueryOptions } from '@/integrations/api/instance/status/getSystemInformation';
-import { useSuspenseQuery } from '@tanstack/react-query';
-import { Suspense, useMemo } from 'react';
+import {
+	getNodeVersionQueryOptions,
+	getSystemInformationQueryOptions,
+} from '@/integrations/api/instance/status/getSystemInformation';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
+import { type ReactNode, Suspense, useMemo } from 'react';
 import { useAnalyticsContext } from '../context/AnalyticsContext';
 import { crawlData, hasTitle } from './crawlData';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
@@ -27,6 +32,7 @@ export function OverviewTab({ instanceParams, isLocalStudio }: Props) {
 			metric="overview"
 			resetKey={`${String(instanceParams.entityId)}-${timeRange.startTime}-${timeRange.endTime}`}
 		>
+			{!isLocalStudio && <NodeVersion instanceParams={instanceParams} />}
 			<Suspense fallback={<OverviewSkeleton />}>
 				{isLocalStudio
 					? <LocalOverview instanceParams={instanceParams} />
@@ -52,6 +58,34 @@ function LocalOverview({ instanceParams }: { instanceParams: InstanceClientIdCon
 function CloudOverview({ instanceParams }: { instanceParams: InstanceClientIdConfig & InstanceTypeConfig }) {
 	const { data } = useSuspenseQuery(getStatusQueryOptions(instanceParams));
 	return <OverviewBody data={data as Record<string, unknown>} />;
+}
+
+function NodeVersion({ instanceParams }: { instanceParams: InstanceClientIdConfig & InstanceTypeConfig }) {
+	const superUser = useInstanceAuth(instanceParams.entityId).user?.role?.permission?.super_user === true;
+	// The instance's tab bar keeps this loaded; `enabled: false` reads it without sending anything.
+	const { data: registration } = useQuery({ ...getRegistrationInfoQueryOptions(instanceParams), enabled: false });
+	const { data: reading, isSuccess } = useQuery({
+		...getNodeVersionQueryOptions(instanceParams, registration?.version),
+		enabled: superUser && !!registration,
+	});
+
+	// `superUser` first: a disabled query still hands back what a super user cached.
+	if (!superUser || !isSuccess || !reading) {
+		return null;
+	}
+	return (
+		<RowsCard className="mb-4" rows={[{ name: 'Node.js version', value: reading.nodeVersion }]}>
+			{instanceParams.entityType === 'cluster' && (
+				<p className="mt-2 text-xs text-muted-foreground">
+					Reported by the node this connection reaches{reading.nodeName && (
+						<>
+							, usually <code>{reading.nodeName}</code>
+						</>
+					)}. Nodes in a cluster can run different versions; open an instance's Status page to see its own.
+				</p>
+			)}
+		</RowsCard>
+	);
 }
 
 export interface SectionGroup {
@@ -92,23 +126,32 @@ function OverviewBody({ data }: { data: Record<string, unknown> }) {
 	);
 }
 
+function RowsCard({ rows, className, children }: {
+	rows: SectionGroup['rows'];
+	className?: string;
+	children?: ReactNode;
+}) {
+	return (
+		<Card className={className}>
+			<CardContent className="pt-4">
+				<dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+					{rows.map((row) => (
+						<div key={row.name} className="flex justify-between gap-4">
+							<dt className="text-muted-foreground">{row.name}</dt>
+							<dd className="font-mono text-right truncate" title={row.value}>{row.value}</dd>
+						</div>
+					))}
+				</dl>
+				{children}
+			</CardContent>
+		</Card>
+	);
+}
+
 function SectionContent({ section }: { section: SectionGroup }) {
 	return (
 		<div className="space-y-3">
-			{section.rows.length > 0 && (
-				<Card>
-					<CardContent className="pt-4">
-						<dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
-							{section.rows.map((row) => (
-								<div key={row.name} className="flex justify-between gap-4">
-									<dt className="text-muted-foreground">{row.name}</dt>
-									<dd className="font-mono text-right truncate" title={row.value}>{row.value}</dd>
-								</div>
-							))}
-						</dl>
-					</CardContent>
-				</Card>
-			)}
+			{section.rows.length > 0 && <RowsCard rows={section.rows} />}
 			{section.subSections.map((sub) => (
 				<div key={sub.title} className="pl-3 border-l border-border">
 					<div className="text-sm font-semibold mb-2 text-muted-foreground">{sub.title}</div>
