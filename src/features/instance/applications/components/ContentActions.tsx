@@ -86,7 +86,6 @@ export function ContentActions({
 }: {
 	toggledSidebar: boolean;
 	toggleSidebar: () => void;
-	/** The log panel below the editor, when this session may read the log. */
 	logs?: { open: boolean; toggle: () => void; buttonRef: Ref<HTMLButtonElement>; panelId: string };
 }) {
 	const instanceParams = useInstanceClientIdParams();

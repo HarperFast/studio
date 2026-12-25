@@ -112,7 +112,7 @@ export function LogPanel({ id, pane, onClose }: {
 			</div>
 			{failed && (
 				<div role="alert" className="flex items-center gap-3 border-b border-destructive px-3 py-1 text-sm">
-					Could not load logs.
+					{logs.length ? 'Could not refresh the logs. The newest lines may be missing.' : 'Could not load logs.'}
 					<Button size="sm" variant="defaultOutline" onClick={() => void refetch()}>Retry</Button>
 				</div>
 			)}

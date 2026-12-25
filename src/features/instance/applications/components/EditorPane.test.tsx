@@ -298,5 +298,10 @@ describe('what the log panel covers', () => {
 		fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
 		expect(await screen.findByText('back again')).toBeTruthy();
 		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+
+		state.post.mockRejectedValue(new Error('offline'));
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(await screen.findByText('Could not refresh the logs. The newest lines may be missing.')).toBeTruthy();
+		expect(screen.getByText('back again')).toBeTruthy();
 	});
 });

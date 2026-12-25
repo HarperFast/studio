@@ -169,10 +169,7 @@ export const LogsDataTable = memo(function LogsDataTable(
 		selectedKey?: string;
 		expandedKeys: ReadonlySet<string>;
 		onExpandedChange: Dispatch<SetStateAction<Set<string>>>;
-		/**
-		 * For a short panel that may be phone-wide: no toolbar, tighter rows, and fixed columns in place of the
-		 * ones chosen on the Logs page. A cluster's rows also name the node each came from.
-		 */
+		/** For a short panel that may be phone-wide. A cluster's rows name the node each came from. */
 		compact?: 'instance' | 'cluster';
 		emptyMessage?: string;
 	},

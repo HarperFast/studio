@@ -50,8 +50,11 @@ it('keeps expanded records through buffer eviction and Jump until they are close
 	act(() => result.current.jumpToLatest());
 	expect(result.current.logs).toContain(original);
 	expect(result.current.logs).toContain(latest);
+	act(() => result.current.onInspect());
+	expect(result.current.skipsEntries).toBe(true);
 	rerender({ incoming: [latest], expandedKeys: new Set() });
 	expect(result.current.logs).toEqual([latest]);
+	expect(result.current.skipsEntries).toBe(false);
 });
 it('releases retained data on query and facet changes', () => {
 	const original = entry('old');

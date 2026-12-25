@@ -18,7 +18,6 @@ export function clampSidebarWidth(
 	return clampPaneSize(width, viewportWidth, { minSize: minWidth, defaultSize: defaultWidth });
 }
 
-/** {@link useResizablePane} for a sidebar on the left: attach `sidebarRef` to every element that reads `cssVariable`. */
 export function useResizableSidebar({ storageKey, defaultWidth, minWidth, cssVariable }: ResizableSidebarOptions) {
 	const { size, minSize, maxSize, paneRef, ...pane } = useResizablePane({
 		storageKey,

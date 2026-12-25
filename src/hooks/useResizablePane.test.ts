@@ -45,7 +45,6 @@ function renderPane() {
 	};
 }
 
-// The rest of the behaviour is the sidebars' too, and `useResizableSidebar.test.ts` covers it.
 describe('useResizablePane dragged by its top edge', () => {
 	afterEach(() => localStorage.clear());
 

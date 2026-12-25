@@ -225,12 +225,15 @@ export function useLogViewport({ incoming, queryKey, expandedKeys, reversed, nod
 		setAway(!atEdge(element, reversed));
 	}, [logs, displayedLogs, scope, reversed, expandedKeys, loading, jumpVersion]);
 
-	// Reads are bounded, so once the newest held entry has left them, any number may have been written since.
+	// Reads are bounded, so any number of entries may lie between the latest read and one that has left it. The held
+	// entries are one earlier read: they join up with the latest while it still has the newest of them.
 	const skipsEntries = useMemo(() => {
-		if (held?.scope !== scope || !held.logs.length) { return false; }
-		const newestHeld = logKey(held.logs[0]);
-		return !incoming.some(entry => logKey(entry) === newestHeld);
-	}, [held, scope, incoming]);
+		const joined = new Set(incoming.map(logKey));
+		if (held?.scope === scope && held.logs.length && joined.has(logKey(held.logs[0]))) {
+			for (const entry of held.logs) { joined.add(logKey(entry)); }
+		}
+		return logs.some(entry => !joined.has(logKey(entry)));
+	}, [logs, incoming, held, scope]);
 
 	return {
 		logs,
