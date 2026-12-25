@@ -26,10 +26,11 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 		tags: [],
 	};
 	state.stream.mockImplementation(async ({ onEntry }) => onEntry(streamed));
+	const later = { ...streamed, message: 'later', timestamp: '2026-11-19T21:05:00Z' };
 	const params = {
 		entityId: 'ended',
 		entityType: 'instance',
-		instanceClient: { post: vi.fn().mockResolvedValue({ data: [] }) },
+		instanceClient: { post: vi.fn().mockResolvedValue({ data: [later] }) },
 	} as unknown as UseInstanceLogsParams['params'];
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -40,7 +41,7 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 	);
 	await waitFor(() => expect(result.current.transport).toBe('polling'));
 	await act(() => result.current.refetch());
-	expect(result.current.logs).toEqual([streamed]);
+	expect(result.current.logs).toEqual([later, streamed]);
 	client.clear();
 });
 it('preserves repeat occurrences on initial load and polling without leaking between entities', async () => {
