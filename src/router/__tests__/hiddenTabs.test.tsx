@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { getInstanceClient } from '@/config/getInstanceClient';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
+import { getStudioConfigurationQueryOptions } from '@/integrations/api/instance/studio/getStudioConfiguration';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { answers } = vi.hoisted(() => ({ answers: {} as Record<string, unknown> }));
@@ -12,7 +15,7 @@ vi.mock('@/config/getInstanceClient', async (importOriginal) => ({
 	...await importOriginal<typeof import('@/config/getInstanceClient')>(),
 	getInstanceClient: () => ({
 		defaults: { headers: {} },
-		// Everything else a page reads stays unanswered, so each page settles on its loading state.
+		// Unanswered, a page's own reads can't redirect it for a reason other than hiding.
 		post: (_url: string, { operation }: { operation: string }) =>
 			operation in answers ? Promise.resolve({ data: answers[operation] }) : new Promise(() => undefined),
 	}),
@@ -76,6 +79,11 @@ async function open(path: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 	queryClient.setQueryData([organization.id], organization);
 	queryClient.setQueryData([cluster.id], cluster);
+	const entityId = path.startsWith(INSTANCE) ? 'ins-1' : cluster.id;
+	const instance = { entityId, instanceClient: getInstanceClient({ id: entityId }) };
+	// Read first, so the page's very first render knows every tab is hidden.
+	await queryClient.fetchQuery(getRegistrationInfoQueryOptions(instance));
+	await queryClient.fetchQuery(getStudioConfigurationQueryOptions(instance));
 	const router = createRouter({
 		routeTree: rootRouteTree,
 		history: createMemoryHistory({ initialEntries: [path] }),
@@ -83,16 +91,13 @@ async function open(path: string) {
 		defaultNotFoundComponent: Broken,
 		context: { queryClient, authentication: authStore.getAllConnections() },
 	});
+	const rendered = new Promise((resolve) => router.subscribe('onRendered', resolve));
 	render(
 		<QueryClientProvider client={queryClient}>
 			<RouterProvider router={router} />
 		</QueryClientProvider>,
 	);
-	const entityId = path.startsWith(INSTANCE) ? 'ins-1' : cluster.id;
-	await waitFor(() => expect(queryClient.getQueryData([entityId, 'get_studio_configuration'])).toBeDefined(), {
-		timeout: 4000,
-	});
-	await waitFor(() => expect(router.state.status).toBe('idle'), { timeout: 4000 });
+	await act(() => rendered);
 	return router;
 }
 
@@ -103,14 +108,13 @@ describe('a tab the cluster hides, opened by its URL', () => {
 		...TABS.map((tab) => `${INSTANCE}/${tab}`),
 	])('stays on %s', async (path) => {
 		const router = await open(path);
-		// Time for the page to render with every tab known to be hidden; a redirect shows in the location as it starts.
-		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 		expect(router.state.location.pathname).toBe(path);
 		expect(screen.queryByText('no page here')).toBeNull();
 	});
 
 	it("leaves an instance's index, the address that Studio opens on, for /start", async () => {
 		const router = await open(INSTANCE);
-		await waitFor(() => expect(router.state.location.pathname).toBe(`${INSTANCE}/start`), { timeout: 4000 });
+		expect(await screen.findByText('Nothing to open here')).toBeDefined();
+		expect(router.state.location.pathname).toBe(`${INSTANCE}/start`);
 	});
 });
