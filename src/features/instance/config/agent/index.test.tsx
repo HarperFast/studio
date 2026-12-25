@@ -894,6 +894,26 @@ describe('on a cluster', () => {
 		await waitFor(() => expect(a.sentFor('agent_prompt')).toHaveLength(1));
 	});
 
+	it("asks before continuing a stopped session while one instance can't be asked, whatever the others say", async () => {
+		const stored = storedSession({ status: 'aborted' });
+		onCluster([stored]);
+		const b = fakeAgentHarper([{ ...stored, runInFlight: false }], copied);
+		state.harpers.set('ins-b', b);
+		const failed = fakeAgentHarper([stored], copied);
+		state.harpers.set('ins-c', failed);
+		state.cluster = {
+			id: 'clu-1',
+			instances: [...['ins-a', 'ins-b'].map((id) => member(id)), member('ins-c', { status: 'ERROR' })],
+		};
+		show();
+		const view = await open();
+		fireEvent.change(view.getByLabelText('Continue this session'), { target: { value: 'go on' } });
+		await waitFor(() => expect(b.sentFor('get_agent_session')).toHaveLength(1));
+		await act(async () => {});
+		expect(view.getByRole('checkbox', { name: 'Continue this session on node-a' })).toBeTruthy();
+		expect(failed.sent).toEqual([]);
+	});
+
 	it('takes no request for a stopped session that another instance is still running, and leads there', async () => {
 		const stored = storedSession({ status: 'aborted' });
 		onCluster([stored]);
@@ -1192,18 +1212,22 @@ describe('on a cluster', () => {
 		await waitFor(() => expect(a.sentFor('agent_prompt')).toHaveLength(1));
 	});
 
-	it('says which instance can cancel a follow-up', async () => {
-		const stored = storedSession({ status: 'running', runInFlight: true, messages: followUp(Date.now() + 600_000) });
-		onCluster([stored]);
-		show();
-		await open();
-		Object.assign(stored, { status: 'completed', runInFlight: false });
-		await pick('node-b');
-		const view = await open();
-		expect(view.getByText(/node-a ran this session, so only it can cancel that/)).toBeTruthy();
-		expect(view.queryByRole('button', { name: /Cancel it/ })).toBeNull();
-		expect(view.getByRole('button', { name: 'Open on node-a' })).toBeTruthy();
-	});
+	it.each([['completed', 0], ['aborted', 1]])(
+		'says which instance can cancel a follow-up: %s',
+		async (status, says) => {
+			const stored = storedSession({ status: 'running', runInFlight: true, messages: followUp(Date.now() + 600_000) });
+			onCluster([stored]);
+			show();
+			await open();
+			Object.assign(stored, { status, runInFlight: false });
+			await pick('node-b');
+			const view = await open();
+			expect(view.getByText(/node-a ran this session, so only it can cancel that/)).toBeTruthy();
+			expect(view.queryAllByText(/only if it was sent to the instance that ran this session/)).toHaveLength(says);
+			expect(view.queryByRole('button', { name: /Cancel it/ })).toBeNull();
+			expect(view.getByRole('button', { name: 'Open on node-a' })).toBeTruthy();
+		},
+	);
 
 	it('asks before answering an approval when nothing says which instance asked for it', async () => {
 		const { a } = onCluster([waiting()], { approve_agent_action: () => ({}) });
