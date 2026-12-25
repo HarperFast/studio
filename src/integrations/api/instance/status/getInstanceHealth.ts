@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { REPEAT_READ_TIMEOUT_MS } from '@/react-query/repeatReadTimeout';
 import { queryOptions } from '@tanstack/react-query';
 
 export function getInstanceHealthQueryOptions({
@@ -9,7 +10,8 @@ export function getInstanceHealthQueryOptions({
 		queryKey: ['health', entityId] as const,
 		queryFn: async () => {
 			try {
-				await instanceClient.get('/health');
+				// The sign-in form doesn't wait for this, and a failure only adds a hint to it.
+				await instanceClient.get('/health', { timeout: REPEAT_READ_TIMEOUT_MS });
 				return true;
 			} catch {
 				return false;
