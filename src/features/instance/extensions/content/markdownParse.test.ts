@@ -93,6 +93,13 @@ describe('parseMarkdown', () => {
 		]);
 	});
 
+	it('keeps raw HTML as text, and never as an element, where it is asked to', () => {
+		const { hast } = parseMarkdown('Use <port>.\n\n<b onclick="x">bold</b>\n', undefined, true) as { hast: object };
+		expect(JSON.stringify(hast)).toContain('{"type":"text","value":"<port>"}');
+		expect(JSON.stringify(hast)).toContain('{"type":"text","value":"<b onclick=\\"x\\">"}');
+		expect(JSON.stringify(hast)).not.toContain('"tagName":"b"');
+	});
+
 	it('drops raw HTML, and every address it can draw, as it reads', () => {
 		const parsed = parseMarkdown(
 			'<script>alert(1)</script>\n\n[run](javascript:alert(1)) ![x](https://example.com/a.png)',

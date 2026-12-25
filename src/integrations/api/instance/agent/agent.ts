@@ -20,6 +20,7 @@ import {
 	countHandoffs,
 	firstRequest,
 	isActive,
+	mayOutliveStop,
 	newestFirst,
 	nextFollowUp,
 	readAgentSession,
@@ -142,16 +143,24 @@ export function agentSessionsQueryOptions(target: AgentInstanceTarget, limit: nu
 		queryKey: [...agentSessionsQueryKey(target.entityId), limit] as const,
 		queryFn: async ({ client }): Promise<AgentSessionList> => {
 			const sessions = await fetchSessions(target, limit);
-			for (const session of sessions) {
+			const readAt = Date.now();
+			// A list takes long to arrive, and a session may have been read by itself meanwhile.
+			const known = new Map(
+				client.getQueriesData<AgentSessionList>({ queryKey: agentSessionsQueryKey(target.entityId) })
+					.flatMap(([, list]) => list?.sessions ?? [])
+					.map((session) => [session.id, session]),
+			);
+			const summaries = sessions.map((session) => {
+				const listed = known.get(session.id);
+				if (listed && (listed.updatedAt ?? 0) > (session.updatedAt ?? 0)) {
+					return listed;
+				}
 				if (session.runInFlight) {
 					rememberPlace(client, session.id, target, countHandoffs(session));
 				}
-			}
-			const readAt = Date.now();
-			return {
-				sessions: newestFirst(sessions.map((session) => summarizeAgentSession(session, readAt))),
-				full: sessions.length >= limit,
-			};
+				return summarizeAgentSession(session, readAt);
+			});
+			return { sessions: newestFirst(summaries), full: sessions.length >= limit };
 		},
 		retry: retryUnlessRejected(),
 		meta: SESSION_READ_META,
@@ -171,7 +180,7 @@ function sessionPollInterval(session: AgentSession | undefined): number | false 
 	if (isActive(session)) {
 		return now - (session.updatedAt ?? 0) < 60_000 ? RUNNING_POLL_MS : WAITING_POLL_MS;
 	}
-	if (session.status === 'awaiting_approval') {
+	if (session.status === 'awaiting_approval' || mayOutliveStop(session, now)) {
 		return WAITING_POLL_MS;
 	}
 	const followUp = nextFollowUp(session, now - FOLLOW_UP_GRACE_MS);
@@ -206,18 +215,26 @@ export function agentSessionQueryOptions(target: AgentInstanceTarget, sessionId:
 }
 
 /**
- * Whether an instance is running a session that isn't moving here, or that is marked stopped. The question is part of the
- * key, so the answer about an earlier state of the session is never taken for this one.
+ * Whether an instance is running a session that `asker` isn't. The session's state is part of the key, so the answer about
+ * an earlier state is never taken for this one. Asked again only while it is running it.
  */
-export function runsSessionQueryOptions(target: AgentInstanceTarget, session: AgentSession) {
+export function runsSessionQueryOptions(
+	target: AgentInstanceTarget,
+	session: AgentSession,
+	asker: AgentInstanceTarget,
+) {
 	return queryOptions({
 		queryKey: [target.entityId, 'agent_runs_session', session.id, session.status, countHandoffs(session)] as const,
 		staleTime: 0,
 		refetchOnWindowFocus: false,
-		queryFn: async ({ client }) => {
+		refetchInterval: (query) => pollUnlessForbidden(query.state.data === true && WAITING_POLL_MS)(query),
+		queryFn: async ({ client, queryKey }) => {
 			const read = await fetchSession(target, session.id);
 			if (read.runInFlight) {
 				rememberPlace(client, session.id, target, countHandoffs(read));
+			} else if (client.getQueryData(queryKey)) {
+				// The asker's copy has the end of that run by now, and nothing else would read it.
+				void client.invalidateQueries({ queryKey: agentSessionQueryKey(asker.entityId, session.id) });
 			}
 			// Harper before 5.4 can't say, and a query's data can't be undefined.
 			return read.runInFlight ?? null;
@@ -343,6 +360,8 @@ function useAgentWrite<
 	return useMutation({
 		mutationKey: AGENT_WRITE,
 		scope: ONE_AT_A_TIME,
+		// Offline, the default holds a write and sends it on reconnect, long after anyone stopped looking.
+		networkMode: 'always',
 		mutationFn,
 		// Each form shows its own failure beside what was typed or asked.
 		meta: { skipGlobalErrorToast: true },

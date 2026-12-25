@@ -226,6 +226,27 @@ it('counts each request and each answer, since either may have been sent to anot
 	).toBe(3);
 });
 
+it.each([
+	['Harper closed when the session was stopped', false, 'cancelled_by_operator', 1],
+	['someone denied', false, 'denied_by_operator', 2],
+	['someone approved just before a stop', true, 'cancelled_by_operator', 2],
+])('counts as answered only what someone answered, not what %s', (_, approved, error, handoffs) => {
+	expect(countHandoffs(session({
+		messages: [
+			{ role: 'user' },
+			{ role: 'assistant', toolCalls: [{ id: 't-1', name: approval.toolName }] },
+			{ role: 'tool', toolCallId: 't-1', content: JSON.stringify({ ok: false, error, tool: approval.toolName }) },
+		],
+		pendingApprovals: [{ ...approval, toolCallId: 't-1', resolved: true, approved, consumed: true }],
+	}))).toBe(handoffs);
+});
+
+it("doesn't end a summary in half a character", () => {
+	const content = `${'a'.repeat(159)}\u{1F600} and more`;
+	expect(summarizeAgentSession(session({ messages: [{ role: 'user', content }] }), READ_AT).request)
+		.toBe(`${'a'.repeat(159)}…`);
+});
+
 it('lists the newest first, whatever order Harper gave', () => {
 	const summaries = [5, undefined, 9].map((updatedAt, index) =>
 		summarizeAgentSession(session({ session_id: `s-${index}`, updatedAt }), READ_AT)

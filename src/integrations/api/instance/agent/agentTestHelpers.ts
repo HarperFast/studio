@@ -43,6 +43,19 @@ export function storedSession(fields: Partial<StoredSession> = {}): StoredSessio
 	};
 }
 
+/** What a stop does to the record on 5.4 (harper `agent/session.ts` `cancelSession`). 5.2 and 5.3 leave approvals open. */
+function stopStored(session: StoredSession) {
+	for (const approval of session.pendingApprovals.filter(({ consumed }) => !consumed)) {
+		session.messages.push({
+			role: 'tool',
+			toolCallId: approval.toolCallId,
+			content: JSON.stringify({ ok: false, error: 'cancelled_by_operator', tool: approval.toolName }),
+		});
+		Object.assign(approval, { approved: approval.approved ?? false, resolved: true, consumed: true });
+	}
+	Object.assign(session, { status: 'aborted', updatedAt: Date.now() });
+}
+
 /** One instance's Harper. `answers` adds to, or replaces, what a 5.4 with a model does. */
 export function fakeAgentHarper(
 	sessions: StoredSession[] = [],
@@ -57,6 +70,14 @@ export function fakeAgentHarper(
 				throw refusal(404, `Unknown session ${operation.session_id}`, operation);
 			}
 			return found;
+		},
+		cancel_agent_run: ({ session_id }) => {
+			const found = sessions.find((session) => session.session_id === session_id)!;
+			const cancelled = !['completed', 'aborted', 'error'].includes(found.status);
+			if (cancelled) {
+				stopStored(found);
+			}
+			return { cancelled, signalledLiveRun: found.runInFlight === true };
 		},
 		get_configuration: () => ({ models: { generative: { default: { backend: 'openai', apiKey: 'provider-key' } } } }),
 		get_agent_config: () => ({ enabled: true, user: 'hdb_agent', allowDestructive: true, autoApprove: false }),

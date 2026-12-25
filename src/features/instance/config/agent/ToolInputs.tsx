@@ -12,8 +12,16 @@ interface ToolInput {
 interface ToolCallInputs {
 	inputs: ToolInput[];
 	tooLong: boolean;
-	/** Some of it, or the tool's name, has characters that don't show. Not looked for when it is too long. */
-	hidden: boolean;
+	/** It has characters that don't show, or an input whose name isn't plain. Not looked for when it is too long. */
+	misleading: boolean;
+}
+
+/**
+ * Harper doesn't check a call's inputs against its tool's (harper `agent/loop.ts` `invokeTool`), so `content` with a space
+ * after it, or with a letter that only looks like one of its own, leaves the real one empty.
+ */
+function isPlainName(name: string): boolean {
+	return /^[\w.$-]+$/.test(name);
 }
 
 /** Past this the page can stall while drawing. A model's reply is far shorter: Harper caps it at 16,384 tokens by default. */
@@ -33,7 +41,9 @@ export function readToolCall(toolName: string, args: unknown): ToolCallInputs {
 		: [readInput(args)];
 	const texts = [toolName, ...inputs.flatMap(({ name = '', text }) => [name, text])];
 	const tooLong = texts.reduce((total, { length }) => total + length, 0) > MAX_DRAWN_LENGTH;
-	return { inputs, tooLong, hidden: !tooLong && texts.some(hasHidden) };
+	const misleading = !tooLong
+		&& (texts.some(hasHidden) || inputs.some(({ name }) => name !== undefined && !isPlainName(name)));
+	return { inputs, tooLong, misleading };
 }
 
 function describeKind({ json, text }: ToolInput): string {
@@ -57,8 +67,12 @@ export function ToolInputs({ inputs, tooLong }: ToolCallInputs) {
 			{inputs.map((input, index) => (
 				<div key={index} className="flex min-w-0 flex-col gap-1">
 					<dt className="text-xs">
-						{input.name !== undefined && <RevealedText text={input.name} className="font-mono font-medium" />}{' '}
-						<span className="text-muted-foreground">({describeKind(input)})</span>
+						{input.name !== undefined && (
+							<RevealedText
+								text={isPlainName(input.name) ? input.name : JSON.stringify(input.name)}
+								className="font-mono font-medium"
+							/>
+						)} <span className="text-muted-foreground">({describeKind(input)})</span>
 					</dt>
 					{input.text !== '' && (
 						<dd className="rounded-md border bg-muted/60 p-2 font-mono text-xs leading-relaxed">

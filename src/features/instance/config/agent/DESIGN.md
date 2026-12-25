@@ -24,16 +24,23 @@ what it saw in the query cache (`agentSessionPlaceQueryOptions`), with the numbe
 (`countHandoffs`); once there are more, someone may have continued it elsewhere, and the memory is ignored.
 
 - Known to be another instance, and not ended: no Approve, Deny or request, and a button to open it there. No Stop
-  either, except while it waits for an approval, when nothing is running it anywhere.
+  either, except while it waits for an approval and that instance isn't running it.
+- A session can wait for an approval while a run is still going: Harper saves the approval, then carries out the other
+  calls of the same turn (harper `agent/loop.ts` `dispatchToolCalls`). So the other members are asked before an answer is
+  taken, though an instance that doesn't answer holds it up only once.
+- Known to be an instance that is stopped, failed or gone (`isOutOfReach`): as if unknown, or nobody could go on with the
+  session. Only on Fabric: on a self-hosted cluster the session stays with that instance until a reload.
 - Unknown, where sessions may be copied: whoever answers an approval must say they are continuing it here. So must
   whoever sends a request to a session that is **stopped**, not yet running or due to start again by itself. Another
   instance may be running it, Harper would start a second run, and each run writes the whole record.
 - Stopped, before 5.4: the page still offers a stop here for a few minutes, since someone on another instance may only
-  have marked it stopped.
+  have marked it stopped. It is read again for as long, since the run may still be on the step it was stopped in.
+- A stop on 5.4 closes the approvals still open. `countHandoffs` leaves those out: nobody answered them.
 - `sharesSessionsQueryOptions` must see a definite "no" to skip that. A cluster that can't be read counts as shared.
 - Not moving, or stopped, on 5.4: the other members are asked **once** whether they run it, not on every poll
-  (`runsSessionQueryOptions`). An instance's own page asks too, where Fabric can reach them. The session's state is part
-  of the question, so a new state asks again and an older answer is never used.
+  (`runsSessionQueryOptions`). One that says yes is asked again until it says no. An instance's own page asks too, where
+  Fabric can reach them. The session's state is part of the question, so a new state asks again and an older "no" is
+  never used.
 
 If Harper starts recording the node, replace this with that field.
 
@@ -49,9 +56,12 @@ If Harper starts recording the node, replace this with that field.
   `approve_agent_action`). When it can't be found, the form says so and keeps what was typed. What is found could be
   someone else's request in the same words, so it doesn't count as this instance's run. A 409 with `retryable: false` is
   the opposite case: Harper saved the request, so the form is cleared.
+- **Nothing waits for a connection.** React Query's default holds a write made offline and sends it on reconnect,
+  however late, so `useAgentWrite` sets `networkMode: 'always'` and it fails at once.
 - **What was typed or answered stays with the reason it wasn't sent.** The refusal is often the first sign that someone
   else moved the session on, and the read after it takes the form's or the card's reason to exist away. So `PromptForm`
-  stays while it holds something, and `SessionView` keeps the answer's failure.
+  stays while it holds something, the one for a new session stays mounted while another is open, and `SessionView` keeps
+  the answer's failure.
 - **A finished or stopped session can start again by itself.** `schedule_followup` keeps a timer in the process that ran
   it, and only a `cancel_agent_run` sent there clears it. A stop from another instance leaves it set. `nextFollowUp` reads its time from the tool's result, and the session is read
   again when it is due. The record keeps the time after a cancel or a restart, so Studio remembers its own cancels
@@ -75,12 +85,20 @@ alone.
 Everything the agent writes, reads or asks for is untrusted. Its own words go through `MarkdownBody`; the rest is drawn
 as text by `RevealedText`, which shows characters that are invisible or change direction as their code points and forces
 left-to-right order. An approval's inputs are never cut, folded or scrolled in a box. Inputs too long to draw
-(`readToolCall`) can be denied but not approved. Letters that only look alike aren't marked.
+(`readToolCall`) can be denied but not approved.
+
+Harper ignores an input its tool doesn't have, so `"content "` would empty the file it was approved to write. An input's
+name with anything but plain letters, digits and `_ . $ -` is quoted and warned about, which covers letters that only look
+alike. In a value, or a name inside one, those aren't marked.
+
+A reply goes through `MarkdownBody` with `drawAsText`: raw HTML stays in as text, where a component's page drops it, and a
+reply that Studio won't draw as Markdown is shown as it was written.
 
 ## What the page says about access
 
-Only what Harper does: registry tools run as `agent.user`, the default user falls back to super user access while it
-doesn't exist, and file, web and debugging tools run with the server's own access (`resolveAgentIdentity`, and
+Only what Harper does: registry tools are the operations the MCP server's allow and deny lists leave (harper
+`agent/registryTools.ts`), they run as `agent.user`, the default user falls back to super user access while it doesn't
+exist, and file, web and debugging tools run with the server's own access (`resolveAgentIdentity`, and
 harper `agent/DESIGN.md`). Before 5.4 the settings come from the config file, which a `set_agent_config` doesn't
 change, so the page says so.
 

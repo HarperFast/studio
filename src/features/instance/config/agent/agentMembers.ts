@@ -41,6 +41,11 @@ function unavailableReason({ status, version }: Instance, operationsUrl: string 
 		: undefined;
 }
 
+/** Whether an instance is known to be stopped, failed or gone. Without a list, nothing is known. */
+export function isOutOfReach(members: AgentMember[], entityId: string): boolean {
+	return members.length > 0 && !members.some(({ id, unavailable }) => id === entityId && !unavailable);
+}
+
 /** A cluster's instances in name order, each reached at its own address: the cluster's reaches whichever answers. */
 export function agentMembers(instances: readonly Instance[] | undefined): AgentMember[] {
 	return liveInstances(instances)

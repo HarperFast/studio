@@ -27,10 +27,15 @@ export interface MarkdownWorkers {
 	failed(): void;
 }
 
-interface Job {
+/** What the worker is sent: a body, and how to read it. */
+export interface MarkdownRequest {
 	id: number;
 	markdown: string;
 	name: string | undefined;
+	keepHtml: boolean;
+}
+
+interface Job extends MarkdownRequest {
 	/** Every caller waiting on this body, so the read can stop once none are. */
 	waiters: Set<(parsed: ParsedMarkdown) => void>;
 }
@@ -58,10 +63,10 @@ export class BoundedMarkdownParser {
 	 * What a body reads as, or why it isn't drawn; it never rejects. Callers asking for the same body share one
 	 * read. Once every one of them has aborted, the read is dropped from the queue, or its worker stopped.
 	 */
-	parse(markdown: string, name?: string, signal?: AbortSignal): Promise<ParsedMarkdown> {
+	parse(markdown: string, name?: string, signal?: AbortSignal, keepHtml = false): Promise<ParsedMarkdown> {
 		if (!this.workers) {
 			return import('@/features/instance/extensions/content/markdownParse').then(
-				({ parseMarkdown }) => parseMarkdown(markdown, name),
+				({ parseMarkdown }) => parseMarkdown(markdown, name, keepHtml),
 				(): ParsedMarkdown => ({ refused: UNAVAILABLE }),
 			);
 		}
@@ -70,8 +75,10 @@ export class BoundedMarkdownParser {
 				resolve({ refused: ABANDONED });
 				return;
 			}
-			const shared = [this.current, ...this.queue].find((job) => job?.markdown === markdown && job.name === name);
-			const job = shared ?? { id: this.nextId++, markdown, name, waiters: new Set() };
+			const shared = [this.current, ...this.queue].find((job) =>
+				job?.markdown === markdown && job.name === name && job.keepHtml === keepHtml
+			);
+			const job = shared ?? { id: this.nextId++, markdown, name, keepHtml, waiters: new Set() };
 			job.waiters.add(resolve);
 			signal?.addEventListener('abort', () => {
 				if (job.waiters.delete(resolve)) {
@@ -111,7 +118,9 @@ export class BoundedMarkdownParser {
 			return;
 		}
 		this.timer = setTimeout(() => this.stop(worker, UNAVAILABLE), MARKDOWN_WORKER_START_MS);
-		worker.postMessage({ id: job.id, markdown: job.markdown, name: job.name });
+		worker.postMessage(
+			{ id: job.id, markdown: job.markdown, name: job.name, keepHtml: job.keepHtml } satisfies MarkdownRequest,
+		);
 	}
 
 	private start(): Worker {

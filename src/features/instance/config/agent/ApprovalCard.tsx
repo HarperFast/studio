@@ -41,12 +41,14 @@ export function ApprovalCard({ label, approval, placeUnknown, disabled, failure,
 				)
 				: (
 					<>
-						{call.hidden && (
+						{call.misleading && (
 							<p className="text-sm">
-								This has characters that don't show on screen. Each is drawn as its code, such as{' '}
+								Part of this may not be what it looks like. A character that doesn't show is drawn as its code, such as
+								{' '}
 								<mark className="rounded-sm border border-yellow bg-yellow/40 px-1 font-mono text-xs text-foreground">
 									U+200B
-								</mark>.
+								</mark>. An input name in quotes has characters that names don't usually have, so the tool may ignore
+								it.
 							</p>
 						)}
 						<ToolInputs {...call} />

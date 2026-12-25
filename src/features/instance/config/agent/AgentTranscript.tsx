@@ -7,6 +7,7 @@ import {
 	AgentMessage,
 	AgentSession,
 	AgentToolCall,
+	closedByStop,
 	hasEnded,
 	pairToolCalls,
 } from '@/integrations/api/instance/agent/agentSession';
@@ -22,12 +23,18 @@ function Turn({ from, children }: { from: string; children: ReactNode }) {
 	);
 }
 
-function approvalNote(approval: AgentApproval, session: AgentSession): string | undefined {
+function approvalNote(approval: AgentApproval, result: AgentMessage | undefined, session: AgentSession): string {
+	if (closedByStop(approval, result)) {
+		return 'Never answered: the session was stopped';
+	}
 	if (approval.resolved && !approval.consumed) {
 		// The answer is saved apart from the run that acts on it, so a restart in between leaves one without the other.
-		return approval.approved
-			? 'Approved, not carried out yet. Harper does it when this session next runs.'
-			: 'Denied. The agent hears about it when this session next runs.';
+		return !approval.approved
+			? 'Denied. The agent hears about it when this session next runs.'
+			: session.runInFlight === undefined
+			// Before 5.4 Harper marks an action as carried out only once it has ended.
+			? 'Approved. Harper has no result yet: it may still be running, or it runs when this session is continued.'
+			: 'Approved, not carried out yet. Harper does it when this session next runs.';
 	}
 	if (approval.resolved) {
 		return approval.approved ? 'Approved' : 'Denied';
@@ -39,7 +46,7 @@ function ToolCall({ call, result, note, onToggle }: {
 	call: AgentToolCall;
 	result?: AgentMessage;
 	note?: string;
-	onToggle: () => void;
+	onToggle: (open: boolean) => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const inputs = useMemo(() => open && readToolCall(call.name, call.arguments), [open, call]);
@@ -50,7 +57,7 @@ function ToolCall({ call, result, note, onToggle }: {
 				className="flex min-w-0 items-start gap-1.5 text-left text-xs"
 				aria-expanded={open}
 				onClick={() => {
-					onToggle();
+					onToggle(!open);
 					setOpen(!open);
 				}}
 			>
@@ -102,16 +109,31 @@ function ToolResult({ content }: { content: string }) {
 	);
 }
 
+function isAtEnd({ scrollHeight, scrollTop, clientHeight }: HTMLElement): boolean {
+	return scrollHeight - scrollTop - clientHeight < 40;
+}
+
+/** For a reply that can't be drawn as Markdown. */
+const drawAsText = (text: string) => <RevealedText text={text} />;
+
 /** The conversation as Harper stored it. Only the agent's own words are drawn as Markdown; all of it is untrusted. */
 export const AgentTranscript = memo(function AgentTranscript({ session }: { session: AgentSession }) {
 	const { messages } = session;
 	const scroller = useRef<HTMLDivElement>(null);
+	const content = useRef<HTMLDivElement>(null);
 	const following = useRef(true);
+	const lastTop = useRef(0);
 	useLayoutEffect(() => {
-		if (following.current && scroller.current) {
-			scroller.current.scrollTop = scroller.current.scrollHeight;
-		}
-	}, [messages]);
+		// Not when a message arrives: a reply is read off the page's thread, and drawn a moment later.
+		const observer = new ResizeObserver(() => {
+			const box = scroller.current;
+			if (box && following.current) {
+				box.scrollTop = box.scrollHeight;
+			}
+		});
+		observer.observe(content.current!);
+		return () => observer.disconnect();
+	}, []);
 
 	const { results, approvals, paired } = pairToolCalls(session);
 	return (
@@ -120,49 +142,62 @@ export const AgentTranscript = memo(function AgentTranscript({ session }: { sess
 			role="log"
 			aria-label="Conversation"
 			tabIndex={0}
-			className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto rounded-md border p-3"
+			className="max-h-[60vh] overflow-y-auto rounded-md border p-3"
 			onScroll={({ currentTarget }) => {
-				const { scrollHeight, scrollTop, clientHeight } = currentTarget;
-				following.current = scrollHeight - scrollTop - clientHeight < 40;
+				// The content may have grown since the scroll that this reports, so only a scroll up is a reader's.
+				following.current = isAtEnd(currentTarget)
+					|| (following.current && currentTarget.scrollTop >= lastTop.current);
+				lastTop.current = currentTarget.scrollTop;
 			}}
 		>
-			{messages.map((message, index) => {
-				if (paired.has(message)) {
-					return null;
-				}
-				if (message.role !== 'assistant') {
+			<div ref={content} className="flex flex-col gap-4">
+				{messages.map((message, index) => {
+					if (paired.has(message)) {
+						return null;
+					}
+					if (message.role !== 'assistant') {
+						return (
+							<Turn
+								key={index}
+								from={message.role === 'user' ? 'Request' : message.role === 'tool' ? 'Tool result' : 'Harper'}
+							>
+								{message.role === 'tool'
+									? <ToolResult content={message.content} />
+									: <RevealedText text={message.content} />}
+							</Turn>
+						);
+					}
 					return (
-						<Turn
-							key={index}
-							from={message.role === 'user' ? 'Request' : message.role === 'tool' ? 'Tool result' : 'Harper'}
-						>
-							{message.role === 'tool'
-								? <ToolResult content={message.content} />
-								: <RevealedText text={message.content} />}
+						<Turn key={index} from="Agent">
+							{message.content && (
+								<MarkdownBody markdown={message.content} name="the agent's reply" drawAsText={drawAsText} />
+							)}
+							{message.toolCalls.map((call) => {
+								const approval = approvals.get(call);
+								const result = results.get(call);
+								return (
+									<ToolCall
+										key={call.id}
+										call={call}
+										result={result}
+										note={approval && approvalNote(approval, result, session)}
+										onToggle={(open) => {
+											if (open) {
+												// The next message would scroll away what is being read.
+												following.current = false;
+											} else {
+												requestAnimationFrame(() => {
+													following.current ||= !!scroller.current && isAtEnd(scroller.current);
+												});
+											}
+										}}
+									/>
+								);
+							})}
 						</Turn>
 					);
-				}
-				return (
-					<Turn key={index} from="Agent">
-						{message.content && <MarkdownBody markdown={message.content} name="the agent's reply" />}
-						{message.toolCalls.map((call) => {
-							const approval = approvals.get(call);
-							return (
-								<ToolCall
-									key={call.id}
-									call={call}
-									result={results.get(call)}
-									note={approval && approvalNote(approval, session)}
-									onToggle={() => {
-										// The next message would scroll away what is being read.
-										following.current = false;
-									}}
-								/>
-							);
-						})}
-					</Turn>
-				);
-			})}
+				})}
+			</div>
 		</div>
 	);
 });

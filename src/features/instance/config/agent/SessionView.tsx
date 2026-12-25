@@ -28,10 +28,11 @@ import {
 	nextFollowUp,
 } from '@/integrations/api/instance/agent/agentSession';
 import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
+import { formatFullTimestamp } from '@/lib/timeText';
 import { describeError } from '@/react-query/queryClient';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Loader2Icon, SquareIcon } from 'lucide-react';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 
 const STARTING_MS = 6_000;
 
@@ -47,7 +48,18 @@ export function Note({ alert, children }: { alert?: boolean; children: ReactNode
 }
 
 /** One session, as one instance has it. It must be keyed by both, so nothing typed or asked follows to another. */
-export function SessionView({ target, sessionId, shared, others, allReachable, justSent, modelHelp, onOpenOn }: {
+export function SessionView({
+	target,
+	sessionId,
+	shared,
+	others,
+	allReachable,
+	isOutOfReach,
+	switchedOff,
+	justSent,
+	modelHelp,
+	onOpenOn,
+}: {
 	target: AgentInstanceTarget;
 	sessionId: string;
 	/** Harper may have copied this session from another instance. */
@@ -56,6 +68,9 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	others: AgentInstanceTarget[];
 	/** `others` leaves none out, so together they can rule a run out. */
 	allReachable: boolean;
+	/** Whether an instance is stopped, failed or no longer in the cluster, as far as anyone knows. */
+	isOutOfReach: (entityId: string) => boolean;
+	switchedOff: boolean;
 	justSent: boolean;
 	modelHelp: ReactNode;
 	onOpenOn?: (entityId: string, sessionId: string) => void;
@@ -70,11 +85,22 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	const [stopMayHaveMissed, setStopMayHaveMissed] = useState(false);
 	const answer = useAnswerAgentApproval();
 	const writing = useIsWritingToAgent();
+	const section = useRef<HTMLElement>(null);
+	const isRead = session !== undefined;
+	useEffect(() => section.current?.focus({ preventScroll: true }), [isRead]);
 	const stalled = !!session && isStalled(session, dataUpdatedAt);
-	// Asked once when a run turns out not to be here: only the instance running it can say so, and only from 5.4.
-	const askAbout = session?.runInFlight === false && (stalled || session.status === 'aborted') ? session : undefined;
+	const lastPlace = session && remembered?.handoffs === countHandoffs(session) ? remembered : undefined;
+	const lostPlace = lastPlace && lastPlace.entityId !== target.entityId && isOutOfReach(lastPlace.entityId);
+	const place = lostPlace ? undefined : lastPlace;
+	// Asked when a run turns out not to be here: only the instance running it can say so, and only from 5.4. An approval
+	// can be waiting while the run that asked for it finishes the other calls of the same turn.
+	const askAbout = session?.runInFlight === false
+			&& (stalled || session.status === 'aborted'
+				|| (session.status === 'awaiting_approval' && place?.entityId !== target.entityId))
+		? session
+		: undefined;
 	const elsewhere = useQueries({
-		queries: askAbout ? others.map((other) => runsSessionQueryOptions(other, askAbout)) : [],
+		queries: askAbout ? others.map((other) => runsSessionQueryOptions(other, askAbout, target)) : [],
 	});
 
 	if (!session) {
@@ -88,9 +114,12 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 			: <Loading text="Loading..." />;
 	}
 
-	const place = remembered?.handoffs === countHandoffs(session) ? remembered : undefined;
-	// An answer kept from an earlier visit may be older than the run.
-	const runsThere = elsewhere.map(({ data, isSuccess, isFetching }) => isSuccess && !isFetching ? data : undefined);
+	// A "no" kept from an earlier visit may be older than the run.
+	const runsThere = elsewhere.map(({ data, isSuccess, isFetching }) =>
+		isSuccess && (data || !isFetching) ? data : undefined
+	);
+	// Only the first try: an instance that doesn't answer mustn't hold back an approval.
+	const asking = elsewhere.some(({ data, isFetching, failureCount }) => isFetching && !data && failureCount === 0);
 	const nobodyRunsIt = allReachable && runsThere.length > 0 && runsThere.every((runs) => runs === false);
 	const running = others.find((_, index) => runsThere[index]);
 	const ranElsewhere = running ?? (place?.entityId === target.entityId ? undefined : place);
@@ -143,7 +172,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	);
 
 	return (
-		<section className="flex min-w-0 flex-col gap-4" aria-label="Session">
+		<section ref={section} tabIndex={-1} className="flex min-w-0 flex-col gap-4 outline-none" aria-label="Session">
 			<div className="flex items-start justify-between gap-2">
 				<div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
 					<SessionStatusBadge status={session.status} stalled={stalled && !ranElsewhere} />
@@ -155,14 +184,17 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 						<span className="break-words">
 							{session.runInFlight
 								? `Running on ${target.label}`
+								: lostPlace
+								? `Last ran on ${lastPlace.label}, which can't be reached now`
 								: place
 								? `Last ran on ${place.label}`
 								: "Harper doesn't record which instance ran it"}
 						</span>
 					)}
 				</div>
-				{/* A waiting session has no run anywhere, so any instance can stop it. */}
-				{(canStop(session) || mayStillRun) && !(belongsElsewhere && session.status !== 'awaiting_approval') && (
+				{/* Any instance can stop a waiting session, unless the run that asked is still going on another one. */}
+				{(canStop(session) || mayStillRun)
+					&& !(belongsElsewhere && (running || session.status !== 'awaiting_approval')) && (
 					<Button
 						type="button"
 						size="sm"
@@ -223,19 +255,24 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 			{!ranElsewhere && session.status === 'idle' && stalled && (
 				<Note>
 					<p>
-						{target.label}{' '}
-						has the last request or answer, but isn't running this session. Send another request to continue it.
+						The last request or answer is on{' '}
+						{target.label}, but it isn't running this session. Send another request to continue it.
 					</p>
 				</Note>
 			)}
 
+			{!ranElsewhere && waiting.length > 0 && asking && (
+				<p role="status" className="text-sm text-muted-foreground">
+					Asking the other instances whether one is still running this session…
+				</p>
+			)}
 			{!ranElsewhere && waiting.map((approval) => (
 				<ApprovalCard
 					key={approval.id}
 					label={target.label}
 					approval={approval}
 					placeUnknown={placeUnknown}
-					disabled={writing}
+					disabled={writing || asking}
 					failure={answered === approval.id ? answerFailure : undefined}
 					onAnswer={(approved) => {
 						stop.reset();
@@ -274,17 +311,16 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 					{nextRun === undefined
 						? (
 							<p>
-								{target.label} no longer has a follow-up waiting for this session.
+								No follow-up for this session is waiting on {target.label} any more.
 								{placeUnknown && ' If another instance ran the session, cancel it there too.'}
 							</p>
 						)
 						: (
 							<>
 								<p>
-									The agent asked Harper to start this session again. Next run:{' '}
-									<Timestamp value={new Date(nextRun).toISOString()} format="relative" />
+									The agent asked Harper to start this session again. Next run: {formatFullTimestamp(new Date(nextRun))}
 								</p>
-								{session.status === 'aborted' && (
+								{session.status === 'aborted' && !placeUnknown && (
 									<p>The stop cancelled that only if it was sent to the instance that ran this session.</p>
 								)}
 								{ranElsewhere
@@ -296,12 +332,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 									)
 									: (
 										<>
-											{placeUnknown && (
-												<p>
-													Only the instance that ran this session can cancel that, and Harper doesn't record which one
-													it was.
-												</p>
-											)}
+											{placeUnknown && <p>Only a stop sent to the instance that ran this session cancels that.</p>}
 											<Button
 												type="button"
 												size="sm"
@@ -342,6 +373,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 				target={target}
 				session={session}
 				blocked={!canPrompt(session) || belongsElsewhere}
+				switchedOff={switchedOff}
 				secondRun={mayRunTwice
 					? describeSecondRun(target.label, ranElsewhere?.label, followUp !== undefined)
 					: undefined}
@@ -375,7 +407,8 @@ function StalledRun({ label, session, stalled, maybeElsewhere }: {
 		<>
 			{stalled && (
 				<p>
-					{certain ? `${label} isn't running this session.` : 'Nothing has changed in this session for a while.'}{' '}
+					{certain ? `This session isn't running on ${label}.` : 'Nothing has changed in this session for a while.'}
+					{' '}
 					If Harper restarted during the run, the run is gone and the session stays marked as running until you stop it.
 				</p>
 			)}

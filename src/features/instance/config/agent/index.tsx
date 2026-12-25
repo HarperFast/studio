@@ -10,6 +10,7 @@ import {
 	agentMembers,
 	anyMemberSupportsAgent,
 	instanceLabel,
+	isOutOfReach,
 	liveInstances,
 } from '@/features/instance/config/agent/agentMembers';
 import { PageNotice } from '@/features/instance/config/PageNotice';
@@ -126,12 +127,11 @@ function OwnAgent({ cluster, instanceId, version }: {
 	const label = self ? instanceLabel(self) : instanceId ?? 'this instance';
 	const target = useMemo(() => ({ ...instanceParams, label }), [instanceParams, label]);
 	const { update: canUpdateCluster } = useOrganizationClusterInstancePermissions();
+	const hosted = !isLocalStudio && !clusterIsSelfManaged(cluster);
+	const members = useMemo(() => hosted ? agentMembers(cluster?.instances) : [], [hosted, cluster]);
 	const siblings = useMemo(
-		() =>
-			cluster && canUpdateCluster && !clusterIsSelfManaged(cluster)
-				? agentMembers(cluster.instances).filter(({ id }) => id !== instanceId)
-				: [],
-		[cluster, canUpdateCluster, instanceId],
+		() => canUpdateCluster ? members.filter(({ id }) => id !== instanceId) : [],
+		[members, canUpdateCluster, instanceId],
 	);
 	const others = useMemo(() => reachable(siblings), [siblings]);
 	const [open, setOpen] = useState<OpenAgentSession>();
@@ -141,7 +141,9 @@ function OwnAgent({ cluster, instanceId, version }: {
 			version={version}
 			others={others}
 			allReachable={others.length === siblings.length}
+			isOutOfReach={(id) => isOutOfReach(members, id)}
 			clustered={instances.length > 1}
+			hosted={hosted}
 			open={open}
 			onOpen={setOpen}
 		/>
@@ -223,7 +225,9 @@ function MemberAgent({ members }: { members: AgentMember[] }) {
 						version={chosen.version}
 						others={others}
 						allReachable={others.length === members.length - 1}
+						isOutOfReach={(id) => isOutOfReach(members, id)}
 						clustered={members.length > 1}
+						hosted
 						open={open}
 						onOpen={(session) => setView({ id: chosen.id, open: session })}
 						onOpenOn={(entityId, sessionId) => setView({ id: entityId, open: { id: sessionId, justSent: false } })}

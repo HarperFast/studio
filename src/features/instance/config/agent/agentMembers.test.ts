@@ -1,5 +1,10 @@
 /** @vitest-environment jsdom */
-import { agentMembers, anyMemberSupportsAgent, instanceLabel } from '@/features/instance/config/agent/agentMembers';
+import {
+	agentMembers,
+	anyMemberSupportsAgent,
+	instanceLabel,
+	isOutOfReach,
+} from '@/features/instance/config/agent/agentMembers';
 import type { Instance } from '@/integrations/api/api.patch';
 import { describe, expect, it } from 'vitest';
 
@@ -39,6 +44,15 @@ describe('agentMembers', () => {
 	it('leaves an instance whose version is not reported to Harper', () => {
 		expect(agentMembers([instance('ins-1', { version: undefined })])[0].unavailable).toBeUndefined();
 	});
+});
+
+it.each([
+	['running', [instance('ins-1')], false],
+	['stopped', [instance('ins-1', { status: 'STOPPED' })], true],
+	['no longer listed', [instance('ins-2')], true],
+	['in a list Studio has not got', [], false],
+])('tells whether an instance that is %s is out of reach: %s', (_, instances, expected) => {
+	expect(isOutOfReach(agentMembers(instances), 'ins-1')).toBe(expected);
 });
 
 it('looks at every live member for the menu', () => {

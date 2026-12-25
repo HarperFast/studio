@@ -136,7 +136,9 @@ export function summarizeAgentSession(session: AgentSession, readAt: number): Ag
 		createdAt,
 		updatedAt,
 		runInFlight,
-		request: request.length > REQUEST_LENGTH ? `${request.slice(0, REQUEST_LENGTH)}…` : request,
+		request: request.length > REQUEST_LENGTH
+			? `${request.slice(0, REQUEST_LENGTH).replace(/[\uD800-\uDBFF]$/, '')}…`
+			: request,
 		readAt,
 	};
 }
@@ -146,9 +148,17 @@ export function newestFirst(sessions: AgentSessionSummary[]): AgentSessionSummar
 	return [...sessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
+/** A stop closes the approvals still open, from 5.4 (harper `agent/session.ts` `cancelSession`). Nobody answered those. */
+export function closedByStop({ resolved, approved }: AgentApproval, result: AgentMessage | undefined): boolean {
+	return resolved && !approved && !!result?.content.includes('"cancelled_by_operator"');
+}
+
 /** How many requests and answers a session has had. Each starts a run, on whichever instance it was sent to. */
-export function countHandoffs({ messages, approvals }: Pick<AgentSession, 'messages' | 'approvals'>): number {
-	return messages.filter(({ role }) => role === 'user').length + approvals.filter(({ resolved }) => resolved).length;
+export function countHandoffs(session: Pick<AgentSession, 'messages' | 'approvals'>): number {
+	const { results, approvals } = pairToolCalls(session);
+	const closed = [...approvals].filter(([call, approval]) => closedByStop(approval, results.get(call))).length;
+	return session.messages.filter(({ role }) => role === 'user').length
+		+ session.approvals.filter(({ resolved }) => resolved).length - closed;
 }
 
 export function hasEnded({ status }: Pick<AgentSession, 'status'>): boolean {

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { PromptForm } from '@/features/instance/config/agent/PromptForm';
 import { SessionList } from '@/features/instance/config/agent/SessionList';
 import { Note, SessionView } from '@/features/instance/config/agent/SessionView';
+import { describeFabricSetSetting, fabricSetSettingFor } from '@/features/instance/config/overview/fabricManagedConfig';
 import {
 	AgentInstanceTarget,
 	agentSessionsQueryOptions,
@@ -32,12 +33,26 @@ export interface OpenAgentSession {
 const MAX_FOLLOWED = 5;
 
 /** The agent of one instance. It must be keyed by that instance. */
-export function AgentInstance({ target, version, others, allReachable, clustered, open, onOpen, onOpenOn }: {
+export function AgentInstance({
+	target,
+	version,
+	others,
+	allReachable,
+	isOutOfReach,
+	clustered,
+	hosted,
+	open,
+	onOpen,
+	onOpenOn,
+}: {
 	target: AgentInstanceTarget;
 	version: string | undefined;
 	others: AgentInstanceTarget[];
 	allReachable: boolean;
+	isOutOfReach: (entityId: string) => boolean;
 	clustered: boolean;
+	/** On Fabric, where some settings aren't the customer's to change and there is no config file to edit. */
+	hosted: boolean;
 	open: OpenAgentSession | undefined;
 	onOpen: (session: OpenAgentSession | undefined) => void;
 	onOpenOn?: (entityId: string, sessionId: string) => void;
@@ -70,6 +85,7 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 			</Link>
 		)
 		: undefined;
+	const fixedByFabric = fabricSetSettingFor('agent.enabled', { hosted, version });
 
 	if (!list.data) {
 		if (!list.error) {
@@ -79,10 +95,14 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 			? (
 				<Note>
 					<p className="font-medium">The agent is off on {target.label}.</p>
-					<p>
-						Turn on <code className="font-mono text-xs">agent.enabled</code> in{' '}
-						{overviewLink}, then restart Harper, which reads it only when it starts.
-					</p>
+					{fixedByFabric
+						? <p>{describeFabricSetSetting(fixedByFabric)} Contact Harper support about turning it on.</p>
+						: (
+							<p>
+								Turn on <code className="font-mono text-xs">agent.enabled</code> in{' '}
+								{overviewLink}, then restart Harper, which reads it only when it starts.
+							</p>
+						)}
 					<p className="text-muted-foreground">Harper's message: {describeError(list.error).message}</p>
 				</Note>
 			)
@@ -98,10 +118,26 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 	}
 	const shared = clustered || shares.data !== false;
 	const { sessions, full } = list.data;
+	const switchedOff = setup?.switchedOff === true;
+	const modelsPlace = modelsLink ?? (hosted ? undefined : (
+		<>
+			the <code className="font-mono text-xs">models</code> section of the config file
+		</>
+	));
+	const needsNewerForModels = 'Setting up a model in Studio needs Harper 5.4 or later.';
 
 	return (
 		<div className="flex flex-col gap-6">
-			<AgentFacts setup={setup} shared={shared} overviewLink={overviewLink} />
+			<AgentFacts
+				setup={setup}
+				shared={shared}
+				overviewLink={overviewLink}
+				mcpLink={
+					<Link className="underline underline-offset-2" to={buildAbsoluteLinkToPage(params, 'config/mcp')}>
+						MCP server
+					</Link>
+				}
+			/>
 
 			{!!setupError && (
 				<Note alert>
@@ -113,12 +149,12 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 					</p>
 				</Note>
 			)}
-			{setup?.switchedOff && (
+			{switchedOff && (
 				<Note>
 					<p>
-						The agent is switched off on{' '}
-						{target.label}. Its sessions are still here, but it takes no new requests. Its settings are in{' '}
-						{overviewLink}.
+						The agent was switched off on {target.label}{' '}
+						after Harper started, so it takes no new requests. Its sessions are still here. A restart turns it back on
+						if <code className="font-mono text-xs">agent.enabled</code> is still on in the config file.
 					</p>
 				</Note>
 			)}
@@ -127,13 +163,8 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 					<p>
 						This instance's config has no generative model named{' '}
 						<code className="font-mono text-xs break-all">{setup.missingModel}</code>, which the agent uses. Unless an
-						application adds one, its sessions end with an error. {modelsLink
-							? <>Add one in {modelsLink}.</>
-							: (
-								<>
-									Add one to the <code className="font-mono text-xs">models</code> section of its config file.
-								</>
-							)}
+						application adds one, its sessions end with an error.{' '}
+						{modelsPlace ? <>Add one in {modelsPlace}.</> : needsNewerForModels}
 					</p>
 				</Note>
 			)}
@@ -156,48 +187,49 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 					/>
 				</div>
 				<div className={open ? 'flex min-w-0 flex-col gap-4' : 'order-first min-w-0 lg:order-none'}>
-					{open
-						? (
-							<>
-								<Button
-									type="button"
-									size="sm"
-									variant="ghost"
-									className="self-start lg:hidden"
-									disabled={writing}
-									onClick={() => onOpen(undefined)}
-								>
-									<ArrowLeftIcon />
-									All sessions
-								</Button>
-								<SessionView
-									key={open.id}
-									target={target}
-									sessionId={open.id}
-									shared={shared}
-									others={others}
-									allReachable={allReachable}
-									justSent={open.justSent}
-									modelHelp={
-										<p>
-											If the model is the problem, check {modelsLink ? <>it in {modelsLink}</> : (
-												<>
-													the <code className="font-mono text-xs">models</code> section of the config file
-												</>
-											)}. The agent's own settings are in {overviewLink}.
-										</p>
-									}
-									onOpenOn={onOpenOn}
-								/>
-							</>
-						)
-						: (
-							<PromptForm
+					{open && (
+						<>
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								className="self-start lg:hidden"
+								disabled={writing}
+								onClick={() => onOpen(undefined)}
+							>
+								<ArrowLeftIcon />
+								All sessions
+							</Button>
+							<SessionView
+								key={open.id}
 								target={target}
-								listed={sessions}
-								onSent={(id) => onOpen({ id, justSent: true })}
+								sessionId={open.id}
+								shared={shared}
+								others={others}
+								allReachable={allReachable}
+								isOutOfReach={isOutOfReach}
+								switchedOff={switchedOff}
+								justSent={open.justSent}
+								modelHelp={
+									<p>
+										{modelsPlace
+											? <>If the model is the problem, check it in {modelsPlace}.</>
+											: needsNewerForModels} The agent's own settings are in {overviewLink}.
+									</p>
+								}
+								onOpenOn={onOpenOn}
 							/>
-						)}
+						</>
+					)}
+					{/* A request that wasn't sent, and why, are still here after looking at a session. */}
+					<div hidden={!!open}>
+						<PromptForm
+							target={target}
+							listed={sessions}
+							switchedOff={switchedOff}
+							onSent={(id) => onOpen({ id, justSent: true })}
+						/>
+					</div>
 				</div>
 			</div>
 		</div>
@@ -205,10 +237,11 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 }
 
 /** Only what Harper does, not what it should do. */
-function AgentFacts({ setup, shared, overviewLink }: {
+function AgentFacts({ setup, shared, overviewLink, mcpLink }: {
 	setup: AgentSetup | undefined;
 	shared: boolean;
 	overviewLink: ReactNode;
+	mcpLink: ReactNode;
 }) {
 	return (
 		<ul className="flex list-disc flex-col gap-1 rounded-md border p-3 pl-7 text-sm text-muted-foreground">
@@ -219,7 +252,8 @@ function AgentFacts({ setup, shared, overviewLink }: {
 						<code className="font-mono text-xs break-all">{setup.user}</code>, not as you.
 						{setup.user === 'hdb_agent' && " If that user doesn't exist, Harper gives the agent super user access."}
 						{' '}
-						Its file, web and debugging tools aren't limited by that user's role.
+						The Harper operations it can use are the ones the {mcpLink}{' '}
+						allows. Its file, web and debugging tools aren't limited by that user's role.
 					</li>
 					<li>
 						{!setup.allowDestructive
