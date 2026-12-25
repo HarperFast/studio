@@ -9,6 +9,7 @@ import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMe
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { onContractedTerms } from '@/integrations/api/orgType';
+import { cardOnFile } from '@/integrations/stripe/cardOnFile';
 import { PaymentMethodStatus } from '@/integrations/stripe/paymentMethodStatus';
 import { isPositive } from '@/lib/types/isPositive';
 import { useQuery } from '@tanstack/react-query';
@@ -42,11 +43,10 @@ export function ClusterBilling({
 	submitError,
 }: ClusterBillingProps) {
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
-	const billing = organization?.billing;
 	const allowBypass = import.meta.env.DEV && !import.meta.env.VITE_PUBLIC_STRIPE_KEY;
 	const isEnterprise = onContractedTerms(organization, clusterId);
 	const hasValidPaymentMethod = allowBypass || isEnterprise
-		|| billing?.paymentMethod?.status === PaymentMethodStatus.PASS;
+		|| cardOnFile(organization)?.status === PaymentMethodStatus.PASS;
 	const [replacingPaymentMethod, setReplacingPaymentMethod] = useState(false);
 	const expirationMonths = isPositive(selectedPlan?.planLimits?.expirationMonths)
 		&& selectedPlan.planLimits.expirationMonths < 1000 && selectedPlan.planLimits.expirationMonths;

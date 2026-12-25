@@ -31,6 +31,7 @@ vi.mock('@/features/organization/queries/getOrganizationQuery', () => ({
 			id: 'org-1',
 			type: 'SELF_SERVICE',
 			clusters: [],
+			stripeId: 'cus_1',
 			billing: { paymentMethod: { brand: 'visa', last4: '4242' } },
 		}),
 	}),
@@ -67,6 +68,8 @@ describe('billing access', () => {
 		renderAs(fabricStaff, <PaymentMethodsDisplay />);
 		expect(await screen.findByText(/ending in 4242/)).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Replace Payment Method' })).toBeTruthy();
+		// Shown this way in the cluster form and on a change request, where removing the card would undo the step.
+		expect(screen.queryByRole('button', { name: 'Remove payment method' })).toBeNull();
 	});
 
 	it('lets billing:read staff see the card but not change it', async () => {

@@ -24,11 +24,11 @@ which reads the outcome from central-manager.
   what the person saw: if the price changed since, it answers 409, and the re-read shows the new one. A free change
   and a contracted rate name none. A billed change central-manager can't price (`monthlyUsd: null`) can't be
   approved, so Approve stays off.
-- **A payment method** comes from central-manager's `hasPaymentMethod` or the organization's billing record,
-  whichever says yes: the record is fresher right after a card is added here. Approving runs central-manager's
-  billing check again either way. The page shows the card form when the change is priced, when central-manager
-  says approving needs a card, or when the last approval answered 402; an admin adds one inline with the billing
-  page's own form, and anyone else is told to ask an admin. The form starts every Stripe redirect by forgetting
+- **A payment method** comes from central-manager's `hasPaymentMethod` or the organization's card on file
+  (`cardOnFile`), whichever says yes: the organization is fresher right after a card is added here. Approving
+  runs central-manager's billing check again either way. The page shows the card form when the change is priced, when
+  central-manager says approving needs a card, or when the last approval answered 402; an admin adds one inline with the
+  billing page's own form, and anyone else is told to ask an admin. The form starts every Stripe redirect by forgetting
   any return note, so only this page's own redirect comes back here. A contracted rate (`price.contractedRate`,
   which central-manager sends for an enterprise organization) needs none.
 - **A refused approval leaves the request pending.** Central-manager keeps why in `error` and its status in

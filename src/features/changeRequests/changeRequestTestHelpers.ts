@@ -106,6 +106,7 @@ export function installFakeCentralManager(): FakeCentralManager {
 			id: ORGANIZATION_ID,
 			name: 'Acme',
 			type: 'SELF_SERVICE',
+			stripeId: 'cus_1',
 			billing: { paymentMethod: { brand: 'visa', last4: '4242', status: 'pass' } },
 		},
 		calls: [],

@@ -3,7 +3,8 @@
  */
 import { Invoices } from '@/features/organization/billing/invoices/Invoices';
 import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { queryErrorHandler } from '@/react-query/queryClient';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +13,8 @@ const state = vi.hoisted(() => ({
 	organization: {} as Record<string, unknown>,
 	canManage: true,
 	invoiceFetches: 0,
+	invoiceError: undefined as unknown,
+	toastError: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: 'org-1' }) }));
@@ -27,33 +30,39 @@ vi.mock('@/features/organization/queries/getOrganizationQuery', () => ({
 vi.mock('@/features/organization/billing/paymentMethod/AddNewPaymentMethod', () => ({
 	AddNewPaymentMethod: () => <div>card form</div>,
 }));
-vi.mock('@/integrations/stripe/useGetStripeInvoices', () => ({
-	getStripeInvoicesQueryOptions: (organizationId: string | false) => ({
-		queryKey: ['invoices', organizationId],
-		queryFn: async () => {
+vi.mock('@/config/apiClient', () => ({
+	apiClient: {
+		get: async () => {
 			state.invoiceFetches += 1;
-			return [];
+			if (state.invoiceError) { throw state.invoiceError; }
+			return { data: [] };
 		},
-		enabled: !!organizationId,
-	}),
+	},
 }));
+vi.mock('sonner', () => ({ toast: { error: state.toastError, dismiss: vi.fn() } }));
 vi.mock('@/components/ContactUs', () => ({ ContactUs: () => <span>Contact us</span> }));
 
 afterEach(() => {
 	cleanup();
 	state.canManage = true;
 	state.invoiceFetches = 0;
+	state.invoiceError = undefined;
+	state.toastError.mockReset();
 });
 
 function renderWith(organization: Record<string, unknown>, node: ReactNode) {
 	state.organization = organization;
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const client = new QueryClient({
+		queryCache: new QueryCache({ onError: queryErrorHandler }),
+		defaultOptions: { queries: { retry: false } },
+	});
 	return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
 
 const contracted = { id: 'org-1', type: 'UNRESTRICTED', clusters: [{ id: 'clu-a', commercialSource: null }] };
 const withPaidCluster = {
 	...contracted,
+	stripeId: 'cus_1',
 	clusters: [{ id: 'clu-a', commercialSource: null }, { id: 'clu-b', commercialSource: 'purchased' }],
 };
 
@@ -75,7 +84,7 @@ describe('card screen', () => {
 	it('keeps a card added early from a member until a cluster is on paid terms', async () => {
 		state.canManage = false;
 		renderWith(
-			{ ...contracted, billing: { paymentMethod: { brand: 'visa', last4: '4242' } } },
+			{ ...contracted, stripeId: 'cus_1', billing: { paymentMethod: { brand: 'visa', last4: '4242' } } },
 			<PaymentMethodsDisplay />,
 		);
 		expect(await screen.findByText(/We don.t currently show your payment methods/)).toBeTruthy();
@@ -114,5 +123,27 @@ describe('invoice screen', () => {
 		renderWith(withPaidCluster, <Invoices />);
 		await waitFor(() => expect(state.invoiceFetches).toBe(1));
 		expect(await screen.findByText(/Your invoices will be shown here/)).toBeTruthy();
+	});
+
+	// Central manager clears only `stripeId` when a card is removed.
+	it('asks for no invoices once the card is removed, and says why there are none', async () => {
+		renderWith({ ...withPaidCluster, stripeId: null }, <Invoices />);
+		expect(await screen.findByText(/no payment method on file, so there are no invoices to show/)).toBeTruthy();
+		expect(state.invoiceFetches).toBe(0);
+	});
+
+	it('says the same, with no error, when the billing account went after the organization was read', async () => {
+		state.invoiceError = Object.assign(new Error('No billing account found'), { response: { status: 404 } });
+		renderWith(withPaidCluster, <Invoices />);
+		expect(await screen.findByText(/no payment method on file, so there are no invoices to show/)).toBeTruthy();
+		expect(state.toastError).not.toHaveBeenCalled();
+	});
+
+	it('still reports invoices that could not be read', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		state.invoiceError = Object.assign(new Error('Stripe is down'), { response: { status: 500 } });
+		renderWith(withPaidCluster, <Invoices />);
+		await waitFor(() => expect(state.toastError).toHaveBeenCalled());
+		expect(screen.queryByText(/no payment method on file/)).toBeNull();
 	});
 });

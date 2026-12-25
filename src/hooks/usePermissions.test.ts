@@ -4,6 +4,7 @@ import type { User } from '@/integrations/api/api.patch';
 import { describe, expect, it } from 'vitest';
 import {
 	canManageServiceAccounts,
+	canRemovePaymentMethod,
 	getChatPermission,
 	getContainerOpsPermission,
 	getOrganizationBillingPermissions,
@@ -187,6 +188,24 @@ describe('canManageServiceAccounts', () => {
 			.toBe(
 				false,
 			);
+	});
+});
+
+describe('canRemovePaymentMethod', () => {
+	const member = (role: object, overrides: Partial<User> = {}) =>
+		({ fabricRole: 'least_privileged', staffPermissions: [], roles: { [ORG]: role }, ...overrides }) as unknown as User;
+
+	it('admits an admin of the organization, the core super user, and billing:write staff', () => {
+		expect(canRemovePaymentMethod(member({ role: 'admin', organization: {} }), ORG)).toBe(true);
+		expect(canRemovePaymentMethod(member({}, { fabricRole: 'super_user' }), ORG)).toBe(true);
+		expect(canRemovePaymentMethod(staff(['billing:write']), ORG)).toBe(true);
+	});
+
+	it('refuses everyone central manager would', () => {
+		expect(canRemovePaymentMethod(member({ role: 'ops', organization: { update: true } }), ORG)).toBe(false);
+		expect(canRemovePaymentMethod(member({ role: 'admin', organization: {} }), 'org-other')).toBe(false);
+		expect(canRemovePaymentMethod(staff(['org:update', 'billing:read']), ORG)).toBe(false);
+		expect(canRemovePaymentMethod(null, ORG)).toBe(false);
 	});
 });
 
