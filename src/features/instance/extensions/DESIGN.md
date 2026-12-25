@@ -185,7 +185,8 @@ component in another repo is written against these names, so they don't change.
   placeholder rather than reading it once.
 - **`markdown`**: a `type: markdown` section draws its `body` as GitHub-flavoured Markdown (remark-parse
   and remark-gfm, as react-markdown reads a README on the Applications tab) in Studio's own type, its
-  headings starting below the section's title. Raw HTML is dropped, and every address passes
+  headings starting below the section's title. Raw HTML is dropped (the Agent page asks for it as text),
+  and every address passes
   `safeLinkUrl`: a link opens only an absolute `http` or `https` address, in a new tab with
   `noopener noreferrer` and visually hidden "(opens in a new tab)", or a `mailto` one, in the mail app;
   anything else, a relative address included since it would open a Studio route, is drawn as its text, as

@@ -137,6 +137,7 @@ const V5_2 = '5.2.0-alpha.1';
 const V5_3 = '5.3.0-alpha.1';
 /** Not 5.4.0-alpha.1, which was cut before harper#3617: see `PREVIEWS_MIN_VERSION`. */
 const V5_4 = '5.4.0-alpha.2';
+const V5_4_BETA = '5.4.0-beta.1';
 
 const DATA = 'Data';
 const SCHEMA = 'Schema';
@@ -318,6 +319,7 @@ export const OPERATION_CATALOG: readonly GrantableOperation[] = [
 	{ name: 'cancel_agent_run', su: true, category: AGENT, addedIn: V5_1 },
 	{ name: 'approve_agent_action', su: true, category: AGENT, addedIn: V5_1 },
 	{ name: 'set_agent_config', su: true, category: AGENT, addedIn: V5_1 },
+	{ name: 'get_agent_config', su: true, category: AGENT, addedIn: V5_4_BETA },
 ];
 
 const READ_ONLY_MEMBERS = [
