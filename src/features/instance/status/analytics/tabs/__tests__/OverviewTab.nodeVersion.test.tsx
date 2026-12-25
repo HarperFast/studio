@@ -62,13 +62,12 @@ function renderOverview(entityType: 'instance' | 'cluster' = 'instance', isLocal
 	);
 }
 
-/** Waits until the rest of the tab has loaded and no request is out, for asserting what never appears. */
 async function settled() {
 	await screen.findByText('View raw JSON');
 	await waitFor(() => expect(client.isFetching()).toBe(0));
 }
 
-/** Leaves the page and comes back, dropping and regaining the network, until a stale read has gone out again. */
+/** Waits for a stale `get_status` to go out again, which shows that focus and reconnect reached the queries. */
 async function refocusAndReconnect() {
 	await client.invalidateQueries({ queryKey: ['get_status', 'ent-1'], exact: true, refetchType: 'none' });
 	const before = sentFor('get_status').length;
@@ -96,7 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
-	client.clear();
+	client?.clear();
 	focusManager.setFocused(undefined);
 	onlineManager.setOnline(true);
 	vi.restoreAllMocks();
@@ -126,8 +125,9 @@ describe('Node.js version on Overview', () => {
 		renderOverview('cluster');
 		await screen.findByText('26.13.0');
 		expect(screen.getByText(/^Reported by/).textContent).toBe(
-			"Reported by node node-a.example.test. Nodes in a cluster can run different versions; open an instance's Status page to check another one.",
+			"Reported by the node this connection reaches, usually node-a.example.test. Nodes in a cluster can run different versions; open an instance's Status page to see its own.",
 		);
+		expect(post).toHaveBeenCalledWith('/', { operation: 'cluster_status' }, { skipGatewayRetry: true, timeout: 5_000 });
 	});
 
 	it('still shows the version when the cluster cannot name the node', async () => {
@@ -168,7 +168,7 @@ describe('Node.js version on Overview', () => {
 	});
 
 	it.each([400, 403, 500, 503])(
-		'leaves the row out after a %i, with one request and no toast or report',
+		'leaves the row out after a %i, with one request a visit and no toast or report',
 		async (status) => {
 			const report = vi.spyOn(console, 'error').mockImplementation(() => {});
 			vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -176,11 +176,16 @@ describe('Node.js version on Overview', () => {
 			answers.system_information = () => {
 				throw refusal(status);
 			};
-			renderOverview();
+			const first = renderOverview();
 			await settled();
 			await refocusAndReconnect();
 			expect(screen.queryByText('Node.js version')).toBeNull();
 			expect(sentFor('system_information')).toHaveLength(1);
+			first.unmount();
+			renderOverview();
+			await settled();
+			expect(sentFor('system_information')).toHaveLength(2);
+			expect(screen.queryByText('Node.js version')).toBeNull();
 			expect(post.mock.calls.find(([, body]) => body.operation === 'system_information')).toEqual([
 				'/',
 				TRIMMED,
@@ -195,6 +200,7 @@ describe('Node.js version on Overview', () => {
 		['found no Node.js on its PATH', { system: { ...HOST, node_version: '' } }],
 		['could not read the system', { system: {} }],
 		['answered without the attribute', {}],
+		['answered with something other than text', { system: { node_version: { major: 26 } } }],
 	])('leaves the row out when Harper %s', async (_reason, answer) => {
 		answers.system_information = () => answer;
 		renderOverview();
@@ -214,6 +220,27 @@ describe('Node.js version on Overview', () => {
 		expect(sentFor('system_information')).toHaveLength(1);
 	});
 
+	it("waits for Harper's version, so the read goes out once", async () => {
+		client.removeQueries({ queryKey: ['registration_info', 'ent-1'] });
+		renderOverview();
+		await settled();
+		expect(sentFor('system_information')).toHaveLength(0);
+		act(() => client.setQueryData(['registration_info', 'ent-1'], { version: '5.4.6' }));
+		await screen.findByText('26.13.0');
+		expect(sentFor('system_information')).toHaveLength(1);
+	});
+
+	it("shows the row when Harper's version cannot be read", async () => {
+		client.removeQueries({ queryKey: ['registration_info', 'ent-1'] });
+		await client.prefetchQuery({
+			queryKey: ['registration_info', 'ent-1'],
+			queryFn: () => Promise.reject(refusal(403)),
+			meta: { quietErrors: true },
+		});
+		renderOverview();
+		expect(await screen.findByText('26.13.0')).toBeTruthy();
+	});
+
 	it('asks again once Harper reports another version', async () => {
 		renderOverview();
 		await screen.findByText('26.13.0');
@@ -222,7 +249,6 @@ describe('Node.js version on Overview', () => {
 		expect(await screen.findByText('28.0.0')).toBeTruthy();
 		expect(screen.queryByText('26.13.0')).toBeNull();
 		expect(sentFor('system_information')).toHaveLength(2);
-		// Reading Harper's version sends nothing of its own.
 		expect(sentFor('registration_info')).toHaveLength(0);
 	});
 

@@ -1,6 +1,6 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { queryOptions } from '@tanstack/react-query';
-import type { AxiosInstance } from 'axios';
+import type { AxiosInstance, AxiosRequestConfig } from 'axios';
 
 /**
  * The name of the node this connection reaches, from `cluster_status`'s `node_name` (harper-pro
@@ -14,9 +14,16 @@ import type { AxiosInstance } from 'axios';
  * cluster goes to the same running instance, and a direct connection reuses its socket, so in practice
  * both reach the same node; nothing guarantees it.
  */
-export async function readAnsweringNodeName(instanceClient: AxiosInstance): Promise<string | null> {
+export async function readAnsweringNodeName(
+	instanceClient: AxiosInstance,
+	config?: AxiosRequestConfig,
+): Promise<string | null> {
 	try {
-		const { data } = await instanceClient.post<{ node_name?: unknown }>('/', { operation: 'cluster_status' });
+		const { data } = await instanceClient.post<{ node_name?: unknown }>(
+			'/',
+			{ operation: 'cluster_status' },
+			config,
+		);
 		return typeof data?.node_name === 'string' && data.node_name ? data.node_name : null;
 	} catch (error) {
 		console.debug('cluster_status unavailable; not naming the answering node', error);

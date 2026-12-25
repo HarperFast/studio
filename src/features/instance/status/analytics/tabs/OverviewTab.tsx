@@ -63,10 +63,13 @@ function CloudOverview({ instanceParams }: { instanceParams: InstanceClientIdCon
 function NodeVersion({ instanceParams }: { instanceParams: InstanceClientIdConfig & InstanceTypeConfig }) {
 	const superUser = useInstanceAuth(instanceParams.entityId).user?.role?.permission?.super_user === true;
 	// The instance's tab bar keeps this loaded; `enabled: false` reads it without sending anything.
-	const { data: registration } = useQuery({ ...getRegistrationInfoQueryOptions(instanceParams), enabled: false });
+	const { data: registration, isPending: harperVersionPending } = useQuery({
+		...getRegistrationInfoQueryOptions(instanceParams),
+		enabled: false,
+	});
 	const { data: reading, isSuccess } = useQuery({
 		...getNodeVersionQueryOptions(instanceParams, registration?.version),
-		enabled: superUser,
+		enabled: superUser && !harperVersionPending,
 	});
 
 	// `superUser` first: a disabled query still hands back what a super user cached.
@@ -77,14 +80,11 @@ function NodeVersion({ instanceParams }: { instanceParams: InstanceClientIdConfi
 		<RowsCard className="mb-4" rows={[{ name: 'Node.js version', value: reading.nodeVersion }]}>
 			{instanceParams.entityType === 'cluster' && (
 				<p className="mt-2 text-xs text-muted-foreground">
-					Reported by {reading.nodeName
-						? (
-							<>
-								node <code>{reading.nodeName}</code>
-							</>
-						)
-						: 'the node this connection reaches'}. Nodes in a cluster can run different versions; open an instance's
-					Status page to check another one.
+					Reported by the node this connection reaches{reading.nodeName && (
+						<>
+							, usually <code>{reading.nodeName}</code>
+						</>
+					)}. Nodes in a cluster can run different versions; open an instance's Status page to see its own.
 				</p>
 			)}
 		</RowsCard>

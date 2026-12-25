@@ -118,9 +118,9 @@ export function getSystemInformationQueryOptions({ entityId, instanceClient }: I
 	});
 }
 
-export interface NodeVersionReading {
+interface NodeVersionReading {
 	nodeVersion: string;
-	/** The node this connection reaches. Asked only of a cluster, and `null` when it can't be told. */
+	/** `null` on an instance's page, which is about one node, and when a cluster's node can't be told. */
 	nodeName: string | null;
 }
 
@@ -132,7 +132,7 @@ export interface NodeVersionReading {
  *   one Node.js, so that is Harper's own; a self-managed server can have several.
  * - The answer also describes the host, so only the version is kept.
  * - Cached for the session, per Harper version: an upgrade can bring another Node.js, and no event tells Studio of one.
- * - A cluster's node is named by a second request, cached with the version it labels.
+ *   It is read again after `invalidateEntityQueries`, such as a restart, and a failed read when Overview opens again.
  */
 export function getNodeVersionQueryOptions(
 	{ entityId, entityType, instanceClient }: InstanceClientIdConfig & InstanceTypeConfig,
@@ -149,9 +149,13 @@ export function getNodeVersionQueryOptions(
 		queryFn: async (): Promise<NodeVersionReading | null> => {
 			const [{ system }, nodeName] = await Promise.all([
 				readSystemInformation(instanceClient, ['system'], { skipGatewayRetry: true }),
-				entityType === 'cluster' ? readAnsweringNodeName(instanceClient) : null,
+				// The row waits for its label, so a slow or failing one gives up early.
+				entityType === 'cluster'
+					? readAnsweringNodeName(instanceClient, { skipGatewayRetry: true, timeout: 5_000 })
+					: null,
 			]);
-			return system?.node_version ? { nodeVersion: system.node_version, nodeName } : null;
+			const nodeVersion: unknown = system?.node_version;
+			return typeof nodeVersion === 'string' && nodeVersion ? { nodeVersion, nodeName } : null;
 		},
 	});
 }
