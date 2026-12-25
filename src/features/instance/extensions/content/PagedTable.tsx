@@ -52,7 +52,6 @@ const SEARCH_OPTIONS = {
 	meta: { reportsOwnFailure: true, readsEveryRecord: true },
 };
 
-/** Every read is keyed by all it asks for, so an answer that comes late can't replace a newer one. */
 export function PagedTable(
 	{ section, dataSource, primaryKey, attributes, columns, searchLabel, onRowClick, children }: {
 		section: TableSection;
@@ -280,8 +279,7 @@ export function PagedTable(
 						pageIndex={pageIndex}
 						pageSize={pageSize}
 						uncountedPage={{
-							// Unknown while a search is repeated, so that turning the page doesn't start another beside it.
-							...(!rows.isPlaceholderData && !(search && rows.isFetching) && {
+							...(!isStale && {
 								rowCount: rows.data?.records.length,
 								hasNextPage: rows.data?.hasNextPage,
 							}),

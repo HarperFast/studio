@@ -499,6 +499,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await act(async () => answers[1].reject(httpError(503, 'Service Unavailable')));
 		expect(await screen.findByRole('alert')).toBeTruthy();
 		expect(screen.queryByText(/Showing records/)).toBeNull();
+		expect(screen.queryByText('1 matching record')).toBeNull();
 		fireEvent.click(screen.getByText('search 1'));
 		expect(screen.queryByRole('dialog')).toBeNull();
 
