@@ -10,10 +10,7 @@ import { queryClient } from '@/react-query/queryClient';
 
 interface HoldForWriteOptions {
 	signal?: AbortSignal;
-	/**
-	 * The instance's sign-out generation the write belongs to, if it began before this call. Read it when the person
-	 * asks for the write: a mutation paused offline runs only once back online, maybe in another session.
-	 */
+	/** The instance's sign-out generation when the person asked for the write, if that was before this call. */
 	signOutGeneration?: number;
 }
 

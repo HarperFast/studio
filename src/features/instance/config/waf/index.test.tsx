@@ -3,6 +3,7 @@
  */
 import { ConfigWafIndex } from '@/features/instance/config/waf';
 import { type WafRule, WafRuleChangedError, type WafRuleList } from '@/integrations/api/instance/waf/waf';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactNode } from 'react';
@@ -260,6 +261,34 @@ describe('ConfigWafIndex', () => {
 
 		await act(async () => reread.settle());
 		expect(cardButtonsDisabled('a')).not.toContain(true);
+	});
+
+	it.each([
+		['toggle', () => {
+			toggleRule.mockRejectedValueOnce(new OfflineError(undefined));
+			fireEvent.click(card('a').getByRole('button', { name: 'Start blocking' }));
+		}],
+		['delete', () => {
+			dropRule.mockImplementationOnce((_args, { onSettled }) => onSettled(undefined, new OfflineError(undefined)));
+			fireEvent.click(card('a').getByRole('button', { name: 'Delete' }));
+			fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete/ }));
+		}],
+		['edit', () => {
+			editRule.mockImplementationOnce((_args, { onError }) => onError(new OfflineError(undefined)));
+			fireEvent.click(card('a').getByRole('button', { name: 'Edit' }));
+			fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Renamed' } });
+			fireEvent.click(screen.getByRole('button', { name: /Save Rule/ }));
+		}],
+	])('leaves a card usable after a %s tried offline, whose read waits for the connection', async (_write, write) => {
+		state.list = { available: true, rules: [starterRule({ id: 'a' })] };
+		heldRefetch({ data: state.list });
+		renderPage();
+		write();
+		await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+
+		const buttons = document.querySelectorAll<HTMLButtonElement>('li[aria-label="Firewall rule a"] button');
+		expect(buttons.length).toBeGreaterThan(0);
+		expect([...buttons].map((button) => button.disabled)).not.toContain(true);
 	});
 
 	it('lets toggles on two rules overlap, each reporting its own result', async () => {

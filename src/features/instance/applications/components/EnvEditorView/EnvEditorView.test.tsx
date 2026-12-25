@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { authStore } from '@/features/auth/store/authStore';
 import { discardEditorFileContentIfSaved } from '@/features/instance/applications/context/editorFileContent';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
@@ -427,6 +428,28 @@ describe('EnvEditorView (protected mode — Harper >= 5.2 masks values)', () => 
 			expect(operationCalls(operation)).toHaveLength(0);
 			endRename();
 			await waitFor(() => expect(operationCalls(operation)).toHaveLength(1));
+		});
+
+		it.each(keyWrites)('sends no %s that waited for the file past a sign-out', async (operation, write) => {
+			mockProtected();
+			const queryClient = renderView();
+			await screen.findByText('API_KEY');
+			const endRename = (await startRename(new QueryClient(), 'test-instance', {
+				paths: ['myapp/.env', 'myapp/.env.local'],
+			}))!;
+			await write();
+			await waitFor(async () => expect((await navigator.locks.query()).pending).toHaveLength(1));
+			const signOuts = vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+			try {
+				endRename();
+				await waitFor(() =>
+					expect(queryClient.getMutationCache().getAll().map(mutation => mutation.state.status)).toEqual(['error'])
+				);
+			} finally {
+				signOuts.mockRestore();
+			}
+
+			expect(operationCalls(operation)).toHaveLength(0);
 		});
 	});
 });

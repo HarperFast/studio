@@ -957,7 +957,8 @@ file to match. Queries keep the default and wait for the connection.
 - Report a failure you show yourself with `reportUnlessOffline`, not `console.error` (next section).
 - **A save must not await a query's read**, by `ensureQueryData` or `fetchQuery`: offline it joins the paused read
   and the write goes out on reconnect after all. Send the read itself, as `currentSecretsPublicKey` does,
-  or cancel the query and fetch it with `networkMode: 'always'`.
+  or cancel the query and fetch it with `networkMode: 'always'`, which stays on the query until a mounted reader
+  next sets its options.
 - Local Studio opened on Harper's own computer is never offline
   ([`installLocalStudioOnline`](src/lib/installLocalStudioOnline.ts)).
 

@@ -62,7 +62,7 @@ export function WafRuleDialog({ target, onClose, onSaved, onFailed, onReload }: 
 	onClose: () => void;
 	onSaved: (id: string) => void;
 	/** The usual failure is that the rule changed or appeared meanwhile, so the list behind is stale. */
-	onFailed: () => void;
+	onFailed: (error: unknown) => void;
 	/** Reopens the edit on the rule as it is stored now: a refused stale edit can't succeed by retrying. */
 	onReload: (id: string) => void;
 }) {

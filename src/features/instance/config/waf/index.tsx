@@ -44,6 +44,7 @@ import {
 	WafRule,
 	wafRuleDeferrals,
 } from '@/integrations/api/instance/waf/waf';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlusIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -73,7 +74,12 @@ function WafPage() {
 
 	const { mutate: dropRule, isPending: isDropPending } = useDropWafRule();
 	const [rereading, setRereading] = useState<ReadonlyMap<string, number>>(new Map());
-	const onWritten = (id: string) => {
+	const onWritten = (id: string, error?: unknown) => {
+		if (error instanceof OfflineError) {
+			// Not locked: the read waits for the connection, and the message says to try again.
+			void refetch();
+			return;
+		}
 		const settle = (step: number) =>
 			setRereading((current) => {
 				const next = new Map(current);
@@ -158,9 +164,9 @@ function WafPage() {
 		}
 		dropRule({ ...instanceParams, loaded: dropTarget }, {
 			onSuccess: () => toast.success(`Deleted firewall rule '${dropTarget.id}'`),
-			onSettled: () => {
+			onSettled: (_result, error) => {
 				setDropTarget(undefined);
-				onWritten(dropTarget.id);
+				onWritten(dropTarget.id, error);
 			},
 		});
 	};
@@ -222,7 +228,7 @@ function WafPage() {
 									rule={rule}
 									instanceParams={instanceParams}
 									locked={isLocked(rule.id)}
-									onWritten={() => onWritten(rule.id)}
+									onWritten={(error) => onWritten(rule.id, error)}
 									onEdit={() => showDialog({ kind: 'edit', rule })}
 									onDelete={() => setDropTarget(rule)}
 								/>
@@ -236,7 +242,7 @@ function WafPage() {
 					key={dialog.session}
 					target={dialog.target}
 					onClose={() => showDialog()}
-					onFailed={() => (dialog.target.kind === 'edit' ? onWritten(dialog.target.rule.id) : void refetch())}
+					onFailed={(error) => dialog.target.kind === 'edit' ? onWritten(dialog.target.rule.id, error) : void refetch()}
 					onReload={(id) => void reloadDialogRule(id)}
 					onSaved={(id) => {
 						toast.success(
@@ -280,7 +286,7 @@ function WafRuleCard({ rule, instanceParams, locked, onWritten, onEdit, onDelete
 	rule: WafRule;
 	instanceParams: InstanceClientIdConfig;
 	locked: boolean;
-	onWritten: () => void;
+	onWritten: (error: unknown) => void;
 	onEdit: () => void;
 	onDelete: () => void;
 }) {
@@ -291,7 +297,7 @@ function WafRuleCard({ rule, instanceParams, locked, onWritten, onEdit, onDelete
 	const alter = (patch: { shadow?: boolean; enabled?: boolean }, success: string) => {
 		toggleRule({ ...instanceParams, loaded: rule, patch }, {
 			onSuccess: () => toast.success(success),
-			onSettled: () => onWritten(),
+			onSettled: (_result, error) => onWritten(error),
 		});
 	};
 	const deferrals = wafRuleDeferrals(rule);

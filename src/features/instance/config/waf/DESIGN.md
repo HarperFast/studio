@@ -50,7 +50,8 @@ card is locked only from a write to its own rule until the list read that write 
 stale write, and the lock only keeps the card from offering one. No clock is compared:
 [`refetchWafRulesToRest`](../../../../integrations/api/instance/waf/waf.ts) settles only once no list
 read is in flight, because a refetch cancelled twice settles before the read that replaced it, so the
-read never predates the write. Nothing else may release the lock early: the delete dialog can't be dismissed
+read never predates the write. A write tried offline takes no lock, since that read would hold it until the
+connection is back. Nothing else may release the lock early: the delete dialog can't be dismissed
 while its delete runs, and a failed reload keeps the last list mounted, since unmounting a card
 drops its toggle's callbacks. Rule
 ids are normalized to `String(id)`, which is how Harper keys them, so a numeric id from another

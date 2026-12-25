@@ -241,7 +241,7 @@ describe('useSetSecret', () => {
 
 		const keyFetches = post.mock.calls.filter(([, body]) => body.operation === 'get_secrets_public_key');
 		expect(keyFetches).toHaveLength(1);
-		// And the cached entry is the one ensureQueryData used.
+		// And the read filled the query's own cache entry.
 		await waitFor(() => expect(queryClient.getQueryData(secretsPublicKeyQueryOptions(params).queryKey)).toBeTruthy());
 	});
 });

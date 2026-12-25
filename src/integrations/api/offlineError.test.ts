@@ -107,6 +107,7 @@ describe('installOfflineErrors', () => {
 		'http://harper.localhost:9925/',
 		'http://127.0.0.1:9925/',
 		'http://[::1]:9925/',
+		'http://[::ffff:127.0.0.1]:9925/',
 	])('leaves a failure from %s alone: an instance on this computer needs no connection', async (baseURL) => {
 		onlineManager.setOnline(false);
 

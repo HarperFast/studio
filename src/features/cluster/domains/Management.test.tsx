@@ -3,7 +3,7 @@
  */
 import { MutationCache, onlineManager, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { PropsWithChildren, Suspense } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1175,17 +1175,42 @@ describe('validating pending domains', () => {
 		expect(domainListFetches()).toBeGreaterThan(fetchesBefore);
 	});
 
-	it('stops at the first check it could not send offline, and says so instead of calling the domains invalid', async () => {
+	const sentCheck = { method: 'post', url: '/Domain/dom-1' } as InternalAxiosRequestConfig;
+	it.each([
+		['the first check', [], OFFLINE_TITLE, OFFLINE_ADVICE],
+		[
+			'a check after a refused one',
+			[
+				new AxiosError(
+					'Bad Request',
+					AxiosError.ERR_BAD_REQUEST,
+					sentCheck,
+					undefined,
+					{ status: 400 } as AxiosResponse,
+				),
+			],
+			OFFLINE_TITLE,
+			`${OFFLINE_ADVICE} Before that, 1 domain failed to validate.`,
+		],
+		[
+			'a check after one that got no answer',
+			[new AxiosError('Network Error', AxiosError.ERR_NETWORK, sentCheck)],
+			OUTCOME_UNKNOWN_TITLE,
+			`${describeUnansweredWrites(1)} You went offline, so the rest weren’t checked.`,
+		],
+	])('stops at %s, when tried offline, and says so', async (_case, earlier, title, description) => {
 		get.mockImplementation((url: string) =>
 			url.startsWith('/Domain/')
 				? Promise.resolve({
 					data: [
 						{ id: 'dom-1', domain: 'a.example.com', status: 'PENDING_VALIDATION' },
 						{ id: 'dom-2', domain: 'b.example.com', status: 'PENDING_VALIDATION' },
+						{ id: 'dom-3', domain: 'c.example.com', status: 'PENDING_VALIDATION' },
 					],
 				})
 				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
 		);
+		earlier.forEach((refusal) => post.mockRejectedValueOnce(refusal));
 		post.mockRejectedValue(new OfflineError(undefined));
 		const { container } = renderManagement();
 		const validateButton = () => container.querySelector<HTMLButtonElement>('button[accesskey="r"]');
@@ -1196,9 +1221,9 @@ describe('validating pending domains', () => {
 
 			await waitFor(() => expect(toast.error).toHaveBeenCalled());
 			expect(vi.mocked(toast.error).mock.calls).toEqual([
-				[OFFLINE_TITLE, { description: OFFLINE_ADVICE, id: 'validatingDomains' }],
+				[title, { description, id: 'validatingDomains' }],
 			]);
-			expect(post).toHaveBeenCalledTimes(1);
+			expect(post).toHaveBeenCalledTimes(earlier.length + 1);
 		} finally {
 			await act(async () => onlineManager.setOnline(true));
 		}

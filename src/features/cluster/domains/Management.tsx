@@ -267,12 +267,19 @@ export function DomainsManagement() {
 				description: [
 					describeUnansweredWrites(unanswered),
 					failed > 0 && `${pluralize(failed, 'other domain', 'other domains')} failed to validate.`,
+					offline && 'You went offline, so the rest weren’t checked.',
 				].filter(Boolean).join(' '),
 				id,
 			});
 		} else if (offline) {
 			void refetch();
-			toast.error(OFFLINE_TITLE, { description: OFFLINE_ADVICE, id });
+			toast.error(OFFLINE_TITLE, {
+				description: [
+					OFFLINE_ADVICE,
+					failed > 0 && `Before that, ${pluralize(failed, 'domain', 'domains')} failed to validate.`,
+				].filter(Boolean).join(' '),
+				id,
+			});
 		} else if (failed > 0) {
 			toast.error('Validation failed!', {
 				description:

@@ -12,7 +12,7 @@ export const OFFLINE_ADVICE = "We can't reach the server. Check your connection,
 export const OFFLINE_MESSAGE = "You're offline, so we can't reach the server. Check your connection, then try again.";
 
 // The browser's flag describes its network, and an instance on this computer answers without one.
-const LOOPBACK_HOST = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+const LOOPBACK_HOST = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d{1,3}){3}|\[::1\]|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/i;
 
 /**
  * A request that failed because the browser has no connection. Its message is for the person to read. Not an

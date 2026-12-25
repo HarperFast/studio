@@ -297,7 +297,7 @@ because a read (`get_deployment`) may fall back on anything.
 
 Every caller of [`useDeployComponentMutation`](../../../integrations/api/instance/applications/deployComponent.ts)
 shows its own failure. The mutation opts out of the global error toast and reports the failure to RUM itself, with a
-mutation-level `console.error` that still runs after the caller unmounts. A new caller has to render or toast the
+mutation-level `reportUnlessOffline` that still runs after the caller unmounts. A new caller has to render or toast the
 rejection, or the person sees nothing.
 
 Callers await `mutateAsync` rather than reporting from `mutate()` callbacks, which React Query drops once the caller
