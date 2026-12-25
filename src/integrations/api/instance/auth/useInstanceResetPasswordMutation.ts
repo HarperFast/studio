@@ -151,7 +151,7 @@ function isLoginUnanswered(error: unknown): boolean {
 export class SetupClusterUnreachableError extends Error {
 	constructor() {
 		super(
-			"Can't reach the new cluster yet: This browser got no answer from the cluster's address. Nothing was changed. Wait a minute and try again, or try another network.",
+			"Can't reach the new cluster yet: This browser got no answer from the cluster's address. This attempt changed nothing. Wait a minute and try again, or try another network.",
 		);
 		this.name = 'SetupClusterUnreachableError';
 	}

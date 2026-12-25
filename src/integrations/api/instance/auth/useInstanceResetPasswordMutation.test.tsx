@@ -186,7 +186,7 @@ describe(useInstanceResetPasswordMutation, () => {
 	it.each([
 		['is refused by the network', {}],
 		['times out', { code: AxiosError.ECONNABORTED, message: 'timeout of 15000ms exceeded' }],
-	])("says the new cluster can't be reached, and that nothing changed, when the first login %s", async (_, failure) => {
+	])("says it can't reach the new cluster, and that the attempt changed nothing, when login %s", async (_, failure) => {
 		onInstanceLoginSubmit.mockRejectedValueOnce(Object.assign(failedRequest(), failure));
 
 		const error = await failureOf(resetPassword(OWNER));
@@ -195,7 +195,7 @@ describe(useInstanceResetPasswordMutation, () => {
 		expect(describeError(error)).toMatchObject({
 			title: "Can't reach the new cluster yet",
 			message:
-				"Can't reach the new cluster yet: This browser got no answer from the cluster's address. Nothing was changed. Wait a minute and try again, or try another network.",
+				"Can't reach the new cluster yet: This browser got no answer from the cluster's address. This attempt changed nothing. Wait a minute and try again, or try another network.",
 		});
 		expect(onAddUserSubmit).not.toHaveBeenCalled();
 	});
