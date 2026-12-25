@@ -53,7 +53,9 @@ export function useCreateFromTemplate(
 				setSelectedItems([project]);
 				setExpandedItems([project]);
 			},
-		}).catch(() => undefined).finally(() => {
+		}).catch(() => {
+			toast.dismiss(toastId);
+		}).finally(() => {
 			// Here, not in a callback React Query drops once the form unmounts. The mutation cache reports a failure.
 			void invalidateComponentSchemas(queryClient);
 		});

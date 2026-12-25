@@ -2,6 +2,7 @@ import { Loading } from '@/components/Loading';
 import { Button } from '@/components/ui/button';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useSystemTheme } from '@/hooks/useSystemTheme';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { stripePromise } from '@/integrations/stripe/stripePromise';
 import { useGetStripeClientSecret } from '@/integrations/stripe/useGetStripeClientSecret';
 import { StripeContext } from '@/integrations/stripe/useStripeOptions';
@@ -10,7 +11,7 @@ import { describeError } from '@/react-query/queryClient';
 import { Elements } from '@stripe/react-stripe-js';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo } from 'react';
 
 export function StripeWrapper({ children }: { children: ReactNode }) {
 	const { organizationId } = useParams({ strict: false });
@@ -20,6 +21,16 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 		enabled: !!organization,
 		existingStripeId: organization?.stripeId,
 	});
+	const stripeId = organization?.stripeId;
+	const onRetry = useCallback(async () => {
+		const { data: latest } = await refetchOrganization();
+		// A new billing account re-runs the request on its own; retrying first would POST for the old one.
+		if (latest?.stripeId === stripeId) { retry(); }
+	}, [refetchOrganization, retry, stripeId]);
+	// The organization read in `onRetry` waits for the connection, so this loads the form once it is back.
+	useEffect(() => {
+		if (error instanceof OfflineError) { void onRetry(); }
+	}, [error, onRetry]);
 	const systemTheme = useSystemTheme();
 	const options = useMemo(() => {
 		return {
@@ -40,16 +51,7 @@ export function StripeWrapper({ children }: { children: ReactNode }) {
 	}
 
 	if (error) {
-		return (
-			<StripeSetupFailure
-				error={error}
-				onRetry={async () => {
-					const { data: latest } = await refetchOrganization();
-					// A new billing account re-runs the request on its own; retrying first would POST for the old one.
-					if (latest?.stripeId === organization?.stripeId) { retry(); }
-				}}
-			/>
-		);
+		return <StripeSetupFailure error={error} onRetry={onRetry} />;
 	}
 
 	if (!clientSecret || !organization) {

@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
-import { mutationErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,14 +30,17 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
+	onlineManager.setOnline(true);
 });
 
 function mount(organization: object = { id: 'org-1' }) {
 	get.mockResolvedValue({ data: organization });
 	const client = new QueryClient({
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		defaultOptions: { ...defaultOptions, queries: { retry: false } },
 	});
+	// Already read, as it is by the page the form opens on.
+	client.setQueryData(['org-1'], organization);
 	return render(
 		<QueryClientProvider client={client}>
 			<StripeWrapper>
@@ -80,6 +84,47 @@ describe('StripeWrapper', () => {
 		await act(async () => fireEvent.click(alert.querySelector('button')!));
 		expect(await screen.findByText('payment form')).toBeTruthy();
 		expect(post.mock.calls.filter(([url]) => url === '/StripeAccount/')).toHaveLength(1);
+	});
+
+	describe('opened offline', () => {
+		beforeEach(() => {
+			post.mockReset();
+			post.mockRejectedValueOnce(new OfflineError(undefined)).mockResolvedValue({
+				data: { clientSecret: 'seti_secret' },
+			});
+			onlineManager.setOnline(false);
+		});
+		const reconnect = () => act(async () => onlineManager.setOnline(true));
+
+		it('loads the payment form once the connection is back', async () => {
+			mount();
+			expect((await screen.findByRole('alert')).textContent).toContain(OFFLINE_MESSAGE);
+			await reconnect();
+			expect(await screen.findByText('payment form')).toBeTruthy();
+			expect(post).toHaveBeenCalledTimes(2);
+		});
+
+		it('sends one request when Try again was pressed before the connection came back', async () => {
+			mount();
+			// Long enough that two retries would each send their own request.
+			get.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ data: { id: 'org-1' } }), 10)));
+			const alert = await screen.findByRole('alert');
+			await act(async () => fireEvent.click(alert.querySelector('button')!));
+			expect(post).toHaveBeenCalledTimes(1);
+			await reconnect();
+			expect(await screen.findByText('payment form')).toBeTruthy();
+			await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+			expect(post).toHaveBeenCalledTimes(2);
+		});
+
+		it('sends nothing for a form that was closed before the connection came back', async () => {
+			const { unmount } = mount();
+			await screen.findByRole('alert');
+			unmount();
+			await reconnect();
+			await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+			expect(post).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it('shows the payment form once the intent is ready', async () => {
