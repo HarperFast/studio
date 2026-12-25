@@ -2,7 +2,6 @@
 import { apiClient } from '@/config/apiClient';
 import type { User } from '@/integrations/api/api.patch';
 import { removeStripeFromOrganization } from '@/integrations/stripe/removeStripeFromOrganization';
-import { getStripeInvoicesQueryOptions } from '@/integrations/stripe/useGetStripeInvoices';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -35,7 +34,7 @@ vi.mock('@/features/organization/billing/paymentMethod/AddNewPaymentMethod', () 
 }));
 vi.mock('sonner', () => ({ toast: { error: state.toastError, success: vi.fn(), dismiss: vi.fn() } }));
 
-const visa = { brand: 'visa', last4: '4242', status: 'pass' };
+const visa = { brand: 'visa', last4: '4242', expMonth: 1, expYear: 2030, status: 'pass' };
 const withCard = {
 	id: 'org-1',
 	type: 'SELF_SERVICE',
@@ -173,8 +172,7 @@ describe('removing the payment method', () => {
 	});
 
 	it('sends one request however often it is confirmed, then waits to be asked for a new card', async () => {
-		const { client } = open();
-		client.setQueryData(getStripeInvoicesQueryOptions('org-1').queryKey, []);
+		open();
 		const dialog = await openDialog();
 		const confirm = within(dialog).getByRole('button', { name: 'Remove payment method' });
 		act(() => {
@@ -190,7 +188,6 @@ describe('removing the payment method', () => {
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		expect(screen.queryByText(/ending in 4242/)).toBeNull();
 		expect(screen.queryByText('new card form')).toBeNull();
-		expect(client.getQueryData(getStripeInvoicesQueryOptions('org-1').queryKey)).toBeUndefined();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Add a payment method' }));
 		expect(screen.getByText('new card form')).toBeTruthy();
@@ -231,7 +228,6 @@ describe('removing the payment method', () => {
 	it('says a removal without an answer may have gone through, until the organization shows that it did', async () => {
 		answerDelete = () => ({ status: 504, data: '' });
 		const { client } = open();
-		client.setQueryData(getStripeInvoicesQueryOptions('org-1').queryKey, []);
 		const dialog = await confirmRemoval();
 		const alert = await within(dialog).findByRole('alert');
 		expect(alert.textContent).toContain('Outcome unknown');
@@ -242,7 +238,6 @@ describe('removing the payment method', () => {
 		await rereadOrganization(client);
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		expect(screen.getByText('The payment method was removed.')).toBeTruthy();
-		expect(client.getQueryData(getStripeInvoicesQueryOptions('org-1').queryKey)).toBeUndefined();
 
 		organization = withCard;
 		await rereadOrganization(client);
@@ -264,14 +259,25 @@ describe('removing the payment method', () => {
 		expect(deletes).toEqual([]);
 	});
 
-	it('is not sent once someone else has replaced the card', async () => {
+	it.each([
+		['another card', { ...visa, last4: '1881' }, /ending in 1881/],
+		['the same card, renewed', { ...visa, expYear: 2034 }, /Expires .*34$/],
+	])('is not sent once someone else has replaced it with %s', async (_with, paymentMethod, shown) => {
 		const { client } = open();
 		await openDialog();
-		organization = { ...withNewCard, stripeId: withCard.stripeId };
+		organization = { ...withCard, billing: { paymentMethod } };
 		await rereadOrganization(client);
 		expect(screen.queryByRole('alertdialog')).toBeNull();
-		expect(screen.getByText(/ending in 1881/)).toBeTruthy();
+		expect(screen.getByText(shown)).toBeTruthy();
 		expect(removeButton()).toBeTruthy();
+	});
+
+	it('stays open when only the check on the card changes', async () => {
+		const { client } = open();
+		await openDialog();
+		organization = { ...withCard, billing: { paymentMethod: { ...visa, status: 'fail' } } };
+		await rereadOrganization(client);
+		expect(screen.getByRole('alertdialog')).toBeTruthy();
 	});
 
 	it('looks at the organization again after a removal without an answer', async () => {

@@ -1,6 +1,5 @@
 import { apiClient } from '@/config/apiClient';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
-import { getStripeInvoicesQueryOptions } from '@/integrations/stripe/useGetStripeInvoices';
 import { errorStatus } from '@/lib/errorStatus';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -34,8 +33,6 @@ export function useRemoveStripeFromOrganization(organizationId: string) {
 		},
 		// After a failure too: one that got no answer may still have removed the card.
 		onSettled: () => {
-			// The next billing account's invoices are cached under the same key.
-			queryClient.removeQueries({ queryKey: getStripeInvoicesQueryOptions(organizationId).queryKey, exact: true });
 			void queryClient.invalidateQueries({
 				queryKey: getOrganizationQueryOptions(organizationId).queryKey,
 				exact: true,

@@ -56,7 +56,16 @@ function renderWith(organization: Record<string, unknown>, node: ReactNode) {
 		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		defaultOptions: { queries: { retry: false } },
 	});
-	return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+	const page = (content: ReactNode) => <QueryClientProvider client={client}>{content}</QueryClientProvider>;
+	const view = render(page(node));
+	return {
+		...view,
+		show: (changed: Record<string, unknown>, content: ReactNode) => {
+			state.organization = changed;
+			client.setQueryData(['org', changed], changed);
+			view.rerender(page(content));
+		},
+	};
 }
 
 const contracted = { id: 'org-1', type: 'UNRESTRICTED', clusters: [{ id: 'clu-a', commercialSource: null }] };
@@ -136,6 +145,17 @@ describe('invoice screen', () => {
 		renderWith(withPaidCluster, <Invoices />);
 		expect(await screen.findByText(/no payment method on file, so there are no invoices to show/)).toBeTruthy();
 		expect(state.toastError).not.toHaveBeenCalled();
+	});
+
+	it('asks again for the next billing account', async () => {
+		state.invoiceError = Object.assign(new Error('No billing account found'), { response: { status: 404 } });
+		const { show } = renderWith(withPaidCluster, <Invoices />);
+		await screen.findByText(/no payment method on file/);
+
+		state.invoiceError = undefined;
+		show({ ...withPaidCluster, stripeId: 'cus_2' }, <Invoices />);
+		expect(await screen.findByText(/Your invoices will be shown here/)).toBeTruthy();
+		expect(state.invoiceFetches).toBe(2);
 	});
 
 	it('still reports invoices that could not be read', async () => {

@@ -1,5 +1,6 @@
 import { apiClient } from '@/config/apiClient';
 import { SchemaInvoice } from '@/integrations/api/api.gen';
+import type { Organization } from '@/integrations/api/api.patch';
 import { errorStatus } from '@/lib/errorStatus';
 import { queryOptions } from '@tanstack/react-query';
 
@@ -14,12 +15,17 @@ export function isNoBillingAccount(error: unknown): boolean {
 	return errorStatus(error) === 404;
 }
 
-export function getStripeInvoicesQueryOptions(organizationId: string | undefined | false, refetch?: boolean) {
+export function getStripeInvoicesQueryOptions(
+	organization: Pick<Organization, 'id' | 'stripeId'> | undefined | false,
+	refetch?: boolean,
+) {
+	const { id, stripeId } = organization || {};
 	return queryOptions({
-		queryKey: [organizationId, 'invoices'],
-		queryFn: () => getStripeInvoices(organizationId as string),
+		// Each billing account has its own invoices, and an organization can go through several.
+		queryKey: [id, 'invoices', stripeId],
+		queryFn: () => getStripeInvoices(id as string),
 		retry: false,
-		enabled: !!organizationId,
+		enabled: !!id && !!stripeId,
 		refetchInterval: refetch ? 10000 : undefined,
 		meta: { isAnswer: isNoBillingAccount },
 	});

@@ -22,10 +22,7 @@ export function Invoices() {
 		isFetching,
 		isRefetching,
 	} = useQuery(
-		getStripeInvoicesQueryOptions(
-			billedThroughStripe(organization) && !!organization?.stripeId && organization.id,
-			false,
-		),
+		getStripeInvoicesQueryOptions(billedThroughStripe(organization) && organization, false),
 	);
 
 	const onRefreshClick = useRefreshClick(refetch);

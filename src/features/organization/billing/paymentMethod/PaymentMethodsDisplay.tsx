@@ -5,7 +5,7 @@ import { AddNewPaymentMethod } from '@/features/organization/billing/paymentMeth
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useOrganizationBillingPermissions } from '@/hooks/usePermissions';
 import { billedThroughStripe, isUnrestrictedOrgType } from '@/integrations/api/orgType';
-import { cardOnFile, describeCard, hasRemovedCard } from '@/integrations/stripe/cardOnFile';
+import { type CardOnFile, cardOnFile, describeCard, hasRemovedCard } from '@/integrations/stripe/cardOnFile';
 import {
 	translateStripePaymentMethodStatusToText,
 	translateStripePaymentMethodStatusToVariant,
@@ -20,7 +20,7 @@ interface PaymentMethodsDisplayProps {
 	onSaveStateForBillingRedirect?: (redirecting: boolean) => void;
 	onReplacingPaymentMethod?: (value: boolean) => void;
 	/** Offers removal beside the card. Left out where a card is needed to go on, such as the cluster form. */
-	onRemoveClicked?: (card: string) => void;
+	onRemoveClicked?: (card: CardOnFile) => void;
 	removed?: { stripeId: string | undefined; pending: boolean };
 }
 
@@ -65,14 +65,13 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 	);
 
 	if (paymentMethod && !openForm) {
-		const card = describeCard(paymentMethod);
 		return (
 			<>
 				{contractNote}
 				<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
 					<div className="min-w-0 space-y-1">
 						<div className="flex flex-wrap items-center gap-2">
-							<span className="font-medium">{card}</span>
+							<span className="font-medium">{describeCard(paymentMethod)}</span>
 							{paymentMethod.status && (
 								<Badge variant={translateStripePaymentMethodStatusToVariant(paymentMethod.status)}>
 									{translateStripePaymentMethodStatusToText(paymentMethod.status)}
@@ -97,7 +96,7 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 							<Button
 								variant="destructiveOutline"
 								type="button"
-								onClick={() => onRemoveClicked(card)}
+								onClick={() => onRemoveClicked(paymentMethod)}
 							>
 								<Trash /> Remove payment method
 							</Button>

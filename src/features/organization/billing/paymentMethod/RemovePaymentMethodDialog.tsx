@@ -20,7 +20,6 @@ interface RemovePaymentMethodDialogProps {
 	readonly card: string;
 	/** A contract bills the organization's clusters, so the card only matters for one moved onto paid terms. */
 	readonly contracted: boolean;
-	/** The card is gone or replaced: someone else did it, or a removal that got no answer worked. */
 	readonly isCardChanged: boolean;
 	readonly onCardChanged: () => void;
 	readonly onClose: () => void;
