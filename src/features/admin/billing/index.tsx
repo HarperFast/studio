@@ -300,7 +300,7 @@ export function BillingAdminIndex() {
 							</div>
 
 							{(clustersQuery.data?.truncated || grantsQuery.data?.truncated || usageQuery.data?.truncated) && (
-								<p className="mb-4 rounded-md border border-amber-500/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-600 dark:bg-amber-950/20 dark:text-amber-400">
+								<p className="mb-4 rounded-md border border-amber-500/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/20 dark:text-amber-400">
 									This is a partial view — the fleet is larger than one page, so some clusters or their grants are
 									missing. Narrow the filters rather than reading this as the whole picture.
 								</p>

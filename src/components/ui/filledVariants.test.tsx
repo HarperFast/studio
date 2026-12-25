@@ -10,8 +10,8 @@ afterEach(cleanup);
 
 const classesOf = (element: Element) => Array.from(element.classList);
 
-// White text fails WCAG AA on `--green` (2.13:1) and on `--destructive` (3.73:1) in both themes, since
-// the text sits on the fill rather than the page.
+// White text fails WCAG AA on `--green` (2.13:1) in both themes and on `--destructive` in dark mode
+// (1.90:1), where that token is a pale red meant for text.
 describe('filled positive and destructive variants', () => {
 	it('Button puts dark text on the green fill', () => {
 		render(<Button variant="positive">Create</Button>);
@@ -28,7 +28,6 @@ describe('filled positive and destructive variants', () => {
 		const classes = classesOf(find());
 		expect(classes).toEqual(expect.arrayContaining(['bg-red-600', 'text-white']));
 		expect(classes.some((name) => name.endsWith('hover:bg-red-700'))).toBe(true);
-		// `--destructive` itself, and any lightened hover of it, is under 4.5:1 against white.
 		expect(classes.filter((name) => /(^|:)bg-destructive\b/.test(name))).toEqual([]);
 	});
 });

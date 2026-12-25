@@ -244,7 +244,7 @@ function ResponseView({ result }: { result: RequestResult }) {
 			{result.networkError
 				? (
 					<div className="border-red/40 bg-red/10 text-foreground rounded-md border p-3 text-sm">
-						<p className="text-red font-medium">The request could not be completed.</p>
+						<p className="text-red-800 dark:text-red-300 font-medium">The request could not be completed.</p>
 						<p className="text-muted-foreground mt-1 text-xs">{result.networkError}</p>
 						<p className="text-muted-foreground mt-2 text-xs">
 							This is usually a CORS or connectivity issue — check that CORS is enabled for this origin (see the banner
