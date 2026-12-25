@@ -10,15 +10,15 @@ type Variables = Record<string, string>;
 
 /** WCAG AA for text under 24px, or under 18.66px bold. */
 const AA = 4.5;
-const SURFACES = ['card', 'background', 'popover'];
+const SURFACES = ['bg-card', 'bg-background', 'bg-popover'];
+const NEUTRAL_TEXT = /^(muted-foreground|foreground|white|black)/;
 const srcDir = path.dirname(fileURLToPath(import.meta.url));
 const themes = readThemes();
 const sources = readdirSync(srcDir, { recursive: true, encoding: 'utf8' })
 	.filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
 	.map((file) => ({ file, text: readFileSync(path.join(srcDir, file), 'utf8') }));
 
-// Reads the colors from Tailwind's theme and index.css, and the class names from the components, so a
-// new shade in any of them is measured rather than compared with a copy.
+// Text whose tint is on a parent element is not measured: a class string doesn't say what is around it.
 describe('text contrast', () => {
 	it.each([
 		['#4b5eec', '#4b5eec'],
@@ -33,14 +33,21 @@ describe('text contrast', () => {
 	it('colored text clears AA on the tint or fill in the same class string', () => {
 		const chips = sources.flatMap(({ file, text }) =>
 			text.split(/['"`\n]/)
-				.filter((classes) => pick(classes, 'text-', themes.light) && pick(classes, 'bg-', themes.light))
-				.filter((classes) => hasColoredText(classes) || /(^|\s)bg-destructive(\s|$)/.test(classes))
+				.filter((classes) => Object.values(themes).some((variables) => isChip(classes, variables)))
 				.map((classes) => ({ file, classes }))
 		);
 		expect(chips.map(({ file }) => path.basename(file))).toEqual(
 			expect.arrayContaining(['ClusterHome.tsx', 'MethodBadge.tsx', 'StatusBadge.tsx']),
 		);
 		expect(chips.flatMap(({ file, classes }) => failures(classes, file))).toEqual([]);
+	});
+
+	it('method badges clear AA on the selected endpoint', () => {
+		const [, selectedRow] = sourceOf('EndpointList.tsx').match(/op\.id === selectedId \? '([^']+)'/) ?? [];
+		expect(selectedRow).toContain('bg-');
+		const badges = sourceOf('MethodBadge.tsx').split("'").filter((classes) => isChip(classes, themes.light));
+		expect(badges).toHaveLength(5);
+		expect(badges.flatMap((classes) => failures(classes, 'MethodBadge', [`bg-background ${selectedRow}`]))).toEqual([]);
 	});
 
 	it.each(['default', 'secondary', 'warning', 'success', 'destructive', 'outline'] as const)(
@@ -51,32 +58,39 @@ describe('text contrast', () => {
 	);
 
 	it('--destructive clears AA as text, at every opacity it is used at', () => {
-		const used = new Set(sources.flatMap(({ text }) => text.match(/\btext-destructive\b(?!-)(?:\/\d+)?/g) ?? []));
+		const used = new Set(
+			sources.flatMap(({ text }) => text.match(/(?<!disabled:)\btext-destructive\b(?!-)(?:\/\d+)?/g) ?? []),
+		);
 		expect(used).toContain('text-destructive');
 		expect([...used].flatMap((classes) => failures(classes))).toEqual([]);
 	});
 });
 
-function failures(classes: string, label = classes) {
+function failures(classes: string, label = classes, surfaces = SURFACES) {
 	return Object.entries(themes).flatMap(([theme, variables]) =>
-		SURFACES.map((surface) => ({ surface, ratio: contrast(classes, variables, surface) }))
+		surfaces.map((surface) => ({ surface, ratio: contrast(classes, variables, surface) }))
 			.filter(({ ratio }) => ratio < AA)
-			.map(({ surface, ratio }) => `${label}: ${ratio.toFixed(2)} on the ${theme} ${surface} (${classes})`)
+			.map(({ surface, ratio }) => `${label}: ${ratio.toFixed(2)} on ${surface} in ${theme} mode (${classes})`)
 	);
 }
 
+/** `surface` lists the backgrounds behind the element, outermost first. */
 function contrast(classes: string, variables: Variables, surface: string) {
-	const page = parseColor(variables[`--${surface}`], variables);
-	const behind = over(pick(classes, 'bg-', variables), page);
-	const [lighter, darker] = [luminance(over(pick(classes, 'text-', variables), behind)), luminance(behind)]
+	const page = surface.split(/\s+/).reduce((behind, name) => over(colorOf(name, 'bg-', variables), behind), [1, 1, 1]);
+	const fill = over(pick(classes, 'bg-', variables), page);
+	const [lighter, darker] = [luminance(over(pick(classes, 'text-', variables), fill)), luminance(fill)]
 		.sort((a, b) => b - a);
 	return (lighter + 0.05) / (darker + 0.05);
 }
 
-function hasColoredText(classes: string) {
-	return classes.split(/\s+/).some((name) =>
-		colorOf(name, 'text-', themes.light) && !/^text-(muted-foreground|foreground|white|black)/.test(name)
-	);
+/** Colored text on its own background, or any text on a `destructive` one. */
+function isChip(classes: string, variables: Variables) {
+	const [text, background] = [pick(classes, 'text-', variables), pick(classes, 'bg-', variables)];
+	return !!text && !!background && (!NEUTRAL_TEXT.test(text.name) || background.name === 'destructive');
+}
+
+function sourceOf(name: string) {
+	return sources.find(({ file }) => path.basename(file) === name)?.text ?? '';
 }
 
 /** The color a class string sets in a theme. Only `dark:` is a theme; hover and the like are other states. */
@@ -91,7 +105,9 @@ function colorOf(name: string, prefix: string, variables: Variables) {
 		? name.slice(prefix.length).match(/^([\w-]+)(?:\/(\d+))?$/) ?? []
 		: [];
 	const value = color && variables[`--color-${color}`];
-	return value ? { rgb: parseColor(value, variables), alpha: percent ? Number(percent) / 100 : 1 } : undefined;
+	return value
+		? { name: color, rgb: parseColor(value, variables), alpha: percent ? Number(percent) / 100 : 1 }
+		: undefined;
 }
 
 function over(color: { rgb: Rgb; alpha: number } | undefined, behind: Rgb) {
@@ -112,13 +128,15 @@ function readThemes(): Record<'light' | 'dark', Variables> {
 		);
 	const block = (selector: string) => {
 		const start = index.indexOf(`\n${selector} {`);
+		if (start < 0) {
+			throw new Error(`index.css has no ${selector} block`);
+		}
 		return declarations(index.slice(start, index.indexOf('\n}', start)));
 	};
 	const light = { ...declarations(tailwind), ...block('@theme inline'), ...block(':root') };
 	return { light, dark: { ...light, ...block('.dark') } };
 }
 
-/** sRGB channels from 0 to 1. */
 function parseColor(value: string, variables: Variables): Rgb {
 	const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
 	if (reference) {
