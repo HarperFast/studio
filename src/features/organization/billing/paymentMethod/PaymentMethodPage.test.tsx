@@ -45,6 +45,7 @@ const withCard = {
 };
 /** What central manager answers after a removal: the account is gone, the card's details are not. */
 const afterRemoval = { ...withCard, stripeId: null };
+const withNewCard = { ...withCard, stripeId: 'cus_new', billing: { paymentMethod: { ...visa, last4: '1881' } } };
 
 const user = (role: object | undefined, staffPermissions: string[] = []) =>
 	({
@@ -112,7 +113,6 @@ function open() {
 	return { client, show: () => view.rerender(page()) };
 }
 
-/** What the page's own poll does, until its answer is on screen. */
 const rereadOrganization = (client: QueryClient) =>
 	act(async () => {
 		await client.invalidateQueries({ queryKey: ['org-1'] });
@@ -180,14 +180,15 @@ describe('removing the payment method', () => {
 		act(() => {
 			confirm.click();
 			confirm.click();
+			fireEvent.keyDown(dialog, { key: 'Escape' });
 		});
+		expect(screen.getByRole('alertdialog')).toBeTruthy();
 
 		await screen.findByText('The payment method was removed.');
 		expect(deletes).toEqual(['/StripeAccount/org-1']);
 		expect(screen.getByRole('status').textContent).toContain('This organization has no card on file.');
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		expect(screen.queryByText(/ending in 4242/)).toBeNull();
-		// Mounting the form would open a new billing account at once.
 		expect(screen.queryByText('new card form')).toBeNull();
 		expect(client.getQueryData(getStripeInvoicesQueryOptions('org-1').queryKey)).toBeUndefined();
 
@@ -242,6 +243,25 @@ describe('removing the payment method', () => {
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		expect(screen.getByText('The payment method was removed.')).toBeTruthy();
 		expect(client.getQueryData(getStripeInvoicesQueryOptions('org-1').queryKey)).toBeUndefined();
+
+		organization = withCard;
+		await rereadOrganization(client);
+		expect(screen.queryByText(/ending in 4242/)).toBeNull();
+
+		organization = withNewCard;
+		await rereadOrganization(client);
+		fireEvent.click(removeButton()!);
+		expect(within(await screen.findByRole('alertdialog')).queryByRole('alert')).toBeNull();
+	});
+
+	it('is not sent once someone else has removed the card', async () => {
+		const { client } = open();
+		await openDialog();
+		organization = withNewCard;
+		await rereadOrganization(client);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(screen.getByText(/ending in 1881/)).toBeTruthy();
+		expect(deletes).toEqual([]);
 	});
 
 	it('looks at the organization again after a removal without an answer', async () => {
@@ -292,8 +312,14 @@ describe('a removal Stripe has still to finish', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 		expect(screen.getByRole('status').textContent).toMatch(/hasn't finished deleting it/);
 		expect(screen.getByRole('status').textContent).toMatch(/Come back after that to add another card/);
-		// Central manager refuses a new billing account until then.
 		expect(screen.queryByRole('button', { name: 'Add a payment method' })).toBeNull();
+
+		organization = withNewCard;
+		await rereadOrganization(client);
+		expect(screen.getByText(/ending in 1881/)).toBeTruthy();
+		organization = { ...withNewCard, stripeId: null };
+		await rereadOrganization(client);
+		expect(screen.getByRole('status').textContent).toContain('This organization has no card on file.');
 	});
 });
 
@@ -306,6 +332,14 @@ describe('after a removal', () => {
 		expect(screen.queryByText('new card form')).toBeNull();
 	});
 
+	it('tells someone who cannot manage billing, without offering them the form', async () => {
+		state.user = user(undefined, ['org:read', 'billing:read']);
+		organization = afterRemoval;
+		open();
+		await screen.findByText('The payment method was removed.');
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
 	it('stays removed when the organization is read before every node has the removal', async () => {
 		answerDelete = () => ({ status: 200, data: { deleted: true, removalPending: false } });
 		const { client } = open();
@@ -313,7 +347,6 @@ describe('after a removal', () => {
 		await screen.findByText('The payment method was removed.');
 		await rereadOrganization(client);
 		expect(screen.queryByText(/ending in 4242/)).toBeNull();
-		// The form would ask for a card for the account that is gone.
 		const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add a payment method' });
 		expect(add.disabled).toBe(true);
 
@@ -331,7 +364,7 @@ describe('after a removal', () => {
 		await rereadOrganization(client);
 		expect(screen.getByText('new card form')).toBeTruthy();
 
-		organization = { ...organization, billing: { paymentMethod: { ...visa, last4: '1881' } } };
+		organization = withNewCard;
 		let answerRead!: () => void;
 		readable = new Promise((resolve) => (answerRead = resolve));
 		fireEvent.click(screen.getByRole('button', { name: 'Save card' }));

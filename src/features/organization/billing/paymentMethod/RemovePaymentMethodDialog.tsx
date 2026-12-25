@@ -14,13 +14,13 @@ import { useRemoveStripeFromOrganization } from '@/integrations/stripe/removeStr
 import { describeError } from '@/react-query/queryClient';
 import { Link } from '@tanstack/react-router';
 import { TriangleAlertIcon } from 'lucide-react';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 interface RemovePaymentMethodDialogProps {
 	readonly card: string;
 	/** A contract bills the organization's clusters, so the card only matters for one moved onto paid terms. */
 	readonly contracted: boolean;
-	/** The organization has lost this card, so a removal that got no answer went through after all. */
+	/** The organization has lost this card: someone else removed it, or a removal that got no answer worked. */
 	readonly isDetached: boolean;
 	readonly onClose: () => void;
 	readonly onRemoved: (removal: { removalPending: boolean }) => void;
@@ -50,10 +50,14 @@ export function RemovePaymentMethodDialog({
 		});
 	};
 
-	if (error && isDetached) { return null; }
+	// Confirming now would remove whatever card has been added since.
+	const isAlreadyGone = isDetached && !isPending;
+	useEffect(() => {
+		if (isAlreadyGone) { onRemoved({ removalPending: false }); }
+	}, [isAlreadyGone, onRemoved]);
 
 	return (
-		<AlertDialog open onOpenChange={(open) => !open && !isPending && onClose()}>
+		<AlertDialog open onOpenChange={(open) => !open && !isSent.current && onClose()}>
 			<AlertDialogContent>
 				<AlertDialogHeader>
 					<AlertDialogTitle>Remove this payment method?</AlertDialogTitle>

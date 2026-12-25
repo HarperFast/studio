@@ -18,6 +18,9 @@ function OrganizationPaymentMethod({ organizationId }: { readonly organizationId
 	// Kept here, not under the card: the organization is polled, and loses its card while the removal is still running.
 	const [removing, setRemoving] = useState<{ card: string; stripeId: string | undefined }>();
 	const [removed, setRemoved] = useState<{ stripeId: string | undefined; pending: boolean }>();
+	if (removed && organization?.stripeId && organization.stripeId !== removed.stripeId) {
+		setRemoved(undefined);
+	}
 
 	return (
 		<>

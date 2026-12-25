@@ -108,14 +108,6 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 		);
 	}
 
-	if (!manage) {
-		return (
-			<div>
-				This org doesn't have a payment method, and you don't have access to add one. Please contact your administrator.
-			</div>
-		);
-	}
-
 	// The form opens a new billing account as soon as it loads, so after a removal it waits to be asked for.
 	if ((removed || hasRemovedCard(organization)) && !openForm) {
 		return (
@@ -130,7 +122,7 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 								: 'This organization has no card on file.'}
 						</p>
 					</div>
-					{!removed?.pending && (
+					{manage && !removed?.pending && (
 						<Button
 							variant="outline"
 							type="button"
@@ -142,6 +134,14 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 					)}
 				</div>
 			</>
+		);
+	}
+
+	if (!manage) {
+		return (
+			<div>
+				This org doesn't have a payment method, and you don't have access to add one. Please contact your administrator.
+			</div>
 		);
 	}
 
