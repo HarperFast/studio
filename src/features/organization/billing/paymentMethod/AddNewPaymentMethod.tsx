@@ -4,7 +4,6 @@ import { StripeWrapper } from '@/integrations/stripe/StripeContext';
 interface AddNewPaymentMethodProps {
 	readonly onPaymentAdded: (added: boolean) => void;
 	readonly onSaveStateForBillingRedirect?: (redirecting: boolean) => void;
-	/** The new card takes the place of one on file. */
 	readonly replacing: boolean;
 }
 

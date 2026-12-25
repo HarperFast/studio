@@ -93,7 +93,6 @@ describe('ClusterBilling with a card', () => {
 	});
 	const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: /Create New Cluster/ });
 
-	// Central manager keeps a removed card's details; only `stripeId` says the card is gone.
 	it('can be submitted until the card is removed', async () => {
 		state.organization = withCard('cus_1');
 		const client = renderStep();

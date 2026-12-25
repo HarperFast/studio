@@ -21,7 +21,6 @@ interface PaymentMethodsDisplayProps {
 	onReplacingPaymentMethod?: (value: boolean) => void;
 	/** Offers removal beside the card. Left out where a card is needed to go on, such as the cluster form. */
 	onRemoveClicked?: (card: string) => void;
-	/** The billing account removed on this visit, and whether Stripe has still to delete it. */
 	removed?: { stripeId: string | undefined; pending: boolean };
 }
 
@@ -31,18 +30,18 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 	const { manage } = useOrganizationBillingPermissions(organizationId);
 	const { data: organization, refetch } = useQuery(getOrganizationQueryOptions(organizationId));
 	// A central manager node yet to replicate the removal still names the removed account.
-	const paymentMethod = organization?.stripeId === removed?.stripeId ? undefined : cardOnFile(organization);
+	const stillNamesRemoved = !!removed && organization?.stripeId === removed.stripeId;
+	const paymentMethod = stillNamesRemoved ? undefined : cardOnFile(organization);
 	const [openForm, setOpenForm] = useState<'add' | 'replace'>();
 	const onOpenForm = useCallback((form: 'add' | 'replace') => {
 		setOpenForm(form);
 		onReplacingPaymentMethod?.(true);
 	}, [onReplacingPaymentMethod]);
-	const onPaymentAdded = useCallback((added: boolean) => {
+	const onPaymentAdded = useCallback(async (added: boolean) => {
+		// Closing the form first would show the card it replaced, or that there is none.
+		if (added) { await refetch(); }
 		setOpenForm(undefined);
 		onReplacingPaymentMethod?.(false);
-		if (added) {
-			void refetch();
-		}
 	}, [onReplacingPaymentMethod, refetch]);
 
 	// A contract bills an unrestricted organization's clusters. Its billing managers can still add a card:
@@ -127,13 +126,20 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 						<p className="font-medium">The payment method was removed.</p>
 						<p className="max-w-prose text-sm text-muted-foreground">
 							{removed?.pending
-								? "This organization no longer uses the card. Our payment provider hasn't finished deleting it, so we'll try again every hour until it has. You can add another card after that."
+								? "This organization no longer uses the card. Our payment provider hasn't finished deleting it, so we'll try again every hour until it has. Come back after that to add another card."
 								: 'This organization has no card on file.'}
 						</p>
 					</div>
-					<Button variant="outline" type="button" onClick={() => onOpenForm('add')}>
-						<CreditCard /> Add a payment method
-					</Button>
+					{!removed?.pending && (
+						<Button
+							variant="outline"
+							type="button"
+							disabled={stillNamesRemoved}
+							onClick={() => onOpenForm('add')}
+						>
+							<CreditCard /> Add a payment method
+						</Button>
+					)}
 				</div>
 			</>
 		);

@@ -20,6 +20,8 @@ interface RemovePaymentMethodDialogProps {
 	readonly card: string;
 	/** A contract bills the organization's clusters, so the card only matters for one moved onto paid terms. */
 	readonly contracted: boolean;
+	/** The organization has lost this card, so a removal that got no answer went through after all. */
+	readonly isDetached: boolean;
 	readonly onClose: () => void;
 	readonly onRemoved: (removal: { removalPending: boolean }) => void;
 	readonly organizationId: string;
@@ -28,6 +30,7 @@ interface RemovePaymentMethodDialogProps {
 export function RemovePaymentMethodDialog({
 	card,
 	contracted,
+	isDetached,
 	onClose,
 	onRemoved,
 	organizationId,
@@ -46,6 +49,8 @@ export function RemovePaymentMethodDialog({
 			onSuccess: onRemoved,
 		});
 	};
+
+	if (error && isDetached) { return null; }
 
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !isPending && onClose()}>

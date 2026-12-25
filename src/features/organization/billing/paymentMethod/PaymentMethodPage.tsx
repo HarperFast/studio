@@ -7,7 +7,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 
-/** The organization's own billing page, the only place a payment method can be removed. */
 export function PaymentMethodPage() {
 	const { organizationId } = useParams({ strict: false });
 	return <OrganizationPaymentMethod key={organizationId} organizationId={organizationId} />;
@@ -30,6 +29,7 @@ function OrganizationPaymentMethod({ organizationId }: { readonly organizationId
 				<RemovePaymentMethodDialog
 					card={removing.card}
 					contracted={isUnrestrictedOrgType(organization?.type)}
+					isDetached={!!organization && organization.stripeId !== removing.stripeId}
 					organizationId={organizationId}
 					onClose={() => setRemoving(undefined)}
 					onRemoved={({ removalPending }) => {

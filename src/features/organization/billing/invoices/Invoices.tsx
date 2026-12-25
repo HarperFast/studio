@@ -44,8 +44,8 @@ export function Invoices() {
 	if (organization && (!organization.stripeId || isNoBillingAccount(error))) {
 		return (
 			<span>
-				This organization has no payment method on file, so there are no invoices to show. Invoices from a payment
-				method that was removed don&rsquo;t show here. <ContactUs overEmail={true} /> if you need a copy of one.
+				This organization has no payment method on file, so there are no invoices to show. If one was removed, its
+				invoices don&rsquo;t show here. <ContactUs overEmail={true} /> if you need a copy.
 			</span>
 		);
 	}

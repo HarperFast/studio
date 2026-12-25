@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { apiClient } from '@/config/apiClient';
 import type { User } from '@/integrations/api/api.patch';
+import { removeStripeFromOrganization } from '@/integrations/stripe/removeStripeFromOrganization';
 import { getStripeInvoicesQueryOptions } from '@/integrations/stripe/useGetStripeInvoices';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -57,6 +58,8 @@ type Answer = { status: number; data?: unknown };
 let organization: Record<string, unknown>;
 let deletes: string[];
 let answerDelete: () => Promise<Answer> | Answer;
+let readable: Promise<void> | undefined;
+let reported: unknown[];
 
 function answer(config: InternalAxiosRequestConfig, { status, data }: Answer) {
 	const response = { data, status, statusText: '', headers: {}, config };
@@ -72,6 +75,9 @@ beforeEach(() => {
 	state.organizationId = 'org-1';
 	organization = withCard;
 	deletes = [];
+	readable = undefined;
+	reported = [];
+	vi.spyOn(console, 'error').mockImplementation((...args) => void reported.push(args));
 	answerDelete = () => {
 		organization = afterRemoval;
 		return { status: 200, data: { organizationId: 'org-1', deleted: true, removalPending: false } };
@@ -81,6 +87,7 @@ beforeEach(() => {
 			deletes.push(config.url!);
 			return answer(config, await answerDelete());
 		}
+		await readable;
 		return answer(config, { status: 200, data: { ...organization, id: state.organizationId } });
 	};
 });
@@ -88,6 +95,7 @@ afterEach(() => {
 	cleanup();
 	apiClient.defaults.adapter = originalAdapter;
 	state.toastError.mockReset();
+	vi.restoreAllMocks();
 });
 
 function open() {
@@ -200,6 +208,7 @@ describe('removing the payment method', () => {
 		expect(within(alert).getByText(reason)).toBeTruthy();
 		expect(alert.textContent).toContain("The payment method wasn't removed");
 		expect(state.toastError).not.toHaveBeenCalled();
+		expect(reported).toEqual([]);
 
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 		expect(screen.getByText(/ending in 4242/)).toBeTruthy();
@@ -218,17 +227,37 @@ describe('removing the payment method', () => {
 		expect(deletes).toHaveLength(2);
 	});
 
-	it('says a removal without an answer may have gone through, and looks whether it did', async () => {
+	it('says a removal without an answer may have gone through, until the organization shows that it did', async () => {
+		answerDelete = () => ({ status: 504, data: '' });
+		const { client } = open();
+		client.setQueryData(getStripeInvoicesQueryOptions('org-1').queryKey, []);
+		const dialog = await confirmRemoval();
+		const alert = await within(dialog).findByRole('alert');
+		expect(alert.textContent).toContain('Outcome unknown');
+		expect(alert.textContent).not.toContain("wasn't removed");
+		expect(reported).toHaveLength(1);
+
+		organization = afterRemoval;
+		await rereadOrganization(client);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(screen.getByText('The payment method was removed.')).toBeTruthy();
+		expect(client.getQueryData(getStripeInvoicesQueryOptions('org-1').queryKey)).toBeUndefined();
+	});
+
+	it('looks at the organization again after a removal without an answer', async () => {
 		answerDelete = () => {
 			organization = afterRemoval;
 			return { status: 504, data: '' };
 		};
 		open();
-		const dialog = await confirmRemoval();
-		const alert = await within(dialog).findByRole('alert');
-		expect(alert.textContent).toContain('Outcome unknown');
-		expect(alert.textContent).not.toContain("wasn't removed");
+		await confirmRemoval();
 		await screen.findByText('The payment method was removed.');
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	});
+
+	it('keeps the organization id within its part of the address', async () => {
+		await removeStripeFromOrganization('org-1?a=1');
+		expect(deletes).toEqual(['/StripeAccount/org-1%3Fa%3D1']);
 	});
 
 	it('counts an account someone else already removed as removed', async () => {
@@ -262,7 +291,9 @@ describe('a removal Stripe has still to finish', () => {
 
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 		expect(screen.getByRole('status').textContent).toMatch(/hasn't finished deleting it/);
-		expect(screen.getByRole('status').textContent).toMatch(/add another card after that/);
+		expect(screen.getByRole('status').textContent).toMatch(/Come back after that to add another card/);
+		// Central manager refuses a new billing account until then.
+		expect(screen.queryByRole('button', { name: 'Add a payment method' })).toBeNull();
 	});
 });
 
@@ -282,6 +313,13 @@ describe('after a removal', () => {
 		await screen.findByText('The payment method was removed.');
 		await rereadOrganization(client);
 		expect(screen.queryByText(/ending in 4242/)).toBeNull();
+		// The form would ask for a card for the account that is gone.
+		const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add a payment method' });
+		expect(add.disabled).toBe(true);
+
+		organization = afterRemoval;
+		await rereadOrganization(client);
+		expect(add.disabled).toBe(false);
 	});
 
 	it('keeps the form open when the new billing account appears, and shows the new card once it is saved', async () => {
@@ -294,8 +332,14 @@ describe('after a removal', () => {
 		expect(screen.getByText('new card form')).toBeTruthy();
 
 		organization = { ...organization, billing: { paymentMethod: { ...visa, last4: '1881' } } };
+		let answerRead!: () => void;
+		readable = new Promise((resolve) => (answerRead = resolve));
 		fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(screen.getByText('new card form')).toBeTruthy();
+		answerRead();
 		await screen.findByText(/ending in 1881/);
+		expect(screen.queryByText('new card form')).toBeNull();
 	});
 
 	it('says nothing about it on another organization', async () => {

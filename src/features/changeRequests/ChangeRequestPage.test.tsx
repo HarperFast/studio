@@ -480,7 +480,6 @@ describe('without a payment method', () => {
 		await waitFor(() => expect(button('Approve and pay').disabled).toBe(false));
 	});
 
-	// Central manager keeps a removed card's details; only `stripeId` says the card is gone.
 	it('keeps Approve off when the only card is one that was removed', async () => {
 		cm.organization = { ...cm.organization, stripeId: undefined, billing: { paymentMethod: { status: 'pass' } } };
 		open(createRequestFixture({ hasPaymentMethod: false }));

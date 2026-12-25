@@ -125,7 +125,6 @@ describe('invoice screen', () => {
 		expect(await screen.findByText(/Your invoices will be shown here/)).toBeTruthy();
 	});
 
-	// Central manager clears only `stripeId` when a card is removed.
 	it('asks for no invoices once the card is removed, and says why there are none', async () => {
 		renderWith({ ...withPaidCluster, stripeId: null }, <Invoices />);
 		expect(await screen.findByText(/no payment method on file, so there are no invoices to show/)).toBeTruthy();

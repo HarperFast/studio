@@ -10,7 +10,6 @@ export function cardOnFile(organization: BilledOrganization | undefined) {
 	return organization?.stripeId ? organization.billing?.paymentMethod : undefined;
 }
 
-/** Whether what is left in `billing` is a card that was removed. */
 export function hasRemovedCard(organization: BilledOrganization | undefined): boolean {
 	return !!organization?.billing?.paymentMethod && !organization.stripeId;
 }
