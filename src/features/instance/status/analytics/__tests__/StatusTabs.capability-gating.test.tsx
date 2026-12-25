@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AnalyticsCapability, AnalyticsProblem } from '../hooks/useAnalyticsCapability';
 
 // Regression coverage for #1442: a failed get_analytics capability probe used
 // to blank the WHOLE Status page — including Overview, which reads
 // get_status / get_system_information and doesn't need analytics. The probe
 // now gates only the chart tab bodies; the tab strip and Overview always
-// render, the error notice carries a Retry button, and 401/403 get an
-// auth-flavored message instead of "analytics unavailable".
+// render, and the chart tab the user opened stays open with a notice in place
+// of its charts (#1486). AnalyticsProblemNotice.test.tsx covers what each
+// notice says.
 
 vi.mock('../hooks/useAnalyticsRecords', () => ({
 	useAnalyticsRecords: () => ({
@@ -24,16 +27,9 @@ vi.mock('../hooks/useAnalyticsRecords', () => ({
 }));
 
 // Mutable capability so each test can drive loading / error / auth states.
-interface MockCapability {
-	supported: boolean;
-	error?: Error;
-	isAuthError: boolean;
-	isLoading: boolean;
-	isFetching: boolean;
-	retry: () => void;
-}
-let mockCapability: MockCapability;
-vi.mock('../hooks/useAnalyticsCapability', () => ({
+let mockCapability: AnalyticsCapability;
+vi.mock('../hooks/useAnalyticsCapability', async (importOriginal) => ({
+	...await importOriginal<typeof import('../hooks/useAnalyticsCapability')>(),
 	useAnalyticsCapability: () => mockCapability,
 }));
 
@@ -62,12 +58,19 @@ const navigateMock = vi.fn(async (opts: { search?: unknown }) => {
 vi.mock('@tanstack/react-router', () => ({
 	useSearch: () => currentSearch,
 	useNavigate: () => navigateMock,
+	useParams: () => ({}),
+	Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
 }));
+vi.mock('@/hooks/usePermissions', () => ({ useInstanceManagePermission: () => true }));
+
+const PICKER = 'Time range';
+const HINT = /Click a legend entry to isolate one node/;
+const CHECK_FAILED: AnalyticsProblem = { kind: 'check-failed', error: new Error('analytics exploded') };
 
 beforeEach(() => {
 	currentSearch = {};
 	navigateMock.mockClear();
-	mockCapability = { supported: true, isLoading: false, isFetching: false, isAuthError: false, retry: vi.fn() };
+	mockCapability = { supported: true, isLoading: false, isFetching: false, retry: vi.fn() };
 	Object.defineProperty(window, 'matchMedia', {
 		writable: true,
 		configurable: true,
@@ -118,8 +121,7 @@ describe('StatusTabs capability gating (#1442)', () => {
 	it('still renders the Overview tab content when the capability probe errors', () => {
 		mockCapability = {
 			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			problem: CHECK_FAILED,
 			isLoading: false,
 			isFetching: false,
 			retry: vi.fn(),
@@ -130,71 +132,75 @@ describe('StatusTabs capability gating (#1442)', () => {
 		expect(screen.getByTestId('overview-content')).toBeTruthy();
 		// The tab strip stays usable — all 8 tabs are present, not an error wall.
 		expect(screen.getAllByRole('tab')).toHaveLength(8);
-		// Already on Overview: no redirect needed.
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it('lands on Overview when the probe fails while a chart tab is selected', async () => {
+	it.each(['health', 'traffic', 'storage'])(
+		'stays on the %s tab when the probe fails, with the notice in place of its charts',
+		async (tab) => {
+			mockCapability = {
+				supported: false,
+				problem: CHECK_FAILED,
+				isLoading: false,
+				isFetching: false,
+				retry: vi.fn(),
+			};
+			currentSearch = { tab };
+			await act(async () => {
+				mount();
+			});
+
+			expect(navigateMock).not.toHaveBeenCalled();
+			expect(screen.getByRole('alert').textContent).toContain("Couldn't check analytics");
+			expect(screen.queryByLabelText(PICKER)).toBeNull();
+			expect(screen.queryByText(HINT)).toBeNull();
+		},
+	);
+
+	it('opens Overview from the notice, keeping the other choices in the URL', () => {
 		mockCapability = {
 			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			problem: CHECK_FAILED,
 			isLoading: false,
 			isFetching: false,
 			retry: vi.fn(),
 		};
 		currentSearch = { tab: 'health', refresh: 300_000, jobsRefresh: 30_000 };
-		await act(async () => {
-			mount();
-		});
+		mount();
 
-		const lastCall = navigateMock.mock.calls.at(-1)?.[0] as
-			| { search?: Record<string, unknown>; replace?: boolean }
-			| undefined;
-		// Both auto-refresh choices survive the redirect.
-		expect(lastCall?.search).toEqual({
-			tab: 'overview',
-			range: '1h',
-			bucket: 0,
-			refresh: 300_000,
-			jobsRefresh: 30_000,
-		});
-		expect(lastCall?.replace).toBe(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Open Overview' }));
+		expect(currentSearch).toMatchObject({ tab: 'overview', refresh: 300_000, jobsRefresh: 30_000 });
 	});
 
-	it('does not bounce the user back to Overview when the error occurred while already on Overview', async () => {
-		// Regression (cross-model review): the one-shot redirect must mark the
-		// failure handled even when it lands with Overview already selected —
-		// otherwise the user's FIRST click into a chart tab redirected them
-		// straight back to Overview.
+	it('puts the notice above the charts when Harper still answers, so older recordings stay in reach', () => {
 		mockCapability = {
-			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			supported: true,
+			problem: { kind: 'off', aggregatePeriod: -1 },
 			isLoading: false,
 			isFetching: false,
 			retry: vi.fn(),
 		};
-		currentSearch = { tab: 'overview' };
-		const view = mount();
-		await act(async () => {});
-		expect(navigateMock).not.toHaveBeenCalled();
-
-		// User clicks into a chart tab: the route updates to ?tab=health.
 		currentSearch = { tab: 'health' };
-		await act(async () => {
-			view.rerenderSame();
-		});
-		// No redirect back to Overview — the chart tab shows the notice.
-		expect(navigateMock).not.toHaveBeenCalled();
-		expect(screen.getByText('Analytics unavailable on this instance.')).toBeTruthy();
+		mount();
+
+		expect(screen.getByText('Analytics is turned off')).toBeTruthy();
+		expect(screen.getByLabelText(PICKER)).toBeTruthy();
+		expect(screen.queryByText(HINT)).toBeNull();
+	});
+
+	it('shows the charts and the hint alone when there is no problem', () => {
+		currentSearch = { tab: 'health' };
+		mount();
+
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByLabelText(PICKER)).toBeTruthy();
+		expect(screen.getByText(HINT)).toBeTruthy();
 	});
 
 	it('disables the Retry button and shows progress while the probe refetch is in flight', () => {
 		mockCapability = {
 			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			problem: CHECK_FAILED,
 			isLoading: false,
 			isFetching: true,
 			retry: vi.fn(),
@@ -202,7 +208,7 @@ describe('StatusTabs capability gating (#1442)', () => {
 		currentSearch = { tab: 'health' };
 		mount();
 
-		const button = screen.getByRole('button', { name: 'Retrying…' }) as HTMLButtonElement;
+		const button = screen.getByRole('button', { name: 'Checking…' }) as HTMLButtonElement;
 		expect(button.disabled).toBe(true);
 	});
 
@@ -210,8 +216,7 @@ describe('StatusTabs capability gating (#1442)', () => {
 		const retry = vi.fn();
 		mockCapability = {
 			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			problem: CHECK_FAILED,
 			isLoading: false,
 			isFetching: false,
 			retry,
@@ -219,34 +224,15 @@ describe('StatusTabs capability gating (#1442)', () => {
 		currentSearch = { tab: 'health' };
 		mount();
 
-		expect(screen.getByText('Analytics unavailable on this instance.')).toBeTruthy();
+		expect(screen.getByText("Couldn't check analytics")).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		expect(retry).toHaveBeenCalledTimes(1);
-	});
-
-	it('shows an auth-flavored message (not "unavailable") on a 401/403 probe failure', () => {
-		mockCapability = {
-			supported: false,
-			error: new Error('Request failed with status code 401'),
-			isAuthError: true,
-			isLoading: false,
-			isFetching: false,
-			retry: vi.fn(),
-		};
-		currentSearch = { tab: 'health' };
-		mount();
-
-		expect(screen.getByText('Analytics request was not authorized.')).toBeTruthy();
-		expect(screen.queryByText('Analytics unavailable on this instance.')).toBeNull();
-		// Retry is still offered — re-auth then retry is the recovery path.
-		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 	});
 
 	it('shows shard ownership on Replication beside the unavailable notice, since it reads no analytics', async () => {
 		mockCapability = {
 			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			problem: CHECK_FAILED,
 			isLoading: false,
 			isFetching: false,
 			retry: vi.fn(),
@@ -259,15 +245,14 @@ describe('StatusTabs capability gating (#1442)', () => {
 		await act(async () => {
 			view.rerenderSame();
 		});
-		expect(screen.getByText('Analytics unavailable on this instance.')).toBeTruthy();
+		expect(screen.getByText("Couldn't check analytics")).toBeTruthy();
 		expect(screen.getByTestId('shard-ownership')).toBeTruthy();
 	});
 
 	it('keeps a Jobs deep link on Jobs when the probe fails, since Jobs reads no analytics', async () => {
 		mockCapability = {
 			supported: false,
-			error: new Error('analytics exploded'),
-			isAuthError: false,
+			problem: CHECK_FAILED,
 			isLoading: false,
 			isFetching: false,
 			retry: vi.fn(),
@@ -278,12 +263,12 @@ describe('StatusTabs capability gating (#1442)', () => {
 		});
 
 		expect(screen.getByTestId('jobs-content')).toBeTruthy();
-		expect(screen.queryByText('Analytics unavailable on this instance.')).toBeNull();
+		expect(screen.queryByText("Couldn't check analytics")).toBeNull();
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
 	it('renders Jobs immediately while the probe is still loading', () => {
-		mockCapability = { supported: false, isAuthError: false, isLoading: true, isFetching: true, retry: vi.fn() };
+		mockCapability = { supported: false, isLoading: true, isFetching: true, retry: vi.fn() };
 		currentSearch = { tab: 'jobs' };
 		mount();
 
@@ -292,7 +277,7 @@ describe('StatusTabs capability gating (#1442)', () => {
 	});
 
 	it('renders Overview immediately while the probe is still loading', () => {
-		mockCapability = { supported: false, isAuthError: false, isLoading: true, isFetching: true, retry: vi.fn() };
+		mockCapability = { supported: false, isLoading: true, isFetching: true, retry: vi.fn() };
 		currentSearch = { tab: 'overview' };
 		mount();
 
@@ -300,7 +285,7 @@ describe('StatusTabs capability gating (#1442)', () => {
 	});
 
 	it('shows a probe-pending placeholder in chart tabs while loading', () => {
-		mockCapability = { supported: false, isAuthError: false, isLoading: true, isFetching: true, retry: vi.fn() };
+		mockCapability = { supported: false, isLoading: true, isFetching: true, retry: vi.fn() };
 		currentSearch = { tab: 'health' };
 		mount();
 

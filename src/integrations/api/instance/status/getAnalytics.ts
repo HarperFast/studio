@@ -1,6 +1,7 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { BUCKET_SIZES } from '@/features/instance/status/analytics/context/timePresets';
 import type { AnalyticsDataPoint, TimeRange } from '@/features/instance/status/analytics/types/analytics';
+import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { type QueryKey, queryOptions } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 
@@ -9,6 +10,16 @@ import { AxiosError } from 'axios';
 // (placeBucketedRows); each spec's own `timestamp:` field decides which column
 // drives the x-axis. Query key is instance-scoped so cross-instance studio tabs
 // don't collide in React Query's cache.
+
+/** The first tagged Harper with `get_analytics`; an older one answers 400, "Operation 'get_analytics' not found". */
+const GET_ANALYTICS_MIN_VERSION = '4.6.0-alpha.1';
+
+/** An unknown version isn't treated as old, because that would hide the charts from a Harper that has them. */
+export function predatesGetAnalytics(harperVersion: string | undefined): boolean {
+	return !!harperVersion
+		&& wasAReleasedBeforeB(harperVersion, GET_ANALYTICS_MIN_VERSION)
+		&& !wasAReleasedBeforeB(GET_ANALYTICS_MIN_VERSION, harperVersion);
+}
 
 export interface AnalyticsCondition {
 	attribute: string;

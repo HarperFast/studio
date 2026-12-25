@@ -31,7 +31,6 @@ vi.mock('../hooks/useAnalyticsCapability', () => ({
 		supported: true,
 		isLoading: false,
 		isFetching: false,
-		isAuthError: false,
 		retry: vi.fn(),
 	}),
 }));
