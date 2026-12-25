@@ -20,8 +20,9 @@ interface RemovePaymentMethodDialogProps {
 	readonly card: string;
 	/** A contract bills the organization's clusters, so the card only matters for one moved onto paid terms. */
 	readonly contracted: boolean;
-	/** The organization has lost this card: someone else removed it, or a removal that got no answer worked. */
-	readonly isDetached: boolean;
+	/** The card is gone or replaced: someone else did it, or a removal that got no answer worked. */
+	readonly isCardChanged: boolean;
+	readonly onCardChanged: () => void;
 	readonly onClose: () => void;
 	readonly onRemoved: (removal: { removalPending: boolean }) => void;
 	readonly organizationId: string;
@@ -30,7 +31,8 @@ interface RemovePaymentMethodDialogProps {
 export function RemovePaymentMethodDialog({
 	card,
 	contracted,
-	isDetached,
+	isCardChanged,
+	onCardChanged,
 	onClose,
 	onRemoved,
 	organizationId,
@@ -50,11 +52,11 @@ export function RemovePaymentMethodDialog({
 		});
 	};
 
-	// Confirming now would remove whatever card has been added since.
-	const isAlreadyGone = isDetached && !isPending;
+	// Confirming now would remove a card this dialog doesn't name.
+	const isOutdated = isCardChanged && !isPending;
 	useEffect(() => {
-		if (isAlreadyGone) { onRemoved({ removalPending: false }); }
-	}, [isAlreadyGone, onRemoved]);
+		if (isOutdated) { onCardChanged(); }
+	}, [isOutdated, onCardChanged]);
 
 	return (
 		<AlertDialog open onOpenChange={(open) => !open && !isSent.current && onClose()}>
@@ -73,11 +75,14 @@ export function RemovePaymentMethodDialog({
 					</li>
 					<li>
 						This organization's past invoices will stop showing in Studio, even after you add another card. Copy what
-						you need from{' '}
-						<Link to="/$organizationId/billing/invoices" params={{ organizationId }} className="underline">
-							Invoices
-						</Link>{' '}
-						first.
+						you need from {/* Leaving the page now would lose the answer. */}
+						{isPending
+							? 'Invoices'
+							: (
+								<Link to="/$organizationId/billing/invoices" params={{ organizationId }} className="underline">
+									Invoices
+								</Link>
+							)} first.
 					</li>
 					<li>If something is still being billed, the card stays, and you'll see what to finish first.</li>
 				</ul>

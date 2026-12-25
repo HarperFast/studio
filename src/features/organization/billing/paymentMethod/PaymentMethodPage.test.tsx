@@ -264,6 +264,16 @@ describe('removing the payment method', () => {
 		expect(deletes).toEqual([]);
 	});
 
+	it('is not sent once someone else has replaced the card', async () => {
+		const { client } = open();
+		await openDialog();
+		organization = { ...withNewCard, stripeId: withCard.stripeId };
+		await rereadOrganization(client);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(screen.getByText(/ending in 1881/)).toBeTruthy();
+		expect(removeButton()).toBeTruthy();
+	});
+
 	it('looks at the organization again after a removal without an answer', async () => {
 		answerDelete = () => {
 			organization = afterRemoval;
@@ -300,9 +310,12 @@ describe('a removal Stripe has still to finish', () => {
 			return new Promise((resolve) => (finish = resolve));
 		};
 		const { client } = open();
-		const dialog = await confirmRemoval();
+		const dialog = await openDialog();
+		expect(within(dialog).getByRole('link', { name: 'Invoices' })).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove payment method' }));
 		await waitFor(() => expect(deletes).toHaveLength(1));
 		await rereadOrganization(client);
+		expect(within(dialog).queryByRole('link')).toBeNull();
 		expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Removing…' }).disabled).toBe(true);
 		fireEvent.keyDown(dialog, { key: 'Escape' });
 		expect(screen.getByRole('alertdialog')).toBeTruthy();
@@ -337,6 +350,7 @@ describe('after a removal', () => {
 		organization = afterRemoval;
 		open();
 		await screen.findByText('The payment method was removed.');
+		expect(screen.getByRole('status').textContent).toContain('Please contact your administrator.');
 		expect(screen.queryByRole('button')).toBeNull();
 	});
 

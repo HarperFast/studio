@@ -3,6 +3,7 @@ import { RemovePaymentMethodDialog } from '@/features/organization/billing/payme
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useCanRemovePaymentMethod } from '@/hooks/usePermissions';
 import { isUnrestrictedOrgType } from '@/integrations/api/orgType';
+import { cardOnFile, describeCard } from '@/integrations/stripe/cardOnFile';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -18,6 +19,9 @@ function OrganizationPaymentMethod({ organizationId }: { readonly organizationId
 	// Kept here, not under the card: the organization is polled, and loses its card while the removal is still running.
 	const [removing, setRemoving] = useState<{ card: string; stripeId: string | undefined }>();
 	const [removed, setRemoved] = useState<{ stripeId: string | undefined; pending: boolean }>();
+	const card = cardOnFile(organization);
+	const isAccountGone = !!removing && !!organization && organization.stripeId !== removing.stripeId;
+	const isCardReplaced = !!removing && !!card && describeCard(card) !== removing.card;
 	if (removed && organization?.stripeId && organization.stripeId !== removed.stripeId) {
 		setRemoved(undefined);
 	}
@@ -32,7 +36,11 @@ function OrganizationPaymentMethod({ organizationId }: { readonly organizationId
 				<RemovePaymentMethodDialog
 					card={removing.card}
 					contracted={isUnrestrictedOrgType(organization?.type)}
-					isDetached={!!organization && organization.stripeId !== removing.stripeId}
+					isCardChanged={isAccountGone || isCardReplaced}
+					onCardChanged={() => {
+						if (isAccountGone) { setRemoved({ stripeId: removing.stripeId, pending: false }); }
+						setRemoving(undefined);
+					}}
 					organizationId={organizationId}
 					onClose={() => setRemoving(undefined)}
 					onRemoved={({ removalPending }) => {

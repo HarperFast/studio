@@ -10,6 +10,10 @@ export function cardOnFile(organization: BilledOrganization | undefined) {
 	return organization?.stripeId ? organization.billing?.paymentMethod : undefined;
 }
 
+export function describeCard({ brand, last4 }: NonNullable<ReturnType<typeof cardOnFile>>): string {
+	return `${brand?.toUpperCase() ?? 'Card'} ending in ${last4 ?? '••••'}`;
+}
+
 export function hasRemovedCard(organization: BilledOrganization | undefined): boolean {
 	return !!organization?.billing?.paymentMethod && !organization.stripeId;
 }

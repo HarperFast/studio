@@ -5,7 +5,7 @@ import { AddNewPaymentMethod } from '@/features/organization/billing/paymentMeth
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useOrganizationBillingPermissions } from '@/hooks/usePermissions';
 import { billedThroughStripe, isUnrestrictedOrgType } from '@/integrations/api/orgType';
-import { cardOnFile, hasRemovedCard } from '@/integrations/stripe/cardOnFile';
+import { cardOnFile, describeCard, hasRemovedCard } from '@/integrations/stripe/cardOnFile';
 import {
 	translateStripePaymentMethodStatusToText,
 	translateStripePaymentMethodStatusToVariant,
@@ -65,7 +65,7 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 	);
 
 	if (paymentMethod && !openForm) {
-		const card = `${paymentMethod.brand?.toUpperCase() ?? 'Card'} ending in ${paymentMethod.last4 ?? '••••'}`;
+		const card = describeCard(paymentMethod);
 		return (
 			<>
 				{contractNote}
@@ -119,7 +119,9 @@ export function PaymentMethodsDisplay(props?: PaymentMethodsDisplayProps) {
 						<p className="max-w-prose text-sm text-muted-foreground">
 							{removed?.pending
 								? "This organization no longer uses the card. Our payment provider hasn't finished deleting it, so we'll try again every hour until it has. Come back after that to add another card."
-								: 'This organization has no card on file.'}
+								: manage
+								? 'This organization has no card on file.'
+								: "This organization has no card on file, and you don't have access to add one. Please contact your administrator."}
 						</p>
 					</div>
 					{manage && !removed?.pending && (
