@@ -127,7 +127,7 @@ describe('createHarperDataSource', () => {
 		});
 	});
 
-	it('reads a page of a search with its conditions, sorted and paged by Harper', async () => {
+	it('reads a page of a search with its conditions, sorted and paged by Harper, and sends it only once', async () => {
 		const { post, dataSource } = harper(() => rows(21));
 		const conditions = [{ search_attribute: 'path', search_type: 'contains' as const, search_value: 'x' }];
 		const sort = { attribute: 'path', descending: false };
@@ -145,6 +145,7 @@ describe('createHarperDataSource', () => {
 			offset: 20,
 			limit: 21,
 		});
+		expect(post.mock.calls[0]).toHaveProperty('2.skipGatewayRetry', true);
 	});
 
 	it.each([

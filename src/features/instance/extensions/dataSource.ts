@@ -66,7 +66,6 @@ export interface ExtensionDataSource {
 	list(database: string, table: string, primaryKey: string, attributes: readonly string[]): Promise<ExtensionRows>;
 	/** Whether a table holds more than {@link EXTENSION_ROW_LIMIT} rows, without reading any but one key. */
 	exceedsRowLimit(database: string, table: string, primaryKey: string): Promise<boolean>;
-	/** Reads only `attributes` where the server can, as {@link ExtensionDataSource.list} does. */
 	listPage(
 		database: string,
 		table: string,
@@ -355,6 +354,8 @@ export function createHarperDataSource(entityId: string, instanceClient: AxiosIn
 						onlyIfCached: false,
 						getAttributes: [...getAttributes],
 						allowFullScan: true,
+						// The user agreed to one read of every record.
+						skipGatewayRetry: true,
 					}));
 				return { records: readRecords(data), hasNextPage };
 			}

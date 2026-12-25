@@ -52,7 +52,6 @@ const SEARCH_OPTIONS = {
 	meta: { reportsOwnFailure: true, readsEveryRecord: true },
 };
 
-/** Every read is keyed by all it asks for, so an answer that comes late can't replace a newer one. */
 export function PagedTable(
 	{ section, dataSource, primaryKey, attributes, columns, searchLabel, onRowClick, children }: {
 		section: TableSection;
@@ -220,8 +219,8 @@ export function PagedTable(
 					)}
 					{!!descriptionError && !described && (
 						<p>
-							Studio couldn't read this table's columns, so it can't sort by them, and a search may match a date by its
-							stored number instead of the date shown. {describeReadError(descriptionError)}
+							Studio couldn't read this table's columns, so it can't sort by them, and a search may match dates and
+							yes/no values as they are stored, not as they are shown. {describeReadError(descriptionError)}
 						</p>
 					)}
 					<div role="status" className="grid gap-1">
@@ -280,7 +279,7 @@ export function PagedTable(
 						pageIndex={pageIndex}
 						pageSize={pageSize}
 						uncountedPage={{
-							...(!rows.isPlaceholderData && {
+							...(!isStale && {
 								rowCount: rows.data?.records.length,
 								hasNextPage: rows.data?.hasNextPage,
 							}),

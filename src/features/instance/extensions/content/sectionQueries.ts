@@ -8,15 +8,12 @@ export function tableQueryKey(dataSource: ExtensionDataSource, database: string,
 }
 
 /**
- * Reads what matches again: at once if it is on screen, else when next shown. A read still waiting for its
- * first answer is restarted, because React Query would count that answer as current, and Harper searches a
- * snapshot from when the read began (harper v5.4.6 resources/Table.ts:9407), without what changed since.
+ * Reads what matches again: at once if it is on screen, else when next shown. Reads already running are
+ * dropped first. React Query keeps one that has no answer yet or is off screen, and would count its answer as
+ * current, but Harper searches a snapshot from when the read began (harper v5.4.6 resources/Table.ts:9407).
  */
 export function readAgain(queryClient: QueryClient, filters: QueryFilters) {
-	void queryClient.cancelQueries({
-		...filters,
-		predicate: (query) => query.state.data === undefined && (filters.predicate?.(query) ?? true),
-	});
+	void queryClient.cancelQueries(filters);
 	return queryClient.invalidateQueries(filters);
 }
 
