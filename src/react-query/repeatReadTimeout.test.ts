@@ -11,13 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const FIRST_LOAD_MS = 60_000;
 const REPEAT_MS = 15_000;
 
-/** How long the instance takes to answer. An adapter enforces `timeout` itself, so this one does, as axios's do. */
 let answersAfterMs: number;
 let timeouts: (number | undefined)[];
 
 const instanceClient = axios.create({
 	baseURL: 'https://instance.example.com:9925/',
 	timeout: FIRST_LOAD_MS,
+	// Axios leaves `timeout` to the adapter, so this one has to enforce it.
 	adapter: (config: InternalAxiosRequestConfig) => {
 		timeouts.push(config.timeout);
 		return new Promise<AxiosResponse>((resolve, reject) => {
@@ -94,7 +94,8 @@ describe('reads that repeat on a timer', () => {
 
 			const [first, ...repeats] = timeouts;
 			expect(first).toBe(FIRST_LOAD_MS);
-			expect(repeats.length).toBeGreaterThanOrEqual(4);
+			// One repeat and its three retries, then the timer asks again.
+			expect(repeats.length).toBeGreaterThan(4);
 			expect(new Set(repeats)).toEqual(new Set([REPEAT_MS]));
 			expect(observer.getCurrentResult()).toMatchObject({ status: 'error', data: { answer: 1 } });
 

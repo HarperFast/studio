@@ -53,7 +53,7 @@ export function AlterUserForm({
 	const isActive = Boolean(data.active);
 	const { data: roles, isLoading: isRolesLoading } = useQuery({
 		...getListRolesQueryOptions(instanceParams),
-		// As useSuspenseQuery does: a first read that fails goes to the ErrorBoundary, and a repeat keeps the open form.
+		// A failed repeat must not replace the open form.
 		throwOnError: (_error, query) => query.state.data === undefined,
 	});
 	const { mutate: alterUser, isPending: isUpdateUserPending } = useAlterUser();

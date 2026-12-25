@@ -10,7 +10,7 @@ export function getInstanceHealthQueryOptions({
 		queryKey: ['health', entityId] as const,
 		queryFn: async () => {
 			try {
-				// The first check too: the sign-in form doesn't wait for it, and only gains a hint when it fails.
+				// The sign-in form doesn't wait for this, and a failure only adds a hint to it.
 				await instanceClient.get('/health', { timeout: REPEAT_READ_TIMEOUT_MS });
 				return true;
 			} catch {
