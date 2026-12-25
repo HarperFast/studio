@@ -25,7 +25,6 @@ function readInput(value: unknown): Omit<ToolInput, 'name'> {
 		: { json: true, text: JSON.stringify(value, null, 2) ?? '' };
 }
 
-/** What a tool is called with, one entry per input. Arguments that aren't an object are shown as they came. */
 export function readToolCall(toolName: string, args: unknown): ToolCallInputs {
 	const inputs: ToolInput[] = isRecord(args)
 		? Object.entries(args).map(([name, value]) => ({ name, ...readInput(value) }))

@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import { RevealedText } from '@/features/instance/config/agent/RevealedText';
 import { readToolCall, ToolInputs } from '@/features/instance/config/agent/ToolInputs';
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
@@ -66,13 +67,27 @@ function ToolCall({ call, result, note }: { call: AgentToolCall; result?: AgentM
 	);
 }
 
+/** Before 5.4 Harper keeps a tool's result however long it is, and drawing all of it can stall the page. */
+const RESULT_STEP = 50_000;
+
 function ToolResult({ content }: { content: string }) {
+	const [shown, setShown] = useState(RESULT_STEP);
 	return (
 		<div
 			className="max-h-96 overflow-y-auto rounded-md border bg-muted/60 p-2 font-mono text-xs leading-relaxed"
 			tabIndex={0}
 		>
-			<RevealedText text={content || 'Nothing'} />
+			<RevealedText text={content.slice(0, shown) || 'Nothing'} />
+			{content.length > shown && (
+				<div className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2 font-sans">
+					<p>
+						This is the first {shown.toLocaleString()} of {content.length.toLocaleString()} characters.
+					</p>
+					<Button type="button" size="sm" variant="defaultOutline" onClick={() => setShown(shown + RESULT_STEP)}>
+						Show more
+					</Button>
+				</div>
+			)}
 		</div>
 	);
 }

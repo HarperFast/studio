@@ -61,9 +61,11 @@ If Harper starts recording the node, replace this with that field.
 ## What is read, and when
 
 `list_agent_sessions` answers with every session's whole transcript, and Harper has nothing smaller. So the list is read
-when the page opens or gets focus again, on Refresh and after a new session, never on a timer. A listed session that may be moving
-(`mayBeMoving`) is read by itself, and each read updates its entry. Someone else's new session appears on the next read of
-the list.
+when the page opens or gets focus again, on Refresh and after a new session, never on a timer. Listed sessions that may
+be moving (`mayBeMoving`) are read one by one, at most `MAX_FOLLOWED` of them, and each read updates its entry. Someone
+else's new session appears on the next read of the list.
+
+Before 5.4 Harper keeps a tool's result however long it is, so the transcript draws a long one in steps.
 
 A provider may reuse a tool call's id in a later turn, so `pairToolCalls` matches results and approvals by turn, not by id
 alone.
@@ -80,7 +82,11 @@ left-to-right order. An approval's inputs are never cut, folded or scrolled in a
 Only what Harper does: registry tools run as `agent.user`, the default user falls back to super user access while it
 doesn't exist, and file, web and debugging tools run with the server's own access (`resolveAgentIdentity`, and
 harper `agent/DESIGN.md`). Before 5.4 the settings come from the config file, which a `set_agent_config` doesn't
-change, so the page says so. Sessions have no owner (harper#3153), so the page says any super user can open them.
+change, so the page says so.
+
+Studio shows the page to super users only, and should until harper#3152 and harper#3153 are settled. The tools don't run
+with the access of whoever asked, and sessions have no owner. A role can be allowed the agent's operations without being a
+super user, so the page doesn't say that only super users can reach a session.
 
 ## Nothing in a session leaves the page
 

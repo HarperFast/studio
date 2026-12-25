@@ -195,8 +195,8 @@ export function agentSessionQueryOptions(target: AgentInstanceTarget, sessionId:
 			return session;
 		},
 		refetchInterval: (query) => {
-			const interval = sessionPollInterval(query.state.data);
-			return pollUnlessForbidden(interval || (Date.now() < startingUntil && RUNNING_POLL_MS))(query);
+			const starting = Date.now() < startingUntil;
+			return pollUnlessForbidden(starting ? RUNNING_POLL_MS : sessionPollInterval(query.state.data))(query);
 		},
 		retry: retrySessionRead,
 		meta: SESSION_READ_META,
@@ -410,10 +410,10 @@ async function findPrompt(
 			? session.id
 			: undefined;
 	}
-	if (!listed) {
+	// A full page leaves sessions out, and one of those could pass for the new one.
+	if (!listed || listed.length >= SESSION_PAGE) {
 		return undefined;
 	}
-	// The list was one page of them, so an older session may be missing from it.
 	const newest = Math.max(0, ...listed.map(({ createdAt = 0 }) => createdAt));
 	const started = (await fetchSessions(target, SESSION_PAGE)).filter((candidate) =>
 		(candidate.createdAt ?? 0) > newest && !listed.some(({ id }) => id === candidate.id)

@@ -25,6 +25,7 @@ const { state } = vi.hoisted(() => ({
 		signedIn: true,
 		version: '5.4.6' as string | undefined,
 		versionReads: 0,
+		unreachable: false,
 		cluster: undefined as unknown,
 		harpers: new Map<string, unknown>(),
 	},
@@ -62,6 +63,9 @@ vi.mock('@/integrations/api/instance/status/getRegistrationInfo', () => ({
 		queryKey: [entityId, 'registration_info'],
 		queryFn: async () => {
 			state.versionReads++;
+			if (state.unreachable) {
+				throw new Error('no answer');
+			}
 			return { version: state.version };
 		},
 	}),
@@ -69,7 +73,12 @@ vi.mock('@/integrations/api/instance/status/getRegistrationInfo', () => ({
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId?: string | false) => ({
 		queryKey: [clusterId],
-		queryFn: async () => state.cluster,
+		queryFn: async () => {
+			if (state.unreachable) {
+				throw new Error('no answer');
+			}
+			return state.cluster;
+		},
 		enabled: !!clusterId,
 	}),
 }));
@@ -154,6 +163,7 @@ beforeEach(() => {
 		signedIn: true,
 		version: '5.4.6',
 		versionReads: 0,
+		unreachable: false,
 		cluster: undefined,
 	});
 	vi.spyOn(console, 'debug').mockImplementation(() => undefined);
@@ -170,7 +180,7 @@ describe('who sees the agent, and where', () => {
 		const harper = alone();
 		state.canManage = false;
 		show();
-		expect(await screen.findByText('Only super users can use the agent.')).toBeTruthy();
+		expect(await screen.findByText('Studio shows the agent to super users only.')).toBeTruthy();
 		expect([harper.sent, state.versionReads]).toEqual([[], 0]);
 	});
 
@@ -209,7 +219,21 @@ describe('who sees the agent, and where', () => {
 		show();
 		expect((await screen.findByText(/The agent acts as the Harper user/)).textContent).toMatch(/user ops, not as you/);
 		expect(screen.getByText(/run without asking anyone/)).toBeTruthy();
-		expect(screen.getByText(/Any super user can read, continue, answer or stop every session/)).toBeTruthy();
+		expect(screen.getByText(/Every super user can read, .* any session here, .* So can anyone whose role allows/))
+			.toBeTruthy();
+	});
+
+	it.each([
+		["the instance's version", () => alone(), /version could not be read/],
+		["the cluster's instances", () => onCluster(), /instances could not be listed/],
+	])('reads %s again on Refresh', async (_what, setUp, failure) => {
+		setUp();
+		state.unreachable = true;
+		show();
+		expect(await screen.findByText(failure)).toBeTruthy();
+		state.unreachable = false;
+		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+		expect(await screen.findByLabelText('What should the agent do?')).toBeTruthy();
 	});
 
 	it.each([['5.3.7', 1], ['5.4.6', 0]])(
@@ -420,6 +444,18 @@ describe('a session', () => {
 		expect(view.getByText('<b>q</b>')).toBeTruthy();
 		expect(container.querySelectorAll('img, iframe, script')).toHaveLength(0);
 	});
+});
+
+it('draws a long tool result in steps', async () => {
+	const content = `${'a'.repeat(50_000)}END OF THE FIRST STEP`;
+	alone([storedSession({ messages: [{ role: 'user', content: 'count the orders' }, { role: 'tool', content }] })]);
+	show();
+	const view = await open();
+	expect(view.getByText('This is the first 50,000 of 50,021 characters.')).toBeTruthy();
+	expect(view.queryByText(/END OF THE FIRST STEP/)).toBeNull();
+	fireEvent.click(view.getByRole('button', { name: 'Show more' }));
+	expect(view.getByText(/END OF THE FIRST STEP/)).toBeTruthy();
+	expect(view.queryByRole('button', { name: 'Show more' })).toBeNull();
 });
 
 describe('an approval', () => {
@@ -1149,6 +1185,36 @@ describe('polling', () => {
 		const finished = others();
 		await act(() => vi.advanceTimersByTimeAsync(40_000));
 		expect(others()).toBe(finished);
+	});
+
+	it('follows only a few of the sessions that move, since each read brings a whole transcript', async () => {
+		const harper = alone(Array.from({ length: 12 }, (_, index) =>
+			storedSession({
+				session_id: `s-${index}`,
+				status: 'running',
+				runInFlight: true,
+				messages: [{ role: 'user', content: `request ${index}` }],
+			})));
+		show();
+		await sessionList();
+		await waitFor(() => expect(harper.sentFor('get_agent_session')).toHaveLength(5));
+		await act(async () => {});
+		expect(harper.sentFor('get_agent_session')).toHaveLength(5);
+	});
+
+	it('looks for the run of a new request at once, though the record still shows an earlier follow-up', async () => {
+		const harper = alone([storedSession({ messages: followUp(Date.now() + 3_000_000) })], {
+			agent_prompt: () => ({ session_id: 's-1', status: 'running' }),
+		});
+		show();
+		const view = await open();
+		vi.useFakeTimers();
+		fireEvent.change(view.getByLabelText('Continue this session'), { target: { value: 'go on' } });
+		fireEvent.click(view.getByRole('button', { name: 'Send' }));
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		const before = harper.sentFor('get_agent_session').length;
+		await act(() => vi.advanceTimersByTimeAsync(4_500));
+		expect(harper.sentFor('get_agent_session').length).toBeGreaterThan(before);
 	});
 
 	it('reads a finished session again when its follow-up is due, and not before', async () => {

@@ -12,6 +12,7 @@ import {
 	AnswerNotUsedError,
 	followUpsClearedQueryOptions,
 	isNotRegistered,
+	SESSION_PAGE,
 	sharesSessionsQueryOptions,
 	supportsAgent,
 	supportsAgentConfig,
@@ -186,7 +187,10 @@ describe('sending a request', () => {
 		expect((await send(unanswered(mine('s-2')), { listed })).outcome).toEqual({ sessionId: 's-2', confirmed: false });
 		expect((await send(unanswered(mine('s-2'), mine('s-3')), { listed })).outcome).toBeInstanceOf(Error);
 		expect((await send(unanswered(mine('s-2')))).outcome).toBeInstanceOf(Error);
-		expect((await send(unanswered(mine('older than the page that was listed', 500)), { listed })).outcome)
+		expect((await send(unanswered(mine('older than the newest that was listed', 500)), { listed })).outcome)
+			.toBeInstanceOf(Error);
+		const fullPage = Array.from({ length: SESSION_PAGE }, () => listed[0]);
+		expect((await send(unanswered(mine('may have been left out of the page')), { listed: fullPage })).outcome)
 			.toBeInstanceOf(Error);
 	});
 });

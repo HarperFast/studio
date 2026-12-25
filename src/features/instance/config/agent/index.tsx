@@ -52,13 +52,19 @@ function AgentPage() {
 	const queryClient = useQueryClient();
 	// A cluster's own address reaches whichever instance answers, so from its page one is chosen and reached directly.
 	const onClusterPage = !isLocalStudio && instanceId === undefined;
-	const { data: registrationInfo, isError: isVersionError } = useQuery({
+	const { data: registrationInfo, isError: isVersionError, refetch: readVersion } = useQuery({
 		...getRegistrationInfoQueryOptions(instanceParams),
 		enabled: canManage && !onClusterPage,
 	});
-	const { data: cluster, isError: isClusterError } = useQuery(getClusterInfoQueryOptions(!isLocalStudio && clusterId));
+	const { data: cluster, isError: isClusterError, refetch: readCluster } = useQuery(
+		getClusterInfoQueryOptions(!isLocalStudio && clusterId),
+	);
 	const onRefreshClick = useRefreshClick(() =>
-		queryClient.invalidateQueries({ predicate: ({ queryKey }) => AGENT_QUERIES.has(queryKey[1]) })
+		Promise.all([
+			queryClient.invalidateQueries({ predicate: ({ queryKey }) => AGENT_QUERIES.has(queryKey[1]) }),
+			isVersionError && readVersion({ throwOnError: true }),
+			isClusterError && readCluster({ throwOnError: true }),
+		])
 	);
 
 	const version = registrationInfo?.version || undefined;
@@ -66,7 +72,7 @@ function AgentPage() {
 	if (!canManage) {
 		// No user yet means auth is still resolving, and a super user would otherwise see the denial flash.
 		return user
-			? <PageNotice>Only super users can use the agent.</PageNotice>
+			? <PageNotice>Studio shows the agent to super users only.</PageNotice>
 			: <Loading text="Loading..." />;
 	}
 

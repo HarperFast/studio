@@ -28,6 +28,9 @@ export interface OpenAgentSession {
 	justSent: boolean;
 }
 
+/** Each read brings a whole transcript, so only the newest few sessions that move are followed. */
+const MAX_FOLLOWED = 5;
+
 /** The agent of one instance. It must be keyed by that instance. */
 export function AgentInstance({ target, version, others, allReachable, clustered, open, onOpen, onOpenOn }: {
 	target: AgentInstanceTarget;
@@ -45,6 +48,7 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 	useQueries({
 		queries: (list.data?.sessions ?? [])
 			.filter((session) => session.id !== open?.id && mayBeMoving(session))
+			.slice(0, MAX_FOLLOWED)
 			.map(({ id }) => listedSessionQueryOptions(target, id)),
 	});
 	const { data: setup, error: setupError } = useQuery({
@@ -230,7 +234,8 @@ function AgentFacts({ setup, shared, overviewLink }: {
 				</>
 			)}
 			<li>
-				Any super user can read, continue, answer or stop every session here, not only the person who started it.
+				Every super user can read, continue, answer or stop any session here, not only the person who started it. So can
+				anyone whose role allows the agent's operations.
 				{shared && ' Harper also copies sessions to the other instances of a cluster.'}
 			</li>
 			<li>Harper keeps sessions with everything their tools returned, and has no command to delete one.</li>
