@@ -40,7 +40,6 @@ export interface ExtensionPageRequest {
 	pageIndex: number;
 	pageSize: number;
 	sort: { attribute: string; descending: boolean };
-	/** Only the records these match, read by Harper from the whole table. Omitted, every record. */
 	conditions?: SearchFilter[];
 }
 
@@ -67,7 +66,7 @@ export interface ExtensionDataSource {
 	list(database: string, table: string, primaryKey: string, attributes: readonly string[]): Promise<ExtensionRows>;
 	/** Whether a table holds more than {@link EXTENSION_ROW_LIMIT} rows, without reading any but one key. */
 	exceedsRowLimit(database: string, table: string, primaryKey: string): Promise<boolean>;
-	/** One page of a table, searched and sorted by the server. Reads only `attributes`, as {@link ExtensionDataSource.list} does. */
+	/** Reads only `attributes` where the server can, as {@link ExtensionDataSource.list} does. */
 	listPage(
 		database: string,
 		table: string,
@@ -75,7 +74,7 @@ export interface ExtensionDataSource {
 		attributes: readonly string[],
 		page: ExtensionPageRequest,
 	): Promise<ExtensionPageRows>;
-	/** The table's attributes, computed ones too, as far as the viewer's role may see them. */
+	/** Computed attributes too, and only those the viewer's role may see. */
 	describeAttributes(database: string, table: string): Promise<InstanceAttribute[]>;
 	count(database: string, table: string, where?: Record<string, unknown>): Promise<ExtensionCount>;
 	/** Reads only `attributes` where the server can, as {@link ExtensionDataSource.list} does. */

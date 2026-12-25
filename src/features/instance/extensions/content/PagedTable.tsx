@@ -32,7 +32,7 @@ import { type SearchFilter, searchFiltersIdentity } from '@/integrations/api/ins
 import { keyBy } from '@/lib/keyBy';
 import { type ColumnDef, type Row, studioTableFeatures } from '@/lib/table';
 import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
 import { functionalUpdate, type SortingState, useTable } from '@tanstack/react-table';
 import { RefreshCwIcon, SearchIcon } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react';
@@ -52,10 +52,7 @@ const SEARCH_OPTIONS = {
 	meta: { reportsOwnFailure: true, readsEveryRecord: true },
 };
 
-/**
- * A table section whose table holds more rows than Studio loads whole. Harper searches, sorts and pages it,
- * and every read is keyed by all it asks for, so an answer that comes late can't replace a newer one.
- */
+/** Every read is keyed by all it asks for, so an answer that comes late can't replace a newer one. */
 export function PagedTable(
 	{ section, dataSource, primaryKey, attributes, columns, searchLabel, onRowClick, children }: {
 		section: TableSection;
@@ -91,14 +88,15 @@ export function PagedTable(
 	const searched = useMemo(() => searchedColumns(section.columns, described), [section.columns, described]);
 
 	const searchKey = search ? searchFiltersIdentity(search.conditions) : null;
+	const pagesKey = [
+		...tableQueryKey(dataSource, database, tableName),
+		'page',
+		primaryKey,
+		attributes,
+		{ search: searchKey, sort, pageSize },
+	];
 	const rows = useQuery({
-		queryKey: [
-			...tableQueryKey(dataSource, database, tableName),
-			'page',
-			primaryKey,
-			attributes,
-			{ search: searchKey, sort, pageIndex, pageSize },
-		] as const,
+		queryKey: [...pagesKey, pageIndex],
 		queryFn: () =>
 			dataSource.listPage(database, tableName, primaryKey, attributes, {
 				pageIndex,
@@ -106,9 +104,9 @@ export function PagedTable(
 				sort,
 				conditions: search?.conditions,
 			}),
-		// The last page stays, dimmed, while another of the same search loads, so the pager doesn't jump.
+		// Only a turn of the page keeps the last one on screen, dimmed: its rows would be wrong under another order.
 		placeholderData: (previous, previousQuery) =>
-			previousQuery?.queryKey[7].search === searchKey ? previous : undefined,
+			previousQuery && hashKey(previousQuery.queryKey.slice(0, -1)) === hashKey(pagesKey) ? previous : undefined,
 		staleTime: 60_000,
 		retry: retryUnlessRejected(),
 		meta: { reportsOwnFailure: true },
@@ -122,10 +120,10 @@ export function PagedTable(
 	const onSearch = (event: FormEvent) => {
 		event.preventDefault();
 		const wanted = text.trim();
-		if (!wanted || wanted === search?.text) {
+		const conditions = containsAnywhere(searched.attributes, wanted);
+		if (!wanted || searchFiltersIdentity(conditions) === searchKey) {
 			return;
 		}
-		const conditions = containsAnywhere(searched.attributes, wanted);
 		const scans = fullScanAttributes(conditions, described ?? {});
 		if (scans.length) {
 			setQuestion({ text: wanted, conditions, ...fullScanQuestion(tableName, scans) });
@@ -155,6 +153,8 @@ export function PagedTable(
 		},
 	});
 
+	const isFirstView = pageIndex === 0 && pageSize === PAGE_SIZE_OPTIONS[0] && sort.attribute === primaryKey
+		&& !sort.descending;
 	const hintId = useId();
 	const sortLabel = section.columns.find((column) => column.attribute === sort.attribute)?.label ?? sort.attribute;
 	return (
@@ -212,15 +212,13 @@ export function PagedTable(
 					)}
 					{description.isLoadingError && (
 						<p>
-							Sorting isn't available, because Studio couldn't read how this table is indexed.{' '}
-							{describeReadError(description.error)}
+							Studio couldn't read this table's columns, so it can't sort by them, and a search may match a date by its
+							stored number instead of the date shown. {describeReadError(description.error)}
 						</p>
 					)}
 					<div role="status" className="grid gap-1">
-						{search && (rows.isLoading || rows.isPlaceholderData) && (
-							<p>Reading every record to find “{search.text}”…</p>
-						)}
-						{search && rows.data && !rows.isPlaceholderData && (
+						{search && rows.isFetching && <p>Reading every record to find “{search.text}”…</p>}
+						{search && rows.data && !rows.isFetching && (
 							<p>
 								Showing records that contain “{search.text}”.
 								{section.refreshSeconds !== undefined
@@ -244,10 +242,17 @@ export function PagedTable(
 						retrying={rows.isFetching}
 						onRetry={() => rows.refetch()}
 					/>
-					{/* The pager and the headers go with the rows, so this is the way back from a page or a sort that fails. */}
-					{!rows.data && (pageIndex > 0 || sort.attribute !== primaryKey || sort.descending) && (
+					{/* The pager and the headers go with the rows, so this is the way back from a choice of theirs that fails. */}
+					{!rows.data && !isFirstView && (
 						<p className="pt-2 text-xs text-muted-foreground">
-							<TextButton onClick={() => applySort(keyOrder)}>Go back to the first page</TextButton>
+							<TextButton
+								onClick={() => {
+									applySort(keyOrder);
+									setPageSize(PAGE_SIZE_OPTIONS[0]);
+								}}
+							>
+								Go back to the first {PAGE_SIZE_OPTIONS[0]} rows
+							</TextButton>
 						</p>
 					)}
 				</div>

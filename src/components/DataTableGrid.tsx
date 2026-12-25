@@ -7,7 +7,6 @@ import { flexRender, type RowData } from '@tanstack/react-table';
 interface DataTableGridProps<TData extends RowData> {
 	table: StudioTable<TData>;
 	isFetching?: boolean;
-	/** The rows are the last page's, kept on screen while the one asked for loads, so they are dimmed and can't be opened. */
 	isStale?: boolean;
 	onRowClick?: (row: Row<TData>) => void;
 	onColumnClick?: (accessorKey: string, isAscending: boolean) => void;

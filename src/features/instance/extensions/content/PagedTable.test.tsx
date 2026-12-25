@@ -216,7 +216,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		expect(queryClient.getQueryState(['test', 'extension-table-attributes', 'redirects', 'Rule'])?.status).toBe(
 			'error',
 		);
-		expect(screen.queryByText(/Sorting isn't available/)).toBeNull();
+		expect(screen.queryByText(/couldn't read this table's columns/)).toBeNull();
 		expect(screen.getByRole('button', { name: 'From' })).toBeTruthy();
 	});
 
@@ -329,7 +329,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await nextPage();
 		expect(await screen.findByRole('alert')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
-		fireEvent.click(screen.getByRole('button', { name: 'Go back to the first page' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Go back to the first 20 rows' }));
 		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
 	});
 
@@ -344,6 +344,55 @@ describe('a table section with more rows than Studio loads whole', () => {
 		expect(await screen.findByText('every/by-source-up/page-1')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'From' }));
 		expect(await screen.findByText('every/by-source-down/page-1')).toBeTruthy();
+	});
+
+	it("never shows the last order's rows under a new one", async () => {
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (request.sort.attribute === 'source') {
+					await new Promise(() => {});
+				}
+				return pageOf(request);
+			}),
+		}));
+		await readySearchBox();
+		await screen.findByText('every/by-id-up/page-1');
+		fireEvent.click(screen.getByRole('button', { name: 'From' }));
+		await waitFor(() => expect(screen.queryByText('every/by-id-up/page-1')).toBeNull());
+	});
+
+	it('offers the way back from a page size that fails', async () => {
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (request.pageSize !== 20) {
+					throw refusal({ unauthorized_access: ['refused'] });
+				}
+				return pageOf(request);
+			}),
+		}));
+		await screen.findByText('every/by-id-up/page-1');
+		fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+		fireEvent.keyDown(screen.getAllByRole('option').at(-1)!, { key: 'Enter' });
+		expect(await screen.findByRole('alert')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Go back to the first 20 rows' }));
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+	});
+
+	it('searches again on Enter once a late description changes which columns it looks in', async () => {
+		const describeAttributes = vi.fn(async () => attributes);
+		describeAttributes.mockRejectedValueOnce(refusal({ unauthorized_access: ['refused'] }));
+		const dataSource = renderTable(largeTable({ describeAttributes }));
+		await search('Summer');
+		await screen.findByText('Summer/by-id-up/page-1');
+		const searched = () =>
+			(requests(dataSource).filter(searchedText).at(-1)!.conditions as [SearchGroup])[0].conditions
+				.map((condition) => (condition as SearchCondition).search_attribute);
+		expect(searched()).toEqual(['id', 'source', 'target', 'created']);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await screen.findByText(/doesn't look in Created/);
+		await search('Summer');
+		await waitFor(() => expect(searched()).toEqual(['id', 'source', 'target']));
 	});
 
 	it("says a sort leaves out records without that value, and offers the order that doesn't", async () => {
@@ -405,6 +454,8 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(dataSource.update).toHaveBeenCalledTimes(1);
 		expect(scans).toBe(2);
+		expect(screen.getByText('Reading every record to find “Summer”…')).toBeTruthy();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
 	});
 });
 
@@ -452,7 +503,8 @@ describe("a table section the viewer's role can't fully read", () => {
 				throw refusal({ unauthorized_access: ["Operation 'describe_table' is not permitted"] });
 			}),
 		}));
-		expect(await screen.findByText(/Sorting isn't available/)).toBeTruthy();
+		expect(await screen.findByText(/so it can't sort by them, and a search may match a date by its stored/))
+			.toBeTruthy();
 		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Key' })).toBeNull();
 		await search('Summer');

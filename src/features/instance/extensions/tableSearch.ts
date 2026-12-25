@@ -30,13 +30,13 @@ function isSearchable(attribute: InstanceAttribute | undefined): boolean {
 	return type === undefined || SEARCHABLE_TYPES.has(type);
 }
 
-/** Formats that draw a stored value as something other than its text, whatever its type. */
+/** `contains` can't find what these show, whatever type is stored: a local date, and a tick or a dash. */
 const UNSEARCHABLE_FORMATS: ReadonlySet<ExtensionColumn['format']> = new Set(['boolean', 'datetime']);
 
 /**
  * Which of a section's columns a search on the server looks in, and the labels of those it doesn't. Harper
  * refuses a whole search naming an attribute it doesn't know, so an undescribed one is left out. Without a
- * description at all only a column's format can rule it out, and Harper's refusal says what it couldn't search.
+ * description at all only a column's format can rule it out, so a date without one is matched as stored.
  */
 export function searchedColumns(
 	columns: readonly ExtensionColumn[],
@@ -52,7 +52,7 @@ export function searchedColumns(
 	};
 }
 
-/** Records holding `text` in any of `attributes`. Harper refuses an `or` of a single condition. */
+/** Harper refuses an `or` of a single condition. */
 export function containsAnywhere(attributes: readonly string[], text: string): SearchFilter[] {
 	const conditions = attributes.map((attribute): SearchCondition => ({
 		search_attribute: attribute,
