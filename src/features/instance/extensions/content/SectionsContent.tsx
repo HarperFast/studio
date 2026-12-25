@@ -69,6 +69,7 @@ import {
 } from '@/features/instance/extensions/operationData';
 import { axisTickFormatter } from '@/features/instance/status/analytics/lib/time';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { triggerBlobDownload } from '@/lib/download';
 import type { ValueFormatter } from '@/lib/formatValue';
@@ -344,7 +345,7 @@ function reportWriteFailure(failure: unknown, { inline, failed, partly, unconfir
 	unconfirmed: string;
 	refresh: () => Promise<unknown>;
 }) {
-	console.error(failure);
+	reportUnlessOffline(failure);
 	const unknown = isUnansweredWrite(failure) || failure instanceof UnconfirmedWriteError;
 	const partial = failure instanceof PartialWriteError;
 	if (unknown || partial) {

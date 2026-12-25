@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { getInstanceClient } from '@/config/getInstanceClient';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { ReplicationFailedError } from '@/integrations/api/replication';
 import { UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { emitToListeners } from '@/lib/events/listener';
@@ -41,6 +42,10 @@ describe('describeToolError', () => {
 		expect(describeToolError(new Error('Component my-app already exists'))).toBe(
 			'Error: Component my-app already exists',
 		);
+	});
+
+	it('says a write tried offline is offline, without an error’s name', () => {
+		expect(describeToolError(new OfflineError(undefined))).toBe(OFFLINE_MESSAGE);
 	});
 });
 

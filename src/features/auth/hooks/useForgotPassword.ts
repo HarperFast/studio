@@ -1,6 +1,6 @@
 import { apiClient } from '@/config/apiClient';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation } from '@tanstack/react-query';
-import { failFastOffline, reportAuthFailure } from '../failFastOffline';
 import { isCaptchaVerificationError } from '../isCaptchaVerificationError';
 import { clearCaptchaFailures } from './useCaptchaChallenge';
 
@@ -32,7 +32,7 @@ export async function onResetPasswordSubmit(
 
 export function useForgotPasswordMutation() {
 	return useMutation<ForgotPasswordResponse, Error, ForgotPasswordCredential>({
-		...failFastOffline(onResetPasswordSubmit),
+		mutationFn: onResetPasswordSubmit,
 		meta: { skipGlobalErrorToast: true },
 		onSuccess: () => clearCaptchaFailures(),
 		// At mutation level, not in the caller's `mutate` callback: React Query skips those when
@@ -42,7 +42,7 @@ export function useForgotPasswordMutation() {
 		onError: (error) => {
 			if (!isCaptchaVerificationError(error)) {
 				clearCaptchaFailures(error);
-				reportAuthFailure(error);
+				reportUnlessOffline(error);
 			}
 		},
 	});

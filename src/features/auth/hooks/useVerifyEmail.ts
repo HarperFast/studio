@@ -1,8 +1,9 @@
 import { apiClient } from '@/config/apiClient';
+import { OfflineError, reportUnlessOffline } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { errorHandler } from '@/react-query/queryClient';
 import { useMutation } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { failFastOffline, OfflineSubmitError, reportAuthFailure, toastsAuthFailures } from '../failFastOffline';
 
 /**
  * A verification proves the mailbox; central-manager also wants proof that its sender chose the account's
@@ -72,23 +73,17 @@ function isVerifyEmailUnavailable(error: unknown): boolean {
  * `already_verified`, so the page offers Try again with the same link instead of the new-link form.
  */
 function isVerifyEmailUnconfirmed(error: unknown): boolean {
-	return error instanceof OfflineSubmitError || isUnansweredWrite(error);
+	return error instanceof OfflineError || isUnansweredWrite(error);
 }
 
 function useVerifyEmailMutation() {
 	return useMutation<VerifyEmailResponse, Error, VerifyEmailRequest>({
-		...failFastOffline(onVerifyEmailSubmit),
-		...toastsAuthFailures,
+		mutationFn: onVerifyEmailSubmit,
 		retry: (failureCount, error) => failureCount < UNAVAILABLE_RETRIES && isVerifyEmailUnavailable(error),
 		retryDelay: (failureCount) => Math.min(UNAVAILABLE_RETRY_BASE_MS * 2 ** failureCount, UNAVAILABLE_RETRY_MAX_MS),
-		// The page explains these itself and offers Try again, so a toast would say it twice.
-		onError: (error) => {
-			if (isVerifyEmailUnconfirmed(error)) {
-				reportAuthFailure(error);
-				return;
-			}
-			toastsAuthFailures.onError(error);
-		},
+		// The page explains an unconfirmed one itself and offers Try again, so a toast would say it twice.
+		meta: { skipGlobalErrorToast: true },
+		onError: (error) => (isVerifyEmailUnconfirmed(error) ? reportUnlessOffline(error) : errorHandler(error)),
 	});
 }
 

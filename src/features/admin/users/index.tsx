@@ -8,6 +8,7 @@ import {
 	normalizeEmail,
 	userDetailsQueryKey,
 } from '@/features/admin/users/userAdminApi';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { detectEntityId } from '@/lib/string/entityId';
 import { describeError } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
@@ -60,7 +61,7 @@ export function UsersAdminLayout() {
 		try {
 			result = (await findUserIdByEmail(input)) ?? { state: 'notFound', email: normalizeEmail(input) };
 		} catch (error) {
-			if (!(error instanceof DuplicateAccountError)) { console.error(error); }
+			if (!(error instanceof DuplicateAccountError)) { reportUnlessOffline(error); }
 			result = { state: 'failed', message: describeError(error).message };
 		}
 		if (thisLookup !== latestLookup.current) {

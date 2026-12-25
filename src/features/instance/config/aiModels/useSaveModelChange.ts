@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { ModelChange, ModelSaveError, saveModelChange } from './saveModelChange';
@@ -24,9 +25,9 @@ export function useSaveModelChange() {
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {
 			if (!(error instanceof ModelSaveError)) {
-				console.error(error);
+				reportUnlessOffline(error);
 			} else if (error.cause !== undefined && !(error.cause instanceof ModelSaveError)) {
-				console.error(error.cause);
+				reportUnlessOffline(error.cause);
 			}
 		},
 		// On failure too: a save that stopped part-way has still changed what some instances hold.

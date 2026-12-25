@@ -1,3 +1,4 @@
+import { OfflineError } from '@/integrations/api/offlineError';
 import { ReplicationFailedError } from '@/integrations/api/replication';
 import { isUnansweredWrite, UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { describeError } from '@/react-query/queryClient';
@@ -15,7 +16,7 @@ export function describeToolError(err: unknown): string {
 	if (err instanceof ReplicationFailedError) {
 		return `${err.message}\n${REPLICATION_FAILED_ADVICE}`;
 	}
-	return String(err);
+	return err instanceof OfflineError ? err.message : String(err);
 }
 
 /** A loading toast never dismisses itself, so a failed tool must replace its progress toast. */

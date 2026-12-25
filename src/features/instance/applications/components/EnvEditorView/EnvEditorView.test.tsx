@@ -5,6 +5,8 @@ import { authStore } from '@/features/auth/store/authStore';
 import { discardEditorFileContentIfSaved } from '@/features/instance/applications/context/editorFileContent';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
+import { OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions } from '@/react-query/queryClient';
 import { FakeLockManager } from '@/test/fakeWebLocks';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -97,7 +99,7 @@ function mockOperations({ fileResponse }: { fileResponse: Record<string, unknown
 }
 
 function renderView() {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const queryClient = new QueryClient({ defaultOptions: { ...defaultOptions, queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={queryClient}>
 			<EnvEditorView />
@@ -390,30 +392,25 @@ describe('EnvEditorView (protected mode — Harper >= 5.2 masks values)', () => 
 		] as const;
 
 		it.each(keyWrites)(
-			'holds no lock for %s while it waits offline, and sends nothing once back online after a sign-out',
+			'fails %s at once offline, holds no lock after it, and sends it no second time once back online',
 			async (operation, write) => {
 				mockProtected();
 				const queryClient = renderView();
 				await screen.findByText('API_KEY');
-				const paused = () => queryClient.getMutationCache().getAll().map(mutation => mutation.state.isPaused);
+				const errors = () => queryClient.getMutationCache().getAll().map(mutation => mutation.state.error);
+				post.mockRejectedValue(new OfflineError(undefined));
 				onlineManager.setOnline(false);
-				const signOuts = vi.spyOn(authStore, 'getSignOutGeneration');
 				try {
 					await write();
-					await waitFor(() => expect(paused()).toEqual([true]));
-
-					expect((await navigator.locks.query()).held).toEqual([]);
-					expect(operationCalls(operation)).toHaveLength(0);
-					signOuts.mockReturnValue(-1);
-					onlineManager.setOnline(true);
-
-					await waitFor(() => expect(paused()).toEqual([false]));
+					await waitFor(() => expect(errors()).toEqual([expect.any(OfflineError)]));
 					await waitFor(async () => expect((await navigator.locks.query()).held).toEqual([]));
-					expect(operationCalls(operation)).toHaveLength(0);
 				} finally {
+					mockProtected();
 					onlineManager.setOnline(true);
-					signOuts.mockRestore();
 				}
+
+				await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+				expect(operationCalls(operation)).toHaveLength(1);
 			},
 		);
 
@@ -431,6 +428,28 @@ describe('EnvEditorView (protected mode — Harper >= 5.2 masks values)', () => 
 			expect(operationCalls(operation)).toHaveLength(0);
 			endRename();
 			await waitFor(() => expect(operationCalls(operation)).toHaveLength(1));
+		});
+
+		it.each(keyWrites)('sends no %s that waited for the file past a sign-out', async (operation, write) => {
+			mockProtected();
+			const queryClient = renderView();
+			await screen.findByText('API_KEY');
+			const endRename = (await startRename(new QueryClient(), 'test-instance', {
+				paths: ['myapp/.env', 'myapp/.env.local'],
+			}))!;
+			await write();
+			await waitFor(async () => expect((await navigator.locks.query()).pending).toHaveLength(1));
+			const signOuts = vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+			try {
+				endRename();
+				await waitFor(() =>
+					expect(queryClient.getMutationCache().getAll().map(mutation => mutation.state.status)).toEqual(['error'])
+				);
+			} finally {
+				signOuts.mockRestore();
+			}
+
+			expect(operationCalls(operation)).toHaveLength(0);
 		});
 	});
 });

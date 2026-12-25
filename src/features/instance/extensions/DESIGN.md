@@ -324,7 +324,8 @@ per cluster and one `storage` listener per page), which is forgotten when they d
 
 Setup never sends a deploy twice by itself, nor beside one still running (applications/DESIGN.md, "A live
 deploy is sent once"). `presetDeployMarks`, in this browser's storage, marks each deploy `unconfirmed`
-before sending it. Only a 4xx proves Harper never started it and clears the mark; no verdict keeps it,
+before sending it. Only a 4xx, or an `OfflineError`, means Harper never started it and puts back the
+mark it found, if any; no verdict keeps it,
 and any other failure marks it `partial`. A missing component goes out again on Retry when `partial`,
 and under `unconfirmed` only on "Install again", which marks it `partial`. A listed one (on a single
 instance, only a marked one) is decided by its latest `hdb_deployment` record. A `rolling_out` one's

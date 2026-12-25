@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { MAX_RESPONSE_BYTES, sendOperation } from '@/features/instance/operations/sendOperation';
+import { OFFLINE_MESSAGE } from '@/integrations/api/offlineError';
+import { onlineManager } from '@tanstack/react-query';
 import { AxiosError, type AxiosProgressEvent, CanceledError, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -152,6 +154,26 @@ describe('sendOperation', () => {
 		const result = await sendOperation(client, '{"operation":"restart"}');
 
 		expect(result).toMatchObject({ kind: 'failed', message: 'timeout of 60000ms exceeded', mayHaveRun: true });
+	});
+
+	it.each([
+		['tried with no connection is offline', false, { message: OFFLINE_MESSAGE, offline: true }],
+		['whose connection dropped after it went may have run', true, {
+			message: 'Network Error',
+			mayHaveRun: true,
+			offline: false,
+		}],
+	])('says a write %s', async (_case, connectedWhenSent, expected) => {
+		onlineManager.setOnline(connectedWhenSent);
+		const client = clientServing(async (config) => {
+			onlineManager.setOnline(false);
+			throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
+		});
+		try {
+			expect(await sendOperation(client, '{"operation":"insert"}')).toMatchObject({ kind: 'failed', ...expected });
+		} finally {
+			onlineManager.setOnline(true);
+		}
 	});
 
 	describe('while the instance is tracked as restarting', () => {

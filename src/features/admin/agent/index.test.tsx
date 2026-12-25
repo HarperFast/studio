@@ -30,6 +30,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import { monthLabel } from '@/features/admin/agent/components/SpendAndWatches';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { AgentAdminIndex } from './index';
 
@@ -624,6 +625,34 @@ describe('AgentAdminIndex — review regressions', () => {
 		// Settled either way: a refusal toasts, an overwrite PATCHes.
 		await waitFor(() => expect(toastError.mock.calls.length + patch.mock.calls.length).toBeGreaterThanOrEqual(3));
 		expect(patch).toHaveBeenCalledTimes(1);
+	});
+
+	it('after a save tried offline, refuses to overwrite another admin who saved the same value', async () => {
+		const client = renderPage();
+		openTab('Settings');
+		const form = await screen.findByRole('form', { name: 'Agent settings' });
+		const budget = () => within(form).getByLabelText('AGENT_RUN_BUDGET_USD');
+		const online = get.getMockImplementation()!;
+		get.mockImplementation(async (url: string) => {
+			if (url === '/Admin/Configuration/AGENT_RUN_BUDGET_USD') { throw new OfflineError(undefined); }
+			return online(url);
+		});
+		fireEvent.change(budget(), { target: { value: '2' } });
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(within(form).getByRole('button', { name: 'Save 1 change' })).toBeTruthy());
+		get.mockImplementation(online);
+
+		stored.AGENT_RUN_BUDGET_USD = 2;
+		settingsRows = SETTINGS.map((row) => (row.name === 'AGENT_RUN_BUDGET_USD' ? { ...row, value: 2 } : row));
+		await act(() => client.refetchQueries({ queryKey: ['fabric-admin', 'configuration'] }));
+		fireEvent.change(budget(), { target: { value: '3' } });
+		// Nothing was sent, so 2 is someone else's change, not that save landing.
+		expect(within(form).getByText(/Changed by someone else since you started editing/)).toBeTruthy();
+		fireEvent.click(within(form).getByRole('button', { name: 'Save 1 change' }));
+		// Settled either way: a refusal toasts, an overwrite PATCHes.
+		await waitFor(() => expect(toastError.mock.calls.length + patch.mock.calls.length).toBe(2));
+		expect(patch).not.toHaveBeenCalled();
 	});
 
 	it('remembers an unanswered save that landed across a later save of another key', async () => {

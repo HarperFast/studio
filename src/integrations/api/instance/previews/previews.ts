@@ -7,6 +7,7 @@ import { InstanceClientConfig, InstanceClientIdConfig } from '@/config/instanceC
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { APIDirectoryEntry, PreviewMetadata } from '@/integrations/api/instance/applications/getComponents';
 import { OidcTrustPolicy } from '@/integrations/api/instance/oidcTrust/oidcTrust';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { ReplicatedResponse } from '@/integrations/api/replication';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { queryOptions, useMutation } from '@tanstack/react-query';
@@ -121,14 +122,14 @@ export interface EnablePreviewsResponse extends PreviewPolicy {
 
 /**
  * Each of these panels renders its failure beside what failed, so the global toast would repeat it. A 4xx is Harper's
- * answer to this request, such as enable's 409; anything else still has to reach RUM, which only `console.error` does.
+ * answer to this request, such as enable's 409; anything else still has to reach RUM.
  */
 const panelMutationOptions = {
 	meta: { skipGlobalErrorToast: true },
 	onError: (error: unknown) => {
 		const status = isAxiosError(error) ? error.response?.status : undefined;
 		if (!status || status >= 500) {
-			console.error(error);
+			reportUnlessOffline(error);
 		}
 	},
 };

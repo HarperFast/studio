@@ -81,7 +81,8 @@ export function EditUserModal({
 		const options = getOrganizationRolesQueryOptions(organizationId);
 		// fetchQuery would join a poll already in flight, which may have read the user before they accepted.
 		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
-		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+		// Not held while offline, or the roles below would be removed whenever the connection came back.
+		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0, networkMode: 'always' });
 		const member = collectOrgUsers(roles).find((user) => user.id === data.id);
 		return member?.status === 'PENDING' ? member.roles : [];
 	}, [queryClient, organizationId, data.id]);

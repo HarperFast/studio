@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { OfflineError } from '@/integrations/api/offlineError';
 import { onlineManager } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { AxiosError } from 'axios';
@@ -23,7 +24,6 @@ vi.mock('@/lib/recaptcha/recaptchaScript', () => ({
 	},
 }));
 
-import { OfflineSubmitError } from '../failFastOffline';
 import {
 	CAPTCHA_TOKEN_LIFETIME_MS,
 	CHALLENGE_EXPIRED,
@@ -113,9 +113,9 @@ describe('useCaptchaChallenge', () => {
 		const { result } = renderHook(() => useCaptchaChallenge('forgot_password'));
 
 		failWith(result, captchaRejection);
-		failWith(result, new OfflineSubmitError(new Error('Network Error')));
+		failWith(result, new OfflineError(new Error('Network Error')));
 		expect(result.current.supportSuggested).toBe(false);
-		clearCaptchaFailures(new OfflineSubmitError(new Error('Network Error')));
+		clearCaptchaFailures(new OfflineError(new Error('Network Error')));
 		failWith(result, captchaRejection);
 
 		expect(result.current.supportSuggested).toBe(true);

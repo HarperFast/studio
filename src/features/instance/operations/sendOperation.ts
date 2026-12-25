@@ -1,4 +1,5 @@
 import { formatResponseBody } from '@/features/instance/apis/explorer/request';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { errorText } from '@/lib/errorText';
 import { RESTARTING_ERROR_CODE } from '@/lib/restart/restartGate';
 import { type AxiosInstance, isAxiosError } from 'axios';
@@ -13,7 +14,7 @@ export const MAX_RESPONSE_BYTES = 5_000_000;
 export type OperationResult =
 	| { kind: 'response'; status: number; statusText: string; durationMs: number; body: string }
 	| { kind: 'too-large'; durationMs: number }
-	| { kind: 'failed'; durationMs: number; message: string; mayHaveRun: boolean };
+	| { kind: 'failed'; durationMs: number; message: string; mayHaveRun: boolean; offline?: boolean };
 
 /**
  * Send one operations-API body and describe what came back. Never throws: every failure becomes a
@@ -109,11 +110,16 @@ function bodyText(data: unknown): string {
 /**
  * Whether an unanswered request may still have been applied is what decides if resending is safe.
  * Only Studio's own gates refuse before sending: the restart gate, and a client cancelling a request
- * whose connection changed under it.
+ * whose connection changed under it. One tried offline very likely never left, but the browser can be wrong about that,
+ * so the page only repeats that it's offline.
  */
-function describeFailure(error: unknown): { message: string; mayHaveRun: boolean } {
+function describeFailure(error: unknown): { message: string; mayHaveRun: boolean; offline?: boolean } {
 	if (isAxiosError(error) && (error.code === RESTARTING_ERROR_CODE || error.code === 'ERR_CANCELED')) {
 		return { message: errorText(error) ?? 'The request was cancelled before it was sent.', mayHaveRun: false };
 	}
-	return { message: errorText(error) ?? 'The request failed before Harper answered.', mayHaveRun: true };
+	return {
+		message: errorText(error) ?? 'The request failed before Harper answered.',
+		mayHaveRun: true,
+		offline: error instanceof OfflineError,
+	};
 }

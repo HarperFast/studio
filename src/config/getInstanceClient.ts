@@ -1,6 +1,7 @@
 import { apiClient } from '@/config/apiClient';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { registerConnectionGeneration } from '@/integrations/api/connectionGeneration';
+import { installOfflineErrors } from '@/integrations/api/offlineError';
 import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { curryRecoverExpiredOperationToken } from '@/integrations/api/retryExpiredOperationToken';
 import { curryRetryGatewayErrors } from '@/integrations/api/retryGatewayErrors';
@@ -81,6 +82,7 @@ export function getInstanceClient(
 		},
 		baseURL,
 	});
+	installOfflineErrors(client);
 	// The Bearer comes from the store on every send, not from the header baked in at construction: a
 	// client outlives its token, so one refresh has to advance every client the page holds. A retry is
 	// not a new send — `curryRetryGatewayErrors` sleeps up to 20s, long enough to reconnect as someone

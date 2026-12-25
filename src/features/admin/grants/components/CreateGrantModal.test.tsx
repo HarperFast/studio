@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { grantsQueryKey } from '@/features/admin/grants/queries/getGrants';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { QueryClient } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -425,6 +426,20 @@ describe('CreateGrantModal', () => {
 		expect(toastError).toHaveBeenCalledWith('Could not create the grant', {
 			description: "expiryPolicy: a comped grant with no endsAt must use 'none'",
 		});
+	});
+
+	it('says it is offline and keeps the filled form, instead of closing over a grant it could not confirm', async () => {
+		createFailure = new OfflineError(undefined);
+		await mount();
+		await pick('Organization', /org-1/);
+		await fillCompedScope();
+		fireEvent.change(reasonBox(), { target: { value: 'conference comp' } });
+		await act(() => null);
+		fireEvent.click(submit());
+		await act(() => null);
+		expect(toastError).toHaveBeenCalledWith('Could not create the grant', { description: OFFLINE_MESSAGE });
+		expect(onOpenChange).not.toHaveBeenCalled();
+		expect((reasonBox() as HTMLTextAreaElement).value).toBe('conference comp');
 	});
 
 	// The batch may have been minted before the reply was lost: the same filled form behind a

@@ -40,6 +40,7 @@ import { getOrganizationDomainsQueryOptions } from '@/features/organization/quer
 import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
 import { SchemaOrganizationDomain } from '@/integrations/api/api.patch';
+import { OFFLINE_ADVICE, OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
 import { describeUnansweredWrites, isUnansweredWrite, OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
 import { pluralize } from '@/lib/pluralize';
 import { describeError } from '@/react-query/queryClient';
@@ -239,6 +240,7 @@ export function DomainsManagement() {
 		let checked = 0;
 		let failed = 0;
 		let unanswered = 0;
+		let offline = false;
 		for (const pendingDomain of pendingDomains) {
 			try {
 				toast.loading(message, {
@@ -247,6 +249,10 @@ export function DomainsManagement() {
 				});
 				await validateDomainInOrganization(pendingDomain.id);
 			} catch (error) {
+				if (error instanceof OfflineError) {
+					offline = true;
+					break;
+				}
 				if (isUnansweredWrite(error)) {
 					unanswered += 1;
 				} else {
@@ -255,11 +261,22 @@ export function DomainsManagement() {
 			}
 		}
 		if (unanswered > 0) {
-			await refetch();
+			// Not awaited: a connection that dropped mid-check would hold this message until it came back.
+			void refetch();
 			toast.error(OUTCOME_UNKNOWN_TITLE, {
 				description: [
 					describeUnansweredWrites(unanswered),
 					failed > 0 && `${pluralize(failed, 'other domain', 'other domains')} failed to validate.`,
+					offline && 'You went offline, so the rest weren’t checked.',
+				].filter(Boolean).join(' '),
+				id,
+			});
+		} else if (offline) {
+			void refetch();
+			toast.error(OFFLINE_TITLE, {
+				description: [
+					OFFLINE_ADVICE,
+					failed > 0 && `Before that, ${pluralize(failed, 'domain', 'domains')} failed to validate.`,
 				].filter(Boolean).join(' '),
 				id,
 			});

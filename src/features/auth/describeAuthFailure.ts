@@ -1,7 +1,7 @@
+import { OfflineError } from '@/integrations/api/offlineError';
 import { NO_RESPONSE_CODES } from '@/integrations/api/unansweredWrite';
 import { describeError } from '@/react-query/queryClient';
 import { AxiosError } from 'axios';
-import { OFFLINE_MESSAGE, OfflineSubmitError } from './failFastOffline';
 
 export const SERVER_UNAVAILABLE_MESSAGE =
 	"The server is temporarily unavailable. It isn't a problem with the details you entered — please try again in a moment.";
@@ -39,8 +39,8 @@ const OUTCOME_UNKNOWN_STATUSES: ReadonlySet<number> = new Set([502, 504]);
  */
 export function describeRetryableAuthFailure(rawErr: unknown, outcomeUnknownRecovery: string): string | undefined {
 	// Ahead of the `ERR_NETWORK` hedge below: what to check here is the person's own connection.
-	if (rawErr instanceof OfflineSubmitError) {
-		return OFFLINE_MESSAGE;
+	if (rawErr instanceof OfflineError) {
+		return rawErr.message;
 	}
 	const outcomeUnknown = `${OUTCOME_UNKNOWN_MESSAGE} ${outcomeUnknownRecovery}`;
 	const axiosErr = rawErr as AxiosError;

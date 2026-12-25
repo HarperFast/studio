@@ -62,7 +62,7 @@ deploy-action is pinned by commit, as create-harper pins it. The Previews panel'
 
 Setup is several writes, so a failure says what was created before it stopped, and a rerun finishes it. Refusals and
 4xx are expected answers, so they skip the global toast and RUM. A 5xx or no answer still reaches RUM through
-`console.error` at mutation level (`AGENTS.md`, "Dropping `errorHandler` from an `onError` also drops the RUM report").
+`reportUnlessOffline` at mutation level (`AGENTS.md`, "Dropping `errorHandler` from an `onError` also drops the RUM report").
 The user's password is 32 random bytes that are never shown; nothing signs in with it.
 
 ## Where GitHub can't reach, it warns and the CLI tab deploys from the laptop

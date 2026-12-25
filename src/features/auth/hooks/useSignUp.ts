@@ -1,7 +1,7 @@
 import { apiClient } from '@/config/apiClient';
 import { SchemaUser } from '@/integrations/api/api.gen';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation } from '@tanstack/react-query';
-import { failFastOffline, reportAuthFailure } from '../failFastOffline';
 import { isCaptchaVerificationError } from '../isCaptchaVerificationError';
 import { SIGN_UP_BROWSER_PROOF_HEADER, storeSignUpBrowserProof } from '../signUpBrowserProof';
 import { clearCaptchaFailures } from './useCaptchaChallenge';
@@ -35,7 +35,7 @@ export async function onSignUpSubmit({ captchaToken, flow, ...signUpCredentials 
 
 export function useSignUpMutation() {
 	return useMutation<SchemaUser, Error, SignUpCredentials>({
-		...failFastOffline(onSignUpSubmit),
+		mutationFn: onSignUpSubmit,
 		// The sign-up form renders the failure inline, beside the inputs, instead of in a toast
 		// that fades away from them, so suppress the default global error toast for this
 		// mutation (see `SignUp`'s `onError`).
@@ -48,7 +48,7 @@ export function useSignUpMutation() {
 		onError: (error) => {
 			if (!isCaptchaVerificationError(error)) {
 				clearCaptchaFailures(error);
-				reportAuthFailure(error);
+				reportUnlessOffline(error);
 			}
 		},
 	});

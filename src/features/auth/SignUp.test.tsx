@@ -52,14 +52,14 @@ import { toast } from 'sonner';
 // The app's own mutation-error routing, not a copy of it: whether the form's failure also
 // reaches the global toast is part of what's under test, so restating that rule here would let
 // these tests pass even if `skipGlobalErrorToast` stopped being honored.
-import { mutationErrorHandler } from '@/react-query/queryClient';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
 import {
 	OUTCOME_UNKNOWN_MESSAGE,
 	SERVER_ERROR_MESSAGE,
 	SERVER_UNAVAILABLE_MESSAGE,
 	TOO_MANY_ATTEMPTS_MESSAGE,
 } from './describeAuthFailure';
-import { OFFLINE_MESSAGE } from './failFastOffline';
 import { CHALLENGE_FAILED, clearCaptchaFailures, useCaptchaChallenge } from './hooks/useCaptchaChallenge';
 import { keepSignInRedirect, readSignInRedirect } from './pendingSignInRedirect';
 import { SignUp } from './SignUp';
@@ -101,7 +101,7 @@ function submit() {
 beforeEach(() => {
 	queryClient = new QueryClient({
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-		defaultOptions: { mutations: { retry: false } },
+		defaultOptions,
 	});
 	captchaState.configured = true;
 	captchaState.token = undefined;
@@ -554,7 +554,9 @@ describe('SignUp — offline', () => {
 		captchaState.token = 'human-token';
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.spyOn(console, 'debug').mockImplementation(() => {});
-		post.mockRejectedValue({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError);
+		post.mockRejectedValue(
+			new OfflineError({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError),
+		);
 		onlineManager.setOnline(false);
 
 		renderSignUp();
@@ -582,7 +584,9 @@ describe('SignUp — offline', () => {
 		await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(CHALLENGE_FAILED));
 
 		onlineManager.setOnline(false);
-		post.mockRejectedValueOnce({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError);
+		post.mockRejectedValueOnce(
+			new OfflineError({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError),
+		);
 		submit();
 		await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(OFFLINE_MESSAGE));
 

@@ -939,23 +939,49 @@ the `calc()` (the container height drops to `auto`). Multiple code-review models
 as invalid CSS and suggest the `var()` form; don't take the bait. Verify by measuring, not by reading:
 the container computes to exactly `innerHeight − 128px` when the function resolved.
 
+## A save made offline fails at once, and reads wait
+
+React Query's own default **pauses** a mutation while `onlineManager` reports offline and sends it on
+reconnect, however long after the click. The shared `queryClient` sets mutations to
+`networkMode: 'always'` instead (#1933); a test's own `QueryClient` needs `defaultOptions` from the same
+file to match. Queries keep the default and wait for the connection.
+
+- **The browser's report never blocks a request; it only explains a failure.** It can be wrong both ways.
+  [`installOfflineErrors`](src/integrations/api/offlineError.ts), on both axios clients, turns an
+  `ERR_NETWORK` into an `OfflineError` only when the request was sent while offline, the browser still says so,
+  and the host isn't loopback. A request already on its way when the connection dropped stays an unknown
+  outcome (`isUnansweredWrite`). Send with `fetchOrOfflineError` where a write uses `fetch`.
+- `OfflineError` isn't an `AxiosError`, and its `message` is written for the person. Code that rewords failures
+  as "couldn't confirm" or "refused" has to let it through. No copy may say nothing was saved: a save of several
+  requests can lose the connection between two of them.
+- Report a failure you show yourself with `reportUnlessOffline`, not `console.error` (next section).
+- **A save must not await a query's read**, by `ensureQueryData` or `fetchQuery`: offline it joins the paused read
+  and the write goes out on reconnect after all. Send the read itself, as `currentSecretsPublicKey` does,
+  or cancel the query and fetch it with `networkMode: 'always'`, which stays on the query until a mounted reader
+  next sets its options.
+- **Sign Out is the one mutation that waits** (`networkMode: 'online'` in
+  [`useLogoutMutation`](src/features/auth/hooks/useLogout.ts)). It forgets every sign-in before telling the servers, so
+  run offline it would leave sessions open that Studio can no longer end. Any other mutation that clears
+  sign-ins or saved state before its request needs the same.
+- Local Studio opened on Harper's own computer is never offline
+  ([`installLocalStudioOnline`](src/lib/installLocalStudioOnline.ts)).
+
 ## Dropping `errorHandler` from an `onError` also drops the RUM report
 
 The Datadog RUM SDK instruments `console.error` and reports each call as an error with
 `error.source: "console"` — no `datadogLogs` init involved, and we have none. `errorHandler`
-([`src/react-query/queryClient.ts`](src/react-query/queryClient.ts)) opens with `console.error(rawErr)`,
-so a handled query/mutation rejection reaches RUM today purely as a side effect of showing its toast
+([`src/react-query/queryClient.ts`](src/react-query/queryClient.ts)) opens with a `console.error`
+(`reportUnlessOffline`), so a handled query/mutation rejection reaches RUM today purely as a side effect of showing its toast
 — subject to [`shouldKeepEvent`](src/integrations/datadog/shouldKeepEvent.ts), which then drops
 timeouts, 401s and third-party stacks in `beforeSend`. Reaching RUM is not the same as reaching
 Error Tracking.
 
 That matters when replacing a toast with inline form copy: drop the `errorHandler` call and the
-failure silently stops being reported. The auth forms that render their own failure keep an explicit `console.error(error)`
-(`reportAuthFailure`, which logs an offline failure with `console.debug` instead) for exactly this
-reason — **at mutation level, in the `useMutation({ onError })`, not in the caller's `mutate(…, {
-onError })` callback**. React Query skips the latter when the component unmounted mid-flight, which
-is precisely when someone gave up on a slow sign-in and navigated away. All three auth forms
-(sign-in, sign-up, forgot-password) report this way. Exclude control flow and expected answers
+failure silently stops being reported. The auth forms that render their own failure keep an explicit report
+(`reportUnlessOffline`, above) for exactly this reason — **at mutation level, in the
+`useMutation({ onError })`, not in the caller's `mutate(…, { onError })` callback**. React Query skips the
+latter when the component unmounted mid-flight, which is precisely when someone gave up on a slow
+sign-in and navigated away. All three auth forms (sign-in, sign-up, forgot-password) report this way. Exclude control flow and expected answers
 from it — `SignIn` skips the unverified-email rejection there, because `submitForm` redirects into
 the verification flow on it and reporting it would file every unverified sign-in; sign-up and
 forgot-password skip a CAPTCHA rejection, the check's expected verdict, which they state inline
@@ -1004,15 +1030,8 @@ reports a CORS rejection and a connection dropped _after_ the POST both as `ERR_
 them can claim the server was never reached. RFC 9110 §9.2.2: a retry is only safe once you know the
 request was not applied.
 
-The one `ERR_NETWORK` that gets "check your connection, then try again" instead is a request sent
-while `onlineManager` reported offline, to a host that isn't loopback. Every auth form's mutation
-(sign-in, sign-up, forgot and reset password, email verification, cluster/instance sign-in) spreads
-[`failFastOffline`](src/features/auth/failFastOffline.ts), which sets `networkMode: 'always'` and
-rethrows that failure as an `OfflineSubmitError`. React Query's default `'online'` mode **pauses** a
-mutation while offline rather than failing it, so the form spun with nothing to show, and the request
-went out whenever the connection came back, carrying a CAPTCHA token that had expired by then
-(#1930). An offline failure is logged with `console.debug`, never `console.error`. Sign-out, Finish
-Setup and every non-auth mutation still pause (#1933).
+The one `ERR_NETWORK` that gets "check your connection, then try again" instead arrives as an
+`OfflineError` ("A save made offline fails at once", above).
 
 That message **states the uncertainty and stops** — the remediation is the caller's, because only
 the form knows what recovery means for its endpoint ("check your inbox before requesting another

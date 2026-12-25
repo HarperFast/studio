@@ -1,10 +1,13 @@
 /**
  * @vitest-environment jsdom
  */
+import { apiClient } from '@/config/apiClient';
 import { SchemaPlan } from '@/integrations/api/api.gen';
+import { OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
 import { TestProvider } from '@/lib/test/TestProvider';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { act } from 'react';
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlansAdminIndex } from './index';
 
@@ -159,6 +162,27 @@ describe('PlansAdminIndex', () => {
 
 		expect(modal.queryByText(/nothing on it can be invoiced/)).toBeNull();
 		expect(modal.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(false);
+	});
+
+	it('says a save made offline failed once, not again under its own heading', async () => {
+		vi.spyOn(console, 'debug').mockImplementation(() => {});
+		const failed = vi.spyOn(toast, 'error');
+		vi.spyOn(apiClient, 'patch').mockRejectedValue(new OfflineError(undefined));
+		await mount([plan({ id: 'paid-live', status: 'ACTIVE' })]);
+		fireEvent.click(screen.getByRole('button', { name: /Edit paid-live/ }));
+		await act(() => null);
+		const modal = within(screen.getByRole('dialog'));
+		fireEvent.keyDown(modal.getByLabelText('Status'), { key: 'ArrowDown' });
+		await act(() => null);
+		fireEvent.click(screen.getByRole('option', { name: /INACTIVE/ }));
+		await act(() => null);
+
+		fireEvent.click(modal.getByRole('button', { name: 'Save changes' }));
+
+		await waitFor(() => expect(failed).toHaveBeenCalled());
+		expect(failed.mock.calls.map(([title]) => title)).toEqual([OFFLINE_TITLE]);
+		expect(screen.getByRole('dialog')).toBeTruthy();
+		vi.restoreAllMocks();
 	});
 
 	it('offers a way to create a plan', async () => {

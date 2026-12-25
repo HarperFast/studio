@@ -21,6 +21,7 @@ import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getCluste
 import { ClusterProgress } from '@/features/clusters/components/ClusterProgress';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useOrganizationPermissions } from '@/hooks/usePermissions';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { errorStatus } from '@/lib/errorStatus';
 import { describeError } from '@/react-query/queryClient';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -273,7 +274,7 @@ export function ChangeRequestPage() {
 		meta: { skipGlobalErrorToast: true },
 		onError: (failure: unknown) => {
 			if (!isExpectedRefusal(failure)) {
-				console.error(failure);
+				reportUnlessOffline(failure);
 			}
 			return readAgain();
 		},

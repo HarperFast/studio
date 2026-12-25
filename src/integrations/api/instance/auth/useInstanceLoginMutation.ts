@@ -1,10 +1,10 @@
 import { forceBasicAuth, isLocalStudio } from '@/config/constants';
 import { getInstanceClient } from '@/config/getInstanceClient';
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
-import { failFastOffline, toastsAuthFailures } from '@/features/auth/failFastOffline';
 import { authStore, type SignInOptions } from '@/features/auth/store/authStore';
 import { LocalUser } from '@/integrations/api/api.patch';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation } from '@tanstack/react-query';
 import { AxiosInstance } from 'axios';
 
@@ -54,7 +54,7 @@ export async function onInstanceLoginSubmit({
 	if (!forceBasicAuth && !authStore.checkForBasicAuth(entityId)) {
 		// Attempt to use the login with session storage only.
 		const user = await getInstanceUserInfo({ instanceClient }).catch((err: unknown) => {
-			console.error('Failed to get user after login, trying basic auth', err);
+			reportUnlessOffline(err, 'Failed to get user after login, trying basic auth');
 			return undefined;
 		});
 		if (user) {
@@ -78,7 +78,7 @@ export async function onInstanceLoginSubmit({
 		if (isLocalStudio) {
 			throw err;
 		}
-		console.error('Failed to get user with basic auth, trying Fabric Connect', err);
+		reportUnlessOffline(err, 'Failed to get user with basic auth, trying Fabric Connect');
 		return undefined;
 	});
 	if (basicUser) {
@@ -120,7 +120,6 @@ export class SignedOutDuringLoginError extends Error {
 
 export function useInstanceLoginMutation() {
 	return useMutation<LoginInfoResponse, Error, InstanceLoginCredentials>({
-		...failFastOffline(onInstanceLoginSubmit),
-		...toastsAuthFailures,
+		mutationFn: onInstanceLoginSubmit,
 	});
 }

@@ -8,6 +8,7 @@ import {
 	useRedeemPromoCode,
 } from '@/features/organization/billing/promoCodes/promoCodeApi';
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useRouter } from '@tanstack/react-router';
 import { KeyboardEvent, ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -126,7 +127,12 @@ export function ClusterPromoCode({
 				}
 			},
 			// A timeout or 5xx may still have redeemed the code, so submit stays held until the reload settles.
-			onError: () => {
+			onError: (error) => {
+				if (error instanceof OfflineError) {
+					setOutcome({ tone: 'error', message: error.message });
+					setBusy(false);
+					return;
+				}
 				void recoverUnconfirmed(normalized).finally(() => setBusy(false));
 			},
 		});

@@ -11,6 +11,7 @@ import {
 	RESTART_UNCONFIRMED_TITLE,
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
+import { OFFLINE_ADVICE, OFFLINE_TITLE, OfflineError, reportUnlessOffline } from '@/integrations/api/offlineError';
 import {
 	isUnansweredWrite,
 	OUTCOME_UNKNOWN_TITLE,
@@ -23,7 +24,7 @@ import { isRestartNoise } from '@/lib/restart/restartGate';
 import { onRestartSettled } from '@/lib/restart/restartTracker';
 import { invalidateEntityQueries } from '@/react-query/invalidateEntityQueries';
 import { isClaimedByRoute } from '@/react-query/routeQueryClaims';
-import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { DefaultOptions, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { toast } from 'sonner';
 
@@ -56,6 +57,10 @@ function describeUnknownOutcome(rawErr: unknown): DescribedError | undefined {
 	return undefined;
 }
 
+export function isOutcomeUnknown(rawErr: unknown): boolean {
+	return describeUnknownOutcome(rawErr) !== undefined;
+}
+
 /**
  * Turn an error of unknown shape into display text, in both the shapes the UI needs.
  *
@@ -69,6 +74,9 @@ export function describeError(rawErr: unknown): DescribedError {
 	const unknownOutcome = describeUnknownOutcome(rawErr);
 	if (unknownOutcome) {
 		return unknownOutcome;
+	}
+	if (rawErr instanceof OfflineError) {
+		return { title: OFFLINE_TITLE, description: OFFLINE_ADVICE, message: rawErr.message };
 	}
 	if (rawErr instanceof WriteNotAppliedError) {
 		return { title: rawErr.title, description: rawErr.message, message: rawErr.message };
@@ -129,14 +137,15 @@ export function describeError(rawErr: unknown): DescribedError {
 /**
  * For a mutation's caller that toasts its own failure on top of the global toast: whether it should.
  * Not for a failure whose outcome is not known, whose global toast already says what is known — a
- * second one saying "failed" would contradict it and invite the retry it warns against.
+ * second one saying "failed" would contradict it and invite the retry it warns against. Nor for one
+ * made while offline, whose global toast says all there is to say.
  */
 export function shouldToastOwnFailure(rawErr: unknown): boolean {
-	return describeUnknownOutcome(rawErr) === undefined;
+	return !isOutcomeUnknown(rawErr) && !(rawErr instanceof OfflineError);
 }
 
 export function errorHandler(rawErr: unknown) {
-	console.error(rawErr);
+	reportUnlessOffline(rawErr);
 	const { title: errorTitle, description: errorMsg } = describeError(rawErr);
 	const axiosWrappedErr = rawErr as AxiosError;
 	// Axios surfaces request timeouts as ECONNABORTED / ETIMEDOUT. Multiple
@@ -152,6 +161,8 @@ export function errorHandler(rawErr: unknown) {
 	// not replace it through `request-timeout`.
 	const collapseId = describeUnknownOutcome(rawErr)
 		? undefined
+		: rawErr instanceof OfflineError
+		? 'offline'
 		: isTimeout
 		? 'request-timeout'
 		: isForbidden
@@ -162,7 +173,7 @@ export function errorHandler(rawErr: unknown) {
 		description: errorMsg,
 		action: {
 			label: 'Dismiss',
-			onClick: () => toast.dismiss(),
+			onClick: () => toast.dismiss(collapseId),
 		},
 	});
 }
@@ -225,7 +236,7 @@ export const queryErrorHandler: NonNullable<QueryCache['config']['onError']> = (
 		return;
 	}
 	if (query.meta?.reportsOwnFailure) {
-		console.error(error);
+		reportUnlessOffline(error);
 		return;
 	}
 	if (isClaimedByRoute(query)) {
@@ -236,17 +247,24 @@ export const queryErrorHandler: NonNullable<QueryCache['config']['onError']> = (
 		return;
 	}
 	if (query.meta?.inlineSearchError && query.getObserversCount() === 0) {
-		console.error(error);
+		reportUnlessOffline(error);
 		return;
 	}
 	errorHandler(error);
 };
+
+/**
+ * React Query's own default holds a mutation made offline and sends it on reconnect, however long after the click.
+ * Exported for the same reason as `mutationErrorHandler`.
+ */
+export const defaultOptions: DefaultOptions = { mutations: { networkMode: 'always' } };
 
 export const queryClient = new QueryClient({
 	queryCache: new QueryCache({
 		onError: queryErrorHandler,
 	}),
 	mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+	defaultOptions,
 });
 
 // Without `cancelRefetch: false`, every read the restart held — released a tick earlier — would be

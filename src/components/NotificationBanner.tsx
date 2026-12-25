@@ -2,10 +2,12 @@ import { ackNotification } from '@/features/notifications/acks';
 import { NotificationLink } from '@/features/notifications/components/NotificationLink';
 import { useUnackedActiveNotifications } from '@/features/notifications/hooks';
 import { getSeverity, getSeverityConfig } from '@/features/notifications/notificationHelpers';
+import { useIsOffline } from '@/hooks/useIsOffline';
 import { SystemStatusNotification } from '@/integrations/api/api.patch';
 import { cn } from '@/lib/cn';
 import { publishHeightAs } from '@/lib/publishHeightAs';
 import { XIcon } from 'lucide-react';
+import { OfflineStrip } from './OfflineStrip';
 
 export const BANNER_HEIGHT_VAR = '--notification-banner-height';
 const publishBannerHeight = publishHeightAs(BANNER_HEIGHT_VAR);
@@ -22,8 +24,19 @@ const publishBannerHeight = publishHeightAs(BANNER_HEIGHT_VAR);
  * Opaque under the severity tint, which is translucent and would let the page's text show through.
  */
 export function NotificationBanner() {
-	const unacked = useUnackedActiveNotifications();
-	if (unacked.length === 0) { return null; }
+	return <BannerStrips unacked={useUnackedActiveNotifications()} />;
+}
+
+/** The offline strip alone, for local Studio, which has no central manager to read notices from. */
+export function OfflineBanner() {
+	return <BannerStrips unacked={NO_NOTIFICATIONS} />;
+}
+
+const NO_NOTIFICATIONS: SystemStatusNotification[] = [];
+
+function BannerStrips({ unacked }: { unacked: SystemStatusNotification[] }) {
+	const offline = useIsOffline();
+	if (unacked.length === 0 && !offline) { return null; }
 
 	// Interrupt the screen reader for a critical notice (outage), but stay polite for info/maintenance.
 	const hasCritical = unacked.some((notification) => getSeverity(notification.type) === 'critical');
@@ -39,6 +52,7 @@ export function NotificationBanner() {
 				aria-live={hasCritical ? 'assertive' : 'polite'}
 				className="fixed inset-x-0 bottom-0 z-50 flex flex-col bg-background shadow-[0_-2px_12px_rgba(0,0,0,0.12)]"
 			>
+				{offline && <OfflineStrip />}
 				{unacked.map((notification) => <BannerStrip key={notification.id} notification={notification} />)}
 			</div>
 		</>

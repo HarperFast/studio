@@ -2,9 +2,11 @@
  * @vitest-environment jsdom
  */
 import { EntityIds } from '@/features/auth/store/authStore';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { defaultOptions } from '@/react-query/queryClient';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { webcrypto } from 'node:crypto';
 import { PropsWithChildren } from 'react';
@@ -64,7 +66,7 @@ function decodeEnvelope(envelope: string): { kid: string } {
 function harness() {
 	const post = vi.fn();
 	const instanceClient = { post } as unknown as AxiosInstance;
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const queryClient = new QueryClient({ defaultOptions: { ...defaultOptions, queries: { retry: false } } });
 	const wrapper = ({ children }: PropsWithChildren) => (
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 	);
@@ -201,6 +203,27 @@ describe('useSetSecret', () => {
 		expect(decodeEnvelope(setCall![1].envelope).kid).toBe(key.fingerprint);
 	});
 
+	it('fails a save made offline at once, even while the page is still waiting to read the key', async () => {
+		const { post, wrapper, params } = harness();
+		const offline = new OfflineError(undefined);
+		post.mockRejectedValue(offline);
+		onlineManager.setOnline(false);
+		try {
+			const { result } = renderHook(
+				() => ({ key: useQuery(secretsPublicKeyQueryOptions(params)), save: useSetSecret() }),
+				{ wrapper },
+			);
+			await waitFor(() => expect(result.current.key.fetchStatus).toBe('paused'));
+
+			await expect(result.current.save.mutateAsync({ ...params, name: 'API_KEY', value: 'hunter2' })).rejects.toBe(
+				offline,
+			);
+		} finally {
+			await act(async () => onlineManager.setOnline(true));
+		}
+		expect(post.mock.calls.filter(([, body]) => body.operation === 'set_secret')).toHaveLength(0);
+	});
+
 	it('caches the public key between writes', async () => {
 		const { post, wrapper, params, queryClient } = harness();
 		const key = await generateKey();
@@ -217,7 +240,6 @@ describe('useSetSecret', () => {
 
 		const keyFetches = post.mock.calls.filter(([, body]) => body.operation === 'get_secrets_public_key');
 		expect(keyFetches).toHaveLength(1);
-		// And the cached entry is the one ensureQueryData used.
 		await waitFor(() => expect(queryClient.getQueryData(secretsPublicKeyQueryOptions(params).queryKey)).toBeTruthy());
 	});
 });

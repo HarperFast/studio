@@ -1,4 +1,5 @@
 import { SchemaOrganizationDomain } from '@/integrations/api/api.patch';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { errorStatus } from '@/lib/errorStatus';
 import { describeError } from '@/react-query/queryClient';
 
@@ -122,7 +123,7 @@ function reportUnexpectedFailures(failures: DomainAdditionFailure[]): void {
 			continue;
 		}
 		reported.add(status);
-		console.error(error);
+		reportUnlessOffline(error);
 	}
 }
 

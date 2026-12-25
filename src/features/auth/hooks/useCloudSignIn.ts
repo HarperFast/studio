@@ -1,6 +1,5 @@
 import { apiClient } from '@/config/apiClient';
 import { describeAuthFailure } from '@/features/auth/describeAuthFailure';
-import { failFastOffline, reportAuthFailure } from '@/features/auth/failFastOffline';
 import { clearPreviousAccount } from '@/features/auth/handlers/clearAuthStateLocally';
 import { isEmailNotVerifiedError } from '@/features/auth/isEmailNotVerifiedError';
 import {
@@ -15,6 +14,7 @@ import { ACCESS_LOOKUP_TIMEOUT_MS, redirectAccess } from '@/features/auth/redire
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { User } from '@/integrations/api/api.patch';
 import { EmailSignInSchema } from '@/integrations/api/instance/auth/signInSchema';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { loginSuccessDatadogAction } from '@/integrations/datadog/datadog';
 import { reoClient } from '@/integrations/reo/reo';
 import { errorStatus } from '@/lib/errorStatus';
@@ -273,7 +273,7 @@ async function settleSignIn(user: User, targets: Array<PostSignInRedirect | unde
 
 export function useLoginMutation() {
 	return useMutation<User, Error, z.infer<typeof EmailSignInSchema>>({
-		...failFastOffline(onLoginSubmit),
+		mutationFn: onLoginSubmit,
 		// submitForm renders the login-error UX itself (redirecting unverified users into the
 		// email-verification flow), so suppress the default global error toast for this mutation.
 		meta: { skipGlobalErrorToast: true },
@@ -284,7 +284,7 @@ export function useLoginMutation() {
 		// into the verification flow on it, and reporting it would file every unverified sign-in.
 		onError: (error) => {
 			if (!isEmailNotVerifiedError(error)) {
-				reportAuthFailure(error);
+				reportUnlessOffline(error);
 			}
 		},
 	});

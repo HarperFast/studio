@@ -7,6 +7,7 @@ import { FormMessage } from '@/components/ui/form/FormMessage';
 import { fetchCurrentUser } from '@/features/auth/queries/getCurrentUser';
 import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { User } from '@/integrations/api/api.patch';
+import { OFFLINE_MESSAGE, OfflineError, reportUnlessOffline } from '@/integrations/api/offlineError';
 import { zodRequireEmail } from '@/lib/zod/email';
 import { NewAccountPasswordSchema, zodRequirePassword } from '@/lib/zod/password';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -20,7 +21,6 @@ import { AuthHeading } from './components/AuthHeading';
 import { AuthInput } from './components/AuthInput';
 import { SubmitErrorMessage } from './components/SubmitErrorMessage';
 import { describeAuthFailure } from './describeAuthFailure';
-import { OFFLINE_MESSAGE, OfflineSubmitError, reportAuthFailure } from './failFastOffline';
 import { clearPreviousAccount } from './handlers/clearAuthStateLocally';
 import { useCompleteCloudSignIn, useLoginMutation } from './hooks/useCloudSignIn';
 import { useResendEmailVerification } from './hooks/useResendEmailVerification';
@@ -563,7 +563,7 @@ export function VerifyEmail() {
 			entered = await completeSignIn(user, { stillCurrent: () => isCurrent(id) });
 		} catch (error) {
 			if (isCurrent(id)) {
-				reportAuthFailure(error);
+				reportUnlessOffline(error);
 			}
 		}
 		if (!entered && isCurrent(id)) {
@@ -579,7 +579,7 @@ export function VerifyEmail() {
 		} catch (error) {
 			auth.releaseReplaced(userId);
 			if (isCurrent(id)) {
-				reportAuthFailure(error);
+				reportUnlessOffline(error);
 				setSessionLost(true);
 			}
 			return;
@@ -729,7 +729,7 @@ export function VerifyEmail() {
 		if (isVerifyEmailUnconfirmed(error) && variables) {
 			return (
 				<VerificationUnconfirmed
-					offline={error instanceof OfflineSubmitError}
+					offline={error instanceof OfflineError}
 					flow={flow}
 					onRetry={() => {
 						setRetrying(true);

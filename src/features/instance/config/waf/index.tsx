@@ -44,7 +44,7 @@ import {
 	WafRule,
 	wafRuleDeferrals,
 } from '@/integrations/api/instance/waf/waf';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlusIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -74,6 +74,11 @@ function WafPage() {
 	const { mutate: dropRule, isPending: isDropPending } = useDropWafRule();
 	const [rereading, setRereading] = useState<ReadonlyMap<string, number>>(new Map());
 	const onWritten = (id: string) => {
+		if (!onlineManager.isOnline()) {
+			// Not locked, since this read waits for the connection.
+			void refetch();
+			return;
+		}
 		const settle = (step: number) =>
 			setRereading((current) => {
 				const next = new Map(current);

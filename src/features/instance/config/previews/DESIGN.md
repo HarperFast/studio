@@ -29,8 +29,8 @@ which is a damaged setup or a disable that stopped, and the page shows its probl
 ## Failures render beside what failed
 
 A 409 from enable is an answer meant for a person, and it spans several lines, so all three mutations opt out of the
-global toast and render inline. A 4xx is not reported to RUM. A 5xx or a network failure still is, with `console.error`
-at mutation level, because skipping the toast also skips `errorHandler`'s report (`AGENTS.md`, "Dropping `errorHandler`
+global toast and render inline. A 4xx is not reported to RUM. A 5xx or a network failure still is, with
+`reportUnlessOffline` at mutation level, because skipping the toast also skips `errorHandler`'s report (`AGENTS.md`, "Dropping `errorHandler`
 from an `onError` also drops the RUM report").
 
 An unanswered `disable_previews` is safe to repeat: it resumes. So the panel always offers the rerun, even though the

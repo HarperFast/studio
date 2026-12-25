@@ -1,7 +1,7 @@
+import { OfflineError } from '@/integrations/api/offlineError';
 import { getCaptchaToken, isCaptchaConfigured, warmCaptcha } from '@/lib/recaptcha/recaptchaScript';
 import { onlineManager } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { OfflineSubmitError } from '../failFastOffline';
 import { isCaptchaVerificationError } from '../isCaptchaVerificationError';
 
 // A low score comes from network and browser signals that an unchanged resubmit carries again, so
@@ -29,7 +29,7 @@ let consecutiveFailures = 0;
 /** Ends the streak on a success or a non-CAPTCHA failure, except an offline one, which never reached
  *  the check. Call it from the mutation's own callbacks, which still run after the form unmounts. */
 export function clearCaptchaFailures(failure?: unknown) {
-	if (!(failure instanceof OfflineSubmitError)) {
+	if (!(failure instanceof OfflineError)) {
 		consecutiveFailures = 0;
 	}
 }
@@ -49,7 +49,7 @@ function uncountedRefusal(mint: LastMint | undefined): string | undefined {
 }
 
 /** reCAPTCHA plumbing for the public auth forms (central-manager#627). Mints a fresh single-use
- *  token per submit, which the auth mutations send immediately, even offline (`failFastOffline`).
+ *  token per submit, which the auth mutations send immediately, even offline.
  *  `alternative` is appended to a rejection: a way forward this form offers that skips the check. */
 export function useCaptchaChallenge(action: string, alternative?: string) {
 	// Google's terms require the badge to be visible where reCAPTCHA is in use.

@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/integrations/api/sse/resolveInstanceConnection', () => ({
@@ -9,6 +10,7 @@ vi.mock('@/integrations/api/sse/resolveInstanceConnection', () => ({
 	}),
 }));
 
+import { OfflineError } from '@/integrations/api/offlineError';
 import { SSEInconclusiveError } from '@/integrations/api/sse/errors';
 import { onDeployComponentSubmit } from './deployComponent';
 
@@ -68,6 +70,19 @@ describe('the live deploy, through the real stream', () => {
 		const client = bufferedClient();
 
 		await expect(deploy(client)).rejects.toBeInstanceOf(SSEInconclusiveError);
+		expect(client.post).not.toHaveBeenCalled();
+	});
+
+	it('fails as offline, not as inconclusive, when there was no connection to send it on', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+		vi.stubGlobal('window', { location: new URL('https://studio.example.com/') });
+		const client = bufferedClient();
+		onlineManager.setOnline(false);
+		try {
+			await expect(deploy(client)).rejects.toBeInstanceOf(OfflineError);
+		} finally {
+			onlineManager.setOnline(true);
+		}
 		expect(client.post).not.toHaveBeenCalled();
 	});
 

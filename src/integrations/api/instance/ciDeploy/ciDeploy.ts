@@ -7,6 +7,7 @@
  */
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { OidcTrustPolicy } from '@/integrations/api/instance/oidcTrust/oidcTrust';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { parseGitHubRepository } from '@/integrations/github/lookUpGitHubRepository';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
@@ -317,7 +318,7 @@ export async function setUpCiDeploy(
 
 /**
  * The panel renders every failure beside the form, so the global toast would repeat it. Refusals and 4xx answers are
- * expected; the rest still has to reach RUM, which only `console.error` does (AGENTS.md, "Dropping `errorHandler`").
+ * expected; the rest still has to reach RUM (AGENTS.md, "Dropping `errorHandler`").
  */
 export function useSetUpCiDeploy() {
 	return useMutation({
@@ -330,7 +331,7 @@ export function useSetUpCiDeploy() {
 			}
 			const status = isAxiosError(cause) ? cause.response?.status : undefined;
 			if (!status || status >= 500) {
-				console.error(cause);
+				reportUnlessOffline(cause);
 			}
 		},
 	});

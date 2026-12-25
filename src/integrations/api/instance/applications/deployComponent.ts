@@ -1,5 +1,6 @@
 import { InstanceClientConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { EntityIds } from '@/features/auth/store/authStore';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { HarperRefusalError } from '@/integrations/api/readResponseRefusal';
 import { ReplicatedResponse } from '@/integrations/api/replication';
 import { SSEInconclusiveError, SSEUnsupportedError } from '@/integrations/api/sse/errors';
@@ -224,7 +225,7 @@ export function useDeployApplicationFilesMutation(mutationKey: readonly unknown[
 		mutationFn: deployApplicationFiles,
 		// Every caller shows its own failure: applications/DESIGN.md, "Who reports a failed deploy".
 		meta: { skipGlobalErrorToast: true },
-		onError: (error) => console.error(error),
+		onError: (error) => reportUnlessOffline(error),
 	});
 }
 
@@ -234,6 +235,6 @@ export function useDeployComponentMutation(mutationKey?: readonly unknown[]) {
 		mutationFn: deployAndFollowComponent,
 		// Every caller shows its own failure: applications/DESIGN.md, "Who reports a failed deploy".
 		meta: { skipGlobalErrorToast: true },
-		onError: (error) => console.error(error),
+		onError: (error) => reportUnlessOffline(error),
 	});
 }

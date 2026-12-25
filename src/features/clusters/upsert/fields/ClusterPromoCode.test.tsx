@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { UpsertClusterSchemaType } from '@/features/clusters/upsert/upsertClusterSchema';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { queryClient } from '@/react-query/queryClient';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -189,6 +190,20 @@ describe('ClusterPromoCode', () => {
 
 		expect((await screen.findByRole('alert')).textContent).toMatch(/couldn’t confirm the redemption/);
 		await waitFor(() => expect(fetchOrganization).toHaveBeenCalled());
+	});
+
+	it('says it is offline, keeps the code, and frees submit without waiting for reads that offline would hold', async () => {
+		redeem.mockImplementation(() => {
+			throw new OfflineError(undefined);
+		});
+		const input = await mountOpen();
+		fireEvent.change(input, { target: { value: 'WELCOME100' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+		expect((await screen.findByRole('alert')).textContent).toBe(OFFLINE_MESSAGE);
+		expect((input as HTMLInputElement).value).toBe('WELCOME100');
+		expect(onBusyChange).toHaveBeenLastCalledWith(false);
+		expect(fetchOrganization).not.toHaveBeenCalled();
 	});
 
 	it('keeps submit held after an unconfirmed redemption until the organization has reloaded', async () => {

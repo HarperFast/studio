@@ -42,8 +42,6 @@ export function clusterAlertMuteQueryOptions(clusterId: string) {
 export function useSetAlertMuteMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		// Offline it fails at once rather than pausing with the dialog locked, then firing on reconnect.
-		networkMode: 'always',
 		mutationFn: async (body: { clusterId: string; muted: boolean }) => {
 			const { data } = await apiClient.post(BASE as '/Cluster/', body);
 			return data as unknown as ClusterAlertMute;

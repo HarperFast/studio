@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { OfflineError } from '@/integrations/api/offlineError';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -55,7 +56,7 @@ describe('CreatePromoCodeModal cancel', () => {
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
-	it('closes on a create it could not confirm, so a generated code is not made twice, but stays open on a refusal', async () => {
+	it('closes on a create it could not confirm, so a generated code is not made twice, but stays open on a refusal or offline', async () => {
 		const onClose = vi.fn();
 		const submitWith = async (error: unknown) => {
 			create.mockImplementation(
@@ -73,6 +74,12 @@ describe('CreatePromoCodeModal cancel', () => {
 
 		await submitWith({ response: { status: 409, data: { title: 'That code already exists' } } });
 		expect(onClose).not.toHaveBeenCalled();
+		cleanup();
+		create.mockReset();
+
+		await submitWith(new OfflineError(undefined));
+		expect(onClose).not.toHaveBeenCalled();
+		expect((screen.getByLabelText('Credit (USD)') as HTMLInputElement).value).toBe('100');
 		cleanup();
 		create.mockReset();
 

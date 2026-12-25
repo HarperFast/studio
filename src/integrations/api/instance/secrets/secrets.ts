@@ -188,13 +188,16 @@ export interface SecretsPublicKeySource extends InstanceClientIdConfig {
 	managedClusterId?: string;
 }
 
+function getSecretsPublicKey(params: SecretsPublicKeySource): Promise<SecretsPublicKey> {
+	return params.managedClusterId
+		? getSecretsPublicKeyFromClusterManager(params.managedClusterId)
+		: getSecretsPublicKeyFromNode(params);
+}
+
 export function secretsPublicKeyQueryOptions(params: SecretsPublicKeySource) {
 	return queryOptions({
 		queryKey: [params.entityId, 'get_secrets_public_key', params.managedClusterId ?? 'node'] as const,
-		queryFn: () =>
-			params.managedClusterId
-				? getSecretsPublicKeyFromClusterManager(params.managedClusterId)
-				: getSecretsPublicKeyFromNode(params),
+		queryFn: () => getSecretsPublicKey(params),
 		// The custody key can rotate (kid map), so refresh periodically instead of caching forever.
 		// Failure is a state, not a blip: without custody the node simply has no key.
 		staleTime: 5 * 60_000,
@@ -229,6 +232,21 @@ export interface SetSecretArgs extends SecretsPublicKeySource {
 	grants?: string[];
 }
 
+/**
+ * The cached key, or one read now. Not `ensureQueryData`, which joins a read that is waiting for the connection and
+ * would hold the secret until it returns.
+ */
+async function currentSecretsPublicKey(queryClient: QueryClient, args: SetSecretArgs): Promise<SecretsPublicKey> {
+	const { queryKey } = secretsPublicKeyQueryOptions(args);
+	const cached = queryClient.getQueryData(queryKey);
+	if (cached) {
+		return cached;
+	}
+	const key = await getSecretsPublicKey(args);
+	queryClient.setQueryData(queryKey, key);
+	return key;
+}
+
 async function encryptAndSetSecret(queryClient: QueryClient, args: SetSecretArgs, isRetry: boolean): Promise<{
 	name: string;
 	kid: string | null;
@@ -236,7 +254,7 @@ async function encryptAndSetSecret(queryClient: QueryClient, args: SetSecretArgs
 }> {
 	// Encrypt against the cluster public key so the plaintext value never leaves the browser. The
 	// envelope's sealed kid tells the cluster which key it was encrypted under.
-	const { publicKey, fingerprint } = await queryClient.ensureQueryData(secretsPublicKeyQueryOptions(args));
+	const { publicKey, fingerprint } = await currentSecretsPublicKey(queryClient, args);
 	const envelope = await encryptEnvelope(args.value, publicKey, fingerprint);
 	try {
 		const { data } = await args.instanceClient.post('/', {
@@ -252,7 +270,7 @@ async function encryptAndSetSecret(queryClient: QueryClient, args: SetSecretArgs
 	} catch (error) {
 		const failure = operationError(error);
 		// A kid mismatch means our cached public key is stale (the custody key rotated). Drop the
-		// cached key (ensureQueryData returns stale entries, so invalidation isn't enough) and
+		// cached key (a stale entry is still used, so invalidation isn't enough) and
 		// re-encrypt once; anything else (or a second mismatch) surfaces to the caller.
 		if (!isRetry && failure instanceof SecretsOperationError && isKidMismatchError(failure.message)) {
 			queryClient.removeQueries({ queryKey: secretsPublicKeyQueryOptions(args).queryKey });

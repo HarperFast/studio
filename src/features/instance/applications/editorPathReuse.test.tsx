@@ -15,10 +15,12 @@ import { editorFileContentKey } from '@/features/instance/applications/context/e
 import type { EditorViewContextValue } from '@/features/instance/applications/context/EditorViewContext';
 import { holdForSave, isRenaming, startRename } from '@/features/instance/applications/lib/editorSaveInterlock';
 import { getComponentFileQueryKey } from '@/integrations/api/instance/applications/getComponentFile';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { emitToListeners } from '@/lib/events/listener';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { clearSessionStorage } from '@/lib/storage/clearSessionStorage';
 import { readSessionValue } from '@/lib/storage/sessionStorageStore';
+import { defaultOptions } from '@/react-query/queryClient';
 import { FakeLockManager } from '@/test/fakeWebLocks';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, configure, fireEvent, render, type RenderResult, screen, waitFor } from '@testing-library/react';
@@ -117,6 +119,7 @@ const harness = vi.hoisted(() => {
 		unanswered: new Set<string>(),
 		/** Writes, keyed `operation:path`, that the instance refuses without applying them. */
 		refused: new Set<string>(),
+		offline: false,
 		modelReads: 0,
 		holds: new Map<string, { promise: Promise<void>; release: () => void }>(),
 		models,
@@ -414,7 +417,7 @@ function editorTree() {
 }
 
 function renderEditor() {
-	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient = new QueryClient({ defaultOptions: { ...defaultOptions, queries: { retry: false } } });
 	return render(editorTree());
 }
 
@@ -524,10 +527,14 @@ beforeEach(() => {
 	harness.holds.clear();
 	harness.unanswered.clear();
 	harness.refused.clear();
+	harness.offline = false;
 	harness.instanceParams = { ...harness.instanceParams, entityId: 'ins-1' };
 	harness.routeParams = { instanceId: 'ins-1' };
 	harness.post.mockReset();
 	harness.post.mockImplementation(async (_url: string, body: OperationBody) => {
+		if (harness.offline) {
+			throw new OfflineError(undefined);
+		}
 		const key = `${body.operation}:${body.file ? `${body.project}/${body.file}` : body.project}`;
 		const held = harness.holds.get(key);
 		if (held) {
@@ -1728,26 +1735,51 @@ describe('a New File clicked while offline', () => {
 		onlineManager.setOnline(true);
 	});
 
-	it('sends nothing once back online if the instance was signed out of meanwhile', async () => {
+	it('fails at once, keeps the name that was typed, and sends nothing once back online', async () => {
 		seed({ 'app/lib/x.js': 'saved x' });
 		renderEditor();
 		await open('app/lib');
 		const mutations = () => queryClient.getMutationCache().getAll().map(mutation => mutation.state);
 		onlineManager.setOnline(false);
+		harness.offline = true;
 		act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
 		fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'y.js' } });
 		fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
-		await waitFor(() => expect(mutations().map(mutation => mutation.isPaused)).toEqual([true]));
 
-		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
-		act(() => onlineManager.setOnline(true));
+		await waitFor(() => expect(mutations().map(mutation => mutation.error)).toEqual([expect.any(OfflineError)]));
+		expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('y.js');
 
-		await waitFor(() => expect(mutations().map(mutation => mutation.status)).toEqual(['error']));
-		expect(writesOf('app/lib/y.js')).toEqual([]);
+		harness.offline = false;
+		await act(async () => onlineManager.setOnline(true));
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+		expect(files.has('app/lib/y.js')).toBe(false);
+
+		fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		await waitFor(() => expect(files.has('app/lib/y.js')).toBe(true));
 	});
 });
 
 describe('a New File asking whether to overwrite', () => {
+	it('sends nothing once confirmed if the instance was signed out of meanwhile', async () => {
+		let answer!: (confirmed: boolean) => void;
+		vi.mocked(confirmOverwrite).mockImplementationOnce(() => new Promise(resolve => (answer = resolve)));
+		seed({ 'app/lib/x.js': 'saved x' });
+		renderEditor();
+		await open('app/lib');
+		act(() => setWatchedValue('ShowAddDirectoryOrFileModalType', 'file'));
+		fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'x.js' } });
+		fireEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		await waitFor(() => expect(answer).toBeDefined());
+
+		vi.spyOn(authStore, 'getSignOutGeneration').mockReturnValue(-1);
+		await act(async () => answer(true));
+
+		await waitFor(() =>
+			expect(queryClient.getMutationCache().getAll().map(mutation => mutation.state.status)).toEqual(['error'])
+		);
+		expect(writesOf('app/lib/x.js')).toEqual([]);
+	});
+
 	it('sends nothing once confirmed if its dialog closed on lost write access meanwhile', async () => {
 		let answer!: (confirmed: boolean) => void;
 		vi.mocked(confirmOverwrite).mockImplementationOnce(() =>

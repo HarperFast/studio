@@ -17,6 +17,7 @@ import {
 	MAX_CREDIT_DOLLARS,
 } from '@/features/admin/promoCodes/PromoCodeFormSchema';
 import { AdminPromoCode, PromoKind } from '@/integrations/api/api.patch';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRef } from 'react';
@@ -77,7 +78,7 @@ export function CreatePromoCodeModal({ kinds, onClose, onCreated }: {
 			},
 			onError: (error) => {
 				const status = (error as { response?: { status?: number } }).response?.status;
-				if (status != null && status < 500) {
+				if (error instanceof OfflineError || (status != null && status < 500)) {
 					toast.error('Could not create the code', { description: describeError(error).message });
 					return;
 				}

@@ -14,7 +14,7 @@ import {
 import { isReplicatedResponseFailure, ReplicatedResponse, replicationFailed } from '@/integrations/api/replication';
 import { OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
 import { parseGitHubRepository } from '@/integrations/github/lookUpGitHubRepository';
-import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
+import { describeError, isOutcomeUnknown } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { TrashIcon } from 'lucide-react';
@@ -142,7 +142,7 @@ export function LivePreviews(
 				toast.success(`Dropped ${project}`);
 			}
 		} catch (error) {
-			setOutcome({ project, failure: describeError(error).message, unanswered: !shouldToastOwnFailure(error) });
+			setOutcome({ project, failure: describeError(error).message, unanswered: isOutcomeUnknown(error) });
 		} finally {
 			setTarget(undefined);
 			void invalidateComponentSchemas(queryClient);
