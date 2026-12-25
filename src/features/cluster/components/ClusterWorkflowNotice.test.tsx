@@ -451,11 +451,11 @@ describe('ClusterWorkflowNotice', () => {
 			expect(await screen.findByText(/An organization administrator can restart the cluster again/)).toBeTruthy();
 		});
 
-		it('doesn’t offer another restart while the cluster is still held', async () => {
-			clusterAnswers('wf-1', { status: 'UNDONE' });
+		it('says it is still running until the cluster is let go, whatever the workflow says', async () => {
+			clusterAnswers('wf-1', { status: 'UNDONE', batches: { total: 3, finished: 1 } });
 			renderNotice();
-			expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
-			expect(screen.queryByText(/restart the cluster again/)).toBeNull();
+			expect(await screen.findByText('1 of 3 groups done')).toBeTruthy();
+			expect(screen.getByText('Restart in progress')).toBeTruthy();
 			expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
 		});
 

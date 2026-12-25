@@ -9,7 +9,6 @@ export function instanceName(cluster: WithInstances | undefined, id: string): st
 	return cluster?.instances?.find((instance) => instance?.id === id)?.name || id;
 }
 
-/** `atlas`, `atlas and birch`, or a count once the names would fill the line. */
 export function listInstances(cluster: WithInstances | undefined, ids: string[]): string {
 	return ids.length > 3 ? `${ids.length} instances` : nameList.format(ids.map((id) => instanceName(cluster, id)));
 }

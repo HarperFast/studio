@@ -18,7 +18,6 @@ const ICONS = {
 export function DrainedRestartNotice({ view, organizationId, onDismiss, className }: {
 	view: DrainedRestartView;
 	organizationId?: string;
-	/** Absent while the restart still holds the cluster. */
 	onDismiss?: () => void;
 	className?: string;
 }) {
@@ -32,7 +31,7 @@ export function DrainedRestartNotice({ view, organizationId, onDismiss, classNam
 				{ICONS[view.state]}
 				<AlertTitle>{view.title}</AlertTitle>
 				<AlertDescription className="justify-items-stretch">
-					<DrainedRestartDetail view={view} held={!onDismiss} organizationId={organizationId} />
+					<DrainedRestartDetail view={view} organizationId={organizationId} />
 					{onDismiss && (
 						<Button type="button" variant="outline" size="sm" className="justify-self-start" onClick={onDismiss}>
 							Dismiss
@@ -44,10 +43,8 @@ export function DrainedRestartNotice({ view, organizationId, onDismiss, classNam
 	);
 }
 
-export function DrainedRestartDetail({ view, held, organizationId, className }: {
+export function DrainedRestartDetail({ view, organizationId, className }: {
 	view: DrainedRestartView;
-	/** The workflow can read as ended just before the cluster does, when it can't be restarted yet. */
-	held: boolean;
 	organizationId?: string;
 	className?: string;
 }) {
@@ -57,7 +54,7 @@ export function DrainedRestartDetail({ view, held, organizationId, className }: 
 			<p>
 				{view.detail}
 				{view.state === 'running' && ' Other changes to this cluster wait until it finishes.'}
-				{view.state === 'unfinished' && !held && (canRestart
+				{view.state === 'unfinished' && (canRestart
 					? ' You can restart the cluster again.'
 					: ' An organization administrator can restart the cluster again.')}
 				{view.state === 'paused' && (

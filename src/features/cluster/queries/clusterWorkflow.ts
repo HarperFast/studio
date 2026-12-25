@@ -2,7 +2,7 @@
 // cluster, else the last one that did. Not in the OpenAPI document yet, so the shape is written here.
 import { apiClient } from '@/config/apiClient';
 import { errorStatus } from '@/lib/errorStatus';
-import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
+import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
 export interface ClusterWorkflow {
@@ -20,6 +20,7 @@ export interface ClusterWorkflow {
 }
 
 const POLL_MS = 10_000;
+export const ENDED_WORKFLOW = ['SUCCEEDED', 'UNDONE', 'ABANDONED'];
 
 function parseBatches(value: unknown): ClusterWorkflow['batches'] {
 	const { total, finished } = (value ?? {}) as { total?: unknown; finished?: unknown };
@@ -69,5 +70,23 @@ export function latestClusterWorkflowQueryOptions(clusterId: string | undefined,
 		retry: false,
 		meta: { quietErrors: true, keptOnEntitySignOut: true },
 		refetchInterval: poll,
+	});
+}
+
+/**
+ * The same read for a view that says how a workflow ended. Once nothing holds the cluster, one failed read would hide
+ * that, and a central manager node that is behind can still answer that it runs, so this asks again.
+ */
+export function clusterWorkflowOutcomeQueryOptions(clusterId: string | undefined, heldBy: string | null | undefined) {
+	const options = latestClusterWorkflowQueryOptions(clusterId, heldBy);
+	if (heldBy) { return options; }
+	const poll = pollUnlessForbidden(POLL_MS);
+	return queryOptions({
+		...options,
+		retry: retryUnlessRejected(),
+		refetchInterval: (query) => {
+			const status = query.state.data?.status;
+			return !!status && !ENDED_WORKFLOW.includes(status) && poll(query);
+		},
 	});
 }

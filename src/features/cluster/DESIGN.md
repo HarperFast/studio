@@ -61,12 +61,12 @@ does not expose.
 
 ## The cluster card's sync chip comes from central manager
 
-The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card
-polling. So the card can't derive sync state from instances the way the Instances page and the Starting-up and
-Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead — computed by central manager
-and keyed by cluster id ([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) —
-which `buildClusterList` attaches to each list item. A cluster with no entry, or a response without the map, shows no
-chip.
+The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card polling
+but for a card following a drained restart. So the card can't derive sync state from instances the way the Instances
+page and the Starting-up and Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead —
+computed by central manager and keyed by cluster id
+([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) — which `buildClusterList`
+attaches to each list item. A cluster with no entry, or a response without the map, shows no chip.
 
 The chip reads "Syncing", or "Syncing · ~31%" once every copy has an expected size. The percent is the slowest
 member's progress, not the cluster's total bytes: a cluster is synced when its last member is, and a byte total read 50%
@@ -370,7 +370,9 @@ balancer, waits for clients to stop resolving to it, restarts it and puts it bac
   instance up. Central manager keeps `restartStrategy: 'drained'` only on a cluster left without every instance running,
   so [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for that one and for a
   restart its card saw running. Every other card mounts no workflow query. "Restart finished" is only for someone who
-  watched that restart, by its id.
+  watched that restart, by its id. Both views read through
+  [`clusterWorkflowOutcomeQueryOptions`](queries/clusterWorkflow.ts), because the cluster can be let go before every
+  central manager node knows how the workflow ended.
 - **Any ended one has put its instances back**, an `ABANDONED` one too: central manager's cleanup runs on every outcome,
   and pauses the workflow rather than end it when it fails.
 - **A later restart replaces it.** Central manager runs Rolling and Parallel as workflows as well, so the cluster's last

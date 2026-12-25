@@ -14,7 +14,6 @@ export interface ClusterContainerOperationParams {
 	safeMode?: boolean;
 	/** parallel (all at once), rolling (one at a time, waiting for each to rejoin), or drained (restart only: out of the load balancer first). */
 	strategy?: ContainerStrategy;
-	/** drained only: how many instances leave the load balancer together. */
 	batchSize?: number;
 }
 

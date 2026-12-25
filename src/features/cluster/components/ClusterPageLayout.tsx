@@ -79,7 +79,13 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 						className="mb-4"
 					/>
 					{cluster && live && (
-						<ClusterWorkflowNotice clusterId={clusterId} workflowId={cluster.workflowId} className="mb-4" />
+						// Keyed, because it remembers what it has watched happen to one cluster.
+						<ClusterWorkflowNotice
+							key={clusterId}
+							clusterId={clusterId}
+							workflowId={cluster.workflowId}
+							className="mb-4"
+						/>
 					)}
 					{children}
 				</section>

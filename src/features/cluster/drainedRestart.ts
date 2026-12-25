@@ -1,8 +1,7 @@
-// A restart that takes instances out of the load balancer first. Central manager admits, runs and reports it
-// (`strategy: 'drained'`); this mirrors its admission rules and puts its states into words. See DESIGN.md.
+// Mirrors central manager's rules for `strategy: 'drained'`. See DESIGN.md.
 import { deletedClusterStatuses } from '@/config/clusterStatuses';
 import { listInstances, withInstanceNames } from '@/features/cluster/instanceNames';
-import type { ClusterWorkflow } from '@/features/cluster/queries/clusterWorkflow';
+import { type ClusterWorkflow, ENDED_WORKFLOW } from '@/features/cluster/queries/clusterWorkflow';
 import { maxBatchSize } from '@/features/cluster/updateBatchSize';
 import type { Cluster, Instance } from '@/integrations/api/api.patch';
 import { pluralize } from '@/lib/pluralize';
@@ -24,7 +23,6 @@ export function isDrainedRestart(cluster: Pick<Cluster, 'status' | 'restartStrat
 	return cluster?.status === 'RESTARTING' && cluster.restartStrategy === 'drained';
 }
 
-/** Why central manager would refuse a drained restart of this cluster, or null when it should take one. */
 export function drainedRestartRefusal(cluster: Cluster): string | null {
 	if (cluster.workflowId || !RESTARTABLE_CLUSTER.includes(cluster.status ?? '')) {
 		return 'Available once the change in progress on this cluster finishes.';
@@ -82,21 +80,29 @@ export interface DrainedRestartView {
 	state: 'running' | 'stopping' | 'paused' | 'unfinished' | 'finished';
 	title: string;
 	detail: string;
-	/** Groups back in the load balancer. */
 	progress?: { finished: number; total: number };
 }
 
 /**
- * Where a drained restart is, from its workflow and the instances' own statuses. Without a workflow (not read yet, or
- * the read failed) it says what the statuses alone show. Null for a workflow of another type.
+ * Where a drained restart is. Without a workflow (not read yet, or the read failed) it says what the instances' own
+ * statuses show. A workflow can end just before it lets the cluster go, and until then the restart still reads as
+ * running, because the cluster can't be restarted again yet. Null for a workflow of another type.
  */
 export function describeDrainedRestart(
 	workflow: ClusterWorkflow | null,
 	cluster: Cluster | undefined,
+	held: boolean,
 ): DrainedRestartView | null {
 	if (workflow && workflow.type !== DRAINED_RESTART_WORKFLOW) { return null; }
 	const progress = workflow?.batches;
-	switch (workflow?.status) {
+	const running: DrainedRestartView = {
+		state: 'running',
+		title: 'Restart in progress',
+		detail: activity(cluster),
+		progress,
+	};
+	if (!workflow || (held && ENDED_WORKFLOW.includes(workflow.status))) { return running; }
+	switch (workflow.status) {
 		case 'SUCCEEDED':
 			return {
 				state: 'finished',
@@ -131,7 +137,7 @@ export function describeDrainedRestart(
 				progress,
 			};
 		default:
-			return { state: 'running', title: 'Restart in progress', detail: activity(cluster), progress };
+			return running;
 	}
 }
 

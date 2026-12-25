@@ -36,6 +36,9 @@ const workflow = (extra: Partial<ClusterWorkflow>): ClusterWorkflow => ({
 	...extra,
 });
 
+const described = (row: ClusterWorkflow | null, state: Cluster | undefined, held = false) =>
+	describeDrainedRestart(row, state, held);
+
 describe(drainedRestartRefusal, () => {
 	it('allows what central manager admits', () => {
 		expect(drainedRestartRefusal(cluster(running(3)))).toBeNull();
@@ -120,8 +123,7 @@ describe(isDrainedRestart, () => {
 
 describe(describeDrainedRestart, () => {
 	it('says what the instances out of the load balancer are doing', () => {
-		const at = (statuses: string[]) =>
-			describeDrainedRestart(workflow({ batches: { total: 3, finished: 1 } }), cluster(statuses));
+		const at = (statuses: string[]) => described(workflow({ batches: { total: 3, finished: 1 } }), cluster(statuses));
 		expect(at(['DRAINING', 'DRAINING', 'RUNNING'])).toMatchObject({
 			state: 'running',
 			detail: 'Waiting for traffic to leave atlas and birch.',
@@ -134,22 +136,22 @@ describe(describeDrainedRestart, () => {
 	});
 
 	it('says as much without a workflow, or without the instances', () => {
-		expect(describeDrainedRestart(null, cluster(['DRAINING']))).toMatchObject({
+		expect(described(null, cluster(['DRAINING']))).toMatchObject({
 			state: 'running',
 			detail: 'Waiting for traffic to leave atlas.',
 			progress: undefined,
 		});
-		expect(describeDrainedRestart(null, undefined)?.state).toBe('running');
+		expect(described(null, undefined)?.state).toBe('running');
 	});
 
 	it('leaves another workflow’s row alone', () => {
-		expect(describeDrainedRestart(workflow({ type: 'SCALE_CLUSTER', status: 'UNDONE' }), undefined)).toBeNull();
+		expect(described(workflow({ type: 'SCALE_CLUSTER', status: 'UNDONE' }), undefined)).toBeNull();
 	});
 
 	it.each(['UNDONE', 'ABANDONED'])(
 		'says why one that ended %s stopped, by instance name, and counts nothing',
 		(status) => {
-			expect(describeDrainedRestart(
+			expect(described(
 				workflow({
 					status,
 					failedInstanceIds: ['ins-0'],
@@ -168,21 +170,29 @@ describe(describeDrainedRestart, () => {
 
 	it('names the failed instances when central manager sends no sentence', () => {
 		expect(
-			describeDrainedRestart(workflow({ status: 'UNDONE', failedInstanceIds: ['ins-0', 'ins-1'] }), cluster(running(3)))
+			described(workflow({ status: 'UNDONE', failedInstanceIds: ['ins-0', 'ins-1'] }), cluster(running(3)))
 				?.detail,
 		).toMatch(/^Not restarted: atlas and birch\./);
-		expect(describeDrainedRestart(workflow({ status: 'UNDONE' }), undefined)?.detail).toMatch(/^It stopped before/);
+		expect(described(workflow({ status: 'UNDONE' }), undefined)?.detail).toMatch(/^It stopped before/);
 	});
 
 	it('tells a pause by Harper support from one a failure caused', () => {
-		const paused = (reason: string) =>
-			describeDrainedRestart(workflow({ status: 'PAUSED', pause: { reason } }), undefined)?.detail;
+		const paused = (reason: string) => described(workflow({ status: 'PAUSED', pause: { reason } }), undefined)?.detail;
 		expect(paused('command')).toMatch(/^Harper support paused it\. Only Harper support can continue it/);
 		expect(paused('unknown')).toMatch(/^One of its steps could not be confirmed\. Only Harper support/);
 	});
 
+	it('still reads as running once ended, until the cluster is let go', () => {
+		for (const status of ['SUCCEEDED', 'UNDONE', 'ABANDONED']) {
+			const row = workflow({ status, batches: { total: 3, finished: 3 } });
+			expect(described(row, undefined, true)).toMatchObject({ state: 'running', progress: { finished: 3, total: 3 } });
+			expect(described(row, undefined)?.state).not.toBe('running');
+		}
+		expect(described(workflow({ type: 'SCALE_CLUSTER', status: 'SUCCEEDED' }), undefined, true)).toBeNull();
+	});
+
 	it('tells stopping and finished apart from running', () => {
-		expect(describeDrainedRestart(workflow({ status: 'UNDOING' }), undefined)?.state).toBe('stopping');
-		expect(describeDrainedRestart(workflow({ status: 'SUCCEEDED' }), undefined)?.state).toBe('finished');
+		expect(described(workflow({ status: 'UNDOING' }), undefined)?.state).toBe('stopping');
+		expect(described(workflow({ status: 'SUCCEEDED' }), undefined)?.state).toBe('finished');
 	});
 });

@@ -9,7 +9,11 @@ import {
 } from '@/features/admin/workflows/workflowProgress';
 import { DrainedRestartNotice } from '@/features/cluster/components/DrainedRestartNotice';
 import { describeDrainedRestart, isDrainedRestart } from '@/features/cluster/drainedRestart';
-import { ClusterWorkflow, latestClusterWorkflowQueryOptions } from '@/features/cluster/queries/clusterWorkflow';
+import {
+	ClusterWorkflow,
+	clusterWorkflowOutcomeQueryOptions,
+	ENDED_WORKFLOW,
+} from '@/features/cluster/queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useDismissedClusterWorkflow } from '@/features/cluster/useDismissedClusterWorkflow';
 import { useSetDomainIdsOnCluster } from '@/features/clusters/mutations/setDomainIdsOnCluster';
@@ -17,7 +21,6 @@ import { getHarperVersionsOptions } from '@/features/clusters/queries/getHarperV
 import { detectPartialUpgrade, PartialUpgrade } from '@/features/clusters/upsert/lib/detectPartialUpgrade';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
-import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from '@tanstack/react-router';
@@ -27,7 +30,6 @@ import { useEffect, useMemo, useState } from 'react';
 const CLUSTER_POLL_MS = 10_000;
 /** Ended upgrades worth offering again: central manager rolled back what hadn't finished. */
 const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
-const ENDED = ['SUCCEEDED', ...ENDED_UNFINISHED];
 const NONE: string[] = [];
 
 const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
@@ -53,10 +55,8 @@ export function ClusterWorkflowNotice(
 	const held = !!workflowId;
 	const canReadWorkflows = useStaffPermission('workflow:read');
 	const { data: latest, dataUpdatedAt: latestReadAt } = useQuery({
-		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
+		...clusterWorkflowOutcomeQueryOptions(clusterId, workflowId),
 		enabled: !!clusterId && (!held || !canReadWorkflows),
-		// Nothing polls once it has ended, so one failed read would hide how it went.
-		retry: !held && retryUnlessRejected(),
 	});
 	const [watchedId, setWatchedId] = useState(workflowId);
 	if (workflowId && workflowId !== watchedId) { setWatchedId(workflowId); }
@@ -68,7 +68,7 @@ export function ClusterWorkflowNotice(
 		if (!held) { setReleasedAt(Date.now()); }
 	}
 	const latestIsCurrent = latestReadAt >= releasedAt;
-	const missedIds = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED.includes(latest.status)
+	const missedIds = !held && latest?.type === 'UPDATE_DOMAINS' && ENDED_WORKFLOW.includes(latest.status)
 		? latest.failedInstanceIds
 		: NONE;
 	// Polled too while an instance a domain change missed is still failed, or the notice would outlive its repair.
@@ -127,7 +127,7 @@ export function ClusterWorkflowNotice(
 			);
 		}
 		const restart = latestIsCurrent && latest && dismissed !== latest.id
-			? describeDrainedRestart(latest, cluster)
+			? describeDrainedRestart(latest, cluster, false)
 			: null;
 		// A finished one is news only to someone who watched it run.
 		if (latest && (restart?.state === 'unfinished' || (restart?.state === 'finished' && latest.id === watchedId))) {
@@ -212,7 +212,7 @@ export function ClusterWorkflowNotice(
 		);
 	}
 	const current = !canReadWorkflows && latest?.id === workflowId ? latest : null;
-	const restart = current || isDrainedRestart(cluster) ? describeDrainedRestart(current, cluster) : null;
+	const restart = current || isDrainedRestart(cluster) ? describeDrainedRestart(current, cluster, true) : null;
 	if (restart) {
 		return <DrainedRestartNotice view={restart} organizationId={organizationId} className={className} />;
 	}

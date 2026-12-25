@@ -110,6 +110,16 @@ describe(ClusterRestartStatus, () => {
 		expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 		expect(view.container.textContent).toBe('');
+		get.mockClear();
+		await act(() => client.invalidateQueries());
+		expect(get.mock.calls.map(([url]) => url)).toEqual(['/Cluster/clu-1/workflow']);
+	});
+
+	it('reads no stored dismissal for a cluster it isn’t following', () => {
+		const read = vi.spyOn(Storage.prototype, 'getItem');
+		render(tree(rested));
+		expect(read).not.toHaveBeenCalled();
+		read.mockRestore();
 	});
 
 	it('says one it watched finished, and reads nothing more once that is dismissed', async () => {
@@ -143,15 +153,18 @@ describe(ClusterRestartStatus, () => {
 		vi.useRealTimers();
 	});
 
-	it('reports a later one that ran and stopped unseen', async () => {
+	it.each([
+		['still shown', false],
+		['dismissed', true],
+	])('reports a later one that ran and stopped unseen, with the watched one %s', async (_which, dismissed) => {
 		const view = render(tree(restarting));
 		await screen.findByText('2 of 3 groups done');
 		workflow = { ...run, status: 'SUCCEEDED' };
 		view.rerender(tree(rested));
 		await screen.findByText('Restart finished');
+		if (dismissed) { fireEvent.click(screen.getByRole('button', { name: 'Dismiss' })); }
 		workflow = { ...undone, id: 'wf-2' };
 		view.rerender(tree(listed({ status: 'PARTIAL', restartStrategy: 'drained', workflowId: null })));
-		await act(() => client.invalidateQueries());
 		expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
 	});
 
@@ -182,11 +195,24 @@ describe(ClusterRestartStatus, () => {
 		}
 	});
 
-	it('doesn’t offer another restart while the cluster is still held', async () => {
-		workflow = undone;
+	it('says it is still running until the cluster is let go, whatever the workflow says', async () => {
+		workflow = { ...undone, batches: { total: 3, finished: 1 } };
 		render(tree(restarting));
-		expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
-		expect(screen.queryByText(/restart the cluster again/)).toBeNull();
+		expect(await screen.findByText('1 of 3 groups done')).toBeTruthy();
+		expect(screen.getByText('Restart in progress')).toBeTruthy();
 		expect(screen.queryByRole('button')).toBeNull();
+	});
+
+	it('asks again when the first answer after it ended still says it runs', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const view = render(tree(restarting));
+		await screen.findByText('2 of 3 groups done');
+		view.rerender(tree(rested));
+		await vi.waitFor(() => expect(reads()).toBe(2));
+		expect(view.container.textContent).toBe('');
+		workflow = undone;
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
+		vi.useRealTimers();
 	});
 });

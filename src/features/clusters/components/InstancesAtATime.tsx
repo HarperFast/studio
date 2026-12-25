@@ -28,8 +28,8 @@ export function InstancesAtATime({ value, max, onChange, className }: {
 						</button>
 					</TooltipTrigger>
 					<TooltipContent className="max-w-xs text-left">
-						Higher is faster, but fewer instances handle traffic while each group is out. The maximum is half the
-						running instances.
+						Higher is faster, but fewer instances handle traffic while each group is out. At most half the running
+						instances go together.
 					</TooltipContent>
 				</Tooltip>
 			</div>

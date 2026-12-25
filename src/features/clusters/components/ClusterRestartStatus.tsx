@@ -2,11 +2,10 @@ import { Button } from '@/components/ui/button';
 import { isDeletedCluster } from '@/config/clusterStatuses';
 import { DrainedRestartDetail } from '@/features/cluster/components/DrainedRestartNotice';
 import { describeDrainedRestart, isDrainedRestart } from '@/features/cluster/drainedRestart';
-import { latestClusterWorkflowQueryOptions } from '@/features/cluster/queries/clusterWorkflow';
+import { clusterWorkflowOutcomeQueryOptions } from '@/features/cluster/queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useDismissedClusterWorkflow } from '@/features/cluster/useDismissedClusterWorkflow';
 import type { Cluster } from '@/integrations/api/api.patch';
-import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
@@ -32,60 +31,57 @@ export function ClusterRestartStatus({ cluster }: { cluster: Cluster }) {
 	} else if (!workflowId && watched && !watched.endedAt) {
 		setWatched({ ...watched, endedAt: Date.now() });
 	}
-	const [dismissedId, dismiss] = useDismissedClusterWorkflow(cluster.id);
 	const leftUnfinished = cluster.restartStrategy === 'drained' && !workflowId && !isDeletedCluster(cluster);
-	const justEnded = !!watched && !workflowId && watched.id !== dismissedId;
-	if (!running && !leftUnfinished && !justEnded) {
+	if (!running && !leftUnfinished && !(watched && !workflowId)) {
 		return null;
 	}
 	return (
+		// Keyed, so a later one that ended unseen is read rather than the watched one kept.
 		<DrainedRestartStatus
+			key={String(leftUnfinished)}
 			cluster={cluster}
 			running={running}
+			leftUnfinished={leftUnfinished}
 			watched={watched}
-			dismissedId={dismissedId}
-			onDismiss={dismiss}
 		/>
 	);
 }
 
-function DrainedRestartStatus({ cluster, running, watched, dismissedId, onDismiss }: {
+function DrainedRestartStatus({ cluster, running, leftUnfinished, watched }: {
 	cluster: Cluster;
 	running: boolean;
+	leftUnfinished: boolean;
 	watched: WatchedRestart | null;
-	dismissedId: string | null;
-	onDismiss: (workflowId: string) => void;
 }) {
+	const [dismissedId, dismiss] = useDismissedClusterWorkflow(cluster.id);
 	const { data: latest, dataUpdatedAt: latestReadAt } = useQuery({
-		...latestClusterWorkflowQueryOptions(cluster.id, cluster.workflowId),
-		// Nothing polls once it has ended, so one failed read would hide how it went.
-		retry: !running && retryUnlessRejected(),
+		...clusterWorkflowOutcomeQueryOptions(cluster.id, cluster.workflowId),
+		enabled: running || leftUnfinished || watched?.id !== dismissedId,
 	});
 	// A read cached before the one this card watched ended describes an earlier workflow.
 	const isCurrent = running ? latest?.id === cluster.workflowId : latestReadAt >= (watched?.endedAt ?? 0);
-	const workflow = isCurrent && latest ? latest : null;
-	const state = describeDrainedRestart(workflow, undefined)?.state;
+	const workflow = isCurrent && latest && latest.id !== dismissedId ? latest : null;
+	const state = describeDrainedRestart(workflow, undefined, running)?.state;
 	// The list's record has no instances, whose names and statuses this shows.
 	const { data: detail } = useQuery({
 		...getClusterInfoQueryOptions(cluster.id, running && CLUSTER_POLL_MS),
 		enabled: running || state === 'unfinished',
 	});
-	const ended = !running && workflow && workflow.id !== dismissedId
-		&& (state === 'unfinished' || (state === 'finished' && workflow.id === watched?.id));
-	const view = running || ended ? describeDrainedRestart(workflow, detail) : null;
+	const shown = running || state === 'unfinished' || (state === 'finished' && workflow?.id === watched?.id);
+	const view = shown && describeDrainedRestart(workflow, detail, running);
 	if (!view) { return null; }
 	return (
 		<div role="status" className="text-xs text-muted-foreground">
 			<p className="font-medium text-foreground">{view.title}</p>
-			<DrainedRestartDetail view={view} held={running} organizationId={cluster.organizationId} />
-			{ended && (
+			<DrainedRestartDetail view={view} organizationId={cluster.organizationId} />
+			{!running && workflow && (
 				// Above the card's own link, which covers all of it.
 				<Button
 					type="button"
 					variant="outline"
 					size="sm"
 					className="relative z-10 mt-2"
-					onClick={() => onDismiss(workflow.id)}
+					onClick={() => dismiss(workflow.id)}
 				>
 					Dismiss
 				</Button>

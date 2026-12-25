@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const apiGet = vi.hoisted(() => vi.fn());
 vi.mock('@/config/apiClient', () => ({ apiClient: { get: apiGet } }));
 
-const { latestClusterWorkflowQueryOptions } = await import('./clusterWorkflow');
+const { clusterWorkflowOutcomeQueryOptions, latestClusterWorkflowQueryOptions } = await import('./clusterWorkflow');
 
 type PolledQuery = { state: { data?: unknown; error: unknown } };
 
@@ -85,6 +85,23 @@ describe(latestClusterWorkflowQueryOptions, () => {
 	it('treats a body without an id or status as no workflow', async () => {
 		apiGet.mockResolvedValue({ data: { id: 'wf-1' } });
 		await expect(read()).resolves.toBeNull();
+	});
+
+	it('says how one ended: it retries, and polls on while a node that is behind still says it runs', () => {
+		const next = (status: string | null, error: unknown = null, heldBy: string | null = null) => {
+			const { refetchInterval } = clusterWorkflowOutcomeQueryOptions('clu-1', heldBy);
+			const query = { state: { data: status && { ...ROW, status }, error } };
+			return (refetchInterval as unknown as (query: unknown) => number | false)(query);
+		};
+		expect(next('RUNNING')).toBe(10_000);
+		expect(next('RUNNING', axiosErrorWithStatus(403))).toBe(false);
+		for (const ended of ['SUCCEEDED', 'UNDONE', 'ABANDONED', null]) {
+			expect(next(ended)).toBe(false);
+		}
+		expect(next('SUCCEEDED', null, 'wf-1')).toBe(10_000);
+		const { retry } = clusterWorkflowOutcomeQueryOptions('clu-1', null);
+		expect((retry as (count: number, error: unknown) => boolean)(0, axiosErrorWithStatus(502))).toBe(true);
+		expect(clusterWorkflowOutcomeQueryOptions('clu-1', 'wf-1').retry).toBe(false);
 	});
 
 	it('reads again on the next mount, so a released key does not keep an earlier workflow’s ending', async () => {

@@ -3,11 +3,12 @@ import type { SubNavItem } from '@/components/SubNavRail';
 import type { Cluster } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const params = { organizationId: 'org-1', clusterId: 'clu-1' };
 vi.mock('@tanstack/react-router', () => ({
-	useParams: () => ({ organizationId: 'org-1', clusterId: 'clu-1' }),
+	useParams: () => params,
 	useLocation: () => false,
 }));
 vi.mock('@/components/SectionRail', () => ({
@@ -24,7 +25,12 @@ vi.mock('@/features/restart/RestartingNotice', () => ({
 }));
 vi.mock(
 	'@/features/cluster/components/ClusterWorkflowNotice',
-	() => ({ ClusterWorkflowNotice: () => <p>Workflow notice</p> }),
+	() => ({
+		ClusterWorkflowNotice: ({ clusterId }: { clusterId: string }) => {
+			const [first] = useState(clusterId);
+			return <p title={first}>Workflow notice</p>;
+		},
+	}),
 );
 vi.mock('@/features/cluster/components/ClusterExpiryBanner', () => ({ ClusterExpiryBanner: () => null }));
 let permissions = { view: true, update: true };
@@ -38,6 +44,7 @@ import { ClusterPageLayout } from './ClusterPageLayout';
 afterEach(() => {
 	cleanup();
 	permissions = { view: true, update: true };
+	params.clusterId = 'clu-1';
 });
 
 async function railFor(state: Partial<Cluster>) {
@@ -81,6 +88,23 @@ describe(ClusterPageLayout, () => {
 
 	it('keeps every section of a FAILED cluster without terminatedAt, which may still be serving', async () => {
 		expect(await railFor({ status: 'FAILED' })).toHaveLength(7);
+	});
+
+	it('starts the workflow notice over for another cluster, as it remembers what it watched', async () => {
+		const client = new QueryClient();
+		for (const id of ['clu-1', 'clu-2']) {
+			client.setQueryData([id], { id, organizationId: 'org-1', instances: [], status: 'RUNNING' });
+		}
+		const tree = () => (
+			<QueryClientProvider client={client}>
+				<ClusterPageLayout>page</ClusterPageLayout>
+			</QueryClientProvider>
+		);
+		const view = render(tree());
+		expect((await screen.findByText('Workflow notice')).title).toBe('clu-1');
+		params.clusterId = 'clu-2';
+		view.rerender(tree());
+		expect((await screen.findByText('Workflow notice')).title).toBe('clu-2');
 	});
 
 	it('leaves a drained restart to the workflow notice but for held requests, and any other restart to both', async () => {
