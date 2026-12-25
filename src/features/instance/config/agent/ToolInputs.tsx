@@ -9,7 +9,7 @@ interface ToolInput {
 	text: string;
 }
 
-export interface ToolCallInputs {
+interface ToolCallInputs {
 	inputs: ToolInput[];
 	tooLong: boolean;
 	/** Some of it, or the tool's name, has characters that don't show. Not looked for when it is too long. */

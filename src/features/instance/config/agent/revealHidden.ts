@@ -22,7 +22,10 @@ export function revealHidden(text: string): RevealedPart[] {
 		if (index > from) {
 			parts.push({ text: text.slice(from, index) }, { codes });
 		} else if (previous && 'codes' in previous) {
-			previous.codes.push(...codes);
+			// Not as arguments: a run of these can be longer than a call may have.
+			for (const code of codes) {
+				previous.codes.push(code);
+			}
 		} else {
 			parts.push({ codes });
 		}

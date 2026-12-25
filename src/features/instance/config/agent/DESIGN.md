@@ -26,11 +26,14 @@ what it saw in the query cache (`agentSessionPlaceQueryOptions`), with the numbe
 - Known to be another instance, and not ended: no Approve, Deny or request, and a button to open it there. No Stop
   either, except while it waits for an approval, when nothing is running it anywhere.
 - Unknown, where sessions may be copied: whoever answers an approval must say they are continuing it here. So must
-  whoever sends a request to a **stopped** or not yet running session. Another instance may still be running it, Harper
-  would start a second run, and each run writes the whole record.
+  whoever sends a request to a session that is **stopped**, not yet running or due to start again by itself. Another
+  instance may be running it, Harper would start a second run, and each run writes the whole record.
+- Stopped, before 5.4: the page still offers a stop here for a few minutes, since someone on another instance may only
+  have marked it stopped.
 - `sharesSessionsQueryOptions` must see a definite "no" to skip that. A cluster that can't be read counts as shared.
-- Not moving, or stopped, on 5.4: the other members are asked **once** whether they run it, not on every poll. Only an
-  answer to that question counts. What the cache kept from an earlier visit may be from before the run.
+- Not moving, or stopped, on 5.4: the other members are asked **once** whether they run it, not on every poll. An
+  instance's own page asks too, where Fabric can reach them. Only an answer to that question counts. What the cache kept
+  from an earlier visit may be from before the run.
 
 If Harper starts recording the node, replace this with that field.
 
@@ -40,17 +43,30 @@ If Harper starts recording the node, replace this with that field.
   is open, so `answerApproval` reads the session again first and sends nothing unless the approval is open, unchanged
   (`sameAction`) and the session is waiting. That read and the answer aren't atomic: two people on two nodes can still
   both approve in the same moment. On one node Harper's lock refuses the second.
-- **A stopped session's approvals aren't offered.** 5.2 and 5.3 leave them open, and an answer starts the run again.
+- **A stopped session's approvals aren't offered.** 5.2 and 5.3 leave them open, and an answer starts the run again. For
+  the same reason writes go one at a time, in order (`ONE_AT_A_TIME`): a stop never overtakes the answer before it.
 - **An unanswered request or answer is looked for, never repeated** (`findPrompt`, the read after
-  `approve_agent_action`). When it can't be found, the form says so and keeps what was typed. A 409 with
-  `retryable: false` is the opposite case: Harper saved the request, so the form is cleared.
+  `approve_agent_action`). When it can't be found, the form says so and keeps what was typed. What is found could be
+  someone else's request in the same words, so it doesn't count as this instance's run. A 409 with `retryable: false` is
+  the opposite case: Harper saved the request, so the form is cleared.
 - **What was typed or answered stays with the reason it wasn't sent.** The refusal is often the first sign that someone
   else moved the session on, and the read after it takes the form's or the card's reason to exist away. So `PromptForm`
   stays while it holds something, and `SessionView` keeps the answer's failure.
 - **A finished session can start again by itself.** `schedule_followup` keeps a timer in the process that ran it, and
   `cancel_agent_run` clears it even then. `nextFollowUp` reads its time from the tool's result, and the session is read
-  again when it is due.
+  again when it is due. The record keeps the time after a cancel or a restart, so Studio remembers its own cancels
+  (`followUpsClearedQueryOptions`) and can't know of others.
 - **"Stopped" is what the record says.** A stop that reached no run says that another instance's run may carry on.
+
+## What is read, and when
+
+`list_agent_sessions` answers with every session's whole transcript, and Harper has nothing smaller. So the list is read
+when the page opens, on Refresh and after a new session, never on a timer. A listed session that may be moving
+(`mayBeMoving`) is read by itself, and each read updates its entry. Someone else's new session appears on the next read of
+the list.
+
+A provider may reuse a tool call's id in a later turn, so `pairToolCalls` matches results and approvals by turn, not by id
+alone.
 
 ## What an approval shows
 

@@ -1,6 +1,5 @@
 import { ReactNode, useId } from 'react';
 
-/** Asked before anything moves a session to this instance that may be another's. */
 export function ContinueHere({ label, checked, onChange, children }: {
 	label: string;
 	checked: boolean;

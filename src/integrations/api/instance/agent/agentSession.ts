@@ -54,6 +54,8 @@ export interface AgentSession {
 /** A session as the list shows it. The transcript is left out: it can hold database content, and it is large. */
 export interface AgentSessionSummary extends Omit<AgentSession, 'messages' | 'approvals'> {
 	request: string;
+	/** When this session was read. Its neighbours in the list may be older or newer. */
+	readAt: number;
 }
 
 function text(value: unknown): string | undefined {
@@ -123,7 +125,7 @@ export function firstRequest({ messages }: Pick<AgentSession, 'messages'>): stri
 	return messages.find(({ role }) => role === 'user')?.content ?? '';
 }
 
-export function summarizeAgentSession(session: AgentSession): AgentSessionSummary {
+export function summarizeAgentSession(session: AgentSession, readAt: number): AgentSessionSummary {
 	const request = firstRequest(session).replace(/\s+/g, ' ').trim();
 	const { id, user, status, lastError, createdAt, updatedAt, runInFlight } = session;
 	return {
@@ -135,6 +137,7 @@ export function summarizeAgentSession(session: AgentSession): AgentSessionSummar
 		updatedAt,
 		runInFlight,
 		request: request.length > REQUEST_LENGTH ? `${request.slice(0, REQUEST_LENGTH)}…` : request,
+		readAt,
 	};
 }
 
@@ -174,6 +177,11 @@ export function isStalled(
 		return false;
 	}
 	return quietFor(session, readAt) > (session.runInFlight === false ? MOVING_GRACE_MS : SILENT_MS);
+}
+
+/** Whether a session in the list is worth reading again: some instance may be running it, if not the one that answered. */
+export function mayBeMoving(session: AgentSessionSummary): boolean {
+	return session.runInFlight === true || (isActive(session) && quietFor(session, session.readAt) <= SILENT_MS);
 }
 
 function quietFor({ updatedAt, createdAt }: Pick<AgentSession, 'updatedAt' | 'createdAt'>, readAt: number): number {
@@ -219,12 +227,14 @@ function followUpTime(result: string): number | undefined {
 
 /**
  * When a finished session starts again by itself, because the agent called `schedule_followup`. The timer is in the
- * process that ran it, and a stop clears it even then (harper `agent/agent.ts` `cancelRun`).
+ * process that ran it, and a stop clears it even then (harper `agent/agent.ts` `cancelRun`). `cleared`: how many
+ * messages there were at such a stop.
  */
-export function nextFollowUp({ status, messages }: AgentSession, now: number): number | undefined {
-	if (status !== 'completed' && status !== 'error') {
+export function nextFollowUp(session: AgentSession, now: number, cleared = 0): number | undefined {
+	if (session.status !== 'completed' && session.status !== 'error') {
 		return undefined;
 	}
+	const messages = session.messages.slice(cleared);
 	const asked = new Set(
 		messages.flatMap(({ toolCalls }) => toolCalls.filter(({ name }) => name === 'schedule_followup'))
 			.map(({ id }) => id),
@@ -235,6 +245,44 @@ export function nextFollowUp({ status, messages }: AgentSession, now: number): n
 		.filter((at) => at !== undefined)
 		.filter((at) => at > now);
 	return times.length > 0 ? Math.min(...times) : undefined;
+}
+
+interface PairedToolCalls {
+	results: ReadonlyMap<AgentToolCall, AgentMessage>;
+	approvals: ReadonlyMap<AgentToolCall, AgentApproval>;
+	/** The messages in `results`. */
+	paired: ReadonlySet<AgentMessage>;
+}
+
+/**
+ * What came of each tool call. A provider may reuse a call's id in a later turn (harper `agent/session.ts`
+ * `unansweredCalls`), so a result or an approval belongs to the latest turn before it that made a call with its id.
+ */
+export function pairToolCalls({ messages, approvals }: Pick<AgentSession, 'messages' | 'approvals'>): PairedToolCalls {
+	const made = new Map<string, { call: AgentToolCall; at: number }[]>();
+	const results = new Map<AgentToolCall, AgentMessage>();
+	const paired = new Set<AgentMessage>();
+	for (const message of messages) {
+		for (const call of message.toolCalls) {
+			const calls = made.get(call.id) ?? [];
+			calls.push({ call, at: message.createdAt ?? 0 });
+			made.set(call.id, calls);
+		}
+		const latest = message.role === 'tool' && message.toolCallId ? made.get(message.toolCallId)?.at(-1) : undefined;
+		if (latest && !results.has(latest.call)) {
+			results.set(latest.call, message);
+			paired.add(message);
+		}
+	}
+	const asked = new Map<AgentToolCall, AgentApproval>();
+	for (const approval of approvals) {
+		const { toolCallId = '', toolName, createdAt = Infinity } = approval;
+		const its = made.get(toolCallId)?.filter(({ call, at }) => call.name === toolName && at <= createdAt).at(-1);
+		if (its) {
+			asked.set(its.call, approval);
+		}
+	}
+	return { results, approvals: asked, paired };
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

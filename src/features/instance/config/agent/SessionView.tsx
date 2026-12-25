@@ -10,6 +10,7 @@ import {
 	AgentInstanceTarget,
 	agentSessionPlaceQueryOptions,
 	agentSessionQueryOptions,
+	followUpsClearedQueryOptions,
 	useAnswerAgentApproval,
 	useIsWritingToAgent,
 	useStopAgentRun,
@@ -63,8 +64,9 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 		agentSessionQueryOptions(target, sessionId, startingUntil),
 	);
 	const { data: remembered } = useQuery(agentSessionPlaceQueryOptions(sessionId));
+	const { data: followUpsCleared } = useQuery(followUpsClearedQueryOptions(target, sessionId));
 	const stop = useStopAgentRun();
-	const [stopped, setStopped] = useState<{ mayHaveMissed: boolean; followUp?: number }>();
+	const [stopMayHaveMissed, setStopMayHaveMissed] = useState(false);
 	const answer = useAnswerAgentApproval();
 	const writing = useIsWritingToAgent();
 	const stalled = !!session && isStalled(session, dataUpdatedAt);
@@ -102,23 +104,28 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	const belongsElsewhere = ranElsewhere !== undefined && (running !== undefined || !hasEnded(session));
 	const placeUnknown = shared && place === undefined && !session.runInFlight;
 	// A stop still reaches the run of a session another instance has only marked stopped.
-	const mayStillRun = placeUnknown && mayOutliveStop(session, dataUpdatedAt);
+	const mayStillRun = shared && !ranElsewhere && !stop.data && mayOutliveStop(session, dataUpdatedAt);
 	const mayRunElsewhere = placeUnknown && !nobodyRunsIt && session.status !== 'awaiting_approval';
 	const waiting = approvalsToAnswer(session);
 	const answered = answer.variables?.approval.id;
+	const answeredCardShown = !ranElsewhere && waiting.some(({ id }) => id === answered);
 	const answerFailure = answer.error
-		? isUnknownWriteOutcome(answer.error)
+		? !isUnknownWriteOutcome(answer.error)
+			? describeError(answer.error).message
+			: answeredCardShown
 			? "Studio couldn't confirm whether your answer arrived. If this action is still waiting in a moment, answer it again."
-			: describeError(answer.error).message
+			: "Studio couldn't confirm whether your answer arrived. The conversation shows whether the action was approved or denied."
 		: undefined;
 	const followUp = nextFollowUp(session, dataUpdatedAt);
-	const onSent = () => {
-		stop.reset();
-		setStartingUntil(Date.now() + STARTING_MS);
-	};
+	const nextRun = ranElsewhere ? followUp : nextFollowUp(session, dataUpdatedAt, followUpsCleared);
+	const onSent = () => setStartingUntil(Date.now() + STARTING_MS);
 	const onStop = () => {
-		setStopped({ mayHaveMissed: mayRunElsewhere, followUp });
-		stop.mutate({ target, sessionId });
+		// An answer still on its way keeps its place: this stop waits for it.
+		if (answer.isError) {
+			answer.reset();
+		}
+		setStopMayHaveMissed(mayRunElsewhere);
+		stop.mutate({ target, session });
 	};
 	const openThere = ranElsewhere && (
 		onOpenOn && others.some(({ entityId }) => entityId === ranElsewhere.entityId)
@@ -166,7 +173,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 						onClick={onStop}
 					>
 						<SquareIcon />
-						{mayStillRun ? 'Stop it here too' : 'Stop'}
+						{stop.isPending ? 'Stopping…' : mayStillRun ? 'Stop it here too' : 'Stop'}
 					</Button>
 				)}
 			</div>
@@ -231,11 +238,14 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 					placeUnknown={placeUnknown}
 					disabled={writing}
 					failure={answered === approval.id ? answerFailure : undefined}
-					onAnswer={(approved) => answer.mutate({ target, sessionId, approval, approved }, { onSuccess: onSent })}
+					onAnswer={(approved) => {
+						stop.reset();
+						answer.mutate({ target, sessionId, approval, approved }, { onSuccess: onSent });
+					}}
 				/>
 			))}
 			{/* Its card goes once the action is no longer waiting, which can be why the answer failed. */}
-			{answerFailure && !isUnknownWriteOutcome(answer.error) && !waiting.some(({ id }) => id === answered) && (
+			{answerFailure && !answeredCardShown && (
 				<Note alert>
 					<p>{answerFailure}</p>
 				</Note>
@@ -262,7 +272,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 
 			{followUp !== undefined && (
 				<Note>
-					{stop.data && stopped?.followUp === followUp
+					{nextRun === undefined
 						? (
 							<p>
 								{target.label} no longer has a follow-up waiting for this session.
@@ -273,7 +283,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 							<>
 								<p>
 									The agent asked Harper to start this session again. Next run:{' '}
-									<Timestamp value={new Date(followUp).toISOString()} format="relative" />
+									<Timestamp value={new Date(nextRun).toISOString()} format="relative" />
 								</p>
 								{ranElsewhere
 									? (
@@ -315,7 +325,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 					</p>
 				</Note>
 			)}
-			{stop.data && !stop.data.stoppedRun && stopped?.mayHaveMissed && session.status === 'aborted' && (
+			{stop.data && !stop.data.stoppedRun && stopMayHaveMissed && session.status === 'aborted' && (
 				<Note alert>
 					<p>
 						This session is marked stopped, but {target.label}{' '}
@@ -329,12 +339,29 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 				target={target}
 				session={session}
 				blocked={!canPrompt(session) || belongsElsewhere}
-				mayRunElsewhere={shared && place?.entityId !== target.entityId && !nobodyRunsIt
-					&& (session.status === 'aborted' || session.status === 'idle')}
+				secondRun={shared && place?.entityId !== target.entityId && !nobodyRunsIt
+					? describeSecondRun(target.label, ranElsewhere?.label, session, followUp)
+					: undefined}
+				onSend={() => {
+					stop.reset();
+					answer.reset();
+				}}
 				onSent={onSent}
 			/>
 		</section>
 	);
+}
+
+function describeSecondRun(here: string, there: string | undefined, { status }: AgentSession, followUp?: number) {
+	const who = there
+		? `${there} ran this session last. If it`
+		: "Harper doesn't record which instance ran this session. If another one";
+	if (followUp !== undefined) {
+		return `${who} starts it again, as the agent asked, while your request runs on ${here}, the two can overwrite each other's messages.`;
+	}
+	return status === 'aborted' || status === 'idle'
+		? `${who} is still running it, your request starts a second run on ${here}, and the two can overwrite each other's messages.`
+		: undefined;
 }
 
 function StalledRun({ label, session, stalled, maybeElsewhere }: {

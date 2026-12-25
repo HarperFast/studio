@@ -9,14 +9,16 @@ import {
 	AgentSetup,
 	agentSetupQueryOptions,
 	isNotRegistered,
+	listedSessionQueryOptions,
 	SESSION_PAGE,
 	sharesSessionsQueryOptions,
 	useIsWritingToAgent,
 } from '@/integrations/api/instance/agent/agent';
+import { mayBeMoving } from '@/integrations/api/instance/agent/agentSession';
 import { supportsModelsWrite } from '@/integrations/api/instance/models/models';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { describeError } from '@/react-query/queryClient';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeftIcon } from 'lucide-react';
 import { ReactNode, useState } from 'react';
@@ -32,7 +34,6 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 	version: string | undefined;
 	others: AgentInstanceTarget[];
 	allReachable: boolean;
-	/** The cluster record lists other instances. */
 	clustered: boolean;
 	open: OpenAgentSession | undefined;
 	onOpen: (session: OpenAgentSession | undefined) => void;
@@ -40,7 +41,12 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 }) {
 	const params: { clusterId?: string; instanceId?: string; organizationId?: string } = useParams({ strict: false });
 	const [limit, setLimit] = useState(SESSION_PAGE);
-	const list = useQuery({ ...agentSessionsQueryOptions(target, limit, open?.id), placeholderData: keepPreviousData });
+	const list = useQuery({ ...agentSessionsQueryOptions(target, limit), placeholderData: keepPreviousData });
+	useQueries({
+		queries: (list.data?.sessions ?? [])
+			.filter((session) => session.id !== open?.id && mayBeMoving(session))
+			.map(({ id }) => listedSessionQueryOptions(target, id)),
+	});
 	const { data: setup, error: setupError } = useQuery({
 		...agentSetupQueryOptions(target, version),
 		enabled: list.isSuccess,
@@ -137,7 +143,6 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 				<div className={open ? 'hidden lg:block' : undefined}>
 					<SessionList
 						sessions={sessions}
-						readAt={list.dataUpdatedAt}
 						shared={shared}
 						openId={open?.id}
 						disabled={writing}

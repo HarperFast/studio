@@ -9,7 +9,8 @@ import {
 	agentSessionQueryOptions,
 	agentSessionsQueryOptions,
 	agentSetupQueryOptions,
-	ApprovalNotSentError,
+	AnswerNotUsedError,
+	followUpsClearedQueryOptions,
 	isNotRegistered,
 	sharesSessionsQueryOptions,
 	supportsAgent,
@@ -84,22 +85,22 @@ describe('answering an approval', () => {
 		['a session at work on another answer', waiting({ status: 'running' })],
 	])('sends nothing when the session has moved on: %s', async (_, stored) => {
 		const { error, sent, client } = await answer(fakeAgentHarper([stored], { approve_agent_action: () => ({}) }));
-		expect(error).toBeInstanceOf(ApprovalNotSentError);
+		expect(error).toBeInstanceOf(AnswerNotUsedError);
 		expect(sent).toEqual([]);
 		expect(placeOf(client)).toBeUndefined();
 	});
 
 	it("sends nothing when the session can't be read again", async () => {
 		const { error, sent } = await answer(fakeAgentHarper([], { approve_agent_action: () => ({}) }));
-		expect(error).toBeInstanceOf(ApprovalNotSentError);
+		expect(error).toBeInstanceOf(AnswerNotUsedError);
 		expect(sent).toEqual([]);
 	});
 
 	it.each([
-		[true, true, false],
-		[true, false, true],
-		[false, undefined, true],
-	])('after no answer, reads the session: stored %s as %s, so it fails %s', async (resolved, approved, fails) => {
+		[true, true, undefined],
+		[true, false, /This action had already been denied/],
+		[false, undefined, /timeout/],
+	])('after no answer, reads the session: stored %s as %s, so it says %s', async (resolved, approved, says) => {
 		const stored = waiting();
 		const { error, sent, client } = await answer(fakeAgentHarper([stored], {
 			approve_agent_action: (operation) => {
@@ -107,7 +108,7 @@ describe('answering an approval', () => {
 				throw noAnswer(operation);
 			},
 		}));
-		expect(error !== undefined).toBe(fails);
+		expect((error as Error | undefined)?.message).toEqual(says && expect.stringMatching(says));
 		expect(sent).toHaveLength(1);
 		// The same answer may have come from someone on another instance.
 		expect(placeOf(client)).toBeUndefined();
@@ -137,7 +138,7 @@ describe('sending a request', () => {
 
 	it('finds an unanswered request in its session instead of sending it again', async () => {
 		const stored = storedSession();
-		const { outcome, sent } = await send(
+		const { outcome, sent, client } = await send(
 			fakeAgentHarper([stored], {
 				agent_prompt: (operation) => {
 					stored.messages.push({ role: 'user', content: 'go on' });
@@ -146,8 +147,10 @@ describe('sending a request', () => {
 			}),
 			{ session: read(storedSession()) },
 		);
-		expect(outcome).toBe('s-1');
+		expect(outcome).toEqual({ sessionId: 's-1', confirmed: false });
 		expect(sent).toHaveLength(1);
+		// Someone may have sent the same words to another instance, which copied them here.
+		expect(placeOf(client)).toBeUndefined();
 	});
 
 	it("doesn't take an earlier request with the same words for this one", async () => {
@@ -167,7 +170,7 @@ describe('sending a request', () => {
 
 	it('finds the new session an unanswered request started, unless two could be it', async () => {
 		const seen = storedSession({ createdAt: 1000 });
-		const listed = [summarizeAgentSession(read(seen))];
+		const listed = [summarizeAgentSession(read(seen), 1000)];
 		const mine = (session_id: string, createdAt = 2000) =>
 			storedSession({
 				session_id,
@@ -180,7 +183,7 @@ describe('sending a request', () => {
 					throw noAnswer(operation);
 				},
 			});
-		expect((await send(unanswered(mine('s-2')), { listed })).outcome).toBe('s-2');
+		expect((await send(unanswered(mine('s-2')), { listed })).outcome).toEqual({ sessionId: 's-2', confirmed: false });
 		expect((await send(unanswered(mine('s-2'), mine('s-3')), { listed })).outcome).toBeInstanceOf(Error);
 		expect((await send(unanswered(mine('s-2')))).outcome).toBeInstanceOf(Error);
 		expect((await send(unanswered(mine('older than the page that was listed', 500)), { listed })).outcome)
@@ -193,9 +196,35 @@ it("reports whether a stop reached a run, and doesn't take the instance for the 
 		cancel_agent_run: () => ({ cancelled: true, signalledLiveRun: false }),
 	});
 	const { result, client } = render(useStopAgentRun);
-	const outcome = await act(() => result.current.mutateAsync({ target: harper.target(), sessionId: 's-1' }));
+	const session = read(harper.sessions[0]);
+	const outcome = await act(() => result.current.mutateAsync({ target: harper.target(), session }));
 	expect(outcome).toEqual({ stoppedRun: false });
 	expect(placeOf(client)).toBeUndefined();
+	const cleared = client.getQueryCache().find(followUpsClearedQueryOptions(harper.target(), 's-1'));
+	expect(cleared).toMatchObject({ state: { data: 1 }, gcTime: Infinity });
+	expect(client.getQueryData(followUpsClearedQueryOptions(harper.target('ins-b'), 's-1').queryKey)).toBeUndefined();
+});
+
+it('sends a stop only after the answer before it, which would start the session again', async () => {
+	const stored = storedSession({
+		status: 'awaiting_approval',
+		pendingApprovals: [{ id: 'a-1', toolName: 'write_file', arguments: {} }],
+	});
+	let arrive = () => {};
+	const harper = fakeAgentHarper([stored], {
+		approve_agent_action: () => new Promise((resolve) => (arrive = () => resolve({}))),
+		cancel_agent_run: () => ({ signalledLiveRun: true }),
+	});
+	const { result } = render(() => ({ answer: useAnswerAgentApproval(), stop: useStopAgentRun() }));
+	const session = read(stored);
+	const target = harper.target();
+	await act(async () => {
+		result.current.answer.mutate({ target, sessionId: 's-1', approval: session.approvals[0], approved: true });
+		result.current.stop.mutate({ target, session });
+	});
+	expect(harper.sent.map(({ operation }) => operation)).toEqual(['get_agent_session', 'approve_agent_action']);
+	await act(async () => arrive());
+	expect(harper.sent.at(-1)?.operation).toBe('cancel_agent_run');
 });
 
 describe('reading', () => {
@@ -217,6 +246,22 @@ describe('reading', () => {
 		await client.fetchQuery(agentSessionQueryOptions(harper.target(), 's-1'));
 		const list = client.getQueryData(agentSessionsQueryOptions(harper.target(), 100).queryKey);
 		expect(list?.sessions.map(({ status }) => status)).toEqual(['completed']);
+	});
+
+	it('looks again within the hour, though a follow-up is further off than a browser can time', async () => {
+		const stored = storedSession({
+			messages: [
+				{ role: 'assistant', toolCalls: [{ id: 't-1', name: 'schedule_followup' }] },
+				{ role: 'tool', toolCallId: 't-1', content: JSON.stringify({ result: { fireAt: Date.now() + 1e10 } }) },
+			],
+		});
+		const client = newClient();
+		const { queryKey, refetchInterval, ...options } = agentSessionQueryOptions(
+			fakeAgentHarper([stored]).target(),
+			's-1',
+		);
+		await client.fetchQuery({ queryKey, ...options });
+		expect(refetchInterval(client.getQueryCache().find<AgentSession>({ queryKey }) as never)).toBe(3_600_000);
 	});
 
 	it('keeps nothing of a session in the list but its request', async () => {

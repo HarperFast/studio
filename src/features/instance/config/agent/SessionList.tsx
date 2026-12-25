@@ -6,9 +6,8 @@ import { AgentSessionSummary, isStalled } from '@/integrations/api/instance/agen
 import { cn } from '@/lib/cn';
 import { PlusIcon } from 'lucide-react';
 
-export function SessionList({ sessions, readAt, shared, openId, disabled, onOpen, onNew, onMore }: {
+export function SessionList({ sessions, shared, openId, disabled, onOpen, onNew, onMore }: {
 	sessions: AgentSessionSummary[];
-	readAt: number;
 	shared: boolean;
 	openId: string | undefined;
 	disabled: boolean;
@@ -45,7 +44,7 @@ export function SessionList({ sessions, readAt, shared, openId, disabled, onOpen
 								</button>
 								<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 									{/* On a cluster another instance may be running it, which this one can't say. */}
-									<SessionStatusBadge status={session.status} stalled={!shared && isStalled(session, readAt)} />
+									<SessionStatusBadge status={session.status} stalled={!shared && isStalled(session, session.readAt)} />
 									{session.user && <span className="break-all">{session.user}</span>}
 									{session.updatedAt !== undefined && (
 										<span className="relative">

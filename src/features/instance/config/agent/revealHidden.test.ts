@@ -34,6 +34,11 @@ describe('revealHidden', () => {
 		},
 	);
 
+	it('survives a pile longer than a call may have arguments', () => {
+		const [pile] = revealHidden('\u200b' + '\u0301'.repeat(1_000_000));
+		expect('codes' in pile && pile.codes.length).toBe(1_000_001);
+	});
+
 	it('keeps every visible character, in order', () => {
 		expect(revealHidden('a\u200B\u200Cb\u202Ec')).toEqual([
 			{ text: 'a' },

@@ -6,8 +6,10 @@ import {
 	canStop,
 	countHandoffs,
 	isStalled,
+	mayBeMoving,
 	newestFirst,
 	nextFollowUp,
+	pairToolCalls,
 	readAgentSession,
 	sameAction,
 	summarizeAgentSession,
@@ -130,6 +132,64 @@ describe('nextFollowUp', () => {
 	});
 });
 
+it('leaves out the follow-ups a stop cleared, and finds one asked for since', () => {
+	const ask = (id: string, fireAt: number) => [
+		{ role: 'assistant', toolCalls: [{ id, name: 'schedule_followup' }] },
+		{ role: 'tool', toolCallId: id, content: JSON.stringify({ ok: true, result: { fireAt } }) },
+	];
+	const cleared = ask('t-1', READ_AT + 60_000);
+	expect(nextFollowUp(session({ messages: cleared }), READ_AT, cleared.length)).toBeUndefined();
+	const since = session({ messages: [...cleared, ...ask('t-2', READ_AT + 90_000)] });
+	expect(nextFollowUp(since, READ_AT, cleared.length)).toBe(READ_AT + 90_000);
+});
+
+describe('mayBeMoving', () => {
+	it.each([
+		['running here, however long one request takes', { status: 'running', runInFlight: true, updatedAt: 0 }, true],
+		[
+			'running somewhere else, a moment ago',
+			{ status: 'running', runInFlight: false, updatedAt: READ_AT - 60_000 },
+			true,
+		],
+		['left running by a restart', { status: 'running', runInFlight: false, updatedAt: READ_AT - 3_600_000 }, false],
+		['finished', { status: 'completed', updatedAt: READ_AT }, false],
+	])('%s', (_, fields, moving) => {
+		expect(mayBeMoving(summarizeAgentSession(session(fields), READ_AT))).toBe(moving);
+	});
+});
+
+describe('pairToolCalls', () => {
+	const call = (createdAt: number, name = 'read_file', args = {}) => ({
+		role: 'assistant',
+		createdAt,
+		toolCalls: [{ id: 'call_0', name, arguments: args }],
+	});
+	const result = (content: string) => ({ role: 'tool', toolCallId: 'call_0', content });
+
+	it('keeps each result with its own call when a provider uses the same id again', () => {
+		const read = session({ messages: [call(1), result('first'), call(2), result('second'), call(3)] });
+		const { results } = pairToolCalls(read);
+		expect(read.messages.flatMap(({ toolCalls }) => toolCalls).map((made) => results.get(made)?.content))
+			.toEqual(['first', 'second', undefined]);
+	});
+
+	it('gives an approval to the latest call it can be for', () => {
+		const read = session({
+			messages: [call(1, 'write_file'), result('done'), call(5, 'write_file'), result('done'), call(9, 'write_file')],
+			pendingApprovals: [{ ...approval, toolName: 'write_file', toolCallId: 'call_0', createdAt: 6 }],
+		});
+		const { approvals } = pairToolCalls(read);
+		expect(read.messages.flatMap(({ toolCalls }) => toolCalls).map((made) => approvals.get(made)?.id))
+			.toEqual([undefined, approval.id, undefined]);
+	});
+
+	it('leaves a result nothing asked for on its own', () => {
+		const read = session({ messages: [result('early'), call(1), result('answer'), result('answered twice')] });
+		const { paired } = pairToolCalls(read);
+		expect(read.messages.filter((message) => paired.has(message)).map(({ content }) => content)).toEqual(['answer']);
+	});
+});
+
 describe('sameAction', () => {
 	const read = (fields: object) => session({ pendingApprovals: [{ ...approval, ...fields }] }).approvals[0];
 
@@ -150,6 +210,7 @@ it('summarizes without the transcript, which can hold database content', () => {
 			],
 			pendingApprovals: [{ ...approval, arguments: { content: 'secret-3' } }],
 		}),
+		READ_AT,
 	);
 	expect(summary.request).toMatch(/^count the orders x+…$/);
 	expect(summary.request.length).toBe(161);
@@ -167,7 +228,7 @@ it('counts each request and each answer, since either may have been sent to anot
 
 it('lists the newest first, whatever order Harper gave', () => {
 	const summaries = [5, undefined, 9].map((updatedAt, index) =>
-		summarizeAgentSession(session({ session_id: `s-${index}`, updatedAt }))
+		summarizeAgentSession(session({ session_id: `s-${index}`, updatedAt }), READ_AT)
 	);
 	expect(newestFirst(summaries).map(({ id }) => id)).toEqual(['s-2', 's-0', 's-1']);
 });

@@ -1,15 +1,16 @@
 import { RevealedText } from '@/features/instance/config/agent/RevealedText';
 import { readToolCall, ToolInputs } from '@/features/instance/config/agent/ToolInputs';
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
-import type {
+import {
 	AgentApproval,
 	AgentMessage,
 	AgentSession,
 	AgentToolCall,
+	hasEnded,
+	pairToolCalls,
 } from '@/integrations/api/instance/agent/agentSession';
-import { hasEnded } from '@/integrations/api/instance/agent/agentSession';
 import { ChevronRightIcon } from 'lucide-react';
-import { memo, ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { memo, ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 function Turn({ from, children }: { from: string; children: ReactNode }) {
 	return (
@@ -35,6 +36,7 @@ function approvalNote(approval: AgentApproval, session: AgentSession): string | 
 
 function ToolCall({ call, result, note }: { call: AgentToolCall; result?: AgentMessage; note?: string }) {
 	const [open, setOpen] = useState(false);
+	const inputs = useMemo(() => open && readToolCall(call.name, call.arguments), [open, call]);
 	return (
 		<div className="flex min-w-0 flex-col gap-2 rounded-md border p-2">
 			<button
@@ -49,9 +51,9 @@ function ToolCall({ call, result, note }: { call: AgentToolCall; result?: AgentM
 					<span className="text-muted-foreground">{note ? ` · ${note}` : result ? '' : ' · No result yet'}</span>
 				</span>
 			</button>
-			{open && (
+			{inputs && (
 				<>
-					<ToolInputs {...readToolCall(call.name, call.arguments)} />
+					<ToolInputs {...inputs} />
 					{result && (
 						<div className="flex min-w-0 flex-col gap-1">
 							<p className="text-xs font-medium">Result</p>
@@ -77,7 +79,7 @@ function ToolResult({ content }: { content: string }) {
 
 /** The conversation as Harper stored it. Only the agent's own words are drawn as Markdown; all of it is untrusted. */
 export const AgentTranscript = memo(function AgentTranscript({ session }: { session: AgentSession }) {
-	const { messages, approvals } = session;
+	const { messages } = session;
 	const scroller = useRef<HTMLDivElement>(null);
 	const following = useRef(true);
 	useLayoutEffect(() => {
@@ -86,7 +88,7 @@ export const AgentTranscript = memo(function AgentTranscript({ session }: { sess
 		}
 	}, [messages]);
 
-	const called = new Set(messages.flatMap(({ toolCalls }) => toolCalls.map(({ id }) => id)));
+	const { results, approvals, paired } = pairToolCalls(session);
 	return (
 		<div
 			ref={scroller}
@@ -100,7 +102,7 @@ export const AgentTranscript = memo(function AgentTranscript({ session }: { sess
 			}}
 		>
 			{messages.map((message, index) => {
-				if (message.role === 'tool' && message.toolCallId && called.has(message.toolCallId)) {
+				if (paired.has(message)) {
 					return null;
 				}
 				if (message.role !== 'assistant') {
@@ -119,12 +121,12 @@ export const AgentTranscript = memo(function AgentTranscript({ session }: { sess
 					<Turn key={index} from="Agent">
 						{message.content && <MarkdownBody markdown={message.content} name="the agent's reply" />}
 						{message.toolCalls.map((call) => {
-							const approval = approvals.find(({ toolCallId }) => toolCallId === call.id);
+							const approval = approvals.get(call);
 							return (
 								<ToolCall
 									key={call.id}
 									call={call}
-									result={messages.find(({ role, toolCallId }) => role === 'tool' && toolCallId === call.id)}
+									result={results.get(call)}
 									note={approval && approvalNote(approval, session)}
 								/>
 							);

@@ -333,6 +333,32 @@ describe('a session', () => {
 		expect(view.queryByRole('button', { name: 'Cancel it' })).toBeNull();
 	});
 
+	it("remembers a cancelled follow-up, which stays in Harper's record, after another session was open", async () => {
+		alone([
+			storedSession({ messages: followUp(Date.now() + 600_000) }),
+			storedSession({ session_id: 's-2', messages: [{ role: 'user', content: 'something else' }] }),
+		], { cancel_agent_run: () => ({ cancelled: false, signalledLiveRun: false }) });
+		show();
+		fireEvent.click((await open()).getByRole('button', { name: 'Cancel it' }));
+		await screen.findByText(/no longer has a follow-up waiting/);
+		await open('something else');
+		expect(screen.queryByText(/no longer has a follow-up waiting/)).toBeNull();
+		const again = await open();
+		expect(again.getByText(/no longer has a follow-up waiting/)).toBeTruthy();
+		expect(again.queryByText(/asked Harper to start this session again/)).toBeNull();
+	});
+
+	it('takes no request while a cancel is on its way', async () => {
+		alone([storedSession({ messages: followUp(Date.now() + 600_000) })], {
+			cancel_agent_run: () => new Promise(() => {}),
+		});
+		show();
+		const view = await open();
+		fireEvent.change(view.getByLabelText('Continue this session'), { target: { value: 'go on' } });
+		fireEvent.click(view.getByRole('button', { name: 'Cancel it' }));
+		await waitFor(() => expect(view.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true));
+	});
+
 	it("shows Harper's own message when it ended in an error", async () => {
 		alone([storedSession({ status: 'error', lastError: 'The model is overloaded.' })]);
 		show();
@@ -439,6 +465,51 @@ describe('an approval', () => {
 		expect(harper.sentFor('approve_agent_action')).toEqual([]);
 	});
 
+	it("says that an answer may not have arrived, though its action isn't waiting any more", async () => {
+		const harper = alone([waiting()], {
+			approve_agent_action: (sent) => {
+				throw noAnswer(sent);
+			},
+			get_agent_session: (sent) => {
+				if (harper.sentFor('approve_agent_action').length === 1 && !read) {
+					read = true;
+					throw noAnswer(sent);
+				}
+				return harper.sessions[0];
+			},
+		});
+		let read = false;
+		show();
+		const view = await open();
+		fireEvent.click(view.getByRole('button', { name: 'Approve' }));
+		expect(await view.findByText(/couldn't confirm whether your answer arrived\. If this action is still/))
+			.toBeTruthy();
+		Object.assign(harper.sessions[0], {
+			status: 'completed',
+			pendingApprovals: [{ ...approval, resolved: true, approved: false, consumed: true }],
+		});
+		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+		expect(await view.findByText(/The conversation shows whether the action was approved or denied/)).toBeTruthy();
+	});
+
+	it('drops why an earlier answer failed once something else is asked', async () => {
+		const harper = alone([waiting()], {
+			approve_agent_action: () => ({}),
+			cancel_agent_run: () => {
+				Object.assign(harper.sessions[0], { status: 'aborted' });
+				return { signalledLiveRun: false };
+			},
+		});
+		show();
+		const view = await open();
+		harper.sessions[0].pendingApprovals = [{ ...approval, id: 'a-2' }];
+		fireEvent.click(view.getByRole('button', { name: 'Approve' }));
+		expect(await view.findByText(/This session has moved on/)).toBeTruthy();
+		fireEvent.click(view.getByRole('button', { name: 'Stop' }));
+		expect(await view.findByText('Stopped')).toBeTruthy();
+		expect(view.queryByText(/This session has moved on/)).toBeNull();
+	});
+
 	it("can't be answered while a stop is on its way", async () => {
 		alone([waiting()], { cancel_agent_run: () => new Promise(() => {}) });
 		show();
@@ -448,6 +519,26 @@ describe('an approval', () => {
 			expect(['Approve', 'Deny'].map((name) => view.getByRole<HTMLButtonElement>('button', { name }).disabled))
 				.toEqual([true, true])
 		);
+	});
+
+	it('can be followed by a stop, which waits for the answer and still says how it went', async () => {
+		let arrive = () => {};
+		const harper = alone([waiting()], {
+			approve_agent_action: () => new Promise((resolve) => (arrive = () => resolve({}))),
+			cancel_agent_run: (sent) => {
+				throw refusal(500, 'Could not stop it', sent);
+			},
+		});
+		show();
+		const view = await open();
+		fireEvent.click(view.getByRole('button', { name: 'Approve' }));
+		await waitFor(() => expect(harper.sentFor('approve_agent_action')).toHaveLength(1));
+		fireEvent.click(view.getByRole('button', { name: 'Stop' }));
+		expect((await view.findByRole<HTMLButtonElement>('button', { name: 'Stopping…' })).disabled).toBe(true);
+		expect(harper.sentFor('cancel_agent_run')).toEqual([]);
+		await act(async () => arrive());
+		expect(await view.findByText('Could not stop it')).toBeTruthy();
+		expect(harper.sentFor('cancel_agent_run')).toHaveLength(1);
 	});
 
 	it('is not offered on a stopped session, which Harper 5.3 leaves it open on', async () => {
@@ -563,6 +654,67 @@ describe('on a cluster', () => {
 		await waitFor(() =>
 			expect(view.getByRole<HTMLButtonElement>('button', { name: 'Open on node-a' }).disabled).toBe(true)
 		);
+	});
+
+	it("asks the cluster's other instances from an instance's own page too", async () => {
+		const stored = storedSession({ status: 'running', updatedAt: Date.now() - 60_000 });
+		const { balancer } = onCluster([stored]);
+		state.params = { ...state.params, instanceId: 'ins-a' };
+		state.harpers.set('ins-b', fakeAgentHarper([{ ...stored, runInFlight: true }], copied));
+		show();
+		const view = await open();
+		expect(await view.findByText(/node-b is running this session/)).toBeTruthy();
+		expect(view.queryByRole('button', { name: 'Stop' })).toBeNull();
+		expect(view.getByText('Open the Agent page of node-b to do that.')).toBeTruthy();
+		expect(balancer.sent).toEqual([]);
+	});
+
+	it("doesn't count its own instance among those it asked", async () => {
+		onCluster([storedSession({ status: 'running', updatedAt: Date.now() - 60_000 })]);
+		state.cluster = { id: 'clu-1', instances: [member('ins-a'), member('ins-b', { status: 'TERMINATING' })] };
+		state.params = { ...state.params, instanceId: 'ins-a' };
+		show();
+		const view = await open();
+		await act(async () => {});
+		expect(view.getByText(/Another instance of the cluster may be running it/)).toBeTruthy();
+	});
+
+	it("names an instance by its id when the cluster's record doesn't have it", async () => {
+		onCluster();
+		state.cluster = { id: 'clu-1', instances: [] };
+		state.params = { ...state.params, instanceId: 'ins-a' };
+		show();
+		expect(await screen.findByText('Runs on ins-a')).toBeTruthy();
+	});
+
+	it.each([
+		['may not update the cluster', () => (state.canUpdateCluster = false)],
+		[
+			'has a self-hosted cluster',
+			() => (state.cluster = { ...state.cluster as object, plans: [{ planId: 'self-hosted-free' }] }),
+		],
+	])("asks no other instance from an instance's own page for someone who %s", async (_, change) => {
+		const { b } = onCluster([storedSession({ status: 'running', updatedAt: Date.now() - 60_000 })]);
+		state.params = { ...state.params, instanceId: 'ins-a' };
+		change();
+		show();
+		expect((await open()).getByText(/Another instance of the cluster may be running it/)).toBeTruthy();
+		expect(b.sent).toEqual([]);
+	});
+
+	it('asks before a request runs beside a follow-up that another instance may start', async () => {
+		const { a } = onCluster([storedSession({ messages: followUp(Date.now() + 600_000) })], {
+			agent_prompt: () => ({ session_id: 's-1' }),
+		});
+		show();
+		const view = await open();
+		fireEvent.change(view.getByLabelText('Continue this session'), { target: { value: 'go on' } });
+		const send = view.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+		expect(send.disabled).toBe(true);
+		expect(view.getByText(/If another one starts it again, as the agent asked/)).toBeTruthy();
+		fireEvent.click(view.getByRole('checkbox', { name: 'Continue this session on node-a' }));
+		fireEvent.click(send);
+		await waitFor(() => expect(a.sentFor('agent_prompt')).toHaveLength(1));
 	});
 
 	it('says which instance can cancel a follow-up', async () => {
@@ -704,6 +856,70 @@ describe('on a cluster', () => {
 		},
 	);
 
+	it('before 5.4, still offers to stop its own run after someone else marked the session stopped', async () => {
+		const stored = storedSession({ status: 'awaiting_approval', runInFlight: undefined, pendingApprovals: [approval] });
+		const { a } = onCluster([stored], {
+			approve_agent_action: () => {
+				Object.assign(stored, {
+					status: 'aborted',
+					pendingApprovals: [{ ...approval, resolved: true, approved: true, consumed: true }],
+				});
+				return {};
+			},
+			cancel_agent_run: () => ({ cancelled: false, signalledLiveRun: true }),
+		});
+		show();
+		const view = await open();
+		fireEvent.click(view.getByRole('checkbox'));
+		fireEvent.click(view.getByRole('button', { name: 'Approve' }));
+		expect(await view.findByText('Last ran on node-a')).toBeTruthy();
+		fireEvent.click(await view.findByRole('button', { name: 'Stop it here too' }));
+		await waitFor(() => expect(a.sentFor('cancel_agent_run')).toHaveLength(1));
+		await waitFor(() => expect(view.queryByRole('button', { name: /Stop/ })).toBeNull());
+	});
+
+	it('before 5.4, offers no stop here for a session that another instance ran', async () => {
+		const stored = storedSession({ status: 'running', runInFlight: true });
+		onCluster([stored]);
+		show();
+		await open();
+		Object.assign(stored, { status: 'aborted', runInFlight: undefined });
+		await pick('node-b');
+		const view = await open();
+		expect(view.getByText('Last ran on node-a')).toBeTruthy();
+		expect(view.queryByRole('button', { name: /Stop/ })).toBeNull();
+		fireEvent.change(view.getByLabelText('Continue this session'), { target: { value: 'go on' } });
+		expect(view.getByText(/node-a ran this session last\. If it is still running it/)).toBeTruthy();
+		expect(view.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+	});
+
+	it('still says why an answer failed when its card gives way to another instance that runs the session', async () => {
+		const stored = storedSession({ status: 'running', updatedAt: Date.now() - 60_000 });
+		onCluster([stored], {
+			approve_agent_action: (sent) => {
+				throw refusal(500, 'No pending approval', sent);
+			},
+		});
+		let tell = () => {};
+		state.harpers.set(
+			'ins-b',
+			fakeAgentHarper([stored], {
+				...copied,
+				get_agent_session: () => new Promise((resolve) => (tell = () => resolve({ ...stored, runInFlight: true }))),
+			}),
+		);
+		show();
+		const view = await open();
+		Object.assign(stored, waiting());
+		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+		fireEvent.click(await view.findByRole('checkbox'));
+		fireEvent.click(view.getByRole('button', { name: 'Approve' }));
+		expect(await view.findByText('No pending approval')).toBeTruthy();
+		await act(async () => tell());
+		expect(await view.findByText(/node-b asked for this approval/)).toBeTruthy();
+		expect(view.getByText('No pending approval')).toBeTruthy();
+	});
+
 	it("doesn't warn of a run elsewhere after stopping a session that was only waiting", async () => {
 		const { a } = onCluster([waiting({ runInFlight: undefined })], {
 			cancel_agent_run: () => {
@@ -794,20 +1010,33 @@ describe('polling', () => {
 		expect(harper.sentFor('get_agent_session').length).toBeGreaterThan(session);
 	});
 
-	it('keeps reading the list for another session that moves while the open one is followed', async () => {
+	it('follows another session that moves by itself, not with the whole list', async () => {
 		const harper = alone([
 			storedSession({ status: 'running', runInFlight: true }),
-			storedSession({ session_id: 's-2', status: 'running', runInFlight: true }),
+			storedSession({
+				session_id: 's-2',
+				status: 'running',
+				runInFlight: true,
+				messages: [{ role: 'user', content: 'something else' }],
+			}),
 		]);
 		show();
-		fireEvent.click(within(await sessionList()).getAllByRole('button')[0]);
-		await sessionView();
+		await open();
 		vi.useFakeTimers();
 		fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
 		await act(() => vi.advanceTimersByTimeAsync(10));
-		const before = harper.sentFor('list_agent_sessions').length;
+		const lists = harper.sentFor('list_agent_sessions').length;
+		const others = () => harper.sentFor('get_agent_session').filter(({ session_id }) => session_id === 's-2').length;
+		const before = others();
 		await act(() => vi.advanceTimersByTimeAsync(46_000));
-		expect(harper.sentFor('list_agent_sessions')).toHaveLength(before + 3);
+		expect(others()).toBe(before + 3);
+		expect(harper.sentFor('list_agent_sessions')).toHaveLength(lists);
+		Object.assign(harper.sessions[1], { status: 'completed', runInFlight: false, updatedAt: Date.now() });
+		await act(() => vi.advanceTimersByTimeAsync(16_000));
+		expect(within(screen.getByRole('list', { name: 'Sessions' })).getByText('Finished')).toBeTruthy();
+		const finished = others();
+		await act(() => vi.advanceTimersByTimeAsync(40_000));
+		expect(others()).toBe(finished);
 	});
 
 	it('reads a finished session again when its follow-up is due, and not before', async () => {

@@ -2,21 +2,27 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ContinueHere } from '@/features/instance/config/agent/ContinueHere';
-import { AgentInstanceTarget, PromptNotRunError, useSendAgentPrompt } from '@/integrations/api/instance/agent/agent';
+import {
+	AgentInstanceTarget,
+	PromptNotRunError,
+	useIsWritingToAgent,
+	useSendAgentPrompt,
+} from '@/integrations/api/instance/agent/agent';
 import type { AgentSession, AgentSessionSummary } from '@/integrations/api/instance/agent/agentSession';
 import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
 import { describeError } from '@/react-query/queryClient';
 import { FormEvent, useId, useRef, useState } from 'react';
 
 /** Starts a session, or continues `session`. What was typed, and why it wasn't sent, stay until Harper has it. */
-export function PromptForm({ target, session, listed, blocked = false, mayRunElsewhere = false, onSent }: {
+export function PromptForm({ target, session, listed, blocked = false, secondRun, onSend, onSent }: {
 	target: AgentInstanceTarget;
 	session?: AgentSession;
 	listed?: AgentSessionSummary[];
 	/** The session takes no request now. The form stays only while it holds something. */
 	blocked?: boolean;
-	/** Another instance may still be running the session, and Harper would start a second run here. */
-	mayRunElsewhere?: boolean;
+	/** How this request could end up beside another instance's run. Harper doesn't prevent that, so someone must agree. */
+	secondRun?: string;
+	onSend?: () => void;
 	onSent: (sessionId: string) => void;
 }) {
 	const id = useId();
@@ -24,7 +30,8 @@ export function PromptForm({ target, session, listed, blocked = false, mayRunEls
 	const [continueHere, setContinueHere] = useState(false);
 	const sending = useRef(false);
 	const { mutate: send, isPending, error } = useSendAgentPrompt();
-	const canSend = !isPending && !blocked && (continueHere || !mayRunElsewhere) && message.trim() !== '';
+	const writing = useIsWritingToAgent();
+	const canSend = !writing && !blocked && (continueHere || !secondRun) && message.trim() !== '';
 
 	const onSubmit = (event: FormEvent) => {
 		event.preventDefault();
@@ -32,11 +39,12 @@ export function PromptForm({ target, session, listed, blocked = false, mayRunEls
 			return;
 		}
 		sending.current = true;
+		onSend?.();
 		send({ target, message, session, listed }, {
-			onSuccess: (sentTo) => {
+			onSuccess: ({ sessionId }) => {
 				setMessage('');
 				setContinueHere(false);
-				onSent(sentTo);
+				onSent(sessionId);
 			},
 			onError: (failure) => {
 				if (failure instanceof PromptNotRunError) {
@@ -79,10 +87,9 @@ export function PromptForm({ target, session, listed, blocked = false, mayRunEls
 						This session can't take a request right now. What you typed stays here while this session is open.
 					</p>
 				)
-				: mayRunElsewhere && (
+				: secondRun && (
 					<ContinueHere label={target.label} checked={continueHere} onChange={setContinueHere}>
-						Harper doesn't record which instance ran this session. If another one is still running it, your request
-						starts a second run on {target.label}, and the two can overwrite each other's messages.
+						{secondRun}
 					</ContinueHere>
 				)}
 			<div className="flex flex-wrap items-center gap-3">

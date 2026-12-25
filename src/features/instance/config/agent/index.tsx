@@ -116,20 +116,33 @@ function OwnAgent({ cluster, instanceId, version }: {
 	const instanceParams = useInstanceClientIdParams();
 	const instances = liveInstances(cluster?.instances);
 	const self = instances.find(({ id }) => id === instanceId);
-	const label = self ? instanceLabel(self) : 'this instance';
+	const label = self ? instanceLabel(self) : instanceId ?? 'this instance';
 	const target = useMemo(() => ({ ...instanceParams, label }), [instanceParams, label]);
+	const { update: canUpdateCluster } = useOrganizationClusterInstancePermissions();
+	const siblings = useMemo(
+		() =>
+			cluster && canUpdateCluster && !clusterIsSelfManaged(cluster)
+				? agentMembers(cluster.instances).filter(({ id }) => id !== instanceId)
+				: [],
+		[cluster, canUpdateCluster, instanceId],
+	);
+	const others = useMemo(() => reachable(siblings), [siblings]);
 	const [open, setOpen] = useState<OpenAgentSession>();
 	return (
 		<AgentInstance
 			target={target}
 			version={version}
-			others={[]}
-			allReachable={false}
+			others={others}
+			allReachable={others.length === siblings.length}
 			clustered={instances.length > 1}
 			open={open}
 			onOpen={setOpen}
 		/>
 	);
+}
+
+function reachable(members: AgentMember[]) {
+	return members.filter(({ unavailable }) => !unavailable).map(({ target }) => target);
 }
 
 function ClusterAgent({ cluster }: { cluster: Cluster }) {
@@ -170,7 +183,7 @@ function MemberAgent({ members }: { members: AgentMember[] }) {
 	const [{ id: chosenId, open }, setView] = useState<{ id: string; open?: OpenAgentSession }>({ id: firstChoice.id });
 	const chosen = members.find(({ id }) => id === chosenId);
 	const others = useMemo(
-		() => members.filter(({ id, unavailable }) => id !== chosenId && !unavailable).map(({ target }) => target),
+		() => reachable(members.filter(({ id }) => id !== chosenId)),
 		[members, chosenId],
 	);
 
