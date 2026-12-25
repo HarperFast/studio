@@ -42,9 +42,9 @@ vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 import { ClusterPageLayout } from './ClusterPageLayout';
 
 afterEach(() => {
+	params.clusterId = 'clu-1';
 	cleanup();
 	permissions = { view: true, update: true };
-	params.clusterId = 'clu-1';
 });
 
 async function railFor(state: Partial<Cluster>) {
