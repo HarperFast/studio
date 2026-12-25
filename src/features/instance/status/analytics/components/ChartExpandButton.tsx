@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Maximize2 } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
+import { CloseOnChartZoom } from '../context/ChartZoomContext';
 import type { ChartCsvData } from '../lib/csvExport';
 import { ChartCopyButton } from './ChartCopyButton';
 import { ChartCsvButton } from './ChartCsvButton';
@@ -75,7 +76,7 @@ export function ChartExpandButton({ exportSlug, title, description, renderChart,
 					    chips/legend) so the export PNG matches the on-screen view. */
 					}
 					<div ref={expandedRef} className="flex-1 min-h-0 overflow-hidden flex flex-col">
-						{renderChart({ fillParent: true })}
+						<CloseOnChartZoom close={() => setOpen(false)}>{renderChart({ fillParent: true })}</CloseOnChartZoom>
 					</div>
 				</DialogContent>
 			</Dialog>

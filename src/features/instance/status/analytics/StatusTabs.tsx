@@ -21,6 +21,7 @@ import {
 import { AnalyticsOnboardingHint } from './components/AnalyticsOnboardingHint';
 import { TimeRangePicker } from './components/TimeRangePicker';
 import { type AnalyticsContextValue, AnalyticsProvider } from './context/AnalyticsContext';
+import { ChartZoomProvider } from './context/ChartZoomContext';
 import {
 	type CustomRange,
 	DEFAULT_PRESET_ID,
@@ -301,7 +302,11 @@ function StatusTabsInner({ instanceParams, isLocalStudio, capability }: InnerPro
 		if (capability.error) {
 			return <AnalyticsUnavailableNotice capability={capability} />;
 		}
-		return <TabBody picker={picker}>{content}</TabBody>;
+		return (
+			<ChartZoomProvider zoomTo={updateCustomRange}>
+				<TabBody picker={picker}>{content}</TabBody>
+			</ChartZoomProvider>
+		);
 	};
 
 	return (

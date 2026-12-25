@@ -8,6 +8,7 @@ import { getChartColors } from '../lib/theme';
 import { formatAxisTick } from '../lib/time';
 import type { AxisSpec, SeriesData } from '../types/analytics';
 import { ChartTooltip, useTooltipGate } from './ChartTooltip';
+import { DragToZoom } from './DragToZoom';
 import { stackedDurationAxis } from './durationAxisTicks';
 import { CEILING_KEY, mergeStackedRows } from './mergeStackedRows';
 import { sortByMagnitude } from './sortByMagnitude';
@@ -126,6 +127,7 @@ export function StackedAreaChart(
 							tick={{ fontSize: 11 }}
 							width={70}
 						/>
+						<DragToZoom />
 						<Tooltip
 							// No enter/move easing: with syncId every synced chart
 							// animates on each mouse-move, making the tab visibly jerk.

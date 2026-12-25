@@ -17,6 +17,7 @@ import { getChartColors } from '../lib/theme';
 import { formatAxisTick } from '../lib/time';
 import type { AxisSpec, SeriesData, Threshold } from '../types/analytics';
 import { ChartTooltip, type ChartTooltipEntry, useTooltipGate } from './ChartTooltip';
+import { DragToZoom } from './DragToZoom';
 import { lineChartDurationAxes } from './durationAxisTicks';
 
 interface Props {
@@ -177,6 +178,7 @@ export function LineChart(
 								/>
 							)
 							: null}
+						<DragToZoom />
 						<Tooltip
 							// No enter/move easing: with syncId every synced chart
 							// animates on each mouse-move, making the tab visibly jerk.

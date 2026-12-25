@@ -1,5 +1,6 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { ReactNode } from 'react';
+import { CloseOnChartZoom } from '../context/ChartZoomContext';
 
 interface Props {
 	/** Row label of the drilled cell — rendered as the left half of the
@@ -31,7 +32,7 @@ export function HeatmapDrilldownDialog({ source, target, open, onOpenChange, des
 					{description && <DialogDescription>{description}</DialogDescription>}
 				</DialogHeader>
 				<div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-					{children}
+					<CloseOnChartZoom close={() => onOpenChange(false)}>{children}</CloseOnChartZoom>
 				</div>
 			</DialogContent>
 		</Dialog>

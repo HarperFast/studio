@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AnalyticsOnboardingHint } from './AnalyticsOnboardingHint';
 
-const STORAGE_KEY = 'studio:analytics:onboarding-dismissed:v2';
+const STORAGE_KEY = 'studio:analytics:onboarding-dismissed:v3';
 
 afterEach(() => {
 	cleanup();
@@ -21,15 +21,16 @@ describe('AnalyticsOnboardingHint', () => {
 		// The heatmap-drilldown claim must stay truthful — the feature ships
 		// with #1455, so the hint may advertise it.
 		expect(screen.getByText(/replication heatmap, click a cell/i)).toBeTruthy();
+		expect(screen.getByText(/Drag across a chart to zoom in/i)).toBeTruthy();
 	});
 
-	it('re-shows the tip for users who dismissed the v1 copy (key is versioned)', async () => {
-		window.localStorage.setItem('studio:analytics:onboarding-dismissed:v1', '1');
+	it('re-shows the tip for users who dismissed the v2 copy (key is versioned)', async () => {
+		window.localStorage.setItem('studio:analytics:onboarding-dismissed:v2', '1');
 		try {
 			render(<AnalyticsOnboardingHint />);
 			expect(await screen.findByText(/Click a legend entry to isolate one node/i)).toBeTruthy();
 		} finally {
-			window.localStorage.removeItem('studio:analytics:onboarding-dismissed:v1');
+			window.localStorage.removeItem('studio:analytics:onboarding-dismissed:v2');
 		}
 	});
 
