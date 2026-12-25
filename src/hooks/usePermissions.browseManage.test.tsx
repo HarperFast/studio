@@ -6,8 +6,6 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import type { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Only the signed-in user, the route and the two servers are stubbed, so the real role, version and React Query
-// path decides.
 const page = vi.hoisted(() => ({
 	params: {} as { clusterId?: string; instanceId?: string },
 	permission: undefined as Record<string, unknown> | undefined,
@@ -55,8 +53,7 @@ const never = () => new Promise<never>(() => undefined);
 
 type Operation = Parameters<typeof useInstanceBrowseManagePermission>[0];
 
-/** Every answer the hook gave, in order and without repeats, so a test sees an action that showed and then went. */
-function ask(operation: Operation = 'drop_table', client = new QueryClient()) {
+function recordAnswers(operation: Operation = 'drop_table', client = new QueryClient()) {
 	const answers: boolean[] = [];
 	const { rerender } = renderHook(() => {
 		const answer = useInstanceBrowseManagePermission(operation);
@@ -66,13 +63,13 @@ function ask(operation: Operation = 'drop_table', client = new QueryClient()) {
 	}, {
 		wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
-	return { answers, rerender };
+	return { answers, rerender, client };
 }
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
 
 async function answersFor(operation?: Operation) {
-	const { answers } = ask(operation);
+	const { answers } = recordAnswers(operation);
 	await settle();
 	return answers;
 }
@@ -100,6 +97,10 @@ describe("useInstanceBrowseManagePermission, for a structure user's unlisted ope
 			true,
 		],
 		['shows it when a member has no version', [member('a', '5.4.6'), member('b', undefined)], true],
+		['ignores a member that is gone for good', [
+			member('a', '5.4.6'),
+			member('b', '5.2.15', { status: 'REMOVED' }),
+		], false],
 		['shows it when the record lists no members', [], true],
 	])('%s', async (_what, instances, offered) => {
 		clusterOf(...instances);
@@ -111,44 +112,25 @@ describe("useInstanceBrowseManagePermission, for a structure user's unlisted ope
 		clusterOf(member('a', '5.4.6'), member('b', '5.2.15'));
 		const client = new QueryClient();
 		client.setQueryData(['registration_info', 'clu-1'], { version: '5.4.6' });
-		const { answers } = ask('drop_table', client);
+		const { answers } = recordAnswers('drop_table', client);
 		await settle();
 
 		expect(answers.at(-1)).toBe(true);
 		expect(page.registrationInfo).not.toHaveBeenCalled();
 	});
 
-	it("goes by the instance itself on an instance's page", async () => {
-		page.params = INSTANCE_PAGE;
-		page.registrationInfo.mockRejectedValue(refusal());
-		clusterOf(member('ins-1', '5.4.6'), member('ins-2', '5.2.15'));
-		expect((await answersFor()).at(-1)).toBe(false);
+	it.each([
+		["an instance's page", '5.4.6', false, INSTANCE_PAGE],
+		["an instance's page", '5.2.15', true, INSTANCE_PAGE],
+		['Local Studio', '5.4.6', false, LOCAL_STUDIO],
+		['Local Studio', '5.2.15', true, LOCAL_STUDIO],
+	])('on %s, goes by what that Harper reports: %s', async (_where, version, offered, params) => {
+		page.params = params;
+		page.registrationInfo.mockResolvedValue({ data: { version } });
 
-		clusterOf(member('ins-1', '5.2.15'), member('ins-2', '5.4.6'));
-		expect((await answersFor()).at(-1)).toBe(true);
+		expect((await answersFor()).at(-1)).toBe(offered);
+		expect(page.cluster).not.toHaveBeenCalled();
 	});
-
-	it.each([['5.4.6', false], ['5.2.15', true]])(
-		'takes %s from the instance where the record has no version',
-		async (version, offered) => {
-			page.params = INSTANCE_PAGE;
-			clusterOf(member('ins-1', undefined));
-			page.registrationInfo.mockResolvedValue({ data: { version } });
-
-			expect((await answersFor()).at(-1)).toBe(offered);
-		},
-	);
-
-	it.each([['5.4.6', false], ['5.2.15', true]])(
-		'takes %s from the only Harper Local Studio has',
-		async (version, offered) => {
-			page.params = LOCAL_STUDIO;
-			page.registrationInfo.mockResolvedValue({ data: { version } });
-
-			expect((await answersFor()).at(-1)).toBe(offered);
-			expect(page.cluster).not.toHaveBeenCalled();
-		},
-	);
 
 	it('shows it when no version can be read', async () => {
 		page.cluster.mockRejectedValue(refusal());
@@ -171,7 +153,7 @@ describe('useInstanceBrowseManagePermission, while something is loading', () => 
 	it('never shows an action it goes on to hide', async () => {
 		page.permission = undefined;
 		clusterOf(member('a', '5.4.6'));
-		const { answers, rerender } = ask();
+		const { answers, rerender } = recordAnswers();
 		await settle();
 		page.permission = withoutDropTable;
 		rerender();
@@ -191,18 +173,23 @@ describe('useInstanceBrowseManagePermission, while something is loading', () => 
 		expect(await answersFor()).toEqual([false]);
 	});
 
-	it('waits for the cluster record when the instance refuses to say first', async () => {
-		page.params = INSTANCE_PAGE;
-		page.registrationInfo.mockRejectedValue(refusal());
-		let answer: (response: { data: { id: string; instances: Instance[] } }) => void = () => undefined;
-		page.cluster.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-		const { answers } = ask();
-		await settle();
-		answer({ data: { id: 'clu-1', instances: [member('ins-1', '5.4.6')] } });
-		await settle();
+	it.each([['a cluster', CLUSTER_PAGE], ['an instance', INSTANCE_PAGE]])(
+		'keeps an action shown while the failed read of %s is tried again',
+		async (_what, params) => {
+			page.params = params;
+			page.cluster.mockRejectedValue(refusal());
+			page.registrationInfo.mockRejectedValue(refusal());
+			const { answers, client } = recordAnswers();
+			await settle();
+			page.cluster.mockImplementation(never);
+			page.registrationInfo.mockImplementation(never);
+			void client.refetchQueries();
+			await settle();
 
-		expect(answers).toEqual([false]);
-	});
+			expect(page.cluster.mock.calls.length + page.registrationInfo.mock.calls.length).toBe(2);
+			expect(answers).toEqual([false, true]);
+		},
+	);
 
 	it('shows an action once, when it turns out to work', async () => {
 		clusterOf(member('a', '5.2.15'));
@@ -212,11 +199,12 @@ describe('useInstanceBrowseManagePermission, while something is loading', () => 
 });
 
 describe('useInstanceBrowseManagePermission, where the version settles nothing', () => {
-	it.each<[string, Record<string, unknown>, boolean]>([
+	it.each<[string, Record<string, unknown> | undefined, boolean]>([
 		['a super user', { super_user: true }, true],
 		['a structure user with no list', { super_user: false, structure_user: true }, true],
 		['a structure user whose list names it', { ...withoutDropTable, operations: ['drop_table'] }, true],
 		['a role that is neither', { super_user: false, operations: ['drop_table'] }, false],
+		['a role still loading', undefined, false],
 	])('answers at once for %s, and asks no server', async (_who, permission, offered) => {
 		page.permission = permission;
 
@@ -224,4 +212,14 @@ describe('useInstanceBrowseManagePermission, where the version settles nothing',
 		expect(page.cluster).not.toHaveBeenCalled();
 		expect(page.registrationInfo).not.toHaveBeenCalled();
 	});
+
+	it.each([[{ super_user: true }], [withoutDropTable]])(
+		'asks nothing for an action with no place on the page',
+		async (permission) => {
+			page.permission = permission;
+
+			expect(await answersFor(false)).toEqual([false]);
+			expect(page.cluster).not.toHaveBeenCalled();
+		},
+	);
 });

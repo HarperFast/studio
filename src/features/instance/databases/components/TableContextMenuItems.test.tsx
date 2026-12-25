@@ -34,7 +34,6 @@ vi.mock('@/hooks/useAuth', () => ({
 	useCloudAuth: () => ({ user: null }),
 }));
 
-// Which versions check the list first is covered in usePermissions.browseManage.test.tsx.
 vi.mock('@/hooks/useAllowlistGatesStructureUser', () => ({ useAllowlistGatesStructureUser: () => true }));
 
 vi.mock('@/features/instance/databases/hooks/useExportTable', () => ({

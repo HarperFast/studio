@@ -307,16 +307,17 @@ export function useInstanceConfigurationReadPermission(entityId?: EntityIds): bo
 /**
  * Whether to offer a super user or structure user a Databases action. Harper 5.3 on refuses a structure user what
  * their operations list leaves out, and earlier versions allow it, so it is hidden only where the refusal is certain.
- * False while the user or a version that decides it is loading: an action may appear late, but none shows and then goes.
+ * False while the user or a version that decides it is loading, so an action may appear late but never goes because a
+ * load finished. Pass `false` where the action has no place, so it asks for no version.
  */
 export function useInstanceBrowseManagePermission(
-	operation: 'create_table' | 'drop_table' | 'drop_database' | 'cleanup_orphan_blobs',
+	operation: 'create_table' | 'drop_table' | 'drop_database' | 'cleanup_orphan_blobs' | false,
 ): boolean {
 	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
 	const { user } = useInstanceAuth(instanceId ?? clusterId);
-	const permission = user?.role?.permission;
+	const permission = operation ? user?.role?.permission : undefined;
 	const isStructureUser = permission?.super_user !== true && permission?.structure_user === true;
-	const isUnlisted = isStructureUser && !checkAnyOperationAllowed(permission, [operation]);
+	const isUnlisted = isStructureUser && operation !== false && !checkAnyOperationAllowed(permission, [operation]);
 	const refusesUnlisted = useAllowlistGatesStructureUser(isUnlisted);
 	return permission?.super_user === true || (isStructureUser && (!isUnlisted || refusesUnlisted === false));
 }

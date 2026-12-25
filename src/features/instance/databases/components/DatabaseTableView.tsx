@@ -217,7 +217,9 @@ export function DatabaseTableView({
 	const canDeleteRecords = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'delete');
 	const canDropTables = useInstanceBrowseManagePermission('drop_table');
 	const canDropDatabase = useInstanceBrowseManagePermission('drop_database');
-	const canCleanupOrphanBlobs = useInstanceBrowseManagePermission('cleanup_orphan_blobs');
+	const canCleanupOrphanBlobs = useInstanceBrowseManagePermission(
+		isStaffInstanceOperator && !!instanceId && 'cleanup_orphan_blobs',
+	);
 
 	const { data: describeTableData, isFetching: isDescribeFetching, refetch: refetchDescribe } = useQuery(
 		getDescribeTableQueryOptions({
@@ -1587,9 +1589,7 @@ export function DatabaseTableView({
 									<ExternalLinkIcon />
 								</Link>
 							</DropdownMenuItem>
-							{canCleanupOrphanBlobs
-								&& isStaffInstanceOperator
-								&& !!instanceId && (
+							{canCleanupOrphanBlobs && (
 								<DropdownMenuItem
 									className="focus:bg-yellow/70 focus:text-white"
 									onSelect={onCleanupOrphanBlobs}

@@ -754,8 +754,8 @@ The two facts that decide Studio's permission hooks (`src/hooks/checkOperationPe
   only where the refusal is certain: every member that can answer is known to run v5.3.0-alpha.1 or
   later (`useAllowlistGatesStructureUser`). On an older, mixed or unreadable version the action stays,
   and the server's 403 names the operation. It answers no while the role or a version is loading, so an
-  action can appear late but never shows and then goes. The drop dialogs don't ask again, since a
-  version that became known would close one under the person confirming it.
+  action can appear late but never goes because a load finished. The drop dialogs don't ask again,
+  since a version that became known would close one under the person confirming it.
   The application-editor operations (`set_component_file`, `drop_component`,
   `deploy_component`, `set_env_value`, `restart_service`) are not in `STRUCTURE_USER_OPS`, so for a
   non-super role they reach the gate on every version — where an allowlist listing them _grants_ them

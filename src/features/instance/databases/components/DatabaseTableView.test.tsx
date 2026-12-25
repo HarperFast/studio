@@ -75,7 +75,8 @@ vi.mock('@/hooks/useInstanceOperationPermission', () => ({
 }));
 vi.mock('@/hooks/usePermissions', () => ({
 	useInstanceSchemaTableReadDenied: () => permissionState.readDenied,
-	useInstanceBrowseManagePermission: (operation: string) => !permissionState.refusedOperations.includes(operation),
+	useInstanceBrowseManagePermission: (operation: string | false) =>
+		operation !== false && !permissionState.refusedOperations.includes(operation),
 	useInstanceImportDataPermission: () => true,
 	useInstanceImportCapabilities: () => ({
 		methods: { sample: true, file: permissionState.canImportFromFile, url: true },
@@ -860,10 +861,14 @@ describe('DatabaseTableView asking before an action', () => {
 		expect(document.body.style.pointerEvents).not.toBe('none');
 	});
 
-	it('offers no orphan blob cleanup to a role refused it', () => {
-		staffState.isInstanceOperator = true;
-		routerState.params = { instanceId: 'instance-1' };
-		permissionState.refusedOperations = ['cleanup_orphan_blobs'];
+	it.each<[string, boolean, { instanceId?: string }, string[]]>([
+		['to a role refused it', true, { instanceId: 'instance-1' }, ['cleanup_orphan_blobs']],
+		['to anyone but staff', false, { instanceId: 'instance-1' }, []],
+		['on a cluster’s page', true, {}, []],
+	])('offers no orphan blob cleanup %s', (_case, isStaff, params, refused) => {
+		staffState.isInstanceOperator = isStaff;
+		routerState.params = params;
+		permissionState.refusedOperations = refused;
 		renderView();
 
 		openTableOptions();
