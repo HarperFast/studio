@@ -18,9 +18,11 @@ import {
 	AgentSession,
 	AgentSessionSummary,
 	countHandoffs,
+	firstRequest,
 	isActive,
 	isStalled,
 	newestFirst,
+	nextFollowUp,
 	readAgentSession,
 	sameAction,
 	summarizeAgentSession,
@@ -121,18 +123,24 @@ export interface AgentSessionList {
 }
 
 /** The open session is read more often than the list, which would otherwise show an older status beside it. */
-function updateListed(list: AgentSessionList, read: AgentSessionSummary): AgentSessionList {
-	return {
-		...list,
-		sessions: newestFirst(
-			list.sessions.map((session) =>
+function updateListed(client: QueryClient, entityId: string, read: AgentSessionSummary) {
+	for (
+		const [queryKey, list] of client.getQueriesData<AgentSessionList>({ queryKey: agentSessionsQueryKey(entityId) })
+	) {
+		if (list) {
+			const sessions = list.sessions.map((session) =>
 				session.id === read.id && (session.updatedAt ?? 0) <= (read.updatedAt ?? 0) ? read : session
-			),
-		),
-	};
+			);
+			client.setQueryData<AgentSessionList>(queryKey, { ...list, sessions: newestFirst(sessions) }, {
+				// The other sessions are as old as they were, and the list's next read is timed from this.
+				updatedAt: client.getQueryState(queryKey)?.dataUpdatedAt,
+			});
+		}
+	}
 }
 
-export function agentSessionsQueryOptions(target: AgentInstanceTarget, limit: number) {
+/** `openId`: the open session, whose own reads keep its entry here current (`updateListed`). */
+export function agentSessionsQueryOptions(target: AgentInstanceTarget, limit: number, openId?: string) {
 	return queryOptions({
 		queryKey: [...agentSessionsQueryKey(target.entityId), limit] as const,
 		queryFn: async ({ client }): Promise<AgentSessionList> => {
@@ -146,23 +154,34 @@ export function agentSessionsQueryOptions(target: AgentInstanceTarget, limit: nu
 		},
 		// Every session in the answer carries its whole transcript, so this is slower than the open session's.
 		refetchInterval: (query) => {
-			const { data, dataUpdatedAt } = query.state;
-			const moving = data?.sessions.some((session) => isActive(session) && !isStalled(session, dataUpdatedAt));
-			return pollUnlessForbidden(moving && LIST_POLL_MS)(query);
+			const { data, dataUpdatedAt, errorUpdatedAt } = query.state;
+			const moving = data?.sessions.some((session) =>
+				session.id !== openId && isActive(session) && !isStalled(session, dataUpdatedAt)
+			);
+			const quiet = Date.now() - Math.max(dataUpdatedAt, errorUpdatedAt);
+			return pollUnlessForbidden(moving === true && Math.max(LIST_POLL_MS - quiet, 1_000))(query);
 		},
 		retry: retryUnlessRejected(),
 		meta: SESSION_READ_META,
 	});
 }
 
+/** How long to look for a follow-up's run once it is due, since Harper's clock may be behind this one. */
+const FOLLOW_UP_GRACE_MS = 30_000;
+
 function sessionPollInterval(session: AgentSession | undefined): number | false {
 	if (!session) {
 		return false;
 	}
+	const now = Date.now();
 	if (isActive(session)) {
-		return Date.now() - (session.updatedAt ?? 0) < 60_000 ? RUNNING_POLL_MS : WAITING_POLL_MS;
+		return now - (session.updatedAt ?? 0) < 60_000 ? RUNNING_POLL_MS : WAITING_POLL_MS;
 	}
-	return session.status === 'awaiting_approval' && WAITING_POLL_MS;
+	if (session.status === 'awaiting_approval') {
+		return WAITING_POLL_MS;
+	}
+	const followUp = nextFollowUp(session, now - FOLLOW_UP_GRACE_MS);
+	return followUp !== undefined && Math.max(followUp - now, WAITING_POLL_MS);
 }
 
 /** `startingUntil`: a run just asked for, which the record may not show yet, is followed until then. */
@@ -174,10 +193,7 @@ export function agentSessionQueryOptions(target: AgentInstanceTarget, sessionId:
 			if (session.runInFlight) {
 				rememberPlace(client, sessionId, target, countHandoffs(session));
 			}
-			client.setQueriesData<AgentSessionList>(
-				{ queryKey: agentSessionsQueryKey(target.entityId) },
-				(list) => list && updateListed(list, summarizeAgentSession(session)),
-			);
+			updateListed(client, target.entityId, summarizeAgentSession(session));
 			return session;
 		},
 		refetchInterval: (query) => {
@@ -197,6 +213,8 @@ export interface AgentSetup {
 	autoApprove: boolean;
 	/** The generative model the agent asks for, when the config file has no entry by that name. */
 	missingModel?: string;
+	/** Read from the config file, so a `set_agent_config` since Harper started isn't in it. */
+	fromFile: boolean;
 }
 
 const DEFAULT_AGENT_USER = 'hdb_agent';
@@ -214,12 +232,13 @@ function readAgentSetup(live: unknown, configuration: unknown): AgentSetup {
 		allowDestructive: settings.allowDestructive === true,
 		autoApprove: settings.autoApprove === true,
 		missingModel: isRecord(generative) && Object.hasOwn(generative, model) ? undefined : model,
+		fromFile: !isRecord(live),
 	};
 }
 
 /**
- * How this instance's agent is set up. Before 5.4 only the config file can say, which a `set_agent_config` since
- * startup doesn't change. Only these answers are kept: the file also holds the model providers' keys.
+ * How this instance's agent is set up. Before 5.4 only the config file can say. Only these answers are kept: the file
+ * also holds the model providers' keys.
  */
 export function agentSetupQueryOptions({ entityId, instanceClient }: InstanceClientIdConfig, version?: string) {
 	const reportsConfig = supportsAgentConfig(version);
@@ -277,7 +296,7 @@ function useAgentWrite<
 	Result,
 >(
 	mutationFn: (variables: Variables) => Promise<Result>,
-	ranHere?: (result: Result, variables: Variables) => { sessionId: string; handoffs: number },
+	ranHere?: (result: Result, variables: Variables) => { sessionId: string; handoffs: number } | undefined,
 ) {
 	const queryClient = useQueryClient();
 	return useMutation({
@@ -306,7 +325,7 @@ interface SendPrompt {
 	/** The session to continue, as last read. Without one, this starts a session. */
 	session?: AgentSession;
 	/** The sessions already there, so a new one can be told apart. */
-	listed?: string[];
+	listed?: AgentSessionSummary[];
 }
 
 /** Harper saved the request without running it, so sending it again would repeat it in the session. */
@@ -351,7 +370,7 @@ async function findPrompt(
 	target: AgentInstanceTarget,
 	sent: string,
 	session: AgentSession | undefined,
-	listed: string[] | undefined,
+	listed: AgentSessionSummary[] | undefined,
 ): Promise<string | undefined> {
 	if (session) {
 		const { messages } = await fetchSession(target, session.id);
@@ -362,8 +381,11 @@ async function findPrompt(
 	if (!listed) {
 		return undefined;
 	}
-	const started = (await fetchSessions(target, SESSION_PAGE)).filter(({ id, messages }) =>
-		!listed.includes(id) && messages[0]?.role === 'user' && messages[0].content === sent
+	// The list was one page of them, so an older session may be missing from it.
+	const newest = Math.max(0, ...listed.map(({ createdAt = 0 }) => createdAt));
+	const started = (await fetchSessions(target, SESSION_PAGE)).filter((candidate) =>
+		(candidate.createdAt ?? 0) > newest && !listed.some(({ id }) => id === candidate.id)
+		&& firstRequest(candidate) === sent
 	);
 	return started.length === 1 ? started[0].id : undefined;
 }
@@ -388,7 +410,7 @@ async function answerApproval({ target, sessionId, approval, approved }: {
 	sessionId: string;
 	approval: AgentApproval;
 	approved: boolean;
-}): Promise<number> {
+}): Promise<number | undefined> {
 	const session = await fetchSession(target, sessionId).catch((error: unknown) => {
 		throw new ApprovalNotSentError("Your answer wasn't sent, because Studio couldn't read the session again first.", {
 			cause: error,
@@ -419,7 +441,8 @@ async function answerApproval({ target, sessionId, approval, approved }: {
 			const after = await fetchSession(target, sessionId).catch(() => undefined);
 			const answered = after?.approvals.find(({ id }) => id === approval.id);
 			if (answered?.resolved && answered.approved === approved) {
-				return handoffs;
+				// Someone may have given the same answer on another instance, so where it runs stays unknown.
+				return undefined;
 			}
 		}
 		throw error;
@@ -427,7 +450,10 @@ async function answerApproval({ target, sessionId, approval, approved }: {
 }
 
 export function useAnswerAgentApproval() {
-	return useAgentWrite(answerApproval, (handoffs, { sessionId }) => ({ sessionId, handoffs }));
+	return useAgentWrite(
+		answerApproval,
+		(handoffs, { sessionId }) => handoffs === undefined ? undefined : { sessionId, handoffs },
+	);
 }
 
 export interface StopOutcome {

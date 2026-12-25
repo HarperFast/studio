@@ -14,7 +14,6 @@ export function SessionList({ sessions, readAt, shared, openId, disabled, onOpen
 	disabled: boolean;
 	onOpen: (sessionId: string) => void;
 	onNew: () => void;
-	/** Set when Harper may have more than it returned. */
 	onMore?: () => void;
 }) {
 	return (

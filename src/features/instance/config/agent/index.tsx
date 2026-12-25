@@ -32,7 +32,6 @@ const AGENT_QUERIES: ReadonlySet<unknown> = new Set([
 	'cluster_status',
 ]);
 
-/** Design notes: ./DESIGN.md. */
 export function ConfigAgentIndex() {
 	const { entityId } = useInstanceClientIdParams();
 	// The router keeps this page mounted across a switch to another cluster or instance.
@@ -50,16 +49,17 @@ function AgentPage() {
 	const canManage = useInstanceManagePermission();
 	const { user } = useInstanceAuth(instanceParams.entityId);
 	const queryClient = useQueryClient();
-	const { data: registrationInfo, isError: isVersionError } = useQuery(
-		getRegistrationInfoQueryOptions(instanceParams),
-	);
+	// A cluster's own address reaches whichever instance answers, so from its page one is chosen and reached directly.
+	const onClusterPage = !isLocalStudio && instanceId === undefined;
+	const { data: registrationInfo, isError: isVersionError } = useQuery({
+		...getRegistrationInfoQueryOptions(instanceParams),
+		enabled: canManage && !onClusterPage,
+	});
 	const { data: cluster, isError: isClusterError } = useQuery(getClusterInfoQueryOptions(!isLocalStudio && clusterId));
 	const onRefreshClick = useRefreshClick(() =>
 		queryClient.invalidateQueries({ predicate: ({ queryKey }) => AGENT_QUERIES.has(queryKey[1]) })
 	);
 
-	// A cluster's own address reaches whichever instance answers, so from its page one is chosen and reached directly.
-	const onClusterPage = !isLocalStudio && instanceId === undefined;
 	const version = registrationInfo?.version || undefined;
 
 	if (!canManage) {
@@ -98,7 +98,7 @@ function AgentPage() {
 						model, which may cost money with each request.
 					</p>
 				</div>
-				<Button variant="defaultOutline" onClick={onRefreshClick}>
+				<Button variant="defaultOutline" aria-label="Refresh" onClick={onRefreshClick}>
 					<RefreshCwIcon />
 					<span className="hidden lg:inline-block">Refresh</span>
 				</Button>
@@ -108,7 +108,6 @@ function AgentPage() {
 	);
 }
 
-/** The page's own connection already reaches exactly one instance. */
 function OwnAgent({ cluster, instanceId, version }: {
 	cluster: Cluster | undefined;
 	instanceId: string | undefined;

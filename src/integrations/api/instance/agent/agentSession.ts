@@ -54,15 +54,15 @@ export interface AgentSession {
 /** A session as the list shows it. The transcript is left out: it can hold database content, and it is large. */
 export interface AgentSessionSummary extends Omit<AgentSession, 'messages' | 'approvals'> {
 	request: string;
-	openApprovals: number;
 }
 
 function text(value: unknown): string | undefined {
 	return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-function number(value: unknown): number | undefined {
-	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+/** A time `Date` can hold: past that, formatting one throws. */
+function time(value: unknown): number | undefined {
+	return typeof value === 'number' && Math.abs(value) <= 8.64e15 ? value : undefined;
 }
 
 function records(value: unknown): Record<string, unknown>[] {
@@ -80,7 +80,7 @@ function readMessage(message: Record<string, unknown>): AgentMessage {
 			arguments: call.arguments,
 		})),
 		toolCallId: text(message.toolCallId),
-		createdAt: number(message.createdAt),
+		createdAt: time(message.createdAt),
 	};
 }
 
@@ -91,7 +91,7 @@ function readApproval(approval: Record<string, unknown>): AgentApproval | undefi
 		toolName: text(approval.toolName) ?? '',
 		arguments: approval.arguments,
 		toolCallId: text(approval.toolCallId),
-		createdAt: number(approval.createdAt),
+		createdAt: time(approval.createdAt),
 		resolved: approval.resolved === true,
 		approved: approval.approved === true,
 		consumed: approval.consumed === true,
@@ -111,20 +111,30 @@ export function readAgentSession(value: unknown): AgentSession | undefined {
 		messages: records(value.messages).map(readMessage),
 		approvals: records(value.pendingApprovals).map(readApproval).filter((approval) => approval !== undefined),
 		lastError: text(value.lastError),
-		createdAt: number(value.createdAt),
-		updatedAt: number(value.updatedAt),
+		createdAt: time(value.createdAt),
+		updatedAt: time(value.updatedAt),
 		runInFlight: typeof value.runInFlight === 'boolean' ? value.runInFlight : undefined,
 	};
 }
 
 const REQUEST_LENGTH = 160;
 
-export function summarizeAgentSession({ messages, approvals, ...session }: AgentSession): AgentSessionSummary {
-	const request = messages.find(({ role }) => role === 'user')?.content.replace(/\s+/g, ' ').trim() ?? '';
+export function firstRequest({ messages }: Pick<AgentSession, 'messages'>): string {
+	return messages.find(({ role }) => role === 'user')?.content ?? '';
+}
+
+export function summarizeAgentSession(session: AgentSession): AgentSessionSummary {
+	const request = firstRequest(session).replace(/\s+/g, ' ').trim();
+	const { id, user, status, lastError, createdAt, updatedAt, runInFlight } = session;
 	return {
-		...session,
+		id,
+		user,
+		status,
+		lastError,
+		createdAt,
+		updatedAt,
+		runInFlight,
 		request: request.length > REQUEST_LENGTH ? `${request.slice(0, REQUEST_LENGTH)}…` : request,
-		openApprovals: approvals.filter(({ resolved }) => !resolved).length,
 	};
 }
 
@@ -196,6 +206,35 @@ export function canStop(session: Pick<AgentSession, 'status' | 'runInFlight'>): 
  */
 export function approvalsToAnswer({ status, approvals }: Pick<AgentSession, 'status' | 'approvals'>): AgentApproval[] {
 	return status === 'awaiting_approval' ? approvals.filter(({ resolved }) => !resolved) : [];
+}
+
+function followUpTime(result: string): number | undefined {
+	try {
+		const { result: scheduled }: { result?: unknown } = JSON.parse(result);
+		return isRecord(scheduled) ? time(scheduled.fireAt) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * When a finished session starts again by itself, because the agent called `schedule_followup`. The timer is in the
+ * process that ran it, and a stop clears it even then (harper `agent/agent.ts` `cancelRun`).
+ */
+export function nextFollowUp({ status, messages }: AgentSession, now: number): number | undefined {
+	if (status !== 'completed' && status !== 'error') {
+		return undefined;
+	}
+	const asked = new Set(
+		messages.flatMap(({ toolCalls }) => toolCalls.filter(({ name }) => name === 'schedule_followup'))
+			.map(({ id }) => id),
+	);
+	const times = messages
+		.filter(({ role, toolCallId }) => role === 'tool' && toolCallId !== undefined && asked.has(toolCallId))
+		.map(({ content }) => followUpTime(content))
+		.filter((at) => at !== undefined)
+		.filter((at) => at > now);
+	return times.length > 0 ? Math.min(...times) : undefined;
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

@@ -23,10 +23,14 @@ Harper doesn't record it. `runInFlight` (5.4+) says only whether the instance th
 what it saw in the query cache (`agentSessionPlaceQueryOptions`), with the number of requests and answers at that time
 (`countHandoffs`); once there are more, someone may have continued it elsewhere, and the memory is ignored.
 
-- Known to be another instance: no Approve, Deny or Stop, and a button to open it there.
-- Unknown, where sessions may be copied: the person must say they are continuing it here.
+- Known to be another instance, and not ended: no Approve, Deny or request, and a button to open it there. No Stop
+  either, except while it waits for an approval, when nothing is running it anywhere.
+- Unknown, where sessions may be copied: whoever answers an approval must say they are continuing it here. So must
+  whoever sends a request to a **stopped** or not yet running session. Another instance may still be running it, Harper
+  would start a second run, and each run writes the whole record.
 - `sharesSessionsQueryOptions` must see a definite "no" to skip that. A cluster that can't be read counts as shared.
-- Not moving on 5.4: the other members are asked **once** whether they run it, not on every poll.
+- Not moving, or stopped, on 5.4: the other members are asked **once** whether they run it, not on every poll. Only an
+  answer to that question counts. What the cache kept from an earlier visit may be from before the run.
 
 If Harper starts recording the node, replace this with that field.
 
@@ -40,6 +44,12 @@ If Harper starts recording the node, replace this with that field.
 - **An unanswered request or answer is looked for, never repeated** (`findPrompt`, the read after
   `approve_agent_action`). When it can't be found, the form says so and keeps what was typed. A 409 with
   `retryable: false` is the opposite case: Harper saved the request, so the form is cleared.
+- **What was typed or answered stays with the reason it wasn't sent.** The refusal is often the first sign that someone
+  else moved the session on, and the read after it takes the form's or the card's reason to exist away. So `PromptForm`
+  stays while it holds something, and `SessionView` keeps the answer's failure.
+- **A finished session can start again by itself.** `schedule_followup` keeps a timer in the process that ran it, and
+  `cancel_agent_run` clears it even then. `nextFollowUp` reads its time from the tool's result, and the session is read
+  again when it is due.
 - **"Stopped" is what the record says.** A stop that reached no run says that another instance's run may carry on.
 
 ## What an approval shows
@@ -47,13 +57,14 @@ If Harper starts recording the node, replace this with that field.
 Everything the agent writes, reads or asks for is untrusted. Its own words go through `MarkdownBody`; the rest is drawn
 as text by `RevealedText`, which shows characters that are invisible or change direction as their code points and forces
 left-to-right order. An approval's inputs are never cut, folded or scrolled in a box. Inputs too long to draw
-(`isTooLongToDraw`) can be denied but not approved. Letters that only look alike aren't marked.
+(`readToolCall`) can be denied but not approved. Letters that only look alike aren't marked.
 
 ## What the page says about access
 
 Only what Harper does: registry tools run as `agent.user`, the default user falls back to super user access while it
 doesn't exist, and file, web and debugging tools run with the server's own access (`resolveAgentIdentity`, and
-harper `agent/DESIGN.md`). Sessions have no owner (harper#3153), so the page says any super user can open them.
+harper `agent/DESIGN.md`). Before 5.4 the settings come from the config file, which a `set_agent_config` doesn't
+change, so the page says so. Sessions have no owner (harper#3153), so the page says any super user can open them.
 
 ## Nothing in a session leaves the page
 

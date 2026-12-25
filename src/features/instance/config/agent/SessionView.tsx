@@ -10,6 +10,8 @@ import {
 	AgentInstanceTarget,
 	agentSessionPlaceQueryOptions,
 	agentSessionQueryOptions,
+	useAnswerAgentApproval,
+	useIsWritingToAgent,
 	useStopAgentRun,
 } from '@/integrations/api/instance/agent/agent';
 import {
@@ -21,6 +23,7 @@ import {
 	hasEnded,
 	isStalled,
 	mayOutliveStop,
+	nextFollowUp,
 } from '@/integrations/api/instance/agent/agentSession';
 import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
 import { describeError } from '@/react-query/queryClient';
@@ -61,16 +64,19 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	);
 	const { data: remembered } = useQuery(agentSessionPlaceQueryOptions(sessionId));
 	const stop = useStopAgentRun();
-	const [stopMayHaveMissed, setStopMayHaveMissed] = useState(false);
+	const [stopped, setStopped] = useState<{ mayHaveMissed: boolean; followUp?: number }>();
+	const answer = useAnswerAgentApproval();
+	const writing = useIsWritingToAgent();
 	const stalled = !!session && isStalled(session, dataUpdatedAt);
 	// Asked once when a run turns out not to be here: only the instance running it can say so, and only from 5.4.
+	const askOthers = session?.runInFlight === false && (stalled || session.status === 'aborted');
 	const elsewhere = useQueries({
 		queries: others.map((other) => ({
 			...agentSessionQueryOptions(other, sessionId),
-			enabled: stalled && session.runInFlight === false,
+			enabled: askOthers,
 			refetchInterval: false as const,
 			refetchOnWindowFocus: false,
-			staleTime: 30_000,
+			staleTime: 0,
 		})),
 	});
 
@@ -86,22 +92,54 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	}
 
 	const place = remembered?.handoffs === countHandoffs(session) ? remembered : undefined;
-	const ranElsewhere = place !== undefined && place.entityId !== target.entityId ? place : undefined;
-	const nobodyRunsIt = allReachable && elsewhere.every(({ data }) => data?.runInFlight === false);
+	// What the cache holds from before this was asked may be older than the run.
+	const runsThere = elsewhere.map(({ data, isSuccess, isFetching }) =>
+		askOthers && isSuccess && !isFetching ? data.runInFlight : undefined
+	);
+	const nobodyRunsIt = allReachable && others.length > 0 && runsThere.every((runs) => runs === false);
+	const running = others.find((_, index) => runsThere[index]);
+	const ranElsewhere = running ?? (place?.entityId === target.entityId ? undefined : place);
+	const belongsElsewhere = ranElsewhere !== undefined && (running !== undefined || !hasEnded(session));
 	const placeUnknown = shared && place === undefined && !session.runInFlight;
 	// A stop still reaches the run of a session another instance has only marked stopped.
 	const mayStillRun = placeUnknown && mayOutliveStop(session, dataUpdatedAt);
 	const mayRunElsewhere = placeUnknown && !nobodyRunsIt && session.status !== 'awaiting_approval';
 	const waiting = approvalsToAnswer(session);
+	const answered = answer.variables?.approval.id;
+	const answerFailure = answer.error
+		? isUnknownWriteOutcome(answer.error)
+			? "Studio couldn't confirm whether your answer arrived. If this action is still waiting in a moment, answer it again."
+			: describeError(answer.error).message
+		: undefined;
+	const followUp = nextFollowUp(session, dataUpdatedAt);
 	const onSent = () => {
 		stop.reset();
 		setStartingUntil(Date.now() + STARTING_MS);
 	};
+	const onStop = () => {
+		setStopped({ mayHaveMissed: mayRunElsewhere, followUp });
+		stop.mutate({ target, sessionId });
+	};
+	const openThere = ranElsewhere && (
+		onOpenOn && others.some(({ entityId }) => entityId === ranElsewhere.entityId)
+			? (
+				<Button
+					type="button"
+					size="sm"
+					variant="defaultOutline"
+					disabled={writing}
+					onClick={() => onOpenOn(ranElsewhere.entityId, sessionId)}
+				>
+					Open on {ranElsewhere.label}
+				</Button>
+			)
+			: <p>Open the Agent page of {ranElsewhere.label} to do that.</p>
+	);
 
 	return (
 		<section className="flex min-w-0 flex-col gap-4" aria-label="Session">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+			<div className="flex items-start justify-between gap-2">
+				<div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
 					<SessionStatusBadge status={session.status} stalled={stalled && !ranElsewhere} />
 					{session.user && <span className="break-all">Started by {session.user}</span>}
 					{session.updatedAt !== undefined && (
@@ -117,16 +155,15 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 						</span>
 					)}
 				</div>
-				{(canStop(session) || mayStillRun) && !(ranElsewhere && session.status === 'running') && (
+				{/* A waiting session has no run anywhere, so any instance can stop it. */}
+				{(canStop(session) || mayStillRun) && !(belongsElsewhere && session.status !== 'awaiting_approval') && (
 					<Button
 						type="button"
 						size="sm"
 						variant="destructiveOutline"
+						className="shrink-0"
 						disabled={stop.isPending}
-						onClick={() => {
-							setStopMayHaveMissed(mayRunElsewhere);
-							stop.mutate({ target, sessionId });
-						}}
+						onClick={onStop}
 					>
 						<SquareIcon />
 						{mayStillRun ? 'Stop it here too' : 'Stop'}
@@ -144,7 +181,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 				</Note>
 			)}
 
-			{ranElsewhere && !hasEnded(session) && (
+			{ranElsewhere && belongsElsewhere && (
 				<Note>
 					<p>
 						{session.status === 'awaiting_approval'
@@ -158,23 +195,12 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 							: (
 								<>
 									{ranElsewhere.label}{' '}
-									is running this session. Stop it there: a stop sent here only marks it stopped, and the run carries
-									on.
+									{hasEnded(session) ? 'is still running this session' : 'is running this session'}. Stop it there: a
+									stop sent here only marks it stopped, and the run carries on.
 								</>
 							)}
 					</p>
-					{onOpenOn && others.some(({ entityId }) => entityId === ranElsewhere.entityId)
-						? (
-							<Button
-								type="button"
-								size="sm"
-								variant="defaultOutline"
-								onClick={() => onOpenOn(ranElsewhere.entityId, sessionId)}
-							>
-								Open on {ranElsewhere.label}
-							</Button>
-						)
-						: <p>Open the Agent page of {ranElsewhere.label} to do that.</p>}
+					{openThere}
 				</Note>
 			)}
 
@@ -200,13 +226,20 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 			{!ranElsewhere && waiting.map((approval) => (
 				<ApprovalCard
 					key={approval.id}
-					target={target}
-					sessionId={sessionId}
+					label={target.label}
 					approval={approval}
 					placeUnknown={placeUnknown}
-					onAnswered={onSent}
+					disabled={writing}
+					failure={answered === approval.id ? answerFailure : undefined}
+					onAnswer={(approved) => answer.mutate({ target, sessionId, approval, approved }, { onSuccess: onSent })}
 				/>
 			))}
+			{/* Its card goes once the action is no longer waiting, which can be why the answer failed. */}
+			{answerFailure && !isUnknownWriteOutcome(answer.error) && !waiting.some(({ id }) => id === answered) && (
+				<Note alert>
+					<p>{answerFailure}</p>
+				</Note>
+			)}
 
 			{(session.runInFlight || (session.status === 'running' && !stalled)) && (
 				<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -227,6 +260,52 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 				</Note>
 			)}
 
+			{followUp !== undefined && (
+				<Note>
+					{stop.data && stopped?.followUp === followUp
+						? (
+							<p>
+								{target.label} no longer has a follow-up waiting for this session.
+								{placeUnknown && ' If another instance ran the session, cancel it there too.'}
+							</p>
+						)
+						: (
+							<>
+								<p>
+									The agent asked Harper to start this session again. Next run:{' '}
+									<Timestamp value={new Date(followUp).toISOString()} format="relative" />
+								</p>
+								{ranElsewhere
+									? (
+										<>
+											<p>{ranElsewhere.label} ran this session, so only it can cancel that.</p>
+											{openThere}
+										</>
+									)
+									: (
+										<>
+											{placeUnknown && (
+												<p>
+													Only the instance that ran this session can cancel that, and Harper doesn't record which one
+													it was.
+												</p>
+											)}
+											<Button
+												type="button"
+												size="sm"
+												variant="destructiveOutline"
+												disabled={stop.isPending}
+												onClick={onStop}
+											>
+												{placeUnknown ? `Cancel it on ${target.label}` : 'Cancel it'}
+											</Button>
+										</>
+									)}
+							</>
+						)}
+				</Note>
+			)}
+
 			{stop.error && (
 				<Note alert>
 					<p>
@@ -236,7 +315,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 					</p>
 				</Note>
 			)}
-			{stop.data && !stop.data.stoppedRun && stopMayHaveMissed && session.status === 'aborted' && (
+			{stop.data && !stop.data.stoppedRun && stopped?.mayHaveMissed && session.status === 'aborted' && (
 				<Note alert>
 					<p>
 						This session is marked stopped, but {target.label}{' '}
@@ -246,7 +325,14 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 				</Note>
 			)}
 
-			{canPrompt(session) && <PromptForm target={target} session={session} onSent={onSent} />}
+			<PromptForm
+				target={target}
+				session={session}
+				blocked={!canPrompt(session) || belongsElsewhere}
+				mayRunElsewhere={shared && place?.entityId !== target.entityId && !nobodyRunsIt
+					&& (session.status === 'aborted' || session.status === 'idle')}
+				onSent={onSent}
+			/>
 		</section>
 	);
 }

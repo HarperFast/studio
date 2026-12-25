@@ -7,6 +7,7 @@ import {
 	countHandoffs,
 	isStalled,
 	newestFirst,
+	nextFollowUp,
 	readAgentSession,
 	sameAction,
 	summarizeAgentSession,
@@ -32,6 +33,7 @@ describe('readAgentSession', () => {
 				status: 'paused',
 				messages: [null, 'x', { role: 3, content: { a: 1 }, toolCalls: [null, { id: 5 }] }],
 				pendingApprovals: [{}, 'x', { id: 'a-1', resolved: 'yes', approved: 1 }],
+				createdAt: 1e18,
 				updatedAt: 'now',
 				runInFlight: 'no',
 			}),
@@ -94,6 +96,40 @@ describe('isStalled', () => {
 	);
 });
 
+describe('nextFollowUp', () => {
+	const asked = (at: unknown, fields: Record<string, unknown> = {}, name = 'schedule_followup') =>
+		session({
+			messages: [
+				{ role: 'assistant', toolCalls: [{ id: 't-1', name, arguments: { delayMs: 60_000, prompt: 'again' } }] },
+				{ role: 'tool', toolCallId: 't-1', content: JSON.stringify({ ok: true, result: { id: 'f-1', fireAt: at } }) },
+			],
+			...fields,
+		});
+
+	it.each(['completed', 'error'])('is when a session that is %s starts again', (status) => {
+		expect(nextFollowUp(asked(READ_AT + 60_000, { status }), READ_AT)).toBe(READ_AT + 60_000);
+	});
+
+	it.each([
+		['its time has passed', asked(READ_AT - 1)],
+		['a stop cleared it', asked(READ_AT + 60_000, { status: 'aborted' })],
+		['another tool answered with a time', asked(READ_AT + 60_000, {}, 'search')],
+		['Harper refused it', asked(undefined)],
+		['its time is no time', asked(1e18)],
+		[
+			'the result was cut short',
+			session({
+				messages: [
+					{ role: 'assistant', toolCalls: [{ id: 't-1', name: 'schedule_followup' }] },
+					{ role: 'tool', toolCallId: 't-1', content: '{"ok":true,"resu…[truncated]' },
+				],
+			}),
+		],
+	])('is nothing when %s', (_, read) => {
+		expect(nextFollowUp(read, READ_AT)).toBeUndefined();
+	});
+});
+
 describe('sameAction', () => {
 	const read = (fields: object) => session({ pendingApprovals: [{ ...approval, ...fields }] }).approvals[0];
 
@@ -117,7 +153,6 @@ it('summarizes without the transcript, which can hold database content', () => {
 	);
 	expect(summary.request).toMatch(/^count the orders x+…$/);
 	expect(summary.request.length).toBe(161);
-	expect(summary.openApprovals).toBe(1);
 	expect(JSON.stringify(summary)).not.toContain('secret');
 });
 

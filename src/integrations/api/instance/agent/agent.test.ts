@@ -18,7 +18,7 @@ import {
 	useSendAgentPrompt,
 	useStopAgentRun,
 } from './agent';
-import { AgentSession, readAgentSession } from './agentSession';
+import { AgentSession, AgentSessionSummary, readAgentSession, summarizeAgentSession } from './agentSession';
 import { fakeAgentHarper, noAnswer, refusal, StoredSession, storedSession } from './agentTestHelpers';
 
 const newClient = () =>
@@ -101,7 +101,7 @@ describe('answering an approval', () => {
 		[false, undefined, true],
 	])('after no answer, reads the session: stored %s as %s, so it fails %s', async (resolved, approved, fails) => {
 		const stored = waiting();
-		const { error, sent } = await answer(fakeAgentHarper([stored], {
+		const { error, sent, client } = await answer(fakeAgentHarper([stored], {
 			approve_agent_action: (operation) => {
 				Object.assign(stored.pendingApprovals[0], { resolved, approved });
 				throw noAnswer(operation);
@@ -109,13 +109,15 @@ describe('answering an approval', () => {
 		}));
 		expect(error !== undefined).toBe(fails);
 		expect(sent).toHaveLength(1);
+		// The same answer may have come from someone on another instance.
+		expect(placeOf(client)).toBeUndefined();
 	});
 });
 
 describe('sending a request', () => {
 	async function send(
 		harper: ReturnType<typeof fakeAgentHarper>,
-		variables: { session?: AgentSession; listed?: string[] } = {},
+		variables: { session?: AgentSession; listed?: AgentSessionSummary[] } = {},
 	) {
 		const { result, client } = render(useSendAgentPrompt);
 		const outcome = await act(() =>
@@ -164,17 +166,25 @@ describe('sending a request', () => {
 	});
 
 	it('finds the new session an unanswered request started, unless two could be it', async () => {
-		const mine = (id: string) =>
-			storedSession({ session_id: id, messages: [{ role: 'user', content: 'go on' }], status: 'running' });
-		const unanswered = (...ids: string[]) =>
-			fakeAgentHarper([storedSession(), ...ids.map(mine)], {
+		const seen = storedSession({ createdAt: 1000 });
+		const listed = [summarizeAgentSession(read(seen))];
+		const mine = (session_id: string, createdAt = 2000) =>
+			storedSession({
+				session_id,
+				createdAt,
+				messages: [{ role: 'system', content: 'be brief' }, { role: 'user', content: 'go on' }],
+			});
+		const unanswered = (...sessions: StoredSession[]) =>
+			fakeAgentHarper([seen, ...sessions], {
 				agent_prompt: (operation) => {
 					throw noAnswer(operation);
 				},
 			});
-		expect((await send(unanswered('s-2'), { listed: ['s-1'] })).outcome).toBe('s-2');
-		expect((await send(unanswered('s-2', 's-3'), { listed: ['s-1'] })).outcome).toBeInstanceOf(Error);
-		expect((await send(unanswered('s-2'))).outcome).toBeInstanceOf(Error);
+		expect((await send(unanswered(mine('s-2')), { listed })).outcome).toBe('s-2');
+		expect((await send(unanswered(mine('s-2'), mine('s-3')), { listed })).outcome).toBeInstanceOf(Error);
+		expect((await send(unanswered(mine('s-2')))).outcome).toBeInstanceOf(Error);
+		expect((await send(unanswered(mine('older than the page that was listed', 500)), { listed })).outcome)
+			.toBeInstanceOf(Error);
 	});
 });
 
@@ -230,8 +240,13 @@ describe('reading', () => {
 
 	it.each([
 		['5.4.6', { enabled: false }, { switchedOff: true }],
-		['5.4.6', { enabled: true, user: 'ops', model: 'big' }, { switchedOff: false, user: 'ops', missingModel: 'big' }],
-		['5.3.7', { enabled: false }, { switchedOff: false, user: 'from-file', allowDestructive: true }],
+		['5.4.6', { enabled: true, user: 'ops', model: 'big' }, {
+			switchedOff: false,
+			user: 'ops',
+			missingModel: 'big',
+			fromFile: false,
+		}],
+		['5.3.7', { enabled: false }, { switchedOff: false, user: 'from-file', allowDestructive: true, fromFile: true }],
 	])("reads %s's setup and none of the providers' keys", async (version, live, expected) => {
 		const harper = fakeAgentHarper([], {
 			get_agent_config: () => live,

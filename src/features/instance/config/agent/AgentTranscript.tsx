@@ -1,5 +1,5 @@
 import { RevealedText } from '@/features/instance/config/agent/RevealedText';
-import { ToolInputs } from '@/features/instance/config/agent/ToolInputs';
+import { readToolCall, ToolInputs } from '@/features/instance/config/agent/ToolInputs';
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
 import type {
 	AgentApproval,
@@ -51,7 +51,7 @@ function ToolCall({ call, result, note }: { call: AgentToolCall; result?: AgentM
 			</button>
 			{open && (
 				<>
-					<ToolInputs args={call.arguments} />
+					<ToolInputs {...readToolCall(call.name, call.arguments)} />
 					{result && (
 						<div className="flex min-w-0 flex-col gap-1">
 							<p className="text-xs font-medium">Result</p>

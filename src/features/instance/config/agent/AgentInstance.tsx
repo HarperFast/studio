@@ -40,9 +40,12 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 }) {
 	const params: { clusterId?: string; instanceId?: string; organizationId?: string } = useParams({ strict: false });
 	const [limit, setLimit] = useState(SESSION_PAGE);
-	const list = useQuery({ ...agentSessionsQueryOptions(target, limit), placeholderData: keepPreviousData });
-	const { data: setup } = useQuery({ ...agentSetupQueryOptions(target, version), enabled: list.isSuccess });
-	const shares = useQuery({ ...sharesSessionsQueryOptions(target), enabled: list.isSuccess });
+	const list = useQuery({ ...agentSessionsQueryOptions(target, limit, open?.id), placeholderData: keepPreviousData });
+	const { data: setup, error: setupError } = useQuery({
+		...agentSetupQueryOptions(target, version),
+		enabled: list.isSuccess,
+	});
+	const shares = useQuery({ ...sharesSessionsQueryOptions(target), enabled: list.isSuccess && !clustered });
 	const writing = useIsWritingToAgent();
 
 	const overviewLink = (
@@ -80,7 +83,7 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 				</Note>
 			);
 	}
-	if (shares.isPending) {
+	if (!clustered && shares.isPending) {
 		return <Loading text="Loading..." />;
 	}
 	const shared = clustered || shares.data !== false;
@@ -90,6 +93,16 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 		<div className="flex flex-col gap-6">
 			<AgentFacts setup={setup} shared={shared} overviewLink={overviewLink} />
 
+			{!!setupError && (
+				<Note alert>
+					<p>
+						Studio couldn't read the agent's settings{setup ? ' again' : ''}, so {setup
+							? 'what it says about them above may be out of date'
+							: "it can't say which user the agent acts as, or which of its tools wait for approval"}
+						. {describeError(setupError).message}
+					</p>
+				</Note>
+			)}
 			{setup?.switchedOff && (
 				<Note>
 					<p>
@@ -172,7 +185,7 @@ export function AgentInstance({ target, version, others, allReachable, clustered
 						: (
 							<PromptForm
 								target={target}
-								listed={sessions.map(({ id }) => id)}
+								listed={sessions}
 								onSent={(id) => onOpen({ id, justSent: true })}
 							/>
 						)}
@@ -206,6 +219,8 @@ function AgentFacts({ setup, shared, overviewLink }: {
 							? 'Tools that Harper marks as destructive are on, and run without asking anyone.'
 							: 'Tools that Harper marks as destructive are on, and each use waits for approval here.'}{' '}
 						Its other tools run without asking. Change this in {overviewLink}.
+						{setup.fromFile
+							&& " This is what the config file says. This version of Harper can't report a change made since it started."}
 					</li>
 				</>
 			)}
