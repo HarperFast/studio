@@ -172,6 +172,27 @@ describe('TablePagination on an uncounted result set', () => {
 		expect(pageText()).toBe('Page 4');
 		expect(nextButton().disabled).toBe(true);
 	});
+
+	it("doesn't call a whole table's records matching", () => {
+		const { rerender } = render(
+			<TablePagination {...baseProps} uncountedPage={{ rowCount: 20, hasNextPage: true, isWholeTable: true }} />,
+		);
+		expect(screen.getByText('More than 20 records')).toBeTruthy();
+
+		rerender(
+			<TablePagination {...baseProps} uncountedPage={{ rowCount: 1, hasNextPage: false, isWholeTable: true }} />,
+		);
+		expect(screen.getByText('1 record')).toBeTruthy();
+
+		rerender(
+			<TablePagination
+				{...baseProps}
+				pageIndex={3}
+				uncountedPage={{ rowCount: 0, hasNextPage: false, isWholeTable: true }}
+			/>,
+		);
+		expect(screen.getByText('No records on this page')).toBeTruthy();
+	});
 });
 
 describe('uncountedTotal', () => {

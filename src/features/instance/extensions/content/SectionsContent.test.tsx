@@ -146,6 +146,9 @@ function testDataSource(): ExtensionDataSource {
 	return {
 		id: 'test',
 		list: vi.fn(async () => ({ records: [{ id: 'r1', source: '/old', hits: 9 }], truncated: false })),
+		exceedsRowLimit: vi.fn(async () => false),
+		listPage: vi.fn(async () => ({ records: [], hasNextPage: false })),
+		describeAttributes: vi.fn(async () => []),
 		count: vi.fn(async () => ({ count: 42, bound: 'exact' as const })),
 		get: vi.fn(async () => ({ id: 'default', origin: 'https://a.example' })),
 		insert: vi.fn(async () => undefined),

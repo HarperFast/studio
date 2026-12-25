@@ -82,6 +82,100 @@ describe('createHarperDataSource', () => {
 		expect(refused.post.mock.calls.map(([, body]) => body.get_attributes)).toEqual([['*']]);
 	});
 
+	it.each([
+		[[{ id: 'past the limit' }], true],
+		[[], false],
+	])('asks whether a table passes the limit by reading one key past it (%j)', async (answer, expected) => {
+		const { post, dataSource } = harper(() => answer);
+		await expect(dataSource.exceedsRowLimit('prerender', 'Page', 'path')).resolves.toBe(expected);
+		expect(post.mock.calls.map(([, body]) => body)).toEqual([{
+			operation: 'search_by_value',
+			database: 'prerender',
+			table: 'Page',
+			search_attribute: 'path',
+			search_value: '*',
+			get_attributes: ['path'],
+			offset: EXTENSION_ROW_LIMIT,
+			limit: 1,
+		}]);
+	});
+
+	it('reads a page and the row past it, sorted by Harper, and says whether another follows', async () => {
+		const { post, dataSource } = harper((body) => rows(body.offset === 40 ? 21 : 7));
+		const sort = { attribute: 'renderedAt', descending: true };
+		const read = (pageIndex: number) =>
+			dataSource.listPage('prerender', 'Page', 'path', ['path', 'renderedAt'], { pageIndex, pageSize: 20, sort });
+
+		await expect(read(2)).resolves.toEqual({ records: rows(20), hasNextPage: true });
+		await expect(read(3)).resolves.toEqual({ records: rows(7), hasNextPage: false });
+		expect(post.mock.calls[0][1]).toEqual({
+			operation: 'search_by_value',
+			database: 'prerender',
+			table: 'Page',
+			search_attribute: 'path',
+			search_value: '*',
+			get_attributes: ['path', 'renderedAt'],
+			sort,
+			offset: 40,
+			limit: 21,
+		});
+	});
+
+	it('reads a page of a search with its conditions, sorted and paged by Harper', async () => {
+		const { post, dataSource } = harper(() => rows(21));
+		const conditions = [{ search_attribute: 'path', search_type: 'contains' as const, search_value: 'x' }];
+		const sort = { attribute: 'path', descending: false };
+		await expect(
+			dataSource.listPage('prerender', 'Page', 'path', ['path'], { pageIndex: 1, pageSize: 20, sort, conditions }),
+		).resolves.toEqual({ records: rows(20), hasNextPage: true });
+		expect(post).toHaveBeenCalledTimes(1);
+		expect(post.mock.calls[0][1]).toMatchObject({
+			operation: 'search_by_conditions',
+			database: 'prerender',
+			table: 'Page',
+			conditions,
+			sort,
+			get_attributes: ['path'],
+			offset: 20,
+			limit: 21,
+		});
+	});
+
+	it.each([
+		['a page', undefined],
+		['a search', [{ search_attribute: 'id', search_type: 'contains' as const, search_value: 'x' }]],
+	])(
+		'reads every attribute of %s when Harper refuses one, and never draws an HTML answer',
+		async (_case, conditions) => {
+			const page = { pageIndex: 0, pageSize: 20, sort: { attribute: 'id', descending: false }, conditions };
+			const { post, dataSource } = refusingNamedAttributes(403);
+			await expect(dataSource.listPage('prerender', 'Page', 'id', ['id', 'colour'], page)).resolves.toEqual({
+				records: rows(2),
+				hasNextPage: false,
+			});
+			expect(post.mock.calls.map(([, body]) => body.get_attributes)).toEqual([['id', 'colour'], ['*']]);
+
+			await expect(harper(() => '<html>').dataSource.listPage('prerender', 'Page', 'id', ['id'], page))
+				.rejects.toThrow("wasn't a list of records");
+		},
+	);
+
+	it('describes the attributes, computed ones too, without a count', async () => {
+		const attributes = [{ attribute: 'id', type: 'ID', is_primary_key: true }];
+		const { post, dataSource } = harper(() => ({ attributes }));
+		await expect(dataSource.describeAttributes('prerender', 'Page')).resolves.toEqual(attributes);
+		expect(post.mock.calls[0][1]).toEqual({
+			operation: 'describe_table',
+			database: 'prerender',
+			table: 'Page',
+			skip_record_count: true,
+			include_computed: true,
+		});
+		await expect(harper(() => '<html>').dataSource.describeAttributes('prerender', 'Page')).rejects.toThrow(
+			"wasn't a table description",
+		);
+	});
+
 	it("counts a whole table from describe_table, marking Harper's estimate", async () => {
 		const { dataSource } = harper(() => ({ record_count: 120_000, estimated_record_range: [110_000, 130_000] }));
 		await expect(dataSource.count('redirects', 'Rule')).resolves.toEqual({ count: 120_000, bound: 'estimate' });

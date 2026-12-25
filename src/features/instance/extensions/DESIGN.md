@@ -90,9 +90,18 @@ unchanged.
   writes, is destructive or has `confirm` asks first, in a dialog showing the literal request. This
   guards against a careless manifest, not a hostile component: whoever can deploy a component already
   runs code with full rights on the cluster.
-- **Reads are bounded**: a table section loads at most `EXTENSION_ROW_LIMIT` rows, and says so when there
-  are more. It and a settings form ask for the key and the attributes their columns or fields name (`*`
-  again if Harper refuses one). A count is `describe_table`'s (Harper's estimate on a large table), or,
+- **Reads are bounded**: a table section loads a whole table only up to `EXTENSION_ROW_LIMIT` rows, which the
+  browser searches and sorts. It asks first whether a row lies past the limit (`exceedsRowLimit`, one key), and
+  reads a larger table a page at a time (`PagedTable`), as Browse does without a count: one row past the page
+  says whether another follows. Harper sorts those, by an indexed attribute only, since any other sort reads
+  every record for each page. An index sort leaves out records with no value (harper v5.4.6
+  `resources/search.ts:1264`), so the section says so. A search there runs on Enter, as an `or` of `contains`
+  over the columns `contains` can match (`searchedColumns`), and only after Browse's full-scan question. The
+  section says it is case-sensitive and names the columns it skips. A search isn't repeated on a timer, on
+  focus or on a failure, and a write doesn't wait for its reread (`rereadTable`). Every page is keyed by its
+  search, sort and place, so a late answer can't replace a newer one. Charts and operation tables still stop at
+  the limit, and say so. A table section and a settings form ask for the key and the attributes their columns
+  or fields name (`*` again if Harper refuses one). A count is `describe_table`'s (Harper's estimate on a large table), or,
   with `where`, a `search_by_conditions` reading primary keys up to the same limit, so its attributes
   should be indexed. An answer that isn't a list of records is an error, as is a `describe_table` answer
   with no `record_count`, which Harper sends when its count fails.

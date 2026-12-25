@@ -31,6 +31,9 @@ import { type ChartPoints, readChartPoints } from '@/features/instance/extension
 import { attributeValue, displayText, primitiveValue } from '@/features/instance/extensions/content/displayText';
 import { defaultValues, ExtensionFields, findMissingField } from '@/features/instance/extensions/content/fields';
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
+import { PagedTable } from '@/features/instance/extensions/content/PagedTable';
+import { ReadError } from '@/features/instance/extensions/content/ReadError';
+import { refreshOptions, rereadTable, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
 import {
 	EXTENSION_ROW_LIMIT,
 	type ExtensionCount,
@@ -72,13 +75,12 @@ import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { triggerBlobDownload } from '@/lib/download';
 import type { ValueFormatter } from '@/lib/formatValue';
-import type { ColumnDef } from '@/lib/table';
-import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
+import type { ColumnDef, Row } from '@/lib/table';
+import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
 import { type Query, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	CheckIcon,
-	CircleAlertIcon,
 	CircleArrowUpIcon,
 	DownloadIcon,
 	EyeIcon,
@@ -272,38 +274,12 @@ function UndeclaredReadCard({ title, database, table }: { title?: string; databa
 	);
 }
 
-/** Everything read from one table, so a write refreshes its rows, its counts and its records together. */
-function tableQueryKey(dataSource: ExtensionDataSource, database: string, table: string) {
-	return [dataSource.id, 'extension-table', database, table] as const;
-}
-
 /**
  * `operation-data`: one operation's answer to one request, so sections reading the same operation with the
  * same args share a single read. Under the data source's id, so an action's success reads it again too.
  */
 function operationQueryKey(dataSource: ExtensionDataSource, source: Omit<OperationSource, 'path'>) {
 	return [dataSource.id, 'extension-operation', operationRequest(source)] as const;
-}
-
-/**
- * `operation-data`: how a section with `refreshSeconds` reads again. React Query skips a timed read while
- * the page is hidden (`refetchIntervalInBackground` is off) and reads at once when it is shown again if the
- * last read is older than the interval. A 403 stops the timer and a 400 or 5xx slows it
- * (`pollUnlessForbidden`), and a read failing on every tick would toast on every tick, so the section shows
- * its failures itself.
- */
-function refreshOptions(refreshSeconds: number | undefined) {
-	if (refreshSeconds === undefined) {
-		return {};
-	}
-	const interval = refreshSeconds * 1000;
-	return {
-		refetchInterval: pollUnlessForbidden(interval),
-		refetchIntervalInBackground: false,
-		staleTime: interval,
-		retry: retryUnlessRejected(),
-		meta: { reportsOwnFailure: true },
-	};
 }
 
 /**
@@ -381,8 +357,10 @@ function useTableRows(
 	primaryKey: string,
 	attributes: readonly string[],
 	refreshSeconds: number | undefined,
+	enabled = true,
 ) {
 	return useQuery({
+		enabled,
 		queryKey: [...tableQueryKey(dataSource, database, table), 'rows', primaryKey, attributes],
 		queryFn: () => dataSource.list(database, table, primaryKey, attributes),
 		// As long as Browse's reads: up to 1,001 rows shouldn't be read again on every refocus. The page's own
@@ -394,13 +372,51 @@ function useTableRows(
 	});
 }
 
+/**
+ * A table section's rows when the browser can hold them all, which then searches and sorts them. A larger
+ * table's are read a page at a time by {@link PagedTable} instead, and it stays that way while on screen.
+ */
+function useWholeTable(
+	section: TableSection,
+	dataSource: ExtensionDataSource,
+	primaryKey: string,
+	attributes: readonly string[],
+) {
+	const { database, table } = section;
+	const size = useQuery({
+		queryKey: [dataSource.id, 'extension-table-size', database, table, primaryKey],
+		queryFn: () => dataSource.exceedsRowLimit(database, table, primaryKey),
+		// Asked once: a table that has grown past the limit since says so in `truncated`.
+		staleTime: Infinity,
+		retry: retryUnlessRejected(),
+		meta: { reportsOwnFailure: true },
+	});
+	const [outgrown, setOutgrown] = useState(false);
+	const isSmall = size.data === false && !outgrown;
+	const rows = useTableRows(dataSource, database, table, primaryKey, attributes, section.refreshSeconds, isSmall);
+	if (isSmall && rows.data?.truncated) {
+		setOutgrown(true);
+	}
+	const read = isSmall ? rows : size;
+	return {
+		isLarge: size.data === true || outgrown,
+		isSmall,
+		records: isSmall ? rows.data?.records : undefined,
+		isFetching: read.isFetching,
+		isError: read.isError,
+		error: read.error,
+		refetch: () => read.refetch(),
+	};
+}
+
 /** A table section's columns, each drawn from its own attribute in its format. */
 function useRecordColumns(columns: ExtensionColumn[]): ColumnDef<ExtensionRecord>[] {
 	return useMemo(() =>
 		columns.map((column) => ({
 			id: column.attribute,
 			header: column.label,
-			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)),
+			// Not null, which the table would sort among the values; it puts undefined last.
+			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)) ?? undefined,
 			cell: ({ row }) => <FormattedCell column={column} value={attributeValue(row.original, column.attribute)} />,
 		})), [columns]);
 }
@@ -465,34 +481,6 @@ function pickFields(fields: ExtensionField[], primaryKey: string, values: Extens
 		[primaryKey, ...fields.map((field) => field.attribute)].filter((attribute) => attribute in values).map((
 			attribute,
 		) => [attribute, values[attribute]]),
-	);
-}
-
-/** In place of what a read would have drawn, so a failed read never looks like an empty table or record. */
-function ReadError({ error, subject, retrying, onRetry }: {
-	error: unknown;
-	/** What Studio couldn't load: `database.table`, or an operation's answer. */
-	subject: string;
-	retrying: boolean;
-	onRetry: () => void;
-}) {
-	return (
-		<div
-			role="alert"
-			className="flex items-start justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3"
-		>
-			<div className="flex items-start gap-2 min-w-0">
-				<CircleAlertIcon className="size-4 shrink-0 mt-0.5 text-destructive" aria-hidden />
-				<div className="grid gap-0.5 min-w-0">
-					<p className="text-sm font-medium text-destructive">Studio couldn't load {subject}</p>
-					<p className="text-xs text-muted-foreground break-words">{describeError(error).message}</p>
-				</div>
-			</div>
-			<Button variant="defaultOutline" size="sm" onClick={onRetry} disabled={retrying}>
-				<RefreshCwIcon />
-				Retry
-			</Button>
-		</div>
 	);
 }
 
@@ -634,13 +622,11 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 	const itemName = section.itemName ?? 'record';
 
 	const attributes = useMemo(() => tableAttributes(primaryKey, section), [primaryKey, section]);
-	const { data, isFetching, isError, error, refetch } = useTableRows(
+	const { isLarge, isSmall, records, isFetching, isError, error, refetch } = useWholeTable(
+		section,
 		dataSource,
-		section.database,
-		section.table,
 		primaryKey,
 		attributes,
-		section.refreshSeconds,
 	);
 	// Kept after close so the dialog keeps its content while it animates out; `opened` gives each opening
 	// fresh form state, even for the same record.
@@ -654,6 +640,20 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 	};
 
 	const columns = useRecordColumns(section.columns);
+	const sortableColumns = useMemo(
+		() => columns.map((column) => ({ ...column, enableSorting: true, sortUndefined: 'last' as const })),
+		[columns],
+	);
+	const searchLabel = `Search ${section.title?.toLowerCase() ?? 'records'}`;
+	const onRowClick = canEdit || canDelete
+		? (row: Row<ExtensionRecord>) => openEditor(row.original)
+		: undefined;
+	const addButton = canAdd && (
+		<Button variant="positiveOutline" onClick={() => openEditor('new')}>
+			<PlusIcon />
+			<span className="capitalize">Add {itemName}</span>
+		</Button>
+	);
 
 	return (
 		<section>
@@ -679,42 +679,46 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 							<EyeIcon className="size-3" /> Read-only for your role
 						</Badge>
 					))}
-				{data?.truncated && (
-					<Badge variant="outline" title="Search and paging cover only the rows loaded">
-						First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
-					</Badge>
-				)}
 			</SectionHeading>
-			{isError && (
-				<div className={data ? 'mb-2' : undefined}>
+			{isLarge && (
+				<PagedTable
+					section={section}
+					dataSource={dataSource}
+					primaryKey={primaryKey}
+					attributes={attributes}
+					columns={columns}
+					searchLabel={searchLabel}
+					onRowClick={onRowClick}
+				>
+					{addButton}
+				</PagedTable>
+			)}
+			{!isLarge && isError && (
+				<div className={records ? 'mb-2' : undefined}>
 					<ReadError
 						error={error}
 						subject={`${section.database}.${section.table}`}
 						retrying={isFetching}
-						onRetry={() => refetch()}
+						onRetry={refetch}
 					/>
 				</div>
 			)}
 			{/* A later refetch that fails keeps the rows already shown, beneath the error. */}
-			{(!isError || data) && (
+			{!isLarge && (!isError || records) && (
 				<SimpleBrowseDataTable
-					columns={columns}
-					data={data?.records ?? []}
+					columns={sortableColumns}
+					data={records ?? []}
 					isFetching={isFetching}
-					filter={{ label: `Search ${section.title?.toLowerCase() ?? 'records'}` }}
+					// How the table is searched isn't known until its size is.
+					filter={isSmall ? { label: searchLabel } : undefined}
 					paginated
-					onRowClick={canEdit || canDelete ? (row) => openEditor(row.original) : undefined}
+					onRowClick={onRowClick}
 				>
-					<Button variant="defaultOutline" onClick={() => refetch()} disabled={isFetching}>
+					<Button variant="defaultOutline" onClick={refetch} disabled={isFetching}>
 						<RefreshCwIcon />
 						<span className="hidden lg:inline-block">Refresh</span>
 					</Button>
-					{canAdd && (
-						<Button variant="positiveOutline" onClick={() => openEditor('new')}>
-							<PlusIcon />
-							<span className="capitalize">Add {itemName}</span>
-						</Button>
-					)}
+					{addButton}
 				</SimpleBrowseDataTable>
 			)}
 			{editing && section.fields && (
@@ -1022,8 +1026,7 @@ function RecordDialog({ open, section, fields, record, dataSource, canSave, canD
 	const [values, setValues] = useState<ExtensionRecord>(() => record ?? defaultValues(fields));
 	const [error, setError] = useState<string>();
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
-	const invalidate = () =>
-		queryClient.invalidateQueries({ queryKey: tableQueryKey(dataSource, section.database, section.table) });
+	const invalidate = () => rereadTable(queryClient, tableQueryKey(dataSource, section.database, section.table));
 
 	const showing = useShowing(open);
 	const reportFailure = (failure: unknown, failed: string, unconfirmed: string) =>
@@ -1201,7 +1204,7 @@ function DeclaredFormView({ section, dataSource, permission, access }: SectionPr
 					primaryKey,
 				),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: tableKey });
+			await rereadTable(queryClient, tableKey);
 			toast.success(`Saved ${section.title?.toLowerCase() ?? 'settings'}`);
 		},
 		onError: (failure) =>
@@ -1209,7 +1212,7 @@ function DeclaredFormView({ section, dataSource, permission, access }: SectionPr
 				inline: showing.current ? setSaveError : undefined,
 				failed: `Your changes to ${section.title?.toLowerCase() ?? 'the settings'} weren't saved`,
 				unconfirmed: "Studio couldn't confirm whether your changes were saved. Check the record before you save again.",
-				refresh: () => queryClient.invalidateQueries({ queryKey: tableKey }),
+				refresh: () => rereadTable(queryClient, tableKey),
 			}),
 	});
 

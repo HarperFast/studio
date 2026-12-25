@@ -1,0 +1,297 @@
+import { DataTableGrid } from '@/components/DataTableGrid';
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from '@/components/ui/alertDialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PAGE_SIZE_OPTIONS, TablePagination } from '@/features/instance/databases/components/TablePagination';
+import { fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
+import { describeReadError, ReadError } from '@/features/instance/extensions/content/ReadError';
+import { refreshOptions, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
+import type {
+	ExtensionDataSource,
+	ExtensionPageRequest,
+	ExtensionRecord,
+} from '@/features/instance/extensions/dataSource';
+import type { TableSection } from '@/features/instance/extensions/manifest';
+import {
+	type AttributeMap,
+	containsAnywhere,
+	isSortable,
+	searchedColumns,
+	sortSkipsRecords,
+} from '@/features/instance/extensions/tableSearch';
+import { type SearchFilter, searchFiltersIdentity } from '@/integrations/api/instance/database/getSearchByConditions';
+import { keyBy } from '@/lib/keyBy';
+import { type ColumnDef, type Row, studioTableFeatures } from '@/lib/table';
+import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
+import { useQuery } from '@tanstack/react-query';
+import { functionalUpdate, type SortingState, useTable } from '@tanstack/react-table';
+import { RefreshCwIcon, SearchIcon } from 'lucide-react';
+import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react';
+
+interface AppliedSearch {
+	text: string;
+	conditions: SearchFilter[];
+}
+
+const orList = new Intl.ListFormat('en', { type: 'disjunction' });
+
+/** The user agreed to one read of every record, so nothing but a write or a click repeats it. */
+const SEARCH_OPTIONS = {
+	retry: false,
+	refetchOnWindowFocus: false,
+	refetchOnReconnect: false,
+	meta: { reportsOwnFailure: true, readsEveryRecord: true },
+};
+
+/**
+ * A table section whose table holds more rows than Studio loads whole. Harper searches, sorts and pages it,
+ * and every read is keyed by all it asks for, so an answer that comes late can't replace a newer one.
+ */
+export function PagedTable(
+	{ section, dataSource, primaryKey, attributes, columns, searchLabel, onRowClick, children }: {
+		section: TableSection;
+		dataSource: ExtensionDataSource;
+		primaryKey: string;
+		/** What each row carries: what the section shows and edits. */
+		attributes: readonly string[];
+		columns: ColumnDef<ExtensionRecord>[];
+		searchLabel: string;
+		onRowClick?: (row: Row<ExtensionRecord>) => void;
+		/** Buttons that follow Refresh. */
+		children?: ReactNode;
+	},
+) {
+	const { database, table: tableName } = section;
+	const keyOrder = { attribute: primaryKey, descending: false };
+	const [text, setText] = useState('');
+	const [search, setSearch] = useState<AppliedSearch>();
+	const [question, setQuestion] = useState<AppliedSearch & ReturnType<typeof fullScanQuestion>>();
+	const [sort, setSort] = useState<ExtensionPageRequest['sort']>(keyOrder);
+	const [pageIndex, setPageIndex] = useState(0);
+	const [pageSize, setPageSize] = useState<number>(PAGE_SIZE_OPTIONS[0]);
+
+	const description = useQuery({
+		queryKey: [dataSource.id, 'extension-table-attributes', database, tableName],
+		queryFn: () => dataSource.describeAttributes(database, tableName),
+		staleTime: 60_000,
+		retry: retryUnlessRejected(),
+		meta: { reportsOwnFailure: true },
+	});
+	const described = useMemo(
+		(): AttributeMap | undefined => description.data && keyBy(description.data, 'attribute'),
+		[description.data],
+	);
+	const searched = useMemo(() => searchedColumns(section.columns, described), [section.columns, described]);
+
+	const searchKey = search ? searchFiltersIdentity(search.conditions) : null;
+	const rows = useQuery({
+		queryKey: [
+			...tableQueryKey(dataSource, database, tableName),
+			'page',
+			primaryKey,
+			attributes,
+			{ search: searchKey, sort, pageIndex, pageSize },
+		] as const,
+		queryFn: () =>
+			dataSource.listPage(database, tableName, primaryKey, attributes, {
+				pageIndex,
+				pageSize,
+				sort,
+				conditions: search?.conditions,
+			}),
+		// The last page stays, dimmed, while another of the same search loads, so the pager doesn't jump.
+		placeholderData: (previous, previousQuery) =>
+			previousQuery?.queryKey[7].search === searchKey ? previous : undefined,
+		staleTime: 60_000,
+		retry: retryUnlessRejected(),
+		meta: { reportsOwnFailure: true },
+		...(search ? SEARCH_OPTIONS : refreshOptions(section.refreshSeconds)),
+	});
+
+	const applySearch = (next: AppliedSearch | undefined) => {
+		setSearch(next);
+		setPageIndex(0);
+	};
+	const onSearch = (event: FormEvent) => {
+		event.preventDefault();
+		const wanted = text.trim();
+		if (!wanted || wanted === search?.text) {
+			return;
+		}
+		const conditions = containsAnywhere(searched.attributes, wanted);
+		const scans = fullScanAttributes(conditions, described ?? {});
+		if (scans.length) {
+			setQuestion({ text: wanted, conditions, ...fullScanQuestion(tableName, scans) });
+		} else {
+			applySearch({ text: wanted, conditions });
+		}
+	};
+	const applySort = (next: ExtensionPageRequest['sort']) => {
+		setSort(next);
+		setPageIndex(0);
+	};
+
+	const grid = useTable({
+		features: studioTableFeatures,
+		data: rows.data?.records ?? NO_RECORDS,
+		columns: useMemo(
+			() => columns.map((column) => ({ ...column, enableSorting: isSortable(described, column.id ?? '') })),
+			[columns, described],
+		),
+		manualSorting: true,
+		manualPagination: true,
+		manualFiltering: true,
+		state: { sorting: [{ id: sort.attribute, desc: sort.descending }] },
+		onSortingChange: (updater) => {
+			const [next] = functionalUpdate<SortingState>(updater, [{ id: sort.attribute, desc: sort.descending }]);
+			applySort(next ? { attribute: next.id, descending: next.desc } : keyOrder);
+		},
+	});
+
+	const hintId = useId();
+	const sortLabel = section.columns.find((column) => column.attribute === sort.attribute)?.label ?? sort.attribute;
+	return (
+		<>
+			<div className="grid gap-1.5 pb-4">
+				<div className="flex items-center justify-end gap-2">
+					{searched.attributes.length > 0 && (
+						<form role="search" onSubmit={onSearch} className="relative mr-auto w-full max-w-xs">
+							<SearchIcon
+								className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+								aria-hidden="true"
+							/>
+							<Input
+								type="search"
+								aria-label={searchLabel}
+								aria-describedby={hintId}
+								placeholder={searchLabel}
+								className="pl-9"
+								// Which columns can be searched isn't known until the table is described.
+								disabled={description.isPending}
+								value={text}
+								onChange={(event) => {
+									setText(event.target.value);
+									if (!event.target.value) {
+										applySearch(undefined);
+									}
+								}}
+							/>
+						</form>
+					)}
+					<Button
+						variant="defaultOutline"
+						onClick={() => {
+							void rows.refetch();
+							if (description.isError) {
+								void description.refetch();
+							}
+						}}
+						disabled={rows.isFetching}
+					>
+						<RefreshCwIcon />
+						<span className="hidden lg:inline-block">Refresh</span>
+					</Button>
+					{children}
+				</div>
+				<div className="grid gap-1 text-xs text-muted-foreground">
+					{searched.attributes.length > 0 && (
+						<p id={hintId}>
+							Press Enter to search. Search is case-sensitive{searched.notSearched.length > 0
+								&& ` and doesn't look in ${orList.format(searched.notSearched)}`}.
+						</p>
+					)}
+					{description.isError && (
+						<p>
+							Sorting isn't available, because Studio couldn't read how this table is indexed.{' '}
+							{describeReadError(description.error)}
+						</p>
+					)}
+					<div role="status" className="grid gap-1">
+						{search && rows.data && (
+							<p>
+								Showing records that contain “{search.text}”.
+								{section.refreshSeconds !== undefined && ' They refresh only when you press Refresh.'}
+							</p>
+						)}
+						{search && rows.isLoading && <p>Reading every record to find “{search.text}”…</p>}
+						{sortSkipsRecords(described, sort.attribute) && (
+							<p>
+								Records with no {sortLabel} are left out while the table is sorted by it.{' '}
+								<button
+									type="button"
+									className="underline underline-offset-4 hover:text-foreground"
+									onClick={() => applySort(keyOrder)}
+								>
+									Include them
+								</button>
+							</p>
+						)}
+					</div>
+				</div>
+			</div>
+			{rows.isError && (
+				<div className={rows.data ? 'mb-2' : undefined}>
+					<ReadError
+						error={rows.error}
+						subject={`${search ? 'the matches in ' : ''}${database}.${tableName}`}
+						retrying={rows.isFetching}
+						onRetry={() => rows.refetch()}
+					/>
+				</div>
+			)}
+			{/* A later refetch that fails keeps the rows already shown, beneath the error. */}
+			{(!rows.isError || rows.data) && (
+				<>
+					<DataTableGrid
+						table={grid}
+						isFetching={rows.isFetching}
+						isStale={rows.isPlaceholderData}
+						onRowClick={onRowClick}
+					/>
+					<TablePagination
+						pageIndex={pageIndex}
+						pageSize={pageSize}
+						uncountedPage={{
+							...(!rows.isPlaceholderData && {
+								rowCount: rows.data?.records.length,
+								hasNextPage: rows.data?.hasNextPage,
+							}),
+							isWholeTable: !search,
+						}}
+						setPageIndex={setPageIndex}
+						setPageSize={setPageSize}
+					/>
+				</>
+			)}
+			<AlertDialog open={!!question} onOpenChange={(open) => !open && setQuestion(undefined)}>
+				{question && (
+					<AlertDialogContent className="text-popover-foreground">
+						<AlertDialogHeader>
+							<AlertDialogTitle>{question.title}</AlertDialogTitle>
+							<AlertDialogDescription>{question.description}</AlertDialogDescription>
+						</AlertDialogHeader>
+						<AlertDialogFooter>
+							<AlertDialogCancel>Cancel</AlertDialogCancel>
+							<AlertDialogAction
+								onClick={() => applySearch({ text: question.text, conditions: question.conditions })}
+							>
+								Scan anyway
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				)}
+			</AlertDialog>
+		</>
+	);
+}
+
+const NO_RECORDS: ExtensionRecord[] = [];

@@ -1,0 +1,424 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { SectionsContent } from '@/features/instance/extensions/content/SectionsContent';
+import type {
+	ExtensionDataSource,
+	ExtensionPageRequest,
+	ExtensionPageRows,
+	ExtensionRecord,
+} from '@/features/instance/extensions/dataSource';
+import type { ExtensionAccess, TableSection } from '@/features/instance/extensions/manifest';
+import type { InstanceAttribute } from '@/integrations/api/api.patch';
+import type { SearchCondition, SearchGroup } from '@/integrations/api/instance/database/getSearchByConditions';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() } }));
+
+beforeAll(() => {
+	// Radix Select, in the pager, needs these and jsdom lacks them.
+	Element.prototype.hasPointerCapture ??= () => false;
+	Element.prototype.scrollIntoView ??= () => {};
+});
+
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+	focusManager.setFocused(undefined);
+});
+
+const section: TableSection = {
+	type: 'table',
+	title: 'Rules',
+	database: 'redirects',
+	table: 'Rule',
+	itemName: 'rule',
+	columns: [
+		{ attribute: 'id', label: 'Key' },
+		{ attribute: 'source', label: 'From' },
+		{ attribute: 'target', label: 'To' },
+		{ attribute: 'created', label: 'Created' },
+	],
+	fields: [{ attribute: 'source', label: 'Source', input: 'text' }],
+};
+
+const access: ExtensionAccess = {
+	tables: [{ database: 'redirects', table: 'Rule', actions: ['read', 'update'] }],
+};
+
+const attributes: InstanceAttribute[] = [
+	{ attribute: 'id', type: 'ID', is_primary_key: true },
+	{ attribute: 'source', type: 'String', indexed: {} },
+	{ attribute: 'target', type: 'String' },
+	{ attribute: 'created', type: 'Date', indexed: {} },
+];
+
+/** What a request searches for, or nothing when it asks for every record. */
+function searchedText({ conditions }: ExtensionPageRequest): string | undefined {
+	const [filter] = conditions ?? [];
+	const condition = filter && 'conditions' in filter ? filter.conditions[0] : filter;
+	return (condition as SearchCondition | undefined)?.search_value as string | undefined;
+}
+
+/** Rows named after what was asked for, so a row on screen says which request it answers. */
+function pageOf(request: ExtensionPageRequest): ExtensionPageRows {
+	const name = [
+		searchedText(request) ?? 'every',
+		`by-${request.sort.attribute}-${request.sort.descending ? 'down' : 'up'}`,
+		`page-${request.pageIndex + 1}`,
+	].join('/');
+	return { records: [{ id: name, source: '/old' }], hasNextPage: true };
+}
+
+const largeTable = (overrides: Partial<ExtensionDataSource> = {}): ExtensionDataSource => ({
+	id: 'test',
+	list: vi.fn(async () => ({ records: [], truncated: false })),
+	exceedsRowLimit: vi.fn(async () => true),
+	listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => pageOf(request)),
+	describeAttributes: vi.fn(async () => attributes),
+	count: vi.fn(async () => ({ count: 0, bound: 'exact' as const })),
+	get: vi.fn(async () => undefined),
+	insert: vi.fn(async () => undefined),
+	update: vi.fn(async () => undefined),
+	remove: vi.fn(async () => undefined),
+	send: vi.fn(async () => undefined),
+	readOperation: vi.fn(async () => undefined),
+	...overrides,
+});
+
+function renderTable(dataSource = largeTable(), shown: TableSection = section) {
+	const queryClient = new QueryClient();
+	render(
+		<QueryClientProvider client={queryClient}>
+			<SectionsContent sections={[shown]} dataSource={dataSource} permission={{ super_user: true }} access={access} />
+		</QueryClientProvider>,
+	);
+	return dataSource;
+}
+
+const requests = (dataSource: ExtensionDataSource) =>
+	vi.mocked(dataSource.listPage).mock.calls.map(([, , , , request]) => request);
+
+const searchBox = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search rules' });
+
+/** The box, once the table is described and it can be typed in. */
+async function readySearchBox() {
+	await waitFor(() => expect(searchBox().disabled).toBe(false));
+	return searchBox();
+}
+
+async function submitSearch(text: string) {
+	const box = await readySearchBox();
+	fireEvent.change(box, { target: { value: text } });
+	fireEvent.submit(box.form!);
+}
+
+async function search(text: string) {
+	await submitSearch(text);
+	fireEvent.click(screen.getByRole('button', { name: 'Scan anyway' }));
+}
+
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+/** Harper's refusal of an operation the role's allowlist leaves out (utility/operation_authorization.ts). */
+function refusal(refused: Record<string, string[]>) {
+	const config = { headers: new AxiosHeaders() };
+	return new AxiosError('refused', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+		status: 403,
+		statusText: '',
+		headers: {},
+		config,
+		data: {
+			error: 'This operation is not authorized due to role restrictions and/or invalid database items',
+			unauthorized_access: [],
+			invalid_schema_items: [],
+			...refused,
+		},
+	});
+}
+
+describe('a table section with more rows than Studio loads whole', () => {
+	it('reads one page at a time, in key order, and never the whole table', async () => {
+		const dataSource = renderTable();
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+		expect(screen.getByText('More than 1 record', { exact: false })).toBeTruthy();
+		expect(screen.queryByText(/First 1,000 rows/)).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		expect(await screen.findByText('every/by-id-up/page-2')).toBeTruthy();
+		expect(dataSource.listPage).toHaveBeenLastCalledWith(
+			'redirects',
+			'Rule',
+			'id',
+			['id', 'source', 'target', 'created'],
+			{ pageIndex: 1, pageSize: 20, sort: { attribute: 'id', descending: false }, conditions: undefined },
+		);
+		expect(dataSource.list).not.toHaveBeenCalled();
+	});
+
+	it('keeps the last page on screen, but not clickable, while the next loads', async () => {
+		let answer = () => {};
+		const dataSource = largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (request.pageIndex === 1) {
+					await new Promise<void>((resolve) => {
+						answer = resolve;
+					});
+				}
+				return pageOf(request);
+			}),
+		});
+		renderTable(dataSource);
+		await screen.findByText('every/by-id-up/page-1');
+		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+
+		fireEvent.click(screen.getByText('every/by-id-up/page-1'));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next page' }).disabled).toBe(true);
+
+		await act(async () => answer());
+		fireEvent.click(await screen.findByText('every/by-id-up/page-2'));
+		expect(screen.getByRole('dialog')).toBeTruthy();
+	});
+
+	it('says before anything is typed that the search is case-sensitive, and what it skips', async () => {
+		renderTable();
+		const box = await readySearchBox();
+		const hint = document.getElementById(box.getAttribute('aria-describedby')!)!;
+		expect(hint.textContent).toBe(
+			"Press Enter to search. Search is case-sensitive and doesn't look in Created.",
+		);
+	});
+
+	it("asks Browse's full-scan question on Enter, and searches only once the user agrees", async () => {
+		const dataSource = renderTable();
+		await screen.findByText('every/by-id-up/page-1');
+		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		await screen.findByText('every/by-id-up/page-2');
+
+		await submitSearch(' Summer ');
+		const question = screen.getByRole('alertdialog');
+		expect(question.textContent).toContain('Scan every record in "Rule"?');
+		expect(question.textContent).toContain('"id", "source", "target"');
+		fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+		await settle();
+		expect(requests(dataSource).filter(searchedText)).toEqual([]);
+		expect(screen.getByText('every/by-id-up/page-2')).toBeTruthy();
+
+		await search('Summer');
+		expect(await screen.findByText('Summer/by-id-up/page-1')).toBeTruthy();
+		expect(screen.getByText('Showing records that contain “Summer”.')).toBeTruthy();
+		const [group] = requests(dataSource).at(-1)!.conditions as [SearchGroup];
+		expect(group).toEqual({
+			operator: 'or',
+			conditions: ['id', 'source', 'target'].map((attribute) => ({
+				search_attribute: attribute,
+				search_type: 'contains',
+				search_value: 'Summer',
+			})),
+		});
+	});
+
+	it('goes back to every record when the box is cleared', async () => {
+		renderTable();
+		await search('Summer');
+		await screen.findByText('Summer/by-id-up/page-1');
+		fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+		await screen.findByText('Summer/by-id-up/page-2');
+
+		fireEvent.change(searchBox(), { target: { value: '' } });
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
+	});
+
+	it('never lets a search that answers late replace a newer one', async () => {
+		const answers = new Map<string | undefined, () => void>();
+		const dataSource = largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				const text = searchedText(request);
+				if (text) {
+					await new Promise<void>((resolve) => answers.set(text, resolve));
+				}
+				return pageOf(request);
+			}),
+		});
+		renderTable(dataSource);
+		await search('slow');
+		expect(screen.getByText('Reading every record to find “slow”…')).toBeTruthy();
+		await search('quick');
+		await act(async () => answers.get('quick')!());
+		expect(await screen.findByText('quick/by-id-up/page-1')).toBeTruthy();
+
+		await act(async () => answers.get('slow')!());
+		await settle();
+		expect(screen.getByText('quick/by-id-up/page-1')).toBeTruthy();
+		expect(screen.queryByText('slow/by-id-up/page-1')).toBeNull();
+	});
+
+	it('sorts on the server, by indexed columns only, from the first page', async () => {
+		renderTable();
+		await readySearchBox();
+		expect(screen.queryByRole('button', { name: 'To' })).toBeNull();
+		fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+		await screen.findByText('every/by-id-up/page-2');
+
+		fireEvent.click(screen.getByRole('button', { name: 'From' }));
+		expect(await screen.findByText('every/by-source-up/page-1')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'From' }));
+		expect(await screen.findByText('every/by-source-down/page-1')).toBeTruthy();
+	});
+
+	it("says a sort leaves out records without that value, and offers the order that doesn't", async () => {
+		renderTable();
+		await readySearchBox();
+		await screen.findByText('every/by-id-up/page-1');
+		expect(screen.queryByText(/left out/)).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'From' }));
+		expect(await screen.findByText(/Records with no From are left out while the table is sorted by it/)).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Include them' }));
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+		expect(screen.queryByText(/left out/)).toBeNull();
+	});
+
+	it("doesn't repeat a search on the section's timer or on focus, and says so, while a plain page does refresh", async () => {
+		const dataSource = largeTable();
+		renderTable(dataSource, { ...section, refreshSeconds: 10 });
+		await readySearchBox();
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		// The first page's own timer started before the fake one, so page 2's is the one watched.
+		fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+		await screen.findByText('every/by-id-up/page-2');
+		const plain = requests(dataSource).length;
+		await act(async () => vi.advanceTimersByTimeAsync(10_500));
+		expect(requests(dataSource).length).toBeGreaterThan(plain);
+
+		await search('Summer');
+		await screen.findByText('Summer/by-id-up/page-1');
+		expect(screen.getByText(/They refresh only when you press Refresh/)).toBeTruthy();
+		const searches = () => requests(dataSource).filter(searchedText).length;
+		await act(async () => vi.advanceTimersByTimeAsync(120_000));
+		await act(async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+			await vi.advanceTimersByTimeAsync(100);
+		});
+		expect(searches()).toBe(1);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await waitFor(() => expect(searches()).toBe(2));
+	});
+
+	it('closes the editor once a save lands, without waiting for the search to be read again', async () => {
+		let scans = 0;
+		const dataSource = largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (searchedText(request) && ++scans > 1) {
+					await new Promise(() => {});
+				}
+				return pageOf(request);
+			}),
+		});
+		renderTable(dataSource);
+		await search('Summer');
+		fireEvent.click(await screen.findByText('Summer/by-id-up/page-1'));
+		fireEvent.change(screen.getByLabelText('Source'), { target: { value: '/new' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(dataSource.update).toHaveBeenCalledTimes(1);
+		expect(scans).toBe(2);
+	});
+});
+
+describe("a table section the viewer's role can't fully read", () => {
+	it('says at once that the role is refused, with what Harper refused, and no empty table', async () => {
+		const dataSource = renderTable(largeTable({
+			exceedsRowLimit: vi.fn(async () => {
+				throw refusal({ invalid_schema_items: ["Table 'redirects.Rule' does not exist"] });
+			}),
+		}));
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			"Your role isn't allowed to read this, or it no longer exists. An administrator can change what your role may read. "
+				+ "Harper's answer: Table 'redirects.Rule' does not exist.",
+		);
+		expect(screen.queryByText('No results.')).toBeNull();
+		expect(dataSource.exceedsRowLimit).toHaveBeenCalledTimes(1);
+	});
+
+	it('says a search is refused, and leaves the box to go back from it', async () => {
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+				if (searchedText(request)) {
+					throw refusal({ unauthorized_access: ["Operation 'search_by_conditions' is not permitted"] });
+				}
+				return pageOf(request);
+			}),
+		}));
+		await search('Summer');
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain("Studio couldn't load the matches in redirects.Rule");
+		expect(alert.textContent).toContain(
+			"Your role isn't allowed to read this. An administrator can change what your role may read. "
+				+ "Harper's answer: Operation 'search_by_conditions' is not permitted.",
+		);
+		expect(screen.queryByText('No results.')).toBeNull();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
+
+		fireEvent.change(searchBox(), { target: { value: '' } });
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+	});
+
+	it("still pages and searches a table it can't describe, saying why nothing sorts", async () => {
+		renderTable(largeTable({
+			describeAttributes: vi.fn(async () => {
+				throw refusal({ unauthorized_access: ["Operation 'describe_table' is not permitted"] });
+			}),
+		}));
+		expect(await screen.findByText(/Sorting isn't available/)).toBeTruthy();
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Key' })).toBeNull();
+		await search('Summer');
+		expect(await screen.findByText('Summer/by-id-up/page-1')).toBeTruthy();
+	});
+});
+
+describe('a table section Studio loads whole', () => {
+	const small = (records: ExtensionRecord[]) =>
+		largeTable({
+			exceedsRowLimit: vi.fn(async () => false),
+			list: vi.fn(async () => ({ records, truncated: false })),
+		});
+	const shownKeys = () => [...document.querySelectorAll('tbody tr')].map((row) => row.querySelector('td')?.textContent);
+
+	it('searches as the user types, in any case, with no question and nothing more read', async () => {
+		const dataSource = renderTable(small([{ id: 'a', source: '/Summer' }, { id: 'b', source: '/winter' }]));
+		await screen.findByText('/winter');
+		fireEvent.change(searchBox(), { target: { value: 'summer' } });
+		expect(shownKeys()).toEqual(['a']);
+		expect(screen.queryByText(/case-sensitive/)).toBeNull();
+		expect(dataSource.list).toHaveBeenCalledTimes(1);
+		expect(dataSource.listPage).not.toHaveBeenCalled();
+		expect(dataSource.describeAttributes).not.toHaveBeenCalled();
+	});
+
+	it('sorts any column in the browser, keeping records without a value, last', async () => {
+		renderTable(small([{ id: 'a', target: null }, { id: 'b', target: '/z' }, { id: 'c', target: '/y' }]));
+		await screen.findByText('/z');
+		fireEvent.click(screen.getByRole('button', { name: 'To' }));
+		expect(shownKeys()).toEqual(['c', 'b', 'a']);
+		fireEvent.click(screen.getByRole('button', { name: 'To' }));
+		expect(shownKeys()).toEqual(['b', 'c', 'a']);
+	});
+
+	it('is read a page at a time once it has grown past the limit', async () => {
+		renderTable(largeTable({
+			exceedsRowLimit: vi.fn(async () => false),
+			list: vi.fn(async () => ({ records: [{ id: 'first' }], truncated: true })),
+		}));
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+		expect(screen.queryByText('first')).toBeNull();
+	});
+});

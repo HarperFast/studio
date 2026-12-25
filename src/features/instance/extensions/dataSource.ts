@@ -1,16 +1,20 @@
 import type { ExtensionRequest } from '@/features/instance/extensions/manifest';
-import type { InstanceTable } from '@/integrations/api/api.patch';
+import type { InstanceAttribute, InstanceTable } from '@/integrations/api/api.patch';
 import {
 	type DeleteTableRecordsResponse,
 	describeIncompleteDelete,
 } from '@/integrations/api/instance/database/deleteTableRecords';
+import { getSearchByConditions, type SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 import { isMalformedHashes } from '@/integrations/api/instance/database/incompleteWrite';
 import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
 import { type AxiosInstance, isAxiosError } from 'axios';
 
 export type ExtensionRecord = Record<string, unknown>;
 
-/** The most rows a table section loads, and the most matches a filtered count reads. */
+/**
+ * The most rows a section loads at once, and the most matches a filtered count reads. A table section with
+ * more reads them a page at a time.
+ */
 export const EXTENSION_ROW_LIMIT = 1_000;
 
 /**
@@ -29,6 +33,20 @@ export interface ExtensionRows {
 	truncated: boolean;
 }
 
+export interface ExtensionPageRequest {
+	pageIndex: number;
+	pageSize: number;
+	sort: { attribute: string; descending: boolean };
+	/** Only the records these match, read by Harper from the whole table. Omitted, every record. */
+	conditions?: SearchFilter[];
+}
+
+/** Harper counts neither a search nor a sort, so a page knows only whether another follows it. */
+export interface ExtensionPageRows {
+	records: ExtensionRecord[];
+	hasNextPage: boolean;
+}
+
 export interface ExtensionCount {
 	count: number;
 	/** `estimate` is Harper's budgeted count of a large table; `at-least` means the filtered count hit the limit. */
@@ -44,6 +62,18 @@ export interface ExtensionDataSource {
 	id: string;
 	/** Reads only `attributes` where the server can, so a row never carries an attribute nothing shows. */
 	list(database: string, table: string, primaryKey: string, attributes: readonly string[]): Promise<ExtensionRows>;
+	/** Whether a table holds more than {@link EXTENSION_ROW_LIMIT} rows, without reading any but one key. */
+	exceedsRowLimit(database: string, table: string, primaryKey: string): Promise<boolean>;
+	/** One page of a table, searched and sorted by the server. Reads only `attributes`, as {@link ExtensionDataSource.list} does. */
+	listPage(
+		database: string,
+		table: string,
+		primaryKey: string,
+		attributes: readonly string[],
+		page: ExtensionPageRequest,
+	): Promise<ExtensionPageRows>;
+	/** The table's attributes, computed ones too, as far as the viewer's role may see them. */
+	describeAttributes(database: string, table: string): Promise<InstanceAttribute[]>;
 	count(database: string, table: string, where?: Record<string, unknown>): Promise<ExtensionCount>;
 	/** Reads only `attributes` where the server can, as {@link ExtensionDataSource.list} does. */
 	get(
@@ -271,13 +301,11 @@ function readTableCount(answer: unknown): ExtensionCount {
 /** The cluster itself, through the instance client's operations API. */
 export function createHarperDataSource(entityId: string, instanceClient: AxiosInstance): ExtensionDataSource {
 	const operation = async (body: Record<string, unknown>) => (await instanceClient.post('/', body)).data;
-	const describe = (database: string, table: string, skipRecordCount: boolean): Promise<InstanceTable> =>
-		operation({
-			operation: 'describe_table',
-			database,
-			table,
-			...(skipRecordCount ? { skip_record_count: true } : {}),
-		});
+	const describe = (
+		database: string,
+		table: string,
+		options?: { skip_record_count: true; include_computed?: true },
+	): Promise<InstanceTable> => operation({ operation: 'describe_table', database, table, ...options });
 	return {
 		id: entityId,
 		list: async (database, table, primaryKey, attributes) => {
@@ -295,12 +323,73 @@ export function createHarperDataSource(entityId: string, instanceClient: AxiosIn
 			);
 			return { records: records.slice(0, EXTENSION_ROW_LIMIT), truncated: records.length > EXTENSION_ROW_LIMIT };
 		},
+		exceedsRowLimit: async (database, table, primaryKey) => {
+			const past = readRecords(
+				await readProjected([primaryKey], (getAttributes) =>
+					operation({
+						operation: 'search_by_value',
+						database,
+						table,
+						search_attribute: primaryKey,
+						search_value: '*',
+						get_attributes: getAttributes,
+						offset: EXTENSION_ROW_LIMIT,
+						limit: 1,
+					})),
+			);
+			return past.length > 0;
+		},
+		listPage: async (database, table, primaryKey, attributes, { pageIndex, pageSize, sort, conditions }) => {
+			// One past the page, which says whether another follows.
+			const limit = pageSize + 1;
+			const records = readRecords(
+				await readProjected(attributes, async (getAttributes) => {
+					if (conditions) {
+						const { data } = await getSearchByConditions({
+							entityId,
+							instanceClient,
+							databaseName: database,
+							tableName: table,
+							conditions,
+							sort,
+							pageIndex,
+							pageSize,
+							limit,
+							onlyIfCached: false,
+							getAttributes: [...getAttributes],
+							allowFullScan: true,
+						});
+						return data;
+					}
+					// Not a search matching everything: an operations allowlist can permit this and not that.
+					return operation({
+						operation: 'search_by_value',
+						database,
+						table,
+						search_attribute: primaryKey,
+						search_value: '*',
+						get_attributes: getAttributes,
+						sort,
+						offset: pageIndex * pageSize,
+						limit,
+					});
+				}),
+			);
+			return { records: records.slice(0, pageSize), hasNextPage: records.length > pageSize };
+		},
+		describeAttributes: async (database, table) => {
+			const described = await describe(database, table, { skip_record_count: true, include_computed: true });
+			if (!Array.isArray(described?.attributes)) {
+				throw new Error("Harper's answer wasn't a table description, so Studio can't read its columns.");
+			}
+			return described.attributes;
+		},
 		count: async (database, table, where) => {
 			const conditions = Object.entries(where ?? {});
 			if (!conditions.length) {
-				return readTableCount(await describe(database, table, false));
+				return readTableCount(await describe(database, table));
 			}
-			const { primary_key, hash_attribute } = await describe(database, table, true);
+			const { primary_key, hash_attribute } = await describe(database, table, { skip_record_count: true });
 			const matches = readRecords(
 				await operation({
 					operation: 'search_by_conditions',
