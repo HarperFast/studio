@@ -302,10 +302,33 @@ describe('the activity an export lists', () => {
 		expect(result.current.isExporting).toBe(false);
 	});
 
-	it('says why a table with no primary key cannot be exported', async () => {
+	it('downloads nothing once the person has signed out', async () => {
+		post.mockImplementationOnce(async () => {
+			forgetActivities();
+			return { data: '[]', status: 200 };
+		});
 		const result = renderExport();
 
+		await act(() => result.current.exportTable({ ...params, format: 'json' }));
+
+		expect(createObjectURL).not.toHaveBeenCalled();
+		expect(getActivities()).toEqual([]);
+		expect(result.current.isExporting).toBe(false);
+	});
+
+	it('says why a table with no primary key cannot be exported', async () => {
+		const result = renderExport();
+		const told: (string | undefined)[] = [];
+		const stop = subscribeToActivityEvents((event) => {
+			if (event.type !== 'cleared') {
+				told.push(event.activity.detail);
+			}
+		});
+
 		await act(() => result.current.exportTable({ ...params, primaryKey: '' }));
+		stop();
+
+		expect(told).toEqual([undefined, expect.stringContaining('no primary key')]);
 
 		expect(post).not.toHaveBeenCalled();
 		expect(getActivities()[0]).toMatchObject({ state: 'failed', detail: expect.stringContaining('no primary key') });

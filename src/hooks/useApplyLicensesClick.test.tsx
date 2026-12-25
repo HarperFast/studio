@@ -27,6 +27,7 @@ vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 
 import { installUsageLicense } from '@/integrations/api/instance/auth/installUsageLicense';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
+import { sleep } from '@/lib/sleep';
 import { useApplyLicensesClick } from './useApplyLicensesClick';
 
 const LICENSES = [{ license: 'lic-1' }, { license: 'lic-2' }] as SchemaLicense[];
@@ -78,6 +79,20 @@ describe('useApplyLicensesClick', () => {
 		await applyLicenses();
 
 		expect(getActivities()[0].title).toBe('Applying 2 licenses to Production');
+	});
+
+	it('cuts the pause after a failure short when Cancel is clicked during it', async () => {
+		vi.mocked(installUsageLicense).mockRejectedValueOnce(new Error('License is expired'));
+		let aborted: boolean | undefined;
+		vi.mocked(sleep).mockImplementationOnce(async (_, signal) => {
+			cancel();
+			aborted = signal?.aborted;
+		});
+
+		await applyLicenses();
+
+		expect(aborted).toBe(true);
+		expect(installUsageLicense).toHaveBeenCalledTimes(1);
 	});
 
 	it('ends as failed, not cancelled, when a license failed before the Cancel', async () => {

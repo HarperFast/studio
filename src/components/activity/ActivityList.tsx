@@ -27,7 +27,6 @@ interface ActivityListProps {
 	className?: string;
 	/** The page this list is about. A row whose work was started anywhere else links there. */
 	page?: string;
-	/** Called when a page link is followed, e.g. to close the menu around the list. */
 	onNavigate?: () => void;
 }
 

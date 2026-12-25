@@ -20,10 +20,12 @@ Work that outlives a click (a restart, an import, an export) is listed as an act
 - **A reload ends whatever was running.** The loops that did the work die with the page, so `restoreActivities` turns it
   to `unknown`, or to "Stopped" if it was started `readOnly`. The same happens in a duplicated tab, which copies
   `sessionStorage`, so the copy may not claim that the work itself stopped.
-- **Only `detail` is stored, so it must be Studio's own words.** What a server said goes in `serverMessage`, which stays in
-  memory. Only running work, failures and unknown outcomes are stored, and never on a progress update.
+- **`title`, `label` and `detail` are stored, so they must be Studio's own words.** What a server said goes in
+  `serverMessage`, which stays in memory. Only running work, failures and unknown outcomes are stored, and never on a
+  progress update.
 - **The list belongs to one account in one tab.** `clearSessionStorage`, which every sign-out runs, empties it and asks
-  the work that offers a Cancel to stop. The rest ends unseen. The stored owner covers a sign-out whose write was refused.
+  the work that offers a Cancel to stop. The rest ends unseen, and an export checks `isListed` before it downloads. The
+  stored owner covers a sign-out whose write was refused.
 - **A failure ended here is still reported to RUM.** Its mutation opts out of the global toast, whose handler also does the
   reporting, so `settleWithError` calls `console.error`.
 - **Screen readers hear it from one place**, [`ActivityAnnouncer`](../../components/activity/ActivityAnnouncer.tsx):

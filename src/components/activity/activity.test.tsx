@@ -283,6 +283,7 @@ describe('ActivityAnnouncer', () => {
 			}
 		});
 		expect(regions().polite).toEqual(['Restarting Production: In progress.', 'Restarting Production: Step 500.']);
+		expect(vi.getTimerCount()).toBe(2);
 	});
 
 	it('waits for the page to settle before it says what a reload left unknown', () => {
@@ -310,6 +311,7 @@ describe('ActivityAnnouncer', () => {
 		act(() => startActivity({ title: 'Restarting Production' }).fail());
 		act(() => forgetActivities());
 		expect(regions()).toEqual({ polite: [], assertive: [] });
+		expect(vi.getTimerCount()).toBe(0);
 		act(() => restoreActivities('user-2'));
 		expect(regions()).toEqual({ polite: [], assertive: [] });
 	});

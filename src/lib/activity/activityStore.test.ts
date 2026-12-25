@@ -119,6 +119,21 @@ describe('Cancel', () => {
 		expect(only().state).toBe('cancelled');
 	});
 
+	it('can be asked again when asking the work to stop went wrong', () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const onCancel = vi.fn().mockImplementationOnce(() => {
+			throw new Error('broken cancel');
+		});
+		store.startActivity({ title: 'Restarting Production', onCancel });
+
+		store.requestCancel(only().id);
+		expect(only().cancel).toBe('offered');
+
+		store.requestCancel(only().id);
+		expect(onCancel).toHaveBeenCalledTimes(2);
+		expect(only().cancel).toBe('requested');
+	});
+
 	it('keeps the outcome of work that ends inside its own Cancel', () => {
 		const activity = store.startActivity({ title: 'Restarting Production', onCancel: () => activity.cancelled() });
 

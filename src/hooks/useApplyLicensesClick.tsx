@@ -32,11 +32,13 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 		setIsApplyLicensesPending(true);
 
 		let canceled = false;
+		const pause = new AbortController();
 		const total = pluralize(licenses.length, 'license', 'licenses');
 		const activity = startActivity({
 			title: `Applying ${total} to ${entityName(instanceParams.entityType)}`,
 			onCancel: () => {
 				canceled = true;
+				pause.abort();
 			},
 		});
 
@@ -73,7 +75,7 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 						// If it fails to applyLicenses, or wasn't available, warn for a bit then move on.
 						const verdict = unanswered ? 'Could not confirm' : 'Failed to apply';
 						activity.update({ detail: `${verdict} ${nth}. Carrying on in a moment.` });
-						await sleep(3000);
+						await sleep(3000, pause.signal);
 					}
 				}
 			}

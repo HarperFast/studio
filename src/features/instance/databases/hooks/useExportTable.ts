@@ -56,7 +56,7 @@ export function useExportTable() {
 		) => {
 			const activity = startActivity({
 				title: `Exporting ${databaseName}.${tableName} as ${FORMAT_LABELS[format]}`,
-				detail: 'Reading the records.',
+				detail: primaryKey ? 'Reading the records.' : undefined,
 				readOnly: true,
 			});
 			if (!primaryKey) {
@@ -100,6 +100,9 @@ export function useExportTable() {
 						declaredRelationships(schemaRelationshipMap, databaseName, tableName),
 					);
 					blob = tableCsvBlob(records, columns);
+				}
+				if (!activity.isListed()) {
+					return;
 				}
 				const url = URL.createObjectURL(blob);
 				const downloadLink = document.createElement('a');

@@ -41,12 +41,14 @@ export function useRestartClusterClick(
 		setIsRestartPending(true);
 
 		let canceled = false;
+		const pause = new AbortController();
 		let step: Parameters<typeof report> = [''];
 		const activity = startActivity({
 			title: `Restarting ${entityName('cluster')}`,
 			onCancel: () => {
 				canceled = true;
 				report(...step);
+				pause.abort();
 			},
 		});
 		// `next` says what follows, which a Cancel makes untrue.
@@ -138,7 +140,7 @@ export function useRestartClusterClick(
 									unanswered ? `Could not confirm ${nth}.` : `Failed to restart ${nth}.`,
 									' Carrying on in a moment.',
 								);
-								await sleep(3000);
+								await sleep(3000, pause.signal);
 							}
 						} finally {
 							releaseInstance?.();

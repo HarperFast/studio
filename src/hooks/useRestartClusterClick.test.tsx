@@ -578,6 +578,20 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
 	});
 
+	it('cuts the pause after a failure short when Cancel is clicked during it', async () => {
+		restartsEndingIn({ 'ins-c': refused() });
+		let aborted: boolean | undefined;
+		vi.mocked(sleep).mockImplementationOnce(async (_, signal) => {
+			cancel();
+			aborted = signal?.aborted;
+		});
+
+		await clickRestart();
+
+		expect(aborted).toBe(true);
+		expect(restarted).toEqual(['ins-c']);
+	});
+
 	it('ends as failed, not cancelled, when an instance failed before the Cancel', async () => {
 		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
 			restarted.push(targetOf(instanceClient));

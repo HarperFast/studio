@@ -1,8 +1,6 @@
 import { getSessionStorage } from '@/lib/storage/getSessionStorage';
 import { setSessionStorage } from '@/lib/storage/setSessionStorage';
 
-/** `DESIGN.md` in this folder holds the rules. */
-
 export type ActivityState = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
 
 export interface ActivityProgress {
@@ -53,6 +51,8 @@ export interface ActivityHandle {
 	/** Studio didn't see it end, so it may have worked. Never shown as a failure. */
 	unknown(outcome?: ActivityOutcome): void;
 	cancelled(outcome?: ActivityOutcome): void;
+	/** False once a sign-out has cleared the list: what the work produced belongs to an account that has left. */
+	isListed(): boolean;
 }
 
 export type ActivityEvent =
@@ -250,6 +250,7 @@ export function startActivity(
 		fail: (outcome) => end(id, 'failed', outcome),
 		unknown: (outcome) => end(id, 'unknown', outcome),
 		cancelled: (outcome) => end(id, 'cancelled', outcome),
+		isListed: () => activities.some((entry) => entry.id === id),
 	};
 }
 
@@ -259,12 +260,17 @@ export function requestCancel(id: string): void {
 	if (!onCancel) {
 		return;
 	}
+	try {
+		onCancel();
+	} catch (error) {
+		console.error(error);
+		return;
+	}
 	cancellers.delete(id);
 	const activity = replace(id, { cancel: 'requested' });
 	if (activity) {
 		emit({ type: 'cancelRequested', activity });
 	}
-	guarded(onCancel);
 }
 
 export function dismissActivity(id: string): void {
