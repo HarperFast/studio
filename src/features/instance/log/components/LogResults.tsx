@@ -7,7 +7,6 @@ import { LogsDataTable } from '../LogsDataTable';
 
 const NO_LOGS: ReadLogItem[] = [];
 
-/** The order everyone's log rows are shown in, shared by the Logs page and the Applications log panel. */
 export function useLogOrder() {
 	const [reversed, setReversed] = useLocalStorage<boolean>(LocalStorageKeys.LogsOrderReversed, false);
 	const reverse = useCallback(() => setReversed(value => !value), [setReversed]);

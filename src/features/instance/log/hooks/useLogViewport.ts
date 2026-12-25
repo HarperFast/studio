@@ -225,5 +225,23 @@ export function useLogViewport({ incoming, queryKey, expandedKeys, reversed, nod
 		setAway(!atEdge(element, reversed));
 	}, [logs, displayedLogs, scope, reversed, expandedKeys, loading, jumpVersion]);
 
-	return { logs, displayedLogs, containerRef, away, onInspect, onScroll, onScrollIntent, onWheel, jumpToLatest };
+	// Reads are bounded, so once the newest held entry has left them, any number may have been written since.
+	const skipsEntries = useMemo(() => {
+		if (held?.scope !== scope || !held.logs.length) { return false; }
+		const newestHeld = logKey(held.logs[0]);
+		return !incoming.some(entry => logKey(entry) === newestHeld);
+	}, [held, scope, incoming]);
+
+	return {
+		logs,
+		displayedLogs,
+		containerRef,
+		away,
+		skipsEntries,
+		onInspect,
+		onScroll,
+		onScrollIntent,
+		onWheel,
+		jumpToLatest,
+	};
 }

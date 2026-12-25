@@ -10,7 +10,6 @@ import { ContentActions } from './ContentActions';
 import { ContentViewer } from './ContentViewer';
 import { LogPanel } from './LogPanel';
 
-/** What is open, beside the file tray, with the log panel below it when someone has opened that. */
 export function EditorPane({ sidebarRef, isResizingSidebar, toggledSidebar, toggleSidebar }: {
 	sidebarRef: RefCallback<HTMLElement>;
 	isResizingSidebar: boolean;

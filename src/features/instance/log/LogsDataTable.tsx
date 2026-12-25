@@ -84,8 +84,10 @@ const columns: ColumnDef<ReadLogItem>[] = [
 	{ accessorKey: 'tags', header: 'Tags', size: 160, cell: ({ row }) => row.original.tags?.join(', ') },
 ];
 
-/** `compact`'s columns. The message takes the rest of the width, down to the size here. */
+// The message takes the rest of the width, down to the size here. The Logs page's minimums are for dragging a
+// column edge, and wider than these.
 const COMPACT_SIZING: ColumnSizingState = { timestamp: 148, level: 60, message: 120, node: 150 };
+const compactColumns = columns.map(column => ({ ...column, minSize: 0 }));
 
 const LogCellContent = memo(
 	function LogCellContent({ cell }: { cell: Cell<ReadLogItem, unknown> }) {
@@ -212,7 +214,7 @@ export const LogsDataTable = memo(function LogsDataTable(
 	const table = useTable({
 		features: studioTableFeatures,
 		data,
-		columns,
+		columns: compact ? compactColumns : columns,
 		getRowId: logKey,
 		manualSorting: true,
 		enableColumnResizing: !compact,

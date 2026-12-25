@@ -27,13 +27,17 @@ it('keeps arrivals visible while retaining the original reading context in a bou
 		initialProps: { incoming: original },
 	});
 	act(() => result.current.onInspect());
+	rerender({ incoming: [entry('c'), original[0]] });
+	expect(result.current.skipsEntries).toBe(false);
 	rerender({ incoming: [entry('c'), entry('d')] });
+	expect(result.current.skipsEntries).toBe(true);
 	expect(result.current.logs.map(log => log.message)).toEqual(['c', 'd', 'a', 'b']);
 	expect(result.current.logs.find(log => log.message === 'a')).toBe(original[0]);
 	rerender({ incoming: [entry('e'), entry('f')] });
 	expect(result.current.logs.map(log => log.message)).toEqual(['e', 'f', 'a', 'b']);
 	act(() => result.current.jumpToLatest());
 	expect(result.current.logs.map(log => log.message)).toEqual(['e', 'f']);
+	expect(result.current.skipsEntries).toBe(false);
 });
 it('keeps expanded records through buffer eviction and Jump until they are closed', () => {
 	const original = entry('expanded');

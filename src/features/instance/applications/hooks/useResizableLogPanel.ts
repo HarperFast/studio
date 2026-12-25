@@ -8,6 +8,8 @@ const LOG_PANEL: ResizablePaneOptions = {
 	minSize: 160,
 	cssVariable: '--app-log-panel-height',
 	edge: 'top',
+	/** The page's header and navigation, above the editor. */
+	reserved: 128,
 };
 
 export function useResizableLogPanel() {

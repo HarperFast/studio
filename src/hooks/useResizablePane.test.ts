@@ -11,6 +11,7 @@ const OPTIONS: ResizablePaneOptions = {
 	minSize: 160,
 	cssVariable: '--test-pane-height',
 	edge: 'top',
+	reserved: 128,
 };
 
 function renderPane() {
@@ -38,7 +39,6 @@ function renderPane() {
 					} as unknown as ReactPointerEvent,
 				)
 			);
-			// The sideways travel is noise a real drag always has.
 			act(() => void window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 90, clientY: to })));
 		},
 		release: () => act(() => void window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }))),
@@ -51,23 +51,23 @@ describe('useResizablePane dragged by its top edge', () => {
 
 	it('grows as the edge is dragged up and saves the height on release', () => {
 		const pane = renderPane();
-		pane.drag(500, 440);
-		expect(pane.painted()).toBe('340px');
+		pane.drag(500, 470);
+		expect(pane.painted()).toBe('310px');
 		pane.release();
-		expect(pane.result.current.size).toBe(340);
-		expect(pane.saved()).toBe('340');
+		expect(pane.result.current.size).toBe(310);
+		expect(pane.saved()).toBe('310');
 	});
 
-	it('shrinks no further than the minimum, and grows to at most half the viewport height', () => {
+	it('shrinks no further than the minimum, and leaves the main pane half of what the page header leaves', () => {
 		const pane = renderPane();
 		pane.drag(500, 760);
 		expect(pane.painted()).toBe('160px');
 		pane.release();
 		pane.drag(500, -500);
 		// jsdom's viewport is 1024 by 768.
-		expect(pane.painted()).toBe('384px');
+		expect(pane.painted()).toBe('320px');
 		pane.release();
-		expect(pane.result.current.maxSize).toBe(384);
+		expect(pane.result.current.maxSize).toBe(320);
 	});
 
 	it('resizes with the Up and Down arrows, and leaves Left and Right alone', () => {

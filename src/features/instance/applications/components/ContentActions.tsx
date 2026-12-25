@@ -201,8 +201,8 @@ export function ContentActions({
 			</Button>
 
 			{openedEntry && openedEntry?.path !== newApplication && (
-				// On a phone the menus are wider than the pane, so they scroll and Logs stays in reach beside them.
-				<div className="flex max-md:min-w-0 max-md:overflow-x-auto max-md:[scrollbar-width:none]">
+				// Where the menus are wider than the pane they scroll, so Logs stays in reach beside them.
+				<div className="flex min-w-0 overflow-x-auto [scrollbar-width:none]">
 					<Button
 						type="button"
 						variant="ghost"

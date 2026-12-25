@@ -226,6 +226,33 @@ describe('what the log panel covers', () => {
 		expect(reads().every(body => body.replicated === true)).toBe(true);
 	});
 
+	it('says lines may be missing between the ones being read and the latest', async () => {
+		state.direct = false;
+		renderPane();
+		toggle();
+		fireEvent.click(await screen.findByRole('button', { name: 'Expand log 1' }));
+		expect(screen.queryByText(/may be missing/)).toBeNull();
+
+		const scroller = document.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+		scroller.scrollTop = 40;
+		fireEvent.scroll(scroller);
+		state.post.mockResolvedValue({ data: [line('much later', { timestamp: '2026-12-24T22:00:00.000Z' })] });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(await screen.findByText('Some lines between here and the latest may be missing.')).toBeTruthy();
+		expect(screen.getByLabelText('Full log message').textContent).toBe('order 1182 took 2.4 s');
+	});
+
+	it("sizes its own columns to a phone's width, whatever the Logs page's are", async () => {
+		localStorage.setItem('LogsColumnSizing', '{"message":900}');
+		renderPane();
+		toggle();
+		await screen.findByText('order 1182 took 2.4 s');
+		const widths = [...document.querySelectorAll('col')].map(column => column.getAttribute('style'));
+		expect(widths).toHaveLength(4);
+		expect(widths[2]).toContain('60px');
+		expect(document.querySelector<HTMLElement>('table')!.style.width).toBe('max(100%, 368px)');
+	});
+
 	it('asks for one level at a time and links to the Logs page', async () => {
 		renderPane();
 		toggle();
@@ -252,12 +279,18 @@ describe('what the log panel covers', () => {
 		expect(await screen.findByRole('button', { name: 'Expand log 1' })).toBeTruthy();
 	});
 
-	it('reports a failed read in the panel, not in a toast every 5 seconds', async () => {
+	it('reports a failed read in the panel, not in a toast every 5 seconds, and holds it while the next read runs', async () => {
 		state.direct = false;
-		state.post.mockRejectedValue(new Error('offline'));
+		state.post.mockImplementation(() => new Promise((_, reject) => setTimeout(reject, 2_000, new Error('offline'))));
 		renderPane();
 		toggle();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
 		const alert = await screen.findByRole('alert');
+		const read = reads().length;
+		await act(() => vi.advanceTimersByTimeAsync(6_000));
+		expect(reads()).toHaveLength(read + 1);
+		expect(client.getQueryCache().getAll()[0].state.error).toBeNull();
+		expect(screen.getByRole('alert')).toBe(alert);
 		await act(() => vi.advanceTimersByTimeAsync(10_000));
 		expect(state.toastError).not.toHaveBeenCalled();
 

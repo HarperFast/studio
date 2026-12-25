@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { logKey } from './mergeReadLogs';
 import { useLogViewport } from './useLogViewport';
 
-/** What `LogResults` renders: the reading position, and which entries are expanded until they leave the log. */
 export function useLogResults(options: Omit<Parameters<typeof useLogViewport>[0], 'expandedKeys'>) {
 	const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
 	const view = useLogViewport({ ...options, expandedKeys });

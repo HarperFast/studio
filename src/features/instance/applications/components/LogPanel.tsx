@@ -27,7 +27,7 @@ export function LogPanel({ id, pane, onClose }: {
 	const covers = params.entityType === 'cluster' ? 'cluster' : 'instance';
 	const [level, setLevel] = useState<LogFilters['level']>(DEFAULT_LOG_FILTERS.level);
 	const logFilters = useMemo(() => ({ ...DEFAULT_LOG_FILTERS, level }), [level]);
-	const { logs, isLoading, refetch, transport, error } = useInstanceLogs({
+	const { logs, isLoading, refetch, transport, failed } = useInstanceLogs({
 		params,
 		logFilters,
 		replicated: covers === 'cluster',
@@ -48,7 +48,7 @@ export function LogPanel({ id, pane, onClose }: {
 	const levelLabel = LOG_LEVELS.find(({ value }) => value === level)?.label;
 	const emptyMessage = isLoading
 		? 'Loading logs…'
-		: error
+		: failed
 		? 'Nothing has loaded yet.'
 		: level === 'undefined'
 		? 'The log is empty. New lines appear here as they are written.'
@@ -65,7 +65,7 @@ export function LogPanel({ id, pane, onClose }: {
 			id={id}
 			aria-label="Logs"
 			ref={pane.paneRef}
-			className="flex h-[var(--app-log-panel-height)] flex-col border-t border-border bg-card text-foreground"
+			className="relative flex h-[var(--app-log-panel-height)] flex-col border-t border-border bg-card text-foreground"
 		>
 			<div
 				role="separator"
@@ -78,7 +78,7 @@ export function LogPanel({ id, pane, onClose }: {
 				onPointerDown={pane.startResizing}
 				onKeyDown={pane.handleKeyDown}
 				className={cn(
-					'absolute top-0 right-0 left-0 z-20 h-1 cursor-row-resize touch-none outline-none pointer-coarse:-top-2 pointer-coarse:h-5',
+					'absolute top-0 right-0 left-0 z-20 h-1 cursor-row-resize touch-none outline-none pointer-coarse:-top-4 pointer-coarse:h-5',
 					'hover:bg-violet-400/60 focus-visible:bg-violet-500/80 dark:hover:bg-violet-500/60 transition-colors',
 					pane.isResizing && 'bg-violet-400/60 dark:bg-violet-500/60',
 				)}
@@ -110,7 +110,7 @@ export function LogPanel({ id, pane, onClose }: {
 					</Button>
 				</div>
 			</div>
-			{!!error && (
+			{failed && (
 				<div role="alert" className="flex items-center gap-3 border-b border-destructive px-3 py-1 text-sm">
 					Could not load logs.
 					<Button size="sm" variant="defaultOutline" onClick={() => void refetch()}>Retry</Button>
@@ -127,13 +127,16 @@ export function LogPanel({ id, pane, onClose }: {
 					emptyMessage={emptyMessage}
 				/>
 				{view.away && (
-					<Button
-						size="sm"
-						className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2"
-						onClick={view.jumpToLatest}
-					>
-						Jump to latest
-					</Button>
+					<div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-1 px-4">
+						{view.skipsEntries && (
+							<p className="rounded-md border border-border bg-card px-2 py-0.5 text-xs text-muted-foreground">
+								Some lines between here and the latest may be missing.
+							</p>
+						)}
+						<Button size="sm" className="pointer-events-auto" onClick={view.jumpToLatest}>
+							Jump to latest
+						</Button>
+					</div>
 				)}
 			</div>
 		</section>

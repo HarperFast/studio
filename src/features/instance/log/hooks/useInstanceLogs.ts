@@ -42,6 +42,8 @@ export interface UseInstanceLogsResult {
 	transport: LogTransport;
 	/** Fetch failure; previously loaded rows may still be available. */
 	error: unknown;
+	/** The last read that finished failed. A retry of a log that never loaded clears `error`, but not this. */
+	failed: boolean;
 }
 
 /** Fall back to Harper's own `read_log` default when the user clears the limit field. */
@@ -206,5 +208,6 @@ export function useInstanceLogs(
 		refetch: () => query.refetch(),
 		transport,
 		error: query.error,
+		failed: query.errorUpdatedAt > query.dataUpdatedAt,
 	};
 }

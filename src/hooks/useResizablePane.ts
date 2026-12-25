@@ -4,16 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 const KEYBOARD_STEP = 10;
 
-/** How each draggable edge reads the pointer, the keyboard and the viewport. Both panes grow away from their dock. */
 const EDGES = {
-	/** A pane docked on the left, sized by its width. */
 	right: {
 		position: (event: { clientX: number; clientY: number }) => event.clientX,
 		viewport: () => window.innerWidth,
 		growKey: 'ArrowRight',
 		shrinkKey: 'ArrowLeft',
 	},
-	/** A pane docked at the bottom, sized by its height. */
 	top: {
 		position: (event: { clientX: number; clientY: number }) => -event.clientY,
 		viewport: () => window.innerHeight,
@@ -29,8 +26,9 @@ export interface ResizablePaneOptions {
 	minSize: number;
 	/** Written onto every element given `paneRef`. */
 	cssVariable: `--${string}`;
-	/** The edge the person drags. */
 	edge: keyof typeof EDGES;
+	/** Viewport the pane doesn't share with the main pane, so the main pane's half doesn't count it. */
+	reserved?: number;
 }
 
 interface Gesture {
@@ -67,7 +65,9 @@ export function clampPaneSize(
  * or a key press saves a size; a cancelled drag and a viewport resize never do, so shrinking the window
  * can't lose the user's preference.
  */
-export function useResizablePane({ storageKey, defaultSize, minSize, cssVariable, edge }: ResizablePaneOptions) {
+export function useResizablePane(
+	{ storageKey, defaultSize, minSize, cssVariable, edge, reserved = 0 }: ResizablePaneOptions,
+) {
 	const { position, viewport, growKey, shrinkKey } = EDGES[edge];
 	const [persistedSize, setPersistedSize] = useLocalStorage(storageKey, defaultSize);
 	const persistedSizeRef = useRef(persistedSize);
@@ -76,7 +76,10 @@ export function useResizablePane({ storageKey, defaultSize, minSize, cssVariable
 	}, [persistedSize]);
 
 	const bounds = useMemo(() => ({ minSize, defaultSize }), [minSize, defaultSize]);
-	const clamp = useCallback((value: number) => clampPaneSize(value, viewport(), bounds), [viewport, bounds]);
+	const clamp = useCallback(
+		(value: number) => clampPaneSize(value, viewport() - reserved, bounds),
+		[viewport, reserved, bounds],
+	);
 
 	const [size, setSize] = useState(() => clamp(persistedSize));
 	const sizeRef = useRef(size);
@@ -224,7 +227,7 @@ export function useResizablePane({ storageKey, defaultSize, minSize, cssVariable
 	return {
 		size,
 		minSize,
-		maxSize: maxPaneSize(minSize, viewport()),
+		maxSize: maxPaneSize(minSize, viewport() - reserved),
 		isResizing,
 		paneRef,
 		startResizing,
