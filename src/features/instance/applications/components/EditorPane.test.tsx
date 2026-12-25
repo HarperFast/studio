@@ -226,7 +226,7 @@ describe('what the log panel covers', () => {
 		expect(reads().every(body => body.replicated === true)).toBe(true);
 	});
 
-	it('says lines may be missing between the ones being read and the latest', async () => {
+	it('says lines may be missing before the latest, also once back at the latest with one kept open', async () => {
 		state.direct = false;
 		renderPane();
 		toggle();
@@ -234,12 +234,20 @@ describe('what the log panel covers', () => {
 		expect(screen.queryByText(/may be missing/)).toBeNull();
 
 		const scroller = document.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+		scroller.scrollTo = (options => {
+			scroller.scrollTop = (options as ScrollToOptions).top!;
+		}) as typeof scroller.scrollTo;
 		scroller.scrollTop = 40;
 		fireEvent.scroll(scroller);
 		state.post.mockResolvedValue({ data: [line('much later', { timestamp: '2026-12-24T22:00:00.000Z' })] });
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
-		expect(await screen.findByText('Some lines between here and the latest may be missing.')).toBeTruthy();
+		expect(await screen.findByText('Some lines before the latest may be missing.')).toBeTruthy();
 		expect(screen.getByLabelText('Full log message').textContent).toBe('order 1182 took 2.4 s');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull());
+		expect(screen.getByText('much later')).toBeTruthy();
+		expect(screen.getByText('Some lines before the latest may be missing.')).toBeTruthy();
 	});
 
 	it("sizes its own columns to a phone's width, whatever the Logs page's are", async () => {

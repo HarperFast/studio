@@ -126,16 +126,18 @@ export function LogPanel({ id, pane, onClose }: {
 					compact={covers}
 					emptyMessage={emptyMessage}
 				/>
-				{view.away && (
+				{(view.away || view.skipsEntries) && (
 					<div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-1 px-4">
 						{view.skipsEntries && (
 							<p className="rounded-md border border-border bg-card px-2 py-0.5 text-xs text-muted-foreground">
-								Some lines between here and the latest may be missing.
+								Some lines before the latest may be missing.
 							</p>
 						)}
-						<Button size="sm" className="pointer-events-auto" onClick={view.jumpToLatest}>
-							Jump to latest
-						</Button>
+						{view.away && (
+							<Button size="sm" className="pointer-events-auto" onClick={view.jumpToLatest}>
+								Jump to latest
+							</Button>
+						)}
 					</div>
 				)}
 			</div>

@@ -13,10 +13,7 @@ export function useLogOrder() {
 	return { reversed, reverse };
 }
 
-/**
- * The log table, and the gestures that tell `useLogViewport` someone is reading: any of them holds the
- * list where it is while new lines arrive.
- */
+/** Each gesture handled here tells `useLogViewport` someone is reading, which holds the list still. */
 export function LogResults({ view, className, ...table }:
 	& { view: ReturnType<typeof useLogResults>; className?: string }
 	& Pick<
