@@ -19,7 +19,7 @@ export interface ImportDataParams extends InstanceClientIdConfig {
 	tableExists: boolean;
 	replicated: boolean;
 	source: ImportSource;
-	progress?: ImportProgressListener;
+	progress: ImportProgressListener;
 }
 
 export interface ImportDataResult {
@@ -34,7 +34,7 @@ export interface ImportProgressListener {
 	/** Every poll of a CSV load's job. A JSON-records import runs no job, so it never calls this. */
 	onJobUpdate(job: HarperJob): void;
 	onSuccess(result: ImportDataResult): void;
-	onError(): void;
+	onError(error: Error): void;
 }
 
 function extractErrorMessage(err: unknown): string {
@@ -58,7 +58,7 @@ export async function importData({
 	instanceClient,
 	progress,
 }: ImportDataParams): Promise<ImportDataResult> {
-	const onUpdate = (job: HarperJob) => progress?.onJobUpdate(job);
+	const onUpdate = (job: HarperJob) => progress.onJobUpdate(job);
 	if (!tableExists) {
 		try {
 			await instanceClient.post('/', {
@@ -150,8 +150,10 @@ export function useImportDataMutation() {
 	const queryClient = useQueryClient();
 	return useMutation<ImportDataResult, Error, ImportDataParams>({
 		mutationFn: importData,
-		onSuccess: (result, { progress }) => settleQuietly('Import progress listener', () => progress?.onSuccess(result)),
-		onError: (_error, { progress }) => settleQuietly('Import progress listener', () => progress?.onError()),
+		// The listener and the form that started it say how it failed.
+		meta: { skipGlobalErrorToast: true },
+		onSuccess: (result, { progress }) => settleQuietly('Import progress listener', () => progress.onSuccess(result)),
+		onError: (error, { progress }) => settleQuietly('Import progress listener', () => progress.onError(error)),
 		// After a failure too: any outcome can have written (see the databases DESIGN.md). Not awaited, so a
 		// slow re-read cannot hold the modal on "Importing…".
 		onSettled: (_result, _error, params) =>

@@ -4,9 +4,20 @@
 import type { Cluster, Instance } from '@/integrations/api/api.patch';
 import { RestartUnconfirmedError } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { describeUnansweredWrites, OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
+import {
+	forgetActivities,
+	getActivities,
+	LOST_TRACK_DETAIL,
+	requestCancel,
+	subscribeToActivityEvents,
+} from '@/lib/activity/activityStore';
 import { getRestartState, resetRestartTracker } from '@/lib/restart/restartTracker';
+import * as restartTracker from '@/lib/restart/restartTracker';
+import { clearSessionStorage } from '@/lib/storage/clearSessionStorage';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import type { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', () => ({
@@ -18,7 +29,10 @@ vi.mock('@/config/getInstanceClient', () => ({
 vi.mock('@/features/auth/store/authStore', () => ({
 	authStore: { checkForFabricConnect: () => false },
 }));
-vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({ getClusterInfo: vi.fn() }));
+vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
+	getClusterInfo: vi.fn(),
+	getClusterInfoQueryOptions: (id: string) => ({ queryKey: [id] }),
+}));
 vi.mock('@/integrations/api/instance/status/getInstanceUserInfo', () => ({ getInstanceUserInfo: vi.fn() }));
 vi.mock('@/integrations/api/instance/status/restartInstance', () => ({
 	RESTART_MARK_TTL_MS: 600_000,
@@ -26,15 +40,12 @@ vi.mock('@/integrations/api/instance/status/restartInstance', () => ({
 	waitUntilAnsweringAfterRestart: vi.fn(),
 }));
 vi.mock('@/lib/sleep', () => ({ sleep: vi.fn(() => Promise.resolve()) }));
-vi.mock('sonner', () => ({
-	toast: { loading: vi.fn(() => 'toast-1'), error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
-}));
 
 import { getInstanceClient } from '@/config/getInstanceClient';
 import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import { restartInstance, waitUntilAnsweringAfterRestart } from '@/integrations/api/instance/status/restartInstance';
-import { toast } from 'sonner';
+import { sleep } from '@/lib/sleep';
 import { useRestartClusterClick } from './useRestartClusterClick';
 
 function instance(id: string, overrides: Partial<Instance> = {}): Instance {
@@ -53,9 +64,20 @@ function targetOf(client: AxiosInstance): string {
 }
 
 let restarted: string[] = [];
+let details: string[] = [];
+let stopListening = () => {};
 
-async function clickRestart() {
-	const { result } = renderHook(() => useRestartClusterClick());
+function renderRestart(onRestartedSuccessfully?: () => void) {
+	const queryClient = new QueryClient();
+	queryClient.setQueryData(['clu-1'], { id: 'clu-1', name: 'Production' });
+	const wrapper = ({ children }: PropsWithChildren) => (
+		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+	);
+	return renderHook(() => useRestartClusterClick({ onRestartedSuccessfully }), { wrapper });
+}
+
+async function clickRestart(onRestartedSuccessfully?: () => void) {
+	const { result } = renderRestart(onRestartedSuccessfully);
 	await act(async () => {
 		await (result.current.onRestartClick() as unknown as Promise<void>);
 	});
@@ -64,7 +86,13 @@ async function clickRestart() {
 
 beforeEach(() => {
 	restarted = [];
+	details = [];
 	resetRestartTracker();
+	stopListening = subscribeToActivityEvents((event) => {
+		if (event.type === 'progressed') {
+			details.push(event.activity.detail!);
+		}
+	});
 	vi.mocked(getInstanceUserInfo).mockResolvedValue({} as never);
 	vi.mocked(waitUntilAnsweringAfterRestart).mockResolvedValue(undefined);
 	vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
@@ -73,7 +101,11 @@ beforeEach(() => {
 	});
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+	stopListening();
+	forgetActivities();
+	vi.clearAllMocks();
+});
 
 describe('useRestartClusterClick', () => {
 	it('restarts only the RUNNING instances, last first, and reports the one it could not restart', async () => {
@@ -88,10 +120,11 @@ describe('useRestartClusterClick', () => {
 
 		expect(restarted).toEqual(['ins-c', 'ins-a']);
 		expect(result.current.isRestartPending).toBe(false);
-		expect(toast.error).toHaveBeenCalledWith(
-			'Error',
-			expect.objectContaining({ description: expect.stringContaining('Only 2 "RUNNING" instances were restarted') }),
-		);
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: 'Not fully restarted',
+			detail: 'Only 2 "RUNNING" instances were restarted of 3 instances.',
+		});
 	});
 
 	it('reports success once every instance restarted', async () => {
@@ -100,7 +133,9 @@ describe('useRestartClusterClick', () => {
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-a']);
-		expect(toast.success).toHaveBeenCalledWith('Success', expect.objectContaining({ id: 'toast-1' }));
+		expect(getActivities()).toHaveLength(1);
+		expect(getActivities()[0].title).toBe('Restarting Production');
+		expect(outcome()).toEqual({ state: 'succeeded', label: undefined, detail: '1 instance restarted.' });
 		expect(getRestartState('clu-1')).toBeUndefined();
 	});
 
@@ -116,7 +151,11 @@ describe('useRestartClusterClick', () => {
 		await clickRestart();
 
 		expect(restartInstance).not.toHaveBeenCalled();
-		expect(toast.error).toHaveBeenCalledWith('Cancelled', expect.anything());
+		expect(outcome()).toEqual({
+			state: 'cancelled',
+			label: undefined,
+			detail: '0 of 2 instances restarted. 2 instances were left alone.',
+		});
 	});
 
 	it('says the RUNNING instances failed to restart, not that none were RUNNING', async () => {
@@ -127,9 +166,11 @@ describe('useRestartClusterClick', () => {
 
 		await clickRestart();
 
-		const [, options] = vi.mocked(toast.error).mock.calls.at(-1)!;
-		expect(options?.description).toContain('Only 0 "RUNNING" instances were restarted of 2 instances.');
-		expect(options?.description).not.toContain('No instances were in a "RUNNING" state');
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: undefined,
+			detail: 'Only 0 "RUNNING" instances were restarted of 2 instances.',
+		});
 	});
 
 	it('counts a member whose restart got no verdict apart from one that failed', async () => {
@@ -150,13 +191,13 @@ describe('useRestartClusterClick', () => {
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-a']);
-		expect(toast.loading).toHaveBeenCalledWith('Could Not Confirm Instance 1 of 2', expect.anything());
-		const [title, options] = vi.mocked(toast.error).mock.calls.at(-1)!;
-		expect(title).toBe(OUTCOME_UNKNOWN_TITLE);
-		expect(options?.description).toBe(
-			'Only 1 "RUNNING" instance was confirmed restarted of 2 instances. '
+		expect(details).toContain('Could not confirm instance 1 of 2. Waiting for it to answer.');
+		expect(outcome()).toEqual({
+			state: 'unknown',
+			label: OUTCOME_UNKNOWN_TITLE,
+			detail: 'Only 1 "RUNNING" instance was confirmed restarted of 2 instances. '
 				+ describeUnansweredWrites(1),
-		);
+		});
 	});
 
 	it('reports a cluster with no instances as a failure, not a success', async () => {
@@ -164,11 +205,71 @@ describe('useRestartClusterClick', () => {
 
 		await clickRestart();
 
-		expect(toast.success).not.toHaveBeenCalled();
-		expect(toast.error).toHaveBeenCalledWith(
-			'Error',
-			expect.objectContaining({ description: expect.stringContaining('No instances were found within the cluster') }),
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: undefined,
+			detail: 'No instances were found within the cluster to restart.',
+		});
+	});
+
+	it('reports progress, one instance at a time', async () => {
+		vi.mocked(getClusterInfo).mockResolvedValue(
+			{ id: 'clu-1', instances: [instance('ins-a'), instance('ins-b')] } as Cluster,
 		);
+		const progress: unknown[] = [];
+		vi.mocked(restartInstance).mockImplementation(async () => {
+			progress.push(getActivities()[0].progress);
+			return { message: 'ok' };
+		});
+
+		await clickRestart();
+
+		expect(progress).toEqual([{ done: 0, total: 2 }, { done: 1, total: 2 }]);
+		expect(details).toEqual(['Restarting instance 1 of 2.', 'Restarting instance 2 of 2.']);
+	});
+
+	it('says every instance restarted when Cancel lands during the last one', async () => {
+		vi.mocked(getClusterInfo).mockResolvedValue({ id: 'clu-1', instances: [instance('ins-a')] } as Cluster);
+		vi.mocked(restartInstance).mockImplementation(async () => {
+			cancel();
+			return { message: 'ok' };
+		});
+
+		await clickRestart();
+
+		expect(outcome().state).toBe('succeeded');
+	});
+
+	it('does not leave the activity running when something unexpected is thrown', async () => {
+		vi.mocked(getClusterInfo).mockResolvedValue({ id: 'clu-1', instances: [instance('ins-a')] } as Cluster);
+		const thrown = new Error('tracker broke');
+		vi.spyOn(restartTracker, 'markRestarting').mockImplementationOnce(() => {
+			throw thrown;
+		});
+		const { result } = renderRestart();
+
+		await act(async () => {
+			await expect(result.current.onRestartClick() as unknown as Promise<void>).rejects.toBe(thrown);
+		});
+
+		expect(outcome()).toEqual({ state: 'unknown', label: undefined, detail: LOST_TRACK_DETAIL });
+		expect(result.current.isRestartPending).toBe(false);
+	});
+
+	it('restarts no other instance once the person signs out', async () => {
+		vi.mocked(getClusterInfo).mockResolvedValue(
+			{ id: 'clu-1', instances: [instance('ins-a'), instance('ins-b')] } as Cluster,
+		);
+		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
+			restarted.push(targetOf(instanceClient));
+			clearSessionStorage();
+			return { message: 'ok' };
+		});
+
+		await clickRestart();
+
+		expect(restarted).toEqual(['ins-b']);
+		expect(getActivities()).toEqual([]);
 	});
 
 	describe('when the cluster cannot be loaded', () => {
@@ -180,7 +281,7 @@ describe('useRestartClusterClick', () => {
 					throw new TypeError('Invalid URL');
 				});
 			}],
-		])('when %s, it reports it on the restart toast, restarts nothing, and stops pending', async (_label, arrange) => {
+		])('when %s, it says so, restarts nothing, and stops pending', async (_label, arrange) => {
 			arrange();
 
 			const result = await clickRestart();
@@ -188,21 +289,18 @@ describe('useRestartClusterClick', () => {
 			expect(restartInstance).not.toHaveBeenCalled();
 			expect(result.current.isRestartPending).toBe(false);
 			expect(getRestartState('clu-1')).toBeUndefined();
-			expect(toast.success).not.toHaveBeenCalled();
-			expect(toast.error).toHaveBeenCalledWith(
-				'Error',
-				expect.objectContaining({
-					id: 'toast-1',
-					description: "Could not load the cluster's instances, so nothing was restarted.",
-				}),
-			);
+			expect(getActivities()).toHaveLength(1);
+			expect(outcome()).toEqual({
+				state: 'failed',
+				label: undefined,
+				detail: "Could not load the cluster's instances, so nothing was restarted.",
+			});
 		});
 	});
 });
 
 function cancel() {
-	const [, options] = vi.mocked(toast.loading).mock.calls.at(-1)!;
-	(options as unknown as { action: { onClick: () => void } }).action.onClick();
+	requestCancel(getActivities()[0].id);
 }
 
 function answeredWith(status: number) {
@@ -244,9 +342,9 @@ function restartsEndingIn(outcomes: Record<string, Error | Promise<void>>) {
 	});
 }
 
-function finalError() {
-	const [title, options] = vi.mocked(toast.error).mock.calls.at(-1) ?? [];
-	return { title, description: (options as { description?: string } | undefined)?.description };
+function outcome() {
+	const { state, label, detail } = getActivities()[0];
+	return { state, label, detail };
 }
 
 describe('useRestartClusterClick, for a member whose restart got no answer', () => {
@@ -260,7 +358,7 @@ describe('useRestartClusterClick, for a member whose restart got no answer', () 
 		let answer: (() => void) | undefined;
 		vi.mocked(waitUntilAnsweringAfterRestart).mockReturnValueOnce(new Promise<void>((resolve) => (answer = resolve)));
 		restartsEndingIn({ 'ins-b': answeredWith(504) });
-		const { result } = renderHook(() => useRestartClusterClick());
+		const { result } = renderRestart();
 
 		let click: Promise<void> | undefined;
 		act(() => {
@@ -279,7 +377,7 @@ describe('useRestartClusterClick, for a member whose restart got no answer', () 
 
 		expect(restarted).toEqual(['ins-c', 'ins-b', 'ins-a']);
 		expect(getRestartState('ins-b')).toBeUndefined();
-		expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toBe(OUTCOME_UNKNOWN_TITLE);
+		expect(outcome()).toMatchObject({ state: 'unknown', label: OUTCOME_UNKNOWN_TITLE });
 	});
 
 	it('does not wait on a member that refused the restart', async () => {
@@ -289,7 +387,7 @@ describe('useRestartClusterClick, for a member whose restart got no answer', () 
 
 		expect(restarted).toEqual(['ins-c', 'ins-b', 'ins-a']);
 		expect(waitUntilAnsweringAfterRestart).not.toHaveBeenCalled();
-		expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toBe('Error');
+		expect(outcome().state).toBe('failed');
 	});
 
 	it('stops there when Studio cannot confirm it came back either, rather than restart the next member', async () => {
@@ -300,9 +398,10 @@ describe('useRestartClusterClick, for a member whose restart got no answer', () 
 
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
 		expect(getRestartState('ins-b')).toBeUndefined();
-		expect(finalError()).toEqual({
-			title: OUTCOME_UNKNOWN_TITLE,
-			description: 'Only 1 "RUNNING" instance was confirmed restarted of 3 instances. '
+		expect(outcome()).toEqual({
+			state: 'unknown',
+			label: OUTCOME_UNKNOWN_TITLE,
+			detail: 'Only 1 "RUNNING" instance was confirmed restarted of 3 instances. '
 				+ `${describeUnansweredWrites(1)} `
 				+ "Studio couldn't confirm it came back either, so it may still be starting. "
 				+ '1 other instance was not restarted, to keep the cluster available. '
@@ -317,9 +416,10 @@ describe('useRestartClusterClick, for a member whose restart got no answer', () 
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
-		expect(finalError()).toEqual({
-			title: OUTCOME_UNKNOWN_TITLE,
-			description: 'Only 1 "RUNNING" instance was confirmed restarted of 3 instances. '
+		expect(outcome()).toEqual({
+			state: 'unknown',
+			label: OUTCOME_UNKNOWN_TITLE,
+			detail: 'Only 1 "RUNNING" instance was confirmed restarted of 3 instances. '
 				+ `${describeUnansweredWrites(1)} `
 				+ '1 other instance was not restarted: Cancel stopped it there.',
 		});
@@ -339,18 +439,15 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
-		expect(toast.loading).toHaveBeenCalledWith(
-			'Waiting On Instance 2 of 3',
-			expect.objectContaining({ description: "It accepted the restart but isn't back yet." }),
-		);
-		expect(finalError()).toEqual({
-			title: 'Not back yet',
-			description: 'Only 1 "RUNNING" instance was confirmed restarted of 3 instances. '
+		expect(details).toContain("Waiting for instance 2 of 3. It accepted the restart but isn't back yet.");
+		expect(outcome()).toEqual({
+			state: 'unknown',
+			label: 'Not back yet',
+			detail: 'Only 1 "RUNNING" instance was confirmed restarted of 3 instances. '
 				+ "1 instance accepted the restart but couldn't be confirmed back, so it may still be starting. "
 				+ '1 other instance was not restarted, to keep the cluster available. '
 				+ 'Check its status before you restart it again.',
 		});
-		expect(toast.success).not.toHaveBeenCalled();
 		expect(getRestartState('ins-b')).toBeUndefined();
 		expect(getRestartState('clu-1')).toBeUndefined();
 	});
@@ -361,7 +458,7 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c', 'ins-b', 'ins-a']);
-		expect(finalError().description).toBe(
+		expect(outcome().detail).toBe(
 			'Only 2 "RUNNING" instances were confirmed restarted of 3 instances. '
 				+ "1 instance accepted the restart but couldn't be confirmed back, so it may still be starting. "
 				+ 'Check its status before you restart it again.',
@@ -371,7 +468,7 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 	it('goes on to the next member once a slow one answers, holding it down until then', async () => {
 		let answer: (() => void) | undefined;
 		restartsEndingIn({ 'ins-b': new Promise<void>((resolve) => (answer = resolve)) });
-		const { result } = renderHook(() => useRestartClusterClick());
+		const { result } = renderRestart();
 
 		let click: Promise<void> | undefined;
 		act(() => {
@@ -391,7 +488,7 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		});
 
 		expect(restarted).toEqual(['ins-c', 'ins-b', 'ins-a']);
-		expect(toast.success).toHaveBeenCalledWith('Success', expect.objectContaining({ id: 'toast-1' }));
+		expect(outcome().state).toBe('succeeded');
 		expect(getRestartState('ins-b')).toBeUndefined();
 	});
 
@@ -401,9 +498,9 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c', 'ins-b', 'ins-a']);
-		expect(toast.loading).toHaveBeenCalledWith('Failed Restarting Instance 2 of 3', expect.anything());
-		expect(finalError().title).toBe('Error');
-		expect(finalError().description).toContain('Only 2 "RUNNING" instances were restarted');
+		expect(details).toContain('Failed to restart instance 2 of 3. Carrying on in a moment.');
+		expect(outcome().state).toBe('failed');
+		expect(outcome().detail).toContain('Only 2 "RUNNING" instances were restarted');
 	});
 
 	it('names a member that refused alongside the one not back', async () => {
@@ -412,9 +509,10 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
-		expect(finalError()).toEqual({
-			title: 'Not back yet',
-			description: 'Only 0 "RUNNING" instances were confirmed restarted of 3 instances. '
+		expect(outcome()).toEqual({
+			state: 'unknown',
+			label: 'Not back yet',
+			detail: 'Only 0 "RUNNING" instances were confirmed restarted of 3 instances. '
 				+ '1 instance failed to restart. '
 				+ "1 instance accepted the restart but couldn't be confirmed back, so it may still be starting. "
 				+ '1 other instance was not restarted, to keep the cluster available. '
@@ -436,29 +534,32 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
-		expect(finalError().title).toBe('Not back yet');
-		expect(vi.mocked(toast.error).mock.calls.map(([title]) => title)).not.toContain('Cancelled');
+		expect(outcome()).toMatchObject({ state: 'unknown', label: 'Not back yet' });
 	});
 
-	it('brings its waiting toast back without a second Cancel once Cancel was clicked', async () => {
+	it('says no other instance will be restarted while it still waits, once Cancel was clicked', async () => {
+		const offered: unknown[] = [];
 		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient, onSlowToReturn }) => {
 			restarted.push(targetOf(instanceClient));
 			if (targetOf(instanceClient) === 'ins-b') {
 				cancel();
 				onSlowToReturn?.();
+				offered.push(getActivities()[0].cancel);
 			}
 			return { message: 'Restarting Harper. This may take up to 60 seconds.' };
 		});
 
 		await clickRestart();
 
-		const [, options] = vi.mocked(toast.loading).mock.calls.find(([title]) => title === 'Waiting On Instance 2 of 3')!;
-		expect(options).not.toHaveProperty('action');
-		expect(options?.description).toContain('Cancelled: no other instance will be restarted.');
+		expect(details.slice(-2)).toEqual([
+			'Restarting instance 2 of 3. No other instance will be restarted.',
+			"Waiting for instance 2 of 3. It accepted the restart but isn't back yet. No other instance will be restarted.",
+		]);
+		expect(offered).toEqual(['requested']);
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
 	});
 
-	it('brings back none of its later toasts with a second Cancel once Cancel was clicked', async () => {
+	it('never says it will carry on once Cancel was clicked', async () => {
 		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
 			restarted.push(targetOf(instanceClient));
 			if (targetOf(instanceClient) === 'ins-b') {
@@ -470,15 +571,72 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 
 		await clickRestart();
 
-		const afterCancel = vi.mocked(toast.loading).mock.calls.filter(([title]) =>
-			title === 'Could Not Confirm Instance 2 of 3'
+		expect(details.at(-1)).toBe(
+			'Could not confirm instance 2 of 3. Waiting for it to answer. No other instance will be restarted.',
 		);
-		expect(afterCancel).toHaveLength(2);
-		for (const [, options] of afterCancel) {
-			expect(options).not.toHaveProperty('action');
-			expect(options?.description).toContain('Cancelled: no other instance will be restarted.');
-		}
+		expect(sleep).not.toHaveBeenCalled();
 		expect(restarted).toEqual(['ins-c', 'ins-b']);
+	});
+
+	it('cuts the pause after a failure short when Cancel is clicked during it', async () => {
+		restartsEndingIn({ 'ins-c': refused() });
+		let aborted: boolean | undefined;
+		vi.mocked(sleep).mockImplementationOnce(async (_, signal) => {
+			cancel();
+			aborted = signal?.aborted;
+		});
+
+		await clickRestart();
+
+		expect(aborted).toBe(true);
+		expect(restarted).toEqual(['ins-c']);
+	});
+
+	it('ends as failed, not cancelled, when an instance failed before the Cancel', async () => {
+		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
+			restarted.push(targetOf(instanceClient));
+			if (targetOf(instanceClient) === 'ins-c') { return { message: 'ok' }; }
+			cancel();
+			throw new Error('Not allowed');
+		});
+
+		await clickRestart();
+
+		expect(restarted).toEqual(['ins-c', 'ins-b']);
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: 'Cancelled after a failure',
+			detail: '1 of 3 instances restarted. 1 instance failed to restart. 1 instance was left alone.',
+		});
+	});
+
+	it('does not call a run cancelled when the Cancel had nothing left to stop', async () => {
+		vi.mocked(restartInstance).mockImplementation(async ({ instanceClient }) => {
+			restarted.push(targetOf(instanceClient));
+			if (targetOf(instanceClient) !== 'ins-a') { return { message: 'ok' }; }
+			cancel();
+			throw new Error('Not allowed');
+		});
+
+		await clickRestart();
+
+		expect(outcome()).toEqual({
+			state: 'failed',
+			label: 'Not fully restarted',
+			detail: 'Only 2 "RUNNING" instances were restarted of 3 instances.',
+		});
+	});
+
+	it('says no instance will be restarted when Cancel is clicked before the first one', async () => {
+		vi.mocked(getClusterInfo).mockImplementation(async () => {
+			cancel();
+			return { id: 'clu-1', instances: [instance('ins-a'), instance('ins-b')] } as Cluster;
+		});
+
+		await clickRestart();
+
+		expect(details).toEqual(['No instance will be restarted.']);
+		expect(restarted).toEqual([]);
 	});
 
 	it('still says Cancelled when nothing was left uncertain', async () => {
@@ -491,7 +649,11 @@ describe('useRestartClusterClick, for a member that accepted the restart but was
 		await clickRestart();
 
 		expect(restarted).toEqual(['ins-c']);
-		expect(finalError().title).toBe('Cancelled');
+		expect(outcome()).toEqual({
+			state: 'cancelled',
+			label: undefined,
+			detail: '1 of 3 instances restarted. 2 instances were left alone.',
+		});
 	});
 });
 

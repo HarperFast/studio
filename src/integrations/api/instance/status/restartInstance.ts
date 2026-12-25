@@ -79,5 +79,6 @@ export async function waitUntilAnsweringAfterRestart(
 export function useRestartInstance() {
 	return useMutation({
 		mutationFn: restartInstance,
+		meta: { skipGlobalErrorToast: true },
 	});
 }

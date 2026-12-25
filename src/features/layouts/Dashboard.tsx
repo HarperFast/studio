@@ -1,4 +1,5 @@
 import './Dashboard.css';
+import { ActivityAnnouncer } from '@/components/activity/ActivityAnnouncer';
 import { Loading } from '@/components/Loading';
 import { Navbar } from '@/components/Navbar';
 import { isLocalStudio } from '@/config/constants';
@@ -34,6 +35,7 @@ export function Dashboard() {
 			<main>
 				<Outlet />
 			</main>
+			<ActivityAnnouncer owner={isLocalUser(user) ? user.username : user.id} />
 		</div>
 	);
 	return !isLocalStudio && !isLocalUser(user)

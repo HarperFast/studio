@@ -2,9 +2,10 @@
  * @vitest-environment jsdom
  */
 import { NotificationBell } from '@/components/NotificationBell';
+import { forgetActivities, startActivity } from '@/lib/activity/activityStore';
 import { queryClient } from '@/react-query/queryClient';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -76,6 +77,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	forgetActivities();
 	queryClient.clear();
 	localStorage.clear();
 });
@@ -85,16 +87,77 @@ function openMenu() {
 }
 
 describe('NotificationBell', () => {
+	it('counts failed and unknown work with the notices, and lists all of it', () => {
+		startActivity({ title: 'Importing into dev.Dog' }).fail();
+		startActivity({ title: 'Exporting dev.Dog' }).succeed();
+		startActivity({ title: 'Restarting Production' });
+		renderBell();
+
+		expect(screen.getByRole('button', { name: 'Notifications (3 not dismissed, 1 in progress)' })).toBeTruthy();
+		openMenu();
+		expect(screen.getAllByRole('listitem')).toHaveLength(5);
+	});
+
+	it('shows work in the card until the list is open, and not again once its result was in the list', () => {
+		startActivity({ title: 'Importing into dev.Dog' }).fail();
+		renderBell();
+		const hide = screen.getByRole('button', { name: 'Hide: Importing into dev.Dog' });
+		hide.focus();
+		fireEvent.keyDown(hide, { key: 'Escape' });
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Notifications/ }));
+
+		act(() => startActivity({ title: 'Exporting dev.Dog' }).fail());
+		fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+		expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeTruthy();
+		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
+	});
+
+	it('lists every failure, however many there are and however much is newer, but not all that went well', () => {
+		for (let i = 1; i <= 6; i++) {
+			startActivity({ title: `failed ${i}` }).fail();
+		}
+		for (let i = 1; i <= 6; i++) {
+			startActivity({ title: `done ${i}` }).succeed();
+		}
+		renderBell();
+		fireEvent.click(screen.getByRole('button', { name: 'Details and 11 more' }));
+		const list = screen.getByRole('group', { name: 'Activity' });
+		expect(within(list).getAllByRole('listitem').map((row) => row.querySelector('p')?.textContent)).toEqual(
+			[6, 5, 4, 3, 2, 1].map((i) => `failed ${i} · Failed`),
+		);
+
+		expect(screen.getByRole('link', { name: 'See all 12 in Activity' })).toBeTruthy();
+
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(screen.getByRole('button', { name: 'Hide: done 6' })).toBeTruthy();
+	});
+
+	it('keeps running work and its Cancel in the list, however much is newer', () => {
+		startActivity({ title: 'Restarting Production', onCancel: () => {} });
+		for (let i = 1; i <= 6; i++) {
+			startActivity({ title: `failed ${i}` }).fail();
+			startActivity({ title: `done ${i}` }).succeed();
+		}
+		renderBell();
+		openMenu();
+		const rows = within(screen.getByRole('group', { name: 'Activity' })).getAllByRole('listitem');
+		expect(rows).toHaveLength(7);
+		expect(within(rows[6]).getByRole('button', { name: 'Cancel: Restarting Production' })).toBeTruthy();
+	});
+
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {
 		renderBell();
 		// 3 fixtures, but the expired notice is filtered out by the real active-window check → 2 unread.
-		expect(screen.getByRole('button', { name: /notifications \(2 unread\)/i })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /notifications \(2 not dismissed\)/i })).toBeTruthy();
 	});
 
 	it('drops an acknowledged notification from the unread count', () => {
 		localStorage.setItem('AckedNotificationIds', JSON.stringify(['sta-info']));
 		renderBell();
-		expect(screen.getByRole('button', { name: /notifications \(1 unread\)/i })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /notifications \(1 not dismissed\)/i })).toBeTruthy();
 	});
 
 	it('lists active notices, excludes expired, and orders un-acked before acked', () => {

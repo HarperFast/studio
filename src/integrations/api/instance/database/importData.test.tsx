@@ -122,7 +122,7 @@ describe('useImportDataMutation', () => {
 		act(() => result.current.mutate(params(csvClient(['IN_PROGRESS', 'ERROR']), progress)));
 		await vi.advanceTimersByTimeAsync(5_000);
 
-		expect(progress.onError).toHaveBeenCalledTimes(1);
+		expect(progress.onError).toHaveBeenCalledExactlyOnceWith(result.current.error);
 		expect(progress.onSuccess).not.toHaveBeenCalled();
 	});
 });
