@@ -8,10 +8,10 @@ import type {
 	ExtensionPageRows,
 	ExtensionRecord,
 } from '@/features/instance/extensions/dataSource';
-import type { ExtensionAccess, TableSection } from '@/features/instance/extensions/manifest';
+import type { ActionsSection, ExtensionAccess, TableSection } from '@/features/instance/extensions/manifest';
 import type { InstanceAttribute } from '@/integrations/api/api.patch';
 import type { SearchCondition, SearchGroup } from '@/integrations/api/instance/database/getSearchByConditions';
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -30,6 +30,7 @@ afterEach(() => {
 	cleanup();
 	vi.useRealTimers();
 	focusManager.setFocused(undefined);
+	onlineManager.setOnline(true);
 });
 
 const section: TableSection = {
@@ -48,7 +49,13 @@ const section: TableSection = {
 };
 
 const access: ExtensionAccess = {
-	tables: [{ database: 'redirects', table: 'Rule', actions: ['read', 'update'] }],
+	tables: [{ database: 'redirects', table: 'Rule', actions: ['read', 'insert', 'update'] }],
+	operations: ['purge_rules'],
+};
+
+const purge: ActionsSection = {
+	type: 'actions',
+	actions: [{ label: 'Purge', request: { operation: 'purge_rules' } }],
 };
 
 const attributes: InstanceAttribute[] = [
@@ -93,7 +100,12 @@ const largeTable = (overrides: Partial<ExtensionDataSource> = {}): ExtensionData
 function renderTable(dataSource = largeTable(), shown: TableSection = section, queryClient = new QueryClient()) {
 	render(
 		<QueryClientProvider client={queryClient}>
-			<SectionsContent sections={[shown]} dataSource={dataSource} permission={{ super_user: true }} access={access} />
+			<SectionsContent
+				sections={[shown, purge]}
+				dataSource={dataSource}
+				permission={{ super_user: true }}
+				access={access}
+			/>
 		</QueryClientProvider>,
 	);
 	return dataSource;
@@ -126,23 +138,55 @@ async function search(text: string) {
 	fireEvent.click(screen.getByRole('button', { name: 'Scan anyway' }));
 }
 
+function returnToTab() {
+	return act(async () => {
+		focusManager.setFocused(false);
+		focusManager.setFocused(true);
+	});
+}
+
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
-/** Harper's refusal of an operation the role's allowlist leaves out (utility/operation_authorization.ts). */
-function refusal(refused: Record<string, string[]>) {
+function httpError(status: number, data: unknown) {
 	const config = { headers: new AxiosHeaders() };
-	return new AxiosError('refused', AxiosError.ERR_BAD_REQUEST, config, undefined, {
-		status: 403,
+	return new AxiosError(`status ${status}`, AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+		status,
 		statusText: '',
 		headers: {},
 		config,
-		data: {
-			error: 'This operation is not authorized due to role restrictions and/or invalid database items',
-			unauthorized_access: [],
-			invalid_schema_items: [],
-			...refused,
-		},
+		data,
 	});
+}
+
+/** Harper's refusal of an operation the role's allowlist leaves out (utility/operation_authorization.ts). */
+const refusal = (refused: Record<string, string[]>) =>
+	httpError(403, {
+		error: 'This operation is not authorized due to role restrictions and/or invalid database items',
+		unauthorized_access: [],
+		invalid_schema_items: [],
+		...refused,
+	});
+
+/** A large table whose searches answer only when told to, each with rows named after its turn. */
+function answeredSearches() {
+	const answers: { resolve: () => void; reject: (error: unknown) => void }[] = [];
+	const dataSource = largeTable({
+		listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
+			if (!searchedText(request)) {
+				return pageOf(request);
+			}
+			const turn = answers.length + 1;
+			await new Promise<void>((resolve, reject) => answers.push({ resolve, reject }));
+			return { records: [{ id: `search ${turn}`, source: '/old' }], hasNextPage: false };
+		}),
+	});
+	return { dataSource, answers };
+}
+
+async function saveRule(source: string) {
+	fireEvent.change(await screen.findByLabelText('Source'), { target: { value: source } });
+	fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
 
 describe('a table section with more rows than Studio loads whole', () => {
@@ -422,7 +466,7 @@ describe('a table section with more rows than Studio loads whole', () => {
 
 		await search('Summer');
 		await screen.findByText('Summer/by-id-up/page-1');
-		expect(screen.getByText(/They don't refresh on a timer. Press Refresh to search again/)).toBeTruthy();
+		expect(screen.getByText(/A search isn't repeated on a timer. Press Refresh to search again/)).toBeTruthy();
 		const searches = () => requests(dataSource).filter(searchedText).length;
 		await act(async () => vi.advanceTimersByTimeAsync(120_000));
 		await act(async () => {
@@ -436,25 +480,151 @@ describe('a table section with more rows than Studio loads whole', () => {
 		await waitFor(() => expect(searches()).toBe(2));
 	});
 
-	it('closes the editor once a save lands, without waiting for the search to be read again', async () => {
-		let scans = 0;
-		const dataSource = largeTable({
-			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => {
-				if (searchedText(request) && ++scans > 1) {
-					await new Promise(() => {});
-				}
-				return pageOf(request);
-			}),
-		});
+	it('closes the editor once a save lands, and keeps the old rows shut until the search is repeated', async () => {
+		const { dataSource, answers } = answeredSearches();
 		renderTable(dataSource);
 		await search('Summer');
-		fireEvent.click(await screen.findByText('Summer/by-id-up/page-1'));
-		fireEvent.change(screen.getByLabelText('Source'), { target: { value: '/new' } });
-		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await act(async () => answers[0].resolve());
+		fireEvent.click(await screen.findByText('search 1'));
+		await saveRule('/new');
 		expect(dataSource.update).toHaveBeenCalledTimes(1);
-		expect(scans).toBe(2);
+		expect(answers).toHaveLength(2);
 		expect(screen.getByText('Reading every record to find “Summer”…')).toBeTruthy();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
+		fireEvent.click(screen.getByText('search 1'));
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		await act(async () => answers[1].reject(httpError(503, 'Service Unavailable')));
+		expect(await screen.findByRole('alert')).toBeTruthy();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
+		fireEvent.click(screen.getByText('search 1'));
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await act(async () => answers[2].resolve());
+		fireEvent.click(await screen.findByText('search 3'));
+		expect(screen.getByRole('dialog')).toBeTruthy();
+	});
+
+	it("starts a search's first read again when a record is added during it", async () => {
+		const { dataSource, answers } = answeredSearches();
+		renderTable(dataSource);
+		await search('Summer');
+		fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+		await saveRule('/summer');
+		expect(answers).toHaveLength(2);
+
+		await act(async () => answers[0].resolve());
+		await settle();
+		expect(screen.queryByText('search 1')).toBeNull();
+		await act(async () => answers[1].resolve());
+		expect(await screen.findByText('search 2')).toBeTruthy();
+	});
+
+	it("starts a search's first read again when an action runs during it", async () => {
+		const { dataSource, answers } = answeredSearches();
+		renderTable(dataSource);
+		await search('Summer');
+		fireEvent.click(screen.getByRole('button', { name: 'Purge' }));
+		await waitFor(() => expect(answers).toHaveLength(2));
+		await act(async () => answers[0].resolve());
+		await settle();
+		expect(screen.queryByText('search 1')).toBeNull();
+	});
+
+	it('reads every page again after Refresh, not only the one on screen', async () => {
+		let reading = 'old';
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, { pageIndex }) => ({
+				records: [{ id: `${reading} page ${pageIndex + 1}` }],
+				hasNextPage: true,
+			})),
+		}));
+		await nextPage();
+		await screen.findByText('old page 2');
+		fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+		await screen.findByText('old page 1');
+
+		reading = 'new';
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await screen.findByText('new page 1');
+		await nextPage();
+		expect(await screen.findByText('new page 2')).toBeTruthy();
+	});
+
+	it('says that nothing matched, on the first page and on a later one', async () => {
+		renderTable(largeTable({
+			listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) =>
+				searchedText(request) === 'zzz' || request.pageIndex === 1
+					? { records: [], hasNextPage: false }
+					: pageOf(request)
+			),
+		}));
+		await search('zzz');
+		expect(await screen.findByText('No matches for “zzz”.')).toBeTruthy();
+		expect(screen.queryByText(/Showing records/)).toBeNull();
+
+		await search('Summer');
+		await screen.findByText('Showing records that contain “Summer”.');
+		await nextPage();
+		expect(await screen.findByText('No more matches for “Summer”.')).toBeTruthy();
+	});
+
+	it("doesn't say there are no results when a read is waiting for the connection", async () => {
+		renderTable();
+		await readySearchBox();
+		await screen.findByText('every/by-id-up/page-1');
+		act(() => onlineManager.setOnline(false));
+		fireEvent.click(screen.getByRole('button', { name: 'From' }));
+		await waitFor(() => expect(screen.queryByText('every/by-id-up/page-1')).toBeNull());
+		expect(screen.queryByText('No results.')).toBeNull();
+
+		act(() => onlineManager.setOnline(true));
+		expect(await screen.findByText('every/by-source-up/page-1')).toBeTruthy();
+	});
+
+	it('puts focus back in the search box when the scan question closes', async () => {
+		renderTable();
+		await submitSearch('Summer');
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(document.activeElement).toBe(searchBox()));
+
+		act(() => searchBox().blur());
+		await search('Summer');
+		await waitFor(() => expect(document.activeElement).toBe(searchBox()));
+	});
+
+	it('keeps the search when an action leaves few enough rows to load whole', async () => {
+		const exceedsRowLimit = vi.fn(async () => false).mockResolvedValueOnce(true);
+		const dataSource = renderTable(largeTable({ exceedsRowLimit }));
+		await search('Summer');
+		await screen.findByText('Summer/by-id-up/page-1');
+		fireEvent.click(screen.getByRole('button', { name: 'Purge' }));
+		await waitFor(() => expect(requests(dataSource).filter(searchedText)).toHaveLength(2));
+		await returnToTab();
+		await settle();
+		expect(screen.getByText('Showing records that contain “Summer”.')).toBeTruthy();
+		expect(searchBox().value).toBe('Summer');
+	});
+
+	it('drops a search that a late description leaves no column for', async () => {
+		const describeAttributes = vi.fn(async () => attributes);
+		describeAttributes.mockRejectedValueOnce(refusal({ unauthorized_access: ['refused'] }));
+		renderTable(
+			largeTable({
+				describeAttributes,
+				listPage: vi.fn(async (_database, _table, _primaryKey, _attributes, request) => ({
+					records: [{ id: 'a', created: searchedText(request) ?? 'every' }],
+					hasNextPage: false,
+				})),
+			}),
+			{ ...section, columns: [{ attribute: 'created', label: 'Created' }] },
+		);
+		await search('Summer');
+		await screen.findByText('Summer');
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		expect(await screen.findByText(/Search isn't available here/)).toBeTruthy();
+		expect(await screen.findByText('every')).toBeTruthy();
 		expect(screen.queryByText(/Showing records/)).toBeNull();
 	});
 });
@@ -510,6 +680,38 @@ describe("a table section the viewer's role can't fully read", () => {
 		await search('Summer');
 		expect(await screen.findByText('Summer/by-id-up/page-1')).toBeTruthy();
 	});
+
+	it("keeps the search box and the reason while the description is tried again on the tab's return", async () => {
+		const describeAttributes = vi.fn(async (): Promise<InstanceAttribute[]> => new Promise(() => {}));
+		describeAttributes.mockRejectedValueOnce(
+			refusal({ unauthorized_access: ["Operation 'describe_table' is not permitted"] }),
+		);
+		renderTable(largeTable({ describeAttributes }));
+		const note = await screen.findByText(/couldn't read this table's columns/);
+		const reason = note.textContent;
+		await returnToTab();
+		await waitFor(() => expect(describeAttributes).toHaveBeenCalledTimes(2));
+		await settle();
+		expect(searchBox().disabled).toBe(false);
+		expect(screen.getByText(/couldn't read this table's columns/).textContent).toBe(reason);
+	});
+
+	it("recovers on the section's timer when the first question about its size fails", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let down = true;
+		const exceedsRowLimit = vi.fn(async () => {
+			if (down) {
+				throw httpError(503, 'Service Unavailable');
+			}
+			return true;
+		});
+		renderTable(largeTable({ exceedsRowLimit }), { ...section, refreshSeconds: 10 });
+		await act(async () => vi.advanceTimersByTimeAsync(8_000));
+		expect(screen.getByRole('alert')).toBeTruthy();
+		down = false;
+		await act(async () => vi.advanceTimersByTimeAsync(10_500));
+		expect(await screen.findByText('every/by-id-up/page-1')).toBeTruthy();
+	});
 });
 
 describe('a table section Studio loads whole', () => {
@@ -538,6 +740,15 @@ describe('a table section Studio loads whole', () => {
 		expect(shownKeys()).toEqual(['c', 'b', 'a']);
 		fireEvent.click(screen.getByRole('button', { name: 'To' }));
 		expect(shownKeys()).toEqual(['b', 'c', 'a']);
+	});
+
+	it("reads its rows, but not its size, again on the section's timer", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const dataSource = renderTable(small([{ id: 'a' }]), { ...section, refreshSeconds: 10 });
+		await screen.findByText('a');
+		await act(async () => vi.advanceTimersByTimeAsync(20_500));
+		expect(dataSource.list).toHaveBeenCalledTimes(3);
+		expect(dataSource.exceedsRowLimit).toHaveBeenCalledTimes(1);
 	});
 
 	it('is read a page at a time once it has grown past the limit', async () => {
