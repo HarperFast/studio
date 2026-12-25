@@ -703,8 +703,8 @@ describe('a cluster a durable workflow holds', () => {
 
 	it('is described in our words, without the workflow id', () => {
 		const described = describeError(held);
-		expect(described.title).toBe('Update in progress');
-		expect(described.message).toMatch(/busy with an update/);
+		expect(described.title).toBe('Change in progress');
+		expect(described.message).toMatch(/busy with another change/);
 		expect(JSON.stringify(described)).not.toContain('wf-abc');
 	});
 

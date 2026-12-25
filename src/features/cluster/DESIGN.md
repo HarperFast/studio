@@ -360,22 +360,25 @@ balancer, waits for clients to stop resolving to it, restarts it and puts it bac
 (`DRAINED_CLUSTER_RESTART`) that holds the cluster.
 
 - [`drainedRestartRefusal`](drainedRestart.ts) copies what central manager refuses and can be read from the record, so
-  the dialog can say why the choice is off. The one it can't see is an instance whose host is out of service, which
-  arrives as central manager's own error. `drainedRestartEstimate` copies its wait per batch (6 minutes on GTM, 4 on
-  Route53). **Change these together with central manager.**
+  the dialog can say why the choice is off. An instance under maintenance can still read `RUNNING`, so that one comes
+  from its `drainPhase`. What the record doesn't show, such as a host that is out of service, arrives as central
+  manager's own error. `drainedRestartEstimate` copies its wait per batch (6 minutes on GTM, 4 on Route53). **Change
+  these together with central manager.**
 - **Its batch cap is not the version update's.** Both are half of what serves, but only the restart leaves out
   instances in safe mode. Batches are cut over every live instance, so the estimate counts those too.
 - **`batches.finished` counts batches back in the load balancer.** It leaves out the one being put back, also after a
   stop, so it never says how many instances restarted.
 - **A resting cluster doesn't say how it went.** It is `RUNNING` after a success and after a stop that left every
-  instance up. Central manager keeps `restartStrategy: 'drained'` only on a cluster left without every instance running,
-  so [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for that one and for a
-  restart its card saw running. Every other card mounts no workflow query. "Restart finished" is only for someone who
-  watched that restart, by its id. Both views then read through
+  instance up. One left in another state keeps `restartStrategy: 'drained'`, also after a later repair, so
+  [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for one that has it and
+  isn't `RUNNING`, and for a restart its card saw running. Every other card mounts no workflow query. "Restart finished"
+  is only for someone who watched that restart, by its id. Both views then read through
   [`clusterWorkflowOutcomeQueryOptions`](queries/clusterWorkflow.ts), which asks again after a failed read or an answer
   that it still runs, because the cluster can be let go before every central manager node knows how the workflow ended.
-- **Any ended one has put its instances back**, an `ABANDONED` one too: central manager's cleanup runs on every outcome,
-  and pauses the workflow rather than end it when it fails.
+- **Any ended one has put its running instances back**, an `ABANDONED` one too: central manager's cleanup runs on every
+  outcome, and pauses the workflow rather than end it when it fails. One that failed is a different matter: GTM lists it
+  and tests whether it serves, but Route53 leaves it out until it recovers. So no sentence says that all of them are
+  back.
 - **A later restart replaces it.** Central manager runs Rolling and Parallel as workflows as well, so the cluster's last
   workflow is then theirs and this one is no longer reported.
 - Rolling stays the recommended choice until the drained one has run on real clusters, and neither promises that no

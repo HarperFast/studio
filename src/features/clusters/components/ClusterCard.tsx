@@ -9,6 +9,7 @@ import { isLocalStudio } from '@/config/constants';
 import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { describeSyncSummary } from '@/features/cluster/cloneProgress';
+import { isDrainedRestart } from '@/features/cluster/drainedRestart';
 import { getClusterInfo, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { clusterSignInIds } from '@/features/cluster/terminatedClusterSignIns';
 import { CardLinkAffordance, ClusterCardAction } from '@/features/clusters/components/ClusterCardAction';
@@ -228,8 +229,9 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 	// opens its instances page (where you start them back up); a partial cluster (some instances still
 	// running) opens the cluster overview like a normal cluster.
 	// A managed cluster mid-build or mid-update opens the screen tracking it, for every viewer — Starting-up
-	// explains the 403 central manager gives non-admins until a new cluster's setup is finished.
-	const progressHref = isTerminating
+	// explains the 403 central manager gives non-admins until a new cluster's setup is finished. A delete and a restart
+	// that moves traffic away, which can take over an hour, report on the overview.
+	const progressHref = isTerminating || isDrainedRestart(cluster)
 		? `/${cluster.organizationId}/${cluster.id}`
 		: isSelfManaged
 		? undefined

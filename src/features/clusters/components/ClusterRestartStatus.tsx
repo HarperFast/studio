@@ -19,8 +19,8 @@ interface WatchedRestart {
 
 /**
  * A drained restart on the cluster's card, while it runs and once it has ended. Any other cluster mounts nothing below,
- * so a list of them reads no workflow. An ended one is recognized by the card having seen it run, or by a cluster it
- * left without every instance running, which is when central manager keeps `restartStrategy`.
+ * so a list of them reads no workflow. An ended one is recognized by the card having seen it run, or by
+ * `restartStrategy` on a cluster that isn't `RUNNING` again. On a running one it says nothing, as it outlives a repair.
  */
 export function ClusterRestartStatus({ cluster }: { cluster: Cluster }) {
 	const { workflowId } = cluster;
@@ -31,7 +31,8 @@ export function ClusterRestartStatus({ cluster }: { cluster: Cluster }) {
 	} else if (!workflowId && watched && !watched.endedAt) {
 		setWatched({ ...watched, endedAt: Date.now() });
 	}
-	const leftUnfinished = cluster.restartStrategy === 'drained' && !workflowId && !isDeletedCluster(cluster);
+	const leftUnfinished = cluster.restartStrategy === 'drained' && !workflowId && cluster.status !== 'RUNNING'
+		&& !isDeletedCluster(cluster);
 	if (!running && !leftUnfinished && !(watched && !workflowId)) {
 		return null;
 	}

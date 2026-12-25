@@ -34,6 +34,12 @@ export function drainedRestartRefusal(cluster: Cluster): string | null {
 	if (live.length < 2) {
 		return 'This cluster needs at least two instances, so another one can take the traffic.';
 	}
+	const maintained = live.filter((instance) => instance.drainPhase);
+	if (maintained.length) {
+		return `Maintenance is under way on ${
+			listInstances(cluster, idsOf(maintained))
+		}. This cluster can’t be restarted until it ends.`;
+	}
 	const stopped = live.filter((instance) => instance.status === 'STOPPED');
 	if (stopped.length) {
 		return `Available once every instance is started. Stopped now: ${listInstances(cluster, idsOf(stopped))}.`;
@@ -76,7 +82,7 @@ function describeMinutes(minutes: number): string {
 }
 
 export interface DrainedRestartView {
-	/** `unfinished`: it ended early, with everything back in the load balancer. */
+	/** `unfinished`: it ended early. On Route53 an instance that failed stays out of the load balancer until it recovers. */
 	state: 'running' | 'stopping' | 'paused' | 'unfinished' | 'finished';
 	title: string;
 	detail: string;
@@ -115,7 +121,7 @@ export function describeDrainedRestart(
 				state: 'unfinished',
 				title: 'The last restart didn’t finish',
 				detail: `${failure(workflow, cluster) ?? 'It stopped before every instance had restarted.'} `
-					+ 'Every instance it took out is back in the load balancer.',
+					+ 'Every instance that is running is back in the load balancer.',
 			};
 		case 'PAUSED':
 			return {
@@ -133,7 +139,7 @@ export function describeDrainedRestart(
 			return {
 				state: 'stopping',
 				title: 'Stopping the restart',
-				detail: 'No more instances will restart. Those it took out are going back into the load balancer.',
+				detail: 'No more instances will restart. Those still running are going back into the load balancer.',
 				progress,
 			};
 		default:

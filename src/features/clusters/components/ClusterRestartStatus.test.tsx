@@ -52,6 +52,7 @@ describe(ClusterRestartStatus, () => {
 		['is running', { status: 'RUNNING' }],
 		['restarts one at a time', { status: 'RESTARTING', restartStrategy: 'rolling', workflowId: 'wf-1' }],
 		['is being updated', { status: 'UPDATING', restartStrategy: 'drained', workflowId: 'wf-2' }],
+		['was repaired after one', { status: 'RUNNING', restartStrategy: 'drained', workflowId: null }],
 		['was deleted after one', { status: 'TERMINATED', restartStrategy: 'drained', workflowId: null }],
 	])('reads nothing for a cluster that %s', (_which, state) => {
 		const { container } = render(tree(listed(state)));
@@ -113,6 +114,18 @@ describe(ClusterRestartStatus, () => {
 		get.mockClear();
 		await act(() => client.invalidateQueries());
 		expect(get.mock.calls.map(([url]) => url)).toEqual(['/Cluster/clu-1/workflow']);
+	});
+
+	it('keeps reporting one it watched after the cluster is repaired, until dismissed', async () => {
+		const view = render(tree(restarting));
+		await screen.findByText('2 of 3 groups done');
+		workflow = undone;
+		view.rerender(tree(listed({ status: 'PARTIAL', restartStrategy: 'drained', workflowId: null })));
+		await screen.findByText('The last restart didn’t finish');
+		view.rerender(tree(listed({ status: 'RUNNING', restartStrategy: 'drained', workflowId: null })));
+		expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+		expect(view.container.textContent).toBe('');
 	});
 
 	it('reads no stored dismissal for a cluster it isn’t following', () => {

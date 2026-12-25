@@ -64,6 +64,16 @@ describe(drainedRestartRefusal, () => {
 		expect(drainedRestartRefusal(cluster(running(2), {}, [{ safeMode: true }]))).toBeNull();
 	});
 
+	it('names what is under maintenance, whose status can still read RUNNING', () => {
+		for (const drainPhase of ['applying', 'applied', 'releasing']) {
+			expect(drainedRestartRefusal(cluster(running(3), {}, [{}, { drainPhase }])))
+				.toBe('Maintenance is under way on birch. This cluster can’t be restarted until it ends.');
+		}
+		expect(drainedRestartRefusal(cluster(['RUNNING', 'RUNNING', 'DRAINING'], {}, [{}, {}, { drainPhase: 'applied' }])))
+			.toMatch(/^Maintenance is under way on cedar/);
+		expect(drainedRestartRefusal(cluster(running(3), {}, [{ drainPhase: null }]))).toBeNull();
+	});
+
 	it('names what is stopped, and what is mid-change', () => {
 		expect(drainedRestartRefusal(cluster(['RUNNING', 'STOPPED', 'STOPPED'])))
 			.toBe('Available once every instance is started. Stopped now: birch and cedar.');
@@ -165,7 +175,8 @@ describe(describeDrainedRestart, () => {
 			)).toEqual({
 				state: 'unfinished',
 				title: 'The last restart didn’t finish',
-				detail: 'Instance atlas did not finish the restart. Every instance it took out is back in the load balancer.',
+				detail:
+					'Instance atlas did not finish the restart. Every instance that is running is back in the load balancer.',
 			});
 		},
 	);
@@ -194,7 +205,10 @@ describe(describeDrainedRestart, () => {
 	});
 
 	it('tells stopping and finished apart from running', () => {
-		expect(described(workflow({ status: 'UNDOING' }), undefined)?.state).toBe('stopping');
+		expect(described(workflow({ status: 'UNDOING' }), undefined)).toMatchObject({
+			state: 'stopping',
+			detail: 'No more instances will restart. Those still running are going back into the load balancer.',
+		});
 		expect(described(workflow({ status: 'SUCCEEDED' }), undefined)?.state).toBe('finished');
 	});
 });

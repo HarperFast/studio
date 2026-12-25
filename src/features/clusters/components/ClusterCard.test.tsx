@@ -236,6 +236,19 @@ describe('ClusterCard', () => {
 		expect(screen.queryByRole('menu')).toBeNull();
 	});
 
+	it('opens the overview while a restart moves traffic away, where it reports, for anyone who can view it', () => {
+		const restarting = { status: 'RESTARTING', restartStrategy: 'drained', workflowId: 'wf-1' };
+		state.permissions = { view: true, create: false, update: false, remove: false };
+		render(<ClusterCard cluster={cluster(restarting)} />);
+		expect(screen.getByRole('link', { name: 'View progress for Production' }).getAttribute('href'))
+			.toBe('/org-a/clu-a');
+		expect(screen.getByText('View progress')).toBeTruthy();
+		cleanup();
+		state.permissions = { view: false, create: false, update: false, remove: false };
+		render(<ClusterCard cluster={cluster(restarting)} />);
+		expect(screen.queryByRole('link')).toBeNull();
+	});
+
 	it('offers no progress link for other non-active statuses', () => {
 		for (const status of ['FAILED', 'STARTING', 'RESTARTING']) {
 			render(<ClusterCard cluster={cluster({ status })} />);

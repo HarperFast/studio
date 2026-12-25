@@ -440,6 +440,9 @@ export interface Instance extends Omit<SchemaHdbInstance, 'cluster' | 'instanceF
 	// Returned by the CM but not yet in the generated OpenAPI schema. True when the instance was
 	// (re)started in safe mode — Harper core is up but user apps/components are not loaded.
 	safeMode?: boolean;
+	// Returned by the CM but not yet in the generated OpenAPI schema. `applying`, `applied` or `releasing` while the
+	// instance is out of service for maintenance, whatever its status says; else null.
+	drainPhase?: string | null;
 	// Returned by the CM but not yet in the generated OpenAPI schema. The Harper version host manager last saw running;
 	// null from the start of an upgrade until the new version reports in.
 	reportedVersion?: string | null;
@@ -725,7 +728,7 @@ export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
 	preset?: string | null;
 	/** The durable workflow holding the cluster (an upgrade, say); set until it ends, and cluster mutations 409 meanwhile. */
 	workflowId?: string | null;
-	/** How the last restart ran (`drained`, say). Central manager clears it once a drained one leaves every instance running. */
+	/** How the last restart ran (`drained`, say). Cleared when it leaves the cluster `RUNNING`, not by a later repair. */
 	restartStrategy?: string | null;
 	/** The load balancer's provider: `route53`, or GTM when absent. */
 	glbProvider?: string | null;
