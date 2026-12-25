@@ -500,6 +500,22 @@ describe('ClusterWorkflowNotice', () => {
 			vi.useRealTimers();
 		});
 
+		it('reads once on a page that watched nothing, even when that fails', async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			clusterAnswers(null, {});
+			const answer = mockedGet.getMockImplementation()!;
+			mockedGet.mockImplementation(async (url: string) => {
+				if (isCustomerRead(url)) { throw new AxiosError('Network Error'); }
+				return answer(url as never);
+			});
+			renderNotice(null);
+			const reads = () => mockedGet.mock.calls.filter(([url]) => isCustomerRead(url)).length;
+			await vi.waitFor(() => expect(reads()).toBe(1));
+			await act(() => vi.advanceTimersByTimeAsync(30_000));
+			expect(reads()).toBe(1);
+			vi.useRealTimers();
+		});
+
 		it('does not report an earlier one while the read of the one that just ended is out', async () => {
 			clusterAnswers('wf-1', {});
 			client = new QueryClient();

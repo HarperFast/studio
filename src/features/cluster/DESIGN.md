@@ -180,16 +180,17 @@ teardown ran. `terminationStarted` ([`terminateCluster.ts`](../clusters/mutation
 that tells the two apart, so a success toast claims the cluster is gone only on the older answer. A `TERMINATING`
 cluster stays in the organization's list (which polls), its card opens the overview, and it leaves the free-plan count
 (`organizationUsesFreePlan`) the way a terminated one does, since central manager frees the plan at admission; its hosts
-serve until each confirms, so Studio's own terminate logs them out rather than only forgetting them. A delete
-that stops leaves the cluster `TERMINATING` with the workflow paused; the overview reads `GET /Cluster/:id/workflow`
+serve until each confirms, so Studio's own terminate logs them out rather than only forgetting them. A delete that stops
+leaves the cluster `TERMINATING` with the workflow paused; the overview reads `GET /Cluster/:id/workflow`
 ([`clusterWorkflow.ts`](queries/clusterWorkflow.ts)) only while the cluster is `TERMINATING` and
-[`ClusterDeleteNotice`](components/ClusterDeleteNotice.tsx) names the members that did not confirm. A 404 is a
-cluster that never had a workflow, and a 400 a central manager older than the read: both answer null, the notice shows
-nothing, and the read is polled only while a workflow holds the cluster (`Cluster.workflowId`), where such an answer is a
-passing anomaly. The older contract never writes `TERMINATING`, so it is never read there. The upgrade notice
-([`ClusterWorkflowNotice`](components/ClusterWorkflowNotice.tsx)) shares this one read and its key, and neither toasts a
-failure: the delete notice says it could not check, and the upgrade notice falls back to its plain state. The read is not
-held fresh past its poll, because the upgrade notice reuses the unheld key after a re-run ends.
+[`ClusterDeleteNotice`](components/ClusterDeleteNotice.tsx) names the members that did not confirm. A 404 is a cluster
+that never had a workflow, and a 400 a central manager older than the read: both answer null, the notice shows nothing,
+and the read is polled only while a workflow holds the cluster (`Cluster.workflowId`), where such an answer is a passing
+anomaly, or until a view that watched one knows how it ended. The older contract never writes `TERMINATING`, so it is
+never read there. The upgrade notice ([`ClusterWorkflowNotice`](components/ClusterWorkflowNotice.tsx)) shares this one
+read and its key, and neither toasts a failure: the delete notice says it could not check, and the upgrade notice falls
+back to its plain state. The read is not held fresh past its poll, because the upgrade notice reuses the unheld key
+after a re-run ends.
 
 A self-hosted cluster removed from Fabric is never cleared on render. Its servers may still run, and forgetting their
 sign-ins locally would leave their cookie sessions open. Removing one from Studio sends each remembered sign-in's server a
@@ -370,9 +371,9 @@ balancer, waits for clients to stop resolving to it, restarts it and puts it bac
   instance up. Central manager keeps `restartStrategy: 'drained'` only on a cluster left without every instance running,
   so [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for that one and for a
   restart its card saw running. Every other card mounts no workflow query. "Restart finished" is only for someone who
-  watched that restart, by its id. Both views read through
-  [`clusterWorkflowOutcomeQueryOptions`](queries/clusterWorkflow.ts), because the cluster can be let go before every
-  central manager node knows how the workflow ended.
+  watched that restart, by its id. Both views then read through
+  [`clusterWorkflowOutcomeQueryOptions`](queries/clusterWorkflow.ts), which asks again after a failed read or an answer
+  that it still runs, because the cluster can be let go before every central manager node knows how the workflow ended.
 - **Any ended one has put its instances back**, an `ABANDONED` one too: central manager's cleanup runs on every outcome,
   and pauses the workflow rather than end it when it fails.
 - **A later restart replaces it.** Central manager runs Rolling and Parallel as workflows as well, so the cluster's last

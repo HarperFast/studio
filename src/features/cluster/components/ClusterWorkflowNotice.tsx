@@ -13,6 +13,7 @@ import {
 	ClusterWorkflow,
 	clusterWorkflowOutcomeQueryOptions,
 	ENDED_WORKFLOW,
+	latestClusterWorkflowQueryOptions,
 } from '@/features/cluster/queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useDismissedClusterWorkflow } from '@/features/cluster/useDismissedClusterWorkflow';
@@ -54,12 +55,13 @@ export function ClusterWorkflowNotice(
 ) {
 	const held = !!workflowId;
 	const canReadWorkflows = useStaffPermission('workflow:read');
-	const { data: latest, dataUpdatedAt: latestReadAt } = useQuery({
-		...clusterWorkflowOutcomeQueryOptions(clusterId, workflowId),
-		enabled: !!clusterId && (!held || !canReadWorkflows),
-	});
 	const [watchedId, setWatchedId] = useState(workflowId);
 	if (workflowId && workflowId !== watchedId) { setWatchedId(workflowId); }
+	const readLatest = watchedId ? clusterWorkflowOutcomeQueryOptions : latestClusterWorkflowQueryOptions;
+	const { data: latest, dataUpdatedAt: latestReadAt } = useQuery({
+		...readLatest(clusterId, workflowId),
+		enabled: !!clusterId && (!held || !canReadWorkflows),
+	});
 	// A hold that just cleared brings back the read cached before it, which describes an earlier update.
 	const [wasHeld, setWasHeld] = useState(held);
 	const [releasedAt, setReleasedAt] = useState(0);
