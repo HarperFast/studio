@@ -25,7 +25,11 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 		timestamp: '2026-11-19T21:00:00Z',
 		tags: [],
 	};
-	state.stream.mockImplementation(async ({ onEntry }) => onEntry(streamed));
+	let end = () => {};
+	state.stream.mockImplementation(({ onEntry }) => {
+		onEntry(streamed);
+		return new Promise<void>(resolve => end = resolve);
+	});
 	const later = { ...streamed, message: 'later', timestamp: '2026-11-19T21:05:00Z' };
 	const params = {
 		entityId: 'ended',
@@ -39,7 +43,9 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 		() => useInstanceLogs({ params, live: true, replicated: false, logFilters: DEFAULT_LOG_FILTERS }),
 		{ wrapper },
 	);
-	await waitFor(() => expect(result.current).toMatchObject({ transport: 'polling', isLoading: false }));
+	await waitFor(() => expect(result.current).toMatchObject({ transport: 'streaming', isLoading: false }));
+	await act(async () => end());
+	expect(result.current.transport).toBe('polling');
 	expect(params.instanceClient.post).toHaveBeenCalledTimes(1);
 	await act(() => result.current.refetch());
 	await waitFor(() => expect(result.current.logs).toContainEqual(later));
