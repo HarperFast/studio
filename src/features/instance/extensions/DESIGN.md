@@ -35,8 +35,12 @@ doesn't know is kept. A 4xx (an older Harper, or an allowlisted role without the
 Studio, not an error, and below `STUDIO_CONFIGURATION_MIN_HARPER_VERSION` Studio doesn't ask. A 200 that
 isn't an object leaves the root config's placements unknown, so preset setup won't write over them.
 
-Hiding is focus, not security: a hidden tab still opens from a link, and the server's permissions are
-unchanged.
+Hiding is focus, not security: a hidden tab still opens from its URL rather than redirecting to `/start`,
+and the server's permissions are unchanged. The one exception is Applications on a local or instance
+Studio. Its URL is the index those open on, so while it is hidden `ApplicationsIndex` sends the viewer to
+`/start`, which picks another page. It can't be opened there at all. A cluster's `/apps` mounts
+`ApplicationsEditor` directly (`applications/routes.ts`), so it follows the rule.
+`src/router/__tests__/hiddenTabs.test.tsx` opens every built-in tab on a cluster and on an instance.
 
 ## Pages
 
