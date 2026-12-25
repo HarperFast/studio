@@ -84,6 +84,11 @@ const columns: ColumnDef<ReadLogItem>[] = [
 	{ accessorKey: 'tags', header: 'Tags', size: 160, cell: ({ row }) => row.original.tags?.join(', ') },
 ];
 
+// The message takes the rest of the width, down to the size here. The Logs page's minimums are for dragging a
+// column edge, and wider than these.
+const COMPACT_SIZING: ColumnSizingState = { timestamp: 148, level: 60, message: 120, node: 150 };
+const compactColumns = columns.map(column => ({ ...column, minSize: 0 }));
+
 const LogCellContent = memo(
 	function LogCellContent({ cell }: { cell: Cell<ReadLogItem, unknown> }) {
 		return flexRender(cell.column.columnDef.cell, cell.getContext());
@@ -152,6 +157,8 @@ export const LogsDataTable = memo(function LogsDataTable(
 		selectedKey,
 		expandedKeys,
 		onExpandedChange,
+		compact,
+		emptyMessage = 'No logs match this view. Try widening the time range or clearing filters.',
 	}: {
 		data: ReadLogItem[];
 		source: LogFilters['log_name'];
@@ -162,6 +169,9 @@ export const LogsDataTable = memo(function LogsDataTable(
 		selectedKey?: string;
 		expandedKeys: ReadonlySet<string>;
 		onExpandedChange: Dispatch<SetStateAction<Set<string>>>;
+		/** For a short panel that may be phone-wide. A cluster's rows name the node each came from. */
+		compact?: 'instance' | 'cluster';
+		emptyMessage?: string;
 	},
 ) {
 	const [storedSizing, setStoredSizing] = useLocalStorage<unknown>(LocalStorageKeys.LogsColumnSizing, {});
@@ -169,6 +179,7 @@ export const LogsDataTable = memo(function LogsDataTable(
 		tags: false,
 	});
 	const columnSizing: ColumnSizingState = useMemo(() => {
+		if (compact) { return COMPACT_SIZING; }
 		const stored = storedSizing && typeof storedSizing === 'object' ? storedSizing as Record<string, unknown> : {};
 		return Object.fromEntries(columns.flatMap(column => {
 			const id = column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '');
@@ -177,8 +188,9 @@ export const LogsDataTable = memo(function LogsDataTable(
 				? [[id, Math.max(column.minSize ?? 70, Math.min(value, column.maxSize ?? 2000))]]
 				: [];
 		}));
-	}, [storedSizing]);
-	const columnVisibility: ColumnVisibilityState = useMemo(() => {
+	}, [storedSizing, compact]);
+	const columnVisibility = useMemo((): ColumnVisibilityState => {
+		if (compact) { return { thread: false, node: compact === 'cluster', tags: false }; }
 		const stored = storedVisibility && typeof storedVisibility === 'object'
 			? storedVisibility as Record<string, unknown>
 			: {};
@@ -188,7 +200,7 @@ export const LogsDataTable = memo(function LogsDataTable(
 				['level', 'thread', 'node', 'tags'].flatMap(id => typeof stored[id] === 'boolean' ? [[id, stored[id]]] : []),
 			),
 		};
-	}, [storedVisibility]);
+	}, [storedVisibility, compact]);
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const activeKey = useRef<string | undefined>(undefined);
@@ -199,10 +211,10 @@ export const LogsDataTable = memo(function LogsDataTable(
 	const table = useTable({
 		features: studioTableFeatures,
 		data,
-		columns,
+		columns: compact ? compactColumns : columns,
 		getRowId: logKey,
 		manualSorting: true,
-		enableColumnResizing: true,
+		enableColumnResizing: !compact,
 		columnResizeMode: 'onEnd',
 		defaultColumn: { minSize: 70 },
 		state: { columnSizing, columnVisibility },
@@ -244,7 +256,7 @@ export const LogsDataTable = memo(function LogsDataTable(
 	return (
 		<div
 			ref={rootRef}
-			className="min-w-0 rounded-md border border-border bg-card"
+			className={compact ? 'h-full min-w-0 bg-card' : 'min-w-0 rounded-md border border-border bg-card'}
 			onFocusCapture={event => {
 				const row = (event.target as HTMLElement).closest<HTMLElement>('[data-log-index]');
 				if (row) { activeKey.current = rows[Number(row.dataset.logIndex)]?.id; }
@@ -284,39 +296,55 @@ export const LogsDataTable = memo(function LogsDataTable(
 				});
 			}}
 		>
-			<div className="flex items-center justify-between border-b border-border px-3 py-1">
-				<span className="text-xs text-muted-foreground">
-					{reversed ? 'Oldest first' : 'Newest first'}
-				</span>
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<Button variant="ghost" size="sm">
-							<Columns3Icon />Columns
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end">
-						{table.getAllLeafColumns().filter(column => column.getCanHide()).map(column => (
-							<DropdownMenuCheckboxItem
-								key={column.id}
-								checked={column.getIsVisible()}
-								onSelect={event => event.preventDefault()}
-								onCheckedChange={value => column.toggleVisibility(!!value)}
-							>
-								{String(column.columnDef.header)}
-							</DropdownMenuCheckboxItem>
-						))}
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
+			{!compact && (
+				<div className="flex items-center justify-between border-b border-border px-3 py-1">
+					<span className="text-xs text-muted-foreground">
+						{reversed ? 'Oldest first' : 'Newest first'}
+					</span>
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button variant="ghost" size="sm">
+								<Columns3Icon />Columns
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end">
+							{table.getAllLeafColumns().filter(column => column.getCanHide()).map(column => (
+								<DropdownMenuCheckboxItem
+									key={column.id}
+									checked={column.getIsVisible()}
+									onSelect={event => event.preventDefault()}
+									onCheckedChange={value => column.toggleVisibility(!!value)}
+								>
+									{String(column.columnDef.header)}
+								</DropdownMenuCheckboxItem>
+							))}
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
+			)}
 			<Table
 				containerRef={containerRef}
 				containerTabIndex={0}
 				className="table-fixed text-xs"
 				style={{ width: `max(100%, ${table.getTotalSize()}px)` }}
-				containerClassName="logsTable h-[calc(100dvh-18rem-var(--notification-banner-height,0px))] min-h-64 overflow-auto rounded-b-md [overflow-anchor:none]"
+				containerClassName={cn(
+					'logsTable overflow-auto [overflow-anchor:none]',
+					compact
+						? 'h-full [container-type:inline-size]'
+						: 'h-[calc(100dvh-18rem-var(--notification-banner-height,0px))] min-h-64 rounded-b-md',
+				)}
 			>
 				<colgroup>
-					{table.getVisibleLeafColumns().map(column => <col key={column.id} style={{ width: column.getSize() }} />)}
+					{table.getVisibleLeafColumns().map(column => (
+						<col
+							key={column.id}
+							style={{
+								width: compact && column.id === 'message'
+									? `max(${column.getSize()}px, calc(100cqw - ${table.getTotalSize() - column.getSize()}px))`
+									: column.getSize(),
+							}}
+						/>
+					))}
 				</colgroup>
 				<TableHeader className="sticky top-0 z-10 bg-card">
 					{table.getHeaderGroups().map(group => (
@@ -371,7 +399,11 @@ export const LogsDataTable = memo(function LogsDataTable(
 									}}
 								>
 									{row.getVisibleCells().map(cell => (
-										<TableCell key={cell.id} data-col-id={cell.column.id} className="overflow-hidden px-2 py-2.5">
+										<TableCell
+											key={cell.id}
+											data-col-id={cell.column.id}
+											className={cn('overflow-hidden px-2', compact ? 'py-1' : 'py-2.5')}
+										>
 											{cell.column.id === 'expand'
 												? (
 													<button
@@ -397,7 +429,11 @@ export const LogsDataTable = memo(function LogsDataTable(
 								{open && (
 									<TableRow id={detailId} data-log-index={index}>
 										<TableCell colSpan={row.getVisibleCells().length} className="whitespace-normal p-0">
-											<LogDetails log={row.original} source={source} />
+											<LogDetails
+												log={row.original}
+												source={source}
+												compact={!!compact}
+											/>
 										</TableCell>
 									</TableRow>
 								)}
@@ -410,7 +446,7 @@ export const LogsDataTable = memo(function LogsDataTable(
 								colSpan={table.getVisibleLeafColumns().length}
 								className="h-32 text-center text-muted-foreground"
 							>
-								No logs match this view. Try widening the time range or clearing filters.
+								<div className={cn(compact && 'sticky left-0 w-[100cqw] px-4 whitespace-normal')}>{emptyMessage}</div>
 							</TableCell>
 						</TableRow>
 					)}

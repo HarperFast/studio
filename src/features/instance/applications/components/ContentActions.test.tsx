@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import type { PlacedExtensionPage } from '@/features/instance/extensions/useStudioExtensions';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const operations = vi.hoisted(() => ({
@@ -209,5 +210,31 @@ describe('ContentActions component pages', () => {
 		await openApplicationMenu();
 
 		expect(screen.queryByRole('menuitem', { name: /Component Pages/ })).toBeNull();
+	});
+});
+
+describe('ContentActions Logs button', () => {
+	const renderWithLogs = (logs?: Parameters<typeof ContentActions>[0]['logs']) =>
+		render(<ContentActions toggledSidebar={false} toggleSidebar={() => {}} logs={logs} />);
+
+	it('says whether the panel is open, points at it, and toggles it', () => {
+		const toggle = vi.fn();
+		const logs = { toggle, buttonRef: createRef<HTMLButtonElement>(), panelId: 'log-panel' };
+		const { rerender } = renderWithLogs({ ...logs, open: false });
+		const button = screen.getByRole('button', { name: 'Logs' });
+		expect(logs.buttonRef.current).toBe(button);
+		expect(button.getAttribute('aria-expanded')).toBe('false');
+		expect(button.getAttribute('aria-controls')).toBeNull();
+		fireEvent.click(button);
+		expect(toggle).toHaveBeenCalledOnce();
+
+		rerender(<ContentActions toggledSidebar={false} toggleSidebar={() => {}} logs={{ ...logs, open: true }} />);
+		expect(button.getAttribute('aria-expanded')).toBe('true');
+		expect(button.getAttribute('aria-controls')).toBe('log-panel');
+	});
+
+	it('is absent when there is no panel to open', () => {
+		renderWithLogs();
+		expect(screen.queryByRole('button', { name: 'Logs' })).toBeNull();
 	});
 });

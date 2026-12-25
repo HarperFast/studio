@@ -3,6 +3,8 @@ export const enum LocalStorageKeys {
 	'ApiExplorerSidebarWidth' = 'ApiExplorerSidebarWidth',
 	'ApplicationChatPosition' = 'ApplicationChatPosition',
 	'ApplicationChatWidth' = 'ApplicationChatWidth',
+	'ApplicationsLogPanelHeight' = 'ApplicationsLogPanelHeight',
+	'ApplicationsLogPanelOpen' = 'ApplicationsLogPanelOpen',
 	'ApplicationsSidebarWidth' = 'ApplicationsSidebarWidth',
 	'ChatAlwaysApprovedTools' = 'ChatAlwaysApprovedTools',
 	'DatabasesSidebarWidth' = 'DatabasesSidebarWidth',

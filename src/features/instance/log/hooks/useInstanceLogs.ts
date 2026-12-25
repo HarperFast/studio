@@ -22,6 +22,15 @@ export interface UseInstanceLogsParams {
 	live: boolean;
 	/** Fixed bookmark context; disables tailing. */
 	contextTimestamp?: string;
+	/** `false` polls instead of streaming. A stream only ever carries the lines of the instance that answers it. */
+	stream?: boolean;
+	/**
+	 * Goes on reading every 5s beside the stream. Harper's stream holds the newest line back until the next
+	 * one is written, so without this the line someone is waiting for can stay out of sight.
+	 */
+	pollBesideStream?: boolean;
+	/** The caller shows a failed read itself, so it isn't toasted as well. */
+	reportsOwnFailure?: boolean;
 }
 
 export interface UseInstanceLogsResult {
@@ -33,6 +42,8 @@ export interface UseInstanceLogsResult {
 	transport: LogTransport;
 	/** Fetch failure; previously loaded rows may still be available. */
 	error: unknown;
+	/** The last read that finished failed. A retry of a log that never loaded clears `error`, but not this. */
+	failed: boolean;
 }
 
 /** Fall back to Harper's own `read_log` default when the user clears the limit field. */
@@ -69,12 +80,21 @@ function filtersKey(logFilters: LogFilters, replicated: boolean, contextTimestam
  * table never flickers when the transport switches.
  */
 export function useInstanceLogs(
-	{ params, logFilters, replicated, live, contextTimestamp }: UseInstanceLogsParams,
+	{
+		params,
+		logFilters,
+		replicated,
+		live,
+		contextTimestamp,
+		stream: mayStream = true,
+		pollBesideStream = false,
+		reportsOwnFailure = false,
+	}: UseInstanceLogsParams,
 ): UseInstanceLogsResult {
 	const supportsSSE = useSupportsLogSSE();
 	const [stream, dispatch] = useReducer(streamReducer, INITIAL_STREAM_STATE);
 
-	const useSSE = live && !contextTimestamp && supportsSSE && !stream.fellBack;
+	const useSSE = live && mayStream && !contextTimestamp && supportsSSE && !stream.fellBack;
 	const key = filtersKey(logFilters, replicated, contextTimestamp);
 	const limit = parseLimit(logFilters.limit);
 	// Retain at least `limit` live entries so a user asking for a large slice still sees a
@@ -82,16 +102,17 @@ export function useInstanceLogs(
 	// while streaming, so there is no backfill to close such a gap).
 	const retainCap = Math.max(LIVE_LOG_BUFFER_FLOOR, limit);
 
-	const query = useQuery(
-		getReadLogQueryOptions({
+	const query = useQuery({
+		...getReadLogQueryOptions({
 			...params,
 			logFilters,
 			replicated,
 			contextTimestamp,
-			// Poll only when live and NOT streaming: the SSE tail carries live updates itself.
-			isAutoRefreshEnabled: live && !contextTimestamp && !useSSE,
+			// The SSE tail carries live updates itself, so it is polled beside only for a caller that asks.
+			isAutoRefreshEnabled: live && !contextTimestamp && (!useSSE || pollBesideStream),
 		}),
-	);
+		meta: { reportsOwnFailure },
+	});
 
 	// A new entity or filter set is a new subscription context — drop stale live entries and any
 	// fall-back. Deliberately NOT keyed on `live`: toggling Live off must keep the streamed tail
@@ -99,6 +120,11 @@ export function useInstanceLogs(
 	useEffect(() => {
 		dispatch({ kind: 'reset' });
 	}, [params.entityId, key]);
+
+	// A view with no Live switch to turn back on would list an ended stream's lines as the latest for good.
+	useEffect(() => {
+		if (pollBesideStream) { dispatch({ kind: 'superseded', read: query.data ?? [] }); }
+	}, [pollBesideStream, query.dataUpdatedAt]);
 
 	// Turning Live back on after a fall-back should re-attempt SSE — but without discarding the
 	// entries already on screen, so only the fall-back flag is cleared.
@@ -147,6 +173,8 @@ export function useInstanceLogs(
 				flush();
 				// The tail is over (clean end or error). Poll to keep catching new entries.
 				dispatch({ kind: 'fellBack' });
+				// A read already under way may predate the last lines, and would replace them with less.
+				if (pollBesideStream) { void query.refetch(); }
 			});
 
 		return () => {
@@ -187,5 +215,6 @@ export function useInstanceLogs(
 		refetch: () => query.refetch(),
 		transport,
 		error: query.error,
+		failed: query.errorUpdatedAt > query.dataUpdatedAt,
 	};
 }

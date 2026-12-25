@@ -225,5 +225,30 @@ export function useLogViewport({ incoming, queryKey, expandedKeys, reversed, nod
 		setAway(!atEdge(element, reversed));
 	}, [logs, displayedLogs, scope, reversed, expandedKeys, loading, jumpVersion]);
 
-	return { logs, displayedLogs, containerRef, away, onInspect, onScroll, onScrollIntent, onWheel, jumpToLatest };
+	// Reads are bounded, so any number of entries may lie between the latest read and one that has left it. The held
+	// entries are one earlier read: they join up with the latest while it still has the newest of them. Only an entry
+	// with a thread came from a log. Harper adds one without, new on every read, for each node that doesn't answer.
+	const skipsEntries = useMemo(() => {
+		if (logs === incoming) { return false; }
+		const joined = new Set(incoming.map(logKey));
+		const heldLogs = held?.scope === scope ? held.logs : [];
+		const newestHeld = heldLogs.find(entry => entry.thread);
+		if (newestHeld && joined.has(logKey(newestHeld))) {
+			for (const entry of heldLogs) { joined.add(logKey(entry)); }
+		}
+		return logs.some(entry => entry.thread && !joined.has(logKey(entry)));
+	}, [logs, incoming, held, scope]);
+
+	return {
+		logs,
+		displayedLogs,
+		containerRef,
+		away,
+		skipsEntries,
+		onInspect,
+		onScroll,
+		onScrollIntent,
+		onWheel,
+		jumpToLatest,
+	};
 }

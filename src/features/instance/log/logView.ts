@@ -3,6 +3,16 @@ import { LogFiltersFormSchema } from '@/integrations/api/instance/status/logFilt
 import { z } from 'zod';
 
 export type LogFilters = z.infer<typeof LogFiltersFormSchema>;
+/** `read_log` matches one level exactly, so "Warn" doesn't include errors. */
+export const LOG_LEVELS = [
+	{ value: 'undefined', label: 'All' },
+	{ value: 'notify', label: 'Notify' },
+	{ value: 'error', label: 'Error' },
+	{ value: 'warn', label: 'Warn' },
+	{ value: 'info', label: 'Info' },
+	{ value: 'debug', label: 'Debug' },
+	{ value: 'trace', label: 'Trace' },
+] as const satisfies { value: LogFilters['level']; label: string }[];
 export type TimeRange = '15' | '60' | '1440' | 'latest' | 'custom';
 export const DEFAULT_LOG_FILTERS: LogFilters = {
 	log_name: 'hdb.log',
