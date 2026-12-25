@@ -13,7 +13,7 @@ const gatesStructureUser = (version: string | undefined) => allowlistGatesEveryP
 
 /**
  * Whether every Harper this page may reach is known to check a role's operations list before `structure_user`.
- * `undefined` until the first read settles; a version nobody can read makes it false.
+ * `undefined` when not enabled and until the first read settles; a version nobody can read makes it false.
  */
 export function useAllowlistGatesStructureUser(enabled: boolean): boolean | undefined {
 	const instanceParams = useInstanceClientIdParams();
@@ -21,7 +21,7 @@ export function useAllowlistGatesStructureUser(enabled: boolean): boolean | unde
 	const isClusterPage = instanceParams.entityType === 'cluster';
 	const cluster = useQuery({
 		...getClusterInfoQueryOptions(enabled && isClusterPage && clusterId),
-		// Every menu that opens mounts another reader, so not the query's own two seconds.
+		// Every menu that opens mounts another reader.
 		staleTime: 60_000,
 	});
 	const registrationInfo = useQuery({
@@ -29,6 +29,9 @@ export function useAllowlistGatesStructureUser(enabled: boolean): boolean | unde
 		enabled: enabled && !isClusterPage,
 	});
 
+	if (!enabled) {
+		return undefined;
+	}
 	// `isFetched`, not `isPending`: refetching a failed read makes it pending again, which would hide what is shown.
 	if (isClusterPage) {
 		// The record, since a cluster's address answers `registration_info` for whichever member runs first.
