@@ -10,7 +10,7 @@ type Variables = Record<string, string>;
 
 /** WCAG AA for text under 24px, or under 18.66px bold. */
 const AA = 4.5;
-const SURFACES = ['bg-card', 'bg-background', 'bg-popover'];
+const SURFACES = [['bg-card'], ['bg-background'], ['bg-popover']];
 const NEUTRAL_TEXT = /^(muted-foreground|foreground|white|black)/;
 const srcDir = path.dirname(fileURLToPath(import.meta.url));
 const themes = readThemes();
@@ -47,7 +47,7 @@ describe('text contrast', () => {
 		expect(selectedRow).toContain('bg-');
 		const badges = sourceOf('MethodBadge.tsx').split("'").filter((classes) => isChip(classes, themes.light));
 		expect(badges).toHaveLength(5);
-		expect(badges.flatMap((classes) => failures(classes, 'MethodBadge', [`bg-background ${selectedRow}`]))).toEqual([]);
+		expect(badges.flatMap((classes) => failures(classes, 'MethodBadge', [['bg-background', selectedRow]]))).toEqual([]);
 	});
 
 	it.each(['default', 'secondary', 'warning', 'success', 'destructive', 'outline'] as const)(
@@ -59,7 +59,7 @@ describe('text contrast', () => {
 
 	it('--destructive clears AA as text, at every opacity it is used at', () => {
 		const used = new Set(
-			sources.flatMap(({ text }) => text.match(/(?<!disabled:)\btext-destructive\b(?!-)(?:\/\d+)?/g) ?? []),
+			sources.flatMap(({ text }) => text.match(/(?<!disabled:)(?:\bdark:)?\btext-destructive\b(?!-)(?:\/\d+)?/g) ?? []),
 		);
 		expect(used).toContain('text-destructive');
 		expect([...used].flatMap((classes) => failures(classes))).toEqual([]);
@@ -70,20 +70,22 @@ function failures(classes: string, label = classes, surfaces = SURFACES) {
 	return Object.entries(themes).flatMap(([theme, variables]) =>
 		surfaces.map((surface) => ({ surface, ratio: contrast(classes, variables, surface) }))
 			.filter(({ ratio }) => ratio < AA)
-			.map(({ surface, ratio }) => `${label}: ${ratio.toFixed(2)} on ${surface} in ${theme} mode (${classes})`)
+			.map(({ surface, ratio }) =>
+				`${label}: ${ratio.toFixed(2)} on ${surface.join(' ')} in ${theme} mode (${classes})`
+			)
 	);
 }
 
-/** `surface` lists the backgrounds behind the element, outermost first. */
-function contrast(classes: string, variables: Variables, surface: string) {
-	const page = surface.split(/\s+/).reduce((behind, name) => over(colorOf(name, 'bg-', variables), behind), [1, 1, 1]);
+/** `surface` holds the class strings behind the element, outermost first. */
+function contrast(classes: string, variables: Variables, surface: string[]) {
+	const page = surface.reduce((behind, layer) => over(pick(layer, 'bg-', variables), behind), [1, 1, 1]);
 	const fill = over(pick(classes, 'bg-', variables), page);
-	const [lighter, darker] = [luminance(over(pick(classes, 'text-', variables), fill)), luminance(fill)]
+	const text = pick(classes, 'text-', variables) ?? colorOf('text-foreground', 'text-', variables);
+	const [lighter, darker] = [luminance(over(text, fill)), luminance(fill)]
 		.sort((a, b) => b - a);
 	return (lighter + 0.05) / (darker + 0.05);
 }
 
-/** Colored text on its own background, or any text on a `destructive` one. */
 function isChip(classes: string, variables: Variables) {
 	const [text, background] = [pick(classes, 'text-', variables), pick(classes, 'bg-', variables)];
 	return !!text && !!background && (!NEUTRAL_TEXT.test(text.name) || background.name === 'destructive');
@@ -93,7 +95,7 @@ function sourceOf(name: string) {
 	return sources.find(({ file }) => path.basename(file) === name)?.text ?? '';
 }
 
-/** The color a class string sets in a theme. Only `dark:` is a theme; hover and the like are other states. */
+/** Only `dark:` is a theme; hover and the like are other states. */
 function pick(classes: string, prefix: string, variables: Variables) {
 	const names = classes.split(/\s+/);
 	const colors = (start: string) => names.map((name) => colorOf(name, start, variables)).filter((color) => !!color);
