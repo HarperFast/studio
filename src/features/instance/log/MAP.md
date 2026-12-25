@@ -5,6 +5,7 @@
 - `LogsDataTable.tsx` → controlled expansion and compact occurrence identities, column visibility and resizing, timestamp order.
 - `components/LogDetails.tsx` → selectable full message and metadata; `components/LogTimestamp.tsx` formats local timestamps with a live relative age and exact UTC on hover.
 - `components/DownloadLogsMenu.tsx`, `lib/exportLogs.ts` → existing Text/JSON exports for the visible slice.
+- `components/ApplicationLogNote.tsx` → what the search for an application's name finds in the file shown, and the button that searches the other file.
 - `components/LogsFiltersForm.tsx` → server-side source, limit, severity and absolute-date controls.
 - `logView.ts` → time-range conversion, validated link targets, the bookmark fingerprint (`logFingerprint`), an application link's search (`applicationFilters`).
 - `test/logLinks.ts` → `buildLogLink`, the tests' bookmark builder; it uses `logFingerprint`, never a copy.

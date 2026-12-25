@@ -134,14 +134,22 @@ a name from the manifest. `parseLogApplication` takes the names Harper gives a p
 anywhere, case included. Checked on Harper 5.4.6 with an application and a plugin of its own:
 
 - **Found**: lines from the `logger` an application imports from `harper`, and from a plugin's `scope.logger`. Harper
-  tags both with the application's name (harper v5.4.6 `components/ApplicationScope.ts:35`,
-  `security/jsLoader.ts:1003`), a plugin's own name appearing nowhere. An error a request threw is found too when its
+  tags both with the application's name (harper v5.4.6 `components/ApplicationScope.ts:43`, `components/Scope.ts:145`), a
+  plugin's own name appearing nowhere. An error Harper logs itself, such as one a request threw, is found only when its
   stack trace holds the application's path.
 - **Missed**: lines from the global `logger`, which has no tag under the default module loader, and `console.log`, which
-  isn't written to `hdb.log` unless `logging.console` is on.
+  isn't written to a log unless `logging.console` is on. Then it has no tag or level either, so `read_log` returns it as
+  the end of the entry above it.
 - **Found by accident**: any other line holding the name, another application's included.
 
-The page says the first two while that search is the one shown. The parameter names the application rather than the
+**Harper can write these to two files, as on Fabric, where the page's own picker lists both.** Its own log is at `logging.path` and
+applications' at `logging.external.path`. Checked on 5.4.6 with `system.log` and `hdb.log`: `scope.logger` and the errors
+Harper logs itself are in `system.log`, both forms of `logger` and `console.log` in `hdb.log`. `read_log` reads one file, so
+where the page offers a choice of file, the link's search starts in `hdb.log` and `ApplicationLogNote` says what the file
+shown holds and has a button that searches the other. Local Studio offers no choice, so there the note takes both
+loggers to share a file, which is Harper's default. On a Harper set up with two it doesn't know better.
+
+The note is there while that search is the one shown. The parameter names the application rather than the
 text searched for, so it can become a tag filter once `read_log` has one, with the same links.
 
 The limit is 1,000, `read_log`'s own default. For the newest lines Harper reads only the last `(limit + 5) * 200` bytes

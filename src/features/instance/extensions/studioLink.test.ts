@@ -142,13 +142,33 @@ describe('who can open a link', () => {
 		}
 	});
 
-	it('a role that can read the table, or some table of the database', () => {
+	it('a role that can read the table, or do anything with some table of the database', () => {
 		expect(why({ page: 'databases' }, reader)).toBeUndefined();
 		expect(why({ page: 'databases', database: 'shop' }, reader)).toBeUndefined();
 		expect(why({ page: 'databases', database: 'shop', table: 'Rule' }, reader)).toBeUndefined();
 		expect(why({ page: 'databases', database: 'shop', table: 'Audit' }, reader))
 			.toBe("Your role can't read shop.Audit.");
-		expect(why({ page: 'databases', database: 'vault' }, reader)).toBe("Your role can't read any table in vault.");
+		expect(why({ page: 'databases', database: 'vault' }, reader)).toBe("Your role can't see any table in vault.");
+	});
+
+	it.each(['insert', 'update', 'delete'])(
+		"a role that can only %s, for the database's overview but not the table",
+		(action) => {
+			const writer: LocalRolePermission = {
+				super_user: false,
+				shop: { tables: { Rule: { ...grant(false), [action]: true } } },
+			};
+			expect(why({ page: 'databases', database: 'shop' }, writer)).toBeUndefined();
+			expect(why({ page: 'databases', database: 'shop', table: 'Rule' }, writer)).toBe(
+				"Your role can't read shop.Rule.",
+			);
+		},
+	);
+
+	it('a role that manages the tables of some databases, for those', () => {
+		const scoped: LocalRolePermission = { super_user: false, structure_user: ['shop'] };
+		expect(why({ page: 'databases', database: 'shop' }, scoped)).toBeUndefined();
+		expect(why({ page: 'databases', database: 'vault' }, scoped)).toBe("Your role can't see any table in vault.");
 	});
 
 	it('a role that manages tables, which may not have a grant on each', () => {
@@ -171,6 +191,19 @@ describe('who can open a link', () => {
 		expect(why({ page: 'databases' }, allowlisted)).toBe("Your role can't open Databases.");
 		expect(why({ page: 'databases' }, { ...reader, operations: ['describe_all'] } as LocalRolePermission))
 			.toBeUndefined();
+	});
+
+	it("a role that can describe only one table at a time, for a table's own view", () => {
+		const oneTable = { ...reader, operations: ['describe_table', 'search_by_value'] } as LocalRolePermission;
+		expect(why({ page: 'databases', database: 'shop', table: 'Rule' }, oneTable)).toBeUndefined();
+		expect(why({ page: 'databases', database: 'shop', table: 'Audit' }, oneTable))
+			.toBe("Your role can't read shop.Audit.");
+		expect(why({ page: 'databases', database: 'shop' }, oneTable)).toBe("Your role can't open Databases.");
+		expect(why({ page: 'databases' }, oneTable)).toBe("Your role can't open Databases.");
+		expect(why({ page: 'databases', database: 'shop', table: 'Rule' }, {
+			...reader,
+			operations: ['search_by_value'],
+		} as LocalRolePermission)).toBe("Your role can't open Databases.");
 	});
 
 	it('Logs, for a role allowed to read the log, once the version that decides it is known', () => {

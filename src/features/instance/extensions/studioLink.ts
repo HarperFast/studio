@@ -7,7 +7,7 @@ import {
 } from '@/hooks/checkOperationPermission';
 import { checkSchemaTablePermission } from '@/hooks/checkSchemaTablePermission';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
-import { getDatabasePermissionRecord } from '@/integrations/api/localRolePermission';
+import { getDatabasePermissionRecord, structureUserDdlScope } from '@/integrations/api/localRolePermission';
 
 /** What a `<Link>` takes: a route, never an address, with each name from the manifest as its own param. */
 export interface StudioLinkTarget {
@@ -68,8 +68,9 @@ function whyDatabasesBlocked(
 	{ database, table }: Extract<StudioLink, { page: 'databases' }>,
 	permission: LocalRolePermission | undefined,
 ): string | undefined {
-	// What the page lists its databases with.
-	if (!permission || (permission.super_user !== true && !checkAnyOperationAllowed(permission, ['describe_all']))) {
+	// The page lists its databases with `describe_all`, but a table's own view needs only one of the two.
+	const describes = table === undefined ? ['describe_all'] : ['describe_all', 'describe_table'];
+	if (!permission || (permission.super_user !== true && !checkAnyOperationAllowed(permission, describes))) {
 		return "Your role can't open Databases.";
 	}
 	if (database === undefined) {
@@ -80,10 +81,21 @@ function whyDatabasesBlocked(
 			? undefined
 			: `Your role can't read ${database}.${table}.`;
 	}
-	const readsAny = permission.super_user === true || permission.structure_user === true
+	return seesDatabase(permission, database) ? undefined : `Your role can't see any table in ${database}.`;
+}
+
+/**
+ * Whether `describe_all` gives this role the database, which is all its overview needs: a structure user's, or one
+ * where any table grants anything (harper v5.4.6 `security/permissionsTranslator.ts`).
+ */
+function seesDatabase(permission: LocalRolePermission, database: string): boolean {
+	const structureScope = structureUserDdlScope(permission);
+	return permission.super_user === true || structureScope === true
+		|| (structureScope !== false && structureScope.includes(database))
 		|| Object.values(getDatabasePermissionRecord(permission, database, false)?.tables ?? {})
-			.some((grant) => grant?.read === true);
-	return readsAny ? undefined : `Your role can't read any table in ${database}.`;
+			.some((grant) =>
+				grant?.read === true || grant?.insert === true || grant?.update === true || grant?.delete === true
+			);
 }
 
 function linkTarget(

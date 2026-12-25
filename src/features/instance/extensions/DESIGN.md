@@ -307,10 +307,11 @@ component in another repo is written against these names, so they don't change.
   and `..` are refused all the same.
 
   A link goes nowhere Studio would refuse the viewer: `resolveStudioLink` judges the role with the check the
-  page itself uses (`checkInstanceManageAllowed` for Roles and Secrets, `read_log` for Logs, `describe_all`
-  and a read grant for Databases). For a role it refuses, a section or action is a disabled button saying
-  why, and a column plain text, since the value still belongs to the table. It doesn't check that a database or table exists: Databases handles a missing one, as for an old bookmark. A tab that
-  `studio.navigation` hides still opens.
+  page itself uses: `checkInstanceManageAllowed` for Roles and Secrets, `read_log` for Logs, and for Databases
+  `describe_all` with anything granted in the database, or for a table its read grant and either describe
+  operation. For a role it refuses, a section or action is a disabled button saying why, and a column plain text,
+  since the value still belongs to the table. It doesn't check that a database or table exists: Databases handles a
+  missing one, as for an old bookmark. A tab that `studio.navigation` hides still opens.
 
   A link it can't read is never dropped in silence: a section becomes a placeholder, an action a disabled
   button with the reason, and a table is marked "Links unavailable". An action with both a `request` and a

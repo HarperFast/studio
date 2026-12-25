@@ -405,8 +405,9 @@ export interface FormSection extends RequiresCapabilities {
  *   first database in place of one that doesn't exist, and the database's overview in place of a table.
  * - `logs`: the log lines that contain the name of the application the page belongs to. That is a text
  *   search, and by default Harper names the application only on lines written with the `logger` imported
- *   from `harper` or a plugin's `scope.logger`. The global `logger` doesn't add it, and `console.log` reaches
- *   the log only when `logging.console` is on.
+ *   from `harper` or a plugin's `scope.logger`. Those two can be in separate files, as on Fabric: the search
+ *   starts in the first one's, and the page offers the other. The global `logger` doesn't add the name, nor does
+ *   `console.log`, which reaches the log only when `logging.console` is on.
  * - `roles` and `secrets`: those Config pages, which only super users can open.
  *
  * Keys Studio doesn't know are ignored. `unsupported` is parser-produced, for a link it can't read.

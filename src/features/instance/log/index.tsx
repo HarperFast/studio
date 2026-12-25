@@ -19,6 +19,7 @@ import { useSearch } from '@tanstack/react-router';
 import { ChevronDownIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { ApplicationLogNote } from './components/ApplicationLogNote';
 import { DownloadLogsMenu } from './components/DownloadLogsMenu';
 import { LogsFiltersForm } from './components/LogsFiltersForm';
 import { logKey } from './hooks/mergeReadLogs';
@@ -29,6 +30,7 @@ import {
 	applicationFilters,
 	DEFAULT_LOG_FILTERS,
 	localDateTime,
+	LogFileName,
 	LogFilters,
 	logMatchesTarget,
 	parseLogApplication,
@@ -209,6 +211,12 @@ export function LogsExplorer({ params, search = '', application }: {
 		setTarget(undefined);
 		setExpandedKeys(new Set());
 	};
+	/** Changes only the file: `apply` would also apply, or drop, what is typed in the other fields. */
+	const searchLogFile = (log_name: LogFileName) => {
+		form.setValue('log_name', log_name);
+		setLogFilters(current => ({ ...current, log_name }));
+		setExpandedKeys(new Set());
+	};
 	const refresh = () => {
 		void refetch();
 	};
@@ -354,15 +362,12 @@ export function LogsExplorer({ params, search = '', application }: {
 				</p>
 			)}
 			{application && logFilters.filter === application && (
-				<p role="note" className="max-w-4xl text-sm text-muted-foreground">
-					Showing lines that contain “{application}”. Harper adds the application's name to lines written with the{' '}
-					<code>logger</code> imported from <code>harper</code> or a plugin's{' '}
-					<code>scope.logger</code>. Lines from the global <code>logger</code>{' '}
-					don't have it, so clear the search to find those. <code>console.log</code> writes here only when Harper's{' '}
-					<code>logging.console</code> setting is on.
-					{!logFilters.from && !logFilters.until
-						&& ' Only the newest part of the log is searched: choose “Custom range” to look further back.'}
-				</p>
+				<ApplicationLogNote
+					application={application}
+					logName={showLogName ? logFilters.log_name ?? 'hdb.log' : undefined}
+					isNewestOnly={!logFilters.from && !logFilters.until}
+					onLogNameChange={searchLogFile}
+				/>
 			)}
 			<div className="flex flex-col gap-3 md:flex-row">
 				{isFiltersOpen && (

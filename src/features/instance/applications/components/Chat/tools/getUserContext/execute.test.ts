@@ -15,6 +15,7 @@ afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
 	clearSessionStorage();
+	location.hash = '';
 });
 
 describe('getUserContext', () => {
@@ -31,5 +32,21 @@ describe('getUserContext', () => {
 		const context = await execute(params);
 
 		expect(context).toMatchObject({ data: { openedPath: 'app/resources.js' } });
+	});
+
+	it.each([
+		['#/org/clu/logs?application=shop-admin', 'viewing the logs'],
+		['#/org/clu/status?range=1h', 'viewing the status graphs'],
+		['#/org/clu/apis?tag=shop', 'viewing the APIs'],
+		['#/org/clu/operations?name=read_log', 'sending raw requests from the operations API console'],
+		['#/org/clu/ext/shop-admin.links?from=/databases/config/', 'editing application files'],
+	])('goes by the page, not what follows its address, with a file open since: %s', async (hash, description) => {
+		const { result } = renderHook(() =>
+			useSessionStorage('FileFocused/instance-1' as 'FileFocused/{entityId}', undefined as string | undefined)
+		);
+		act(() => result.current[1]('app/resources.js'));
+		location.hash = hash;
+
+		expect(await execute(params)).toMatchObject({ description });
 	});
 });

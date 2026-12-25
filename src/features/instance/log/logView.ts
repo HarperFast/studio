@@ -3,6 +3,7 @@ import { LogFiltersFormSchema } from '@/integrations/api/instance/status/logFilt
 import { z } from 'zod';
 
 export type LogFilters = z.infer<typeof LogFiltersFormSchema>;
+export type LogFileName = NonNullable<LogFilters['log_name']>;
 export type TimeRange = '15' | '60' | '1440' | 'latest' | 'custom';
 export const DEFAULT_LOG_FILTERS: LogFilters = {
 	log_name: 'hdb.log',
