@@ -209,8 +209,6 @@ describe('MintStaffApiTokenForm', () => {
 		expect(errorHandler).not.toHaveBeenCalled();
 	});
 
-	// Central manager answers 404 for another owner's token when the caller lacks apiToken:create,
-	// so a 404 here is an unconfirmed clean-up, never proof the token is gone.
 	it('says an unseen token is still live when its revoke is tried offline, with nothing for RUM', async () => {
 		const mint = pendingMint();
 		const { unmount } = renderForm();
@@ -227,6 +225,8 @@ describe('MintStaffApiTokenForm', () => {
 		vi.restoreAllMocks();
 	});
 
+	// Central manager answers 404 for another owner's token when the caller lacks apiToken:create,
+	// so a 404 here is an unconfirmed clean-up, never proof the token is gone.
 	it('reports an unconfirmed clean-up, naming the token and owner, when the revoke answers 404', async () => {
 		const mint = pendingMint();
 		const { unmount } = renderForm();
