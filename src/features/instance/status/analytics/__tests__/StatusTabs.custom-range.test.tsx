@@ -249,7 +249,6 @@ describe('picking a custom range', () => {
 });
 
 describe('dragging across a Status chart', () => {
-	/** From a third to two thirds of the way across. */
 	async function dragMiddleThird() {
 		await settle(100);
 		const surface = screen.getByTestId('chart-zoom-surface');
@@ -266,6 +265,7 @@ describe('dragging across a Status chart', () => {
 		expect(lastSearch()).toMatchObject({ tab: 'health', range: 'custom', refresh: 30_000, bucket: 0 });
 		expect(Math.abs(lastSearch().start - (NOW - 4 * HOUR))).toBeLessThanOrEqual(2 * 60_000);
 		expect(Math.abs(lastSearch().end - (NOW - 2 * HOUR))).toBeLessThanOrEqual(2 * 60_000);
+		expect(router.navigate.mock.lastCall?.[0]).not.toHaveProperty('replace');
 	});
 
 	it('goes back to the preset after zooming in twice', async () => {

@@ -36,12 +36,14 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const onPage = (chart: ReactNode) => (
+	<AnalyticsProvider value={makeContextValue({ timeRange: { startTime: WINDOW[0], endTime: WINDOW[1] } })}>
+		<ChartZoomProvider zoomTo={zoomTo}>{chart}</ChartZoomProvider>
+	</AnalyticsProvider>
+);
+
 async function draw(chart: ReactNode) {
-	render(
-		<AnalyticsProvider value={makeContextValue({ timeRange: { startTime: WINDOW[0], endTime: WINDOW[1] } })}>
-			<ChartZoomProvider zoomTo={zoomTo}>{chart}</ChartZoomProvider>
-		</AnalyticsProvider>,
-	);
+	render(onPage(chart));
 	return await screen.findByTestId('chart-zoom-surface');
 }
 
@@ -153,6 +155,46 @@ describe('dragging across a chart', () => {
 	it('takes a press that barely moves for a click', async () => {
 		pointer(await draw(lineChart)).drag(45, 45.5);
 		expect(zoomTo).not.toHaveBeenCalled();
+	});
+
+	it('follows only the pointer that began the drag', async () => {
+		const surface = await draw(lineChart);
+		const mouse = pointer(surface);
+		const finger = pointer(surface, { pointerId: 2, pointerType: 'touch' });
+		mouse.down(45);
+		finger.move(120);
+		expect(selection()).toBeNull();
+		finger.up(120);
+		fireEvent.lostPointerCapture(surface, { pointerId: 2 });
+		expect(zoomTo).not.toHaveBeenCalled();
+		mouse.up(90);
+		expectZoomedTo(45, 90);
+	});
+
+	describe('when a refresh moves the chart on by half an hour mid-drag', () => {
+		async function dragAcrossRefresh(releaseAt: number) {
+			const { rerender } = render(onPage(lineChart));
+			const mouse = pointer(await screen.findByTestId('chart-zoom-surface'));
+			mouse.down(45);
+			rerender(onPage(<LineChart data={data} xDomain={[at(30), at(210)]} hideLegend />));
+			mouse.move(releaseAt);
+			const marked = selection() !== null;
+			mouse.up(releaseAt);
+			return marked;
+		}
+
+		it('zooms from the moment the drag began at', async () => {
+			expect(await dragAcrossRefresh(90)).toBe(true);
+			expectZoomedTo(45, 120);
+		});
+
+		it.each([['where it was pressed', 45], ['where its start has moved to', 15]])(
+			'takes a release %s for a click',
+			async (_name, minutes) => {
+				expect(await dragAcrossRefresh(minutes)).toBe(false);
+				expect(zoomTo).not.toHaveBeenCalled();
+			},
+		);
 	});
 
 	it('gives up when the pointer is taken away', async () => {

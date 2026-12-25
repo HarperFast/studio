@@ -26,6 +26,11 @@ describe('zoomRange', () => {
 		expect(zoomRange(live[0], live[1], live)).toEqual({ startTime: at(1), endTime: at(60) });
 	});
 
+	it('keeps the minimum when the chart starts, or has moved, past the start of the drag', () => {
+		expect(zoomRange(at(0.4), at(0.8), [at(0.3), at(60.7)])).toEqual({ startTime: at(1), endTime: at(6) });
+		expect(zoomRange(at(0.5), at(5), [at(5), at(20)])).toEqual({ startTime: at(5), endTime: at(10) });
+	});
+
 	it('returns the whole of a chart that is already shorter than the minimum', () => {
 		const short = [at(0), at(3)] as const;
 		expect(at(3) - at(0)).toBeLessThan(MIN_ZOOM_MS);

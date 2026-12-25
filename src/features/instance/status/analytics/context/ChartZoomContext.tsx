@@ -5,7 +5,6 @@ type ZoomTo = (range: CustomRange) => void;
 
 const ChartZoomContext = createContext<ZoomTo | null>(null);
 
-/** Narrows the page's time range to what was selected on one of its charts. */
 export function ChartZoomProvider({ zoomTo, children }: { zoomTo: ZoomTo; children: ReactNode }) {
 	return <ChartZoomContext.Provider value={zoomTo}>{children}</ChartZoomContext.Provider>;
 }
@@ -15,8 +14,7 @@ export function useChartZoom(): ZoomTo | null {
 	return useContext(ChartZoomContext);
 }
 
-/** Around a chart in a dialog: zooming closes it, which brings the page's new range and the way back to
- *  the old one into view. */
+/** For a chart in a dialog, which would cover the page's new range and the way back to the old one. */
 export function CloseOnChartZoom({ close, children }: { close: () => void; children: ReactNode }) {
 	const zoomTo = useChartZoom();
 	const closeAndZoom = zoomTo && ((range: CustomRange) => {

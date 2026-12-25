@@ -11,8 +11,9 @@ const STORAGE_KEY = 'studio:analytics:onboarding-dismissed:v3';
 
 /** First-visit hint explaining the chart interactions that aren't visually
  *  discoverable: drag across a chart to narrow the time range, click a
- *  legend entry to solo a node, ⌘/Ctrl-click to multi-select, click a storage bar segment to pin its table's trend, and
- *  click a replication-heatmap cell to open that node pair's trend.
+ *  legend entry to solo a node, ⌘/Ctrl-click to multi-select, click a
+ *  storage bar segment to pin its table's trend, and click a
+ *  replication-heatmap cell to open that node pair's trend.
  *  Dismissal is persisted to localStorage so it doesn't reappear. */
 export function AnalyticsOnboardingHint() {
 	const [dismissed, setDismissed] = useState<boolean | null>(null);
