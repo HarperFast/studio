@@ -37,6 +37,7 @@ Ported from the analytics-viz project. Key directories under `src/features/insta
 
 - `pipeline/` — declarative `MetricSpec` definitions per metric (`cpu-usage`, `bytes-sent`, `replication-latency`, `connections`, …) plus the runner (`pipeline.ts`) that buckets records by `(dimension, time, node)`, applies temporal/cross-node aggregators, and emits `SeriesData`. Derived metrics (`error-rate`, `request-rate`, `transaction-log-growth`, `mqtt-traffic-*`) live in `pipeline/derived/`.
 - `primitives/` — Recharts wrappers (`LineChart`, `StackedAreaChart`, `SmallMultiples`, `HeatmapMatrix`, `DimensionChipRow`, `DimensionCombobox`) plus the dispatcher `MetricRenderer`. Tooltip surfaces use the shared `tooltipStyle.ts` so every chart matches Studio's `--popover` surface.
+- `primitives/DragToZoom.tsx` — goes inside each time chart, in any order (it has its own z-index layer), and turns a drag into a custom range. The page's `ChartZoomProvider` supplies what a zoom does; without one, as on a component's page (`extensions/content/SectionsContent.tsx`), a chart has no drag. A chart in a dialog sits in `CloseOnChartZoom`, so zooming shows the page's new range.
 - `tabs/` — one file per tab. Most cards go through `MetricPanel`, which wraps `MetricRenderer` in a `<PanelErrorBoundary>` so a single broken spec can't tank the whole tab. Storage and Connections use bespoke panels.
 
 ## Styling

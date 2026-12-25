@@ -19,6 +19,20 @@ vi.mock('@tanstack/react-router', () => ({
 	useNavigate: () => router.navigate,
 }));
 
+// One real chart, without the legend that leaves Recharts no plot area under setup.ts's shim.
+vi.mock('../tabs/HealthTab', async () => {
+	const { useAnalyticsContext } = await import('../context/AnalyticsContext');
+	const { LineChart } = await import('../primitives/LineChart');
+	function OneChart() {
+		const { startTime, endTime } = useAnalyticsContext().timeRange;
+		const points = [{ x: startTime, y: 1 }, { x: endTime, y: 2 }];
+		return (
+			<LineChart data={{ series: [{ key: 's', label: 's', points }] }} xDomain={[startTime, endTime]} hideLegend />
+		);
+	}
+	return { HealthTab: OneChart };
+});
+
 import { DEFAULT_REFRESH_MS } from '../context/timePresets';
 import { StatusTabs } from '../StatusTabs';
 
@@ -231,5 +245,37 @@ describe('picking a custom range', () => {
 		fireEvent.click(screen.getByRole('option', { name: 'Custom…' }));
 		expect(Date.parse(screen.getByLabelText<HTMLInputElement>('Start (local time)').value)).toBe(TUESDAY.start);
 		expect(Date.parse(screen.getByLabelText<HTMLInputElement>('End (local time)').value)).toBe(TUESDAY.end);
+	});
+});
+
+describe('dragging across a Status chart', () => {
+	async function dragMiddleThird() {
+		await settle(100);
+		const surface = screen.getByTestId('chart-zoom-surface');
+		const width = Number(surface.getAttribute('width'));
+		const at = (share: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, clientX: width * share });
+		fireEvent.pointerDown(surface, at(1 / 3));
+		fireEvent.pointerMove(surface, at(2 / 3));
+		fireEvent.pointerUp(surface, at(2 / 3));
+	}
+
+	it('makes that stretch the custom range, keeping the tab and the paused refresh interval', async () => {
+		await mount({ tab: 'health', range: '6h', refresh: 30_000 });
+		await dragMiddleThird();
+		expect(lastSearch()).toMatchObject({ tab: 'health', range: 'custom', refresh: 30_000, bucket: 0 });
+		expect(Math.abs(lastSearch().start - (NOW - 4 * HOUR))).toBeLessThanOrEqual(2 * 60_000);
+		expect(Math.abs(lastSearch().end - (NOW - 2 * HOUR))).toBeLessThanOrEqual(2 * 60_000);
+		expect(router.navigate.mock.lastCall?.[0]).not.toHaveProperty('replace');
+	});
+
+	it('goes back to the preset after zooming in twice', async () => {
+		const { goTo } = await mount({ tab: 'health', range: '6h' });
+		await dragMiddleThird();
+		await goTo(lastSearch());
+		await dragMiddleThird();
+		await goTo(lastSearch());
+		expect(lastSearch().end - lastSearch().start).toBeLessThan(HOUR);
+		fireEvent.click(screen.getByRole('button', { name: 'Back to last 6 hours' }));
+		expect(lastSearch()).toMatchObject({ tab: 'health', range: '6h' });
 	});
 });

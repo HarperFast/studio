@@ -8,6 +8,7 @@ import { computeGrowthAnnotation, type RankBy, type TableSizeDerived } from '../
 import { getChartColors } from '../lib/theme';
 import { formatAxisTick } from '../lib/time';
 import { ChartTooltip, useTooltipGate } from '../primitives/ChartTooltip';
+import { DragToZoom } from '../primitives/DragToZoom';
 import type { TimeRange, ViewMode } from '../types/analytics';
 import { NodeLegend } from './NodeLegend';
 import { TableSizeChipRow } from './TableSizeChipRow';
@@ -184,6 +185,7 @@ export function TableSizeTrend({
 							domain={viewMode === 'per-node' ? [1, 'auto'] : ['auto', 'auto']}
 							allowDataOverflow
 						/>
+						<DragToZoom />
 						<Tooltip
 							// No enter/move easing: with syncId every synced chart
 							// animates on each mouse-move, making the tab visibly jerk.
