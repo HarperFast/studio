@@ -383,6 +383,28 @@ describe('what the log panel covers', () => {
 		expect(screen.queryByText('card service refused')).toBeNull();
 	});
 
+	it("doesn't lose the last error to a read that was under way when the stream ended", async () => {
+		let end: (error: Error) => void = () => {};
+		let answer: (response: { data: ReadLogItem[] }) => void = () => {};
+		state.stream.mockReturnValue(new Promise((_, reject) => end = reject));
+		state.post.mockResolvedValue({ data: [] });
+		renderPane();
+		toggle();
+		fireEvent.change(await screen.findByRole('combobox', { name: 'Level' }), { target: { value: 'error' } });
+		await screen.findByText(/The latest lines have nothing at the Error level/);
+		state.post.mockReturnValue(new Promise(resolve => answer = resolve));
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		act(() => state.stream.mock.lastCall![0].onEntry(line('out of memory', { level: 'error' })));
+		await screen.findByText('out of memory');
+
+		state.post.mockRejectedValue(new Error('restarting'));
+		await act(async () => end(new Error('connection closed')));
+		await act(async () => answer({ data: [] }));
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		expect(screen.getByText('Could not refresh the logs. The newest lines may be missing.')).toBeTruthy();
+		expect(screen.getByText('out of memory')).toBeTruthy();
+	});
+
 	it('shows the line the stream holds back when the one before it differs only in its indentation', async () => {
 		state.post.mockResolvedValue({ data: [line('}'), line('  }')] });
 		renderPane();

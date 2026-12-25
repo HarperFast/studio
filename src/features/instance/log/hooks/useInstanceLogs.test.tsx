@@ -40,6 +40,7 @@ it("keeps an ended stream's lines for a caller that doesn't read beside it, whos
 		{ wrapper },
 	);
 	await waitFor(() => expect(result.current).toMatchObject({ transport: 'polling', isLoading: false }));
+	expect(params.instanceClient.post).toHaveBeenCalledTimes(1);
 	await act(() => result.current.refetch());
 	await waitFor(() => expect(result.current.logs).toContainEqual(later));
 	expect(result.current.logs).toEqual([later, streamed]);

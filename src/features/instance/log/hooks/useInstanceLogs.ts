@@ -173,6 +173,8 @@ export function useInstanceLogs(
 				flush();
 				// The tail is over (clean end or error). Poll to keep catching new entries.
 				dispatch({ kind: 'fellBack' });
+				// A read already under way may predate the last lines, and would replace them with less.
+				if (pollBesideStream) { void query.refetch(); }
 			});
 
 		return () => {
