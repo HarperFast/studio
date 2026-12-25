@@ -10,7 +10,7 @@ function readDismissed(clusterId: string): string | null {
 	}
 }
 
-/** The last ended workflow whose notice was dismissed for this cluster, on any page, and how to dismiss another. */
+/** Stored per cluster, so a notice dismissed on the clusters list stays dismissed on the cluster's own pages. */
 export function useDismissedClusterWorkflow(
 	clusterId: string | undefined,
 ): [dismissedId: string | null, dismiss: (workflowId: string) => void] {

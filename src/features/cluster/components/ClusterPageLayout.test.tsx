@@ -17,7 +17,11 @@ vi.mock('@/components/SectionRail', () => ({
 		</ul>
 	),
 }));
-vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => <p>Restarting notice</p> }));
+vi.mock('@/features/restart/RestartingNotice', () => ({
+	RestartingNotice: ({ onlyWhenHeld }: { onlyWhenHeld?: boolean }) => (
+		<p>{onlyWhenHeld ? 'Held requests only' : 'Restarting notice'}</p>
+	),
+}));
 vi.mock(
 	'@/features/cluster/components/ClusterWorkflowNotice',
 	() => ({ ClusterWorkflowNotice: () => <p>Workflow notice</p> }),
@@ -79,9 +83,9 @@ describe(ClusterPageLayout, () => {
 		expect(await railFor({ status: 'FAILED' })).toHaveLength(7);
 	});
 
-	it('leaves a drained restart to the workflow notice, and any other restart to both', async () => {
+	it('leaves a drained restart to the workflow notice but for held requests, and any other restart to both', async () => {
 		await railFor({ status: 'RESTARTING', restartStrategy: 'drained', workflowId: 'wf-1' });
-		expect(screen.queryByText('Restarting notice')).toBeNull();
+		expect(screen.getByText('Held requests only')).toBeTruthy();
 		expect(screen.getByText('Workflow notice')).toBeTruthy();
 		cleanup();
 		await railFor({ status: 'RESTARTING', restartStrategy: 'rolling', workflowId: 'wf-1' });

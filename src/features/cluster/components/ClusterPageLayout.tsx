@@ -71,10 +71,13 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 					<SectionRail items={items} ariaLabel="Cluster sections" />
 				</aside>
 				<section className="md:col-span-9 lg:col-span-10 min-w-0">
-					{/* The workflow notice below says more about a drained restart. */}
-					{!(cluster?.workflowId && isDrainedRestart(cluster)) && (
-						<RestartingNotice entityId={clusterId} clusterId={clusterId} noun="cluster" className="mb-4" />
-					)}
+					<RestartingNotice
+						entityId={clusterId}
+						clusterId={clusterId}
+						noun="cluster"
+						onlyWhenHeld={!!cluster?.workflowId && isDrainedRestart(cluster)}
+						className="mb-4"
+					/>
 					{cluster && live && (
 						<ClusterWorkflowNotice clusterId={clusterId} workflowId={cluster.workflowId} className="mb-4" />
 					)}

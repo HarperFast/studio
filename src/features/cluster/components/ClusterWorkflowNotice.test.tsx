@@ -451,6 +451,52 @@ describe('ClusterWorkflowNotice', () => {
 			expect(await screen.findByText(/An organization administrator can restart the cluster again/)).toBeTruthy();
 		});
 
+		it('doesn’t offer another restart while the cluster is still held', async () => {
+			clusterAnswers('wf-1', { status: 'UNDONE' });
+			renderNotice();
+			expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
+			expect(screen.queryByText(/restart the cluster again/)).toBeNull();
+			expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+		});
+
+		it('says nothing about one another cluster finished before this page came to it', async () => {
+			clusterAnswers('wf-1', {});
+			const view = renderNotice();
+			await screen.findByText('Restart in progress');
+			mockedGet.mockImplementation(async (url: string) =>
+				url === '/Cluster/clu-2/workflow'
+					? { data: { ...stopped, ...restart, id: 'wf-old', status: 'SUCCEEDED' } }
+					: { data: { id: 'clu-2', workflowId: null, instances: [] } }
+			);
+			view.rerender(
+				<QueryClientProvider client={client}>
+					<ClusterWorkflowNotice clusterId="clu-2" workflowId={null} />
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(client.getQueryState(['cluster-workflow', 'clu-2', ''])?.status).toBe('success'));
+			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+			expect(view.container.textContent).toBe('');
+		});
+
+		it('tries again when the one read after it ended fails', async () => {
+			clusterAnswers('wf-1', {});
+			const view = renderNotice();
+			await screen.findByText('Restart in progress');
+			let failed = false;
+			clusterAnswers(null, { status: 'SUCCEEDED' });
+			const answer = mockedGet.getMockImplementation()!;
+			mockedGet.mockImplementation(async (url: string) => {
+				if (isCustomerRead(url) && !failed) {
+					failed = true;
+					throw new AxiosError('Request failed with status code 502');
+				}
+				return answer(url as never);
+			});
+			view.rerender(noticeTree(null));
+			expect(await screen.findByText('Restart finished', undefined, { timeout: 4_000 })).toBeTruthy();
+			expect(failed).toBe(true);
+		});
+
 		it('does not report an earlier one while the read of the one that just ended is out', async () => {
 			clusterAnswers('wf-1', {});
 			client = new QueryClient();

@@ -17,6 +17,7 @@ import { getHarperVersionsOptions } from '@/features/clusters/queries/getHarperV
 import { detectPartialUpgrade, PartialUpgrade } from '@/features/clusters/upsert/lib/detectPartialUpgrade';
 import { useStaffPermission } from '@/hooks/useAuth';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
+import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from '@tanstack/react-router';
@@ -54,7 +55,11 @@ export function ClusterWorkflowNotice(
 	const { data: latest, dataUpdatedAt: latestReadAt } = useQuery({
 		...latestClusterWorkflowQueryOptions(clusterId, workflowId),
 		enabled: !!clusterId && (!held || !canReadWorkflows),
+		// Nothing polls once it has ended, so one failed read would hide how it went.
+		retry: !held && retryUnlessRejected(),
 	});
+	const [watchedId, setWatchedId] = useState(workflowId);
+	if (workflowId && workflowId !== watchedId) { setWatchedId(workflowId); }
 	// A hold that just cleared brings back the read cached before it, which describes an earlier update.
 	const [wasHeld, setWasHeld] = useState(held);
 	const [releasedAt, setReleasedAt] = useState(0);
@@ -125,7 +130,7 @@ export function ClusterWorkflowNotice(
 			? describeDrainedRestart(latest, cluster)
 			: null;
 		// A finished one is news only to someone who watched it run.
-		if (latest && (restart?.state === 'unfinished' || (restart?.state === 'finished' && releasedAt > 0))) {
+		if (latest && (restart?.state === 'unfinished' || (restart?.state === 'finished' && latest.id === watchedId))) {
 			return (
 				<DrainedRestartNotice
 					view={restart}

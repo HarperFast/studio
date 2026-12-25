@@ -13,11 +13,11 @@ const ROLLING_CONTAINER_RESTART = {
 	instances: [{ id: 'ins-a', status: 'RUNNING' }, { id: 'ins-b', status: 'RESTARTING' }],
 };
 
-function renderNotice() {
+function renderNotice(props?: { onlyWhenHeld?: boolean }) {
 	// No clusterId, so the notice's status poll stays off and nothing reaches the network.
 	return render(
 		<QueryClientProvider client={new QueryClient()}>
-			<RestartingNotice entityId={CLUSTER_ID} noun="cluster" />
+			<RestartingNotice entityId={CLUSTER_ID} noun="cluster" {...props} />
 		</QueryClientProvider>,
 	);
 }
@@ -53,6 +53,16 @@ describe('RestartingNotice', () => {
 		syncRestartsFromCluster(ROLLING_CONTAINER_RESTART);
 		renderNotice();
 		expect(screen.getByRole('status').textContent).toContain('stays available');
+	});
+
+	it('beside a notice that reports the restart, speaks only when requests are held', () => {
+		syncRestartsFromCluster(ROLLING_CONTAINER_RESTART);
+		renderNotice({ onlyWhenHeld: true });
+		expect(screen.queryByRole('status')).toBeNull();
+		cleanup();
+		vi.spyOn(authStore, 'checkForFabricConnect').mockReturnValue(true);
+		renderNotice({ onlyWhenHeld: true });
+		expect(screen.getByRole('status').textContent).toContain('holding its requests to this cluster');
 	});
 
 	it('tells a proxied connection its requests are held, since the proxy refuses the cluster', () => {

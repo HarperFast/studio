@@ -352,15 +352,6 @@ which the host manager fills from `xfs_quota` in base-10 GB, the same unit as th
 ([`monitoringController.js#L607-L609`](https://github.com/HarperFast/host-manager/blob/393319c361dd1685bb8ae1b44ea7efbc4831afdc/src/controllers/monitoringController.js#L607-L609)).
 It is absent until the first report.
 
-## Update batch size mirrors central manager's admission cap
-
-A version update can roll several instances at a time (`batchSize`). Central manager admits 1 to half
-the cluster's RUNNING members, and only 1 on a sharded cluster, because its batches are slices of member order and a
-wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchSize.ts) copies that rule so the picker
-offers only values that should pass; central manager decides again when the update starts. **Change both together.**
-At 1 Studio sends no `batchSize` ([`batchSizeField`](updateBatchSize.ts)), so a central manager that predates the
-field, which strips it, runs the same update it was asked for.
-
 ## A drained restart: admission is mirrored, the outcome is the workflow's
 
 "Move traffic away first" sends `strategy: 'drained'`: central manager takes a batch of instances out of the load
@@ -378,6 +369,20 @@ balancer, waits for clients to stop resolving to it, restarts it and puts it bac
 - **A resting cluster doesn't say how it went.** It is `RUNNING` after a success and after a stop that left every
   instance up. Central manager keeps `restartStrategy: 'drained'` only on a cluster left without every instance running,
   so [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for that one and for a
-  restart its card saw running, by id. Every other card mounts no workflow query.
+  restart its card saw running. Every other card mounts no workflow query. "Restart finished" is only for someone who
+  watched that restart, by its id.
+- **Any ended one has put its instances back**, an `ABANDONED` one too: central manager's cleanup runs on every outcome,
+  and pauses the workflow rather than end it when it fails.
+- **A later restart replaces it.** Central manager runs Rolling and Parallel as workflows as well, so the cluster's last
+  workflow is then theirs and this one is no longer reported.
 - Rolling stays the recommended choice until the drained one has run on real clusters, and neither promises that no
   request is lost: a restart always drops the connections open on that instance.
+
+## Update batch size mirrors central manager's admission cap
+
+A version update can roll several instances at a time (`batchSize`). Central manager admits 1 to half
+the cluster's RUNNING members, and only 1 on a sharded cluster, because its batches are slices of member order and a
+wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchSize.ts) copies that rule so the picker
+offers only values that should pass; central manager decides again when the update starts. **Change both together.**
+At 1 Studio sends no `batchSize` ([`batchSizeField`](updateBatchSize.ts)), so a central manager that predates the
+field, which strips it, runs the same update it was asked for.

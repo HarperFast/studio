@@ -5,7 +5,6 @@ import { cn } from '@/lib/cn';
 import { CircleHelp } from 'lucide-react';
 import { useId } from 'react';
 
-/** How many instances an update or restart takes out together. Nothing to choose, so nothing shown, when only one fits. */
 export function InstancesAtATime({ value, max, onChange, className }: {
 	value: number;
 	max: number;

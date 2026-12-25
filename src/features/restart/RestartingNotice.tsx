@@ -17,10 +17,12 @@ const RESTART_POLL_MS = 5_000;
  * that render this notice don't otherwise poll the cluster at all.
  */
 export function RestartingNotice(
-	{ entityId, clusterId, noun, className }: {
+	{ entityId, clusterId, noun, onlyWhenHeld, className }: {
 		entityId?: string;
 		clusterId?: string;
 		noun: 'cluster' | 'instance';
+		/** For a page whose own notice reports the restart: held requests are all this has to add. */
+		onlyWhenHeld?: boolean;
 		className?: string;
 	},
 ) {
@@ -31,6 +33,7 @@ export function RestartingNotice(
 		return null;
 	}
 	const held = holdsRequests(state, { proxied: !!entityId && connectsThroughProxy(entityId) });
+	if (onlyWhenHeld && !held) { return null; }
 
 	return (
 		<div className={className}>

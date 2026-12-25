@@ -12,6 +12,7 @@ export function ClusterBatchSize({
 	form: UseFormReturn<UpsertClusterSchemaType>;
 	max: number;
 }) {
+	if (max <= 1) { return null; }
 	return (
 		<FormField
 			control={form.control}
