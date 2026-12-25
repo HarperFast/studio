@@ -14,7 +14,7 @@ import { AxiosError } from 'axios';
 /** The first tagged Harper with `get_analytics`; an older one answers 400, "Operation 'get_analytics' not found". */
 const GET_ANALYTICS_MIN_VERSION = '4.6.0-alpha.1';
 
-/** False for a version that is missing or doesn't parse: only a version known to be older says yes. */
+/** An unknown version isn't treated as old, because that would hide the charts from a Harper that has them. */
 export function predatesGetAnalytics(harperVersion: string | undefined): boolean {
 	return !!harperVersion
 		&& wasAReleasedBeforeB(harperVersion, GET_ANALYTICS_MIN_VERSION)

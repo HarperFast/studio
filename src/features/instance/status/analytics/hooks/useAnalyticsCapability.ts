@@ -20,8 +20,8 @@ export type AnalyticsProblem =
 	| { kind: 'maybe-off' };
 
 export interface AnalyticsCapability {
-	/** Whether `get_analytics` has answered, so the charts have something to draw. It answers with analytics off too,
-	 *  returning what was recorded before, so `problem` can be set beside it. */
+	/** Whether the charts may have something to draw. With analytics off they still can, from what was recorded
+	 *  before, so `problem` can be set beside it. */
 	supported: boolean;
 	problem?: AnalyticsProblem;
 	isLoading: boolean;
@@ -74,9 +74,7 @@ function describeProbeError(error: Error): AnalyticsProblem {
 	return status === 403 ? { kind: 'role-refused' } : { kind: 'check-failed', error };
 }
 
-/** Works out whether the chart tabs can draw anything, and if not, why.
- *
- *  A Harper too old for `get_analytics` is known from its version, so it is
+/** A Harper too old for `get_analytics` is known from its version, so it is
  *  never asked. Analytics turned off is known from the configuration, for a
  *  user who may read that: Harper answers `get_analytics` with an empty list
  *  then, the same as an instance that hasn't recorded anything yet.
@@ -91,13 +89,11 @@ function describeProbeError(error: Error): AnalyticsProblem {
 export function useAnalyticsCapability(
 	instanceParams: InstanceClientIdConfig & InstanceTypeConfig,
 ): AnalyticsCapability {
-	const { data: registration, isPending: versionPending, failureCount: versionFailures } = useQuery(
-		getRegistrationInfoQueryOptions(instanceParams),
-	);
-	const version = registration?.version;
+	const registration = useQuery(getRegistrationInfoQueryOptions(instanceParams));
+	const version = registration.data?.version;
 	const tooOld = predatesGetAnalytics(version);
 	// One failed read is enough to go on without a version: waiting out its retries would only delay the probe.
-	const awaitingVersion = versionPending && versionFailures === 0;
+	const awaitingVersion = registration.isPending && registration.failureCount === 0;
 	const canAsk = !awaitingVersion && !tooOld;
 
 	const permission = useInstanceAuth(instanceParams.entityId).user?.role?.permission;
@@ -154,6 +150,8 @@ export function useAnalyticsCapability(
 	const [lastFailure, setLastFailure] = useState<{ entityId: EntityIds; error: Error }>();
 	if (probe.error && probe.error !== lastFailure?.error) {
 		setLastFailure({ entityId: instanceParams.entityId, error: probe.error });
+	} else if (probe.isSuccess && lastFailure) {
+		setLastFailure(undefined);
 	}
 	// React Query drops the error of a query with no data as soon as it tries again, which would take the notice and
 	// its Retry button away until that attempt settles.
@@ -161,21 +159,27 @@ export function useAnalyticsCapability(
 	const probeError = probe.error ?? heldError;
 	const failure = probeError ? describeProbeError(probeError) : undefined;
 	const refused = !!failure && failure.kind !== 'check-failed';
+	const off = configuration.isSuccess ? configuration.data : undefined;
 
 	const describeProblem = (): AnalyticsProblem | undefined => {
 		if (tooOld && version) { return { kind: 'too-old', version }; }
 		if (refused) { return failure; }
-		if (configuration.isSuccess && configuration.data) { return { kind: 'off', ...configuration.data }; }
+		if (off) { return { kind: 'off', ...off }; }
 		if (failure) { return failure; }
 		return probe.data?.nothingRecorded && configUnreadable ? { kind: 'maybe-off' } : undefined;
 	};
 
+	// A failed probe doesn't stop the charts when analytics is off: they ask for other metrics over a longer range, and
+	// the older recordings are all there is to see.
+	const canDraw = probe.data !== undefined || (!!failure && !!off);
+
 	return {
-		supported: probe.data !== undefined && !tooOld && !refused,
+		supported: canDraw && !tooOld && !refused,
 		problem: describeProblem(),
 		isLoading: probe.isPending && !tooOld && !failure,
 		isFetching: probe.isFetching || configuration.isFetching,
 		retry: () => {
+			if (!registration.data) { void registration.refetch(); }
 			void probe.refetch();
 			if (canReadConfig) { void configuration.refetch(); }
 		},

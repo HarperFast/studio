@@ -29,8 +29,12 @@ export function readAnalyticsOff(
 	if (typeof analytics !== 'object' || analytics === null) {
 		return undefined;
 	}
-	const period = analytics.aggregatePeriod ?? undefined;
-	return period === undefined || (typeof period === 'number' && period <= 0) ? { aggregatePeriod: period } : undefined;
+	if (analytics.aggregatePeriod === undefined || analytics.aggregatePeriod === null) {
+		return { aggregatePeriod: undefined };
+	}
+	// Harper does arithmetic on the value, so a quoted "-1" works like the number.
+	const period = Number(analytics.aggregatePeriod);
+	return period <= 0 ? { aggregatePeriod: period } : undefined;
 }
 
 export function getConfigurationQueryOptions({ entityId, instanceClient }: InstanceClientIdConfig) {

@@ -205,6 +205,27 @@ describe('useAnalyticsCapability', () => {
 			expect(result.current.isLoading).toBe(true);
 		});
 
+		it('forgets a failure once a check succeeds, so it cannot come back when the cached answer has gone', async () => {
+			vi.useFakeTimers();
+			let answer: Answer = throws(refusal(401));
+			const { post } = harper({ get_analytics: (request) => answer(request) });
+			const { result, rerender } = mountInstance(post);
+			const wait = (ms: number) => act(async () => void await vi.advanceTimersByTimeAsync(ms));
+			await wait(1_000);
+			expect(result.current.problem).toEqual({ kind: 'sign-in-refused' });
+			answer = () => ROWS;
+			act(() => result.current.retry());
+			await wait(1_000);
+			expect(result.current.supported).toBe(true);
+			rerender('inst-Y');
+			await wait(31 * 60_000);
+			answer = () => new Promise(() => {});
+			rerender('inst-X');
+			await wait(1_000);
+			expect(result.current.isLoading).toBe(true);
+			expect(result.current.problem).toBeUndefined();
+		});
+
 		it('is still loading, rather than settled with nothing to say, while the browser is offline', async () => {
 			let answerVersion: (answer: unknown) => void = () => {};
 			const { post, asked } = harper({
@@ -245,6 +266,28 @@ describe('useAnalyticsCapability', () => {
 			expect(asked('get_analytics')).toBe(1);
 		});
 
+		it('is recognised on retry() after the first version read failed', async () => {
+			vi.useFakeTimers();
+			let down = true;
+			const { post } = harper({
+				registration_info: () => {
+					if (down) { throw refusal(503); }
+					return { version: '4.5.43' };
+				},
+				get_analytics: () => {
+					throw refusal(down ? 503 : 400);
+				},
+			});
+			const result = await settleWithRetries(post);
+			expect(result.current.problem).toMatchObject({ kind: 'check-failed' });
+			down = false;
+			await act(async () => {
+				result.current.retry();
+				await vi.advanceTimersByTimeAsync(20_000);
+			});
+			expect(result.current.problem).toEqual({ kind: 'too-old', version: '4.5.43' });
+		});
+
 		it('asks after one failed version read instead of waiting out its retries', async () => {
 			vi.useFakeTimers();
 			const { post, asked } = harper({ registration_info: throws(refusal(503)) });
@@ -267,17 +310,19 @@ describe('useAnalyticsCapability', () => {
 			expect(capability.supported).toBe(true);
 		});
 
-		it('is the reason given when the check fails as well', async () => {
+		it('is the reason given when the check fails as well, with the charts still left to try', async () => {
 			vi.useFakeTimers();
 			const { post } = harper({ ...off, get_analytics: throws(refusal(503)) });
 			const result = await settleWithRetries(post);
 			expect(result.current.problem).toEqual({ kind: 'off', aggregatePeriod: -1 });
-			expect(result.current.supported).toBe(false);
+			expect(result.current.supported).toBe(true);
 		});
 
 		it("does not hide that this role can't read analytics at all", async () => {
 			const { post } = harper({ ...off, get_analytics: throws(refusal(403)) });
-			expect((await settle(post)).problem).toEqual({ kind: 'role-refused' });
+			const capability = await settle(post);
+			expect(capability.problem).toEqual({ kind: 'role-refused' });
+			expect(capability.supported).toBe(false);
 		});
 
 		it('clears once the configuration is read again with it on', async () => {
