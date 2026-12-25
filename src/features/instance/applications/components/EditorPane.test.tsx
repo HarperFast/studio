@@ -320,7 +320,7 @@ describe('what the log panel covers', () => {
 		expect(screen.queryByText('from the first instance')).toBeNull();
 	});
 
-	it('drops the lines of a stream that ended once a later read answers, and not before', async () => {
+	it('drops the lines of a stream that ended once a read gets past them, and not before', async () => {
 		state.post.mockResolvedValue({ data: [] });
 		let end: (error: Error) => void = () => {};
 		state.stream.mockReturnValue(new Promise((_, reject) => end = reject));
@@ -336,8 +336,14 @@ describe('what the log panel covers', () => {
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(screen.getByText('last words before the restart')).toBeTruthy();
 
-		state.post.mockResolvedValue({ data: [line('back up', { timestamp: '2026-12-24T21:05:00.000Z' })] });
+		const earlier = line('one before', { timestamp: '2026-12-24T21:00:00.000Z' });
+		state.post.mockResolvedValue({ data: [earlier] });
 		await act(() => vi.advanceTimersByTimeAsync(15_000));
+		expect(await screen.findByText('one before')).toBeTruthy();
+		expect(screen.getByText('last words before the restart')).toBeTruthy();
+
+		state.post.mockResolvedValue({ data: [line('back up', { timestamp: '2026-12-24T21:05:00.000Z' }), earlier] });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(await screen.findByText('back up')).toBeTruthy();
 		expect(screen.queryByText('last words before the restart')).toBeNull();
 	});

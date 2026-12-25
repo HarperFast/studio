@@ -123,7 +123,7 @@ export function useInstanceLogs(
 
 	// A view with no Live switch to turn back on would list an ended stream's lines as the latest for good.
 	useEffect(() => {
-		if (pollBesideStream) { dispatch({ kind: 'superseded' }); }
+		if (pollBesideStream) { dispatch({ kind: 'superseded', read: query.data ?? [] }); }
 	}, [pollBesideStream, query.dataUpdatedAt]);
 
 	// Turning Live back on after a fall-back should re-attempt SSE — but without discarding the

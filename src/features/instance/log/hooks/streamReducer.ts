@@ -11,9 +11,12 @@ export type StreamAction =
 	| { kind: 'retry' }
 	| { kind: 'append'; entries: ReadLogItem[]; cap: number }
 	| { kind: 'fellBack' }
-	| { kind: 'superseded' };
+	| { kind: 'superseded'; read: ReadLogItem[] };
 
 export const INITIAL_STREAM_STATE: StreamState = { entries: [], fellBack: false };
+
+const newestIn = (entries: ReadLogItem[]) =>
+	entries.reduce((newest, { timestamp }) => (timestamp > newest ? timestamp : newest), '');
 
 /**
  * Accumulator for the live SSE tail, driven by the hook via `useReducer`. Kept as a pure
@@ -41,7 +44,10 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
 		case 'fellBack':
 			return { ...state, fellBack: true };
 		case 'superseded':
-			// A read has answered since the tail ended, so whatever lies between the two is unknown.
-			return state.fellBack && state.entries.length ? { ...state, entries: [] } : state;
+			// Once a read is past an ended tail, whatever lies between the two is unknown. A read that isn't, because it
+			// started earlier or trails the log, would take away lines that it doesn't have.
+			return state.fellBack && state.entries.length && newestIn(action.read) >= newestIn(state.entries)
+				? { ...state, entries: [] }
+				: state;
 	}
 }

@@ -185,6 +185,8 @@ test('a very short window keeps the editor, and the way to close the panel', asy
 	const { panel } = await openResourcesFile(page, () => [line('order 1182 took 2.4 s', 'node-a')]);
 	await toggle(page).click();
 	await page.setViewportSize({ width: 1000, height: 240 });
+	// The page handles a resize a moment after the call returns.
+	await expect.poll(async () => (await panel.boundingBox())!.height).toBeLessThan(60);
 	const navigation = (await page.locator('.studio-subnav').boundingBox())!;
 	const editor = (await page.locator('.applications-content').boundingBox())!;
 	const close = (await panel.getByRole('button', { name: 'Close logs' }).boundingBox())!;
@@ -196,7 +198,7 @@ test('a very short window keeps the editor, and the way to close the panel', asy
 	await toggle(page).click({ timeout: 3000 });
 	await expect(panel).toBeVisible();
 	await page.setViewportSize({ width: 1000, height: 900 });
-	expect((await panel.boundingBox())!.height).toBe(280);
+	await expect.poll(async () => (await panel.boundingBox())!.height).toBe(280);
 });
 
 test('the missing-lines notice stays off the newest line, oldest first', async ({ page }) => {
