@@ -132,7 +132,7 @@ function withParsedAnswer(error: unknown): unknown {
 			const answer: unknown = JSON.parse(error.response.data);
 			const { title, error: reason, message } = Object(answer);
 			// `describeError` can read these. Anything else says more as the text it came as.
-			if (typeof answer === 'string' || title || reason || message) {
+			if (typeof answer === 'string' || (title && typeof title === 'string') || reason || message) {
 				error.response.data = answer;
 			}
 		} catch {

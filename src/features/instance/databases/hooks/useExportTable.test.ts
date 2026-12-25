@@ -302,7 +302,7 @@ describe('the activity an export lists', () => {
 		expect(result.current.isExporting).toBe(false);
 	});
 
-	it.each(['503', 'null', '["busy"]', '{"reason":"busy"}'])(
+	it.each(['503', 'null', '["busy"]', '{"reason":"busy"}', '{"title":{"code":"BUSY"}}'])(
 		'keeps a refusal whose body is %s as it came',
 		async (data) => {
 			vi.spyOn(console, 'error').mockImplementation(() => undefined);

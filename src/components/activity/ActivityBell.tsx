@@ -25,11 +25,9 @@ export function ActivityRunningMark({ running }: { running: number }) {
 
 export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) {
 	const activities = useActivities();
-	const { needsAttention: count } = useActivitySummary();
-	// All that need attention, or the card's Details could open a list without that result.
-	const shown = [...activities]
-		.sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)))
-		.slice(0, Math.max(SHOWN_IN_BELL, count));
+	const { running, needsAttention: count } = useActivitySummary();
+	// The card's Details and Hide both send people here, so neither a result that needs attention nor running work is cut.
+	const shown = [...activities].sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(SHOWN_IN_BELL, count + running));
 	return (
 		<>
 			<OpenList activities={shown} onNavigate={onNavigate} />
@@ -45,6 +43,10 @@ export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) 
 			{activities.length > 0 && <div className="border-t border-border" />}
 		</>
 	);
+}
+
+function rank(activity: Activity): number {
+	return needsAttention(activity) ? 0 : activity.state === 'running' ? 1 : 2;
 }
 
 /** Whoever opened it has seen the results in it, so the card doesn't bring those out again. */

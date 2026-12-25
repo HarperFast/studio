@@ -135,6 +135,19 @@ describe('NotificationBell', () => {
 		expect(screen.getByRole('button', { name: 'Hide: done 6' })).toBeTruthy();
 	});
 
+	it('keeps running work and its Cancel in the list, however much is newer', () => {
+		startActivity({ title: 'Restarting Production', onCancel: () => {} });
+		for (let i = 1; i <= 6; i++) {
+			startActivity({ title: `failed ${i}` }).fail();
+			startActivity({ title: `done ${i}` }).succeed();
+		}
+		renderBell();
+		openMenu();
+		const rows = within(screen.getByRole('group', { name: 'Activity' })).getAllByRole('listitem');
+		expect(rows).toHaveLength(7);
+		expect(within(rows[6]).getByRole('button', { name: 'Cancel: Restarting Production' })).toBeTruthy();
+	});
+
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {
 		renderBell();
 		// 3 fixtures, but the expired notice is filtered out by the real active-window check → 2 unread.

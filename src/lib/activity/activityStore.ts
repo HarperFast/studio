@@ -19,11 +19,9 @@ export interface Activity {
 	readonly cancel?: 'offered' | 'requested';
 	readonly startedAt: number;
 	readonly endedAt?: number;
-	/** The route path it was started from, or the one its result is on. */
 	readonly page: string;
-	/** It only reads, so stopping halfway leaves nothing to check. */
 	readonly readOnly?: true;
-	/** Put away in the bell, so its card leaves this out. Ending clears it. */
+	/** Ending clears it, so that the result comes out. */
 	readonly tucked?: true;
 }
 
