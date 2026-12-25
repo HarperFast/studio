@@ -1,5 +1,6 @@
 import { EntityIds } from '@/features/auth/store/authStore';
 import {
+	checkAnyOperationAllowed,
 	checkImportDataOperationsAllowed,
 	checkImportMethodAllowed,
 	checkImportSourceAllowed,
@@ -13,6 +14,7 @@ import {
 	checkSchemaTablePermission,
 	checkTablePutPermission,
 } from '@/hooks/checkSchemaTablePermission';
+import { useAllowlistGatesStructureUser } from '@/hooks/useAllowlistGatesStructureUser';
 import { hasStaffPermission, useCloudAuth, useInstanceAuth } from '@/hooks/useAuth';
 import {
 	LocalLegacyRolePermissionTable,
@@ -302,18 +304,22 @@ export function useInstanceConfigurationReadPermission(entityId?: EntityIds): bo
 	return checkSuperUserOperationAllowed(user?.role?.permission, 'get_configuration');
 }
 
-export function useInstanceBrowseManagePermission(entityId?: EntityIds): boolean {
+/**
+ * Whether to offer a super user or structure user a Databases action. Harper 5.3 on refuses a structure user what
+ * their operations list leaves out, and earlier versions allow it, so it is hidden only where the refusal is certain.
+ * False until the user and the first read of a version that decides it have settled, so an action may appear late; only
+ * learning that every member now refuses it takes one away. Pass `false` where the action has no place on the page.
+ */
+export function useInstanceBrowseManagePermission(
+	operation: 'create_table' | 'drop_table' | 'drop_database' | 'cleanup_orphan_blobs' | false,
+): boolean {
 	const { clusterId, instanceId }: { instanceId?: string; clusterId?: string } = useParams({ strict: false });
-	const { user } = useInstanceAuth(entityId ?? instanceId ?? clusterId);
-	const permission = user?.role?.permission;
-	if (!permission) {
-		// If we don't yet have record of their permission, deny access.
-		// (We're probably still loading the user.)
-		return false;
-	}
-	// Not gated on `operations` either, though only pre-5.3 clears a structure user's DDL ahead of the list:
-	// this hook cannot see the version, and gating here would hide DDL that works on 5.2 (HarperFast/studio#1894).
-	return permission.super_user === true || permission.structure_user === true;
+	const { user } = useInstanceAuth(instanceId ?? clusterId);
+	const permission = operation ? user?.role?.permission : undefined;
+	const isStructureUser = permission?.super_user !== true && permission?.structure_user === true;
+	const isUnlisted = isStructureUser && operation !== false && !checkAnyOperationAllowed(permission, [operation]);
+	const refusesUnlisted = useAllowlistGatesStructureUser(isUnlisted);
+	return permission?.super_user === true || (isStructureUser && (!isUnlisted || refusesUnlisted === false));
 }
 
 export function useInstanceSchemaTablePermission(

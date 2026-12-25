@@ -26,11 +26,11 @@ export function DatabasesTree({ instanceDatabaseMap }: { instanceDatabaseMap?: I
 		tableName?: string;
 	} = useParams({ strict: false });
 	const navigate = useNavigate();
-	const canManage = useInstanceBrowseManagePermission();
+	const canCreateTable = useInstanceBrowseManagePermission('create_table');
 
 	const { items, rootId } = useMemo(
-		() => buildItems(instanceDatabaseMap, { canManage }),
-		[instanceDatabaseMap, canManage],
+		() => buildItems(instanceDatabaseMap, { canManage: canCreateTable }),
+		[instanceDatabaseMap, canCreateTable],
 	);
 	const { focusedItem, setFocusedItem, expandedItems, setExpandedItems, selectedItems } = useDatabaseTreeViewState(
 		params,

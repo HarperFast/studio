@@ -31,7 +31,6 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 	instanceDatabaseMap?: InstanceDatabaseMap;
 }) {
 	const { clusterId, instanceId }: { clusterId?: string; instanceId?: string } = useParams({ strict: false });
-	const canManage = useInstanceBrowseManagePermission();
 	const canInsert = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'insert');
 	const canImport = useInstanceImportDataPermission(instanceId ?? clusterId, databaseName, tableName);
 	const readDenied = useInstanceSchemaTableReadDenied(instanceId ?? clusterId, databaseName, tableName);
@@ -41,6 +40,7 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 	const databaseTables = describedDatabase(instanceDatabaseMap, databaseName);
 	const isLastTable = describedTableNames(instanceDatabaseMap, databaseName).length <= 1;
 	const instanceTable = describedTable(instanceDatabaseMap, databaseName, tableName);
+	const canDropTable = useInstanceBrowseManagePermission(!!instanceTable && !isLastTable && 'drop_table');
 	const primaryKey = browsePrimaryKey(instanceTable);
 	// Same withdrawal as the table view's toolbar: rows added here couldn't be listed there.
 	const hasKnownPrimaryKey = !!primaryKey;
@@ -84,7 +84,7 @@ export function TableContextMenuItems({ databaseName, tableName, instanceDatabas
 					<SchemaFileLink links={schemaFileLinks} schemaFile={schemaFile} />
 				</ContextMenuItem>
 			))}
-			{canManage && instanceTable && !isLastTable && (
+			{canDropTable && (
 				<>
 					<ContextMenuSeparator />
 					<ContextMenuItem

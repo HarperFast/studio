@@ -26,7 +26,7 @@ import type { TableRowSelection } from './TableView';
 // The dropdown's own permission gate is the thing under test; every other permission hook just
 // needs a fixed answer so the toolbar around it renders without pulling in the auth store/router.
 const permissionState = vi.hoisted(() => ({
-	canManageBrowseInstance: true,
+	refusedOperations: [] as string[],
 	canImportFromFile: true,
 	allowedSources: ['csv-data', 'csv-url', 'json-records'] as string[],
 	canDeleteRecords: true,
@@ -75,7 +75,8 @@ vi.mock('@/hooks/useInstanceOperationPermission', () => ({
 }));
 vi.mock('@/hooks/usePermissions', () => ({
 	useInstanceSchemaTableReadDenied: () => permissionState.readDenied,
-	useInstanceBrowseManagePermission: () => permissionState.canManageBrowseInstance,
+	useInstanceBrowseManagePermission: (operation: string | false) =>
+		operation !== false && !permissionState.refusedOperations.includes(operation),
 	useInstanceImportDataPermission: () => true,
 	useInstanceImportCapabilities: () => ({
 		methods: { sample: true, file: permissionState.canImportFromFile, url: true },
@@ -215,7 +216,7 @@ beforeAll(() => {
 
 afterEach(() => {
 	cleanup();
-	permissionState.canManageBrowseInstance = true;
+	permissionState.refusedOperations = [];
 	permissionState.canImportFromFile = true;
 	permissionState.allowedSources = ['csv-data', 'csv-url', 'json-records'];
 	permissionState.canDeleteRecords = true;
@@ -344,16 +345,34 @@ describe('DatabaseTableView table options menu', () => {
 		expect(dropDatabaseItem()).not.toBeNull();
 	});
 
-	it('offers neither drop entry to a role that cannot manage', () => {
-		permissionState.canManageBrowseInstance = false;
+	it('offers neither drop entry to a role that can drop neither, and no separator over nothing', () => {
+		permissionState.refusedOperations = ['drop_table', 'drop_database'];
 		renderView({ instanceDatabaseMap: { data: { dog: {}, cat: {} } } as never });
-
 		openTableOptions();
+		const separators = screen.queryAllByRole('separator').length;
 
 		expect(dropTableItem()).toBeNull();
 		expect(dropDatabaseItem()).toBeNull();
 		expect(exportCsvItem()).not.toBeNull();
+
+		cleanup();
+		permissionState.refusedOperations = [];
+		renderView({ instanceDatabaseMap: { data: { dog: {}, cat: {} } } as never });
+		openTableOptions();
+		expect(screen.queryAllByRole('separator')).toHaveLength(separators + 1);
 	});
+
+	it.each([['drop_table', false, true], ['drop_database', true, false]])(
+		'withholds only the entry a role refused %s cannot use',
+		(operation, dropsTable, dropsDatabase) => {
+			permissionState.refusedOperations = [operation];
+			renderView({ instanceDatabaseMap: { data: { dog: {}, cat: {} } } as never });
+			openTableOptions();
+
+			expect(dropTableItem() !== null).toBe(dropsTable);
+			expect(dropDatabaseItem() !== null).toBe(dropsDatabase);
+		},
+	);
 
 	// Dropping the last table in a database is really dropping the database, so that entry alone
 	// covers it -- Drop Table would leave nothing to drop.
@@ -840,6 +859,21 @@ describe('DatabaseTableView asking before an action', () => {
 		expect(cleanupOrphanBlobs.mutate).toHaveBeenCalledTimes(1);
 		expect(cleanupOrphanBlobs.mutate.mock.calls[0][0]).toMatchObject({ databaseName: 'data' });
 		expect(document.body.style.pointerEvents).not.toBe('none');
+	});
+
+	it.each<[string, boolean, { instanceId?: string }, string[]]>([
+		['to a role refused it', true, { instanceId: 'instance-1' }, ['cleanup_orphan_blobs']],
+		['to anyone but staff', false, { instanceId: 'instance-1' }, []],
+		['on a cluster’s page', true, {}, []],
+	])('offers no orphan blob cleanup %s', (_case, isStaff, params, refused) => {
+		staffState.isInstanceOperator = isStaff;
+		routerState.params = params;
+		permissionState.refusedOperations = refused;
+		renderView();
+
+		openTableOptions();
+		expect(exportCsvItem()).not.toBeNull();
+		expect(screen.queryByRole('menuitem', { name: 'Cleanup Orphan Blobs' })).toBeNull();
 	});
 
 	it('does not ask again while a cleanup is already running', () => {
