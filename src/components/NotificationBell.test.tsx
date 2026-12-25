@@ -5,7 +5,7 @@ import { NotificationBell } from '@/components/NotificationBell';
 import { forgetActivities, startActivity } from '@/lib/activity/activityStore';
 import { queryClient } from '@/react-query/queryClient';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -113,6 +113,24 @@ describe('NotificationBell', () => {
 		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
+	});
+
+	it('lists the failure its card led to, however much is newer, and counts only what it lists as seen', () => {
+		for (let i = 1; i <= 6; i++) {
+			startActivity({ title: `failed ${i}` }).fail();
+		}
+		for (let i = 1; i <= 6; i++) {
+			startActivity({ title: `running ${i}` });
+		}
+		renderBell();
+		fireEvent.click(screen.getByRole('button', { name: 'Details and 11 more' }));
+		const list = screen.getByRole('group', { name: 'Activity' });
+		expect(within(list).getAllByRole('listitem').map((row) => row.querySelector('p')?.textContent)).toEqual(
+			[6, 5, 4, 3, 2].map((i) => `failed ${i} · Failed`),
+		);
+
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(screen.getByRole('button', { name: 'Hide: failed 1' })).toBeTruthy();
 	});
 
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {

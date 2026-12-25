@@ -43,7 +43,6 @@ function failWith(status: number, data: unknown) {
 	});
 }
 
-/** The one place it is reported: the global handler's toast would repeat it. */
 function outcome() {
 	expect(toast.error).not.toHaveBeenCalled();
 	expect(getActivities()).toHaveLength(1);

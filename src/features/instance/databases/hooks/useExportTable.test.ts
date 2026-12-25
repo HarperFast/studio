@@ -302,6 +302,22 @@ describe('the activity an export lists', () => {
 		expect(result.current.isExporting).toBe(false);
 	});
 
+	it.each(['503', 'true', '["busy"]'])('keeps a refusal whose body is only %s as it came', async (data) => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const config = { method: 'post', data: '{"operation":"search_by_value"}' } as InternalAxiosRequestConfig;
+		post.mockRejectedValueOnce(
+			new AxiosError('Request failed with status code 403', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+				status: 403,
+				data,
+			} as AxiosResponse),
+		);
+		const result = renderExport();
+
+		await act(() => result.current.exportTable({ ...params, format: 'json' }));
+
+		expect(getActivities()).toEqual([expect.objectContaining({ state: 'failed', serverMessage: data })]);
+	});
+
 	it('downloads nothing once the person has signed out', async () => {
 		post.mockImplementationOnce(async () => {
 			forgetActivities();

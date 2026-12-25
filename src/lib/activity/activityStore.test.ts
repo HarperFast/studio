@@ -278,6 +278,21 @@ describe('after a reload', () => {
 		expect(events).toHaveLength(1);
 	});
 
+	it('keeps every outcome for whoever announces them later, but only the latest steps', async () => {
+		for (let i = 0; i < 15; i++) {
+			store.startActivity({ title: `work ${i}` });
+		}
+		await reload();
+		const { update } = store.startActivity({ title: 'new' });
+		for (let i = 0; i < 15; i++) {
+			update({ detail: `Step ${i}` });
+		}
+		const events: ActivityEvent[] = [];
+		store.subscribeToActivityEvents((event) => events.push(event));
+		expect(events.filter(({ type }) => type === 'ended')).toHaveLength(15);
+		expect(events).toHaveLength(25);
+	});
+
 	it('says work that only reads stopped, since there is nothing to check', async () => {
 		store.startActivity({ title: 'Exporting dev.Dog as CSV', readOnly: true });
 

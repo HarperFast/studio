@@ -11,7 +11,7 @@ import { activityStateLabel } from '@/lib/activity/activityText';
 import { cn } from '@/lib/cn';
 import { formatRelativeTime } from '@/lib/timeText';
 import { BanIcon, CircleAlertIcon, CircleCheckIcon, CircleHelpIcon, LoaderCircleIcon, XIcon } from 'lucide-react';
-import { type RefObject, useLayoutEffect, useRef } from 'react';
+import { type ComponentProps, type RefObject, useLayoutEffect, useRef } from 'react';
 
 export const STATE_ICONS: Record<ActivityState, { Icon: typeof BanIcon; className: string }> = {
 	running: { Icon: LoaderCircleIcon, className: 'animate-spin motion-reduce:animate-none text-muted-foreground' },
@@ -112,24 +112,22 @@ function EndedAt({ at }: { at: number }) {
 	return <p className="text-xs text-muted-foreground">{formatRelativeTime(new Date(at), Math.max(useNow(), at))}</p>;
 }
 
-/** For a button that can leave while it has focus. The browser would send focus back to the top of the page. */
-export function useLeaveFocusOn(place: RefObject<HTMLElement | null>): RefObject<HTMLButtonElement | null> {
+/** If it goes while it has focus, the browser would send focus back to the top of the page. */
+export function LeavingButton(
+	{ leaveFocusOn, ...props }: ComponentProps<typeof Button> & { leaveFocusOn: RefObject<HTMLElement | null> },
+) {
 	const button = useRef<HTMLButtonElement>(null);
 	useLayoutEffect(() => {
 		const element = button.current;
 		return () => {
 			if (element && element.ownerDocument.activeElement === element) {
-				place.current?.focus();
+				leaveFocusOn.current?.focus();
 			}
 		};
-	}, [place]);
-	return button;
+	}, [leaveFocusOn]);
+	return <Button ref={button} {...props} />;
 }
 
-/**
- * Away from Dismiss and Hide, and never turned into one: a press landing just as the work ends would put away a result
- * nobody has read.
- */
 export function CancelButton(
 	{ activity, leaveFocusOn, className }: {
 		activity: Activity;
@@ -137,11 +135,10 @@ export function CancelButton(
 		className?: string;
 	},
 ) {
-	const button = useLeaveFocusOn(leaveFocusOn);
 	const requested = activity.cancel === 'requested';
 	return (
-		<Button
-			ref={button}
+		<LeavingButton
+			leaveFocusOn={leaveFocusOn}
 			variant="outline"
 			size="sm"
 			className={className}
@@ -150,7 +147,7 @@ export function CancelButton(
 			onClick={() => requestCancel(activity.id)}
 		>
 			{requested ? 'Cancelling…' : 'Cancel'}
-		</Button>
+		</LeavingButton>
 	);
 }
 

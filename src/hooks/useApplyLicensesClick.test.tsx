@@ -84,14 +84,17 @@ describe('useApplyLicensesClick', () => {
 	it('cuts the pause after a failure short when Cancel is clicked during it', async () => {
 		vi.mocked(installUsageLicense).mockRejectedValueOnce(new Error('License is expired'));
 		let aborted: boolean | undefined;
+		let detail: string | undefined;
 		vi.mocked(sleep).mockImplementationOnce(async (_, signal) => {
 			cancel();
 			aborted = signal?.aborted;
+			detail = getActivities()[0].detail;
 		});
 
 		await applyLicenses();
 
 		expect(aborted).toBe(true);
+		expect(detail).toBe('No other license will be applied.');
 		expect(installUsageLicense).toHaveBeenCalledTimes(1);
 	});
 

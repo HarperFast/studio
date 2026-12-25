@@ -5,10 +5,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
 import { useActivities, useActivitySummary } from '@/hooks/useActivities';
-import { clearEndedActivities } from '@/lib/activity/activityStore';
+import { type Activity, clearEndedActivities, needsAttention, tuckActivities } from '@/lib/activity/activityStore';
 import { Link } from '@tanstack/react-router';
 import { BellIcon, LoaderCircleIcon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const SHOWN_IN_BELL = 5;
 
@@ -25,13 +25,11 @@ export function ActivityRunningMark({ running }: { running: number }) {
 
 export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) {
 	const activities = useActivities();
+	// Or the card's Details could open a list without that result.
+	const attentionFirst = [...activities].sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)));
 	return (
 		<>
-			<ActivityList
-				activities={activities.slice(0, SHOWN_IN_BELL)}
-				label="Activity"
-				onNavigate={onNavigate}
-			/>
+			<OpenList activities={attentionFirst.slice(0, SHOWN_IN_BELL)} onNavigate={onNavigate} />
 			{activities.length > SHOWN_IN_BELL && (
 				<Link
 					to="/notifications"
@@ -46,11 +44,19 @@ export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) 
 	);
 }
 
+/** Whoever opened it has seen the results in it, so the card doesn't bring those out again. */
+function OpenList({ activities, onNavigate }: { activities: readonly Activity[]; onNavigate: () => void }) {
+	useEffect(() => {
+		tuckActivities(activities.filter(({ state }) => state !== 'running').map(({ id }) => id));
+	}, [activities]);
+	return <ActivityList activities={activities} label="Activity" onNavigate={onNavigate} />;
+}
+
 /** Local Studio's bell. It has no system notices and no notifications page, so the whole list is here. */
 export function ActivityBell() {
 	const [open, setOpen] = useState(false);
 	const bell = useRef<HTMLButtonElement>(null);
-	const { running, needsAttention } = useActivitySummary();
+	const { running, needsAttention: count } = useActivitySummary();
 	return (
 		<DropdownMenu open={open} onOpenChange={setOpen}>
 			<DropdownMenuTrigger asChild>
@@ -60,16 +66,16 @@ export function ActivityBell() {
 					size="icon"
 					className="relative"
 					aria-haspopup="dialog"
-					aria-label={notificationBellLabel(needsAttention, running, 'Activity')}
+					aria-label={notificationBellLabel(count, running, 'Activity')}
 				>
 					<BellIcon />
 					<ActivityRunningMark running={running} />
-					{needsAttention > 0 && (
+					{count > 0 && (
 						<Badge
 							variant="destructive"
 							className="absolute -top-1 -right-1 h-4 min-w-4 justify-center rounded-full px-1 text-[10px] leading-none"
 						>
-							{needsAttention > 9 ? '9+' : needsAttention}
+							{count > 9 ? '9+' : count}
 						</Badge>
 					)}
 				</Button>
@@ -100,7 +106,7 @@ function LocalActivity({ onNavigate }: { onNavigate: () => void }) {
 					Restarts, imports, and exports you start show here.
 				</p>
 			)}
-			<ActivityList activities={activities} label="Activity" onNavigate={onNavigate} />
+			<OpenList activities={activities} onNavigate={onNavigate} />
 		</>
 	);
 }
@@ -114,7 +120,7 @@ export function ClearEndedButton() {
 				size="sm"
 				title="Clears what is done, failed or cancelled. Unknown outcomes stay until you dismiss each one."
 				onClick={(event) => {
-					// This button leaves with what it cleared, so focus moves to the panel or section around it.
+					// This button leaves with what it cleared.
 					event.currentTarget.closest<HTMLElement>('[tabindex="-1"]')?.focus();
 					clearEndedActivities();
 				}}

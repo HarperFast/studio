@@ -10,7 +10,7 @@ export interface ActivityProgress {
 
 export interface Activity {
 	readonly id: string;
-	/** Names the work ("Restarting Production"). It never changes; the state and `detail` do. */
+	/** Such as "Restarting Production", whatever the state. */
 	readonly title: string;
 	readonly state: ActivityState;
 	readonly label?: string;
@@ -24,11 +24,11 @@ export interface Activity {
 	readonly page: string;
 	/** It only reads, so stopping halfway leaves nothing to check. */
 	readonly readOnly?: true;
-	/** Put away in the bell, so the card that comes out of it leaves this out. Its result comes out again. */
+	/** Put away in the bell, so its card leaves this out. Ending clears it. */
 	readonly tucked?: true;
 }
 
-export interface ActivityOutcome {
+interface ActivityOutcome {
 	/** Studio's own words. Stored, so never a server's text. */
 	detail?: string;
 	/** What Harper or central manager said. Shown as text and kept in memory only. */
@@ -120,7 +120,7 @@ function clip(text: string | undefined, max: number): string | undefined {
 }
 
 /** A route's path as the address bar spells it, without its search: that can hold what someone was looking for. */
-export function pageOf(href: string): string {
+function pageOf(href: string): string {
 	return href.replace(/[?#].*$/, '').replace(/(.)\/+$/, '$1') || '/';
 }
 
@@ -129,12 +129,16 @@ export function currentPage(): string {
 	return pageOf(typeof window === 'undefined' ? '' : window.location.hash.replace(/^#/, ''));
 }
 
+export function needsAttention({ state }: Activity): boolean {
+	return state === 'failed' || state === 'unknown';
+}
+
 function publish(next: readonly Activity[]): void {
 	activities = next;
 	const running = next.filter(({ state }) => state === 'running').length;
-	const needsAttention = next.filter(({ state }) => state === 'failed' || state === 'unknown').length;
-	if (running !== summary.running || needsAttention !== summary.needsAttention) {
-		summary = { running, needsAttention };
+	const attention = next.filter(needsAttention).length;
+	if (running !== summary.running || attention !== summary.needsAttention) {
+		summary = { running, needsAttention: attention };
 	}
 	for (const listener of listeners) {
 		guarded(listener);
@@ -143,7 +147,9 @@ function publish(next: readonly Activity[]): void {
 
 function emit(event: ActivityEvent): void {
 	if (!eventListeners.size) {
-		undelivered = [...undelivered, event].slice(-MAX_UNDELIVERED);
+		undelivered = [...undelivered, event].filter(({ type }, index, all) =>
+			type === 'ended' || index >= all.length - MAX_UNDELIVERED
+		);
 		return;
 	}
 	for (const listener of eventListeners) {
@@ -275,21 +281,12 @@ export function requestCancel(id: string): void {
 	}
 }
 
-function tuck(which: (activity: Activity) => boolean): void {
-	if (activities.some((activity) => !activity.tucked && which(activity))) {
-		publish(activities.map((activity) => which(activity) ? { ...activity, tucked: true } : activity));
+/** Unlike a dismissal, this leaves them listed and counted. */
+export function tuckActivities(ids: readonly string[]): void {
+	if (activities.some(({ id, tucked }) => !tucked && ids.includes(id))) {
+		publish(activities.map((activity) => ids.includes(activity.id) ? { ...activity, tucked: true } : activity));
 		persist();
 	}
-}
-
-/** Puts it away in the bell, where it stays listed and counted. */
-export function tuckActivity(id: string): void {
-	tuck((activity) => activity.id === id);
-}
-
-/** For when the bell's list is open: whoever opened it has the results in front of them. */
-export function tuckEndedActivities(): void {
-	tuck(({ state }) => state !== 'running');
 }
 
 export function dismissActivity(id: string): void {

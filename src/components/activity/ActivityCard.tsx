@@ -1,7 +1,6 @@
-import { ActivityProgressBar, CancelButton, STATE_ICONS, useLeaveFocusOn } from '@/components/activity/ActivityList';
-import { Button } from '@/components/ui/button';
+import { ActivityProgressBar, CancelButton, LeavingButton, STATE_ICONS } from '@/components/activity/ActivityList';
 import { useActivities } from '@/hooks/useActivities';
-import { type Activity, tuckActivity, tuckEndedActivities } from '@/lib/activity/activityStore';
+import { type Activity, needsAttention, tuckActivities } from '@/lib/activity/activityStore';
 import { activityStateLabel } from '@/lib/activity/activityText';
 import { cn } from '@/lib/cn';
 import { ChevronUpIcon } from 'lucide-react';
@@ -10,28 +9,20 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 const LEAVES_AFTER_SECONDS = 6;
 
 interface ActivityCardProps {
-	/** Gets the focus back when the card is put away. */
 	bell: RefObject<HTMLButtonElement | null>;
-	/** The bell's list, which shows the same work. */
+	/** It shows the same work, so the card stays in. */
 	listOpen: boolean;
 	onOpenList: () => void;
 }
 
-/**
- * Comes out of the bell with whatever matters most: a result that needs attention, then one that will leave by itself,
- * then work in progress. It is rendered right after the bell so that Tab goes from one to the other, and inside the
- * header so that dialogs cover it.
- */
+/** Rendered right after the bell so that Tab goes from one to the other, and inside the header so that dialogs cover it. */
 export function ActivityCard({ bell, listOpen, onOpenList }: ActivityCardProps) {
 	const activities = useActivities();
-	useEffect(() => {
-		if (listOpen) {
-			tuckEndedActivities();
-		}
-	}, [listOpen, activities]);
-
+	if (listOpen || !activities.length) {
+		return null;
+	}
 	const [first, ...others] = activities.filter(({ tucked }) => !tucked).sort((a, b) => rank(a) - rank(b));
-	if (listOpen || !first) {
+	if (!first) {
 		return null;
 	}
 	return (
@@ -40,10 +31,6 @@ export function ActivityCard({ bell, listOpen, onOpenList }: ActivityCardProps) 
 			<Card activity={first} others={others.length} bell={bell} onOpenList={onOpenList} />
 		</div>
 	);
-}
-
-function needsAttention({ state }: Activity): boolean {
-	return state === 'failed' || state === 'unknown';
 }
 
 function rank(activity: Activity): number {
@@ -68,7 +55,7 @@ function Card(
 		if (card.current?.contains(document.activeElement)) {
 			bell.current?.focus();
 		}
-		tuckActivity(id);
+		tuckActivities([id]);
 	};
 	return (
 		<div
@@ -100,13 +87,25 @@ function Card(
 				{progress && <ActivityProgressBar title={title} progress={progress} />}
 				{(cancel || opensList) && (
 					<div className="mt-2 flex items-center">
-						{/* Keyed, so that a press or focus meant for one never carries over to the next. */}
 						{cancel && <CancelButton key={id} activity={activity} leaveFocusOn={card} />}
-						{opensList && <OpenListButton label={opensList} leaveFocusOn={card} onClick={onOpenList} />}
+						{opensList && (
+							<LeavingButton
+								leaveFocusOn={card}
+								variant="link"
+								size="sm"
+								className="-mr-3 ml-auto dark:text-white"
+								onClick={onOpenList}
+							>
+								{opensList}
+							</LeavingButton>
+						)}
 					</div>
 				)}
 			</div>
-			<Button
+			{/* Both keyed, so that a press meant for one never lands on other work, or on a failure nobody has read. */}
+			<LeavingButton
+				key={`${id} ${attention}`}
+				leaveFocusOn={card}
 				variant="ghost"
 				size="icon"
 				className="-mt-1.5 -mr-2 shrink-0 text-muted-foreground"
@@ -115,30 +114,12 @@ function Card(
 				onClick={hide}
 			>
 				<ChevronUpIcon />
-			</Button>
+			</LeavingButton>
 		</div>
 	);
 }
 
-function OpenListButton(
-	{ label, leaveFocusOn, onClick }: {
-		label: string;
-		leaveFocusOn: RefObject<HTMLElement | null>;
-		onClick: () => void;
-	},
-) {
-	const button = useLeaveFocusOn(leaveFocusOn);
-	return (
-		<Button ref={button} variant="link" size="sm" className="-mr-3 ml-auto dark:text-white" onClick={onClick}>
-			{label}
-		</Button>
-	);
-}
-
-/**
- * Counts only the seconds in which someone could have read the card. It can't be read in a background tab, behind a
- * dialog, or in whichever of the two navbars (desktop and phone) isn't showing.
- */
+/** Counts only the seconds in which someone could have read the card. */
 function useLeavesByItself(id: string, card: RefObject<HTMLElement | null>, leaves: boolean): void {
 	useEffect(() => {
 		if (!leaves) {
@@ -147,10 +128,8 @@ function useLeavesByItself(id: string, card: RefObject<HTMLElement | null>, leav
 		let seconds = 0;
 		const timer = setInterval(() => {
 			const element = card.current;
-			if (!element || document.hidden || element.closest('[aria-hidden="true"]')) {
-				return;
-			}
-			if (element.checkVisibility?.() === false) {
+			// No boxes in whichever of the two navbars (desktop and phone) isn't showing.
+			if (!element?.getClientRects().length || document.hidden || element.closest('[aria-hidden="true"]')) {
 				return;
 			}
 			if (element.contains(document.activeElement)) {
@@ -159,7 +138,7 @@ function useLeavesByItself(id: string, card: RefObject<HTMLElement | null>, leav
 			}
 			seconds += 1;
 			if (seconds >= LEAVES_AFTER_SECONDS) {
-				tuckActivity(id);
+				tuckActivities([id]);
 			}
 		}, 1_000);
 		return () => clearInterval(timer);

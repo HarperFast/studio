@@ -129,7 +129,11 @@ export function useExportTable() {
 function withParsedAnswer(error: unknown): unknown {
 	if (isAxiosError(error) && error.response && typeof error.response.data === 'string') {
 		try {
-			error.response.data = JSON.parse(error.response.data);
+			const answer: unknown = JSON.parse(error.response.data);
+			// Anything else, such as a bare status code, is only readable as the text it came as.
+			if (typeof answer === 'string' || (answer && typeof answer === 'object' && !Array.isArray(answer))) {
+				error.response.data = answer;
+			}
 		} catch {
 			// Not JSON, such as a proxy's plain text: shown as it came.
 		}

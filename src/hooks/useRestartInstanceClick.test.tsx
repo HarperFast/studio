@@ -71,7 +71,6 @@ function render(instanceClient: AxiosInstance) {
 	return renderHook(() => useRestartInstanceClick({ operation: 'restart', instanceClient }), { wrapper }).result;
 }
 
-/** The one place it is reported: the global handler's toast would repeat it. */
 function onlyActivity() {
 	expect(toast.error).not.toHaveBeenCalled();
 	expect(getActivities()).toHaveLength(1);

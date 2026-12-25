@@ -42,9 +42,14 @@ beforeAll(() => {
 
 beforeEach(() => {
 	sessionStorage.clear();
+	// jsdom lays nothing out, so it reports no boxes for anything.
+	vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function(this: Element) {
+		return (this.closest('[data-not-showing]') ? [] : [{}]) as unknown as DOMRectList;
+	});
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	cleanup();
 	act(() => forgetActivities());
 	sessionStorage.clear();
@@ -289,9 +294,9 @@ describe('ActivityCard', () => {
 			return { mockRestore: () => app.removeAttribute('aria-hidden') };
 		}],
 		['its navbar is the one not showing', () => {
-			const element = card()! as HTMLElement & { checkVisibility: () => boolean };
-			element.checkVisibility = () => false;
-			return { mockRestore: () => void (element.checkVisibility = () => true) };
+			const app = card()!.parentElement!.parentElement!;
+			app.setAttribute('data-not-showing', '');
+			return { mockRestore: () => app.removeAttribute('data-not-showing') };
 		}],
 	])('does not count time in which %s', async (_, cover) => {
 		await mount();
@@ -302,6 +307,23 @@ describe('ActivityCard', () => {
 		expect(card()).toBeTruthy();
 		seconds(6);
 		expect(card()).toBeNull();
+	});
+
+	it('is not put away by the navbar that is not showing while the pointer is on it', async () => {
+		await mount(
+			<div data-not-showing="">
+				<ActivityBell />
+			</div>,
+		);
+		act(() => startActivity({ title: 'Restarting Production' }).succeed());
+		const [visible, other] = screen.getAllByRole('group', { name: 'Latest activity' });
+		expect(other.closest('[data-not-showing]')).toBeTruthy();
+		fireEvent.pointerEnter(visible);
+		seconds(60);
+		expect(visible.isConnected).toBe(true);
+		fireEvent.pointerLeave(visible);
+		seconds(6);
+		expect(screen.queryAllByRole('group', { name: 'Latest activity' })).toEqual([]);
 	});
 
 	it('shows one of several, results that need attention first, and says how many more there are', async () => {
@@ -406,25 +428,46 @@ describe('ActivityCard', () => {
 		expect(document.activeElement).toBe(screen.getByLabelText('Name'));
 	});
 
-	it('moves focus from Cancel to the card, never to the Cancel of other work', async () => {
+	it.each(['Cancel', 'Hide'])(
+		'moves focus from %s to the card, never to the same button of newer work',
+		async (name) => {
+			await mount();
+			const cancelFirst = vi.fn();
+			const cancelSecond = vi.fn();
+			act(() => {
+				startActivity({ title: 'first', onCancel: cancelFirst });
+			});
+			button(`${name}: first`).focus();
+
+			act(() => {
+				startActivity({ title: 'second', onCancel: cancelSecond });
+			});
+			expect(cardTitle()).toBe('second · In progress');
+			expect(document.activeElement).toBe(card());
+
+			button('Cancel: second').focus();
+			fireEvent.click(button('Cancel: second'));
+			expect(cancelSecond).toHaveBeenCalledTimes(1);
+			expect(cancelFirst).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['the same work', 'other work'])('moves focus from Hide to the card when %s fails', async (which) => {
 		await mount();
-		const cancelFirst = vi.fn();
-		const cancelSecond = vi.fn();
+		let other: ReturnType<typeof startActivity>;
+		let shown: ReturnType<typeof startActivity>;
 		act(() => {
-			startActivity({ title: 'first', onCancel: cancelFirst });
+			other = startActivity({ title: 'other' });
+			shown = startActivity({ title: 'shown' });
 		});
-		button('Cancel: first').focus();
+		button('Hide: shown').focus();
+		act(() => shown.update({ detail: 'Restarting instance 2 of 4.' }));
+		expect(document.activeElement).toBe(button('Hide: shown'));
 
-		act(() => {
-			startActivity({ title: 'second', onCancel: cancelSecond });
-		});
-		expect(cardTitle()).toBe('second · In progress');
+		act(() => (which === 'other work' ? other : shown).fail());
+
+		expect(cardTitle()).toMatch(/Failed$/);
 		expect(document.activeElement).toBe(card());
-
-		button('Cancel: second').focus();
-		fireEvent.click(button('Cancel: second'));
-		expect(cancelSecond).toHaveBeenCalledTimes(1);
-		expect(cancelFirst).not.toHaveBeenCalled();
 	});
 
 	it('moves focus from the button for the others to the card when they are gone', async () => {

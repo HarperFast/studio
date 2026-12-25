@@ -38,6 +38,7 @@ export function useApplyLicensesClick({ licenses }: ApplyLicensesClickParams): A
 			title: `Applying ${total} to ${entityName(instanceParams.entityType)}`,
 			onCancel: () => {
 				canceled = true;
+				activity.update({ detail: 'No other license will be applied.' });
 				pause.abort();
 			},
 		});
