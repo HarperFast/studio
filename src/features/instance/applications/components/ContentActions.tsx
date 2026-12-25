@@ -41,6 +41,7 @@ import {
 	GitPullRequestIcon,
 	HistoryIcon,
 	LockIcon,
+	NotepadTextIcon,
 	PackageIcon,
 	PanelRightCloseIcon,
 	PanelRightOpenIcon,
@@ -53,7 +54,7 @@ import {
 	Undo2Icon,
 	WorkflowIcon,
 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, type Ref, useState } from 'react';
 import { newApplication } from './ApplicationsSidebar/specialItems';
 import { ComponentPagesSubmenu } from './ComponentPagesSubmenu';
 import {
@@ -81,9 +82,12 @@ const SHORTCUTS = {
 export function ContentActions({
 	toggledSidebar,
 	toggleSidebar,
+	logs,
 }: {
 	toggledSidebar: boolean;
 	toggleSidebar: () => void;
+	/** The log panel below the editor, when this session may read the log. */
+	logs?: { open: boolean; toggle: () => void; buttonRef: Ref<HTMLButtonElement>; panelId: string };
 }) {
 	const instanceParams = useInstanceClientIdParams();
 	const { openedEntryContents, openedEntry, isSavingFile, isSavingAnyFile, restrictPackageModification } =
@@ -197,7 +201,8 @@ export function ContentActions({
 			</Button>
 
 			{openedEntry && openedEntry?.path !== newApplication && (
-				<>
+				// On a phone the menus are wider than the pane, so they scroll and Logs stays in reach beside them.
+				<div className="flex max-md:min-w-0 max-md:overflow-x-auto max-md:[scrollbar-width:none]">
 					<Button
 						type="button"
 						variant="ghost"
@@ -495,7 +500,23 @@ export function ContentActions({
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
-				</>
+				</div>
+			)}
+
+			{logs && (
+				<Button
+					ref={logs.buttonRef}
+					type="button"
+					variant="ghost"
+					className="ml-auto shrink-0 rounded-none"
+					aria-expanded={logs.open}
+					aria-controls={logs.open ? logs.panelId : undefined}
+					title={logs.open ? 'Hide logs' : 'Show logs'}
+					onClick={logs.toggle}
+				>
+					<NotepadTextIcon />
+					<span className="max-md:sr-only">Logs</span>
+				</Button>
 			)}
 		</div>
 	);

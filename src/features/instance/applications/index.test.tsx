@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApplicationsEditor } from './index';
 
 const browse = vi.hoisted(() => ({ allowed: true as boolean | undefined }));
-vi.mock('@/hooks/useInstanceOperationPermission', () => ({ useInstanceOperationAccess: () => browse.allowed }));
+vi.mock('@/hooks/useInstanceOperationPermission', () => ({
+	useInstanceOperationAccess: () => browse.allowed,
+	useInstanceOperationPermission: () => false,
+}));
+vi.mock('./hooks/useEditorView', () => ({ useEditorView: () => ({ openedEntry: undefined }) }));
 vi.mock('@/hooks/useSessionToggler', () => ({ useSessionToggler: () => ({ toggle: () => {}, toggled: false }) }));
 vi.mock('@tanstack/react-router', () => ({
 	Navigate: ({ to }: { to: string }) => <div data-testid="redirect">{to}</div>,
