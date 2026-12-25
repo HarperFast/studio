@@ -58,7 +58,7 @@ export function DatabaseTreeContextMenu({ items, instanceDatabaseMap, children }
 					{children}
 				</div>
 			</ContextMenuTrigger>
-			{target && (
+			{target && (target.kind !== 'database' || hasDatabaseActions) && (
 				<ContextMenuContent
 					key={anchorKey}
 					className="min-w-44"

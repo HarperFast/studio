@@ -4,12 +4,18 @@ import {
 	allowlistGatesEveryPath,
 	resolveGrantBand,
 } from '@/features/instance/config/roles/operations/operationsCatalog';
-import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
+import type { Cluster } from '@/integrations/api/api.patch';
+import {
+	getRegistrationInfoQueryOptions,
+	type RegistrationInfoResponse,
+} from '@/integrations/api/instance/status/getRegistrationInfo';
 import { everyMemberRuns } from '@/lib/everyMemberRuns';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 
-const gatesStructureUser = (version: string | undefined) => allowlistGatesEveryPath(resolveGrantBand(version ?? ''));
+const versionGates = (version: string | undefined) => allowlistGatesEveryPath(resolveGrantBand(version ?? ''));
+const everyMemberGates = ({ instances }: Cluster) => everyMemberRuns(instances ?? [], versionGates);
+const instanceGates = ({ version }: RegistrationInfoResponse) => versionGates(version);
 
 /**
  * Whether every Harper this page may reach is known to check a role's operations list before `structure_user`.
@@ -23,19 +29,18 @@ export function useAllowlistGatesStructureUser(enabled: boolean): boolean | unde
 		...getClusterInfoQueryOptions(enabled && isClusterPage && clusterId),
 		// Every menu that opens mounts another reader.
 		staleTime: 60_000,
+		select: everyMemberGates,
 	});
-	const registrationInfo = useQuery({
+	const instance = useQuery({
 		...getRegistrationInfoQueryOptions(instanceParams),
 		enabled: enabled && !isClusterPage,
+		select: instanceGates,
 	});
 
-	if (!enabled) {
-		return undefined;
-	}
 	// `isFetched`, not `isPending`: refetching a failed read makes it pending again, which would hide what is shown.
-	if (isClusterPage) {
-		// The record, since a cluster's address answers `registration_info` for whichever member runs first.
-		return cluster.isFetched ? everyMemberRuns(cluster.data?.instances ?? [], gatesStructureUser) : undefined;
-	}
-	return registrationInfo.isFetched ? gatesStructureUser(registrationInfo.data?.version) : undefined;
+	const clusterAnswer = cluster.isFetched ? cluster.data === true : undefined;
+	const instanceAnswer = instance.isFetched ? instance.data === true : undefined;
+	// A cluster's address answers `registration_info` for whichever member runs first, so its page needs the record.
+	const answer = isClusterPage ? clusterAnswer : instanceAnswer;
+	return enabled ? answer : undefined;
 }

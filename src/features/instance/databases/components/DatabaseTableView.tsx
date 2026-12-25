@@ -215,7 +215,6 @@ export function DatabaseTableView({
 	const importCapabilities = useInstanceImportCapabilities();
 	const canEditRecords = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'update');
 	const canDeleteRecords = useInstanceSchemaTablePermission(instanceId ?? clusterId, databaseName, tableName, 'delete');
-	const canDropTables = useInstanceBrowseManagePermission('drop_table');
 	const canDropDatabase = useInstanceBrowseManagePermission('drop_database');
 	const canCleanupOrphanBlobs = useInstanceBrowseManagePermission(
 		isStaffInstanceOperator && !!instanceId && 'cleanup_orphan_blobs',
@@ -335,10 +334,11 @@ export function DatabaseTableView({
 	// this stays unanswered. Phrased as the decision rather than the fact ("is this the last table?"
 	// answers `false` when it simply doesn't know, which would offer an irreversible action on a
 	// guess): dropping a table needs positive evidence that another one remains.
-	const canDropTable = useMemo(
-		() => canDropTables && describedTableNames(instanceDatabaseMap, databaseName).length > 1,
-		[canDropTables, instanceDatabaseMap, databaseName],
+	const hasAnotherTable = useMemo(
+		() => describedTableNames(instanceDatabaseMap, databaseName).length > 1,
+		[instanceDatabaseMap, databaseName],
 	);
+	const canDropTable = useInstanceBrowseManagePermission(hasAnotherTable && 'drop_table');
 
 	const { toggled: filtersToggled, toggleOn: showFilters, toggleOff: hideFilters } = useToggler(false);
 	const { toggled: filterHelpToggled, toggle: toggleFilterHelp } = useToggler(false);

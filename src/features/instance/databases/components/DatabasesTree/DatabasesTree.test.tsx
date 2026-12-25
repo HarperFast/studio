@@ -29,7 +29,8 @@ vi.mock('@/config/useInstanceClient', () => {
 const everyOperation = vi.hoisted(() => ['create_table', 'drop_table', 'drop_database']);
 const permission = vi.hoisted(() => ({ operations: everyOperation }));
 vi.mock('@/hooks/usePermissions', () => ({
-	useInstanceBrowseManagePermission: (operation: string) => permission.operations.includes(operation),
+	useInstanceBrowseManagePermission: (operation: string | false) =>
+		operation !== false && permission.operations.includes(operation),
 	useInstanceSchemaTablePermission: () => true,
 	useInstanceImportDataPermission: () => true,
 	useInstanceSchemaTableReadDenied: () => false,
@@ -86,12 +87,14 @@ afterEach(() => {
 
 function renderTree(params: typeof route.params = {}) {
 	route.params = params;
-	return render(
+	const tree = () => (
 		<>
 			{watchedKeys.map((name) => <WatchedValueSpy key={name} name={name} />)}
 			<DatabasesTree instanceDatabaseMap={instanceDatabaseMap} />
-		</>,
+		</>
 	);
+	const view = render(tree());
+	return { ...view, rerenderTree: () => view.rerender(tree()) };
 }
 
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-rct-item-id="${id}"]`);
@@ -242,6 +245,16 @@ describe('DatabasesTree context menus', () => {
 		permission.operations = ['drop_table'];
 		renderTree();
 		rightClick('data');
+		expect(screen.queryByRole('menu')).toBeNull();
+	});
+
+	it('closes an open database menu that has nothing left to offer', () => {
+		const { rerenderTree } = renderTree();
+		rightClick('data');
+		expect(screen.queryByRole('menu')).not.toBeNull();
+
+		permission.operations = [];
+		rerenderTree();
 		expect(screen.queryByRole('menu')).toBeNull();
 	});
 

@@ -55,7 +55,9 @@ type Operation = Parameters<typeof useInstanceBrowseManagePermission>[0];
 
 function recordAnswers(operation: Operation = 'drop_table', client = new QueryClient()) {
 	const answers: boolean[] = [];
+	const onRender = vi.fn();
 	const { rerender } = renderHook(() => {
+		onRender();
 		const answer = useInstanceBrowseManagePermission(operation);
 		if (answers.at(-1) !== answer) {
 			answers.push(answer);
@@ -63,7 +65,7 @@ function recordAnswers(operation: Operation = 'drop_table', client = new QueryCl
 	}, {
 		wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
-	return { answers, rerender, client };
+	return { answers, rerender, client, onRender };
 }
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -211,6 +213,19 @@ describe('useInstanceBrowseManagePermission, where the version settles nothing',
 		expect(await answersFor()).toEqual([offered]);
 		expect(page.cluster).not.toHaveBeenCalled();
 		expect(page.registrationInfo).not.toHaveBeenCalled();
+	});
+
+	it('leaves a super user’s page alone when another reader reads the version again', async () => {
+		page.params = INSTANCE_PAGE;
+		page.permission = { super_user: true };
+		const { client, onRender } = recordAnswers();
+		await act(async () => client.setQueryData(['registration_info', 'ins-1'], { version: '5.4.5' }));
+		await settle();
+		onRender.mockClear();
+		await act(async () => client.setQueryData(['registration_info', 'ins-1'], { version: '5.4.6' }));
+		await settle();
+
+		expect(onRender).not.toHaveBeenCalled();
 	});
 
 	it.each([[{ super_user: true }], [withoutDropTable]])(
