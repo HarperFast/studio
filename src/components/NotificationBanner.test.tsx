@@ -1,10 +1,10 @@
 /**
  * @vitest-environment jsdom
  */
-import { BANNER_HEIGHT_VAR, NotificationBanner } from '@/components/NotificationBanner';
+import { BANNER_HEIGHT_VAR, NotificationBanner, OfflineBanner } from '@/components/NotificationBanner';
 import { queryClient } from '@/react-query/queryClient';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { NOTIFICATIONS } = vi.hoisted(() => ({
@@ -88,5 +88,44 @@ describe('NotificationBanner', () => {
 		expect(publishedHeight()).toBe('');
 		expect(observers).toHaveLength(1);
 		expect(observers[0].disconnected).toBe(true);
+	});
+});
+
+describe('while the browser is offline', () => {
+	afterEach(() => {
+		onlineManager.setOnline(true);
+	});
+
+	it('adds a strip nobody can dismiss above the notices, gone when the connection is back', () => {
+		render(
+			<QueryClientProvider client={queryClient}>
+				<NotificationBanner />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText(/You’re offline/)).toBeNull();
+
+		act(() => onlineManager.setOnline(false));
+		expect(screen.getByText(/You’re offline/)).toBeTruthy();
+		expect(screen.getAllByRole('button', { name: 'Dismiss notification' })).toHaveLength(NOTIFICATIONS.length);
+
+		act(() => onlineManager.setOnline(true));
+		expect(screen.queryByText(/You’re offline/)).toBeNull();
+		expect(screen.getAllByRole('button', { name: 'Dismiss notification' })).toHaveLength(NOTIFICATIONS.length);
+	});
+
+	// Local Studio has no central manager to read notices from, so its banner reads none.
+	it('shows alone in local Studio, and holds its height open for the page', () => {
+		bannerHeight = 47;
+		render(<OfflineBanner />);
+		expect(screen.queryByRole('region')).toBeNull();
+		expect(publishedHeight()).toBe('');
+
+		act(() => onlineManager.setOnline(false));
+		expect(screen.getByRole('region').textContent).toMatch(/You’re offline/);
+		expect(publishedHeight()).toBe('47px');
+
+		act(() => onlineManager.setOnline(true));
+		expect(screen.queryByRole('region')).toBeNull();
+		expect(publishedHeight()).toBe('');
 	});
 });

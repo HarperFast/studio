@@ -3,6 +3,7 @@ import { holdForWrite } from '@/features/instance/applications/lib/holdForWrite'
 import { componentFilesAtOrUnder, getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { getComponents } from '@/integrations/api/instance/applications/getComponents';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SchedulerApp, schedulerApps } from './schedulerApps';
 
@@ -84,7 +85,7 @@ export function useSaveAppJobs(params: InstanceClientIdConfig & InstanceTypeConf
 		onError: (error) => {
 			// Skipping the toast also skips `errorHandler`'s RUM report (AGENTS.md): keep it for anything but the refusal.
 			if (!(error instanceof ConfigChangedError)) {
-				console.error(error);
+				reportUnlessOffline(error);
 			}
 		},
 		onSettled: (_data, _error, { app }) =>

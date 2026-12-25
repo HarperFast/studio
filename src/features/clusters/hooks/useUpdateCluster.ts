@@ -1,6 +1,7 @@
 import { apiClient } from '@/config/apiClient';
 import { SchemaCluster } from '@/integrations/api/api.gen';
 import { ClusterUpsert } from '@/integrations/api/api.patch';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation } from '@tanstack/react-query';
 
 type EditRegionPlan =
@@ -30,6 +31,6 @@ export function useEditClusterMutation() {
 		// ClusterForm shows the failure beside its submit button, so the fading toast is off. Reported
 		// here rather than in the form's `onError`, which React Query skips once the form unmounts.
 		meta: { skipGlobalErrorToast: true },
-		onError: (error) => console.error(error),
+		onError: (error) => reportUnlessOffline(error),
 	});
 }

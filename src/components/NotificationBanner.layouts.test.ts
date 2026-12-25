@@ -10,7 +10,6 @@ const FULL_VIEWPORT_HEIGHT = /\b100[sdl]?vh\b|\b(?:min-|max-)?h-(?:screen|[sdl]v
 const EXEMPT: { file: string; line: string; why: string }[] = [
 	{ file: 'components/ui/dialog.tsx', line: 'max-h-screen', why: 'a modal, drawn above the banner' },
 	{ file: 'components/ui/sidebar/Sidebar.tsx', line: 'h-svh', why: 'only the unmounted AppSidebar uses it' },
-	{ file: 'features/auth/ClusterInstanceSignIn.tsx', line: "? 'min-h-screen'", why: 'local Studio has no banner' },
 ];
 
 // A layout sized to the viewport that forgets the banner either hides its bottom edge under it or,

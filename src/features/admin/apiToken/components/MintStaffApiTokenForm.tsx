@@ -22,7 +22,8 @@ import {
 	STAFF_TOKEN_ROLES,
 } from '@/features/admin/apiToken/staffTokenRoles';
 import { MintedStaffApiToken, StaffApiTokenRole } from '@/integrations/api/api.patch';
-import { describeError, errorHandler, shouldToastOwnFailure } from '@/react-query/queryClient';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
+import { describeError, errorHandler, isOutcomeUnknown } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -72,8 +73,8 @@ async function revokeUnseen(token: MintedStaffApiToken, queryClient: QueryClient
 			toast.error(
 				`An API token minted after its page was left could not be confirmed revoked: ${token.id} for ${token.ownerUserId}. An admin should check the list.`,
 			);
-		} else if (shouldToastOwnFailure(error)) {
-			console.error('Failed to revoke an API token that was never shown', error);
+		} else if (!isOutcomeUnknown(error)) {
+			reportUnlessOffline(error, 'Failed to revoke an API token that was never shown');
 			toast.error('An API token minted after its page was left is still live; revoke it from the list.');
 		} else {
 			errorHandler(error);

@@ -1,5 +1,6 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { authStore, EntityIds, OverallAppSignIn } from '@/features/auth/store/authStore';
+import { fetchOrOfflineError } from '@/integrations/api/offlineError';
 import { HarperRefusalError, parseJson, readRefusalText, refusalMessage } from '@/integrations/api/readResponseRefusal';
 import { isDroppedTokenUserResponse, isExpiredTokenResponse } from '@/integrations/api/retryExpiredOperationToken';
 import {
@@ -82,7 +83,7 @@ function postArchiveRequest(
 	{ project, skipNodeModules }: ArchiveRequest,
 	signal: AbortSignal,
 ): Promise<Response> {
-	return fetch(url, {
+	return fetchOrOfflineError(url, {
 		method: 'POST',
 		// JSON too: offered only binary, Harper answers a refusal or the base64 shape with a bare 406 Not Acceptable.
 		headers: { ...headers, Accept: 'application/gzip, application/json' },

@@ -7,6 +7,7 @@
  */
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
 import { OidcTrustPolicy } from '@/integrations/api/instance/oidcTrust/oidcTrust';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { parseGitHubRepository } from '@/integrations/github/lookUpGitHubRepository';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
@@ -330,7 +331,7 @@ export function useSetUpCiDeploy() {
 			}
 			const status = isAxiosError(cause) ? cause.response?.status : undefined;
 			if (!status || status >= 500) {
-				console.error(cause);
+				reportUnlessOffline(cause);
 			}
 		},
 	});

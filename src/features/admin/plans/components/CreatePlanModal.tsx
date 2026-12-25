@@ -18,6 +18,7 @@ import {
 } from '@/features/admin/plans/PlanFormSchema';
 import { plansQueryKey } from '@/features/admin/plans/queries/getPlans';
 import { formatOrgLabel, getOrganizationsQueryOptions } from '@/features/admin/regions/queries/getOrganizations';
+import { shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
@@ -137,7 +138,11 @@ export function CreatePlanModal({ open, onOpenChange }: { open: boolean; onOpenC
 				void queryClient.invalidateQueries({ queryKey: plansQueryKey });
 				onOpenChange(false);
 			},
-			onError: (error) => toast.error('Could not create the plan', { description: error.message }),
+			onError: (error) => {
+				if (shouldToastOwnFailure(error)) {
+					toast.error('Could not create the plan', { description: error.message });
+				}
+			},
 		});
 	};
 

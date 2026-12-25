@@ -13,9 +13,9 @@ vi.mock('@/config/apiClient', () => ({ apiClient: { put } }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }));
 
 // The app's own routing, so a failure that also reached the global toast would show up here.
-import { mutationErrorHandler } from '@/react-query/queryClient';
+import { OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
 import { toast } from 'sonner';
-import { OfflineSubmitError } from '../failFastOffline';
 import {
 	isVerifyEmailUnavailable,
 	isVerifyEmailUnconfirmed,
@@ -46,7 +46,10 @@ let consoleError: Mock;
 
 function wrapper({ children }: PropsWithChildren) {
 	// No `retry: false` default: the hook's own retry policy is what's under test.
-	const client = new QueryClient({ mutationCache: new MutationCache({ onError: mutationErrorHandler }) });
+	const client = new QueryClient({
+		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+		defaultOptions,
+	});
 	return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
@@ -103,7 +106,7 @@ describe('isVerifyEmailUnconfirmed', () => {
 	});
 
 	it('matches a verify sent while offline', () => {
-		expect(isVerifyEmailUnconfirmed(new OfflineSubmitError(unansweredError(AxiosError.ERR_NETWORK)))).toBe(true);
+		expect(isVerifyEmailUnconfirmed(new OfflineError(unansweredError(AxiosError.ERR_NETWORK)))).toBe(true);
 	});
 
 	it.each([400, 401, 403, 500])('does not match a %i, which is a verdict', (status) => {
@@ -193,22 +196,18 @@ describe('useVerifyEmailMutation', () => {
 
 	it('does not retry a verify sent while offline, and leaves it to the page with nothing for RUM', async () => {
 		const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
-		// A loopback host stays reachable offline, and jsdom's page is on localhost.
-		const networkError = {
-			...unansweredError(AxiosError.ERR_NETWORK),
-			config: { ...verifyRequest, baseURL: 'https://central-manager.example.com/' },
-		} as AxiosError;
-		put.mockRejectedValue(networkError);
+		const rejection = new OfflineError(unansweredError(AxiosError.ERR_NETWORK));
+		put.mockRejectedValue(rejection);
 		onlineManager.setOnline(false);
 
 		const settled = startVerification();
 		await advance(60_000);
 
 		expect(put).toHaveBeenCalledTimes(1);
-		await expect(settled).resolves.toBeInstanceOf(OfflineSubmitError);
+		await expect(settled).resolves.toBe(rejection);
 		expect(toast.error).not.toHaveBeenCalled();
 		expect(consoleError).not.toHaveBeenCalled();
-		expect(consoleDebug).toHaveBeenCalledWith('Auth request failed offline', expect.any(OfflineSubmitError));
+		expect(consoleDebug).toHaveBeenCalledWith(expect.any(String), rejection);
 	});
 
 	it.each([

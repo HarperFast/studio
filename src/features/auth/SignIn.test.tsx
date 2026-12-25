@@ -42,9 +42,9 @@ vi.mock('@/integrations/reo/reo', () => ({ reoClient: { identify: vi.fn() } }));
 import { toast } from 'sonner';
 // The app's own routing, not a copy: whether the failure ALSO reaches the global toast is part of
 // what's under test, so restating `skipGlobalErrorToast` here would let these pass regardless.
-import { mutationErrorHandler } from '@/react-query/queryClient';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
 import { SERVER_ERROR_MESSAGE, SERVER_UNAVAILABLE_MESSAGE } from './describeAuthFailure';
-import { OFFLINE_MESSAGE } from './failFastOffline';
 import { keepSignInRedirect } from './pendingSignInRedirect';
 import { SignIn } from './SignIn';
 
@@ -74,7 +74,7 @@ function submit() {
 beforeEach(() => {
 	queryClient = new QueryClient({
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-		defaultOptions: { mutations: { retry: false } },
+		defaultOptions,
 	});
 	localStorage.clear();
 });
@@ -215,7 +215,9 @@ describe('SignIn — offline', () => {
 	it('says it is offline at once and sends nothing more when the connection returns', async () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.spyOn(console, 'debug').mockImplementation(() => {});
-		post.mockRejectedValue({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError);
+		post.mockRejectedValue(
+			new OfflineError({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError),
+		);
 		onlineManager.setOnline(false);
 
 		renderSignIn();

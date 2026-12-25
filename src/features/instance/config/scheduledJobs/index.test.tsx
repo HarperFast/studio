@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { authStore } from '@/features/auth/store/authStore';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions } from '@/react-query/queryClient';
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
@@ -162,7 +163,7 @@ function answer(body: Record<string, unknown>) {
 
 let client: QueryClient;
 function renderPage() {
-	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client = new QueryClient({ defaultOptions: { ...defaultOptions, queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={client}>
 			<ConfigScheduledJobsIndex />
@@ -411,25 +412,22 @@ describe('ConfigScheduledJobsIndex', () => {
 		expect(state.files['metrics-app/config.yaml']).toBe(inserted);
 	});
 
-	it('sends nothing for a removal clicked offline once back online after a sign-out of the instance', async () => {
+	it('refuses a removal clicked offline in its own dialog, and sends nothing once back online', async () => {
 		renderPage();
 		fireEvent.click(await screen.findByRole('button', { name: 'Remove sync-rates' }));
 		const remove = await screen.findByRole('button', { name: 'Remove' });
-		const mutations = () => client.getMutationCache().getAll().map((mutation) => mutation.state);
+		post.mockRejectedValue(new OfflineError(undefined));
 		onlineManager.setOnline(false);
-		const signOuts = vi.spyOn(authStore, 'getSignOutGeneration');
 		try {
 			fireEvent.click(remove);
-			await waitFor(() => expect(mutations().map((mutation) => mutation.isPaused)).toEqual([true]));
 
-			signOuts.mockReturnValue(-1);
-			act(() => onlineManager.setOnline(true));
-
-			await waitFor(() => expect(mutations().map((mutation) => mutation.status)).toEqual(['error']));
+			expect(await screen.findByText(OFFLINE_MESSAGE)).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(false);
 		} finally {
-			onlineManager.setOnline(true);
-			signOuts.mockRestore();
+			post.mockImplementation(async (_url: string, body: Record<string, unknown>) => ({ data: answer(body) }));
+			await act(async () => onlineManager.setOnline(true));
 		}
+		await waitFor(() => expect(client.isFetching()).toBe(0));
 		expect(operationsSent()).not.toContain('set_component_file');
 		expect(state.files['metrics-app/config.yaml']).toBe(METRICS_CONFIG);
 	});

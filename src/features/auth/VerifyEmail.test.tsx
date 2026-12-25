@@ -55,12 +55,12 @@ vi.mock('@/lib/urls/getDefaultSignedInCloudRouteForUser', () => ({
 }));
 
 import { authStore } from '@/features/auth/store/authStore';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { loginSuccessDatadogAction } from '@/integrations/datadog/datadog';
 import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 // The app's own routing, so a failure that also reached the global toast would show up here.
-import { mutationErrorHandler } from '@/react-query/queryClient';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
 import { toast } from 'sonner';
-import { OFFLINE_MESSAGE } from './failFastOffline';
 import { clearPreviousAccount } from './handlers/clearAuthStateLocally';
 import { keepSignInRedirect, readSignInRedirect } from './pendingSignInRedirect';
 import { readSignUpBrowserProofFor, SIGN_UP_BROWSER_PROOF_TTL_MS, storeSignUpBrowserProof } from './signUpBrowserProof';
@@ -87,13 +87,7 @@ function unansweredError(code: string): AxiosError {
 	return { isAxiosError: true, code, message: 'Network Error', config: verifyRequest } as AxiosError;
 }
 
-// `failFastOffline` reads a request to a loopback host as reachable offline, and jsdom's page is on localhost.
-const offlineRejection = {
-	isAxiosError: true,
-	code: AxiosError.ERR_NETWORK,
-	message: 'Network Error',
-	config: { ...verifyRequest, baseURL: 'https://central-manager.example.com/' },
-} as AxiosError;
+const offlineRejection = new OfflineError(unansweredError(AxiosError.ERR_NETWORK));
 
 function answer(outcome?: string, signedIn?: boolean, email = SIGNED_UP_EMAIL) {
 	return {
@@ -173,7 +167,10 @@ beforeEach(() => {
 	post.mockReset();
 	fetchCurrentUser.mockReset();
 	localStorage.clear();
-	queryClient = new QueryClient({ mutationCache: new MutationCache({ onError: mutationErrorHandler }) });
+	queryClient = new QueryClient({
+		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
+		defaultOptions,
+	});
 	search.token = 'verify-token';
 	search.flow = undefined;
 	vi.spyOn(console, 'error').mockImplementation(() => {});

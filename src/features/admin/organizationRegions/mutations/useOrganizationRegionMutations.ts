@@ -1,5 +1,6 @@
 import { apiClient } from '@/config/apiClient';
 import { OrganizationRegion, OrganizationRegionPatch, OrganizationRegionPayload } from '@/integrations/api/api.patch';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { useMutation } from '@tanstack/react-query';
 
 export async function createOrganizationRegion(payload: OrganizationRegionPayload): Promise<OrganizationRegion> {
@@ -22,7 +23,7 @@ export async function updateOrganizationRegion(
 // The modal puts failures on the form, so the global handler must not toast them a second time;
 // skipping it also skips its error report, which onError keeps.
 const meta = { skipGlobalErrorToast: true };
-const onError = (error: Error) => console.error(error);
+const onError = (error: Error) => reportUnlessOffline(error);
 
 export function useCreateOrganizationRegionMutation() {
 	return useMutation<OrganizationRegion, Error, OrganizationRegionPayload>({

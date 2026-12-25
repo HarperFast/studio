@@ -3,6 +3,7 @@
  * what an edit must preserve: src/features/instance/config/waf/DESIGN.md.
  */
 import { InstanceClientConfig, InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { stableJson } from '@/lib/stableJson';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
@@ -362,5 +363,5 @@ export function useSetWafMode() {
  * `console.error` that is how a failed mutation reaches RUM. This keeps that report.
  */
 function reportFormFailure(error: unknown) {
-	console.error(error);
+	reportUnlessOffline(error);
 }

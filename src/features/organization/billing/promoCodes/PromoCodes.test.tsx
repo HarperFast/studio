@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { PromoRedemptionView } from '@/integrations/api/api.patch';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { TestProvider } from '@/lib/test/TestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -176,6 +177,18 @@ describe('PromoCodes', () => {
 		fireEvent.change(await screen.findByPlaceholderText('e.g. WELCOME100'), { target: { value: 'WELCOME100' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Redeem' }));
 		expect(await screen.findByText(/couldn’t confirm the redemption/)).toBeTruthy();
+	});
+
+	it('says a redemption tried offline is offline, and keeps the code', async () => {
+		redeem.mockImplementation(() => {
+			throw new OfflineError(undefined);
+		});
+		renderPage();
+		const input = await screen.findByPlaceholderText('e.g. WELCOME100') as HTMLInputElement;
+		fireEvent.change(input, { target: { value: 'WELCOME100' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Redeem' }));
+		expect(await screen.findByText(OFFLINE_MESSAGE)).toBeTruthy();
+		expect(input.value).toBe('WELCOME100');
 	});
 
 	it('says the list failed rather than that nothing was redeemed', async () => {

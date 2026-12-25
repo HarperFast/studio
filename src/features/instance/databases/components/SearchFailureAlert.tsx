@@ -1,5 +1,6 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { SearchStreamError } from '@/integrations/api/instance/database/searchStreamError';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { describeError } from '@/react-query/queryClient';
 import { isAxiosError } from 'axios';
 import { TriangleAlertIcon } from 'lucide-react';
@@ -25,7 +26,7 @@ function failureKind(error: unknown): FailureKind {
  */
 export function reportSearchFailure(error: unknown): void {
 	if (failureKind(error) === 'unanswered') {
-		console.error(error);
+		reportUnlessOffline(error);
 	} else {
 		console.debug('Search refused', error);
 	}

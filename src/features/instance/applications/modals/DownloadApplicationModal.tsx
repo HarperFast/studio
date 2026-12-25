@@ -13,6 +13,7 @@ import {
 	useDownloadApplicationMutation,
 } from '@/integrations/api/instance/applications/packageComponent';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
 import { triggerBlobDownload } from '@/lib/download';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
@@ -133,7 +134,7 @@ export function DownloadApplicationModal() {
 			if (cancelled()) {
 				return;
 			}
-			console.error('[harper] failed to download application', error);
+			reportUnlessOffline(error, '[harper] failed to download application');
 			toast.error(`Could not download ${project}: ${describeError(error).message}`, settled);
 		} finally {
 			stopListening();

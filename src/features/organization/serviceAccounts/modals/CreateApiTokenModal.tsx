@@ -13,6 +13,7 @@ import { useCreateOrganizationApiTokenMutation } from '@/features/organization/s
 import { revokeOrganizationApiToken } from '@/features/organization/serviceAccounts/mutations/revokeOrganizationApiToken';
 import { useCopyTextToClipboard } from '@/hooks/useCopyToClipboard';
 import { CreatedOrganizationApiToken } from '@/integrations/api/api.patch';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { CopyIcon } from 'lucide-react';
@@ -96,7 +97,7 @@ export function CreateApiTokenModal({
 			await revokeOrganizationApiToken({ tokenId: token.id });
 			toast.warning('An API token created after its dialog closed was revoked.');
 		} catch (error) {
-			console.error('Failed to revoke an API token that was never shown', error);
+			reportUnlessOffline(error, 'Failed to revoke an API token that was never shown');
 			toast.error(
 				'An API token created after its dialog closed could not be revoked. Revoke it from its service account’s API Tokens.',
 			);

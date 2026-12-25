@@ -5,6 +5,7 @@ import { reactRootErrorHandlers } from '@/integrations/datadog/reportReactError'
 import { installApiUnauthorizedRedirect } from '@/lib/installApiUnauthorizedRedirect';
 import { installBrowserTranslationDomGuard } from '@/lib/installBrowserTranslationDomGuard';
 import { installCrossTabSignOut } from '@/lib/installCrossTabSignOut';
+import { installLocalStudioOnline } from '@/lib/installLocalStudioOnline';
 import { installStaleDeployReload } from '@/lib/installStaleDeployReload';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -20,6 +21,8 @@ installStaleDeployReload();
 // of leaving the SPA on a stale user while every data call fails.
 installApiUnauthorizedRedirect();
 installCrossTabSignOut();
+// Before React mounts, so no read is held in between.
+installLocalStudioOnline();
 // Remove the pre-sessionStorage API-explorer credential map (plaintext Basic passwords / Bearer
 // tokens) at boot, so an upgraded user who never reopens the explorer is still scrubbed.
 scrubLegacySettings();

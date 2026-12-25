@@ -11,6 +11,7 @@ import { apiClient } from '@/config/apiClient';
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { SettingsSection } from '@/features/organization/settings/SettingsSection';
 import { Organization, OrganizationHarperVersion } from '@/integrations/api/api.patch';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -89,7 +90,7 @@ export function HarperVersionsSetting(
 		mutationFn: (next: OrganizationHarperVersion[]) => patchHarperVersions(organizationId, next),
 		// A refusal is shown on the form, or as this component's own toast, so the global handler stays out.
 		meta: { skipGlobalErrorToast: true },
-		onError: (error) => console.error(error),
+		onError: (error) => reportUnlessOffline(error),
 		onSuccess: (_data, next) => {
 			queryClient.setQueryData<Organization>(
 				[organizationId],

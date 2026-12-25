@@ -9,6 +9,7 @@ import {
 	setupHoldsAcrossTabs,
 } from '@/features/clusters/presets/runPresetSetup';
 import { DeployRolloutError, type RolloutSnapshot } from '@/integrations/api/instance/applications/restartJob';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { SSEInconclusiveError, SSEOperationError } from '@/integrations/api/sse/errors';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -307,6 +308,7 @@ describe('runPresetSetup when a deploy fails', () => {
 	it.each([
 		['a 404', () => answered(404)],
 		['a streamed 400', () => new SSEOperationError('Invalid package', { code: 400 })],
+		['a deploy tried offline', () => new OfflineError(undefined)],
 	])('clears the mark on %s, which proves the deploy never started', async (_case, error) => {
 		deployAndFollowComponent.mockRejectedValueOnce(error());
 		await expect(run().promise).rejects.toThrow();

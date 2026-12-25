@@ -1,4 +1,5 @@
 import { formatResponseBody } from '@/features/instance/apis/explorer/request';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { errorText } from '@/lib/errorText';
 import { RESTARTING_ERROR_CODE } from '@/lib/restart/restartGate';
 import { type AxiosInstance, isAxiosError } from 'axios';
@@ -109,11 +110,14 @@ function bodyText(data: unknown): string {
 /**
  * Whether an unanswered request may still have been applied is what decides if resending is safe.
  * Only Studio's own gates refuse before sending: the restart gate, and a client cancelling a request
- * whose connection changed under it.
+ * whose connection changed under it. A browser without a connection sends nothing either.
  */
 function describeFailure(error: unknown): { message: string; mayHaveRun: boolean } {
 	if (isAxiosError(error) && (error.code === RESTARTING_ERROR_CODE || error.code === 'ERR_CANCELED')) {
 		return { message: errorText(error) ?? 'The request was cancelled before it was sent.', mayHaveRun: false };
 	}
-	return { message: errorText(error) ?? 'The request failed before Harper answered.', mayHaveRun: true };
+	return {
+		message: errorText(error) ?? 'The request failed before Harper answered.',
+		mayHaveRun: !(error instanceof OfflineError),
+	};
 }

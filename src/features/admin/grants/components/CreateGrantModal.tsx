@@ -24,6 +24,7 @@ import { useCreateGrantMutation } from '@/features/admin/grants/mutations/useUpd
 import { getExpiryPoliciesQueryOptions } from '@/features/admin/grants/queries/getExpiryPolicies';
 import { grantsQueryKey } from '@/features/admin/grants/queries/getGrants';
 import { AdminClusterGrant } from '@/integrations/api/api.patch';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { describeError } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -191,7 +192,7 @@ export function CreateGrantModal({ open, onOpenChange, onCreated, replacing = nu
 			// violation, or the live grant already on that cluster.
 			onError: (error) => {
 				const status = (error as { response?: { status?: number } }).response?.status;
-				if (status != null && status < 500 && status !== 408) {
+				if (error instanceof OfflineError || (status != null && status < 500 && status !== 408)) {
 					toast.error(replacing ? 'Could not replace the grant' : 'Could not create the grant', {
 						description: describeError(error).message,
 					});

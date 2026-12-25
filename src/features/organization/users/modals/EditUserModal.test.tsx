@@ -3,8 +3,9 @@
  */
 import { ResendInviteButton } from '@/features/organization/users/components/ResendInviteButton';
 import type { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
-import { mutationErrorHandler } from '@/react-query/queryClient';
-import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
+import { MutationCache, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -96,7 +97,7 @@ async function renderModal(data: SchemaUser) {
 	// The app's own mutation cache, so a test sees the shared error toast exactly when production would.
 	const client = new QueryClient({
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		defaultOptions: { ...defaultOptions, queries: { retry: false } },
 	});
 	const page = (withDialog: boolean) => (
 		<QueryClientProvider client={client}>
@@ -307,6 +308,35 @@ describe('EditUserModal — a pending invitation', () => {
 		expect(toast.error).toHaveBeenCalledWith(ownFailureToast);
 		expect(toast.success).not.toHaveBeenCalled();
 		expect(onUserUpdated).toHaveBeenCalledTimes(1);
+	});
+
+	it('says once that it is offline when the connection drops before the fresh read, and unlinks nothing later', async () => {
+		vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+		const { onUserUpdated } = await renderModal(user({}));
+		del.mockImplementation(() => {
+			onlineManager.setOnline(false);
+			return Promise.reject(httpError(403));
+		});
+		get.mockRejectedValue(new OfflineError(undefined));
+		try {
+			await cancelInvite();
+
+			expect(onUserUpdated).toHaveBeenCalledTimes(1);
+		} finally {
+			get.mockResolvedValue({ data: membersWith('PENDING') });
+			await act(async () => onlineManager.setOnline(true));
+		}
+		expect(roleUnlinks()).toHaveLength(0);
+	});
+
+	it('says once that a cancellation tried offline failed', async () => {
+		vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+		del.mockRejectedValue(new OfflineError(undefined));
+		await renderModal(user({}));
+
+		await cancelInvite();
+
+		expect(toast.error.mock.calls.map(([title]) => title)).toEqual([OFFLINE_TITLE]);
 	});
 
 	it('reports a failed fallback and still refetches', async () => {

@@ -1,3 +1,4 @@
+import { OfflineBanner } from '@/components/NotificationBanner';
 import { HeadContent, Outlet } from '@tanstack/react-router';
 
 export function StudioLocal() {
@@ -5,6 +6,7 @@ export function StudioLocal() {
 		<>
 			<HeadContent />
 			<Outlet />
+			<OfflineBanner />
 		</>
 	);
 }

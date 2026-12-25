@@ -1,3 +1,4 @@
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
 import { AxiosError } from 'axios';
 import { describe, expect, it } from 'vitest';
 import {
@@ -8,7 +9,6 @@ import {
 	SERVER_UNAVAILABLE_MESSAGE,
 	TOO_MANY_ATTEMPTS_MESSAGE,
 } from './describeAuthFailure';
-import { OFFLINE_MESSAGE, OfflineSubmitError } from './failFastOffline';
 
 const RECOVERY = 'Check your inbox.';
 const OUTCOME_UNKNOWN = `${OUTCOME_UNKNOWN_MESSAGE} ${RECOVERY}`;
@@ -79,7 +79,7 @@ describe('describeRetryableAuthFailure', () => {
 
 	// The exception: sent while the browser reported offline, so the connection is what to check.
 	it('says the device is offline when the request was sent offline, with no unknown-outcome hedge', () => {
-		const message = describeAuthFailure(new OfflineSubmitError(transportFailure(AxiosError.ERR_NETWORK)), RECOVERY);
+		const message = describeAuthFailure(new OfflineError(transportFailure(AxiosError.ERR_NETWORK)), RECOVERY);
 
 		expect(message).toBe(OFFLINE_MESSAGE);
 		expect(message).toMatch(/check your connection/i);

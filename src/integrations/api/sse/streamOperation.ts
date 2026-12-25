@@ -1,3 +1,4 @@
+import { fetchOrOfflineError, OfflineError } from '@/integrations/api/offlineError';
 import { readResponseRefusal } from '@/integrations/api/readResponseRefusal';
 import { anySignal } from '@/lib/abortSignals';
 import { errorText } from '@/lib/errorText';
@@ -99,7 +100,7 @@ export async function streamOperation({
 		let response: Response;
 		try {
 			resetIdleTimer(firstAnswerTimeoutMs);
-			response = await fetch(url, {
+			response = await fetchOrOfflineError(url, {
 				method: 'POST',
 				headers: request.headers,
 				credentials,
@@ -108,8 +109,9 @@ export async function streamOperation({
 			});
 			resetIdleTimer();
 		} catch (error) {
-			// The caller aborted deliberately — surface that, don't mask it as "unsupported".
-			if (signal?.aborted) {
+			// The caller aborted deliberately, or the browser has no connection — surface that, don't mask it as
+			// "unsupported".
+			if (signal?.aborted || error instanceof OfflineError) {
 				throw error;
 			}
 			// Anything else (network error, DNS, idle before headers) means we never got a stream

@@ -13,7 +13,7 @@ import {
 	useDisablePreviews,
 } from '@/integrations/api/instance/previews/previews';
 import { OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
-import { describeError, shouldToastOwnFailure } from '@/react-query/queryClient';
+import { describeError, isOutcomeUnknown } from '@/react-query/queryClient';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -72,7 +72,7 @@ export function ApplicationPreviews(
 			});
 			toast.success(response.message);
 		} catch (error) {
-			const unanswered = !shouldToastOwnFailure(error);
+			const unanswered = isOutcomeUnknown(error);
 			setDisableOutcome({
 				failure: unanswered ? DISABLE_UNANSWERED_MESSAGE : describeError(error).message,
 				unanswered,

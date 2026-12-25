@@ -10,7 +10,7 @@ import {
 } from '@/features/admin/agent/agentAdminApi';
 import { parseConfigValue } from '@/features/admin/configuration/index';
 import { AdminConfigurationEntry } from '@/integrations/api/api.patch';
-import { shouldToastOwnFailure } from '@/react-query/queryClient';
+import { isOutcomeUnknown } from '@/react-query/queryClient';
 import { useQuery } from '@tanstack/react-query';
 import { LockIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -192,7 +192,7 @@ export function useAgentSettingsEditor({ canRead }: { canRead: boolean }) {
 		// unanswered one is only "outcome unknown".
 		onOutcome: ({ sent, saved, failed }) =>
 			setUnanswered((current) => {
-				const unknown = failed && !shouldToastOwnFailure(failed.error) ? failed.change.name : undefined;
+				const unknown = failed && isOutcomeUnknown(failed.error) ? failed.change.name : undefined;
 				const next = { ...current };
 				for (const name of sent) {
 					if (name === unknown) { continue; }

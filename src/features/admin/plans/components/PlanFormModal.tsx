@@ -19,6 +19,7 @@ import {
 import { plansQueryKey } from '@/features/admin/plans/queries/getPlans';
 import { formatOrgLabel, getOrganizationsQueryOptions } from '@/features/admin/regions/queries/getOrganizations';
 import { SchemaPlan } from '@/integrations/api/api.gen';
+import { shouldToastOwnFailure } from '@/react-query/queryClient';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
@@ -119,7 +120,11 @@ export function PlanFormModal(
 				void queryClient.invalidateQueries({ queryKey: plansQueryKey });
 				onOpenChange(false);
 			},
-			onError: (error) => toast.error('Could not update the plan', { description: error.message }),
+			onError: (error) => {
+				if (shouldToastOwnFailure(error)) {
+					toast.error('Could not update the plan', { description: error.message });
+				}
+			},
 		});
 	};
 

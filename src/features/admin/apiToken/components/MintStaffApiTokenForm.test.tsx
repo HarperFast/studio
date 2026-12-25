@@ -26,6 +26,7 @@ vi.mock('@/react-query/queryClient', async (importOriginal) => ({
 
 vi.mock('sonner', () => ({ toast }));
 
+import { OfflineError } from '@/integrations/api/offlineError';
 import { MintStaffApiTokenForm, roleRefusalMessage } from './MintStaffApiTokenForm';
 
 const self = { id: 'usr-me', email: 'me@harperdb.io', firstname: 'Me', lastname: 'Myself' };
@@ -210,6 +211,22 @@ describe('MintStaffApiTokenForm', () => {
 
 	// Central manager answers 404 for another owner's token when the caller lacks apiToken:create,
 	// so a 404 here is an unconfirmed clean-up, never proof the token is gone.
+	it('says an unseen token is still live when its revoke is tried offline, with nothing for RUM', async () => {
+		const mint = pendingMint();
+		const { unmount } = renderForm();
+		await fillAndSubmit();
+		unmount();
+		revokeApiToken.mockRejectedValueOnce(new OfflineError(undefined));
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+
+		await mint.succeed();
+
+		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('still live'));
+		expect(consoleError).not.toHaveBeenCalled();
+		vi.restoreAllMocks();
+	});
+
 	it('reports an unconfirmed clean-up, naming the token and owner, when the revoke answers 404', async () => {
 		const mint = pendingMint();
 		const { unmount } = renderForm();

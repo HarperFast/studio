@@ -5,6 +5,7 @@ import {
 	RESTART_UNCONFIRMED_TITLE,
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
+import { OFFLINE_ADVICE, OFFLINE_MESSAGE, OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
 import {
 	OUTCOME_UNKNOWN_TITLE,
 	ReadBackInconclusiveError,
@@ -12,11 +13,18 @@ import {
 	WriteNotAppliedError,
 } from '@/integrations/api/unansweredWrite';
 import { markRestarting, resetRestartTracker } from '@/lib/restart/restartTracker';
-import { MutationObserver, QueryObserver } from '@tanstack/react-query';
+import { MutationObserver, onlineManager, QueryObserver } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from 'vitest';
-import { describeError, errorHandler, queryClient, queryErrorHandler, shouldToastOwnFailure } from './queryClient';
+import {
+	describeError,
+	errorHandler,
+	isOutcomeUnknown,
+	queryClient,
+	queryErrorHandler,
+	shouldToastOwnFailure,
+} from './queryClient';
 import { claimForRoute } from './routeQueryClaims';
 
 // Mock the toast module
@@ -507,6 +515,65 @@ describe('a write that got no verdict', () => {
 		expect(shouldToastOwnFailure(timedOut(sent({ operation: 'restart' })))).toBe(false);
 		expect(shouldToastOwnFailure(timedOut(sent({ operation: 'get_status' })))).toBe(true);
 		expect(shouldToastOwnFailure(new Error('Secret "x" not found'))).toBe(true);
+	});
+});
+
+describe('while the browser is offline', () => {
+	const offline = new OfflineError(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+		onlineManager.setOnline(false);
+	});
+	afterEach(() => {
+		onlineManager.setOnline(true);
+		queryClient.clear();
+		vi.restoreAllMocks();
+	});
+
+	it('runs a mutation at once, tells the person once, and never runs it again on reconnect', async () => {
+		const save = vi.fn().mockRejectedValue(offline);
+		const observer = new MutationObserver(queryClient, { mutationFn: () => save() });
+
+		await expect(observer.mutate()).rejects.toBe(offline);
+		onlineManager.setOnline(true);
+		await queryClient.resumePausedMutations();
+
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(toast.error).mock.calls).toEqual([
+			[OFFLINE_TITLE, expect.objectContaining({ id: 'offline', description: OFFLINE_ADVICE })],
+		]);
+		expect(console.error).not.toHaveBeenCalled();
+	});
+
+	it('still completes a mutation the server answers, when the browser is wrong about it', async () => {
+		const observer = new MutationObserver(queryClient, { mutationFn: () => Promise.resolve('saved') });
+
+		await expect(observer.mutate()).resolves.toBe('saved');
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('keeps holding a read until the connection is back', async () => {
+		// Mounted, as `QueryClientProvider` does it: that is what resumes a held read.
+		queryClient.mount();
+		const read = vi.fn().mockResolvedValue('fresh');
+		const observer = new QueryObserver(queryClient, { queryKey: ['offline-read'], queryFn: read });
+		const stop = observer.subscribe(() => undefined);
+
+		expect(observer.getCurrentResult().fetchStatus).toBe('paused');
+		expect(read).not.toHaveBeenCalled();
+		onlineManager.setOnline(true);
+		await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe('fresh'));
+		stop();
+		queryClient.unmount();
+	});
+
+	it('gives a form one sentence, and tells a mutation’s caller not to add a "failed" toast of its own', () => {
+		expect(describeError(offline).message).toBe(OFFLINE_MESSAGE);
+		expect(shouldToastOwnFailure(offline)).toBe(false);
+		expect(isOutcomeUnknown(offline)).toBe(false);
 	});
 });
 

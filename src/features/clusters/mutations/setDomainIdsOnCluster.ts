@@ -10,6 +10,7 @@ import {
 	getOrganizationDomains,
 	getOrganizationDomainsQueryOptions,
 } from '@/features/organization/queries/getOrganizationDomains';
+import { reportUnlessOffline } from '@/integrations/api/offlineError';
 import { unique } from '@/lib/arrays/unique';
 import { QueryClient, useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
@@ -82,7 +83,7 @@ export function useSetDomainIdsOnCluster() {
 		meta: { skipGlobalErrorToast: true },
 		onError: (error) => {
 			if (!(error instanceof DomainChangeRefusedError)) {
-				console.error(error);
+				reportUnlessOffline(error);
 			}
 		},
 		onSuccess: (_data, { clusterId }) => {

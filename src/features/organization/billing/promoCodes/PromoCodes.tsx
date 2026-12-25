@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useIsOrganizationAdmin } from '@/hooks/usePermissions';
 import { PromoRedemptionView } from '@/integrations/api/api.patch';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { isUnrestrictedOrgType } from '@/integrations/api/orgType';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -103,9 +104,11 @@ export function PromoCodes() {
 						});
 					},
 					// A timeout or 5xx may still have redeemed the code, so the list is refreshed either way.
-					onError: () => {
+					onError: (error) => {
 						form.setError('code', {
-							message: 'We couldn’t confirm the redemption. Check Your codes below before trying again.',
+							message: error instanceof OfflineError
+								? error.message
+								: 'We couldn’t confirm the redemption. Check Your codes below before trying again.',
 						});
 						refresh();
 					},

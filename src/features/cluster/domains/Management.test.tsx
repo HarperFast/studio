@@ -30,8 +30,9 @@ vi.mock('@/hooks/usePermissions', () => ({
 const { instancePost } = vi.hoisted(() => ({ instancePost: vi.fn() }));
 vi.mock('@/config/getInstanceClient', () => ({ getInstanceClient: () => ({ post: instancePost }) }));
 
+import { OFFLINE_ADVICE, OFFLINE_TITLE, OfflineError } from '@/integrations/api/offlineError';
 import { describeUnansweredWrites, OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
-import { mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
+import { defaultOptions, mutationErrorHandler, queryErrorHandler } from '@/react-query/queryClient';
 import { toast } from 'sonner';
 
 import { DomainsManagement } from './Management';
@@ -51,7 +52,7 @@ function renderManagement() {
 	const queryClient = new QueryClient({
 		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		defaultOptions: { ...defaultOptions, queries: { retry: false } },
 	});
 	const page = () => (
 		<QueryClientProvider client={queryClient}>
@@ -249,9 +250,9 @@ describe('DomainsManagement — adding a domain', () => {
 
 	it('still runs the add while offline instead of pausing the mutation and hanging the form', async () => {
 		// `onlineManager`, not a `navigator.onLine` spy: React Query gates on the former, and with
-		// the default `networkMode` it pauses the mutation before `mutationFn` — `mutateAsync`
+		// its own default `networkMode` it pauses the mutation before `mutationFn` — `mutateAsync`
 		// never settles and the form locks with no message.
-		post.mockRejectedValue({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError);
+		post.mockRejectedValue(new OfflineError(undefined));
 		const { container, findByText } = renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		// Connectivity drops after the page loaded — offline from the start, the suspense query
@@ -262,7 +263,7 @@ describe('DomainsManagement — adding a domain', () => {
 
 			submitWith(container, 'example.com');
 
-			await findByText(/example\.com — Network Error/);
+			await findByText(/example\.com — You're offline/);
 			expect(post).toHaveBeenCalledOnce();
 			// No reconcile attempt: React Query would pause it, so waiting would only delay this.
 			expect(domainListFetches()).toBe(listFetchesBefore);
@@ -1172,5 +1173,34 @@ describe('validating pending domains', () => {
 			id: 'validatingDomains',
 		});
 		expect(domainListFetches()).toBeGreaterThan(fetchesBefore);
+	});
+
+	it('stops at the first check it could not send offline, and says so instead of calling the domains invalid', async () => {
+		get.mockImplementation((url: string) =>
+			url.startsWith('/Domain/')
+				? Promise.resolve({
+					data: [
+						{ id: 'dom-1', domain: 'a.example.com', status: 'PENDING_VALIDATION' },
+						{ id: 'dom-2', domain: 'b.example.com', status: 'PENDING_VALIDATION' },
+					],
+				})
+				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
+		);
+		post.mockRejectedValue(new OfflineError(undefined));
+		const { container } = renderManagement();
+		const validateButton = () => container.querySelector<HTMLButtonElement>('button[accesskey="r"]');
+		await waitFor(() => expect(validateButton()?.disabled).toBe(false));
+		onlineManager.setOnline(false);
+		try {
+			fireEvent.click(validateButton()!);
+
+			await waitFor(() => expect(toast.error).toHaveBeenCalled());
+			expect(vi.mocked(toast.error).mock.calls).toEqual([
+				[OFFLINE_TITLE, { description: OFFLINE_ADVICE, id: 'validatingDomains' }],
+			]);
+			expect(post).toHaveBeenCalledTimes(1);
+		} finally {
+			await act(async () => onlineManager.setOnline(true));
+		}
 	});
 });

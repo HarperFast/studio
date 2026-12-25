@@ -12,6 +12,7 @@ import { listDeployments } from '@/integrations/api/instance/deployments/listDep
 import { type Deployment, TERMINAL_DEPLOYMENT_STATUSES } from '@/integrations/api/instance/deployments/types';
 import { setConfiguration } from '@/integrations/api/instance/status/setConfiguration';
 import { getStudioConfiguration } from '@/integrations/api/instance/studio/getStudioConfiguration';
+import { OfflineError } from '@/integrations/api/offlineError';
 import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { SSEInconclusiveError, SSEOperationError } from '@/integrations/api/sse/errors';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
@@ -215,7 +216,7 @@ async function runOnce({ preset, onStep, signal, ...args }: RunArgs): Promise<vo
 		} catch (error) {
 			if (error instanceof SSEInconclusiveError || isUnansweredWrite(error)) {
 				// No verdict: the `unconfirmed` mark stays.
-			} else if (refusedBeforeStarting(error)) {
+			} else if (error instanceof OfflineError || refusedBeforeStarting(error)) {
 				clearDeployMark(args.entityId, project);
 			} else {
 				// Harper failed it after starting (a 5xx, such as one deployed on the origin node that failed to

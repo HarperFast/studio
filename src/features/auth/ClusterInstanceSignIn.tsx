@@ -156,7 +156,7 @@ export function ClusterInstanceSignIn() {
 			<div
 				className={cx(
 					isLocalStudio
-						? 'min-h-screen'
+						? 'min-h-[calc(100vh-var(--notification-banner-height))]'
 						: 'mt-32 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]',
 					'items-center justify-center flex',
 				)}

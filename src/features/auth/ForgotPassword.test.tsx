@@ -32,7 +32,8 @@ vi.mock('sonner', () => ({
 import { toast } from 'sonner';
 // The app's own mutation-error routing, not a copy: whether a CAPTCHA failure ALSO
 // reaches the global toast is part of what's under test here.
-import { mutationErrorHandler } from '@/react-query/queryClient';
+import { OFFLINE_MESSAGE, OfflineError } from '@/integrations/api/offlineError';
+import { defaultOptions, mutationErrorHandler } from '@/react-query/queryClient';
 
 // Stands in for Google's script: the hook mints through this module at submit time.
 const { captchaState } = vi.hoisted(() => ({
@@ -48,7 +49,6 @@ vi.mock('@/lib/recaptcha/recaptchaScript', () => ({
 }));
 
 import { OUTCOME_UNKNOWN_MESSAGE, SERVER_ERROR_MESSAGE, SERVER_UNAVAILABLE_MESSAGE } from './describeAuthFailure';
-import { OFFLINE_MESSAGE } from './failFastOffline';
 import { ForgotPassword } from './ForgotPassword';
 import {
 	CAPTCHA_TOKEN_LIFETIME_MS,
@@ -69,7 +69,7 @@ let queryClient: QueryClient;
 function wrapper() {
 	queryClient = new QueryClient({
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		defaultOptions: { ...defaultOptions, queries: { retry: false } },
 	});
 	return ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}
 	</QueryClientProvider>;
@@ -489,7 +489,9 @@ describe('ForgotPassword — reCAPTCHA', () => {
 });
 
 describe('ForgotPassword — offline', () => {
-	const networkError = { isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError;
+	const offlineError = new OfflineError(
+		{ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError,
+	);
 	const submitButton = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 	let consoleError: ReturnType<typeof vi.spyOn>;
 
@@ -506,7 +508,7 @@ describe('ForgotPassword — offline', () => {
 
 	it('says it is offline and frees the form instead of hanging, then sends nothing when the connection returns', async () => {
 		captchaState.token = 'human-token';
-		post.mockRejectedValue(networkError);
+		post.mockRejectedValue(offlineError);
 		onlineManager.setOnline(false);
 		const { container, findByRole } = renderForm();
 
@@ -535,7 +537,7 @@ describe('ForgotPassword — offline', () => {
 		await waitFor(() => expect(getByRole('alert').textContent).toBe(CHALLENGE_FAILED));
 
 		onlineManager.setOnline(false);
-		post.mockRejectedValueOnce(networkError);
+		post.mockRejectedValueOnce(offlineError);
 		await submitWith(container, 'user@example.com');
 		await waitFor(() => expect(getByRole('alert').textContent).toBe(OFFLINE_MESSAGE));
 
@@ -550,7 +552,7 @@ describe('ForgotPassword — offline', () => {
 
 	it('mints a fresh token for the resubmit once back online', async () => {
 		captchaState.token = 'offline-token';
-		post.mockRejectedValueOnce(networkError);
+		post.mockRejectedValueOnce(offlineError);
 		onlineManager.setOnline(false);
 		const { container, findByRole, queryByRole } = renderForm();
 
