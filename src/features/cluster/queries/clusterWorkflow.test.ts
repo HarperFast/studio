@@ -87,7 +87,7 @@ describe(latestClusterWorkflowQueryOptions, () => {
 		await expect(read()).resolves.toBeNull();
 	});
 
-	it('says how one ended: it retries, and polls on while a node that is behind still says it runs', () => {
+	it('asks again after a failed read, or while a node that is behind still says it runs, to say how one ended', () => {
 		const next = (status: string | null, error: unknown = null, heldBy: string | null = null) => {
 			const { refetchInterval } = clusterWorkflowOutcomeQueryOptions('clu-1', heldBy);
 			const query = { state: { data: status && { ...ROW, status }, error } };
@@ -95,13 +95,13 @@ describe(latestClusterWorkflowQueryOptions, () => {
 		};
 		expect(next('RUNNING')).toBe(10_000);
 		expect(next('RUNNING', axiosErrorWithStatus(403))).toBe(false);
+		// An earlier workflow's ending can still be cached when the read of the latest one fails.
+		expect(next('UNDONE', axiosErrorWithStatus(502))).toBe(10_000);
+		expect(next(null, axiosErrorWithStatus(502))).toBe(10_000);
 		for (const ended of ['SUCCEEDED', 'UNDONE', 'ABANDONED', null]) {
 			expect(next(ended)).toBe(false);
 		}
 		expect(next('SUCCEEDED', null, 'wf-1')).toBe(10_000);
-		const { retry } = clusterWorkflowOutcomeQueryOptions('clu-1', null);
-		expect((retry as (count: number, error: unknown) => boolean)(0, axiosErrorWithStatus(502))).toBe(true);
-		expect(clusterWorkflowOutcomeQueryOptions('clu-1', 'wf-1').retry).toBe(false);
 	});
 
 	it('reads again on the next mount, so a released key does not keep an earlier workflow’s ending', async () => {

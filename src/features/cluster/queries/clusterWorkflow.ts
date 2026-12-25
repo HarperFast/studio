@@ -2,7 +2,7 @@
 // cluster, else the last one that did. Not in the OpenAPI document yet, so the shape is written here.
 import { apiClient } from '@/config/apiClient';
 import { errorStatus } from '@/lib/errorStatus';
-import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
+import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
 export interface ClusterWorkflow {
@@ -83,10 +83,9 @@ export function clusterWorkflowOutcomeQueryOptions(clusterId: string | undefined
 	const poll = pollUnlessForbidden(POLL_MS);
 	return queryOptions({
 		...options,
-		retry: retryUnlessRejected(),
 		refetchInterval: (query) => {
-			const status = query.state.data?.status;
-			return !!status && !ENDED_WORKFLOW.includes(status) && poll(query);
+			const { data, error } = query.state;
+			return (!!error || (!!data && !ENDED_WORKFLOW.includes(data.status))) && poll(query);
 		},
 	});
 }

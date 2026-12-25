@@ -136,19 +136,21 @@ describe(ClusterRestartStatus, () => {
 		expect(get).toHaveBeenCalledTimes(before);
 	});
 
-	it('tries again when the one read after it ended fails', async () => {
+	it('still says how it ended after an outage longer than one read', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const view = render(tree(restarting));
 		await screen.findByText('2 of 3 groups done');
 		const answer = get.getMockImplementation()!;
 		workflow = undone;
-		get.mockImplementationOnce(async () => {
-			throw new AxiosError('Request failed with status code 502');
+		get.mockImplementation(async () => {
+			throw new AxiosError('Network Error');
 		});
 		view.rerender(tree(rested));
 		await vi.waitFor(() => expect(reads()).toBe(2));
+		await act(() => vi.advanceTimersByTimeAsync(20_000));
+		expect(reads()).toBe(4);
 		get.mockImplementation(answer);
-		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
 		expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
 		vi.useRealTimers();
 	});

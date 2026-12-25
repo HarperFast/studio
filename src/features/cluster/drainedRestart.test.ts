@@ -74,8 +74,10 @@ describe(drainedRestartRefusal, () => {
 	});
 
 	it('waits for a change that holds the cluster', () => {
-		expect(drainedRestartRefusal(cluster(running(3), { workflowId: 'wf-1' }))).toMatch(/change in progress/);
-		expect(drainedRestartRefusal(cluster(running(3), { status: 'UPDATING' }))).toMatch(/change in progress/);
+		for (const extra of [{ workflowId: 'wf-1' }, { status: 'UPDATING' }, { status: 'STOPPED' }] as Partial<Cluster>[]) {
+			expect(drainedRestartRefusal(cluster(running(3), extra)))
+				.toBe('Available once this cluster is running and nothing is changing it.');
+		}
 	});
 });
 

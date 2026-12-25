@@ -25,7 +25,7 @@ export function isDrainedRestart(cluster: Pick<Cluster, 'status' | 'restartStrat
 
 export function drainedRestartRefusal(cluster: Cluster): string | null {
 	if (cluster.workflowId || !RESTARTABLE_CLUSTER.includes(cluster.status ?? '')) {
-		return 'Available once the change in progress on this cluster finishes.';
+		return 'Available once this cluster is running and nothing is changing it.';
 	}
 	if (!isLoadBalanced(cluster)) {
 		return 'This cluster has no load balancer to take instances out of.';

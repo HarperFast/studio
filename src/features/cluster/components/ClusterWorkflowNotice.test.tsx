@@ -479,6 +479,7 @@ describe('ClusterWorkflowNotice', () => {
 		});
 
 		it('tries again when the one read after it ended fails', async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
 			clusterAnswers('wf-1', {});
 			const view = renderNotice();
 			await screen.findByText('Restart in progress');
@@ -493,8 +494,10 @@ describe('ClusterWorkflowNotice', () => {
 				return answer(url as never);
 			});
 			view.rerender(noticeTree(null));
-			expect(await screen.findByText('Restart finished', undefined, { timeout: 4_000 })).toBeTruthy();
-			expect(failed).toBe(true);
+			await vi.waitFor(() => expect(failed).toBe(true));
+			await act(() => vi.advanceTimersByTimeAsync(10_000));
+			expect(await screen.findByText('Restart finished')).toBeTruthy();
+			vi.useRealTimers();
 		});
 
 		it('does not report an earlier one while the read of the one that just ended is out', async () => {
