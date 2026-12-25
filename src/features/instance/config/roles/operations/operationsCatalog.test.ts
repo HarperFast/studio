@@ -95,6 +95,12 @@ describe('getGrantableOperations', () => {
 		expect(names).not.toContain('set_env_value'); // 5.2+
 	});
 
+	it("adds the agent's settings read only from the first 5.4 that has it", () => {
+		const names = (version: string) => getGrantableOperations(version).map((operation) => operation.name);
+		expect(names('5.4.0-alpha.2')).not.toContain('get_agent_config');
+		expect(names('5.4.0-beta.1')).toContain('get_agent_config');
+	});
+
 	it('adds 5.1 and 5.2 operations as the version allows, but never non-delegable ones', () => {
 		const at51 = getGrantableOperations('5.1.26').map((operation) => operation.name);
 		expect(at51).toContain('list_deployments');

@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import {
+	AgentSession,
+	approvalsToAnswer,
+	canPrompt,
+	canStop,
+	countHandoffs,
+	isStalled,
+	newestFirst,
+	readAgentSession,
+	sameAction,
+	summarizeAgentSession,
+} from './agentSession';
+
+const READ_AT = 1_900_000_000_000;
+
+function session(fields: Record<string, unknown> = {}): AgentSession {
+	return readAgentSession({ session_id: 's-1', status: 'completed', updatedAt: READ_AT, ...fields })!;
+}
+
+const approval = { id: 'a-1', toolName: 'write_file', arguments: { path: 'a.js', content: 'x' } };
+
+describe('readAgentSession', () => {
+	it.each([undefined, null, 'text', [], {}, { session_id: 7 }])('reads %j as no session', (value) => {
+		expect(readAgentSession(value)).toBeUndefined();
+	});
+
+	it('survives a record whose every field is the wrong shape', () => {
+		expect(
+			readAgentSession({
+				session_id: 's-1',
+				status: 'paused',
+				messages: [null, 'x', { role: 3, content: { a: 1 }, toolCalls: [null, { id: 5 }] }],
+				pendingApprovals: [{}, 'x', { id: 'a-1', resolved: 'yes', approved: 1 }],
+				updatedAt: 'now',
+				runInFlight: 'no',
+			}),
+		).toEqual({
+			id: 's-1',
+			status: 'unknown',
+			messages: [{ role: 'unknown', content: '{\n  "a": 1\n}', toolCalls: [{ id: 'call-0', name: '' }] }],
+			approvals: [{ id: 'a-1', toolName: '', resolved: false, approved: false, consumed: false }],
+		});
+	});
+});
+
+describe('what a session offers', () => {
+	it.each([
+		['idle', true, true],
+		['running', false, true],
+		['awaiting_approval', false, true],
+		['completed', true, false],
+		['aborted', true, false],
+		['error', true, false],
+		['something-new', false, false],
+	])('%s: another request %s, a stop %s', (status, prompt, stop) => {
+		expect([canPrompt(session({ status })), canStop(session({ status }))]).toEqual([prompt, stop]);
+	});
+
+	it('takes no request while a stopped run is still finishing its step', () => {
+		const finishing = session({ status: 'aborted', runInFlight: true });
+		expect([canPrompt(finishing), canStop(finishing)]).toEqual([false, true]);
+	});
+
+	it('has nothing to answer unless it is waiting, though a stopped session keeps its approvals before Harper 5.4', () => {
+		expect(approvalsToAnswer(session({ status: 'aborted', pendingApprovals: [approval] }))).toEqual([]);
+		expect(
+			approvalsToAnswer(
+				session({
+					status: 'awaiting_approval',
+					pendingApprovals: [approval, { ...approval, id: 'a-2', resolved: true }],
+				}),
+			).map(({ id }) => id),
+		).toEqual(['a-1']);
+	});
+});
+
+describe('isStalled', () => {
+	it.each([
+		['5.4, just asked for', { runInFlight: false }, 9_000, false],
+		['5.4, not running it', { runInFlight: false }, 11_000, true],
+		['5.4, running it, however quiet', { runInFlight: true }, 3_600_000, false],
+		['before 5.4, quiet as long as a slow model', {}, 4 * 60_000, false],
+		['before 5.4, quiet for longer', {}, 6 * 60_000, true],
+	])('%s', (_, fields, quietFor, expected) => {
+		expect(isStalled(session({ status: 'running', ...fields }), READ_AT + quietFor)).toBe(expected);
+	});
+
+	it.each(['completed', 'aborted', 'error', 'awaiting_approval'])(
+		'never for %s, which nothing is running',
+		(status) => {
+			expect(isStalled(session({ status, runInFlight: false }), READ_AT + 3_600_000)).toBe(false);
+		},
+	);
+});
+
+describe('sameAction', () => {
+	const read = (fields: object) => session({ pendingApprovals: [{ ...approval, ...fields }] }).approvals[0];
+
+	it('tells a different tool, or any difference in the inputs', () => {
+		expect(sameAction(read({}), read({ resolved: true }))).toBe(true);
+		expect(sameAction(read({}), read({ toolName: 'inspector_evaluate' }))).toBe(false);
+		expect(sameAction(read({}), read({ arguments: { path: 'a.js', content: 'x\u200b' } }))).toBe(false);
+	});
+});
+
+it('summarizes without the transcript, which can hold database content', () => {
+	const summary = summarizeAgentSession(
+		session({
+			messages: [
+				{ role: 'system', content: 'secret-1' },
+				{ role: 'user', content: `count\n  the orders ${'x'.repeat(300)}` },
+				{ role: 'tool', content: 'secret-2' },
+			],
+			pendingApprovals: [{ ...approval, arguments: { content: 'secret-3' } }],
+		}),
+	);
+	expect(summary.request).toMatch(/^count the orders x+…$/);
+	expect(summary.request.length).toBe(161);
+	expect(summary.openApprovals).toBe(1);
+	expect(JSON.stringify(summary)).not.toContain('secret');
+});
+
+it('counts each request and each answer, since either may have been sent to another instance', () => {
+	expect(
+		countHandoffs(session({
+			messages: [{ role: 'user' }, { role: 'assistant' }, { role: 'user' }],
+			pendingApprovals: [{ ...approval, resolved: true }, { ...approval, id: 'a-2' }],
+		})),
+	).toBe(3);
+});
+
+it('lists the newest first, whatever order Harper gave', () => {
+	const summaries = [5, undefined, 9].map((updatedAt, index) =>
+		summarizeAgentSession(session({ session_id: `s-${index}`, updatedAt }))
+	);
+	expect(newestFirst(summaries).map(({ id }) => id)).toEqual(['s-2', 's-0', 's-1']);
+});

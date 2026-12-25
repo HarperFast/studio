@@ -1,5 +1,6 @@
 import { isLocalStudio } from '@/config/constants';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { anyMemberSupportsAgent } from '@/features/instance/config/agent/agentMembers';
 import { anyMemberSupportsBackups } from '@/features/instance/config/backups/backupNodes';
 import type { ConfigMenuGroup } from '@/features/instance/config/ConfigNavigation';
 import { ExtensionIcon } from '@/features/instance/extensions/ExtensionIcon';
@@ -8,6 +9,7 @@ import { useVisibleExtensionPages } from '@/features/instance/extensions/useStud
 import { useInstanceOperationAccess } from '@/hooks/useInstanceOperationPermission';
 import { useInstanceManagePermission } from '@/hooks/usePermissions';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
+import { supportsAgent } from '@/integrations/api/instance/agent/agent';
 import { supportsBackups } from '@/integrations/api/instance/backups/backups';
 import { supportsCiDeploy } from '@/integrations/api/instance/ciDeploy/ciDeploy';
 import { supportsMcp } from '@/integrations/api/instance/mcp/mcpConfig';
@@ -23,6 +25,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import {
 	BadgeCheckIcon,
+	BotIcon,
 	BrickWallFireIcon,
 	CalendarClockIcon,
 	DatabaseBackupIcon,
@@ -72,6 +75,9 @@ export function useConfigNavigation(version: string) {
 		// On a cluster route `version` is whichever member answered first; the page gates each member on its own.
 		const backupsSupported = supportsBackups(version)
 			|| (!params.instanceId && anyMemberSupportsBackups(cluster?.instances));
+
+		const agentSupported = supportsAgent(version)
+			|| (!params.instanceId && anyMemberSupportsAgent(cluster?.instances));
 
 		const configPath = buildAbsoluteLinkToPage(params, 'config');
 		const to = (page: string) => buildAbsoluteLinkToPage(params, `config/${page}`);
@@ -129,6 +135,7 @@ export function useConfigNavigation(version: string) {
 					{
 						label: 'AI & integrations',
 						entries: [
+							agentSupported && { name: 'Agent', to: to('agent'), icon: <BotIcon /> },
 							modelsSupported && { name: 'AI Models', to: to('ai-models'), icon: <SparklesIcon /> },
 							mcpSupported && { name: 'MCP Server', to: to('mcp'), icon: <PlugIcon /> },
 						].filter(excludeFalsy),

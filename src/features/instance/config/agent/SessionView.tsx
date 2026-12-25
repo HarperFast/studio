@@ -1,0 +1,279 @@
+import { Loading } from '@/components/Loading';
+import { Timestamp } from '@/components/Timestamp';
+import { Button } from '@/components/ui/button';
+import { AgentTranscript } from '@/features/instance/config/agent/AgentTranscript';
+import { ApprovalCard } from '@/features/instance/config/agent/ApprovalCard';
+import { PromptForm } from '@/features/instance/config/agent/PromptForm';
+import { RevealedText } from '@/features/instance/config/agent/RevealedText';
+import { SessionStatusBadge } from '@/features/instance/config/agent/SessionStatusBadge';
+import {
+	AgentInstanceTarget,
+	agentSessionPlaceQueryOptions,
+	agentSessionQueryOptions,
+	useStopAgentRun,
+} from '@/integrations/api/instance/agent/agent';
+import {
+	AgentSession,
+	approvalsToAnswer,
+	canPrompt,
+	canStop,
+	countHandoffs,
+	hasEnded,
+	isStalled,
+	mayOutliveStop,
+} from '@/integrations/api/instance/agent/agentSession';
+import { isUnknownWriteOutcome } from '@/integrations/api/unansweredWrite';
+import { describeError } from '@/react-query/queryClient';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { Loader2Icon, SquareIcon } from 'lucide-react';
+import { ReactNode, useState } from 'react';
+
+const STARTING_MS = 6_000;
+
+export function Note({ alert, children }: { alert?: boolean; children: ReactNode }) {
+	return (
+		<div
+			role={alert ? 'alert' : undefined}
+			className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-yellow p-3 text-sm"
+		>
+			{children}
+		</div>
+	);
+}
+
+/** One session, as one instance has it. It must be keyed by both, so nothing typed or asked follows to another. */
+export function SessionView({ target, sessionId, shared, others, allReachable, justSent, modelHelp, onOpenOn }: {
+	target: AgentInstanceTarget;
+	sessionId: string;
+	/** Harper may have copied this session from another instance. */
+	shared: boolean;
+	/** The cluster's other instances, where this page can reach them. */
+	others: AgentInstanceTarget[];
+	/** `others` leaves none out, so together they can rule a run out. */
+	allReachable: boolean;
+	justSent: boolean;
+	modelHelp: ReactNode;
+	onOpenOn?: (entityId: string, sessionId: string) => void;
+}) {
+	const [startingUntil, setStartingUntil] = useState(() => justSent ? Date.now() + STARTING_MS : 0);
+	const { data: session, error, dataUpdatedAt, refetch } = useQuery(
+		agentSessionQueryOptions(target, sessionId, startingUntil),
+	);
+	const { data: remembered } = useQuery(agentSessionPlaceQueryOptions(sessionId));
+	const stop = useStopAgentRun();
+	const [stopMayHaveMissed, setStopMayHaveMissed] = useState(false);
+	const stalled = !!session && isStalled(session, dataUpdatedAt);
+	// Asked once when a run turns out not to be here: only the instance running it can say so, and only from 5.4.
+	const elsewhere = useQueries({
+		queries: others.map((other) => ({
+			...agentSessionQueryOptions(other, sessionId),
+			enabled: stalled && session.runInFlight === false,
+			refetchInterval: false as const,
+			refetchOnWindowFocus: false,
+			staleTime: 30_000,
+		})),
+	});
+
+	if (!session) {
+		return error
+			? (
+				<Note alert>
+					<p>This session could not be read from {target.label}: {describeError(error).message}</p>
+					<Button type="button" size="sm" variant="defaultOutline" onClick={() => refetch()}>Try again</Button>
+				</Note>
+			)
+			: <Loading text="Loading..." />;
+	}
+
+	const place = remembered?.handoffs === countHandoffs(session) ? remembered : undefined;
+	const ranElsewhere = place !== undefined && place.entityId !== target.entityId ? place : undefined;
+	const nobodyRunsIt = allReachable && elsewhere.every(({ data }) => data?.runInFlight === false);
+	const placeUnknown = shared && place === undefined && !session.runInFlight;
+	// A stop still reaches the run of a session another instance has only marked stopped.
+	const mayStillRun = placeUnknown && mayOutliveStop(session, dataUpdatedAt);
+	const mayRunElsewhere = placeUnknown && !nobodyRunsIt && session.status !== 'awaiting_approval';
+	const waiting = approvalsToAnswer(session);
+	const onSent = () => {
+		stop.reset();
+		setStartingUntil(Date.now() + STARTING_MS);
+	};
+
+	return (
+		<section className="flex min-w-0 flex-col gap-4" aria-label="Session">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+					<SessionStatusBadge status={session.status} stalled={stalled && !ranElsewhere} />
+					{session.user && <span className="break-all">Started by {session.user}</span>}
+					{session.updatedAt !== undefined && (
+						<Timestamp value={new Date(session.updatedAt).toISOString()} format="relative" />
+					)}
+					{shared && (
+						<span className="break-words">
+							{session.runInFlight
+								? `Running on ${target.label}`
+								: place
+								? `Last ran on ${place.label}`
+								: "Harper doesn't record which instance ran it"}
+						</span>
+					)}
+				</div>
+				{(canStop(session) || mayStillRun) && !(ranElsewhere && session.status === 'running') && (
+					<Button
+						type="button"
+						size="sm"
+						variant="destructiveOutline"
+						disabled={stop.isPending}
+						onClick={() => {
+							setStopMayHaveMissed(mayRunElsewhere);
+							stop.mutate({ target, sessionId });
+						}}
+					>
+						<SquareIcon />
+						{mayStillRun ? 'Stop it here too' : 'Stop'}
+					</Button>
+				)}
+			</div>
+
+			<AgentTranscript session={session} />
+
+			{error && (
+				<Note alert>
+					<p>
+						This may be out of date. {target.label} could not be read again: {describeError(error).message}
+					</p>
+				</Note>
+			)}
+
+			{ranElsewhere && !hasEnded(session) && (
+				<Note>
+					<p>
+						{session.status === 'awaiting_approval'
+							? (
+								<>
+									{ranElsewhere.label} asked for this approval, so answer it there. An answer sent here would run on
+									{' '}
+									{target.label} instead.
+								</>
+							)
+							: (
+								<>
+									{ranElsewhere.label}{' '}
+									is running this session. Stop it there: a stop sent here only marks it stopped, and the run carries
+									on.
+								</>
+							)}
+					</p>
+					{onOpenOn && others.some(({ entityId }) => entityId === ranElsewhere.entityId)
+						? (
+							<Button
+								type="button"
+								size="sm"
+								variant="defaultOutline"
+								onClick={() => onOpenOn(ranElsewhere.entityId, sessionId)}
+							>
+								Open on {ranElsewhere.label}
+							</Button>
+						)
+						: <p>Open the Agent page of {ranElsewhere.label} to do that.</p>}
+				</Note>
+			)}
+
+			{!ranElsewhere && session.status === 'running' && !session.runInFlight && (stalled || placeUnknown) && (
+				<Note>
+					<StalledRun
+						label={target.label}
+						session={session}
+						stalled={stalled}
+						maybeElsewhere={mayRunElsewhere}
+					/>
+				</Note>
+			)}
+			{!ranElsewhere && session.status === 'idle' && stalled && (
+				<Note>
+					<p>
+						{target.label}{' '}
+						has the last request or answer, but isn't running this session. Send another request to continue it.
+					</p>
+				</Note>
+			)}
+
+			{!ranElsewhere && waiting.map((approval) => (
+				<ApprovalCard
+					key={approval.id}
+					target={target}
+					sessionId={sessionId}
+					approval={approval}
+					placeUnknown={placeUnknown}
+					onAnswered={onSent}
+				/>
+			))}
+
+			{(session.runInFlight || (session.status === 'running' && !stalled)) && (
+				<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+					<Loader2Icon className="size-4 animate-spin" aria-hidden />
+					{session.status === 'aborted' ? 'Stopped. Finishing the step it was on…' : 'Working…'}
+				</p>
+			)}
+
+			{hasEnded(session) && session.lastError && session.status !== 'aborted' && (
+				<Note alert>
+					<p className="font-medium">
+						{session.status === 'error' ? 'This session ended with an error.' : 'Harper left a note on this session.'}
+					</p>
+					<p>
+						Harper's message: <RevealedText text={session.lastError} />
+					</p>
+					{session.status === 'error' && modelHelp}
+				</Note>
+			)}
+
+			{stop.error && (
+				<Note alert>
+					<p>
+						{isUnknownWriteOutcome(stop.error)
+							? "Studio couldn't confirm whether the session was stopped. Its status above was read again since."
+							: describeError(stop.error).message}
+					</p>
+				</Note>
+			)}
+			{stop.data && !stop.data.stoppedRun && stopMayHaveMissed && session.status === 'aborted' && (
+				<Note alert>
+					<p>
+						This session is marked stopped, but {target.label}{' '}
+						wasn't running it. If another instance is, that run carries on: open this session on that instance and stop
+						it there too.
+					</p>
+				</Note>
+			)}
+
+			{canPrompt(session) && <PromptForm target={target} session={session} onSent={onSent} />}
+		</section>
+	);
+}
+
+function StalledRun({ label, session, stalled, maybeElsewhere }: {
+	label: string;
+	session: AgentSession;
+	stalled: boolean;
+	maybeElsewhere: boolean;
+}) {
+	const certain = session.runInFlight === false;
+	return (
+		<>
+			{stalled && (
+				<p>
+					{certain ? `${label} isn't running this session.` : 'Nothing has changed in this session for a while.'}{' '}
+					If Harper restarted during the run, the run is gone and the session stays marked as running until you stop it.
+				</p>
+			)}
+			{maybeElsewhere && (
+				<p>
+					{certain
+						? 'Another instance of the cluster may be running it.'
+						: "Harper doesn't record which instance of the cluster is running it."}{' '}
+					A stop sent to an instance that isn't running it only marks it stopped, and the run carries on.
+				</p>
+			)}
+		</>
+	);
+}
