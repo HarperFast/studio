@@ -16,7 +16,7 @@ import { UpsertCluster } from '@/features/clusters/upsert';
 import { ApplicationsEditor, ApplicationsIndex } from '@/features/instance/applications/ApplicationsIndex';
 import { ConfigDeploymentsIndex } from '@/features/instance/config/deployments';
 import { Logs } from '@/features/instance/log';
-import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
+import { PaymentMethodPage } from '@/features/organization/billing/paymentMethod/PaymentMethodPage';
 import { OrganizationsIndex } from '@/features/organizations';
 import { NewOrg } from '@/features/organizations/NewOrg';
 import { rootRouteTree } from '@/router/rootRouteTree';
@@ -40,7 +40,7 @@ const pages = {
 	'/new-org': NewOrg,
 	'/{organizationId}': ClustersList,
 	'/{organizationId}/new-cluster': UpsertCluster,
-	'/{organizationId}/billing': PaymentMethodsDisplay,
+	'/{organizationId}/billing': PaymentMethodPage,
 	'/{organizationId}/change-requests/{changeRequestId}': ChangeRequestPage,
 	'/{organizationId}/{clusterId}': ClusterHome,
 	'/{organizationId}/{clusterId}/instances': Instances,

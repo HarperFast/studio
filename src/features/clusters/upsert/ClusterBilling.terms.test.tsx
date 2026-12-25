@@ -4,18 +4,17 @@
 import { ClusterBilling } from '@/features/clusters/upsert/ClusterBilling';
 import { SchemaPlan } from '@/integrations/api/api.gen';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const contracted = vi.hoisted(() => ({
+	id: 'org-1',
+	type: 'UNRESTRICTED',
+	clusters: [{ id: 'clu-contract', commercialSource: null }, { id: 'clu-paid', commercialSource: 'purchased' }],
+}));
+const state = vi.hoisted(() => ({ organization: contracted as object }));
 vi.mock('@/features/organization/queries/getOrganizationQuery', () => ({
-	getOrganizationQueryOptions: () => ({
-		queryKey: ['org-terms'],
-		queryFn: async () => ({
-			id: 'org-1',
-			type: 'UNRESTRICTED',
-			clusters: [{ id: 'clu-contract', commercialSource: null }, { id: 'clu-paid', commercialSource: 'purchased' }],
-		}),
-	}),
+	getOrganizationQueryOptions: () => ({ queryKey: ['org-terms'], queryFn: async () => state.organization }),
 }));
 vi.mock('@/features/organization/billing/paymentMethod/PaymentMethodsDisplay', () => ({
 	PaymentMethodsDisplay: () => <div>payment method</div>,
@@ -26,7 +25,7 @@ afterEach(cleanup);
 
 function renderStep(clusterId?: string, props: Partial<Parameters<typeof ClusterBilling>[0]> = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(
+	render(
 		<QueryClientProvider client={client}>
 			<ClusterBilling
 				clusterId={clusterId}
@@ -39,6 +38,7 @@ function renderStep(clusterId?: string, props: Partial<Parameters<typeof Cluster
 			/>
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 describe('ClusterBilling in an unrestricted organization', () => {
@@ -75,6 +75,32 @@ describe('ClusterBilling while the submit is in flight', () => {
 		await screen.findByRole('button', { name: /Create New Cluster/ });
 		expect(submitButton().querySelector('.animate-spin')).toBeTruthy();
 		expect(screen.queryByText(/Setting up dedicated hosts/)).toBeNull();
+	});
+});
+
+describe('ClusterBilling with a card', () => {
+	beforeEach(() => vi.stubEnv('VITE_PUBLIC_STRIPE_KEY', 'pk_test_card'));
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		state.organization = contracted;
+	});
+
+	const withCard = (stripeId: string | null) => ({
+		id: 'org-1',
+		type: 'SELF_SERVICE',
+		stripeId,
+		billing: { paymentMethod: { status: 'pass' } },
+	});
+	const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: /Create New Cluster/ });
+
+	it('can be submitted until the card is removed', async () => {
+		state.organization = withCard('cus_1');
+		const client = renderStep();
+		await waitFor(() => expect(submit().disabled).toBe(false));
+
+		state.organization = withCard(null);
+		await client.invalidateQueries();
+		await waitFor(() => expect(submit().disabled).toBe(true));
 	});
 });
 

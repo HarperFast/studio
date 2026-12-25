@@ -30,6 +30,7 @@ const organizationWith = (clusterRecord: typeof cluster) => ({
 	name: 'Fixture',
 	subdomain: 'fixture',
 	clusters: [clusterRecord],
+	stripeId: 'cus_fixture',
 	billing: { paymentMethod: { status: 'pass', brand: 'visa', last4: '4242' } },
 });
 

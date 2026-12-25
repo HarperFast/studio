@@ -3,7 +3,7 @@ import { createRoute } from '@tanstack/react-router';
 import { ConfirmSetupIntent } from './confirm/ConfirmSetupIntent';
 import { OrgBillingIndex } from './index';
 import { Invoices } from './invoices/Invoices';
-import { PaymentMethodsDisplay } from './paymentMethod/PaymentMethodsDisplay';
+import { PaymentMethodPage } from './paymentMethod/PaymentMethodPage';
 import { PromoCodes } from './promoCodes/PromoCodes';
 
 export function createBillingRouteTree(parentRoute: typeof orgLayoutRoute) {
@@ -17,7 +17,7 @@ export function createBillingRouteTree(parentRoute: typeof orgLayoutRoute) {
 		getParentRoute: () => rootRoute,
 		path: '/',
 		head: () => ({ meta: [{ title: 'Payment Methods — Harper Fabric' }] }),
-		component: PaymentMethodsDisplay,
+		component: PaymentMethodPage,
 	});
 	const invoicesRoute = createRoute({
 		getParentRoute: () => rootRoute,
