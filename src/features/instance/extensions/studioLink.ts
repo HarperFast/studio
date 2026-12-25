@@ -21,12 +21,10 @@ export type ResolvedStudioLink =
 	/** Why the viewer can't open it, as the sentence beside a disabled button. */
 	| { target?: undefined; blocked: string };
 
-/** Where a component page is, and who is looking at it. */
 export interface StudioLinkContext {
 	organizationId?: string;
 	clusterId?: string;
 	instanceId?: string;
-	/** The application the page belongs to (`pageApplication`). */
 	application: string;
 	permission: LocalRolePermission | undefined;
 	/** As `checkInstanceOperationAllowed` takes it. */
@@ -88,7 +86,6 @@ function whyDatabasesBlocked(
 	return readsAny ? undefined : `Your role can't read any table in ${database}.`;
 }
 
-/** On the cluster the component page is on, or the same instance of it. */
 function linkTarget(
 	link: ReadableStudioLink,
 	{ organizationId, clusterId, instanceId, application }: StudioLinkContext,

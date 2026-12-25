@@ -763,7 +763,6 @@ function parseLinkSection(
 		: { type: 'link', title, description, label, icon: text(raw.icon, 64), link };
 }
 
-/** `link`: the page it names, with a reason in its place when Studio can't read it. An address is never one. */
 function parseLink(raw: unknown): StudioLink {
 	if (!isRecord(raw)) {
 		return { page: 'unsupported', ...unreadable("Its link isn't a map naming one of Studio's pages.") };
@@ -794,9 +793,12 @@ function parseLink(raw: unknown): StudioLink {
 	};
 }
 
-/** `.` and `..` are refused: no table is called either, and whatever reads one in a path may take it as a step. */
+/**
+ * `.` and `..` are refused: no table is called either, and whatever reads one in a path may take it as a step.
+ * So is half a surrogate pair, which JSON can hold and `encodeURIComponent` throws on.
+ */
 function isNameToOpen(value: unknown): value is string {
-	return typeof value === 'string' && value !== '' && value.length <= MAX_NAME && value !== '.' && value !== '..';
+	return typeof value === 'string' && value !== '' && value.length <= MAX_NAME && !/^\.\.?$|\p{Surrogate}/u.test(value);
 }
 
 /** Every field, or why not: a form or editor with a field left out would write records without it. */
@@ -922,15 +924,11 @@ function parseAction(
 		return undefined;
 	}
 	if (raw.link !== undefined) {
-		const missing = checkRequires(raw.requires, capabilities)
-			// A Studio without `link` ignores it and would send the request, so one button would do two things.
-			?? (raw.request === undefined
-				? undefined
-				: unreadable('It has both a request and a link, and can have only one.'));
+		const refused = checkRequires(raw.requires, capabilities) ?? checkLinkAction(raw, requires);
 		return {
 			label: text(raw.label, 60)!,
 			icon: text(raw.icon, 64),
-			link: missing ? { page: 'unsupported', ...missing } : parseLink(raw.link),
+			link: refused ? { page: 'unsupported', ...refused } : parseLink(raw.link),
 		};
 	}
 	const request = parseRequest(raw.request);
@@ -950,6 +948,20 @@ function parseAction(
 		// What Studio lacks comes first: a newer Studio may read inputs or a result this one can't.
 		unsupported: checkRequires(raw.requires, capabilities) ?? (isNotice(io) ? io : undefined),
 	};
+}
+
+/**
+ * `link`: why an action that links would go wrong on a Studio without it, refused here where its author sees
+ * it. That Studio would send a `request` beside the link, and drops an action with no request before reading
+ * the action's own `requires`, so only the section's or the content's counts.
+ */
+function checkLinkAction(raw: Record<string, unknown>, requires: readonly string[]): UnsupportedNotice | undefined {
+	if (raw.request !== undefined) {
+		return unreadable('It has both a request and a link, and can have only one.');
+	}
+	return requires.includes('link') ? undefined : unreadable(
+		"It opens a page but its section doesn't require link, so an older Studio would leave it out.",
+	);
 }
 
 /**

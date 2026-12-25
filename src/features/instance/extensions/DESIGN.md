@@ -316,9 +316,10 @@ component in another repo is written against these names, so they don't change.
   button with the reason, and a table is marked "Links unavailable". An action with both a `request` and a
   `link` is refused rather than guessing which was meant. Every row of a column opens the same page: a name
   taken from a row would let data choose where a link leads. Logs opens searching for the application the
-  page belongs to, which is a text match (`../log/DESIGN.md`). List `link` in the `requires` of the section
-  or its content, not of the action: a Studio without it drops an action that has no request before it
-  reads what the action requires.
+  page belongs to, which is a text match (`../log/DESIGN.md`). An action's section or content must list
+  `link` in its `requires`, and the action's own doesn't count: a Studio without it drops an action that has
+  no request before it reads what the action requires, so one listed nowhere else is refused here, where its
+  author sees it.
 
 ## Presets (cluster creation)
 

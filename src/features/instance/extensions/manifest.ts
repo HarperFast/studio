@@ -405,8 +405,8 @@ export interface FormSection extends RequiresCapabilities {
  *   first database in place of one that doesn't exist, and the database's overview in place of a table.
  * - `logs`: the log lines that contain the name of the application the page belongs to. That is a text
  *   search, and by default Harper names the application only on lines written with the `logger` imported
- *   from `harper` or a plugin's `scope.logger`. The global `logger` doesn't add it, and `console.log` isn't
- *   kept in the log at all.
+ *   from `harper` or a plugin's `scope.logger`. The global `logger` doesn't add it, and `console.log` reaches
+ *   the log only when `logging.console` is on.
  * - `roles` and `secrets`: those Config pages, which only super users can open.
  *
  * Keys Studio doesn't know are ignored. `unsupported` is parser-produced, for a link it can't read.
@@ -437,8 +437,8 @@ export interface ActionsSection extends RequiresCapabilities {
 
 /**
  * `link`: an action that opens one of Studio's own pages in place of sending a request; one with both is
- * refused. List the capability on the section or the content: a Studio without it leaves out an action that
- * has no request before it reads the action's own `requires`. Keys that shape a request (`confirm`,
+ * refused. The section or the content must list the capability, since a Studio without it leaves out an action
+ * that has no request before it reads the action's own `requires`. Keys that shape a request (`confirm`,
  * `inputs`, `result`, `variant`, `successMessage`) mean nothing here and are ignored.
  */
 export interface LinkAction extends RequiresCapabilities {
@@ -459,7 +459,6 @@ export interface ExtensionAction extends RequiresCapabilities {
 	 */
 	confirm?: string;
 	request: ExtensionRequest;
-	/** Never set here: an action with a `link` is a {@link LinkAction}. */
 	link?: undefined;
 	successMessage?: string;
 	/**

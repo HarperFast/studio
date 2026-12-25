@@ -11,7 +11,6 @@ const StudioLinks = createContext<ResolveStudioLink>(() => ({
 	blocked: 'Studio can open this only from a component page.',
 }));
 
-/** Resolves a page's links for its viewer, so the sections that draw them need neither the route nor the version. */
 export function StudioLinkProvider({ application, children }: { application: string; children: ReactNode }) {
 	const { organizationId, clusterId, instanceId }: {
 		organizationId?: string;

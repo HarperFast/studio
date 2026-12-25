@@ -127,7 +127,8 @@ Changing the format:
 `?application=<name>` opens the explorer searching for that name, over any time ("Latest"). A component page's Logs
 link builds it (`resolveStudioLink` in `../extensions/studioLink.ts`) with the application the page belongs to, never
 a name from the manifest. `parseLogApplication` takes the names Harper gives a page's component (letters, digits and
-`_ @ . / -`, at most 128), and drops anything else as if it weren't there.
+`_ @ . / -`, at most 128), and drops anything else as if it weren't there. The router keeps it as text, so `2026` and
+`true` are names too (`src/router/searchParams.ts`).
 
 **It is a text search, because `read_log` has no tag parameter.** Its `filter` keeps a line that contains the text
 anywhere, case included. Checked on Harper 5.4.6 with an application and a plugin of its own:

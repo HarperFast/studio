@@ -618,7 +618,7 @@ describe('link', () => {
 		...overrides,
 	});
 	const actionLink = (action: Record<string, unknown>) => {
-		const section = parseSection({ type: 'actions', actions: [{ label: 'Open', ...action }] });
+		const section = parseSection({ type: 'actions', requires: ['link'], actions: [{ label: 'Open', ...action }] });
 		return section.type === 'actions' ? section.actions[0] : section;
 	};
 	const columnOf = (column: Record<string, unknown>) => {
@@ -641,6 +641,11 @@ describe('link', () => {
 	it.each<[unknown, StudioLink]>([
 		[{ page: 'databases' }, { page: 'databases' }],
 		[{ page: 'databases', database: 'a/b' }, { page: 'databases', database: 'a/b' }],
+		[{ page: 'databases', database: '..b', table: 'données 🎁' }, {
+			page: 'databases',
+			database: '..b',
+			table: 'données 🎁',
+		}],
 		[{ page: 'databases', database: 'shop', table: '100% #1?' }, {
 			page: 'databases',
 			database: 'shop',
@@ -692,6 +697,8 @@ describe('link', () => {
 		[{ page: 'databases', database: 'shop', table: '.' }, 'unreadable', BAD_NAME],
 		[{ page: 'databases', database: 'shop', table: { name: 'Rule' } }, 'unreadable', BAD_NAME],
 		[{ page: 'databases', database: 'shop', table: 'x'.repeat(251) }, 'unreadable', BAD_NAME],
+		// Half a surrogate pair, which would throw as the link is drawn.
+		[{ page: 'databases', database: 'shop', table: 'Rule\ud800' }, 'unreadable', BAD_NAME],
 	])('says why it cannot read %o, in place of the link', (link, cause, reason) => {
 		expect(parseSection(linkSection({ link }))).toEqual({ type: 'unsupported', title: 'Raw data', cause, reason });
 		if (link !== undefined) {
@@ -724,6 +731,20 @@ describe('link', () => {
 		// A link that can't be read doesn't leave the request to run in its place.
 		expect(actionLink({ ...action, link: 'logs' })).not.toHaveProperty('request');
 		expect(actionLink({ ...action, link: null })).not.toHaveProperty('request');
+	});
+
+	it('refuses a linking action whose section and content leave out link, since an older Studio would drop it', () => {
+		const action = { label: 'Open', link: { page: 'logs' } };
+		const refused = {
+			page: 'unsupported',
+			cause: 'unreadable',
+			reason: expect.stringContaining("doesn't require link"),
+		};
+		const linkOf = (section: ExtensionSection) => section.type === 'actions' ? section.actions[0].link : section;
+		expect(linkOf(parseSection({ type: 'actions', actions: [action] }))).toEqual(refused);
+		expect(linkOf(parseSection({ type: 'actions', actions: [{ ...action, requires: ['link'] }] }))).toEqual(refused);
+		expect(parseContent({ kind: 'sections', requires: ['link'], sections: [{ type: 'actions', actions: [action] }] }))
+			.toMatchObject({ sections: [{ actions: [{ label: 'Open', link: { page: 'logs' } }] }] });
 	});
 
 	it('says what this Studio lacks before what an action links to', () => {

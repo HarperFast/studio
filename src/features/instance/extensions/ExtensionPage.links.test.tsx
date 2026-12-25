@@ -246,4 +246,16 @@ describe("a component page's links", () => {
 		expect(screen.getAllByText('Links unavailable')).toHaveLength(2);
 		expect(screen.queryByRole('link')).toBeNull();
 	});
+
+	it("name each column's mistake above the table", async () => {
+		open([table({
+			columns: [
+				{ attribute: 'source', label: 'From', format: 'link', link: { page: 'billing' } },
+				{ attribute: 'owner', label: 'Owner', format: 'link', link: 'roles' },
+			],
+		})]);
+		const badge = await screen.findByText('Links unavailable');
+		expect(badge.textContent).toContain('page "billing" isn\'t one this version of Studio knows.');
+		expect(badge.textContent).toContain("Its link isn't a map naming one of Studio's pages.");
+	});
 });

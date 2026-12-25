@@ -2,6 +2,7 @@ import type { StudioLink } from '@/features/instance/extensions/manifest';
 import { resolveStudioLink, type StudioLinkContext } from '@/features/instance/extensions/studioLink';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { rootRouteTree } from '@/router/rootRouteTree';
+import { parseSearch, stringifySearch } from '@/router/searchParams';
 import { QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
@@ -38,6 +39,8 @@ function follow(link: StudioLink, context: StudioLinkContext) {
 			routeTree: rootRouteTree,
 			history: createMemoryHistory({ initialEntries: [entry] }),
 			context: { queryClient: new QueryClient(), authentication: {} },
+			parseSearch,
+			stringifySearch,
 		});
 	const { href } = open('/org-a/clu-b/x/shop-admin.links').buildLocation(target as never);
 	const router = open(href);
@@ -87,6 +90,12 @@ describe.each(Object.keys(LAYOUTS) as (keyof typeof LAYOUTS)[])(
 		});
 	},
 );
+
+it.each(['2026', '1.0', 'true', 'null', '@shop/admin'])('opens Logs for an application called %s', (application) => {
+	const { href, search } = follow({ page: 'logs' }, { ...at, application });
+	expect(href).toBe(`/org-a/clu-b/logs?application=${encodeURIComponent(application)}`);
+	expect(search).toEqual({ application });
+});
 
 it('is at the root in local Studio, which has no organization or cluster', () => {
 	const local = { ...at, organizationId: undefined, clusterId: undefined };

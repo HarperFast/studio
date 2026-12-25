@@ -454,20 +454,18 @@ function useRecordColumns(columns: ExtensionColumn[]): ColumnDef<ExtensionRecord
 		}), [columns, resolveLink]);
 }
 
-/**
- * Says that a column's link can't be read, for whoever wrote it: its values are plain text, as they are for a
- * role that can't open the page.
- */
+/** For whoever wrote the manifest: without it, a link with a mistake looks like one the viewer's role can't open. */
 function UnreadLinksBadge({ columns }: { columns: ExtensionColumn[] }) {
-	const link = columns.map((column) => column.link).find((candidate) => candidate?.page === 'unsupported');
-	if (link?.page !== 'unsupported') {
+	const unread = columns.flatMap(({ link }) => link?.page === 'unsupported' ? [link] : []);
+	if (!unread.length) {
 		return null;
 	}
+	const reasons = [...new Set(unread.map(({ reason }) => reason))].join(' ');
 	return (
-		<Badge variant="outline" className="gap-1" title={link.reason}>
+		<Badge variant="outline" className="gap-1" title={reasons}>
 			<UnlinkIcon className="size-3" />
-			{link.cause === 'newer-studio' ? 'Links need a newer Studio' : 'Links unavailable'}
-			<span className="sr-only">{link.reason}</span>
+			{unread.every(({ cause }) => cause === 'newer-studio') ? 'Links need a newer Studio' : 'Links unavailable'}
+			<span className="sr-only">{reasons}</span>
 		</Badge>
 	);
 }
@@ -1362,7 +1360,6 @@ function ActionsView({ section, ...props }: SectionProps & { section: ActionsSec
 	);
 }
 
-/** `link`: why to go to one of Studio's own pages, over the button that opens it. */
 function LinkView({ section }: { section: LinkSection }) {
 	return (
 		<section>
@@ -1372,7 +1369,7 @@ function LinkView({ section }: { section: LinkSection }) {
 	);
 }
 
-/** `link`: opens the page, or is disabled over the reason the viewer can't. The arrow sets it apart from an action. */
+/** The arrow sets it apart from an action, which acts where it is. */
 function LinkButton({ link: { label, icon, link } }: { link: LinkSection | LinkAction }) {
 	const { target, blocked } = useResolveStudioLink()(link);
 	const content = (
@@ -1911,7 +1908,6 @@ const BADGE_VARIANTS: Record<string, 'success' | 'warning' | 'destructive' | 'se
 function FormattedCell({ column, value, target }: {
 	column: ExtensionColumn;
 	value: unknown;
-	/** Where a `link` column's values lead; without one they are plain text. */
 	target: StudioLinkTarget | undefined;
 }) {
 	if (value === undefined || value === null || value === '') {
