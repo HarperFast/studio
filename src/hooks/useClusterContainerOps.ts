@@ -15,6 +15,7 @@ const GERUND: Record<ContainerAction, string> = {
 export interface RunClusterOpOptions {
 	safeMode?: boolean;
 	strategy?: ContainerStrategy;
+	batchSize?: number;
 	/** Override the display label, e.g. "Restarting in safe mode". */
 	label?: string;
 }
@@ -42,6 +43,7 @@ export function useClusterContainerOps(cluster: Cluster) {
 					action,
 					safeMode: opts?.safeMode,
 					strategy: opts?.strategy,
+					batchSize: opts?.batchSize,
 				});
 				if (action !== 'stop') {
 					markContainerOpAccepted({

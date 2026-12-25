@@ -17,7 +17,6 @@ import { describeTermination, useTerminateClusterMutation } from '@/features/clu
 import { useClusterContainerOps } from '@/hooks/useClusterContainerOps';
 import { useContainerOpsPermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
 import { Cluster } from '@/integrations/api/api.patch';
-import { ContainerStrategy } from '@/integrations/api/cluster/containerOperation';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
@@ -169,7 +168,7 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 			</DropdownMenu>
 
 			<ClusterContainerOpModals
-				clusterName={cluster.name}
+				cluster={cluster}
 				isPending={isPending}
 				stopOpen={stopOpen}
 				setStopOpen={setStopOpen}
@@ -179,9 +178,9 @@ export function ClusterStateMenu({ cluster }: { cluster: Cluster }) {
 				}}
 				restartOpen={restartOpen}
 				setRestartOpen={setRestartOpen}
-				onConfirmRestart={(strategy: ContainerStrategy) => {
+				onConfirmRestart={(choice) => {
 					setRestartOpen(false);
-					void runClusterOp('restart', { safeMode: false, strategy });
+					void runClusterOp('restart', { safeMode: false, ...choice });
 				}}
 			/>
 

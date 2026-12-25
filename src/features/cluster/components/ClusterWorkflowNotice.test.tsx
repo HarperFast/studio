@@ -13,8 +13,11 @@ import { ClusterWorkflowNotice } from './ClusterWorkflowNotice';
 vi.mock('@/config/apiClient', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
-const perms = vi.hoisted(() => ({ update: true }));
-vi.mock('@/hooks/usePermissions', () => ({ useOrganizationClusterPermissions: () => perms }));
+const perms = vi.hoisted(() => ({ update: true, containerOps: true }));
+vi.mock('@/hooks/usePermissions', () => ({
+	useOrganizationClusterPermissions: () => perms,
+	useContainerOpsPermission: () => perms.containerOps,
+}));
 
 const auth = vi.hoisted(() => ({ canRead: false }));
 vi.mock('@/hooks/useAuth', () => ({ useStaffPermission: () => auth.canRead }));
@@ -359,6 +362,126 @@ describe('ClusterWorkflowNotice', () => {
 			renderNotice();
 			expect(await screen.findByText(title)).toBeTruthy();
 			expect(screen.getByText(detail)).toBeTruthy();
+		});
+	});
+
+	describe('a restart that moves traffic away first', () => {
+		const restart = {
+			type: 'DRAINED_CLUSTER_RESTART',
+			status: 'RUNNING',
+			pause: null,
+			failedInstanceIds: [],
+			message: null,
+			batches: { total: 3, finished: 1 },
+		};
+		const members = [
+			{ id: 'ins-1', name: 'atlas', status: 'DRAINING' },
+			{ id: 'ins-2', name: 'birch', status: 'RUNNING' },
+		];
+		const clusterAnswers = (workflowId: string | null, workflow: object | null, extra: object = {}) =>
+			mockedGet.mockImplementation(async (url: string) => {
+				if (isCustomerRead(url)) {
+					if (!workflow) { throw notFound(); }
+					return { data: { ...stopped, ...restart, ...workflow } };
+				}
+				return { data: { id: 'clu-1', workflowId, instances: members, ...extra } };
+			});
+		beforeEach(() => {
+			auth.canRead = false;
+			perms.containerOps = true;
+			window.localStorage.clear();
+		});
+
+		it('says how many groups are done and which instance traffic is leaving', async () => {
+			clusterAnswers('wf-1', {});
+			renderNotice();
+			expect(await screen.findByText('Restart in progress')).toBeTruthy();
+			expect(await screen.findByText(/Waiting for traffic to leave atlas\./)).toBeTruthy();
+			expect(screen.getByText('1 of 3 groups done')).toBeTruthy();
+			expect(screen.queryByText('Update in progress')).toBeNull();
+			expect(screen.queryByRole('button')).toBeNull();
+		});
+
+		it('still says it is a restart when its workflow can’t be read', async () => {
+			clusterAnswers('wf-1', null, { status: 'RESTARTING', restartStrategy: 'drained' });
+			renderNotice();
+			expect(await screen.findByText('Restart in progress')).toBeTruthy();
+			expect(screen.queryByText(/groups done/)).toBeNull();
+		});
+
+		it('says only Harper support can continue a paused one, and how to reach them', async () => {
+			clusterAnswers('wf-1', {
+				status: 'PAUSED',
+				pause: { reason: 'finalize-failed' },
+				failedInstanceIds: ['ins-1'],
+				message: 'Instance ins-1 did not come back in time after the restart.',
+			});
+			renderNotice();
+			expect(await screen.findByText('Restart paused')).toBeTruthy();
+			expect(await screen.findByText(/Instance atlas did not come back in time.*Only Harper support can continue it/))
+				.toBeTruthy();
+			expect(screen.getByRole('link', { name: 'Contact us' }).getAttribute('href')).toMatch(/^mailto:/);
+		});
+
+		it('says which instance an unfinished one failed on, and stays dismissed', async () => {
+			clusterAnswers(null, {
+				status: 'UNDONE',
+				failedInstanceIds: ['ins-1'],
+				message: 'Instance ins-1 did not come back in time after the restart.',
+			});
+			const first = renderNotice(null);
+			expect(await screen.findByText('The last restart didn’t finish')).toBeTruthy();
+			expect(
+				await screen.findByText(
+					/Instance atlas did not come back.*back in the load balancer.*You can restart the cluster again/,
+				),
+			).toBeTruthy();
+			fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+			expect(first.container.textContent).toBe('');
+			first.unmount();
+			const again = renderNotice(null);
+			await waitFor(() => expect(mockedGet.mock.calls.filter(([url]) => isCustomerRead(url)).length).toBe(2));
+			expect(again.container.textContent).toBe('');
+		});
+
+		it('tells someone who can’t restart the cluster who can', async () => {
+			perms.containerOps = false;
+			clusterAnswers(null, { status: 'UNDONE' });
+			renderNotice(null);
+			expect(await screen.findByText(/An organization administrator can restart the cluster again/)).toBeTruthy();
+		});
+
+		it('does not report an earlier one while the read of the one that just ended is out', async () => {
+			clusterAnswers('wf-1', {});
+			client = new QueryClient();
+			client.setQueryData(['cluster-workflow', 'clu-1', ''], { ...stopped, ...restart, id: 'wf-0', status: 'UNDONE' }, {
+				updatedAt: Date.now() - 1000,
+			});
+			const view = render(noticeTree());
+			await screen.findByText('Restart in progress');
+			mockedGet.mockImplementation((url: string) =>
+				isCustomerRead(url)
+					? new Promise(() => {})
+					: Promise.resolve({ data: { id: 'clu-1', workflowId: null, instances: members } })
+			);
+			view.rerender(noticeTree(null));
+			await waitFor(() => expect(mockedGet.mock.calls.filter(([url]) => isCustomerRead(url)).length).toBe(2));
+			expect(view.container.textContent).toBe('');
+		});
+
+		it('says it finished to a page that watched it, and nothing to one opened later', async () => {
+			clusterAnswers('wf-1', {});
+			const view = renderNotice();
+			await screen.findByText('Restart in progress');
+			clusterAnswers(null, { status: 'SUCCEEDED' });
+			view.rerender(noticeTree(null));
+			expect(await screen.findByText('Restart finished')).toBeTruthy();
+			view.unmount();
+
+			const later = renderNotice(null);
+			await waitFor(() => expect(mockedGet.mock.calls.filter(([url]) => isCustomerRead(url)).length).toBe(3));
+			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+			expect(later.container.textContent).toBe('');
 		});
 	});
 

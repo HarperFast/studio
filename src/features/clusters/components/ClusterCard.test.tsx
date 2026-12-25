@@ -49,6 +49,10 @@ vi.mock(
 	}),
 );
 vi.mock('@/features/clusters/components/ClusterProgress', () => ({ ClusterProgress: () => null }));
+vi.mock(
+	'@/features/clusters/components/ClusterRestartStatus',
+	() => ({ ClusterRestartStatus: () => <p>Restart status</p> }),
+);
 vi.mock('@/components/ConfirmDeletionModal', () => ({
 	ConfirmDeletionModal: (
 		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted, confirmBlockedBy }: {
@@ -160,6 +164,15 @@ describe('ClusterCard', () => {
 		await vi.waitFor(() =>
 			expect(state.toast).toHaveBeenCalledWith('Success', expect.objectContaining({ description }))
 		);
+	});
+
+	it('follows a restart only for someone who may see the cluster', () => {
+		render(<ClusterCard cluster={cluster()} />);
+		expect(screen.getByText('Restart status')).toBeTruthy();
+		cleanup();
+		state.permissions = { view: false, create: true, update: true, remove: true };
+		render(<ClusterCard cluster={cluster()} />);
+		expect(screen.queryByText('Restart status')).toBeNull();
 	});
 
 	it.each([

@@ -15,9 +15,18 @@ export interface ClusterWorkflow {
 	failedInstanceIds: string[];
 	/** A customer-safe sentence central manager composes for a failure. */
 	message?: string | null;
+	/** A drained restart's only. `finished` counts batches back in the load balancer, so it can trail what has restarted. */
+	batches?: { total: number; finished: number };
 }
 
 const POLL_MS = 10_000;
+
+function parseBatches(value: unknown): ClusterWorkflow['batches'] {
+	const { total, finished } = (value ?? {}) as { total?: unknown; finished?: unknown };
+	return Number.isInteger(total) && Number.isInteger(finished) && Number(total) > 0
+		? { total: Number(total), finished: Math.min(Math.max(Number(finished), 0), Number(total)) }
+		: undefined;
+}
 
 /**
  * Keyed by the workflow holding the cluster, so the read starts over when one claims or releases it, and polled only
@@ -53,6 +62,7 @@ export function latestClusterWorkflowQueryOptions(clusterId: string | undefined,
 				failedInstanceIds: Array.isArray(row.failedInstanceIds)
 					? row.failedInstanceIds.filter((id) => typeof id === 'string' && id.length > 0)
 					: [],
+				batches: parseBatches(row.batches),
 			} as ClusterWorkflow;
 		},
 		enabled: !!clusterId,

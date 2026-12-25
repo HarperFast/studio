@@ -7,8 +7,11 @@ import {
 	pauseLabel,
 	workflowTypeLabel,
 } from '@/features/admin/workflows/workflowProgress';
+import { DrainedRestartNotice } from '@/features/cluster/components/DrainedRestartNotice';
+import { describeDrainedRestart, isDrainedRestart } from '@/features/cluster/drainedRestart';
 import { ClusterWorkflow, latestClusterWorkflowQueryOptions } from '@/features/cluster/queries/clusterWorkflow';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { useDismissedClusterWorkflow } from '@/features/cluster/useDismissedClusterWorkflow';
 import { useSetDomainIdsOnCluster } from '@/features/clusters/mutations/setDomainIdsOnCluster';
 import { getHarperVersionsOptions } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { detectPartialUpgrade, PartialUpgrade } from '@/features/clusters/upsert/lib/detectPartialUpgrade';
@@ -25,7 +28,6 @@ const CLUSTER_POLL_MS = 10_000;
 const ENDED_UNFINISHED = ['UNDONE', 'ABANDONED'];
 const ENDED = ['SUCCEEDED', ...ENDED_UNFINISHED];
 const NONE: string[] = [];
-const dismissedKey = (clusterId: string | undefined) => `studio.dismissedClusterUpdate.${clusterId ?? ''}`;
 
 const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
 	SCALE_CLUSTER: {
@@ -39,14 +41,6 @@ const RUNNING_COPY: Record<string, { title: string; detail: string }> = {
 			'Instances restart one at a time with the new domains. Other changes to this cluster wait until it finishes.',
 	},
 };
-
-function readDismissed(clusterId: string | undefined): string | null {
-	try {
-		return window.localStorage.getItem(dismissedKey(clusterId));
-	} catch {
-		return null;
-	}
-}
 
 /**
  * Why central manager refuses changes to a held cluster, and, once an upgrade has left it on mixed versions, how to
@@ -107,8 +101,7 @@ export function ClusterWorkflowNotice(
 		enabled: !!clusterId && held && canReadWorkflows,
 	});
 	const onScalingPage = useLocation({ select: (location) => location.pathname.endsWith('/scaling') });
-	const [dismissedHere, setDismissedHere] = useState<Record<string, string>>({});
-	const dismissed = clusterId ? dismissedHere[clusterId] ?? readDismissed(clusterId) : null;
+	const [dismissed, dismiss] = useDismissedClusterWorkflow(clusterId);
 	const instanceName = (id: string) => cluster?.instances?.find((instance) => instance?.id === id)?.name ?? id;
 
 	if (!clusterId) {
@@ -128,19 +121,25 @@ export function ClusterWorkflowNotice(
 				</div>
 			);
 		}
+		const restart = latestIsCurrent && latest && dismissed !== latest.id
+			? describeDrainedRestart(latest, cluster)
+			: null;
+		// A finished one is news only to someone who watched it run.
+		if (latest && (restart?.state === 'unfinished' || (restart?.state === 'finished' && releasedAt > 0))) {
+			return (
+				<DrainedRestartNotice
+					view={restart}
+					organizationId={organizationId}
+					onDismiss={() => dismiss(latest.id)}
+					className={className}
+				/>
+			);
+		}
 		// Only UNDONE: staff can abandon a scale after its plans applied, and the read doesn't say which.
 		if (
 			latestIsCurrent && latest?.type === 'SCALE_CLUSTER' && latest.status === 'UNDONE' && !onScalingPage
 			&& dismissed !== latest.id
 		) {
-			const dismiss = () => {
-				try {
-					window.localStorage.setItem(dismissedKey(clusterId), latest.id);
-				} catch {
-					// Storage is unavailable, so the dismissal lasts for this visit.
-				}
-				setDismissedHere((prior) => ({ ...prior, [clusterId]: latest.id }));
-			};
 			return (
 				<div className={className}>
 					<Alert variant="warning" role="status">
@@ -151,7 +150,7 @@ export function ClusterWorkflowNotice(
 								{failureFacts(latest, instanceName) ?? 'It stopped before the change was applied.'}{' '}
 								The cluster is on the plans it had, and nothing was charged. You can send the change again.
 							</p>
-							<Button type="button" variant="outline" size="sm" onClick={dismiss}>Dismiss</Button>
+							<Button type="button" variant="outline" size="sm" onClick={() => dismiss(latest.id)}>Dismiss</Button>
 						</AlertDescription>
 					</Alert>
 				</div>
@@ -207,14 +206,19 @@ export function ClusterWorkflowNotice(
 			</div>
 		);
 	}
-	if (!canReadWorkflows && latest?.id === workflowId && latest.status === 'PAUSED') {
+	const current = !canReadWorkflows && latest?.id === workflowId ? latest : null;
+	const restart = current || isDrainedRestart(cluster) ? describeDrainedRestart(current, cluster) : null;
+	if (restart) {
+		return <DrainedRestartNotice view={restart} organizationId={organizationId} className={className} />;
+	}
+	if (current?.status === 'PAUSED') {
 		return (
 			<div className={className}>
-				<PausedWorkflowNotice workflow={latest} instanceName={instanceName} />
+				<PausedWorkflowNotice workflow={current} instanceName={instanceName} />
 			</div>
 		);
 	}
-	const copy = (!canReadWorkflows && latest?.id === workflowId && RUNNING_COPY[latest.type]) || {
+	const copy = (current && RUNNING_COPY[current.type]) || {
 		title: 'Update in progress',
 		detail: 'A change to this cluster is in progress. Other changes to it wait until it finishes.',
 	};

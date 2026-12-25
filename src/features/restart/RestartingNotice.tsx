@@ -40,7 +40,7 @@ export function RestartingNotice(
 				<AlertDescription>
 					{held
 						? `Studio is holding its requests to this ${noun} until it's back online, then refreshes what's shown here.`
-						: 'Instances are restarting one at a time, so the cluster stays available. Brief connection errors are expected and hidden until it finishes.'}
+						: 'Instances are restarting in turn, so the cluster stays available. Brief connection errors are expected and hidden until it finishes.'}
 				</AlertDescription>
 			</Alert>
 		</div>

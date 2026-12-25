@@ -725,6 +725,10 @@ export interface Cluster extends Omit<SchemaCluster, 'instances' | 'plans'> {
 	preset?: string | null;
 	/** The durable workflow holding the cluster (an upgrade, say); set until it ends, and cluster mutations 409 meanwhile. */
 	workflowId?: string | null;
+	/** How the last restart ran (`drained`, say). Central manager clears it once a drained one leaves every instance running. */
+	restartStrategy?: string | null;
+	/** The load balancer's provider: `route53`, or GTM when absent. */
+	glbProvider?: string | null;
 	/** Present on a sharded cluster, fixed at create. Returned by the CM but not yet in the generated schema. */
 	sharding?: { shards: number; minOwners: number; spares?: number } | null;
 }

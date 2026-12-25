@@ -17,7 +17,11 @@ vi.mock('@/components/SectionRail', () => ({
 		</ul>
 	),
 }));
-vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => null }));
+vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => <p>Restarting notice</p> }));
+vi.mock(
+	'@/features/cluster/components/ClusterWorkflowNotice',
+	() => ({ ClusterWorkflowNotice: () => <p>Workflow notice</p> }),
+);
 vi.mock('@/features/cluster/components/ClusterExpiryBanner', () => ({ ClusterExpiryBanner: () => null }));
 let permissions = { view: true, update: true };
 vi.mock('@/hooks/usePermissions', () => ({ useOrganizationClusterPermissions: () => permissions }));
@@ -73,6 +77,15 @@ describe(ClusterPageLayout, () => {
 
 	it('keeps every section of a FAILED cluster without terminatedAt, which may still be serving', async () => {
 		expect(await railFor({ status: 'FAILED' })).toHaveLength(7);
+	});
+
+	it('leaves a drained restart to the workflow notice, and any other restart to both', async () => {
+		await railFor({ status: 'RESTARTING', restartStrategy: 'drained', workflowId: 'wf-1' });
+		expect(screen.queryByText('Restarting notice')).toBeNull();
+		expect(screen.getByText('Workflow notice')).toBeTruthy();
+		cleanup();
+		await railFor({ status: 'RESTARTING', restartStrategy: 'rolling', workflowId: 'wf-1' });
+		expect(screen.getByText('Restarting notice')).toBeTruthy();
 	});
 
 	it('keeps only Overview for a removed self-hosted cluster', async () => {

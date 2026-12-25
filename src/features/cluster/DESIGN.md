@@ -360,3 +360,24 @@ wider one could hold every owner of a shard. [`maxUpdateBatchSize`](updateBatchS
 offers only values that should pass; central manager decides again when the update starts. **Change both together.**
 At 1 Studio sends no `batchSize` ([`batchSizeField`](updateBatchSize.ts)), so a central manager that predates the
 field, which strips it, runs the same update it was asked for.
+
+## A drained restart: admission is mirrored, the outcome is the workflow's
+
+"Move traffic away first" sends `strategy: 'drained'`: central manager takes a batch of instances out of the load
+balancer, waits for clients to stop resolving to it, restarts it and puts it back, as a workflow
+(`DRAINED_CLUSTER_RESTART`) that holds the cluster.
+
+- [`drainedRestartRefusal`](drainedRestart.ts) copies what central manager refuses and can be read from the record, so
+  the dialog can say why the choice is off. The one it can't see is an instance whose host is out of service, which
+  arrives as central manager's own error. `drainedRestartEstimate` copies its wait per batch (6 minutes on GTM, 4 on
+  Route53). **Change these together with central manager.**
+- **Its batch cap is not the version update's.** Both are half of what serves, but only the restart leaves out
+  instances in safe mode. Batches are cut over every live instance, so the estimate counts those too.
+- **`batches.finished` counts batches back in the load balancer.** It leaves out the one being put back, also after a
+  stop, so it never says how many instances restarted.
+- **A resting cluster doesn't say how it went.** It is `RUNNING` after a success and after a stop that left every
+  instance up. Central manager keeps `restartStrategy: 'drained'` only on a cluster left without every instance running,
+  so [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for that one and for a
+  restart its card saw running, by id. Every other card mounts no workflow query.
+- Rolling stays the recommended choice until the drained one has run on real clusters, and neither promises that no
+  request is lost: a restart always drops the connections open on that instance.

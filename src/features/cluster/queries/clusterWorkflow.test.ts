@@ -44,6 +44,18 @@ describe(latestClusterWorkflowQueryOptions, () => {
 		expect(apiGet).toHaveBeenCalledWith('/Cluster/clu-1/workflow');
 	});
 
+	it('keeps how many batches are finished only when it reads as a count', async () => {
+		const batches = async (value: unknown) => {
+			apiGet.mockResolvedValue({ data: { ...ROW, batches: value } });
+			return (await read() as { batches?: unknown }).batches;
+		};
+		await expect(batches({ total: 3, finished: 1 })).resolves.toEqual({ total: 3, finished: 1 });
+		await expect(batches({ total: 3, finished: 5 })).resolves.toEqual({ total: 3, finished: 3 });
+		for (const unusable of [undefined, null, {}, { total: 0, finished: 0 }, { total: '3', finished: 1 }]) {
+			await expect(batches(unusable)).resolves.toBeUndefined();
+		}
+	});
+
 	it('answers null for a 404 (a cluster without a workflow) and for the 400 of a central manager older than the read', async () => {
 		apiGet.mockRejectedValue(axiosErrorWithStatus(404));
 		await expect(read()).resolves.toBeNull();
