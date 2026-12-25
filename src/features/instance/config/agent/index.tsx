@@ -28,6 +28,7 @@ import { useId, useMemo, useState } from 'react';
 const AGENT_QUERIES: ReadonlySet<unknown> = new Set([
 	'list_agent_sessions',
 	'get_agent_session',
+	'agent_runs_session',
 	'agent_setup',
 	'cluster_status',
 ]);

@@ -1,6 +1,6 @@
 import { isRecord } from '@/integrations/api/instance/models/models';
 
-export type AgentSessionStatus = 'idle' | 'running' | 'awaiting_approval' | 'completed' | 'aborted' | 'error';
+type AgentSessionStatus = 'idle' | 'running' | 'awaiting_approval' | 'completed' | 'aborted' | 'error';
 
 const STATUSES: ReadonlySet<unknown> = new Set<AgentSessionStatus>([
 	'idle',
@@ -226,12 +226,12 @@ function followUpTime(result: string): number | undefined {
 }
 
 /**
- * When a finished session starts again by itself, because the agent called `schedule_followup`. The timer is in the
- * process that ran it, and a stop clears it even then (harper `agent/agent.ts` `cancelRun`). `cleared`: how many
- * messages there were at such a stop.
+ * When a session that isn't running starts again by itself, because the agent called `schedule_followup`. The timer is in
+ * the process that ran it. Only a stop sent there clears it (harper `agent/agent.ts` `cancelRun`), so a session that
+ * another instance marked stopped starts again too. `cleared`: how many messages there were at a stop that cleared it.
  */
 export function nextFollowUp(session: AgentSession, now: number, cleared = 0): number | undefined {
-	if (session.status !== 'completed' && session.status !== 'error') {
+	if (!hasEnded(session)) {
 		return undefined;
 	}
 	const messages = session.messages.slice(cleared);

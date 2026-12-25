@@ -48,7 +48,7 @@ export const SESSION_PAGE = 100;
  * The instance a session was seen to run on, which Harper's record doesn't say. Kept in memory only. `handoffs`: what
  * `countHandoffs` gave then. Once it gives more, someone may have continued the session on another instance.
  */
-export interface AgentSessionPlace {
+interface AgentSessionPlace {
 	entityId: string;
 	label: string;
 	handoffs: number;
@@ -115,7 +115,7 @@ async function fetchSession({ instanceClient }: InstanceClientConfig, sessionId:
 	return session;
 }
 
-export interface AgentSessionList {
+interface AgentSessionList {
 	sessions: AgentSessionSummary[];
 	/** Harper returned as many as it was asked for, so there may be more. */
 	full: boolean;
@@ -178,6 +178,10 @@ function sessionPollInterval(session: AgentSession | undefined): number | false 
 	return followUp !== undefined && Math.min(Math.max(followUp - now, WAITING_POLL_MS), LONGEST_WAIT_MS);
 }
 
+function retrySessionRead(failureCount: number, error: Error): boolean {
+	return errorStatus(error) !== 404 && retryUnlessRejected()(failureCount, error);
+}
+
 /** `startingUntil`: a run just asked for, which the record may not show yet, is followed until then. */
 export function agentSessionQueryOptions(target: AgentInstanceTarget, sessionId: string, startingUntil = 0) {
 	return queryOptions({
@@ -194,12 +198,33 @@ export function agentSessionQueryOptions(target: AgentInstanceTarget, sessionId:
 			const interval = sessionPollInterval(query.state.data);
 			return pollUnlessForbidden(interval || (Date.now() < startingUntil && RUNNING_POLL_MS))(query);
 		},
-		retry: (failureCount, error) => errorStatus(error) !== 404 && retryUnlessRejected()(failureCount, error),
+		retry: retrySessionRead,
 		meta: SESSION_READ_META,
 	});
 }
 
-/** One session of the list that may be moving. */
+/**
+ * Whether an instance is running a session that isn't moving here, or that is marked stopped. The question is part of the
+ * key, so the answer about an earlier state of the session is never taken for this one.
+ */
+export function runsSessionQueryOptions(target: AgentInstanceTarget, session: AgentSession) {
+	return queryOptions({
+		queryKey: [target.entityId, 'agent_runs_session', session.id, session.status, countHandoffs(session)] as const,
+		staleTime: 0,
+		refetchOnWindowFocus: false,
+		queryFn: async ({ client }) => {
+			const read = await fetchSession(target, session.id);
+			if (read.runInFlight) {
+				rememberPlace(client, session.id, target, countHandoffs(read));
+			}
+			// Harper before 5.4 can't say, and a query's data can't be undefined.
+			return read.runInFlight ?? null;
+		},
+		retry: retrySessionRead,
+		meta: SESSION_READ_META,
+	});
+}
+
 export function listedSessionQueryOptions(target: AgentInstanceTarget, sessionId: string) {
 	return { ...agentSessionQueryOptions(target, sessionId), refetchInterval: pollUnlessForbidden(LISTED_POLL_MS) };
 }
@@ -473,7 +498,7 @@ export function useAnswerAgentApproval() {
 	});
 }
 
-export interface StopOutcome {
+interface StopOutcome {
 	/** Whether this instance was running it. When not, another instance's run, if there is one, carries on. */
 	stoppedRun: boolean;
 }

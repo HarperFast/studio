@@ -11,6 +11,7 @@ import {
 	agentSessionPlaceQueryOptions,
 	agentSessionQueryOptions,
 	followUpsClearedQueryOptions,
+	runsSessionQueryOptions,
 	useAnswerAgentApproval,
 	useIsWritingToAgent,
 	useStopAgentRun,
@@ -71,15 +72,9 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	const writing = useIsWritingToAgent();
 	const stalled = !!session && isStalled(session, dataUpdatedAt);
 	// Asked once when a run turns out not to be here: only the instance running it can say so, and only from 5.4.
-	const askOthers = session?.runInFlight === false && (stalled || session.status === 'aborted');
+	const askAbout = session?.runInFlight === false && (stalled || session.status === 'aborted') ? session : undefined;
 	const elsewhere = useQueries({
-		queries: others.map((other) => ({
-			...agentSessionQueryOptions(other, sessionId),
-			enabled: askOthers,
-			refetchInterval: false as const,
-			refetchOnWindowFocus: false,
-			staleTime: 0,
-		})),
+		queries: askAbout ? others.map((other) => runsSessionQueryOptions(other, askAbout)) : [],
 	});
 
 	if (!session) {
@@ -94,11 +89,9 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	}
 
 	const place = remembered?.handoffs === countHandoffs(session) ? remembered : undefined;
-	// What the cache holds from before this was asked may be older than the run.
-	const runsThere = elsewhere.map(({ data, isSuccess, isFetching }) =>
-		askOthers && isSuccess && !isFetching ? data.runInFlight : undefined
-	);
-	const nobodyRunsIt = allReachable && others.length > 0 && runsThere.every((runs) => runs === false);
+	// An answer kept from an earlier visit may be older than the run.
+	const runsThere = elsewhere.map(({ data, isSuccess, isFetching }) => isSuccess && !isFetching ? data : undefined);
+	const nobodyRunsIt = allReachable && runsThere.length > 0 && runsThere.every((runs) => runs === false);
 	const running = others.find((_, index) => runsThere[index]);
 	const ranElsewhere = running ?? (place?.entityId === target.entityId ? undefined : place);
 	const belongsElsewhere = ranElsewhere !== undefined && (running !== undefined || !hasEnded(session));
@@ -116,8 +109,14 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 			? "Studio couldn't confirm whether your answer arrived. If this action is still waiting in a moment, answer it again."
 			: "Studio couldn't confirm whether your answer arrived. The conversation shows whether the action was approved or denied."
 		: undefined;
-	const followUp = nextFollowUp(session, dataUpdatedAt);
+	// Where sessions aren't copied, a stop always reached the process that keeps the timer.
+	const followUp = shared || session.status !== 'aborted' ? nextFollowUp(session, dataUpdatedAt) : undefined;
 	const nextRun = ranElsewhere ? followUp : nextFollowUp(session, dataUpdatedAt, followUpsCleared);
+	const mayRunTwice = shared && place?.entityId !== target.entityId
+		&& (followUp !== undefined || (!nobodyRunsIt && (session.status === 'aborted' || session.status === 'idle')));
+	// Someone's answer may have started a run on another instance after the last read and before the stop.
+	const startedBeforeStop = mayRunElsewhere && stop.variables !== undefined
+		&& countHandoffs(session) > countHandoffs(stop.variables.session);
 	const onSent = () => setStartingUntil(Date.now() + STARTING_MS);
 	const onStop = () => {
 		// An answer still on its way keeps its place: this stop waits for it.
@@ -285,6 +284,9 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 									The agent asked Harper to start this session again. Next run:{' '}
 									<Timestamp value={new Date(nextRun).toISOString()} format="relative" />
 								</p>
+								{session.status === 'aborted' && (
+									<p>The stop cancelled that only if it was sent to the instance that ran this session.</p>
+								)}
 								{ranElsewhere
 									? (
 										<>
@@ -304,7 +306,7 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 												type="button"
 												size="sm"
 												variant="destructiveOutline"
-												disabled={stop.isPending}
+												disabled={writing}
 												onClick={onStop}
 											>
 												{placeUnknown ? `Cancel it on ${target.label}` : 'Cancel it'}
@@ -325,7 +327,8 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 					</p>
 				</Note>
 			)}
-			{stop.data && !stop.data.stoppedRun && stopMayHaveMissed && session.status === 'aborted' && (
+			{stop.data && !stop.data.stoppedRun && (stopMayHaveMissed || startedBeforeStop)
+				&& session.status === 'aborted' && (
 				<Note alert>
 					<p>
 						This session is marked stopped, but {target.label}{' '}
@@ -339,8 +342,8 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 				target={target}
 				session={session}
 				blocked={!canPrompt(session) || belongsElsewhere}
-				secondRun={shared && place?.entityId !== target.entityId && !nobodyRunsIt
-					? describeSecondRun(target.label, ranElsewhere?.label, session, followUp)
+				secondRun={mayRunTwice
+					? describeSecondRun(target.label, ranElsewhere?.label, followUp !== undefined)
 					: undefined}
 				onSend={() => {
 					stop.reset();
@@ -352,16 +355,13 @@ export function SessionView({ target, sessionId, shared, others, allReachable, j
 	);
 }
 
-function describeSecondRun(here: string, there: string | undefined, { status }: AgentSession, followUp?: number) {
+function describeSecondRun(here: string, there: string | undefined, startsAgain: boolean): string {
 	const who = there
 		? `${there} ran this session last. If it`
 		: "Harper doesn't record which instance ran this session. If another one";
-	if (followUp !== undefined) {
-		return `${who} starts it again, as the agent asked, while your request runs on ${here}, the two can overwrite each other's messages.`;
-	}
-	return status === 'aborted' || status === 'idle'
-		? `${who} is still running it, your request starts a second run on ${here}, and the two can overwrite each other's messages.`
-		: undefined;
+	return startsAgain
+		? `${who} starts it again, as the agent asked, while your request runs on ${here}, the two can overwrite each other's messages.`
+		: `${who} is still running it, your request starts a second run on ${here}, and the two can overwrite each other's messages.`;
 }
 
 function StalledRun({ label, session, stalled, maybeElsewhere }: {

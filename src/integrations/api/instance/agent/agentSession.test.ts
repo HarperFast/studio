@@ -108,13 +108,13 @@ describe('nextFollowUp', () => {
 			...fields,
 		});
 
-	it.each(['completed', 'error'])('is when a session that is %s starts again', (status) => {
+	it.each(['completed', 'error', 'aborted'])('is when a session that is %s starts again', (status) => {
 		expect(nextFollowUp(asked(READ_AT + 60_000, { status }), READ_AT)).toBe(READ_AT + 60_000);
 	});
 
 	it.each([
 		['its time has passed', asked(READ_AT - 1)],
-		['a stop cleared it', asked(READ_AT + 60_000, { status: 'aborted' })],
+		['the session is running', asked(READ_AT + 60_000, { status: 'running' })],
 		['another tool answered with a time', asked(READ_AT + 60_000, {}, 'search')],
 		['Harper refused it', asked(undefined)],
 		['its time is no time', asked(1e18)],

@@ -7,7 +7,7 @@
 const HIDDEN =
 	/(?!\r\n)(?![\t\n])[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}|\p{M}{4,}/gu;
 
-export type RevealedPart = { text: string } | { codes: string[] };
+type RevealedPart = { text: string } | { codes: string[] };
 
 function codePoint(character: string): string {
 	return `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;

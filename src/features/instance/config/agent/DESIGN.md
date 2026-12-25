@@ -31,9 +31,9 @@ what it saw in the query cache (`agentSessionPlaceQueryOptions`), with the numbe
 - Stopped, before 5.4: the page still offers a stop here for a few minutes, since someone on another instance may only
   have marked it stopped.
 - `sharesSessionsQueryOptions` must see a definite "no" to skip that. A cluster that can't be read counts as shared.
-- Not moving, or stopped, on 5.4: the other members are asked **once** whether they run it, not on every poll. An
-  instance's own page asks too, where Fabric can reach them. Only an answer to that question counts. What the cache kept
-  from an earlier visit may be from before the run.
+- Not moving, or stopped, on 5.4: the other members are asked **once** whether they run it, not on every poll
+  (`runsSessionQueryOptions`). An instance's own page asks too, where Fabric can reach them. The session's state is part
+  of the question, so a new state asks again and an older answer is never used.
 
 If Harper starts recording the node, replace this with that field.
 
@@ -52,8 +52,8 @@ If Harper starts recording the node, replace this with that field.
 - **What was typed or answered stays with the reason it wasn't sent.** The refusal is often the first sign that someone
   else moved the session on, and the read after it takes the form's or the card's reason to exist away. So `PromptForm`
   stays while it holds something, and `SessionView` keeps the answer's failure.
-- **A finished session can start again by itself.** `schedule_followup` keeps a timer in the process that ran it, and
-  `cancel_agent_run` clears it even then. `nextFollowUp` reads its time from the tool's result, and the session is read
+- **A finished or stopped session can start again by itself.** `schedule_followup` keeps a timer in the process that ran
+  it, and only a `cancel_agent_run` sent there clears it. A stop from another instance leaves it set. `nextFollowUp` reads its time from the tool's result, and the session is read
   again when it is due. The record keeps the time after a cancel or a restart, so Studio remembers its own cancels
   (`followUpsClearedQueryOptions`) and can't know of others.
 - **"Stopped" is what the record says.** A stop that reached no run says that another instance's run may carry on.
@@ -61,7 +61,7 @@ If Harper starts recording the node, replace this with that field.
 ## What is read, and when
 
 `list_agent_sessions` answers with every session's whole transcript, and Harper has nothing smaller. So the list is read
-when the page opens, on Refresh and after a new session, never on a timer. A listed session that may be moving
+when the page opens or gets focus again, on Refresh and after a new session, never on a timer. A listed session that may be moving
 (`mayBeMoving`) is read by itself, and each read updates its entry. Someone else's new session appears on the next read of
 the list.
 

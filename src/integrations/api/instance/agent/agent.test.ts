@@ -261,7 +261,8 @@ describe('reading', () => {
 			's-1',
 		);
 		await client.fetchQuery({ queryKey, ...options });
-		expect(refetchInterval(client.getQueryCache().find<AgentSession>({ queryKey }) as never)).toBe(3_600_000);
+		const interval = refetchInterval as unknown as (query: unknown) => number;
+		expect(interval(client.getQueryCache().find({ queryKey }))).toBe(3_600_000);
 	});
 
 	it('keeps nothing of a session in the list but its request', async () => {
