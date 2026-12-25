@@ -33,7 +33,12 @@ import { defaultValues, ExtensionFields, findMissingField } from '@/features/ins
 import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBody';
 import { PagedTable } from '@/features/instance/extensions/content/PagedTable';
 import { ReadError } from '@/features/instance/extensions/content/ReadError';
-import { refreshOptions, rereadTable, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
+import {
+	readAgain,
+	refreshOptions,
+	rereadTable,
+	tableQueryKey,
+} from '@/features/instance/extensions/content/sectionQueries';
 import {
 	EXTENSION_ROW_LIMIT,
 	type ExtensionCount,
@@ -388,10 +393,15 @@ function useWholeTable(
 		() => [dataSource.id, 'extension-table-size', database, table, primaryKey],
 		[dataSource.id, database, table, primaryKey],
 	);
+	const { refetchInterval } = refreshOptions(section.refreshSeconds);
 	const size = useQuery({
+		// Once it is large it isn't asked again, so an action that shrinks it doesn't drop the viewer's search.
+		enabled: (query) => query.state.data !== true,
 		queryKey: sizeKey,
 		queryFn: () => dataSource.exceedsRowLimit(database, table, primaryKey),
 		staleTime: Infinity,
+		// The rows, which carry the section's timer, aren't read until this answers.
+		refetchInterval: (query) => query.state.data === undefined && (refetchInterval?.(query) ?? false),
 		retry: retryUnlessRejected(),
 		meta: { reportsOwnFailure: true },
 	});
@@ -1334,7 +1344,7 @@ function useRefreshAfterAction(dataSource: ExtensionDataSource) {
 	return useCallback(() => {
 		const shownByPages = (query: Query) => PAGE_QUERY_KINDS.has(query.queryKey[1]);
 		return Promise.all([
-			queryClient.invalidateQueries({ queryKey: [dataSource.id], predicate: shownByPages }),
+			readAgain(queryClient, { queryKey: [dataSource.id], predicate: shownByPages }),
 			queryClient.invalidateQueries({
 				queryKey: [dataSource.id],
 				predicate: (query) => !shownByPages(query),

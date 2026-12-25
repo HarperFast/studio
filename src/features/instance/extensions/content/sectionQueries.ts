@@ -1,10 +1,23 @@
 import type { ExtensionDataSource } from '@/features/instance/extensions/dataSource';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
-import type { Query, QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient, QueryFilters } from '@tanstack/react-query';
 
 /** Everything read from one table, so a write refreshes its rows, its counts and its records together. */
 export function tableQueryKey(dataSource: ExtensionDataSource, database: string, table: string) {
 	return [dataSource.id, 'extension-table', database, table] as const;
+}
+
+/**
+ * Reads what matches again: at once if it is on screen, else when next shown. A read still waiting for its
+ * first answer is restarted, because React Query would count that answer as current, and Harper searches a
+ * snapshot from when the read began (harper v5.4.6 resources/Table.ts:9407), without what changed since.
+ */
+export function readAgain(queryClient: QueryClient, filters: QueryFilters) {
+	void queryClient.cancelQueries({
+		...filters,
+		predicate: (query) => query.state.data === undefined && (filters.predicate?.(query) ?? true),
+	});
+	return queryClient.invalidateQueries(filters);
 }
 
 /**
@@ -13,8 +26,8 @@ export function tableQueryKey(dataSource: ExtensionDataSource, database: string,
  */
 export function rereadTable(queryClient: QueryClient, tableKey: ReturnType<typeof tableQueryKey>) {
 	const isSearch = (query: Query) => query.meta?.readsEveryRecord === true;
-	void queryClient.invalidateQueries({ queryKey: tableKey, predicate: isSearch });
-	return queryClient.invalidateQueries({ queryKey: tableKey, predicate: (query) => !isSearch(query) });
+	void readAgain(queryClient, { queryKey: tableKey, predicate: isSearch });
+	return readAgain(queryClient, { queryKey: tableKey, predicate: (query) => !isSearch(query) });
 }
 
 /**

@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { PAGE_SIZE_OPTIONS, TablePagination } from '@/features/instance/databases/components/TablePagination';
 import { fullScanAttributes, fullScanQuestion } from '@/features/instance/databases/functions/fullScanFilter';
 import { describeReadError, ReadError } from '@/features/instance/extensions/content/ReadError';
-import { refreshOptions, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
+import { readAgain, refreshOptions, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
 import type {
 	ExtensionDataSource,
 	ExtensionPageRequest,
@@ -32,10 +32,10 @@ import { type SearchFilter, searchFiltersIdentity } from '@/integrations/api/ins
 import { keyBy } from '@/lib/keyBy';
 import { type ColumnDef, type Row, studioTableFeatures } from '@/lib/table';
 import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
-import { hashKey, useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { functionalUpdate, type SortingState, useTable } from '@tanstack/react-table';
 import { RefreshCwIcon, SearchIcon } from 'lucide-react';
-import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from 'react';
 
 interface AppliedSearch {
 	text: string;
@@ -66,9 +66,10 @@ export function PagedTable(
 	},
 ) {
 	const { database, table: tableName } = section;
+	const queryClient = useQueryClient();
 	const keyOrder = { attribute: primaryKey, descending: false };
 	const [text, setText] = useState('');
-	const [search, setSearch] = useState<AppliedSearch>();
+	const [applied, setApplied] = useState<AppliedSearch>();
 	const [question, setQuestion] = useState<AppliedSearch & ReturnType<typeof fullScanQuestion>>();
 	const [sort, setSort] = useState<ExtensionPageRequest['sort']>(keyOrder);
 	const [pageIndex, setPageIndex] = useState(0);
@@ -85,16 +86,18 @@ export function PagedTable(
 		(): AttributeMap | undefined => description.data && keyBy(description.data, 'attribute'),
 		[description.data],
 	);
+	// Kept while the description is read again, when React Query drops its error.
+	const [descriptionError, setDescriptionError] = useState(description.error);
+	if (description.error && description.error !== descriptionError) {
+		setDescriptionError(description.error);
+	}
 	const searched = useMemo(() => searchedColumns(section.columns, described), [section.columns, described]);
+	// A late description can rule out every column. The search goes with them, since the box that clears it does.
+	const search = searched.attributes.length > 0 ? applied : undefined;
 
 	const searchKey = search ? searchFiltersIdentity(search.conditions) : null;
-	const pagesKey = [
-		...tableQueryKey(dataSource, database, tableName),
-		'page',
-		primaryKey,
-		attributes,
-		{ search: searchKey, sort, pageSize },
-	];
+	const tablePagesKey = [...tableQueryKey(dataSource, database, tableName), 'page', primaryKey, attributes];
+	const pagesKey = [...tablePagesKey, { search: searchKey, sort, pageSize }];
 	const rows = useQuery({
 		queryKey: [...pagesKey, pageIndex],
 		queryFn: () =>
@@ -112,9 +115,12 @@ export function PagedTable(
 		meta: { reportsOwnFailure: true },
 		...(search ? SEARCH_OPTIONS : refreshOptions(section.refreshSeconds)),
 	});
+	// A search is read again only after a write or a Refresh, so until that succeeds its rows may be out of date.
+	const isStale = rows.isPlaceholderData
+		|| (!!search && !!rows.data && (rows.fetchStatus !== 'idle' || rows.isError));
 
 	const applySearch = (next: AppliedSearch | undefined) => {
-		setSearch(next);
+		setApplied(next);
 		setPageIndex(0);
 	};
 	const onSearch = (event: FormEvent) => {
@@ -156,6 +162,7 @@ export function PagedTable(
 	const isFirstView = pageIndex === 0 && pageSize === PAGE_SIZE_OPTIONS[0] && sort.attribute === primaryKey
 		&& !sort.descending;
 	const hintId = useId();
+	const searchBox = useRef<HTMLInputElement>(null);
 	const sortLabel = section.columns.find((column) => column.attribute === sort.attribute)?.label ?? sort.attribute;
 	return (
 		<>
@@ -168,13 +175,14 @@ export function PagedTable(
 								aria-hidden="true"
 							/>
 							<Input
+								ref={searchBox}
 								type="search"
 								aria-label={searchLabel}
 								aria-describedby={hintId}
 								placeholder={searchLabel}
 								className="pl-9"
 								// Which columns can be searched isn't known until the table is described.
-								disabled={description.isPending}
+								disabled={description.isPending && !descriptionError}
 								value={text}
 								onChange={(event) => {
 									setText(event.target.value);
@@ -188,7 +196,7 @@ export function PagedTable(
 					<Button
 						variant="defaultOutline"
 						onClick={() => {
-							void rows.refetch();
+							void readAgain(queryClient, { queryKey: tablePagesKey });
 							if (description.isError) {
 								void description.refetch();
 							}
@@ -210,19 +218,21 @@ export function PagedTable(
 								&& ` and doesn't look in ${orList.format(searched.notSearched)}`}.
 						</p>
 					)}
-					{description.isLoadingError && (
+					{!!descriptionError && !described && (
 						<p>
 							Studio couldn't read this table's columns, so it can't sort by them, and a search may match a date by its
-							stored number instead of the date shown. {describeReadError(description.error)}
+							stored number instead of the date shown. {describeReadError(descriptionError)}
 						</p>
 					)}
 					<div role="status" className="grid gap-1">
 						{search && rows.isFetching && <p>Reading every record to find “{search.text}”…</p>}
-						{search && rows.data && !rows.isFetching && (
+						{search && rows.data && !isStale && (
 							<p>
-								Showing records that contain “{search.text}”.
+								{rows.data.records.length > 0
+									? `Showing records that contain “${search.text}”.`
+									: `No ${pageIndex > 0 ? 'more ' : ''}matches for “${search.text}”.`}
 								{section.refreshSeconds !== undefined
-									&& " They don't refresh on a timer. Press Refresh to search again."}
+									&& " A search isn't repeated on a timer. Press Refresh to search again."}
 							</p>
 						)}
 						{sortSkipsRecords(described, sort.attribute, primaryKey) && (
@@ -261,8 +271,9 @@ export function PagedTable(
 				<>
 					<DataTableGrid
 						table={grid}
-						isFetching={rows.isFetching}
-						isStale={rows.isPlaceholderData}
+						// Offline, a read waits without being fetched, and nothing read isn't nothing found.
+						isFetching={rows.isFetching || !rows.data}
+						isStale={isStale}
 						onRowClick={onRowClick}
 					/>
 					<TablePagination
@@ -282,7 +293,14 @@ export function PagedTable(
 			)}
 			<AlertDialog open={!!question} onOpenChange={(open) => !open && setQuestion(undefined)}>
 				{question && (
-					<AlertDialogContent className="text-popover-foreground">
+					<AlertDialogContent
+						className="text-popover-foreground"
+						// Opened from state, not a trigger, so Radix has nowhere to return focus on its own.
+						onCloseAutoFocus={(event) => {
+							event.preventDefault();
+							searchBox.current?.focus();
+						}}
+					>
 						<AlertDialogHeader>
 							<AlertDialogTitle>{question.title}</AlertDialogTitle>
 							<AlertDialogDescription>{question.description}</AlertDialogDescription>
