@@ -5,7 +5,6 @@
 	--shell-line: #dfdaef;
 	--shell-glow: rgb(122 82 214 / 9%);
 	--shell-facet: rgb(122 82 214 / 5%);
-	/* Where the fixed navigation ends, for what hangs below it. */
 	--shell-nav-height: 5rem;
 	position: relative;
 	display: flow-root;

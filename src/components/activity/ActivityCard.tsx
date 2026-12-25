@@ -10,7 +10,6 @@ const LEAVES_AFTER_SECONDS = 6;
 
 interface ActivityCardProps {
 	bell: RefObject<HTMLButtonElement | null>;
-	/** It shows the same work, so the card stays in. */
 	listOpen: boolean;
 	onOpenList: () => void;
 }
@@ -119,7 +118,6 @@ function Card(
 	);
 }
 
-/** Counts only the seconds in which someone could have read the card. */
 function useLeavesByItself(id: string, card: RefObject<HTMLElement | null>, leaves: boolean): void {
 	useEffect(() => {
 		if (!leaves) {
@@ -129,7 +127,7 @@ function useLeavesByItself(id: string, card: RefObject<HTMLElement | null>, leav
 		const timer = setInterval(() => {
 			const element = card.current;
 			// No boxes in whichever of the two navbars (desktop and phone) isn't showing.
-			if (!element?.getClientRects().length || document.hidden || element.closest('[aria-hidden="true"]')) {
+			if (document.hidden || !element?.getClientRects().length || element.closest('[aria-hidden="true"]')) {
 				return;
 			}
 			if (element.contains(document.activeElement)) {

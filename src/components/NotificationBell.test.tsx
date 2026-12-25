@@ -115,22 +115,24 @@ describe('NotificationBell', () => {
 		expect(screen.queryByRole('group', { name: 'Latest activity', hidden: true })).toBeNull();
 	});
 
-	it('lists the failure its card led to, however much is newer, and counts only what it lists as seen', () => {
+	it('lists every failure, however many there are and however much is newer, but not all that went well', () => {
 		for (let i = 1; i <= 6; i++) {
 			startActivity({ title: `failed ${i}` }).fail();
 		}
 		for (let i = 1; i <= 6; i++) {
-			startActivity({ title: `running ${i}` });
+			startActivity({ title: `done ${i}` }).succeed();
 		}
 		renderBell();
 		fireEvent.click(screen.getByRole('button', { name: 'Details and 11 more' }));
 		const list = screen.getByRole('group', { name: 'Activity' });
 		expect(within(list).getAllByRole('listitem').map((row) => row.querySelector('p')?.textContent)).toEqual(
-			[6, 5, 4, 3, 2].map((i) => `failed ${i} · Failed`),
+			[6, 5, 4, 3, 2, 1].map((i) => `failed ${i} · Failed`),
 		);
 
+		expect(screen.getByRole('link', { name: 'See all 12 in Activity' })).toBeTruthy();
+
 		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-		expect(screen.getByRole('button', { name: 'Hide: failed 1' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Hide: done 6' })).toBeTruthy();
 	});
 
 	it('counts only active, un-acked notifications (excludes the expired one)', () => {

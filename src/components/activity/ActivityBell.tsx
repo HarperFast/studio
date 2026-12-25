@@ -25,12 +25,15 @@ export function ActivityRunningMark({ running }: { running: number }) {
 
 export function ActivityMenuSection({ onNavigate }: { onNavigate: () => void }) {
 	const activities = useActivities();
-	// Or the card's Details could open a list without that result.
-	const attentionFirst = [...activities].sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)));
+	const { needsAttention: count } = useActivitySummary();
+	// All that need attention, or the card's Details could open a list without that result.
+	const shown = [...activities]
+		.sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)))
+		.slice(0, Math.max(SHOWN_IN_BELL, count));
 	return (
 		<>
-			<OpenList activities={attentionFirst.slice(0, SHOWN_IN_BELL)} onNavigate={onNavigate} />
-			{activities.length > SHOWN_IN_BELL && (
+			<OpenList activities={shown} onNavigate={onNavigate} />
+			{activities.length > shown.length && (
 				<Link
 					to="/notifications"
 					onClick={onNavigate}

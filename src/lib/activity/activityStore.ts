@@ -10,7 +10,6 @@ export interface ActivityProgress {
 
 export interface Activity {
 	readonly id: string;
-	/** Such as "Restarting Production", whatever the state. */
 	readonly title: string;
 	readonly state: ActivityState;
 	readonly label?: string;
@@ -95,7 +94,6 @@ const MAX_UNDELIVERED = 10;
 
 const STORED_STATES: ReadonlySet<unknown> = new Set<ActivityState>(['running', 'failed', 'unknown']);
 
-/** Newest first. */
 let activities: readonly Activity[] = [];
 let summary: ActivitySummary = { running: 0, needsAttention: 0 };
 let owner: string | undefined;

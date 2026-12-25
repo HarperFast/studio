@@ -130,8 +130,9 @@ function withParsedAnswer(error: unknown): unknown {
 	if (isAxiosError(error) && error.response && typeof error.response.data === 'string') {
 		try {
 			const answer: unknown = JSON.parse(error.response.data);
-			// Anything else, such as a bare status code, is only readable as the text it came as.
-			if (typeof answer === 'string' || (answer && typeof answer === 'object' && !Array.isArray(answer))) {
+			const { title, error: reason, message } = Object(answer);
+			// `describeError` can read these. Anything else says more as the text it came as.
+			if (typeof answer === 'string' || title || reason || message) {
 				error.response.data = answer;
 			}
 		} catch {

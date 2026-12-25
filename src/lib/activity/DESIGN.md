@@ -16,7 +16,7 @@ Work that outlives a click (a restart, an import, an export) is listed as an act
   count them, and the bell counts each until it is dismissed.
 - **The card shows, the bell keeps.** [`ActivityCard`](../../components/activity/ActivityCard.tsx) stays out while work
   runs. A success or a cancellation leaves by itself, but a failure or an unknown outcome waits for Hide or for the bell's
-  list to show it (that list puts those first, since it is short). Putting a card away only marks the entry `tucked`: it stays listed and counted. The mark lives in the
+  list to show it (that list is short, but holds all of those). Putting a card away only marks the entry `tucked`: it stays listed and counted. The mark lives in the
   store because both navbars (desktop and phone) are always mounted, each with a bell and a card. Ending clears it, so
   work hidden while it ran still shows its result.
 - **The card hangs below the navigation**, since it can stay out for minutes: `--shell-nav-height` in `Dashboard.css` is
