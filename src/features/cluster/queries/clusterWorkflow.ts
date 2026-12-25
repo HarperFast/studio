@@ -15,9 +15,19 @@ export interface ClusterWorkflow {
 	failedInstanceIds: string[];
 	/** A customer-safe sentence central manager composes for a failure. */
 	message?: string | null;
+	/** A drained restart's only. `finished` counts batches back in the load balancer, so it can trail what has restarted. */
+	batches?: { total: number; finished: number };
 }
 
 const POLL_MS = 10_000;
+export const ENDED_WORKFLOW = ['SUCCEEDED', 'UNDONE', 'ABANDONED'];
+
+function parseBatches(value: unknown): ClusterWorkflow['batches'] {
+	const { total, finished } = (value ?? {}) as { total?: unknown; finished?: unknown };
+	return Number.isInteger(total) && Number.isInteger(finished) && Number(total) > 0
+		? { total: Number(total), finished: Math.min(Math.max(Number(finished), 0), Number(total)) }
+		: undefined;
+}
 
 /**
  * Keyed by the workflow holding the cluster, so the read starts over when one claims or releases it, and polled only
@@ -53,11 +63,29 @@ export function latestClusterWorkflowQueryOptions(clusterId: string | undefined,
 				failedInstanceIds: Array.isArray(row.failedInstanceIds)
 					? row.failedInstanceIds.filter((id) => typeof id === 'string' && id.length > 0)
 					: [],
+				batches: parseBatches(row.batches),
 			} as ClusterWorkflow;
 		},
 		enabled: !!clusterId,
 		retry: false,
 		meta: { quietErrors: true, keptOnEntitySignOut: true },
 		refetchInterval: poll,
+	});
+}
+
+/**
+ * The same read for a view that says how a workflow ended. Once nothing holds the cluster, one failed read would hide
+ * that, and a central manager node that is behind can still answer that it runs, so this asks again.
+ */
+export function clusterWorkflowOutcomeQueryOptions(clusterId: string | undefined, heldBy: string | null | undefined) {
+	const options = latestClusterWorkflowQueryOptions(clusterId, heldBy);
+	if (heldBy) { return options; }
+	const poll = pollUnlessForbidden(POLL_MS);
+	return queryOptions({
+		...options,
+		refetchInterval: (query) => {
+			const { data, error } = query.state;
+			return (!!error || (!!data && !ENDED_WORKFLOW.includes(data.status))) && poll(query);
+		},
 	});
 }

@@ -49,6 +49,10 @@ vi.mock(
 	}),
 );
 vi.mock('@/features/clusters/components/ClusterProgress', () => ({ ClusterProgress: () => null }));
+vi.mock(
+	'@/features/clusters/components/ClusterRestartStatus',
+	() => ({ ClusterRestartStatus: () => <p>Restart status</p> }),
+);
 vi.mock('@/components/ConfirmDeletionModal', () => ({
 	ConfirmDeletionModal: (
 		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted, confirmBlockedBy }: {
@@ -162,6 +166,15 @@ describe('ClusterCard', () => {
 		);
 	});
 
+	it('follows a restart only for someone who may see the cluster', () => {
+		render(<ClusterCard cluster={cluster()} />);
+		expect(screen.getByText('Restart status')).toBeTruthy();
+		cleanup();
+		state.permissions = { view: false, create: true, update: true, remove: true };
+		render(<ClusterCard cluster={cluster()} />);
+		expect(screen.queryByText('Restart status')).toBeNull();
+	});
+
 	it.each([
 		['terminating a managed cluster', 'shared', 'Terminate'],
 		['removing a self-hosted cluster', 'self-hosted', 'Remove'],
@@ -221,6 +234,19 @@ describe('ClusterCard', () => {
 		const notCancelled = fireEvent.contextMenu(screen.getByRole('button', { name: 'Confirm terminate' }));
 		expect(notCancelled).toBe(true);
 		expect(screen.queryByRole('menu')).toBeNull();
+	});
+
+	it('opens the overview while a restart moves traffic away, where it reports, for anyone who can view it', () => {
+		const restarting = { status: 'RESTARTING', restartStrategy: 'drained', workflowId: 'wf-1' };
+		state.permissions = { view: true, create: false, update: false, remove: false };
+		render(<ClusterCard cluster={cluster(restarting)} />);
+		expect(screen.getByRole('link', { name: 'View progress for Production' }).getAttribute('href'))
+			.toBe('/org-a/clu-a');
+		expect(screen.getByText('View progress')).toBeTruthy();
+		cleanup();
+		state.permissions = { view: false, create: false, update: false, remove: false };
+		render(<ClusterCard cluster={cluster(restarting)} />);
+		expect(screen.queryByRole('link')).toBeNull();
 	});
 
 	it('offers no progress link for other non-active statuses', () => {

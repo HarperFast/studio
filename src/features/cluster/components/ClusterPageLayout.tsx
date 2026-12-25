@@ -3,6 +3,7 @@ import type { SubNavItem } from '@/components/SubNavRail';
 import { isDeletedCluster } from '@/config/clusterStatuses';
 import { ClusterExpiryBanner } from '@/features/cluster/components/ClusterExpiryBanner';
 import { ClusterWorkflowNotice } from '@/features/cluster/components/ClusterWorkflowNotice';
+import { isDrainedRestart } from '@/features/cluster/drainedRestart';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { RestartingNotice } from '@/features/restart/RestartingNotice';
 import { useOrganizationClusterPermissions } from '@/hooks/usePermissions';
@@ -70,9 +71,21 @@ export function ClusterPageLayout({ children }: { children: ReactNode }) {
 					<SectionRail items={items} ariaLabel="Cluster sections" />
 				</aside>
 				<section className="md:col-span-9 lg:col-span-10 min-w-0">
-					<RestartingNotice entityId={clusterId} clusterId={clusterId} noun="cluster" className="mb-4" />
+					<RestartingNotice
+						entityId={clusterId}
+						clusterId={clusterId}
+						noun="cluster"
+						onlyWhenHeld={!!cluster?.workflowId && isDrainedRestart(cluster)}
+						className="mb-4"
+					/>
 					{cluster && live && (
-						<ClusterWorkflowNotice clusterId={clusterId} workflowId={cluster.workflowId} className="mb-4" />
+						// Keyed, because it remembers what it has watched happen to one cluster.
+						<ClusterWorkflowNotice
+							key={clusterId}
+							clusterId={clusterId}
+							workflowId={cluster.workflowId}
+							className="mb-4"
+						/>
 					)}
 					{children}
 				</section>

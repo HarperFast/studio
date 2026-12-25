@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { instanceName, withInstanceNames } from '@/features/cluster/instanceNames';
 import { ClusterWorkflow, latestClusterWorkflowQueryOptions } from '@/features/cluster/queries/clusterWorkflow';
 import { Cluster } from '@/integrations/api/api.patch';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
@@ -50,28 +51,11 @@ export function ClusterDeleteNotice({ cluster, className }: { cluster: Cluster; 
 	);
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * Every id the cluster record knows is swapped for its name in one pass, so a swapped-in name is never scanned again,
- * and an id inside a longer one, or one the sentence mentions without failing, is never mistaken.
- */
 export function describeDeleteFailure(workflow: ClusterWorkflow, cluster: Pick<Cluster, 'instances'>): string {
-	const names = new Map<string, string>();
-	for (const instance of cluster.instances ?? []) {
-		if (instance?.id && instance.name) {
-			names.set(instance.id, instance.name);
-		}
-	}
 	if (workflow.message) {
-		const ids = [...names.keys()].sort((a, b) => b.length - a.length);
-		if (!ids.length) {
-			return workflow.message;
-		}
-		const mention = new RegExp(`(?<![\\w-])(?:${ids.map(escapeRegExp).join('|')})(?![\\w-])`, 'g');
-		return workflow.message.replace(mention, (id) => names.get(id) ?? id);
+		return withInstanceNames(workflow.message, cluster);
 	}
-	const failed = workflow.failedInstanceIds.map((id) => names.get(id) || id);
+	const failed = workflow.failedInstanceIds.map((id) => instanceName(cluster, id));
 	if (failed.length === 1) {
 		return `Instance ${failed[0]} didn’t confirm it was terminated.`;
 	}

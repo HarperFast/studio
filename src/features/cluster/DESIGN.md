@@ -61,12 +61,12 @@ does not expose.
 
 ## The cluster card's sync chip comes from central manager
 
-The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card
-polling. So the card can't derive sync state from instances the way the Instances page and the Starting-up and
-Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead — computed by central manager
-and keyed by cluster id ([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) —
-which `buildClusterList` attaches to each list item. A cluster with no entry, or a response without the map, shows no
-chip.
+The cluster list reads only the organization response, which doesn't expand instances, and it does no per-card polling
+but for a card following a drained restart. So the card can't derive sync state from instances the way the Instances
+page and the Starting-up and Scaling screens do. It reads the organization response's `clusterSyncSummaries` instead —
+computed by central manager and keyed by cluster id
+([HarperFast/central-manager#888](https://github.com/HarperFast/central-manager/issues/888)) — which `buildClusterList`
+attaches to each list item. A cluster with no entry, or a response without the map, shows no chip.
 
 The chip reads "Syncing", or "Syncing · ~31%" once every copy has an expected size. The percent is the slowest
 member's progress, not the cluster's total bytes: a cluster is synced when its last member is, and a byte total read 50%
@@ -180,16 +180,17 @@ teardown ran. `terminationStarted` ([`terminateCluster.ts`](../clusters/mutation
 that tells the two apart, so a success toast claims the cluster is gone only on the older answer. A `TERMINATING`
 cluster stays in the organization's list (which polls), its card opens the overview, and it leaves the free-plan count
 (`organizationUsesFreePlan`) the way a terminated one does, since central manager frees the plan at admission; its hosts
-serve until each confirms, so Studio's own terminate logs them out rather than only forgetting them. A delete
-that stops leaves the cluster `TERMINATING` with the workflow paused; the overview reads `GET /Cluster/:id/workflow`
+serve until each confirms, so Studio's own terminate logs them out rather than only forgetting them. A delete that stops
+leaves the cluster `TERMINATING` with the workflow paused; the overview reads `GET /Cluster/:id/workflow`
 ([`clusterWorkflow.ts`](queries/clusterWorkflow.ts)) only while the cluster is `TERMINATING` and
-[`ClusterDeleteNotice`](components/ClusterDeleteNotice.tsx) names the members that did not confirm. A 404 is a
-cluster that never had a workflow, and a 400 a central manager older than the read: both answer null, the notice shows
-nothing, and the read is polled only while a workflow holds the cluster (`Cluster.workflowId`), where such an answer is a
-passing anomaly. The older contract never writes `TERMINATING`, so it is never read there. The upgrade notice
-([`ClusterWorkflowNotice`](components/ClusterWorkflowNotice.tsx)) shares this one read and its key, and neither toasts a
-failure: the delete notice says it could not check, and the upgrade notice falls back to its plain state. The read is not
-held fresh past its poll, because the upgrade notice reuses the unheld key after a re-run ends.
+[`ClusterDeleteNotice`](components/ClusterDeleteNotice.tsx) names the members that did not confirm. A 404 is a cluster
+that never had a workflow, and a 400 a central manager older than the read: both answer null, the notice shows nothing,
+and the read is polled only while a workflow holds the cluster (`Cluster.workflowId`), where such an answer is a passing
+anomaly, or until a view that watched one knows how it ended. The older contract never writes `TERMINATING`, so it is
+never read there. The upgrade notice ([`ClusterWorkflowNotice`](components/ClusterWorkflowNotice.tsx)) shares this one
+read and its key, and neither toasts a failure: the delete notice says it could not check, and the upgrade notice falls
+back to its plain state. The read is not held fresh past its poll, because the upgrade notice reuses the unheld key
+after a re-run ends.
 
 A self-hosted cluster removed from Fabric is never cleared on render. Its servers may still run, and forgetting their
 sign-ins locally would leave their cookie sessions open. Removing one from Studio sends each remembered sign-in's server a
@@ -351,6 +352,37 @@ Storage costs no request at all: central manager's cluster GET copies each insta
 which the host manager fills from `xfs_quota` in base-10 GB, the same unit as the `storageGb` quota
 ([`monitoringController.js#L607-L609`](https://github.com/HarperFast/host-manager/blob/393319c361dd1685bb8ae1b44ea7efbc4831afdc/src/controllers/monitoringController.js#L607-L609)).
 It is absent until the first report.
+
+## A drained restart: admission is mirrored, the outcome is the workflow's
+
+"Move traffic away first" sends `strategy: 'drained'`: central manager takes a batch of instances out of the load
+balancer, waits for clients to stop resolving to it, restarts it and puts it back, as a workflow
+(`DRAINED_CLUSTER_RESTART`) that holds the cluster.
+
+- [`drainedRestartRefusal`](drainedRestart.ts) copies what central manager refuses and can be read from the record, so
+  the dialog can say why the choice is off. An instance under maintenance can still read `RUNNING`, so that one comes
+  from its `drainPhase`. What the record doesn't show, such as a host that is out of service, arrives as central
+  manager's own error. `drainedRestartEstimate` copies its wait per batch (6 minutes on GTM, 4 on Route53). **Change
+  these together with central manager.**
+- **Its batch cap is not the version update's.** Both are half of what serves, but only the restart leaves out
+  instances in safe mode. Batches are cut over every live instance, so the estimate counts those too.
+- **`batches.finished` counts batches back in the load balancer.** It leaves out the one being put back, also after a
+  stop, so it never says how many instances restarted.
+- **A resting cluster doesn't say how it went.** It is `RUNNING` after a success and after a stop that left every
+  instance up. One left in another state keeps `restartStrategy: 'drained'`, also after a later repair, so
+  [`ClusterRestartStatus`](../clusters/components/ClusterRestartStatus.tsx) reads the workflow for one that has it and
+  isn't `RUNNING`, and for a restart its card saw running. Every other card mounts no workflow query. "Restart finished"
+  is only for someone who watched that restart, by its id. Both views then read through
+  [`clusterWorkflowOutcomeQueryOptions`](queries/clusterWorkflow.ts), which asks again after a failed read or an answer
+  that it still runs, because the cluster can be let go before every central manager node knows how the workflow ended.
+- **Any ended one has put its running instances back**, an `ABANDONED` one too: central manager's cleanup runs on every
+  outcome, and pauses the workflow rather than end it when it fails. One that failed is a different matter: GTM lists it
+  and tests whether it serves, but Route53 leaves it out until it recovers. So no sentence says that all of them are
+  back.
+- **A later restart replaces it.** Central manager runs Rolling and Parallel as workflows as well, so the cluster's last
+  workflow is then theirs and this one is no longer reported.
+- Rolling stays the recommended choice until the drained one has run on real clusters, and neither promises that no
+  request is lost: a restart always drops the connections open on that instance.
 
 ## Update batch size mirrors central manager's admission cap
 

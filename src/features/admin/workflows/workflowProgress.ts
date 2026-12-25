@@ -158,6 +158,7 @@ const TYPE_LABELS: Record<string, string> = {
 	UPDATE_RECORD_LOCKS: 'Record locks change',
 	SCALE_CLUSTER: 'Cluster update',
 	UPDATE_DOMAINS: 'Domain change',
+	DRAINED_CLUSTER_RESTART: 'Cluster restart',
 };
 
 /** Every cluster the workflow holds: `clusterIds` from its admission, else the single `clusterId` older rows carry. */

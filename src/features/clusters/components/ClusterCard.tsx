@@ -9,11 +9,13 @@ import { isLocalStudio } from '@/config/constants';
 import { useInstanceClient } from '@/config/useInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
 import { describeSyncSummary } from '@/features/cluster/cloneProgress';
+import { isDrainedRestart } from '@/features/cluster/drainedRestart';
 import { getClusterInfo, getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { clusterSignInIds } from '@/features/cluster/terminatedClusterSignIns';
 import { CardLinkAffordance, ClusterCardAction } from '@/features/clusters/components/ClusterCardAction';
 import { ClusterContainerOpModals } from '@/features/clusters/components/ClusterContainerOpModals';
 import { ClusterProgress } from '@/features/clusters/components/ClusterProgress';
+import { ClusterRestartStatus } from '@/features/clusters/components/ClusterRestartStatus';
 import { SafeModeConfirmDialog } from '@/features/clusters/components/SafeModeConfirmDialog';
 import type { ClusterListItem } from '@/features/clusters/lib/clusterListModel';
 import {
@@ -32,7 +34,6 @@ import { useClusterContainerOps } from '@/hooks/useClusterContainerOps';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useContainerOpsPermission, useOrganizationClusterPermissions } from '@/hooks/usePermissions';
-import { ContainerStrategy } from '@/integrations/api/cluster/containerOperation';
 import { clusterIsSelfManaged } from '@/integrations/api/clusterIsSelfManaged';
 import { onInstanceLogoutSubmit } from '@/integrations/api/instance/auth/onInstanceLogoutSubmit';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
@@ -228,8 +229,9 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 	// opens its instances page (where you start them back up); a partial cluster (some instances still
 	// running) opens the cluster overview like a normal cluster.
 	// A managed cluster mid-build or mid-update opens the screen tracking it, for every viewer — Starting-up
-	// explains the 403 central manager gives non-admins until a new cluster's setup is finished.
-	const progressHref = isTerminating
+	// explains the 403 central manager gives non-admins until a new cluster's setup is finished. A delete and a restart
+	// that moves traffic away, which can take over an hour, report on the overview.
+	const progressHref = isTerminating || isDrainedRestart(cluster)
 		? `/${cluster.organizationId}/${cluster.id}`
 		: isSelfManaged
 		? undefined
@@ -502,6 +504,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 					</CardHeader>
 					<CardContent className="mt-auto flex flex-col gap-3 border-t border-border px-5 py-4">
 						<ClusterProgress cluster={cluster} />
+						{view && <ClusterRestartStatus cluster={cluster} />}
 						<div className="flex flex-wrap items-center justify-between gap-3">
 							<div className="min-w-0 flex-1 text-xs">
 								{/* Notices only: the header pill already carries the status, so a healthy cluster says nothing here. */}
@@ -569,7 +572,7 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 			/>
 
 			<ClusterContainerOpModals
-				clusterName={cluster.name}
+				cluster={cluster}
 				isPending={isClusterOpPending}
 				stopOpen={stopConfirmOpen}
 				setStopOpen={setStopConfirmOpen}
@@ -579,9 +582,9 @@ export function ClusterCard({ item: summary }: { item: ClusterListItem }) {
 				}}
 				restartOpen={restartDialogOpen}
 				setRestartOpen={setRestartDialogOpen}
-				onConfirmRestart={(strategy: ContainerStrategy) => {
+				onConfirmRestart={(choice) => {
 					setRestartDialogOpen(false);
-					void runClusterOp('restart', { safeMode: false, strategy });
+					void runClusterOp('restart', { safeMode: false, ...choice });
 				}}
 			/>
 

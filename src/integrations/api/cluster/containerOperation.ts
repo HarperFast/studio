@@ -2,15 +2,19 @@ import { apiClient } from '@/config/apiClient';
 import { ContainerAction } from '@/integrations/api/instance/containerOperation';
 import { useMutation } from '@tanstack/react-query';
 
-export type ContainerStrategy = 'parallel' | 'rolling';
+export type ContainerStrategy = 'parallel' | 'rolling' | 'drained';
+
+/** How to restart a cluster. Only a drained restart takes a batch size; central manager refuses one with the others. */
+export type RestartChoice = { strategy: 'parallel' | 'rolling' } | { strategy: 'drained'; batchSize: number };
 
 export interface ClusterContainerOperationParams {
 	clusterId: string;
 	action: ContainerAction;
 	/** start/restart only. Explicit false exits safe mode. Backend rejects safeMode + rolling. */
 	safeMode?: boolean;
-	/** parallel (all at once) or rolling (one at a time, waiting for each to rejoin). */
+	/** parallel (all at once), rolling (one at a time, waiting for each to rejoin), or drained (restart only: out of the load balancer first). */
 	strategy?: ContainerStrategy;
+	batchSize?: number;
 }
 
 export interface ClusterContainerOperationResponse {
@@ -34,11 +38,12 @@ export interface ClusterContainerOperationResponse {
  * aren't in the CM OpenAPI yet) — same pattern as terminateCluster / the instance op.
  */
 export async function clusterContainerOperation(
-	{ clusterId, action, safeMode, strategy }: ClusterContainerOperationParams,
+	{ clusterId, action, safeMode, strategy, batchSize }: ClusterContainerOperationParams,
 ): Promise<ClusterContainerOperationResponse> {
-	const body: { safeMode?: boolean; strategy?: ContainerStrategy } = {};
+	const body: { safeMode?: boolean; strategy?: ContainerStrategy; batchSize?: number } = {};
 	if (safeMode !== undefined) { body.safeMode = safeMode; }
 	if (strategy !== undefined) { body.strategy = strategy; }
+	if (strategy === 'drained' && batchSize !== undefined) { body.batchSize = batchSize; }
 	const { data } = await apiClient.post(`/Cluster/${clusterId}/container/${action}` as '/Cluster/{id}', body);
 	return data as ClusterContainerOperationResponse;
 }

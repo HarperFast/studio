@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const apiGet = vi.hoisted(() => vi.fn());
 vi.mock('@/config/apiClient', () => ({ apiClient: { get: apiGet } }));
 
-const { latestClusterWorkflowQueryOptions } = await import('./clusterWorkflow');
+const { clusterWorkflowOutcomeQueryOptions, latestClusterWorkflowQueryOptions } = await import('./clusterWorkflow');
 
 type PolledQuery = { state: { data?: unknown; error: unknown } };
 
@@ -44,6 +44,18 @@ describe(latestClusterWorkflowQueryOptions, () => {
 		expect(apiGet).toHaveBeenCalledWith('/Cluster/clu-1/workflow');
 	});
 
+	it('keeps how many batches are finished only when it reads as a count', async () => {
+		const batches = async (value: unknown) => {
+			apiGet.mockResolvedValue({ data: { ...ROW, batches: value } });
+			return (await read() as { batches?: unknown }).batches;
+		};
+		await expect(batches({ total: 3, finished: 1 })).resolves.toEqual({ total: 3, finished: 1 });
+		await expect(batches({ total: 3, finished: 5 })).resolves.toEqual({ total: 3, finished: 3 });
+		for (const unusable of [undefined, null, {}, { total: 0, finished: 0 }, { total: '3', finished: 1 }]) {
+			await expect(batches(unusable)).resolves.toBeUndefined();
+		}
+	});
+
 	it('answers null for a 404 (a cluster without a workflow) and for the 400 of a central manager older than the read', async () => {
 		apiGet.mockRejectedValue(axiosErrorWithStatus(404));
 		await expect(read()).resolves.toBeNull();
@@ -73,6 +85,23 @@ describe(latestClusterWorkflowQueryOptions, () => {
 	it('treats a body without an id or status as no workflow', async () => {
 		apiGet.mockResolvedValue({ data: { id: 'wf-1' } });
 		await expect(read()).resolves.toBeNull();
+	});
+
+	it('asks again after a failed read, or while a node that is behind still says it runs, to say how one ended', () => {
+		const next = (status: string | null, error: unknown = null, heldBy: string | null = null) => {
+			const { refetchInterval } = clusterWorkflowOutcomeQueryOptions('clu-1', heldBy);
+			const query = { state: { data: status && { ...ROW, status }, error } };
+			return (refetchInterval as unknown as (query: unknown) => number | false)(query);
+		};
+		expect(next('RUNNING')).toBe(10_000);
+		expect(next('RUNNING', axiosErrorWithStatus(403))).toBe(false);
+		// An earlier workflow's ending can still be cached when the read of the latest one fails.
+		expect(next('UNDONE', axiosErrorWithStatus(502))).toBe(10_000);
+		expect(next(null, axiosErrorWithStatus(502))).toBe(10_000);
+		for (const ended of ['SUCCEEDED', 'UNDONE', 'ABANDONED', null]) {
+			expect(next(ended)).toBe(false);
+		}
+		expect(next('SUCCEEDED', null, 'wf-1')).toBe(10_000);
 	});
 
 	it('reads again on the next mount, so a released key does not keep an earlier workflow’s ending', async () => {

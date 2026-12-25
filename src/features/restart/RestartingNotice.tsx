@@ -17,10 +17,12 @@ const RESTART_POLL_MS = 5_000;
  * that render this notice don't otherwise poll the cluster at all.
  */
 export function RestartingNotice(
-	{ entityId, clusterId, noun, className }: {
+	{ entityId, clusterId, noun, onlyWhenHeld, className }: {
 		entityId?: string;
 		clusterId?: string;
 		noun: 'cluster' | 'instance';
+		/** For a page whose own notice reports the restart: held requests are all this has to add. */
+		onlyWhenHeld?: boolean;
 		className?: string;
 	},
 ) {
@@ -31,6 +33,7 @@ export function RestartingNotice(
 		return null;
 	}
 	const held = holdsRequests(state, { proxied: !!entityId && connectsThroughProxy(entityId) });
+	if (onlyWhenHeld && !held) { return null; }
 
 	return (
 		<div className={className}>
@@ -40,7 +43,7 @@ export function RestartingNotice(
 				<AlertDescription>
 					{held
 						? `Studio is holding its requests to this ${noun} until it's back online, then refreshes what's shown here.`
-						: 'Instances are restarting one at a time, so the cluster stays available. Brief connection errors are expected and hidden until it finishes.'}
+						: 'Instances are restarting in turn, so the cluster stays available. Brief connection errors are expected and hidden until it finishes.'}
 				</AlertDescription>
 			</Alert>
 		</div>
