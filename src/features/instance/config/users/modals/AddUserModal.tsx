@@ -44,8 +44,8 @@ export function AddUserModal({
 	const instanceParams = useInstanceClientIdParams();
 	const { data: roles, isLoading: isRolesLoading } = useQuery({
 		...getListRolesQueryOptions(instanceParams),
-		// Keep the previous useSuspenseQuery behavior of surfacing fetch errors to the ErrorBoundary.
-		throwOnError: true,
+		// As useSuspenseQuery does: a first read that fails goes to the ErrorBoundary, and a repeat keeps the open form.
+		throwOnError: (_error, query) => query.state.data === undefined,
 	});
 	const form = useForm({
 		resolver: zodResolver(AddUserFormSchema),
