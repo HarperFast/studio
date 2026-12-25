@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { STATUS_SEARCH_DEFAULTS, validateStatusSearch } from './statusSearch';
+import {
+	customRangeOf,
+	STATUS_SEARCH_DEFAULTS,
+	type StatusSearch,
+	validateStatusSearch,
+	withCustomRange,
+	withPreset,
+} from './statusSearch';
 
 describe('validateStatusSearch', () => {
 	it('passes through valid values', () => {
@@ -71,5 +78,70 @@ describe('validateStatusSearch', () => {
 	it('keeps refresh=0 (auto-refresh off) instead of defaulting it', () => {
 		expect(validateStatusSearch({ refresh: 0 }).refresh).toBe(0);
 		expect(validateStatusSearch({ refresh: '0' }).refresh).toBe(0);
+	});
+});
+
+describe('a custom range', () => {
+	const HOUR = 3_600_000;
+	const start = Date.UTC(2026, 11, 22, 14);
+	const end = start + 2 * HOUR;
+
+	it('keeps a valid range and its bounds', () => {
+		const search = validateStatusSearch({ range: 'custom', start, end });
+		expect(search).toEqual({ ...STATUS_SEARCH_DEFAULTS, range: 'custom', start, end });
+		expect(customRangeOf(search)).toEqual({ startTime: start, endTime: end });
+	});
+
+	it('reads bounds given as strings', () => {
+		expect(validateStatusSearch({ range: 'custom', start: String(start), end: String(end) }))
+			.toMatchObject({ range: 'custom', start, end });
+	});
+
+	it.each([
+		['no bounds', {}],
+		['one bound', { start }],
+		['an end before the start', { start: end, end: start }],
+		['no length', { start, end: start }],
+		['more than 30 days', { start, end: start + 30 * 24 * HOUR + 1 }],
+		['bounds that are not numbers', { start: 'tuesday', end: { toString: null } }],
+	])('falls back to the default preset for %s', (_name, bounds) => {
+		expect(validateStatusSearch({ range: 'custom', ...bounds })).toEqual(STATUS_SEARCH_DEFAULTS);
+	});
+
+	it('reads a range that ends in the future the same way whatever the time', () => {
+		const later = Date.now() + 365 * 24 * HOUR;
+		expect(validateStatusSearch({ range: 'custom', start: later, end: later + HOUR }))
+			.toMatchObject({ range: 'custom', start: later, end: later + HOUR });
+	});
+
+	it('drops the bounds when a preset is picked', () => {
+		const search = validateStatusSearch({ range: '7d', start, end });
+		expect(search).not.toHaveProperty('start');
+		expect(search).not.toHaveProperty('end');
+		expect(customRangeOf(search)).toBeNull();
+	});
+
+	it("keeps a bucket only when the range's length offers it", () => {
+		const bucketFor = (bucket: number) => validateStatusSearch({ range: 'custom', start, end, bucket }).bucket;
+		expect(bucketFor(5 * 60_000)).toBe(5 * 60_000);
+		// 1 minute is what a two hour range starts at, and 1 hour would leave it two points.
+		expect(bucketFor(60_000)).toBe(0);
+		expect(bucketFor(HOUR)).toBe(0);
+	});
+
+	it('leaves the tab and both auto-refresh choices alone on the way in and out', () => {
+		const from: StatusSearch = { tab: 'traffic', range: '7d', bucket: 900_000, refresh: 30_000, jobsRefresh: 300_000 };
+		const custom = withCustomRange(from, { startTime: start, endTime: end });
+		expect(custom).toStrictEqual({
+			tab: 'traffic',
+			range: 'custom',
+			start,
+			end,
+			bucket: 0,
+			refresh: 30_000,
+			jobsRefresh: 300_000,
+		});
+		expect(withPreset(custom, '7d', 900_000)).toStrictEqual(from);
+		expect(withPreset(custom, '7d').bucket).toBe(0);
 	});
 });

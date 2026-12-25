@@ -25,6 +25,7 @@ interface Props {
 	bucketMs: number;
 	windowRows: AnalyticsDataPoint[];
 	windowRowsSettled: boolean;
+	windowRowsFailed?: boolean;
 }
 
 function setup(initial: Props) {
@@ -38,10 +39,10 @@ function setup(initial: Props) {
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
-	const hook = renderHook((props: Props) => useNewestRows({ metric: 'table-size', instanceParams, ...props }), {
-		wrapper,
-		initialProps: initial,
-	});
+	const hook = renderHook(
+		(props: Props) => useNewestRows({ metric: 'table-size', instanceParams, windowRowsFailed: false, ...props }),
+		{ wrapper, initialProps: initial },
+	);
 	return { post, client, ...hook };
 }
 
@@ -144,6 +145,27 @@ describe('useNewestRows across a change of resolution', () => {
 		expect(result.current).toMatchObject({ rows: null, isLoading: true });
 		resolve(LATER);
 		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
+	});
+
+	it('loads rather than show a reading from a range on another day', async () => {
+		const { post, result, rerender } = setup(sevenDays);
+		await waitFor(() => expect(result.current.rows).toEqual(NEWEST));
+		const resolve = deferPost(post);
+
+		const weekBefore = { startTime: sevenDays.window.startTime - 7 * 24 * HOUR, endTime: sevenDays.window.startTime };
+		rerender({ ...sevenDays, window: weekBefore });
+		expect(result.current).toMatchObject({ rows: null, isLoading: true });
+
+		resolve(LATER);
+		await waitFor(() => expect(result.current).toMatchObject({ rows: LATER, isLoading: false }));
+	});
+
+	it.each([HOUR, MIN])('leaves the error of a window that failed to load on screen (%i ms buckets)', (bucketMs) => {
+		const { result, rerender } = setup(sevenDays);
+		expect(result.current.isLoading).toBe(true);
+		const dayBefore = { startTime: sevenDays.window.startTime - 24 * HOUR, endTime: sevenDays.window.startTime };
+		rerender({ window: dayBefore, bucketMs, windowRows: [], windowRowsSettled: false, windowRowsFailed: true });
+		expect(result.current).toMatchObject({ rows: null, isLoading: false });
 	});
 
 	it('marks the raw read optional, so its failure neither toasts nor reports', async () => {

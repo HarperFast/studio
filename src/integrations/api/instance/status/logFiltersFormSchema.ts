@@ -1,14 +1,8 @@
+import { toDateTimeLocalValue } from '@/lib/dateTimeLocal';
 import { z } from 'zod';
 
 // A `datetime-local` value with the year pinned to four digits; the input itself accepts up to six.
 const DATETIME_LOCAL_VALUE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/;
-
-function toDateTimeLocalValue(date: Date): string {
-	const pad = (n: number) => String(n).padStart(2, '0');
-	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${
-		pad(date.getMinutes())
-	}:${pad(date.getSeconds())}`;
-}
 
 function endOfDay(now: Date): Date {
 	return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);

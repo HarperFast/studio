@@ -56,9 +56,7 @@ export function formatTooltipTime(timestamp: number): string {
 }
 
 export function formatTimeRange(startTime: number, endTime: number): string {
-	const start = rangeFormatter.format(new Date(startTime));
-	const end = rangeFormatter.format(new Date(endTime));
-	return `${start} – ${end}`;
+	return rangeFormatter.formatRange(startTime, endTime);
 }
 
 export function getTimezoneAbbr(): string {

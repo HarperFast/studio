@@ -6,7 +6,7 @@ import {
 } from '@/integrations/api/instance/status/getAnalytics';
 import { type QueryKey, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import type { AnalyticsDataPoint } from '../types/analytics';
+import type { AnalyticsDataPoint, TimeRange } from '../types/analytics';
 
 export interface UseAnalyticsRecordsArgs {
 	metric: string;
@@ -53,11 +53,16 @@ const RESERVED = new Set(['time', 'node']);
 // each render churned every dependent useMemo on every render.
 const EMPTY: readonly AnalyticsDataPoint[] = Object.freeze([]);
 
-/** How many times wider than the window on screen a new window may be and
- *  still draw the old rows while it loads. Past this the old rows would fill
- *  under half of the new x-axis (1 hour widened to 7 days leaves them in the
- *  last 0.6%), so the panel shows its loading skeleton instead. */
-const MAX_PLACEHOLDER_WIDENING = 2;
+/** How much of a new window the old rows must cover to stay on screen while it
+ *  loads. Below this they would fill under half of the new x-axis (1 hour
+ *  widened to 7 days leaves them in the last 0.6%, and a custom range on
+ *  another day leaves none), so the panel shows its loading skeleton instead. */
+const MIN_PLACEHOLDER_COVERAGE = 0.5;
+
+export function coversEnough(previous: TimeRange, next: TimeRange): boolean {
+	const covered = Math.min(next.endTime, previous.endTime) - Math.max(next.startTime, previous.startTime);
+	return covered >= (next.endTime - next.startTime) * MIN_PLACEHOLDER_COVERAGE;
+}
 
 /** React Query reuses a placeholder for as long as the function passed is the
  *  same one, so each window needs its own. */
@@ -67,10 +72,7 @@ function previousWindowRows(startTime: number, endTime: number) {
 		previousQuery: { queryKey: QueryKey } | undefined,
 	): AnalyticsDataPoint[] | undefined => {
 		const previous = previousQuery ? analyticsKeyWindow(previousQuery.queryKey) : null;
-		if (previous && endTime - startTime > (previous.endTime - previous.startTime) * MAX_PLACEHOLDER_WIDENING) {
-			return undefined;
-		}
-		return previousRows;
+		return !previous || coversEnough(previous, { startTime, endTime }) ? previousRows : undefined;
 	};
 }
 
@@ -84,7 +86,7 @@ function previousWindowRows(startTime: number, endTime: number) {
  *  same range. Auto-refresh works by the caller sliding the window forward
  *  (see `StatusTabsInner`), which produces a new query key and one fresh
  *  fetch per panel; the old series stays on screen while the new window
- *  loads, unless the new window is much wider (`previousWindowRows`). */
+ *  loads, unless it covers little of that window (`previousWindowRows`). */
 export function useAnalyticsRecords({
 	metric,
 	startTime,
