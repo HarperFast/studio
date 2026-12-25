@@ -63,13 +63,10 @@ function CloudOverview({ instanceParams }: { instanceParams: InstanceClientIdCon
 function NodeVersion({ instanceParams }: { instanceParams: InstanceClientIdConfig & InstanceTypeConfig }) {
 	const superUser = useInstanceAuth(instanceParams.entityId).user?.role?.permission?.super_user === true;
 	// The instance's tab bar keeps this loaded; `enabled: false` reads it without sending anything.
-	const { data: registration, isPending: harperVersionPending } = useQuery({
-		...getRegistrationInfoQueryOptions(instanceParams),
-		enabled: false,
-	});
+	const { data: registration } = useQuery({ ...getRegistrationInfoQueryOptions(instanceParams), enabled: false });
 	const { data: reading, isSuccess } = useQuery({
 		...getNodeVersionQueryOptions(instanceParams, registration?.version),
-		enabled: superUser && !harperVersionPending,
+		enabled: superUser && !!registration,
 	});
 
 	// `superUser` first: a disabled query still hands back what a super user cached.

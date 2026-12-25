@@ -67,7 +67,6 @@ async function settled() {
 	await waitFor(() => expect(client.isFetching()).toBe(0));
 }
 
-/** Waits for a stale `get_status` to go out again, which shows that focus and reconnect reached the queries. */
 async function refocusAndReconnect() {
 	await client.invalidateQueries({ queryKey: ['get_status', 'ent-1'], exact: true, refetchType: 'none' });
 	const before = sentFor('get_status').length;
@@ -75,6 +74,7 @@ async function refocusAndReconnect() {
 	act(() => focusManager.setFocused(true));
 	act(() => onlineManager.setOnline(false));
 	act(() => onlineManager.setOnline(true));
+	// Without this, nothing sent could also mean the events never reached the queries.
 	await waitFor(() => expect(sentFor('get_status').length).toBeGreaterThan(before));
 }
 
@@ -200,12 +200,17 @@ describe('Node.js version on Overview', () => {
 		['found no Node.js on its PATH', { system: { ...HOST, node_version: '' } }],
 		['could not read the system', { system: {} }],
 		['answered without the attribute', {}],
+		['answered with nothing', null],
 		['answered with something other than text', { system: { node_version: { major: 26 } } }],
-	])('leaves the row out when Harper %s', async (_reason, answer) => {
+	])('leaves the row out, and asks no more, when Harper %s', async (_reason, answer) => {
 		answers.system_information = () => answer;
-		renderOverview();
+		const first = renderOverview();
 		await settled();
 		expect(screen.queryByText('Node.js version')).toBeNull();
+		first.unmount();
+		renderOverview();
+		await settled();
+		expect(sentFor('system_information')).toHaveLength(1);
 	});
 
 	it('asks once: not on focus, on reconnect or when the tab opens again', async () => {
@@ -220,25 +225,24 @@ describe('Node.js version on Overview', () => {
 		expect(sentFor('system_information')).toHaveLength(1);
 	});
 
-	it("waits for Harper's version, so the read goes out once", async () => {
+	it.each([
+		['has not been read yet', async () => {}],
+		['could not be read', () =>
+			client.prefetchQuery({
+				queryKey: ['registration_info', 'ent-1'],
+				queryFn: () => Promise.reject(refusal(503)),
+				meta: { quietErrors: true },
+			})],
+	])("asks once, when Harper's version is known, if that version %s", async (_state, read) => {
+		vi.spyOn(console, 'debug').mockImplementation(() => {});
 		client.removeQueries({ queryKey: ['registration_info', 'ent-1'] });
+		await read();
 		renderOverview();
 		await settled();
 		expect(sentFor('system_information')).toHaveLength(0);
 		act(() => client.setQueryData(['registration_info', 'ent-1'], { version: '5.4.6' }));
 		await screen.findByText('26.13.0');
 		expect(sentFor('system_information')).toHaveLength(1);
-	});
-
-	it("shows the row when Harper's version cannot be read", async () => {
-		client.removeQueries({ queryKey: ['registration_info', 'ent-1'] });
-		await client.prefetchQuery({
-			queryKey: ['registration_info', 'ent-1'],
-			queryFn: () => Promise.reject(refusal(403)),
-			meta: { quietErrors: true },
-		});
-		renderOverview();
-		expect(await screen.findByText('26.13.0')).toBeTruthy();
 	});
 
 	it('asks again once Harper reports another version', async () => {
