@@ -34,6 +34,7 @@ import { MarkdownBody } from '@/features/instance/extensions/content/MarkdownBod
 import { PagedTable } from '@/features/instance/extensions/content/PagedTable';
 import { ReadError } from '@/features/instance/extensions/content/ReadError';
 import { refreshOptions, rereadTable, tableQueryKey } from '@/features/instance/extensions/content/sectionQueries';
+import { useResolveStudioLink } from '@/features/instance/extensions/content/studioLinks';
 import {
 	EXTENSION_ROW_LIMIT,
 	type ExtensionCount,
@@ -56,6 +57,8 @@ import type {
 	ExtensionRequest,
 	ExtensionSection,
 	FormSection,
+	LinkAction,
+	LinkSection,
 	OperationSource,
 	OperationTableSection,
 	StatsSection,
@@ -70,6 +73,7 @@ import {
 	readRecordList,
 	readStatValue,
 } from '@/features/instance/extensions/operationData';
+import type { StudioLinkTarget } from '@/features/instance/extensions/studioLink';
 import { axisTickFormatter } from '@/features/instance/status/analytics/lib/time';
 import type { LocalRolePermission } from '@/integrations/api/api.patch';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
@@ -79,7 +83,9 @@ import type { ColumnDef, Row } from '@/lib/table';
 import { retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
 import { describeError } from '@/react-query/queryClient';
 import { type Query, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import {
+	ArrowRightIcon,
 	CheckIcon,
 	CircleArrowUpIcon,
 	DownloadIcon,
@@ -91,6 +97,7 @@ import {
 	RefreshCwIcon,
 	ShieldOffIcon,
 	TriangleAlertIcon,
+	UnlinkIcon,
 } from 'lucide-react';
 import {
 	Component,
@@ -218,6 +225,8 @@ function SectionView({ section, ...props }: SectionProps & { section: ExtensionS
 			return <FormView section={section} {...props} />;
 		case 'actions':
 			return <ActionsView section={section} {...props} />;
+		case 'link':
+			return <LinkView section={section} />;
 		case 'unsupported':
 			return <UnsupportedNoticeCard notice={section} subject="section" title={section.title} />;
 	}
@@ -419,14 +428,38 @@ function useWholeTable(
 
 /** A table section's columns, each drawn from its own attribute in its format. */
 function useRecordColumns(columns: ExtensionColumn[]): ColumnDef<ExtensionRecord>[] {
+	const resolveLink = useResolveStudioLink();
 	return useMemo(() =>
-		columns.map((column) => ({
-			id: column.attribute,
-			header: column.label,
-			// Not null, which the table would sort among the values; it puts undefined last.
-			accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)) ?? undefined,
-			cell: ({ row }) => <FormattedCell column={column} value={attributeValue(row.original, column.attribute)} />,
-		})), [columns]);
+		columns.map((column) => {
+			const target = column.link && resolveLink(column.link).target;
+			return {
+				id: column.attribute,
+				header: column.label,
+				// Not null, which the table would sort among the values; it puts undefined last.
+				accessorFn: (record: ExtensionRecord) => primitiveValue(attributeValue(record, column.attribute)) ?? undefined,
+				cell: ({ row }) => (
+					<FormattedCell column={column} value={attributeValue(row.original, column.attribute)} target={target} />
+				),
+			};
+		}), [columns, resolveLink]);
+}
+
+/**
+ * Says that a column's link can't be read, for whoever wrote it: its values are plain text, as they are for a
+ * role that can't open the page.
+ */
+function UnreadLinksBadge({ columns }: { columns: ExtensionColumn[] }) {
+	const link = columns.map((column) => column.link).find((candidate) => candidate?.page === 'unsupported');
+	if (link?.page !== 'unsupported') {
+		return null;
+	}
+	return (
+		<Badge variant="outline" className="gap-1" title={link.reason}>
+			<UnlinkIcon className="size-3" />
+			{link.cause === 'newer-studio' ? 'Links need a newer Studio' : 'Links unavailable'}
+			<span className="sr-only">{link.reason}</span>
+		</Badge>
+	);
 }
 
 /** What a table section shows or edits, so a row carries nothing else (a page cache's rendered HTML, say). */
@@ -666,6 +699,7 @@ function DeclaredTableView({ section, dataSource, permission, access }: SectionP
 	return (
 		<section>
 			<SectionHeading title={section.title} description={section.description}>
+				<UnreadLinksBadge columns={section.columns} />
 				{section.editingUnsupported && (
 					<Badge variant="outline" className="gap-1" title={section.editingUnsupported.reason}>
 						<PencilOffIcon className="size-3" />
@@ -767,6 +801,7 @@ function ReadableOperationTable({ section, dataSource }: SectionProps & { sectio
 	return (
 		<section>
 			<SectionHeading title={section.title} description={section.description}>
+				<UnreadLinksBadge columns={section.columns} />
 				{data?.truncated && (
 					<Badge variant="outline" title="Search and paging cover only the rows shown">
 						First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
@@ -1307,11 +1342,53 @@ function ActionsView({ section, ...props }: SectionProps & { section: ActionsSec
 			<SectionHeading title={section.title} description={section.description} />
 			<div className="flex flex-wrap gap-2">
 				{/* Keyed by place as well, since two actions may share a label. */}
-				{section.actions.map((action, index) => (
-					<ActionButton key={`${index}:${action.label}`} action={action} {...props} />
-				))}
+				{section.actions.map((action, index) =>
+					action.link
+						? <LinkButton key={`${index}:${action.label}`} link={action} />
+						: <ActionButton key={`${index}:${action.label}`} action={action} {...props} />
+				)}
 			</div>
 		</section>
+	);
+}
+
+/** `link`: why to go to one of Studio's own pages, over the button that opens it. */
+function LinkView({ section }: { section: LinkSection }) {
+	return (
+		<section>
+			<SectionHeading title={section.title} description={section.description} />
+			<LinkButton link={section} />
+		</section>
+	);
+}
+
+/** `link`: opens the page, or is disabled over the reason the viewer can't. The arrow sets it apart from an action. */
+function LinkButton({ link: { label, icon, link } }: { link: LinkSection | LinkAction }) {
+	const { target, blocked } = useResolveStudioLink()(link);
+	const content = (
+		<>
+			{icon && <ExtensionIcon name={icon} />}
+			{label}
+			<ArrowRightIcon aria-hidden />
+		</>
+	);
+	return target
+		? (
+			<Button asChild variant="defaultOutline">
+				<Link {...target}>{content}</Link>
+			</Button>
+		)
+		: <BlockedButton reason={blocked}>{content}</BlockedButton>;
+}
+
+/** A disabled button shows no tooltip, so why it is disabled is written under it. */
+function BlockedButton({ reason, children }: { reason: string; children: ReactNode }) {
+	const noteId = useId();
+	return (
+		<div className="grid gap-1 justify-items-start">
+			<Button variant="defaultOutline" disabled aria-describedby={noteId}>{children}</Button>
+			<p id={noteId} className="text-xs text-muted-foreground max-w-60 break-words">{reason}</p>
+		</div>
 	);
 }
 
@@ -1774,6 +1851,9 @@ function ResultTable({ columns, rows }: { columns: ExtensionColumn[]; rows: Exte
 	const tableColumns = useRecordColumns(columns);
 	return (
 		<div className="grid gap-1 min-w-0">
+			<div className="justify-self-start empty:hidden">
+				<UnreadLinksBadge columns={columns} />
+			</div>
 			{rows.truncated && (
 				<Badge variant="outline" className="justify-self-start">
 					First {EXTENSION_ROW_LIMIT.toLocaleString()} rows
@@ -1818,7 +1898,12 @@ const BADGE_VARIANTS: Record<string, 'success' | 'warning' | 'destructive' | 'se
 	purged: 'destructive',
 };
 
-function FormattedCell({ column, value }: { column: ExtensionColumn; value: unknown }) {
+function FormattedCell({ column, value, target }: {
+	column: ExtensionColumn;
+	value: unknown;
+	/** Where a `link` column's values lead; without one they are plain text. */
+	target: StudioLinkTarget | undefined;
+}) {
 	if (value === undefined || value === null || value === '') {
 		return <span className="text-muted-foreground">—</span>;
 	}
@@ -1847,6 +1932,19 @@ function FormattedCell({ column, value }: { column: ExtensionColumn; value: unkn
 			const date = typeof value === 'number' || typeof value === 'string' ? new Date(value) : undefined;
 			return date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : text;
 		}
+		case 'link':
+			return target
+				? (
+					<Link
+						{...target}
+						className="underline underline-offset-2 hover:no-underline"
+						// The row opens its editor on a click, and would do so on the way out.
+						onClick={(event) => event.stopPropagation()}
+					>
+						{text}
+					</Link>
+				)
+				: text;
 		default:
 			return text;
 	}

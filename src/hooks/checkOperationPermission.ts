@@ -142,6 +142,15 @@ export function checkSuperUserOperationAllowed(
 		|| (getOperationsAllowlist(permission) !== undefined && checkAnyOperationAllowed(permission, [operation]));
 }
 
+/**
+ * Whether a role may open the pages Studio keeps for super users, such as Roles and Secrets. Not gated on
+ * `operations`: before 5.3 verifyPerms clears a super_user ahead of the allowlist, and from 5.3.0-alpha.1,
+ * where the list runs first, validateNoSUPerms refuses to store one on a super_user.
+ */
+export function checkInstanceManageAllowed(permission: LocalRolePermission | undefined): boolean {
+	return permission?.super_user === true;
+}
+
 export function checkTableActionAllowed(
 	permission: LocalRolePermission | undefined,
 	action: LocalRolePermissionAction | LocalRoleAttributePermissionAction,

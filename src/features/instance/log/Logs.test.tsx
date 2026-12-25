@@ -1,9 +1,17 @@
 /** @vitest-environment jsdom */
 import { LogContextLimitError, ReadLogItem } from '@/integrations/api/instance/status/getReadLog';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	RouterProvider,
+} from '@tanstack/react-router';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UseInstanceLogsParams } from './hooks/useInstanceLogs';
-import { LogsExplorer } from './index';
+import { Logs, LogsExplorer } from './index';
+import { parseLogTarget, validateLogSearch } from './logView';
 import { buildLogLink } from './test/logLinks';
 
 const state = vi.hoisted(() => ({
@@ -34,6 +42,9 @@ vi.mock(
 		useQuery: () => ({ data: { version: state.version } }),
 	}),
 );
+vi.mock('@/config/useInstanceClient', () => ({
+	useInstanceClientIdParams: () => ({ entityId: 'cluster-a', entityType: 'cluster', instanceClient: {} }),
+}));
 const log = (message: string, node = 'node-a', second = 1): ReadLogItem => ({
 	level: 'error',
 	timestamp: `2026-11-19T21:00:0${second}.123Z`,
@@ -379,6 +390,76 @@ it('preserves modified arrow keys and native search/menu keyboard behavior', () 
 	fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), { button: 0, ctrlKey: false });
 	fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
 	expect(screen.getByLabelText('Full log message').textContent).toBe('first error');
+});
+
+describe('opened for one application', () => {
+	const note = () => screen.queryByRole('note');
+	const searchBox = () => screen.getByRole('searchbox', { name: 'Search logs' }) as HTMLInputElement;
+	const search = (text: string) => {
+		fireEvent.change(searchBox(), { target: { value: text } });
+		fireEvent.submit(searchBox().closest('form')!);
+	};
+
+	it('searches for its name, however long ago, and says what that finds and misses', () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		expect(state.args.logFilters).toMatchObject({ filter: 'shop-admin', limit: '1000', relative_minutes: undefined });
+		expect(state.args.contextTimestamp).toBeUndefined();
+		expect(searchBox().value).toBe('shop-admin');
+		expect((screen.getByLabelText('Time range') as HTMLSelectElement).value).toBe('latest');
+		expect(note()!.textContent).toContain('Showing lines that contain “shop-admin”.');
+		expect(note()!.textContent).toContain("Lines from the global logger don't have it");
+	});
+
+	it('says only the newest part is searched, but not once a custom range reads the whole log', async () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		fireEvent.change(screen.getByLabelText('Time range'), { target: { value: '60' } });
+		await waitFor(() => expect(state.args.logFilters.relative_minutes).toBe('60'));
+		expect(note()!.textContent).toContain('Only the newest part of the log is searched');
+		fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		fireEvent.change(screen.getByLabelText('Start date (local time)'), { target: { value: '2026-11-18T00:00' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+		await waitFor(() => expect(state.args.logFilters.from).toBe('2026-11-18T00:00'));
+		expect(note()!.textContent).not.toContain('Only the newest part');
+	});
+
+	it('says so only while that is what it is showing', async () => {
+		render(<LogsExplorer params={params} application="shop-admin" />);
+		search('');
+		await waitFor(() => expect(state.args.logFilters.filter).toBe(''));
+		expect(note()).toBeNull();
+		search('shop-admin');
+		await waitFor(() => expect(note()).toBeTruthy());
+	});
+
+	it('opens the ordinary view, with no note, without one', () => {
+		render(<LogsExplorer params={params} />);
+		expect(state.args.logFilters).toMatchObject({ filter: '', limit: '100', relative_minutes: '15' });
+		expect(note()).toBeNull();
+	});
+
+	it('starts over for the next link, and gives way to a bookmark', async () => {
+		const root = createRootRoute();
+		const router = createRouter({
+			routeTree: root.addChildren([
+				createRoute({ getParentRoute: () => root, path: 'logs', validateSearch: validateLogSearch, component: Logs }),
+			]),
+			history: createMemoryHistory({ initialEntries: ['/logs?application=shop-admin'] }),
+		});
+		render(<RouterProvider router={router as never} />);
+		await waitFor(() => expect(state.args.logFilters.filter).toBe('shop-admin'));
+		search('typed');
+		await waitFor(() => expect(state.args.logFilters.filter).toBe('typed'));
+
+		await act(() => router.navigate({ to: '/logs', search: { application: 'billing' } } as never));
+		expect(state.args.logFilters.filter).toBe('billing');
+
+		const bookmark = buildLogLink('https://studio.example/#/logs', state.logs[0], 'hdb.log');
+		const log = parseLogTarget(new URLSearchParams(new URL(bookmark).hash.split('?')[1]).get('log'));
+		await act(() => router.navigate({ to: '/logs', search: { application: 'billing', log } } as never));
+		expect(state.args.logFilters.filter).toBe('');
+		expect(state.args.contextTimestamp).toBe(state.logs[0].timestamp);
+		expect(note()).toBeNull();
+	});
 });
 
 it('changes the time range without submitting or discarding pending search text', async () => {

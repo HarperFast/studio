@@ -117,6 +117,7 @@ export interface ExtensionTableGrant {
  * - `markdown`: a text section written in Markdown (`type: markdown`).
  * - `code`: a block of code with a copy button (`type: code`), written in the manifest or read from an operation.
  * - `action-io`: an action's `inputs`, filled in before it is sent, and its `result`, shown after.
+ * - `link`: a link to one of Studio's own pages, as a section (`type: link`), an action or a column's format.
  */
 export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>([
 	'operation-data',
@@ -124,6 +125,7 @@ export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set<string>([
 	'markdown',
 	'code',
 	'action-io',
+	'link',
 ]);
 
 /**
@@ -166,6 +168,7 @@ export type ExtensionSection =
 	| ChartSection
 	| FormSection
 	| ActionsSection
+	| LinkSection
 	| UnsupportedSection;
 
 interface RequiresCapabilities {
@@ -394,11 +397,55 @@ export interface FormSection extends RequiresCapabilities {
 	fields: ExtensionField[];
 }
 
+/**
+ * `link`: one of Studio's own pages, on the instance or cluster the component page is on. It names a page,
+ * never an address, so a component can't send anyone out of Studio, and a route can change without breaking
+ * it. A viewer whose role can't open the page gets a disabled button saying so, or in a table plain text.
+ * - `databases`: a table, a database's overview, or with neither the whole Databases page. Studio opens the
+ *   first database in place of one that doesn't exist, and the database's overview in place of a table.
+ * - `logs`: the log lines that contain the name of the application the page belongs to. That is a text
+ *   search, and by default Harper names the application only on lines written with the `logger` imported
+ *   from `harper` or a plugin's `scope.logger`. The global `logger` doesn't add it, and `console.log` isn't
+ *   kept in the log at all.
+ * - `roles` and `secrets`: those Config pages, which only super users can open.
+ *
+ * Keys Studio doesn't know are ignored. `unsupported` is parser-produced, for a link it can't read.
+ */
+export type StudioLink =
+	| { page: 'databases'; database?: string; table?: string }
+	| { page: 'logs' }
+	| { page: 'roles' }
+	| { page: 'secrets' }
+	| ({ page: 'unsupported' } & UnsupportedNotice);
+
+/** `link`: a button that opens one of Studio's own pages, under a title and description saying why to go there. */
+export interface LinkSection extends RequiresCapabilities {
+	type: 'link';
+	title?: string;
+	description?: string;
+	label: string;
+	icon?: IconName | (string & {});
+	link: Exclude<StudioLink, { page: 'unsupported' }>;
+}
+
 export interface ActionsSection extends RequiresCapabilities {
 	type: 'actions';
 	title?: string;
 	description?: string;
-	actions: ExtensionAction[];
+	actions: (ExtensionAction | LinkAction)[];
+}
+
+/**
+ * `link`: an action that opens one of Studio's own pages in place of sending a request; one with both is
+ * refused. List the capability on the section or the content: a Studio without it leaves out an action that
+ * has no request before it reads the action's own `requires`. Keys that shape a request (`confirm`,
+ * `inputs`, `result`, `variant`, `successMessage`) mean nothing here and are ignored.
+ */
+export interface LinkAction extends RequiresCapabilities {
+	label: string;
+	icon?: IconName | (string & {});
+	link: StudioLink;
+	request?: undefined;
 }
 
 /** Keys Studio doesn't know are ignored, so an optional key added later doesn't remove the action. */
@@ -412,6 +459,8 @@ export interface ExtensionAction extends RequiresCapabilities {
 	 */
 	confirm?: string;
 	request: ExtensionRequest;
+	/** Never set here: an action with a `link` is a {@link LinkAction}. */
+	link?: undefined;
 	successMessage?: string;
 	/**
 	 * `action-io`: filled in a dialog, beside the request they make, before it is sent. Each is a form
@@ -460,7 +509,12 @@ export interface ExtensionColumn {
 	attribute: string;
 	label: string;
 	/** A format this Studio doesn't know draws as plain text; a column only displays, so that's safe. */
-	format?: 'text' | 'code' | 'badge' | 'boolean' | 'number' | 'datetime';
+	format?: 'text' | 'code' | 'badge' | 'boolean' | 'number' | 'datetime' | 'link';
+	/**
+	 * `link`: with `format: link`, the page every value in the column opens, the same one on each row. One
+	 * Studio can't read leaves plain text and a note above the table.
+	 */
+	link?: StudioLink;
 }
 
 export interface ExtensionField {

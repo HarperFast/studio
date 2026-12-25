@@ -332,6 +332,25 @@ const clientInsights: StudioExtensionManifest = {
 					],
 				},
 				{
+					type: 'link',
+					requires: ['link'],
+					title: 'Load by the hour',
+					description: 'The rows behind the peak load chart, as the component stores them.',
+					label: 'Open the Load table',
+					icon: 'table',
+					link: { page: 'databases', database: 'insights', table: 'Load' },
+				},
+				{
+					type: 'actions',
+					requires: ['link'],
+					title: 'When something looks wrong',
+					actions: [
+						{ label: 'View logs', icon: 'scroll-text', link: { page: 'logs' } },
+						{ label: 'Let a role see this page', icon: 'handshake', link: { page: 'roles' } },
+						{ label: 'Change the reporting key', icon: 'lock', link: { page: 'secrets' } },
+					],
+				},
+				{
 					type: 'actions',
 					title: 'Tools',
 					description: 'Look closer at a build or a field.',

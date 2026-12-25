@@ -1,4 +1,5 @@
 import {
+	type ExtensionAction,
 	type ExtensionContent,
 	type ExtensionSection,
 	MAX_ACTION_INPUTS,
@@ -10,7 +11,9 @@ import {
 	type ResolvedExtensionPage,
 	type StatsSection,
 	STUDIO_CAPABILITIES,
+	type StudioLink,
 	type TableSection,
+	type UnsupportedNotice,
 } from '@/features/instance/extensions/manifest';
 import { parseStudioConfiguration } from '@/features/instance/extensions/parseStudioConfiguration';
 import { DEMO_EXTENSIONS } from '@/features/instance/extensions/prototype/demoExtensions';
@@ -548,7 +551,7 @@ describe('actions', () => {
 		if (section.type !== 'actions') {
 			throw new Error(`expected actions, got ${section.type}`);
 		}
-		return section.actions;
+		return section.actions as ExtensionAction[];
 	};
 
 	it('keeps only action requests that are operations', () => {
@@ -603,6 +606,138 @@ describe('actions', () => {
 		expect(unreadable.confirm).toEqual(expect.any(String));
 		expect(absent.confirm).toBeUndefined();
 		expect(written.confirm).toBe('Flush the cache?');
+	});
+});
+
+describe('link', () => {
+	const linkSection = (overrides: Record<string, unknown> = {}) => ({
+		type: 'link',
+		title: 'Raw data',
+		label: 'Open the Rule table',
+		link: { page: 'databases', database: 'redirects', table: 'Rule' },
+		...overrides,
+	});
+	const actionLink = (action: Record<string, unknown>) => {
+		const section = parseSection({ type: 'actions', actions: [{ label: 'Open', ...action }] });
+		return section.type === 'actions' ? section.actions[0] : section;
+	};
+	const columnOf = (column: Record<string, unknown>) => {
+		const section = parseSection(table({ columns: [{ attribute: 'owner', label: 'Owner', ...column }] }));
+		return section.type === 'table' ? section.columns[0] : section;
+	};
+
+	it('is a capability this Studio has, and a section requiring it is a placeholder on one without it', () => {
+		const [drawn] = parseSections([linkSection({ requires: ['link'] })]);
+		expect(drawn).toMatchObject({ type: 'link', label: 'Open the Rule table' });
+		const older = new Set([...STUDIO_CAPABILITIES].filter((name) => name !== 'link'));
+		expect(parseSections([linkSection({ requires: ['link'] })], older)).toEqual([{
+			type: 'unsupported',
+			title: 'Raw data',
+			cause: 'newer-studio',
+			reason: 'It requires "link", which this version of Studio doesn\'t have.',
+		}]);
+	});
+
+	it.each<[unknown, StudioLink]>([
+		[{ page: 'databases' }, { page: 'databases' }],
+		[{ page: 'databases', database: 'a/b' }, { page: 'databases', database: 'a/b' }],
+		[{ page: 'databases', database: 'shop', table: '100% #1?' }, {
+			page: 'databases',
+			database: 'shop',
+			table: '100% #1?',
+		}],
+		[{ page: 'logs' }, { page: 'logs' }],
+		[{ page: 'roles' }, { page: 'roles' }],
+		[{ page: 'secrets' }, { page: 'secrets' }],
+		// Kept working when a newer Studio reads more from it.
+		[{ page: 'logs', level: 'error', url: 'https://example.com' }, { page: 'logs' }],
+		[{ page: 'secrets', missing: ['API_KEY'] }, { page: 'secrets' }],
+	])('reads %o in a section, an action and a column', (link, parsed) => {
+		expect(parseSection(linkSection({ link }))).toMatchObject({ type: 'link', link: parsed });
+		expect(parseSection(linkSection({ link }))).toHaveProperty('link', parsed);
+		expect(actionLink({ link })).toEqual({ label: 'Open', icon: undefined, link: parsed });
+		expect(columnOf({ format: 'link', link })).toEqual({
+			attribute: 'owner',
+			label: 'Owner',
+			format: 'link',
+			link: parsed,
+		});
+	});
+
+	const NO_PAGE = "Its link isn't a map naming one of Studio's pages.";
+	const BAD_NAME = "Its link has a database or table name Studio can't read.";
+	it.each<[unknown, UnsupportedNotice['cause'], string]>([
+		[undefined, 'unreadable', NO_PAGE],
+		[null, 'unreadable', NO_PAGE],
+		['logs', 'unreadable', NO_PAGE],
+		['https://example.com', 'unreadable', NO_PAGE],
+		[['logs'], 'unreadable', NO_PAGE],
+		[{}, 'unreadable', "Its link doesn't name a page."],
+		[{ url: 'https://example.com' }, 'unreadable', "Its link doesn't name a page."],
+		[{ page: 'https://example.com' }, 'unreadable', "Its link's page can't be read."],
+		[{ page: 'javascript:alert(1)' }, 'unreadable', "Its link's page can't be read."],
+		[{ page: '../config/users' }, 'unreadable', "Its link's page can't be read."],
+		[{ page: ['logs'] }, 'unreadable', "Its link's page can't be read."],
+		[{ page: 'billing' }, 'newer-studio', 'Its link\'s page "billing" isn\'t one this version of Studio knows.'],
+		[
+			{ page: 'constructor' },
+			'newer-studio',
+			'Its link\'s page "constructor" isn\'t one this version of Studio knows.',
+		],
+		[{ page: 'databases', table: 'Rule' }, 'unreadable', "Its link names a table but not the table's database."],
+		[{ page: 'databases', database: 42 }, 'unreadable', BAD_NAME],
+		[{ page: 'databases', database: null }, 'unreadable', BAD_NAME],
+		[{ page: 'databases', database: '' }, 'unreadable', BAD_NAME],
+		[{ page: 'databases', database: '..', table: 'Rule' }, 'unreadable', BAD_NAME],
+		[{ page: 'databases', database: 'shop', table: '.' }, 'unreadable', BAD_NAME],
+		[{ page: 'databases', database: 'shop', table: { name: 'Rule' } }, 'unreadable', BAD_NAME],
+		[{ page: 'databases', database: 'shop', table: 'x'.repeat(251) }, 'unreadable', BAD_NAME],
+	])('says why it cannot read %o, in place of the link', (link, cause, reason) => {
+		expect(parseSection(linkSection({ link }))).toEqual({ type: 'unsupported', title: 'Raw data', cause, reason });
+		if (link !== undefined) {
+			expect(actionLink({ link })).toMatchObject({ label: 'Open', link: { page: 'unsupported', cause, reason } });
+		}
+		expect(columnOf({ format: 'link', link })).toMatchObject({
+			attribute: 'owner',
+			link: { page: 'unsupported', cause, reason },
+		});
+	});
+
+	it('needs a label for its button', () => {
+		expect(parseSection(linkSection({ label: undefined }))).toMatchObject({
+			type: 'unsupported',
+			reason: 'It has no label.',
+		});
+	});
+
+	it('refuses an action with both a request and a link, since an older Studio would send the request', () => {
+		const action = { request: { operation: 'purge' }, link: { page: 'logs' } };
+		const refused = actionLink(action);
+		expect(refused).toMatchObject({
+			link: {
+				page: 'unsupported',
+				cause: 'unreadable',
+				reason: 'It has both a request and a link, and can have only one.',
+			},
+		});
+		expect(refused).not.toHaveProperty('request');
+		// A link that can't be read doesn't leave the request to run in its place.
+		expect(actionLink({ ...action, link: 'logs' })).not.toHaveProperty('request');
+		expect(actionLink({ ...action, link: null })).not.toHaveProperty('request');
+	});
+
+	it('says what this Studio lacks before what an action links to', () => {
+		expect(actionLink({ link: 'logs', requires: ['link', 'streams'] })).toMatchObject({
+			link: { page: 'unsupported', cause: 'newer-studio', reason: expect.stringContaining('"streams"') },
+		});
+	});
+
+	it('gives a column a link only with the format that draws one', () => {
+		expect(columnOf({ format: 'code', link: { page: 'roles' } })).toEqual({
+			attribute: 'owner',
+			label: 'Owner',
+			format: 'code',
+		});
 	});
 });
 
@@ -1061,7 +1196,7 @@ describe('action-io', () => {
 		if (section.type !== 'actions') {
 			throw new Error(`expected actions, got ${section.type}`);
 		}
-		return section.actions[0];
+		return section.actions[0] as ExtensionAction;
 	};
 	const purge = {
 		requires: ['action-io'],

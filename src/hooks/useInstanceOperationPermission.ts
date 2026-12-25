@@ -4,15 +4,19 @@ import { useInstanceAuth } from '@/hooks/useAuth';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { useQuery } from '@tanstack/react-query';
 
-function useCheckInstanceOperation(): (operation: string) => boolean | undefined {
-	const instanceParams = useInstanceClientIdParams();
-	const { user } = useInstanceAuth(instanceParams.entityId);
-	const registrationInfo = useQuery(getRegistrationInfoQueryOptions(instanceParams));
-	const version = registrationInfo.data
+/** The instance's version as {@link checkInstanceOperationAllowed} takes it: `undefined` while loading, `null` if unread. */
+export function useInstanceOperationVersion(): string | null | undefined {
+	const registrationInfo = useQuery(getRegistrationInfoQueryOptions(useInstanceClientIdParams()));
+	return registrationInfo.data
 		? registrationInfo.data.version || null
 		: registrationInfo.isError
 		? null
 		: undefined;
+}
+
+function useCheckInstanceOperation(): (operation: string) => boolean | undefined {
+	const { user } = useInstanceAuth(useInstanceClientIdParams().entityId);
+	const version = useInstanceOperationVersion();
 	return (operation) => checkInstanceOperationAllowed(user?.role?.permission, operation, version);
 }
 

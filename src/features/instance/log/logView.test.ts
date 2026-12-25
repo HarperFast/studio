@@ -1,7 +1,8 @@
-import { ReadLogItem } from '@/integrations/api/instance/status/getReadLog';
+import { buildReadLogBody, ReadLogItem } from '@/integrations/api/instance/status/getReadLog';
 import { describe, expect, it } from 'vitest';
 import { logKey, mergeReadLogs } from './hooks/mergeReadLogs';
 import {
+	applicationFilters,
 	DEFAULT_LOG_FILTERS,
 	localDateTime,
 	logFingerprint,
@@ -153,6 +154,32 @@ describe('logs view contracts', () => {
 			expect(parseLogTarget(value)).toBeUndefined();
 			expect(validateLogSearch({ log: value })).toEqual({});
 		}
+	});
+	it('takes the name of any application Studio has a page of, alone or beside a bookmark, and nothing else', () => {
+		const log = { timestamp: '2026-11-19T21:45:00.123Z', node: '', thread: '', fingerprint: 'a', source: 'hdb.log' };
+		for (const application of ['shop-admin', 'shop_admin.v2', '@shop/admin', 'a'.repeat(128)]) {
+			expect(validateLogSearch({ application })).toStrictEqual({ application });
+			expect(validateLogSearch({ application, log })).toStrictEqual({ application, log });
+		}
+		for (const application of ['', 'a'.repeat(129), 'shop admin', 'shop"admin', 'Bearer: x', 42, null, ['shop'], {}]) {
+			expect(validateLogSearch({ application })).toStrictEqual({});
+		}
+	});
+	it("reads far enough back for an application's lines on an instance that logs a lot", () => {
+		expect(applicationFilters('shop-admin')).toMatchObject({
+			filter: 'shop-admin',
+			limit: '1000',
+			log_name: 'hdb.log',
+			level: 'undefined',
+			from: '',
+			until: '',
+		});
+		// With a start or an end, Harper reads from the beginning of the file instead of its newest part.
+		expect(buildReadLogBody(applicationFilters('shop-admin'), true)).toMatchObject({
+			from: undefined,
+			until: undefined,
+			order: 'desc',
+		});
 	});
 	it('uses unambiguous shared row identity and the same duplicate rule before and after streaming', () => {
 		const a = { ...log, node: 'a|b', thread: 'c' };

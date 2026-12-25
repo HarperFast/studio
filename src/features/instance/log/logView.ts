@@ -13,6 +13,16 @@ export const DEFAULT_LOG_FILTERS: LogFilters = {
 	filter: '',
 };
 
+/**
+ * A link's view of one application: whatever Harper logged that contains its name, however long ago. A limit
+ * of 1,000, `read_log`'s own default, because Harper reads only the last `(limit + 5) * 200` bytes of the log
+ * for the newest lines (harper `utility/logging/readLog.ts`): at the page's usual 100 that is 21 KB, which a
+ * busy instance fills without the application writing a line.
+ */
+export function applicationFilters(application: string): LogFilters {
+	return { ...withTimeRange(DEFAULT_LOG_FILTERS, 'latest'), limit: '1000', filter: application };
+}
+
 export function localDateTime(date: Date): string {
 	const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
 	return local.toISOString().slice(0, 23);
@@ -75,9 +85,24 @@ export function parseLogTarget(value: unknown): LogTarget | undefined {
 	return targetSchema.safeParse(value).data;
 }
 
-export function validateLogSearch(search: Record<string, unknown>): { log?: LogTarget } {
+export interface LogSearch {
+	/** A bookmarked entry, which wins over `application`. */
+	log?: LogTarget;
+	/** Opens the page searching for this application's name. */
+	application?: string;
+}
+
+/** A name as `get_studio_configuration` gives a component's, so any page's application is one. */
+const APPLICATION_NAME = /^[\w@./-]{1,128}$/;
+
+export function parseLogApplication(value: unknown): string | undefined {
+	return typeof value === 'string' && APPLICATION_NAME.test(value) ? value : undefined;
+}
+
+export function validateLogSearch(search: Record<string, unknown>): LogSearch {
 	const log = parseLogTarget(search.log);
-	return log ? { log } : {};
+	const application = parseLogApplication(search.application);
+	return { ...(log ? { log } : {}), ...(application ? { application } : {}) };
 }
 
 export function logMatchesTarget(log: ReadLogItem, target: LogTarget): boolean {

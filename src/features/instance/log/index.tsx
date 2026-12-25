@@ -26,10 +26,12 @@ import { useInstanceLogs } from './hooks/useInstanceLogs';
 import { useLogViewport } from './hooks/useLogViewport';
 import { LogsDataTable } from './LogsDataTable';
 import {
+	applicationFilters,
 	DEFAULT_LOG_FILTERS,
 	localDateTime,
 	LogFilters,
 	logMatchesTarget,
+	parseLogApplication,
 	parseLogTarget,
 	surroundingFilters,
 	TimeRange,
@@ -85,19 +87,34 @@ function Facet({ label, field, logs, value, onChange }: {
 export function Logs() {
 	const params = useInstanceClientIdParams();
 	const target = useSearch({ strict: false, select: search => parseLogTarget(search.log) });
+	const application = useSearch({ strict: false, select: search => parseLogApplication(search.application) });
 	const search = target ? new URLSearchParams({ log: JSON.stringify(target) }).toString() : '';
-	return <LogsExplorer key={`${params.entityId}:${search}`} params={params} search={search} />;
+	return (
+		<LogsExplorer
+			key={JSON.stringify([params.entityId, search, application])}
+			params={params}
+			search={search}
+			application={application}
+		/>
+	);
 }
 
-export function LogsExplorer({ params, search = '' }: { params: InstanceParams; search?: string }) {
+export function LogsExplorer({ params, search = '', application }: {
+	params: InstanceParams;
+	search?: string;
+	/** The application a link opened the page for; a bookmark in `search` wins over it. */
+	application?: string;
+}) {
 	const [target, setTarget] = useState(() => parseLogTarget(new URLSearchParams(search).get('log')));
 	const [initialFilters] = useState(() =>
 		target
 			? surroundingFilters({ ...DEFAULT_LOG_FILTERS, log_name: target.source }, target.timestamp)
+			: application
+			? applicationFilters(application)
 			: withTimeRange(DEFAULT_LOG_FILTERS, '15')
 	);
 	const [logFilters, setLogFilters] = useState(initialFilters);
-	const [range, setRange] = useState<TimeRange>(target ? 'custom' : '15');
+	const [range, setRange] = useState<TimeRange>(target ? 'custom' : application ? 'latest' : '15');
 	const [isLive, setIsLive] = useState(false);
 	const [isReversed, setIsReversed] = useLocalStorage<boolean>(LocalStorageKeys.LogsOrderReversed, false);
 	const [isFiltersOpen, setIsFiltersOpen] = useState(false);
@@ -334,6 +351,17 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 					{targetMatches.length > 1
 						? 'Multiple logs match this link. Expand an entry to inspect it.'
 						: 'The linked log was not found in this loaded window. It may have expired or been excluded by the result limit.'}
+				</p>
+			)}
+			{application && logFilters.filter === application && (
+				<p role="note" className="max-w-4xl text-sm text-muted-foreground">
+					Showing lines that contain “{application}”. Harper adds the application's name to lines written with the{' '}
+					<code>logger</code> imported from <code>harper</code> or a plugin's{' '}
+					<code>scope.logger</code>. Lines from the global <code>logger</code>{' '}
+					don't have it, so clear the search to find those. <code>console.log</code> writes here only when Harper's{' '}
+					<code>logging.console</code> setting is on.
+					{!logFilters.from && !logFilters.until
+						&& ' Only the newest part of the log is searched: choose “Custom range” to look further back.'}
 				</p>
 			)}
 			<div className="flex flex-col gap-3 md:flex-row">
