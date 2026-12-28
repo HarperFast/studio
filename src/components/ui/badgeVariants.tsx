@@ -5,7 +5,8 @@ export const badgeVariants = cva(
 	{
 		variants: {
 			variant: {
-				default: 'border-primary bg-primary/40 text-primary-foreground [a&]:hover:bg-primary/90',
+				default:
+					'border-primary bg-primary/40 text-foreground [a&]:hover:bg-primary/90 [a&]:hover:text-primary-foreground',
 				secondary: 'border-secondary bg-secondary/40 text-secondary-foreground [a&]:hover:bg-secondary/90',
 				warning: 'border-yellow bg-yellow/40 text-foreground [a&]:hover:bg-yellow/90',
 				success: 'border-green bg-green/40 text-foreground [a&]:hover:bg-green/90',

@@ -27,12 +27,17 @@ import { useMemo, useState } from 'react';
 
 const summaryTiles = [
 	{ category: 'all', label: 'Total clusters', Icon: Layers, color: 'text-primary dark:text-violet-300 bg-primary/10' },
-	{ category: 'running', label: 'Running', Icon: CircleCheck, color: 'text-emerald-700 dark:text-green bg-green/10' },
+	{
+		category: 'running',
+		label: 'Running',
+		Icon: CircleCheck,
+		color: 'text-emerald-800 dark:text-emerald-300 bg-green/10',
+	},
 	{
 		category: 'attention',
 		label: 'Needs attention',
 		Icon: TriangleAlert,
-		color: 'text-amber-700 dark:text-yellow bg-yellow/10',
+		color: 'text-amber-800 dark:text-yellow bg-yellow/10',
 	},
 	{ category: 'failed', label: 'Failures', Icon: CircleAlert, color: 'text-destructive bg-destructive/10' },
 ] as const;

@@ -2,19 +2,18 @@ import { httpStatusColorClass } from '@/features/instance/apis/explorer/StatusBa
 import { describe, expect, it } from 'vitest';
 
 describe('httpStatusColorClass', () => {
-	it('maps each HTTP status class to its tint, at the boundaries', () => {
-		expect(httpStatusColorClass(200)).toContain('text-green');
-		expect(httpStatusColorClass(299)).toContain('text-green');
-		expect(httpStatusColorClass(300)).toContain('text-blue');
-		expect(httpStatusColorClass(399)).toContain('text-blue');
-		expect(httpStatusColorClass(400)).toContain('bg-yellow/10');
-		expect(httpStatusColorClass(499)).toContain('bg-yellow/10');
-		expect(httpStatusColorClass(500)).toContain('text-red');
-	});
-
-	it('treats a 0 / non-finite "no response" as red', () => {
-		expect(httpStatusColorClass(0)).toContain('text-red');
-		expect(httpStatusColorClass(Number.NaN)).toContain('text-red');
+	it.each([
+		[200, 'bg-green/10', 'text-emerald-800', 'dark:text-emerald-300'],
+		[299, 'bg-green/10', 'text-emerald-800', 'dark:text-emerald-300'],
+		[300, 'bg-blue/10', 'text-blue-800', 'dark:text-blue-200'],
+		[399, 'bg-blue/10', 'text-blue-800', 'dark:text-blue-200'],
+		[400, 'bg-yellow/10', 'text-amber-800', 'dark:text-yellow'],
+		[499, 'bg-yellow/10', 'text-amber-800', 'dark:text-yellow'],
+		[500, 'bg-red/10', 'text-red-800', 'dark:text-red-300'],
+		[0, 'bg-red/10', 'text-red-800', 'dark:text-red-300'],
+		[Number.NaN, 'bg-red/10', 'text-red-800', 'dark:text-red-300'],
+	])('gives %s the tint and text of its status class', (status, tint, text, darkText) => {
+		expect(httpStatusColorClass(status).split(/\s+/)).toEqual(expect.arrayContaining([tint, text, darkText]));
 	});
 
 	// `--yellow` text on its own tint is 1.84:1 in light mode; it only reads on the dark surfaces.

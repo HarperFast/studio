@@ -76,7 +76,8 @@
 	--muted-foreground: hsl(0 0% 45%);
 	--accent: hsl(0 0% 93%);
 	--accent-foreground: hsl(0 0% 9%);
-	--destructive: hsl(0 84.2% 60.2%);
+	/* For text and borders, so it is dark here and light in .dark. A button's fill is red-600 in both. */
+	--destructive: var(--color-red-700);
 	--destructive-foreground: hsl(0 0% 98%);
 	--border: hsl(0 0% 85%);
 	--input: hsl(0 0% 85%);
@@ -173,8 +174,8 @@
 		--muted-foreground: hsl(0 0% 63.9%);
 		--accent: hsl(0 0% 14.9%);
 		--accent-foreground: hsl(0 0% 98%);
-		--destructive: hsl(0 84.2% 60.2%);
-		--destructive-foreground: hsl(0 0% 98%);
+		--destructive: var(--color-red-300);
+		--destructive-foreground: hsl(0 0% 9%);
 		--border: hsl(0 0% 14.9%);
 		--input: var(--color-grey-700);
 		--ring: var(--purple);

@@ -34,7 +34,7 @@ export function UsageCell({ usage }: { usage: FleetUsageCluster | undefined }) {
 	}
 
 	const ratio = top.utilization;
-	const tone = ratio >= FULL_AT ? 'bg-destructive' : ratio >= WARN_AT ? 'bg-yellow' : 'bg-green';
+	const tone = ratio >= FULL_AT ? 'bg-red-500' : ratio >= WARN_AT ? 'bg-yellow' : 'bg-green';
 
 	return (
 		<Tooltip>

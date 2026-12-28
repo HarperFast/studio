@@ -296,7 +296,7 @@ function ResultView({ operation, result }: { operation: string; result: Operatio
 			)}
 			{result.kind === 'failed' && (
 				<div className="border-red/40 bg-red/10 rounded-md border p-3 text-sm">
-					<p className="text-red font-medium">No response from Harper.</p>
+					<p className="text-red-800 dark:text-red-300 font-medium">No response from Harper.</p>
 					<p className="text-muted-foreground mt-1 text-xs">{result.message}</p>
 					<p className="text-muted-foreground mt-2 text-xs">
 						{result.mayHaveRun

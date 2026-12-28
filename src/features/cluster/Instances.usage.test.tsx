@@ -179,7 +179,7 @@ describe('Instances usage meters', () => {
 		expect(busyCpu.getAttribute('aria-valuetext')).toBe('75%, 1.5 cores of 2 cores, averaged over the last 5 minutes');
 		const busyMemory = within(row('busy')).getByRole('meter', { name: 'Memory used' });
 		expect(busyMemory.textContent).toBe('98%');
-		expect(busyMemory.querySelector('.bg-destructive')).toBeTruthy();
+		expect(busyMemory.querySelector('.bg-red-500')).toBeTruthy();
 		expect(within(row('idle')).getByRole('meter', { name: 'CPU' }).textContent).toBe('5.0%');
 		expect(within(row('idle')).getByRole('meter', { name: 'Memory used' }).textContent).toBe('25%');
 
@@ -657,7 +657,7 @@ describe('Instances filter and sort', () => {
 		});
 		const full = within(row('full')).getByRole('meter', { name: 'Storage used' });
 		expect(full.textContent).toBe('96%');
-		expect(full.querySelector('.bg-destructive')).toBeTruthy();
+		expect(full.querySelector('.bg-red-500')).toBeTruthy();
 		expect(within(row('full')).getByText('9.6 of 10 GB')).toBeTruthy();
 		expect(within(row('unmeasured')).queryByRole('meter', { name: 'Storage used' })).toBeNull();
 		expect(within(row('unmeasured')).getByText('Storage use isn’t reported yet')).toBeTruthy();
