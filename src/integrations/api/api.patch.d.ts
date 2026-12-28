@@ -77,7 +77,11 @@ export type StaffPermission =
 	| 'chat:read'
 	| 'chat:write'
 	| 'agent:read'
-	| 'agent:run';
+	| 'agent:run'
+	| 'upgrade:read'
+	| 'upgradePolicy:manage'
+	| 'upgrade:run'
+	| 'staffGrant:manage';
 
 export interface User extends Omit<SchemaUser, 'roles'> {
 	roles: Record<SchemaOrganization['id'], SchemaRole & OAuthLockedRole>;

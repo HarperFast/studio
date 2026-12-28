@@ -1,0 +1,210 @@
+import { apiClient } from '@/config/apiClient';
+import {
+	assertSameSession,
+	inlineWriteMeta,
+	readAgain,
+	reportWriteFailure,
+	SessionBound,
+	WriteNotSent,
+} from '@/features/admin/upgrades/staffWrite';
+import { UnconfirmedWriteError } from '@/integrations/api/unansweredWrite';
+import { errorStatus } from '@/lib/errorStatus';
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+
+const releasesQueryKey = ['fabric-admin', 'upgrades', 'releases'] as const;
+
+/** Each flag is true (safe), false (unsafe) or null (unknown, which counts as unsafe). */
+export interface ReleaseRollback {
+	withinMinor: boolean | null;
+	toPreviousMinor: boolean | null;
+	notes?: string | null;
+}
+
+export interface HarperRelease {
+	id: string;
+	prerelease?: string | null;
+	releasedAt?: string | null;
+	recommended?: boolean | null;
+	minimum?: boolean | null;
+	latest?: boolean | null;
+	stable?: boolean | null;
+	pausedAt?: string | null;
+	pausedBy?: string | null;
+	pauseReason?: string | null;
+	rollback?: ReleaseRollback | null;
+	names?: string[] | null;
+	updatedAt?: string | null;
+}
+
+/** Central manager lets a pause roll stage clusters back only for a release that marks some rollback safe. */
+export const offersRollback = (release: HarperRelease) =>
+	release.rollback?.withinMinor === true || release.rollback?.toPreviousMinor === true;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const text = (value: unknown) => (typeof value === 'string' ? value : null);
+
+/** Only the shapes the page renders, so an odd field from the server can never reach React as a child. */
+function toRelease(row: Record<string, unknown>): HarperRelease {
+	const rollback = isRecord(row.rollback) ? row.rollback : null;
+	const flag = (value: unknown) => (typeof value === 'boolean' ? value : null);
+	return {
+		...(row as unknown as HarperRelease),
+		releasedAt: text(row.releasedAt),
+		pausedAt: text(row.pausedAt),
+		pausedBy: text(row.pausedBy),
+		pauseReason: text(row.pauseReason),
+		updatedAt: text(row.updatedAt),
+		names: Array.isArray(row.names) ? row.names.filter((name): name is string => typeof name === 'string') : [],
+		rollback: rollback
+			? {
+				withinMinor: flag(rollback.withinMinor),
+				toPreviousMinor: flag(rollback.toPreviousMinor),
+				notes: text(rollback.notes),
+			}
+			: null,
+	};
+}
+
+/** `null` where central manager does not serve the release table yet. */
+export function releasesQueryOptions() {
+	return queryOptions({
+		queryKey: releasesQueryKey,
+		queryFn: async ({ signal }) => {
+			try {
+				const { data }: { data: unknown } = await apiClient.get('/Admin/HarperRelease/', { signal });
+				if (!Array.isArray(data)) {
+					throw new Error('Central manager answered with something that is not a list of releases.');
+				}
+				return data.filter((row) => isRecord(row) && typeof row.id === 'string').map(toRelease);
+			} catch (error) {
+				if (errorStatus(error) === 404) { return null; }
+				throw error;
+			}
+		},
+		retry: false,
+		meta: { reportsOwnFailure: true },
+	});
+}
+
+interface NewRelease {
+	version: string;
+	releasedAt?: string | null;
+	recommended?: boolean;
+	minimum?: boolean;
+	rollback?: ReleaseRollback;
+	names?: string[];
+}
+
+export interface ReleaseChange {
+	releasedAt?: string | null;
+	recommended?: boolean;
+	minimum?: boolean;
+	rollback?: ReleaseRollback | null;
+	paused?: boolean;
+	pauseReason?: string;
+	rollbackStages?: boolean;
+	names?: string[];
+}
+
+interface StageRollback {
+	rolledBack: Array<{ clusterId?: string; upgradeId?: string } & Record<string, unknown>>;
+	/** `clusterId` null: the answer did not name the cluster; the entry still counts. */
+	notRolledBack: Array<{ clusterId: string | null; reason?: string | null }>;
+}
+
+export type ChangedRelease = HarperRelease & { stageRollback?: StageRollback };
+
+/** An answer that is not the release written leaves the outcome unknown, not a success. */
+function confirmedRelease(data: unknown, version: string, rollbackStages = false): ChangedRelease {
+	const stages = isRecord(data) ? data.stageRollback : undefined;
+	if (
+		!isRecord(data) || data.id !== version
+		|| (rollbackStages
+			&& !(isRecord(stages) && Array.isArray(stages.rolledBack) && Array.isArray(stages.notRolledBack)))
+	) {
+		throw new UnconfirmedWriteError(`Central manager answered the change to ${version} with something unexpected.`);
+	}
+	const answer = toRelease(data);
+	if (!rollbackStages) { return { ...answer, stageRollback: undefined }; }
+	const report = stages as { rolledBack: unknown[]; notRolledBack: unknown[] };
+	// A report that does not hold up entry by entry says nothing reliable about what was rolled back.
+	if (!report.rolledBack.every(isRecord) || !report.notRolledBack.every(isRecord)) {
+		throw new UnconfirmedWriteError(
+			`Central manager paused ${version} but answered with an unreadable rollback report.`,
+		);
+	}
+	const notRolledBack = (report.notRolledBack as Array<Record<string, unknown>>).map((entry) => ({
+		clusterId: text(entry.clusterId) || null,
+		reason: text(entry.reason),
+	}));
+	return { ...answer, stageRollback: { rolledBack: report.rolledBack as StageRollback['rolledBack'], notRolledBack } };
+}
+
+const releasePath = (version: string) =>
+	`/Admin/HarperRelease/${encodeURIComponent(version)}` as '/Admin/HarperRelease/{version}';
+
+const CHECKED_FIELDS = ['names', 'recommended', 'minimum', 'releasedAt', 'rollback'] as const;
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Central manager has no compare-and-swap, and replaces `rollback` whole, so a change is checked against a fresh read
+ * first: a field it sends that someone else changed since the dialog opened is refused here rather than reverted there.
+ */
+async function assertReleaseUnchanged(version: string, change: ReleaseChange, openedWith: HarperRelease) {
+	const { data }: { data: unknown } = await apiClient.get(releasePath(version));
+	if (!isRecord(data) || data.id !== version) {
+		throw new WriteNotSent(`Central manager did not answer with ${version}, so nothing was sent.`);
+	}
+	// Both sides in the shape the page read, so a field the server leaves out compares as the page showed it.
+	const latest = toRelease(data);
+	// A pause and unpause in between leave pausedAt as it was, so the record's own stamp is compared too where both reads
+	// carry it; it moves on any change, which refuses more than it must but never sends over a newer decision.
+	const touched = !!latest.updatedAt && !!openedWith.updatedAt && latest.updatedAt !== openedWith.updatedAt;
+	const pausedMoved = change.paused !== undefined && (latest.pausedAt !== openedWith.pausedAt || touched);
+	if (
+		pausedMoved
+		|| CHECKED_FIELDS.some((field) => change[field] !== undefined && !same(latest[field], openedWith[field]))
+	) {
+		throw new WriteNotSent(`${version} was changed since this dialog opened. Close it and open it again.`);
+	}
+}
+
+export function useAddReleaseMutation() {
+	const queryClient = useQueryClient();
+	return useMutation<ChangedRelease, Error, SessionBound & { release: NewRelease }>({
+		mutationFn: async ({ session, release }) => {
+			assertSameSession(session);
+			const { data } = await apiClient.post('/Admin/HarperRelease/', release);
+			return confirmedRelease(data, release.version);
+		},
+		meta: inlineWriteMeta,
+		onError: reportWriteFailure,
+		// A pause or a new stable build changes the plan and the paused builds in the status report too.
+		onSettled: (_data, _error, { session }) => readAgain(queryClient, ['fabric-admin', 'upgrades'], session),
+	});
+}
+
+export function useChangeReleaseMutation() {
+	const queryClient = useQueryClient();
+	return useMutation<
+		ChangedRelease,
+		Error,
+		SessionBound & { version: string; change: ReleaseChange; openedWith?: HarperRelease }
+	>({
+		mutationFn: async ({ session, version, change, openedWith }) => {
+			assertSameSession(session);
+			if (openedWith) {
+				await assertReleaseUnchanged(version, change, openedWith);
+				assertSameSession(session);
+			}
+			const { data } = await apiClient.patch(releasePath(version), change);
+			return confirmedRelease(data, version, change.rollbackStages === true);
+		},
+		meta: inlineWriteMeta,
+		onError: reportWriteFailure,
+		// A pause or a new stable build changes the plan and the paused builds in the status report too.
+		onSettled: (_data, _error, { session }) => readAgain(queryClient, ['fabric-admin', 'upgrades'], session),
+	});
+}

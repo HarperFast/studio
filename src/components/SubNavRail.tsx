@@ -95,7 +95,8 @@ export function SubNavRail({ items, ariaLabel }: { items: SubNavItem[]; ariaLabe
 								</DropdownMenuItem>,
 								...(item.children && isSectionActive(item)
 									? item.children.map((child) => (
-										<DropdownMenuItem key={child.to} asChild>
+										// A child can share its section's path (its overview), and both sit in this one list.
+										<DropdownMenuItem key={`${item.to}>${child.to}`} asChild>
 											<Link to={child.to} className="flex items-center gap-2 pl-8">
 												{child.label}
 											</Link>
