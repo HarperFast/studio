@@ -135,4 +135,11 @@ describe('formatWindowLabel', () => {
 		expect(formatWindowLabel(2 * MIN)).toBe('2m');
 		expect(formatWindowLabel(90 * MIN)).toBe('90m');
 	});
+
+	it('names a longer custom range by its two largest units', () => {
+		expect(formatWindowLabel(2 * HOUR + 30 * MIN)).toBe('2h 30m');
+		expect(formatWindowLabel(47 * HOUR + 30 * MIN)).toBe('47h 30m');
+		expect(formatWindowLabel(3 * DAY + 5 * HOUR + 10 * MIN)).toBe('3d 5h');
+		expect(formatWindowLabel(3 * DAY - MIN)).toBe('3d 0h');
+	});
 });

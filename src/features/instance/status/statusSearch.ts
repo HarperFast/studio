@@ -1,13 +1,17 @@
 import {
+	type BucketChoices,
+	customBucketChoices,
+	type CustomRange,
 	DEFAULT_PRESET_ID,
 	DEFAULT_REFRESH_MS,
 	getPreset,
+	isCustomRange,
 	REFRESH_OPTIONS,
 	TIME_PRESETS,
 	type TimePresetId,
 } from './analytics/context/timePresets';
 
-/** Search-param schema for the instance Status route (`?tab&range&bucket&refresh&jobsRefresh`).
+/** Search-param schema for the instance Status route (`?tab&range&start&end&bucket&refresh&jobsRefresh`).
  *  Lives outside analytics/ so the route definition can validate search
  *  without pulling the lazy-loaded analytics bundle into the main chunk. */
 
@@ -23,20 +27,26 @@ export const STATUS_TAB_IDS = [
 ] as const;
 export type StatusTabId = (typeof STATUS_TAB_IDS)[number];
 
-export interface StatusSearch {
+export const CUSTOM_RANGE = 'custom';
+
+type TimeRangeSearch =
+	| { range: TimePresetId; start?: undefined; end?: undefined }
+	| { range: typeof CUSTOM_RANGE; start: number; end: number };
+
+export type StatusSearch = TimeRangeSearch & {
 	tab: StatusTabId;
-	range: TimePresetId;
 	/** The charts' bucket size in ms, one of `range`'s resolutions; 0 means the
 	 *  range's default, so a default choice stays out of the URL and a range
 	 *  change can start from that range's own default. Read it through
 	 *  `resolveBucketMs`. */
 	bucket: number;
-	/** The chart tabs' auto-refresh. */
+	/** The chart tabs' auto-refresh. A custom range stays put, so it pauses this without changing the
+	 *  choice, which holds again on the way back to a preset. `jobsRefresh` follows the same rule. */
 	refresh: number;
 	/** The Jobs tab's auto-refresh. It is not `refresh`, because one URL value cannot default to 60s on the
 	 *  charts and to off on Jobs: switching tabs would either start Jobs polling or reset the charts' choice. */
 	jobsRefresh: number;
-}
+};
 
 /**
  * Off, so Jobs fetches when it opens and when asked. Each poll makes Harper run an unlimited
@@ -69,21 +79,51 @@ function refreshOption(value: unknown, fallback: number): number {
 
 /** A bucket the range offers and that is not its default; anything else is 0
  *  (the default), so a deep link from another range degrades to this one's. */
-function bucketOption(value: unknown, range: TimePresetId): number {
+function bucketOption(value: unknown, choices: BucketChoices): number {
 	const ms = msParam(value);
-	const preset = getPreset(range);
-	return ms !== preset.bucketMs && preset.resolutions.includes(ms) ? ms : 0;
+	return ms !== choices.bucketMs && choices.resolutions.includes(ms) ? ms : 0;
+}
+
+/** Whether a range is still running is left to the page (`StatusTabs`): the router and every render
+ *  validate the same link, and must read it the same way whatever the time. */
+function timeRangeSearch(search: Record<string, unknown>): TimeRangeSearch {
+	const start = msParam(search.start);
+	const end = msParam(search.end);
+	if (search.range === CUSTOM_RANGE && isCustomRange(start, end)) { return { range: CUSTOM_RANGE, start, end }; }
+	return { range: TIME_PRESETS.find((p) => p.id === search.range)?.id ?? DEFAULT_PRESET_ID };
+}
+
+export function customRangeOf(search: StatusSearch): CustomRange | null {
+	return search.range === CUSTOM_RANGE ? { startTime: search.start, endTime: search.end } : null;
+}
+
+export function bucketChoicesOf(search: TimeRangeSearch): BucketChoices {
+	return search.range === CUSTOM_RANGE
+		? customBucketChoices({ startTime: search.start, endTime: search.end })
+		: getPreset(search.range);
+}
+
+/** `bucket` does not carry over from `search`: it was sized to the old window, and the new one may not
+ *  offer it. */
+export function withPreset(search: StatusSearch, range: TimePresetId, bucket = 0): StatusSearch {
+	const { tab, refresh, jobsRefresh } = search;
+	return { tab, range, bucket, refresh, jobsRefresh };
+}
+
+export function withCustomRange(search: StatusSearch, { startTime, endTime }: CustomRange): StatusSearch {
+	const { tab, refresh, jobsRefresh } = search;
+	return { tab, range: CUSTOM_RANGE, start: startTime, end: endTime, bucket: 0, refresh, jobsRefresh };
 }
 
 /** Normalizes raw search params to a valid `StatusSearch`; missing or invalid
  *  values fall back to defaults rather than erroring, so hand-edited or stale
  *  deep links degrade gracefully. */
 export function validateStatusSearch(search: Record<string, unknown>): StatusSearch {
-	const range = TIME_PRESETS.find((p) => p.id === search.range)?.id ?? STATUS_SEARCH_DEFAULTS.range;
+	const timeRange = timeRangeSearch(search);
 	return {
+		...timeRange,
 		tab: STATUS_TAB_IDS.find((t) => t === search.tab) ?? STATUS_SEARCH_DEFAULTS.tab,
-		range,
-		bucket: bucketOption(search.bucket, range),
+		bucket: bucketOption(search.bucket, bucketChoicesOf(timeRange)),
 		refresh: refreshOption(search.refresh, STATUS_SEARCH_DEFAULTS.refresh),
 		jobsRefresh: refreshOption(search.jobsRefresh, STATUS_SEARCH_DEFAULTS.jobsRefresh),
 	};

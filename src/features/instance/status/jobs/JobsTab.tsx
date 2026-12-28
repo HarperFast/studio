@@ -15,10 +15,17 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ChevronRightIcon, RefreshCw } from 'lucide-react';
 import { Fragment, useState } from 'react';
-import { getPreset, REFRESH_OPTIONS, TIME_PRESETS, type TimePresetId } from '../analytics/context/timePresets';
+import {
+	type CustomRange,
+	getPreset,
+	REFRESH_OPTIONS,
+	TIME_PRESETS,
+	type TimePresetId,
+} from '../analytics/context/timePresets';
+import { formatTimeRange } from '../analytics/lib/time';
 import { PanelErrorBoundary } from '../analytics/tabs/PanelErrorBoundary';
 import { PanelStateOrChart } from '../analytics/tabs/PanelShell';
-import { validateStatusSearch } from '../statusSearch';
+import { CUSTOM_RANGE, customRangeOf, type StatusSearch, validateStatusSearch, withPreset } from '../statusSearch';
 import { canListJobs, listsJobsGrant } from './canListJobs';
 import { describeJobStatus, formatJobTime, jobDurationMs } from './jobFormat';
 
@@ -28,13 +35,14 @@ interface Props {
 
 /**
  * `search_jobs_by_start_date` takes no limit, so every poll fetches the whole window: Jobs stops at the
- * 7-day preset rather than re-fetching a month of history, and renders only the newest rows of it.
+ * 7-day preset rather than re-fetching a month of history, and renders only the newest rows of it. A
+ * custom range may be longer, since it is never polled.
  */
 const JOB_WINDOW_PRESETS = TIME_PRESETS.filter((preset) => preset.durationMs <= getPreset('7d').durationMs);
 export const MAX_RENDERED_JOBS = 200;
 
-function jobWindow(range: TimePresetId): TimePresetId {
-	return JOB_WINDOW_PRESETS.some((preset) => preset.id === range) ? range : JOB_WINDOW_PRESETS.at(-1)!.id;
+function jobPreset(range: StatusSearch['range']): TimePresetId {
+	return (JOB_WINDOW_PRESETS.find((preset) => preset.id === range) ?? JOB_WINDOW_PRESETS.at(-1)!).id;
 }
 
 export function JobsTab({ instanceParams }: Props) {
@@ -53,19 +61,19 @@ export function JobsTab({ instanceParams }: Props) {
 		? null
 		: undefined;
 	const allowed = canListJobs(permission, version);
-	const range = jobWindow(search.range);
-	const windowMs = getPreset(range).durationMs;
+	const customRange = customRangeOf(search);
+	const presetId = jobPreset(search.range);
+	const refreshMs = customRange ? 0 : search.jobsRefresh;
 
 	// `jobsRefresh`, not the charts' `refresh`: Jobs polls only on an interval chosen here (see statusSearch.ts).
 	const query = useQuery(getSearchJobsQueryOptions({
 		...instanceParams,
-		windowMs,
-		refreshMs: search.jobsRefresh,
+		window: customRange ?? { windowMs: getPreset(presetId).durationMs },
+		refreshMs,
 		enabled: allowed === true,
 	}));
 
-	// The charts share `range`, and their resolution pick was sized to the old one.
-	const setRange = (range: TimePresetId) => void navigate({ to: '.', search: { ...search, range, bucket: 0 } });
+	const setPreset = (id: TimePresetId) => void navigate({ to: '.', search: withPreset(search, id) });
 	const setRefresh = (jobsRefresh: number) => void navigate({ to: '.', search: { ...search, jobsRefresh } });
 
 	return (
@@ -82,9 +90,10 @@ export function JobsTab({ instanceParams }: Props) {
 				</div>
 				{allowed && (
 					<JobsToolbar
-						range={range}
-						onRangeChange={setRange}
-						refreshMs={search.jobsRefresh}
+						presetId={presetId}
+						onPresetChange={setPreset}
+						customRange={customRange}
+						refreshMs={refreshMs}
 						onRefreshChange={setRefresh}
 						onRefreshNow={() => void query.refetch()}
 						isFetching={query.isFetching}
@@ -262,35 +271,51 @@ function JobDetails({ job, message }: { job: JobRecord; message: string | undefi
 }
 
 interface ToolbarProps {
-	range: TimePresetId;
-	onRangeChange: (range: TimePresetId) => void;
+	presetId: TimePresetId;
+	onPresetChange: (id: TimePresetId) => void;
+	customRange: CustomRange | null;
 	refreshMs: number;
 	onRefreshChange: (refreshMs: number) => void;
 	onRefreshNow: () => void;
 	isFetching: boolean;
 }
 
-function JobsToolbar({ range, onRangeChange, refreshMs, onRefreshChange, onRefreshNow, isFetching }: ToolbarProps) {
+function JobsToolbar(
+	{ presetId, onPresetChange, customRange, refreshMs, onRefreshChange, onRefreshNow, isFetching }: ToolbarProps,
+) {
 	return (
-		<div className="flex items-center gap-3 shrink-0">
-			<Select value={range} onValueChange={(value) => onRangeChange(value as TimePresetId)}>
-				<SelectTrigger className="w-[160px]" aria-label="Jobs started within">
+		<div className="flex flex-wrap items-center gap-3 shrink-0">
+			<Select
+				value={customRange ? CUSTOM_RANGE : presetId}
+				onValueChange={(value) => onPresetChange(value as TimePresetId)}
+			>
+				<SelectTrigger className="min-w-[160px]" aria-label="Jobs started within">
 					<SelectValue />
 				</SelectTrigger>
 				<SelectContent>
 					{JOB_WINDOW_PRESETS.map((preset) => <SelectItem key={preset.id} value={preset.id}>{preset.label}
 					</SelectItem>)}
+					{customRange && (
+						<SelectItem value={CUSTOM_RANGE}>
+							{formatTimeRange(customRange.startTime, customRange.endTime)}
+						</SelectItem>
+					)}
 				</SelectContent>
 			</Select>
 			<div
 				role="group"
 				aria-label="Auto-refresh"
+				title={customRange ? 'A custom range stays where it is, so auto-refresh is off' : undefined}
 				className="flex items-stretch rounded-md border border-input bg-white shadow-xs dark:bg-grey-700"
 			>
-				<Select value={String(refreshMs)} onValueChange={(value) => onRefreshChange(Number(value))}>
+				<Select
+					value={String(refreshMs)}
+					onValueChange={(value) => onRefreshChange(Number(value))}
+					disabled={!!customRange}
+				>
 					<SelectTrigger
 						aria-label="Auto-refresh interval"
-						title="Auto-refresh interval"
+						title={customRange ? undefined : 'Auto-refresh interval'}
 						className="w-[84px] rounded-r-none border-0 bg-transparent shadow-none dark:bg-transparent"
 					>
 						<SelectValue />

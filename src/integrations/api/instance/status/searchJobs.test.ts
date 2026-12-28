@@ -24,11 +24,22 @@ describe('searchJobs', () => {
 	it('asks for jobs started since the window opened, with an upper bound past any clock skew', async () => {
 		const { post, instanceClient } = clientAnswering([]);
 		const now = Date.UTC(2026, 9, 11, 12, 0, 0);
-		await searchJobs({ instanceClient, windowMs: HOUR, now });
+		await searchJobs({ instanceClient, window: { windowMs: HOUR }, now });
 		expect(post).toHaveBeenCalledWith('/', {
 			operation: SEARCH_JOBS_OPERATION,
 			from_date: new Date(now - HOUR).toISOString(),
 			to_date: new Date(now + 24 * HOUR).toISOString(),
+		});
+	});
+
+	it('asks for exactly a custom range, whatever the time is now', async () => {
+		const { post, instanceClient } = clientAnswering([]);
+		const window = { startTime: Date.UTC(2026, 9, 6, 14), endTime: Date.UTC(2026, 9, 6, 16) };
+		await searchJobs({ instanceClient, window, now: Date.UTC(2026, 9, 11, 12) });
+		expect(post).toHaveBeenCalledWith('/', {
+			operation: SEARCH_JOBS_OPERATION,
+			from_date: '2026-10-06T14:00:00.000Z',
+			to_date: '2026-10-06T16:00:00.000Z',
 		});
 	});
 
@@ -38,23 +49,37 @@ describe('searchJobs', () => {
 			{ id: 'queued', created_datetime: 3_000 },
 			{ id: 'new', start_datetime: 2_000 },
 		]);
-		const jobs = await searchJobs({ instanceClient, windowMs: HOUR, now: 10_000 });
+		const jobs = await searchJobs({ instanceClient, window: { windowMs: HOUR }, now: 10_000 });
 		expect(jobs.map((job) => job.id)).toEqual(['queued', 'new', 'old']);
 	});
 
 	it('refuses an answer that is not a list rather than reporting no jobs', async () => {
 		const { instanceClient } = clientAnswering({ message: 'unexpected' });
-		await expect(searchJobs({ instanceClient, windowMs: HOUR, now: 0 })).rejects.toThrow(/other than a list/);
+		await expect(searchJobs({ instanceClient, window: { windowMs: HOUR }, now: 0 })).rejects.toThrow(
+			/other than a list/,
+		);
 	});
 });
 
 describe('getSearchJobsQueryOptions', () => {
-	const base = { entityId: 'ins-1' as never, windowMs: HOUR, enabled: true };
+	const base = { entityId: 'ins-1' as never, window: { windowMs: HOUR }, enabled: true };
 
 	it('keys on the entity and the window width, operation first', () => {
 		const { instanceClient } = clientAnswering([]);
 		const { queryKey } = getSearchJobsQueryOptions({ ...base, instanceClient, refreshMs: 60_000 });
 		expect(queryKey).toEqual([SEARCH_JOBS_OPERATION, 'ins-1', HOUR]);
+	});
+
+	it('keys a custom range on its bounds, so two ranges of one length do not share an answer', () => {
+		const { instanceClient } = clientAnswering([]);
+		const keyFor = (startTime: number) =>
+			getSearchJobsQueryOptions({
+				...base,
+				instanceClient,
+				refreshMs: 0,
+				window: { startTime, endTime: startTime + HOUR },
+			}).queryKey;
+		expect(keyFor(HOUR)).not.toEqual(keyFor(2 * HOUR));
 	});
 
 	it('computes the window when it fetches, so each poll slides it forward', async () => {

@@ -4,9 +4,7 @@
 
 import type { TimeRange } from '../types/analytics';
 
-export interface TimePreset {
-	id: TimePresetId;
-	label: string;
+export interface BucketChoices {
 	durationMs: number;
 	/** Default bucket, sized so a panel chart lands in `PANEL_POINT_TARGET`.
 	 *  One of `resolutions`. */
@@ -16,6 +14,16 @@ export interface TimePreset {
 	 *  and `.max` points. The pick is sent to Harper as `bucket_ms` and is
 	 *  the lattice the charts draw on. */
 	resolutions: readonly number[];
+}
+
+export interface TimePreset extends BucketChoices {
+	id: TimePresetId;
+	label: string;
+}
+
+export interface CustomRange {
+	startTime: number;
+	endTime: number;
 }
 
 export type TimePresetId = '1h' | '6h' | '24h' | '7d' | '30d';
@@ -84,9 +92,36 @@ export function getPreset(id: TimePresetId): TimePreset {
 	return p;
 }
 
-export function resolveBucketMs(id: TimePresetId, bucketMs: number | undefined): number {
-	const p = getPreset(id);
-	return bucketMs !== undefined && p.resolutions.includes(bucketMs) ? bucketMs : p.bucketMs;
+/** Widest custom range: the widest preset, so no custom range asks Harper for more than a preset can. */
+export const MAX_CUSTOM_RANGE_MS = TIME_PRESETS[TIME_PRESETS.length - 1].durationMs;
+
+/** Harper refuses a `start_time` of 0 or less (harper `validation/analyticsValidator.ts`), and the KPI
+ *  tiles also read the window before this one. */
+const EARLIEST_START_MS = Date.UTC(1971, 0);
+
+/** The form's date fields hold a four-digit year. */
+const LATEST_END_MS = Date.UTC(9999, 11, 30);
+
+export function isCustomRange(startTime: number, endTime: number): boolean {
+	return Number.isInteger(startTime) && Number.isInteger(endTime)
+		&& startTime >= EARLIEST_START_MS && startTime < endTime && endTime <= LATEST_END_MS
+		&& endTime - startTime <= MAX_CUSTOM_RANGE_MS;
+}
+
+/** The choices for a custom range, by the rule the presets follow. Under 24 minutes no size reaches
+ *  `RESOLUTION_POINT_LIMITS.min`, which leaves the finest. */
+export function customBucketChoices({ startTime, endTime }: CustomRange): BucketChoices {
+	const durationMs = endTime - startTime;
+	const resolutions = resolutionsFor(durationMs);
+	return {
+		durationMs,
+		bucketMs: targetBucketMs(durationMs),
+		resolutions: resolutions.length > 0 ? resolutions : [BUCKET_SIZES[0]],
+	};
+}
+
+export function resolveBucketMs(choices: BucketChoices, bucketMs: number | undefined): number {
+	return bucketMs !== undefined && choices.resolutions.includes(bucketMs) ? bucketMs : choices.bucketMs;
 }
 
 /** Human phrase for a bucket duration — "1 minute", "10 minutes", "4 hours",
@@ -103,9 +138,10 @@ export function formatBucketLabel(bucketMs: number): string {
 }
 
 /**
- * Default bucket for a window of `windowMs`: the presets' defaults, looked up
- * by duration instead of id. `renderBucketMs` falls back to it for a window
- * that carries no bucket of its own.
+ * Default bucket for a window of `windowMs`: the finest size that stays within
+ * `PANEL_POINT_TARGET.max` points, which is each preset's own default. A custom
+ * range starts at it, and `renderBucketMs` falls back to it for a window that
+ * carries no bucket of its own.
  *
  * Builds that ignore `bucket_ms` (Harper before 5.5, harper-pro 5.1.22)
  * return rows at raw emission cadence, and without a fold onto this lattice
@@ -118,18 +154,16 @@ export function formatBucketLabel(bucketMs: number): string {
  * panels' lattice diverge and crosshair sync breaks; timePresets.test locks it.
  */
 export function targetBucketMs(windowMs: number): number {
-	const pick = (p: TimePreset) => p.bucketMs;
-	const finest = pick(TIME_PRESETS[0]);
-	if (!Number.isFinite(windowMs) || windowMs <= 0) { return finest; }
-	for (const p of TIME_PRESETS) {
-		// 1% slack: a live `endTime = Date.now()` bound makes the computed
-		// window drift a few ms off the preset's exact duration.
-		if (windowMs <= p.durationMs * 1.01) { return pick(p); }
-	}
+	if (!Number.isFinite(windowMs) || windowMs <= 0) { return BUCKET_SIZES[0]; }
+	const widest = TIME_PRESETS[TIME_PRESETS.length - 1];
+	// 1% slack: a live `endTime = Date.now()` bound makes the computed
+	// window drift a few ms off the preset's exact duration.
+	const size = windowMs <= widest.durationMs * 1.01
+		? BUCKET_SIZES.find((ms) => windowMs / ms <= PANEL_POINT_TARGET.max)
+		: undefined;
 	// Past the widest preset, hold its points-per-window ratio rather than
 	// falling back to the finest bucket and re-creating the density problem.
-	const widest = TIME_PRESETS[TIME_PRESETS.length - 1];
-	return Math.max(finest, Math.ceil(windowMs / (widest.durationMs / pick(widest))));
+	return size ?? Math.ceil(windowMs / (widest.durationMs / widest.bucketMs));
 }
 
 export function renderBucketMs(window: TimeRange): number {

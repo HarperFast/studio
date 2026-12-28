@@ -4,6 +4,7 @@ import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError } from 'axios';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatTimeRange } from '../analytics/lib/time';
 import { JobsTab, MAX_RENDERED_JOBS } from './JobsTab';
 
 const permission = vi.hoisted(() => ({ current: undefined as LocalRolePermission | undefined }));
@@ -236,6 +237,32 @@ describe('JobsTab', () => {
 		expect(screen.getByRole('combobox', { name: 'Jobs started within' }).textContent).toBe('Last 7 days');
 	});
 
+	it("lists a custom range's jobs, however long ago or wide, and offers the presets to leave it", async () => {
+		permission.current = superUser;
+		const start = Date.UTC(2026, 9, 1);
+		const end = start + 20 * 24 * 60 * 60 * 1000;
+		search.current = { tab: 'jobs', range: 'custom', start, end, bucket: 0, refresh: 30_000 };
+		const post = vi.fn(async (_url: string, _body: Record<string, unknown>) => ({ data: [] }));
+		renderTab(post);
+		await screen.findByText('No jobs started in the selected time range.');
+		expect(post.mock.calls[0][1]).toMatchObject({
+			from_date: new Date(start).toISOString(),
+			to_date: new Date(end).toISOString(),
+		});
+
+		const range = screen.getByRole('combobox', { name: 'Jobs started within' });
+		expect(range.textContent).toBe(formatTimeRange(start, end));
+		fireEvent.pointerDown(range, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+		fireEvent.click(await screen.findByRole('option', { name: 'Last 24 hours' }));
+		expect(navigateMock.mock.lastCall![0].search).toStrictEqual({
+			tab: 'jobs',
+			range: '24h',
+			bucket: 0,
+			refresh: 30_000,
+			jobsRefresh: 0,
+		});
+	});
+
 	it('refetches on demand', async () => {
 		permission.current = superUser;
 		const post = vi.fn(async () => ({ data: [] }));
@@ -305,6 +332,16 @@ describe('JobsTab', () => {
 
 			await wait(30_000);
 			await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		});
+
+		it('does not poll a custom range, whatever interval Jobs was on', async () => {
+			const end = Date.now();
+			const post = await openWith({ range: 'custom', start: end - 60 * 60_000, end, jobsRefresh: 30_000 });
+			expect(interval().textContent).toBe('Off');
+			expect((interval() as HTMLButtonElement).disabled).toBe(true);
+
+			await wait(10 * 60_000);
+			expect(post).toHaveBeenCalledTimes(1);
 		});
 
 		it("records a picked interval as Jobs' own, leaving the charts' interval as it was", async () => {

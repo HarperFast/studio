@@ -1,10 +1,26 @@
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger } from '@/components/ui/select';
 import { cn } from '@/lib/cn';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Undo2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { CUSTOM_RANGE } from '../../statusSearch';
 import { useAnalyticsContext } from '../context/AnalyticsContext';
-import { formatBucketLabel, getPreset, REFRESH_OPTIONS, TIME_PRESETS, type TimePresetId } from '../context/timePresets';
+import {
+	customBucketChoices,
+	type CustomRange,
+	formatBucketLabel,
+	getPreset,
+	REFRESH_OPTIONS,
+	TIME_PRESETS,
+	type TimePresetId,
+} from '../context/timePresets';
 import { formatRelativeUpdate, useAnalyticsFreshness } from '../hooks/useAnalyticsFreshness';
+import { formatTimeRange, formatTooltipTime } from '../lib/time';
+import { CustomRangeDialog } from './CustomRangeDialog';
+
+/** Not `CUSTOM_RANGE`: Radix reports only a changed value, and this has to open the dialog again
+ *  while a custom range is already picked. */
+const PICK_CUSTOM_RANGE = 'pick-custom';
 
 function TwoLineLabel({ value, caption }: { value: string; caption: string }) {
 	return (
@@ -21,8 +37,11 @@ function pointCount(durationMs: number, bucketMs: number): string {
 }
 
 interface Props {
+	/** The preset in use, or the one to go back to while `customRange` is. */
 	presetId: TimePresetId;
 	onPresetChange: (id: TimePresetId) => void;
+	customRange?: CustomRange | null;
+	onCustomRangeChange: (range: CustomRange) => void;
 	/** The bucket the charts are drawn at, one of the range's `resolutions`. */
 	bucketMs: number;
 	onBucketChange: (ms: number) => void;
@@ -34,22 +53,28 @@ interface Props {
 export function TimeRangePicker({
 	presetId,
 	onPresetChange,
+	customRange,
+	onCustomRangeChange,
 	bucketMs,
 	onBucketChange,
 	refreshMs,
 	onRefreshChange,
 	onManualRefresh,
 }: Props) {
-	const { instanceParams } = useAnalyticsContext();
+	const { instanceParams, timeRange } = useAnalyticsContext();
 	const { isFetching, lastFetchedAt, now } = useAnalyticsFreshness(instanceParams.entityId);
 	const updatedLabel = formatRelativeUpdate(lastFetchedAt, now);
 	const preset = getPreset(presetId);
+	const bucketChoices = customRange ? customBucketChoices(customRange) : preset;
+	const rangeLabel = customRange ? formatTimeRange(customRange.startTime, customRange.endTime) : preset.label;
+	const [isPickingRange, setIsPickingRange] = useState(false);
+	const rangeTriggerRef = useRef<HTMLButtonElement>(null);
 
 	return (
 		// gap-3 between groups, 0 inside the refresh group — the spacing is what
 		// tells you the interval belongs to the refresh action rather than to the
 		// range picker beside it.
-		<div className="flex items-center gap-3">
+		<div className="flex flex-wrap items-center justify-end gap-3">
 			{updatedLabel && (
 				<span
 					className="text-xs text-muted-foreground tabular-nums"
@@ -62,19 +87,45 @@ export function TimeRangePicker({
 					Updated {updatedLabel}
 				</span>
 			)}
-			<Select value={presetId} onValueChange={(v) => onPresetChange(v as TimePresetId)}>
+			{customRange && (
+				<Button type="button" variant="ghost" size="sm" onClick={() => onPresetChange(presetId)}>
+					<Undo2 /> Back to {preset.label.toLowerCase()}
+				</Button>
+			)}
+			<Select
+				value={customRange ? CUSTOM_RANGE : presetId}
+				onValueChange={(v) => v === PICK_CUSTOM_RANGE ? setIsPickingRange(true) : onPresetChange(v as TimePresetId)}
+			>
 				{
 					/* Labels rendered straight into the triggers, not reflected by
 				    Radix from the selected item, so the two-line stack holds in any
 				    Radix version. h-auto stops the default h-9 clipping the second line. */
 				}
-				<SelectTrigger aria-label="Time range" title="Time range" className="h-auto min-h-9 w-[140px] py-1">
-					<TwoLineLabel value={preset.label} caption="range" />
+				<SelectTrigger
+					ref={rangeTriggerRef}
+					aria-label="Time range"
+					title={customRange
+						? `${formatTooltipTime(customRange.startTime)} – ${formatTooltipTime(customRange.endTime)}`
+						: 'Time range'}
+					className="h-auto min-h-9 min-w-[140px] py-1"
+				>
+					<TwoLineLabel value={rangeLabel} caption={customRange ? 'custom range' : 'range'} />
 				</SelectTrigger>
-				<SelectContent>
+				{/* Left alone, the Enter that picks "Custom…" goes on to submit the dialog it opened. */}
+				<SelectContent onKeyDown={(event) => event.key === 'Enter' && event.preventDefault()}>
 					{TIME_PRESETS.map((p) => <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>)}
+					<SelectSeparator />
+					{customRange && <SelectItem value={CUSTOM_RANGE}>{rangeLabel}</SelectItem>}
+					<SelectItem value={PICK_CUSTOM_RANGE}>Custom…</SelectItem>
 				</SelectContent>
 			</Select>
+			<CustomRangeDialog
+				open={isPickingRange}
+				onOpenChange={setIsPickingRange}
+				initialRange={customRange ?? timeRange}
+				onApply={onCustomRangeChange}
+				returnFocusRef={rangeTriggerRef}
+			/>
 			{
 				/* A finer resolution is a bigger, slower response from Harper
 			    5.5+, which folds its rows to it, hence the point counts. */
@@ -84,9 +135,9 @@ export function TimeRangePicker({
 					<TwoLineLabel value={formatBucketLabel(bucketMs)} caption="per point" />
 				</SelectTrigger>
 				<SelectContent>
-					{preset.resolutions.map((ms) => (
+					{bucketChoices.resolutions.map((ms) => (
 						<SelectItem key={ms} value={String(ms)}>
-							<TwoLineLabel value={formatBucketLabel(ms)} caption={pointCount(preset.durationMs, ms)} />
+							<TwoLineLabel value={formatBucketLabel(ms)} caption={pointCount(bucketChoices.durationMs, ms)} />
 						</SelectItem>
 					))}
 				</SelectContent>
@@ -102,9 +153,14 @@ export function TimeRangePicker({
 			<div
 				role="group"
 				aria-label="Auto-refresh"
+				title={customRange ? 'A custom range stays where it is, so auto-refresh is off' : undefined}
 				className="flex items-stretch rounded-md border border-input bg-white shadow-xs dark:bg-grey-700"
 			>
-				<Select value={String(refreshMs)} onValueChange={(v) => onRefreshChange(Number(v))}>
+				<Select
+					value={String(refreshMs)}
+					onValueChange={(v) => onRefreshChange(Number(v))}
+					disabled={!!customRange}
+				>
 					{
 						/* Two-line to match the range picker: the interval on top, a
 					    muted "reload" beneath, so the collapsed value reads as a
@@ -115,7 +171,7 @@ export function TimeRangePicker({
 					}
 					<SelectTrigger
 						aria-label="Auto-refresh interval"
-						title="Auto-refresh interval"
+						title={customRange ? undefined : 'Auto-refresh interval'}
 						className="h-auto min-h-9 w-[96px] rounded-r-none border-0 bg-transparent py-1 shadow-none dark:bg-transparent"
 					>
 						{

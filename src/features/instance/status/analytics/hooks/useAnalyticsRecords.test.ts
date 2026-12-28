@@ -351,8 +351,22 @@ describe('useAnalyticsRecords', () => {
 		// Slide to a window of the same width. The placeholder
 		// retains the prior rows during the new fetch (we don't observe the
 		// transient `undefined` that a non-placeholder hook would expose).
-		rerender({ startTime: 100_000, endTime: 110_000 });
+		rerender({ startTime: 1_000, endTime: 11_000 });
 		expect(result.current.data.length).toBe(1);
+	});
+
+	it('shows the loading state for a window the previous rows are not in', async () => {
+		const { Wrapper } = wrapper();
+		const params = makeInstanceParams([{ time: 1, node: 'n1' }]);
+		const { result, rerender } = renderHook(
+			(window: { startTime: number; endTime: number }) =>
+				useAnalyticsRecords({ metric: 'cpu-usage', ...window, instanceParams: params }),
+			{ wrapper: Wrapper, initialProps: { startTime: 100_000, endTime: 110_000 } },
+		);
+		await waitFor(() => expect(result.current.data.length).toBe(1));
+		rerender({ startTime: 0, endTime: 10_000 });
+		expect(result.current.isLoading).toBe(true);
+		expect(result.current.data).toEqual([]);
 	});
 
 	describe('when the time range changes', () => {
