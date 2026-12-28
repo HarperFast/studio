@@ -1,4 +1,5 @@
 import { apiClient } from '@/config/apiClient';
+import { roleMembershipMutationKey } from '@/features/organization/mutations/roleMembershipMutationKeys';
 import { useMutation } from '@tanstack/react-query';
 
 export async function onRemoveUserFromOrganizationRole({ roleId, userId }: { roleId: string; userId: string }) {
@@ -11,6 +12,7 @@ export async function onRemoveUserFromOrganizationRole({ roleId, userId }: { rol
 
 export function useRemoveUserFromOrganizationRole() {
 	return useMutation<unknown, Error, { roleId: string; userId: string }>({
+		mutationKey: roleMembershipMutationKey,
 		mutationFn: ({ roleId, userId }: {
 			roleId: string;
 			userId: string;

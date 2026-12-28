@@ -11,6 +11,7 @@ vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ organizationId: '
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@tanstack/react-query')>()),
 	useQuery: () => ({ data: [], isLoading: false }),
+	useIsMutating: () => 0,
 }));
 vi.mock('@/features/organization/mutations/addUserToOrganizationRole', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/features/organization/mutations/addUserToOrganizationRole')>()),
