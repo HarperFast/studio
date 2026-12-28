@@ -4,7 +4,7 @@
 import type { Cluster, Instance } from '@/integrations/api/api.patch';
 import { RestartUnconfirmedError } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { describeUnansweredWrites, OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { PropsWithChildren } from 'react';
@@ -33,6 +33,7 @@ vi.mock('@/features/auth/store/authStore', () => ({
 	authStore: { checkForFabricConnect: () => false },
 }));
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({ getClusterInfo: vi.fn() }));
+vi.mock('@/integrations/api/instance/status/getConfiguration', () => ({ readConfiguration: vi.fn() }));
 vi.mock('@/integrations/api/instance/status/getInstanceUserInfo', () => ({ getInstanceUserInfo: vi.fn() }));
 vi.mock('@/integrations/api/instance/status/restartInstance', () => ({
 	RESTART_MARK_TTL_MS: 600_000,
@@ -49,10 +50,13 @@ vi.mock('sonner', () => ({
 }));
 
 import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
+import { readConfiguration } from '@/integrations/api/instance/status/getConfiguration';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import { restartInstance, waitUntilAnsweringAfterRestart } from '@/integrations/api/instance/status/restartInstance';
 import { setConfiguration } from '@/integrations/api/instance/status/setConfiguration';
-import { getRestartState } from '@/lib/restart/restartTracker';
+import { RESTARTING_ERROR_CODE } from '@/lib/restart/restartGate';
+import { getRestartState, subscribeToRestarts } from '@/lib/restart/restartTracker';
+import { sleep } from '@/lib/sleep';
 import { toast } from 'sonner';
 import { useRollingConfigUpdate } from './useRollingConfigUpdate';
 
@@ -91,8 +95,7 @@ function acknowledging(...nodes: string[]) {
 	};
 }
 
-function wrapper() {
-	const queryClient = new QueryClient();
+function wrapper(queryClient = new QueryClient()) {
 	return ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}
 	</QueryClientProvider>;
 }
@@ -1101,6 +1104,46 @@ describe('useRollingConfigUpdate cancellation', () => {
 	});
 });
 
+describe('useRollingConfigUpdate refreshing the configuration', () => {
+	it.each([
+		{ cache: 'an older answer', cached: 'before the save' },
+		{ cache: 'no answer', cached: undefined },
+	])('leaves a read that no page shows to whoever waits for it, with $cache in the cache', async ({ cached }) => {
+		useCluster([instance('ins-a', '5.3.0')]);
+		const queryClient = new QueryClient();
+		const queryKey = ['get_configuration', 'clu-1'];
+		queryClient.setQueryData(queryKey, cached);
+		let answer: (configuration: string) => void = () => {};
+		const read = queryClient.fetchQuery({
+			queryKey,
+			queryFn: () =>
+				new Promise<string>((resolve) => {
+					answer = resolve;
+				}),
+		});
+		const { result } = renderHook(() => useRollingConfigUpdate(), { wrapper: wrapper(queryClient) });
+		await act(() => result.current.onConfigUpdate(CHANGES));
+		answer('after the save');
+		expect(await read).toBe('after the save');
+	});
+
+	it('gives whoever waits for a read that a page does show the answer of the refresh', async () => {
+		useCluster([instance('ins-a', '5.3.0')]);
+		const queryClient = new QueryClient();
+		const queryKey = ['get_configuration', 'clu-1'];
+		queryClient.setQueryData(queryKey, 'before the save');
+		const queryFn = vi.fn<() => Promise<string>>()
+			.mockReturnValueOnce(new Promise(() => {}))
+			.mockResolvedValue('after the save');
+		const leavePage = new QueryObserver(queryClient, { queryKey, queryFn, staleTime: Infinity }).subscribe(() => {});
+		const read = queryClient.fetchQuery({ queryKey, queryFn });
+		const { result } = renderHook(() => useRollingConfigUpdate(), { wrapper: wrapper(queryClient) });
+		await act(() => result.current.onConfigUpdate(CHANGES));
+		expect(await read).toBe('after the save');
+		leavePage();
+	});
+});
+
 describe('useRollingConfigUpdate when the cluster cannot be loaded', () => {
 	it('reports it, changes nothing, and stops pending', async () => {
 		vi.mocked(getClusterInfo).mockRejectedValue(new Error('503'));
@@ -1548,11 +1591,322 @@ describe('useRollingConfigUpdate restart tracking', () => {
 		expect(seen.every(step => step.endsWith('clu-1=up ins-a=up ins-b=up'))).toBe(true);
 	});
 
+	it('marks nothing once cancelled while the cluster is looked up', async () => {
+		const marked = vi.fn();
+		const stopWatching = subscribeToRestarts(marked);
+		vi.mocked(getClusterInfo).mockImplementationOnce(async () => {
+			cancel();
+			return { id: 'clu-1', instances: [instance('ins-a', '5.1.0')] } as Cluster;
+		});
+
+		await save({ restartOperation: 'restart' });
+		stopWatching();
+
+		expect(finalError().title).toBe('Cancelled');
+		expect(marked).not.toHaveBeenCalled();
+	});
+
 	it('checks each member past the restart gate, so one central manager reports as restarting fails fast', async () => {
 		useCluster([instance('ins-a', '5.1.0'), instance('ins-b', '5.1.0')]);
 
 		await save({ restartOperation: 'restart' });
 
 		expect(vi.mocked(getInstanceUserInfo).mock.calls.map(([config]) => config.skipRestartGate)).toEqual([true, true]);
+	});
+});
+
+describe('useRollingConfigUpdate with settings worked out for each instance', () => {
+	let lists: Record<string, string[]>;
+
+	async function saveEach(params?: Parameters<typeof useRollingConfigUpdate>[0]) {
+		const { result } = renderHook(() => useRollingConfigUpdate(params), { wrapper: wrapper() });
+		await act(async () =>
+			result.current.onConfigUpdate((configuration) => {
+				const { list } = configuration as unknown as { list: string[] };
+				return { list: [...list, 'studio'] };
+			})
+		);
+	}
+
+	beforeEach(() => {
+		lists = { 'ins-a': ['a'], 'ins-b': ['b'], 'ins-c': ['c'] };
+		vi.mocked(readConfiguration).mockImplementation(async ({ instanceClient }) => {
+			events.push(`read ${targetOf(instanceClient)}`);
+			return { list: lists[targetOf(instanceClient)] } as never;
+		});
+		vi.mocked(setConfiguration).mockImplementation(async ({ instanceClient, ...changes }) => {
+			const { list, replicated } = changes as { list: string[]; replicated?: boolean };
+			events.push(`${replicated ? 'replicate' : 'write'} ${targetOf(instanceClient)}: ${list}`);
+			lists[targetOf(instanceClient)] = list;
+			return { message: 'ok' };
+		});
+		// A version that fans a plain save out.
+		useCluster([
+			instance('ins-a', '5.4.6', { name: 'us-east' }),
+			instance('ins-b', '5.4.6'),
+			instance('ins-c', '5.4.6'),
+		]);
+	});
+
+	it('reads every instance before it writes any, then again before each write, and never fans one out', async () => {
+		await saveEach();
+
+		expect(events).toEqual([
+			'read ins-c',
+			'read ins-b',
+			'read ins-a',
+			'read ins-c',
+			'write ins-c: c,studio',
+			'restart ins-c',
+			'read ins-b',
+			'write ins-b: b,studio',
+			'restart ins-b',
+			'read ins-a',
+			'write ins-a: a,studio',
+			'restart ins-a',
+		]);
+		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it('reads a lone instance once, and names none when it cannot', async () => {
+		operationsParams.current = { entityType: 'instance', entityId: 'ins-a', instanceClient: { target: 'ins-a' } };
+		await saveEach();
+		expect(events).toEqual(['read ins-a', 'write ins-a: a,studio', 'restart ins-a']);
+
+		vi.mocked(readConfiguration).mockRejectedValue(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
+		await saveEach();
+		expect(events).toHaveLength(3);
+		expect(finalError().description).toBe(
+			'Checking the current configuration failed, so nothing was changed.\nNetwork Error',
+		);
+	});
+
+	it('keeps what was saved on an instance while an earlier one restarted', async () => {
+		vi.mocked(restartInstance).mockImplementationOnce(async () => {
+			lists['ins-a'].push('late');
+			return { message: 'ok' };
+		});
+
+		await saveEach();
+
+		expect(lists['ins-a']).toEqual(['a', 'late', 'studio']);
+	});
+
+	it('writes nothing when instances cannot be read, and names each with its reason', async () => {
+		vi.mocked(readConfiguration).mockImplementation(async ({ instanceClient }) => {
+			if (targetOf(instanceClient) === 'ins-c') { return { list: [] } as never; }
+			throw new AxiosError(`${targetOf(instanceClient)} is down`, AxiosError.ERR_NETWORK);
+		});
+
+		await saveEach();
+
+		expect(events).toEqual([]);
+		expect(finalError()).toEqual({
+			title: 'Error',
+			description: 'Checking the current configuration failed, so nothing was changed.\n'
+				+ 'ins-b.example.com: ins-b is down\nus-east: ins-a is down',
+		});
+	});
+
+	function onRead(at: number, answer: () => Promise<never>) {
+		let reads = 0;
+		vi.mocked(readConfiguration).mockImplementation(async () => {
+			reads += 1;
+			return reads === at ? answer() : { list: [] } as never;
+		});
+	}
+
+	it('still changes nothing when an instance stops answering before the first write', async () => {
+		onRead(4, () => Promise.reject(new Error('ins-c is down')));
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError().description).toBe(
+			'Checking the current configuration failed, so nothing was changed.\nins-c.example.com: ins-c is down',
+		);
+	});
+
+	it.each([
+		{
+			name: 'changes nothing more when the first instance refused its settings',
+			failure: new AxiosError('Request failed with status code 409', AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+				status: 409,
+				data: { error: 'HARPER_SET_CONFIG defines it' },
+			} as never),
+			last: ['a'],
+			description: 'Checking the current configuration failed, so nothing was changed.\n'
+				+ 'ins-b.example.com: ins-b is down\nHarper refused the change: HARPER_SET_CONFIG defines it',
+			refusals: [['HARPER_SET_CONFIG defines it']],
+		},
+		{
+			name: 'changes nothing more when the first instance did not accept who sent them',
+			failure: new AxiosError('Forbidden', AxiosError.ERR_BAD_REQUEST, undefined, undefined, { status: 403 } as never),
+			last: ['a'],
+			description:
+				'Checking the current configuration failed, so nothing was changed.\nins-b.example.com: ins-b is down',
+			refusals: [],
+		},
+		{
+			name: 'changes nothing more when the first instance was restarting, so nothing was sent',
+			failure: new AxiosError('This instance is restarting.', RESTARTING_ERROR_CODE),
+			last: ['a'],
+			description:
+				'Checking the current configuration failed, so nothing was changed.\nins-b.example.com: ins-b is down',
+			refusals: [],
+		},
+		{
+			name: 'carries on when the first instance failed while it saved its settings',
+			failure: new AxiosError(
+				'Server Error',
+				AxiosError.ERR_BAD_RESPONSE,
+				undefined,
+				undefined,
+				{ status: 500 } as never,
+			),
+			last: ['a', 'studio'],
+			description: expect.stringContaining('\nins-b.example.com: ins-b is down'),
+			refusals: [],
+		},
+		{
+			name: 'carries on when the first instance may have saved its settings',
+			failure: new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, {
+				method: 'post',
+				data: { operation: 'set_configuration' },
+			} as InternalAxiosRequestConfig),
+			last: ['a', 'studio'],
+			description: expect.stringContaining('\nins-b.example.com: ins-b is down'),
+			refusals: [],
+		},
+	])('$name and the next one cannot be read', async ({ failure, last, description, refusals }) => {
+		const onRefused = vi.fn();
+		vi.mocked(setConfiguration).mockImplementationOnce(async () => {
+			vi.mocked(readConfiguration).mockRejectedValueOnce(new Error('ins-b is down'));
+			throw failure;
+		});
+
+		await saveEach({ onRefused });
+
+		expect(lists).toEqual({ 'ins-a': last, 'ins-b': ['b'], 'ins-c': ['c'] });
+		expect(finalError().description).toEqual(description);
+		expect(onRefused.mock.calls).toEqual(refusals);
+	});
+
+	it('never reports a restart that was not confirmed as a failed check', async () => {
+		notBackAfterRestart('ins-c');
+
+		await saveEach();
+
+		expect(finalError().title).toBe('Not back yet');
+		expect(finalError().description).not.toContain('ins-c.example.com');
+	});
+
+	function stopAnsweringOnceOneIsSaved() {
+		vi.mocked(restartInstance).mockImplementationOnce(async () => {
+			vi.mocked(readConfiguration).mockRejectedValueOnce(
+				new AxiosError(
+					'Network Error',
+					AxiosError.ERR_NETWORK,
+					{ method: 'post', data: { operation: 'get_configuration' } } as InternalAxiosRequestConfig,
+				),
+			);
+			return { message: 'ok' };
+		});
+	}
+
+	it('says why it left an instance as it was when the save is then cancelled', async () => {
+		stopAnsweringOnceOneIsSaved();
+		vi.mocked(sleep).mockImplementationOnce(async () => cancel());
+
+		await saveEach();
+
+		expect(lists).toEqual({ 'ins-a': ['a'], 'ins-b': ['b'], 'ins-c': ['c', 'studio'] });
+		expect(finalError()).toEqual({
+			title: 'Cancelled',
+			description: 'The config update was partially cancelled.\nins-b.example.com: Network Error',
+		});
+	});
+
+	it('carries on past an instance that stops answering once others were saved, and says why it was not updated', async () => {
+		stopAnsweringOnceOneIsSaved();
+
+		await saveEach();
+
+		expect(lists).toEqual({ 'ins-a': ['a', 'studio'], 'ins-b': ['b'], 'ins-c': ['c', 'studio'] });
+		expect(finalError().description).toBe(
+			'Failed to fully update cluster.\n'
+				+ 'Only 2 "RUNNING" instances were restarted of 3 instances.\n'
+				+ 'ins-b.example.com: Network Error',
+		);
+	});
+
+	it('reads nothing once cancelled while it looks the instances up', async () => {
+		vi.mocked(getClusterInfo).mockImplementationOnce(async () => {
+			cancel();
+			return { id: 'clu-1', instances: [instance('ins-a', '5.4.6')] } as Cluster;
+		});
+
+		await saveEach();
+
+		expect(events).toEqual([]);
+		expect(finalError().title).toBe('Cancelled');
+	});
+
+	it.each([
+		{ name: 'a read that then answers', at: 1, answer: async () => ({ list: [] }) as never },
+		{ name: 'a read that then fails', at: 1, answer: () => Promise.reject(new Error('ins-c is down')) },
+		{
+			name: 'the read before a write, which then fails',
+			at: 4,
+			answer: () => Promise.reject(new Error('ins-c is down')),
+		},
+	])('writes nothing, and reads as cancelled, once cancelled during $name', async ({ at, answer }) => {
+		onRead(at, () => {
+			cancel();
+			return answer();
+		});
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError()).toEqual({
+			title: 'Cancelled',
+			description: 'The config update was partially cancelled.',
+		});
+		expect(sleep).not.toHaveBeenCalled();
+	});
+
+	it('works out no settings once cancelled during a read that then answers', async () => {
+		const list = vi.fn(() => []);
+		onRead(1, async () => {
+			cancel();
+			return Object.defineProperty({}, 'list', { get: list }) as never;
+		});
+
+		await saveEach();
+
+		expect(list).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: 'the first read', at: 1 },
+		{ name: 'the read before a write', at: 4 },
+	])('ends at once when cancelled while $name is still waiting for its answer', async ({ at }) => {
+		onRead(at, () => {
+			setTimeout(cancel);
+			return new Promise(() => {});
+		});
+
+		await saveEach();
+
+		expect(setConfiguration).not.toHaveBeenCalled();
+		expect(finalError().title).toBe('Cancelled');
+		expect(vi.mocked(readConfiguration).mock.lastCall?.[0].signal?.aborted).toBe(true);
+	});
+
+	it('reads past the restart gate, so a member central manager reports as restarting cannot stall the save', async () => {
+		await saveEach();
+
+		expect(vi.mocked(readConfiguration).mock.calls.every(([config]) => config.skipRestartGate)).toBe(true);
 	});
 });

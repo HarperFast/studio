@@ -47,6 +47,14 @@ describe('setConfiguration', () => {
 		return { post, instanceClient: { post } as unknown as AxiosInstance };
 	}
 
+	it('stays a set_configuration whatever the changes name', async () => {
+		const { post, instanceClient } = fakeClient();
+
+		await setConfiguration({ instanceClient, operation: 'get_configuration', logging_level: 'debug' });
+
+		expect(post).toHaveBeenCalledExactlyOnceWith('/', { operation: 'set_configuration', logging_level: 'debug' });
+	});
+
 	it('sends the changes as the body, and no request options by default', async () => {
 		const { post, instanceClient } = fakeClient();
 

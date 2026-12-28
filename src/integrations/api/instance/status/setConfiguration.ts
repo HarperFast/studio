@@ -38,7 +38,7 @@ export async function setConfiguration(
 	{ instanceClient, ...changes }: SetConfigurationParams,
 	{ keepReplicationFailures }: SetConfigurationOptions = {},
 ): Promise<ReplicatedResponse> {
-	const body = { operation: 'set_configuration', ...changes };
+	const body = { ...changes, operation: 'set_configuration' };
 	const { data } = keepReplicationFailures
 		? await instanceClient.post('/', body, { keepReplicationFailures })
 		: await instanceClient.post('/', body);

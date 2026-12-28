@@ -33,11 +33,13 @@ function unavailableReason(instance: Instance, operationsUrl: string | null): st
 	return undefined;
 }
 
+export function liveMembers(instances: readonly Instance[] | undefined): Instance[] {
+	return (instances ?? []).filter(({ status }) => !GONE_STATUSES.has(status ?? ''));
+}
+
 /** The Harper versions the cluster record reports for its live members. */
 export function liveMemberVersions(instances: readonly Instance[] | undefined): string[] {
-	return (instances ?? []).flatMap((instance) =>
-		!GONE_STATUSES.has(instance.status ?? '') && instance.version ? [instance.version] : []
-	);
+	return liveMembers(instances).flatMap(({ version }) => version ? [version] : []);
 }
 
 export function anyMemberSupportsBackups(instances: readonly Instance[] | undefined): boolean {
@@ -49,8 +51,7 @@ export function anyMemberSupportsBackups(instances: readonly Instance[] | undefi
  * the disk of the node that took them, and the cluster's own address reaches whichever member runs first.
  */
 export function clusterBackupNodes(instances: readonly Instance[] | undefined): ClusterBackupNode[] {
-	return (instances ?? [])
-		.filter((instance) => !GONE_STATUSES.has(instance.status ?? ''))
+	return liveMembers(instances)
 		.map((instance) => {
 			const operationsUrl = getOperationsUrlForInstance(instance);
 			return {
