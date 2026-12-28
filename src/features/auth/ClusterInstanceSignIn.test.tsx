@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
 import { authStore } from '@/features/auth/store/authStore';
-import type { Cluster } from '@/integrations/api/api.patch';
+import { storedSignInMarkers } from '@/features/auth/store/signInMarkersTestHelpers';
+import type { Cluster, LocalUser } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let routeParams: { clusterId: string; instanceId?: string } = { clusterId: 'clu-1' };
 vi.mock('@tanstack/react-router', () => {
@@ -177,6 +178,89 @@ describe(ClusterInstanceSignIn, () => {
 		expect(screen.getByRole('button', { name: 'Sign In' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Cluster Terminated' })).toBeNull();
 		expect(instanceClient.get).toHaveBeenCalledWith('/health');
+	});
+});
+
+describe("an instance the cluster doesn't list", () => {
+	const CLUSTER_URL = 'https://prod-east.example.com:9925/';
+
+	beforeEach(() => {
+		routeParams = { clusterId: 'clu-1', instanceId: 'ins-9' };
+		authStore.setUserForIdAndKey('clu-1', CLUSTER_URL, { username: 'admin' } as LocalUser);
+		authStore.flagForFabricConnect('clu-1', true);
+	});
+
+	afterEach(() => {
+		for (const id of ['clu-1', 'ins-9']) {
+			authStore.signOutLocally(id);
+		}
+	});
+
+	function expectClusterStillSignedIn() {
+		expect(authStore.getConnectionById('clu-1').user).toEqual({ username: 'admin' });
+		expect(storedSignInMarkers()).toEqual({ 'clu-1': CLUSTER_URL });
+		expect(authStore.checkForFabricConnect('clu-1')).toBe(true);
+	}
+
+	const others = [{ id: 'ins-1', status: 'RUNNING', instanceFqdn: 'ins-1.example.com' }] as Cluster['instances'];
+
+	it('says so, with a way to the ones it has, and leaves the cluster signed in', async () => {
+		await renderSignIn(clusterWith({ instances: others }));
+		expect(screen.getByRole('heading', { name: 'Instance Not Found' })).toBeTruthy();
+		expect(screen.getByText(/has no instance with this ID/).textContent).toContain('prod-east');
+		expect(screen.getByRole('link', { name: 'View Instances' }).getAttribute('href')).toBe('/org-1/clu-1/instances');
+		expect(screen.queryByLabelText('Password')).toBeNull();
+		expect(instanceClient.get).not.toHaveBeenCalled();
+		expectClusterStillSignedIn();
+	});
+
+	it.each(['TERMINATING', 'TERMINATED', 'REMOVED'])(
+		'names one central manager keeps as %s, and leaves its own sign-in alone too',
+		async (status) => {
+			const setUser = vi.spyOn(authStore, 'setUserForEntity');
+			await renderSignIn(
+				clusterWith({
+					instances: [{
+						id: 'ins-9',
+						name: 'us-east-9',
+						status,
+						instanceFqdn: 'ins-9.example.com',
+					}] as Cluster['instances'],
+				}),
+			);
+			expect(screen.getByRole('heading', { name: 'Instance Removed' })).toBeTruthy();
+			expect(screen.getByText(/is no longer part of/).textContent).toBe('us-east-9 is no longer part of prod-east.');
+			expect(screen.queryByLabelText('Password')).toBeNull();
+			expect(setUser).not.toHaveBeenCalled();
+			expectClusterStillSignedIn();
+		},
+	);
+
+	it.each<[string, Partial<Cluster>]>([
+		['being updated', { status: 'UPDATING' }],
+		['held by a change', { workflowId: 'wf-1' }],
+		['read without its instances', { instances: undefined }],
+	])('goes to the Instances list, saying nothing, while the cluster is %s', async (_, state) => {
+		await renderSignIn(clusterWith({ instances: others, ...state }));
+		expect(screen.getByText('redirected to /org-1/clu-1/instances')).toBeTruthy();
+		expect(screen.queryByRole('heading')).toBeNull();
+		expectClusterStillSignedIn();
+	});
+
+	it('says nothing before the cluster loads, and offers no sign-in with nowhere to go', async () => {
+		page.clusterLoading = true;
+		await renderSignIn(clusterWith({}));
+		expect(screen.queryByRole('heading', { name: /Instance (Not Found|Removed)/ })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Sign In' })).toHaveProperty('disabled', true);
+		expectClusterStillSignedIn();
+	});
+
+	it.each<[string, string, Partial<Cluster>]>([
+		['finish-setup', 'gone', {}],
+		['starting-up', 'unknown', { status: 'PROVISIONING' }],
+	])('goes to %s first in a cluster still waiting for setup, with the instance %s', async (page, _, state) => {
+		await renderSignIn(clusterWith({ instances: others, resetPassword: true, ...state }));
+		expect(screen.getByText(`redirected to /org-1/clu-1/${page}`)).toBeTruthy();
 	});
 });
 

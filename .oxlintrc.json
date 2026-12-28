@@ -41,8 +41,10 @@
 						"clusterLayoutRoute",
 						"components/ClusterExpiryStrip",
 						"components/ClusterTerminated",
+						"components/InstanceNotInCluster",
 						"components/UsageMeter",
 						"domains/Management",
+						"instanceMembership",
 						"queries/getClusterInfoQuery",
 						"queries/getInstanceInfoQuery",
 						"redirectAwayFromDeletedCluster"

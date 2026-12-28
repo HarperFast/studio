@@ -38,14 +38,14 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-async function signIn(instance: Instance | undefined, entityId = instance?.id ?? cluster.id) {
+async function signIn(instance: Instance | undefined, entityId = instance?.id ?? cluster.id, of = cluster) {
 	mutate.mockImplementation((_, { onSuccess }) => onSuccess({ message: 'Login successful', user }));
 	const instanceParams = {
 		entityId,
 		entityType: entityId === cluster.id ? 'cluster' : 'instance',
 		instanceClient: {} as AxiosInstance,
 	} as const;
-	const { result } = renderHook(() => useClusterInstanceSignIn({ cluster, instance, instanceParams }));
+	const { result } = renderHook(() => useClusterInstanceSignIn({ cluster: of, instance, instanceParams }));
 	await result.current.submitForm({ username: 'admin', password: 'pw' });
 }
 
@@ -70,13 +70,20 @@ describe(useClusterInstanceSignIn, () => {
 		expect(readSignInCluster('clu-1')).toBeNull();
 	});
 
-	it("gives the login no cluster for an instance the route names that the cluster doesn't list", async () => {
+	it.each(['TERMINATING', 'TERMINATED', 'REMOVED'])(
+		"leaves alone the sign-in of an instance central manager keeps as %s when the cluster's is made",
+		async (status) => {
+			await signIn(undefined, cluster.id, { ...cluster, instances: [member('ins-1'), { ...member('ins-9'), status }] });
+
+			expect(Object.keys(storedSignInMarkers()).sort()).toEqual(['clu-1', 'ins-1']);
+		},
+	);
+
+	it("sends no login for an instance the route names that the cluster doesn't list", async () => {
 		await signIn(undefined, 'ins-elsewhere');
 
-		expect(mutate).toHaveBeenCalledWith(
-			expect.objectContaining({ entityId: 'ins-elsewhere', clusterId: undefined }),
-			expect.anything(),
-		);
+		expect(mutate).not.toHaveBeenCalled();
+		expect(storedSignInMarkers()).toEqual({});
 	});
 
 	it("records no cluster with the sign-in of an instance the cluster doesn't list", async () => {
