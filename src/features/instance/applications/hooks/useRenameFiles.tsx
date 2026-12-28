@@ -22,6 +22,7 @@ import { pluralize } from '@/lib/pluralize';
 import { describeError } from '@/react-query/queryClient';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
+import type { TreeItemIndex } from 'react-complex-tree';
 import { ExternalToast, toast } from 'sonner';
 
 export function refuseRenameDuringSave() {
@@ -97,6 +98,14 @@ export function useRenameFiles() {
 					<ProgressBar animated={true} width={(currentStep === 0 ? 0 : (currentStep / totalSteps * 100)) + '%'} />
 				),
 			});
+		}
+
+		// Adds no others to the selection, since a delete covers all of it.
+		function followMovedFiles() {
+			const moved = actualChanges.slice(0, Math.floor(currentStep / stepsPerFile));
+			const newPaths = new Map<TreeItemIndex | undefined, string>(moved.map(({ from, to }) => [from, to]));
+			setSelectedItems(selectedItems => [...new Set(selectedItems.map(item => newPaths.get(item) ?? item))]);
+			setFocusedItem(focusedItem => newPaths.get(focusedItem) ?? focusedItem);
 		}
 
 		const endRename = await starting;
@@ -182,6 +191,7 @@ export function useRenameFiles() {
 			});
 			if (!signedOut()) {
 				void reloadRootEntries();
+				followMovedFiles();
 			}
 			return false;
 		} finally {
@@ -223,28 +233,7 @@ export function useRenameFiles() {
 			return false;
 		}
 		void reloadRootEntries();
-
-		setSelectedItems(selectedItems => {
-			const updatedSelectedItems = selectedItems.slice();
-			for (const change of actualChanges) {
-				const existingIndex = updatedSelectedItems.indexOf(change.from);
-				if (existingIndex >= 0) {
-					updatedSelectedItems.splice(existingIndex, 1, change.to);
-				} else {
-					updatedSelectedItems.push(change.to);
-				}
-			}
-			return updatedSelectedItems;
-		});
-
-		setFocusedItem(focusedItem => {
-			for (const change of actualChanges) {
-				if (focusedItem === change.from) {
-					return change.to;
-				}
-			}
-			return focusedItem;
-		});
+		followMovedFiles();
 
 		// false when Cancel stopped it partway, so callers don't treat a partial move as a completed rename.
 		return currentStep >= totalSteps;

@@ -7,28 +7,41 @@
  * selection containing a protected component (running the real `isProtectedPath`), so the guard
  * survives a capability check being bypassed upstream.
  */
+import { buildItems } from '@/features/instance/applications/components/ApplicationsSidebar/buildItems';
+import {
+	calculateRootEntries,
+} from '@/features/instance/applications/components/ApplicationsSidebar/calculateRootEntries';
 import type { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import type { DeleteSelectedItemsCallbacks } from '@/features/instance/applications/lib/deleteSelectedItems';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type AxiosResponse } from 'axios';
 import type { ReactElement } from 'react';
+import type { TreeItemIndex } from 'react-complex-tree';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const rootEntries: DirectoryEntry[] = [
+const { rootEntries } = calculateRootEntries([
+	{ name: 'status-check', package: '@harperdb/akamai-status@1.0.0', entries: [{ name: 'resources.js' }] },
+	{ name: 'chisels', package: 'https://github.com/acme/chisels', entries: [{ name: 'index.js' }] },
+	{ name: 'tongs', package: 'https://github.com/acme/tongs', entries: [] },
 	{
-		name: 'status-check',
-		path: 'status-check',
-		project: 'status-check',
-		package: '@harperdb/akamai-status@1.0.0',
-		entries: [],
+		name: 'anvils',
+		entries: [{ name: 'horn.js' }, { name: 'index.js' }, { name: 'lib', entries: [{ name: 'heat.js' }] }],
 	},
-	{ name: 'anvils', path: 'anvils', project: 'anvils', entries: [] },
-];
+	{ name: 'forge', entries: [] },
+]);
 
 let openedEntry: DirectoryEntry | FileEntry | undefined;
-let selectedItems: string[] = [];
+let focusedItem: TreeItemIndex | undefined;
+let selectedItems: TreeItemIndex[] = [];
+
+function focus(path: string, selected: string[] = [path]) {
+	openedEntry = buildItems(rootEntries).items[path]?.data;
+	focusedItem = path;
+	selectedItems = selected;
+}
+
 let currentBranches: { settings: Record<string, string[] | true>; known: boolean } = { settings: {}, known: false };
 
 vi.mock('@/features/instance/applications/hooks/useBranchedDatabases', async (importOriginal) => ({
@@ -50,6 +63,7 @@ vi.mock('@/config/useInstanceClient', () => ({
 vi.mock('@/features/instance/applications/hooks/useEditorView', () => ({
 	useEditorView: () => ({
 		openedEntry,
+		focusedItem,
 		rootEntries,
 		selectedItems,
 		reloadRootEntries: vi.fn(),
@@ -92,7 +106,9 @@ function renderWithQueryClient(ui: ReactElement, harperVersion?: string, { stale
 			updatedAt: stale ? 0 : Date.now(),
 		});
 	}
-	return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+	return render(ui, {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
 }
 
 // Radix dialogs rely on a couple of DOM APIs jsdom doesn't implement.
@@ -118,14 +134,24 @@ afterEach(() => {
 
 // Cancel, the destructive action, and Radix's own "X" close button all render; target the action
 // by its accessible name so neither Cancel nor the close button is clicked by position.
-function confirmDelete(name: RegExp) {
+function confirmDelete(name: string) {
 	fireEvent.click(screen.getByRole('button', { name }));
+}
+
+function expectDialog(name: string, paths: string[]) {
+	const dialog = screen.getByRole('dialog', { name });
+	expect(within(dialog).getByText((_, node) => node?.textContent === paths.join('\n'))).toBeTruthy();
+}
+
+async function expectDeleted(paths: string[]) {
+	await waitFor(() => expect(deleteSelectedItems).toHaveBeenCalledTimes(1));
+	expect([...deleteSelectedItems.mock.calls[0][0]].reverse()).toEqual(paths);
+	expect(toast.error).not.toHaveBeenCalled();
 }
 
 describe('DeleteDirectoryOrFileModal', () => {
 	it('stays closed for a session that cannot drop components', () => {
-		openedEntry = rootEntries[1];
-		selectedItems = [rootEntries[1].path];
+		focus('anvils');
 		operations.denied.add('drop_component');
 		try {
 			vi.mocked(setWatchedValue).mockClear();
@@ -137,26 +163,104 @@ describe('DeleteDirectoryOrFileModal', () => {
 		}
 	});
 
-	it('refuses to delete a selection containing a protected component', async () => {
-		openedEntry = rootEntries[0];
-		selectedItems = ['status-check', 'status-check/resources.js'];
+	it.each(['newApplication', 'importedApplications'])(
+		'stays closed for the %s row, which is nothing to delete',
+		row => {
+			focus(row);
+			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
+
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(setWatchedValue).toHaveBeenCalledWith('ShowDeleteDirectoryOrFileModal', false);
+		},
+	);
+
+	it.each([
+		['a protected component', 'status-check', ['status-check'], 'Remove Imported Application'],
+		['a selection containing one', 'status-check', ['anvils', 'status-check'], 'Delete Items'],
+		['a selection containing a row of the tree itself', 'newApplication', ['anvils', 'newApplication'], 'Delete Items'],
+	])('refuses to delete %s', async (_, refused, paths, name) => {
+		focus(paths[0], paths);
 		renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
-		confirmDelete(/Remove items/i);
+		confirmDelete(name);
 
-		await waitFor(() => expect(toast.error).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				expect.stringMatching(/ refused$/),
+				{ description: expect.stringContaining(`${refused} is managed by Harper`) },
+			)
+		);
 		expect(deleteSelectedItems).not.toHaveBeenCalled();
 	});
 
-	it('deletes an ordinary selection with no protected component', async () => {
-		openedEntry = rootEntries[1];
-		selectedItems = ['anvils/index.js'];
+	it('refuses to delete the file of a protected component that the focus moved to', async () => {
+		focus('status-check/resources.js', ['anvils/index.js']);
 		renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
-		confirmDelete(/Delete Application/i);
+		confirmDelete('Delete File');
 
-		await waitFor(() => expect(deleteSelectedItems).toHaveBeenCalled());
-		expect(toast.error).not.toHaveBeenCalled();
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Delete refused', expect.anything()));
+		expect(deleteSelectedItems).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['a file', ['anvils/index.js'], 'Delete File', 'delete this file'],
+		['a folder', ['anvils/lib'], 'Delete Directory', 'delete this directory'],
+		['an application', ['anvils'], 'Delete Application', 'delete this application'],
+		['an imported application', ['chisels'], 'Remove Imported Application', 'remove this imported application'],
+		['a file inside an imported application', ['chisels/index.js'], 'Delete File', 'delete this file'],
+		['a file the tree has not listed yet', ['anvils/new.js'], 'Delete Item', 'delete this item'],
+		['a selection of several', ['anvils/index.js', 'anvils/lib', 'forge'], 'Delete Items', 'delete these 3 items'],
+		['several imported applications', ['chisels', 'tongs'], 'Remove Items', 'remove these 2 items'],
+		['an imported application and a file', ['chisels', 'anvils/index.js'], 'Delete Items', 'delete these 2 items'],
+	])('describes %s, and deletes just that', async (_, paths, name, question) => {
+		focus(paths[0], paths);
+		renderWithQueryClient(<DeleteDirectoryOrFileModal />);
+
+		expectDialog(name, paths);
+		expect(screen.getByText(`Are you sure you want to ${question}?`)).toBeTruthy();
+
+		confirmDelete(name);
+		await expectDeleted(paths);
+	});
+
+	it.each([
+		['another file', ['anvils/index.js']],
+		['its application', ['anvils']],
+		['several others', ['anvils/index.js', 'anvils/lib']],
+		['a protected component', ['status-check']],
+	])('deletes the file the focus moved to while %s stays selected', async (_, selected) => {
+		focus('anvils/horn.js', selected);
+		renderWithQueryClient(<DeleteDirectoryOrFileModal />);
+
+		expectDialog('Delete File', ['anvils/horn.js']);
+
+		confirmDelete('Delete File');
+		await expectDeleted(['anvils/horn.js']);
+	});
+
+	it('deletes the selection when no row has the focus', async () => {
+		focus('anvils/horn.js');
+		openedEntry = undefined;
+		focusedItem = undefined;
+		renderWithQueryClient(<DeleteDirectoryOrFileModal />);
+
+		expectDialog('Delete File', ['anvils/horn.js']);
+
+		confirmDelete('Delete File');
+		await expectDeleted(['anvils/horn.js']);
+	});
+
+	it('keeps its target when something that finishes behind it moves the focus and the selection', async () => {
+		focus('anvils/horn.js');
+		const { rerender } = renderWithQueryClient(<DeleteDirectoryOrFileModal />);
+
+		focus('anvils');
+		rerender(<DeleteDirectoryOrFileModal />);
+		expectDialog('Delete File', ['anvils/horn.js']);
+
+		confirmDelete('Delete File');
+		await expectDeleted(['anvils/horn.js']);
 	});
 
 	describe('an application on a private database copy', () => {
@@ -164,8 +268,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 			+ 'drop it again with restart: true to discard that data';
 
 		it('says the copy may stay on disk while the version is unread', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			currentBranches = { settings: { anvils: ['data'] }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
@@ -175,8 +278,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('stops promising either fate once a refresh of the version is refused', async () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			currentBranches = { settings: { anvils: ['data'] }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />, '5.4.0', { stale: true });
 
@@ -187,8 +289,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('says Harper discards the copy by itself from 5.4.0-alpha.2', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			currentBranches = { settings: { anvils: ['data'] }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />, '5.4.0-beta.2');
 
@@ -198,8 +299,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('says Harper keeps the copy before 5.4.0-alpha.2', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			currentBranches = { settings: { anvils: ['data'] }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />, '5.4.0-alpha.1');
 
@@ -209,8 +309,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('promises neither while the version is unread', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils', 'forge'];
+			focus('anvils', ['anvils', 'forge']);
 			currentBranches = { settings: { anvils: ['data'], forge: true }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
@@ -219,8 +318,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('names every application whose copies Harper will discard', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils', 'forge'];
+			focus('anvils', ['anvils', 'forge']);
 			currentBranches = { settings: { anvils: ['data'], forge: true }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />, '5.4.0');
 
@@ -230,8 +328,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('names the copy of every application in the selection', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils', 'forge', 'anvils/index.js'];
+			focus('anvils', ['anvils', 'forge', 'anvils/index.js']);
 			currentBranches = { settings: { anvils: ['data'], forge: true }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
@@ -242,9 +339,11 @@ describe('DeleteDirectoryOrFileModal', () => {
 			).toBeTruthy();
 		});
 
-		it('says nothing about the copy when deleting a file inside the application', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils/index.js'];
+		it.each([
+			['it alone is selected', ['anvils/index.js']],
+			['the application is still selected', ['anvils']],
+		])('says nothing about the copy when deleting a file inside the application while %s', (_, selected) => {
+			focus('anvils/index.js', selected);
 			currentBranches = { settings: { anvils: ['data'] }, known: true };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
@@ -252,8 +351,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it('says nothing about the copy until the setting is current', () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			currentBranches = { settings: { anvils: ['data'] }, known: false };
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
@@ -262,8 +360,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 
 		it("shows Harper's answer when it kept the copy, and forgets the dropped application's setting", async () => {
 			const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			vi.mocked(dropComponent).mockResolvedValue({ message: KEPT });
 			deleteSelectedItems.mockImplementationOnce(async (_items, callbacks) => {
 				await callbacks.dropItem('anvils', undefined);
@@ -271,7 +368,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 			});
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
-			confirmDelete(/Delete Application/i);
+			confirmDelete('Delete Application');
 
 			await waitFor(() =>
 				expect(toast.warning).toHaveBeenCalledWith(
@@ -286,8 +383,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 
 		it("forgets the application's setting even when Harper's answer to the drop was lost", async () => {
 			const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils'];
+			focus('anvils');
 			vi.mocked(dropComponent).mockRejectedValue(new Error('timeout of 60000ms exceeded'));
 			deleteSelectedItems.mockImplementationOnce(async (_items, callbacks) => {
 				await callbacks.dropItem('anvils', undefined).catch(() => undefined);
@@ -295,7 +391,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 			});
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
-			confirmDelete(/Delete Application/i);
+			confirmDelete('Delete Application');
 
 			await waitFor(() =>
 				expect(invalidate).toHaveBeenCalledWith({ queryKey: ['get_configuration', 'test-instance'] })
@@ -304,8 +400,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 		});
 
 		it("doesn't read a file's drop as the application's", async () => {
-			openedEntry = rootEntries[1];
-			selectedItems = ['anvils/index.js'];
+			focus('anvils/index.js');
 			vi.mocked(dropComponent).mockResolvedValue({ message: KEPT });
 			deleteSelectedItems.mockImplementationOnce(async (_items, callbacks) => {
 				await callbacks.dropItem('anvils', 'index.js');
@@ -313,7 +408,7 @@ describe('DeleteDirectoryOrFileModal', () => {
 			});
 			renderWithQueryClient(<DeleteDirectoryOrFileModal />);
 
-			confirmDelete(/Delete Application/i);
+			confirmDelete('Delete File');
 
 			await waitFor(() => expect(toast.success).toHaveBeenCalled());
 			expect(toast.warning).not.toHaveBeenCalled();

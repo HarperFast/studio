@@ -149,9 +149,11 @@ export function AddDirectoryOrFileModal() {
 					setFocusedItem(treeId);
 					setSelectedItems([treeId]);
 					if (type === 'directory') {
-						setExpandedItems(expandedItems => [...expandedItems, treeId]);
+						// With the folders above it, or it would have no row to focus.
+						const folders = treeId.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+						setExpandedItems(expandedItems => [...new Set([...expandedItems, ...folders])]);
 						// Land keyboard focus on the new directory in the tree.
-						setWatchedValue('FocusFileTree', true);
+						setWatchedValue('FocusFileTree', treeId);
 					} else {
 						// Land keyboard focus in the editor, now showing the new file.
 						setWatchedValue('FocusEditor', true);

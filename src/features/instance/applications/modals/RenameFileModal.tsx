@@ -21,6 +21,7 @@ import {
 	calculateRootEntries,
 } from '@/features/instance/applications/components/ApplicationsSidebar/calculateRootEntries';
 import type { DirectoryEntry } from '@/features/instance/applications/context/directoryEntry';
+import { entryAt } from '@/features/instance/applications/context/entryAt';
 import type { FileEntry } from '@/features/instance/applications/context/fileEntry';
 import { isDirectory } from '@/features/instance/applications/context/isDirectory';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
@@ -42,6 +43,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { PencilIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TreeItemIndex } from 'react-complex-tree';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import z from 'zod';
@@ -52,21 +54,10 @@ function collectFiles(entry: DirectoryEntry | FileEntry): FileEntry[] {
 	return isDirectory(entry) ? entry.entries.flatMap(collectFiles) : [entry];
 }
 
-function entryAt(entries: Array<DirectoryEntry | FileEntry>, path: string): DirectoryEntry | FileEntry | undefined {
-	for (const entry of entries) {
-		if (entry.path === path) {
-			return entry;
-		}
-		if (isDirectory(entry) && path.startsWith(`${entry.path}/`)) {
-			return entryAt(entry.entries, path);
-		}
-	}
-	return undefined;
-}
-
 async function folderMoves(instanceParams: InstanceClientIdConfig, from: string, to: string, signal: AbortSignal) {
 	const { entries } = await untilAborted(signal, getComponents(instanceParams));
-	const folder = entryAt(calculateRootEntries(entries).rootEntries, from);
+	const { rootEntries, pathsRegistry: listedPaths } = calculateRootEntries(entries);
+	const folder = entryAt(rootEntries, from);
 	if (!folder || !isDirectory(folder)) {
 		throw new Error(`${from} is no longer on the instance.`);
 	}
@@ -75,7 +66,8 @@ async function folderMoves(instanceParams: InstanceClientIdConfig, from: string,
 	if (refusal) {
 		throw new Error(refusal);
 	}
-	return collectFiles(folder).map(file => ({ from: file.path, to: to + file.path.slice(from.length) }));
+	const changes = collectFiles(folder).map(file => ({ from: file.path, to: to + file.path.slice(from.length) }));
+	return { changes, listedPaths };
 }
 
 export function RenameFileModal() {
@@ -89,7 +81,8 @@ export function RenameFileModal() {
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
 
-	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile } = useEditorView();
+	const { openedEntry, entryExists, reloadRootEntries, isSavingAnyFile, setFocusedItem, setSelectedItems } =
+		useEditorView();
 	const { canRename } = useEntryActions(openedEntry);
 	const refusal = useMemo(
 		() => isModalOpen && openedEntry ? protectedMoveRefusal(openedEntry) : undefined,
@@ -161,17 +154,18 @@ export function RenameFileModal() {
 			return;
 		}
 		const signOutGeneration = authStore.getSignOutGeneration(instanceParams.entityId);
-		const givenUp = () =>
-			cancellation.signal.aborted || authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+		const signedOut = () => authStore.getSignOutGeneration(instanceParams.entityId) !== signOutGeneration;
+		const givenUp = () => cancellation.signal.aborted || signedOut();
 		setIsPending(true);
 		cancelOnClose.current = cancellation;
 		const endFolderRename = await folderRename;
 		let renamed: boolean;
 		try {
 			let changes = [{ from: openedEntry.path, to }];
+			let listedPaths = new Set<string>();
 			if (endFolderRename && !givenUp()) {
 				try {
-					changes = await folderMoves(instanceParams, openedEntry.path, to, cancellation.signal);
+					({ changes, listedPaths } = await folderMoves(instanceParams, openedEntry.path, to, cancellation.signal));
 				} catch (error) {
 					if (!givenUp()) {
 						toast.error('Rename Failed', {
@@ -205,6 +199,19 @@ export function RenameFileModal() {
 					}
 					await dropComponent({ ...instanceParams, project: openedEntry.project, file: relative(openedEntry.path) });
 					forgetDeletedPath(queryClient, instanceParams.entityId, openedEntry.path);
+					// The files' moves carried their own rows along, but not those of the folder and the folders in it. One that
+					// held no file isn't recreated.
+					const followFolder = (item: TreeItemIndex) => {
+						if (!`${item}/`.startsWith(`${openedEntry.path}/`)) { return [item]; }
+						const newPath = to + String(item).slice(openedEntry.path.length);
+						const exists = newPath === to || listedPaths.has(newPath)
+							|| changes.some(change => change.to.startsWith(`${newPath}/`));
+						return exists ? [newPath] : [];
+					};
+					if (!signedOut()) {
+						setSelectedItems(selectedItems => [...new Set(selectedItems.flatMap(followFolder))]);
+						setFocusedItem(focusedItem => focusedItem === openedEntry.path ? to : focusedItem);
+					}
 					await reloadRootEntries();
 				} catch (error) {
 					const { title, description } = isUnansweredWrite(error) ? describeError(error) : {
@@ -226,7 +233,11 @@ export function RenameFileModal() {
 			closeModal();
 			form.reset();
 			// Restore focus: a renamed directory stays in the tree; a renamed file is back in the editor.
-			setWatchedValue(isDir ? 'FocusFileTree' : 'FocusEditor', true);
+			if (isDir) {
+				setWatchedValue('FocusFileTree', to);
+			} else {
+				setWatchedValue('FocusEditor', true);
+			}
 		}
 	}, [
 		closeModal,
@@ -238,7 +249,9 @@ export function RenameFileModal() {
 		refusal,
 		reloadRootEntries,
 		renameFiles,
+		setFocusedItem,
 		setIsPending,
+		setSelectedItems,
 	]);
 
 	const onCancelClick = useCallback(() => {

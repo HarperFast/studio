@@ -28,7 +28,8 @@ export interface WatchedValuesTypeMap {
 	ShowImportData: { databaseName?: string; tableName?: string; method?: ImportMethod } | false;
 	ReloadApplicationRootEntries: true;
 	FocusEditor: true;
-	FocusFileTree: true;
+	/** The path of the row that gets the keyboard once the tree lists it. */
+	FocusFileTree: string;
 }
 
 export type WatchedValueKeys = keyof WatchedValuesTypeMap;
