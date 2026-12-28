@@ -466,6 +466,9 @@ describe('declaredDataSource', () => {
 	const inner = (): ExtensionDataSource => ({
 		id: 'test',
 		list: vi.fn(async () => ({ records: [], truncated: false })),
+		exceedsRowLimit: vi.fn(async () => false),
+		listPage: vi.fn(async () => ({ records: [], hasNextPage: false })),
+		describeAttributes: vi.fn(async () => []),
 		count: vi.fn(async () => ({ count: 0, bound: 'exact' as const })),
 		get: vi.fn(async () => undefined),
 		insert: vi.fn(async () => undefined),
@@ -475,6 +478,8 @@ describe('declaredDataSource', () => {
 		readOperation: vi.fn(async () => 'answer'),
 	});
 
+	const page = { pageIndex: 2, pageSize: 20, sort: { attribute: 'id', descending: false } };
+
 	it('keeps the inner id, so cached rows stay shared', () => {
 		expect(declaredDataSource(inner(), superUser, access).id).toBe('test');
 	});
@@ -482,6 +487,21 @@ describe('declaredDataSource', () => {
 	it.each(
 		[
 			['list', (source: ExtensionDataSource, t: string) => source.list('redirects', t, 'id', ['id']), 'reads'],
+			[
+				'exceedsRowLimit',
+				(source: ExtensionDataSource, t: string) => source.exceedsRowLimit('redirects', t, 'id'),
+				'reads',
+			],
+			[
+				'listPage',
+				(source: ExtensionDataSource, t: string) => source.listPage('redirects', t, 'id', ['id'], page),
+				'reads',
+			],
+			[
+				'describeAttributes',
+				(source: ExtensionDataSource, t: string) => source.describeAttributes('redirects', t),
+				'reads',
+			],
 			['count', (source: ExtensionDataSource, t: string) => source.count('redirects', t), 'reads'],
 			['get', (source: ExtensionDataSource, t: string) => source.get('redirects', t, 'id', 'a', ['id']), 'reads'],
 			['insert', (source: ExtensionDataSource, t: string) => source.insert('redirects', t, {}, 'id'), 'inserts into'],
@@ -495,6 +515,12 @@ describe('declaredDataSource', () => {
 			`It ${verb} redirects.Secret, which this page doesn't declare.`,
 		);
 		expect(source[method]).toHaveBeenCalledTimes(1);
+	});
+
+	it('passes a page through whole, its search and place included', async () => {
+		const source = inner();
+		await declaredDataSource(source, superUser, access).listPage('redirects', 'Rule', 'id', ['id', 'origin'], page);
+		expect(source.listPage).toHaveBeenCalledWith('redirects', 'Rule', 'id', ['id', 'origin'], page);
 	});
 
 	it("passes a record read's projection through", async () => {

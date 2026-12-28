@@ -1,13 +1,10 @@
 'use client';
 
-import { Loading } from '@/components/Loading';
-
+import { DataTableGrid } from '@/components/DataTableGrid';
 import { Input } from '@/components/ui/input';
-import { Table, TableBody, TableCell, TableHeader, TableHeadSortable, TableRow } from '@/components/ui/table';
 import { PAGE_SIZE_OPTIONS, TablePagination } from '@/features/instance/databases/components/TablePagination';
-import { cn } from '@/lib/cn';
 import { ColumnDef, Row, studioClientTableFeatures } from '@/lib/table';
-import { flexRender, PaginationState, RowData, SortingState, useTable } from '@tanstack/react-table';
+import { PaginationState, RowData, SortingState, useTable } from '@tanstack/react-table';
 import { SearchIcon } from 'lucide-react';
 import React, { useLayoutEffect, useState } from 'react';
 
@@ -101,51 +98,7 @@ export function SimpleBrowseDataTable<TData extends RowData>({
 				{children}
 				<div className="grow hidden lg:visible"></div>
 			</div>
-			<Table containerClassName="rounded-md border border-border dark:border-grey-700 bg-card dark:bg-black-dark">
-				<TableHeader>
-					{table.getHeaderGroups().map((headerGroup) => (
-						<TableRow key={headerGroup.id} className="border-none">
-							{headerGroup.headers.map((header) => (
-								<TableHeadSortable key={header.id} header={header} onColumnClick={onColumnClick} />
-							))}
-						</TableRow>
-					))}
-				</TableHeader>
-				<TableBody className="bg-background dark:bg-black">
-					{table.getRowModel().rows?.length
-						? (table.getRowModel().rows.map((row) => (
-							<TableRow
-								key={row.id}
-								data-state={row.getIsSelected() && 'selected'}
-								onClick={() => onRowClick?.(row)}
-								className={cn('hover:bg-muted/10 data-[state=selected]:bg-muted', onRowClick && 'cursor-pointer')}
-							>
-								{row.getVisibleCells().map((cell) => (
-									<TableCell
-										key={cell.id}
-										className="py-2 px-2 overflow-x-hidden max-w-32 text-ellipsis whitespace-nowrap"
-										style={{ width: `${cell.column.getSize()}px` }}
-									>
-										{flexRender(cell.column.columnDef.cell, cell.getContext())}
-									</TableCell>
-								))}
-							</TableRow>
-						)))
-						: (
-							<TableRow>
-								<TableCell colSpan={columns.length} className="h-24 text-center">
-									{isFetching
-										? (
-											<div>
-												<Loading className="p-12" />
-											</div>
-										)
-										: <span>No results.</span>}
-								</TableCell>
-							</TableRow>
-						)}
-				</TableBody>
-			</Table>
+			<DataTableGrid table={table} isFetching={isFetching} onRowClick={onRowClick} onColumnClick={onColumnClick} />
 			{showPager && (
 				<TablePagination
 					pageIndex={pagination.pageIndex}

@@ -14,6 +14,8 @@ export const PAGE_SIZE_OPTIONS = [20, 50, 100, 250] as const;
 export interface UncountedPage {
 	rowCount?: number;
 	hasNextPage?: boolean;
+	/** Every record of a table read without its count, rather than a search's matches. */
+	isWholeTable?: boolean;
 }
 
 interface TablePaginationProps {
@@ -100,7 +102,7 @@ export function TablePagination(
 						{uncountedPage
 							? (isLoading
 								? <TextLoadingSkeleton />
-								: <MatchingRecordCount pageIndex={pageIndex} pageSize={pageSize} page={uncountedPage} />)
+								: <UncountedRecordCount pageIndex={pageIndex} pageSize={pageSize} page={uncountedPage} />)
 							: isCountLoading
 							? <TextLoadingSkeleton />
 							: isEstimatedCount
@@ -187,19 +189,20 @@ export function uncountedTotal(pageIndex: number, pageSize: number, page: Uncoun
 	return pageIndex * pageSize + page.rowCount;
 }
 
-function MatchingRecordCount({ pageIndex, pageSize, page }: {
+function UncountedRecordCount({ pageIndex, pageSize, page }: {
 	pageIndex: number;
 	pageSize: number;
 	page: UncountedPage;
 }) {
 	const total = uncountedTotal(pageIndex, pageSize, page);
+	const matching = page.isWholeTable ? '' : 'matching ';
 	if (total !== undefined) {
-		return <>{addCommasToNumbers(total)} matching {total === 1 ? 'record' : 'records'}</>;
+		return <>{addCommasToNumbers(total)} {matching}{total === 1 ? 'record' : 'records'}</>;
 	}
 	if (page.hasNextPage) {
-		return <>More than {addCommasToNumbers(pageIndex * pageSize + (page.rowCount ?? 0))} matching records</>;
+		return <>More than {addCommasToNumbers(pageIndex * pageSize + (page.rowCount ?? 0))} {matching}records</>;
 	}
-	return <>No matching records on this page</>;
+	return <>No {matching}records on this page</>;
 }
 
 /**

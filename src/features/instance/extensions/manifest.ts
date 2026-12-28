@@ -286,7 +286,8 @@ export type StatValue =
 
 /**
  * A browsable table bound to a Harper table. It reads just its key and the attributes its columns and
- * fields name. Add/edit/delete appear only when the page declares them and the viewer's role grants them.
+ * fields name. The browser searches and sorts a table of up to `EXTENSION_ROW_LIMIT` rows; Harper pages, sorts
+ * and searches a larger one, which sorts by indexed attributes only. Add/edit/delete appear only when the page declares them and the viewer's role grants them.
  * They are raw `insert`/`update`/`delete` on the table, so the component's own Resource logic doesn't run.
  */
 export interface TableSection extends RequiresCapabilities, Refreshes {

@@ -309,6 +309,18 @@ export function declaredDataSource(
 			require(database, table, 'read');
 			return dataSource.list(database, table, primaryKey, attributes);
 		},
+		exceedsRowLimit: async (database, table, primaryKey) => {
+			require(database, table, 'read');
+			return dataSource.exceedsRowLimit(database, table, primaryKey);
+		},
+		listPage: async (database, table, primaryKey, attributes, page) => {
+			require(database, table, 'read');
+			return dataSource.listPage(database, table, primaryKey, attributes, page);
+		},
+		describeAttributes: async (database, table) => {
+			require(database, table, 'read');
+			return dataSource.describeAttributes(database, table);
+		},
 		count: async (database, table, where) => {
 			require(database, table, 'read');
 			return dataSource.count(database, table, where);

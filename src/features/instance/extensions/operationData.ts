@@ -51,7 +51,7 @@ export function readRecordList(answer: unknown, source: OperationSource): Extens
 	return list;
 }
 
-/** The records at the source's `path`, at most {@link EXTENSION_ROW_LIMIT} of them, as a table section reads a table. */
+/** The records at the source's `path`, at most {@link EXTENSION_ROW_LIMIT} of them. */
 export function readOperationRows(answer: unknown, source: OperationSource): ExtensionRows {
 	const list = readRecordList(answer, source);
 	return { records: list.slice(0, EXTENSION_ROW_LIMIT), truncated: list.length > EXTENSION_ROW_LIMIT };
