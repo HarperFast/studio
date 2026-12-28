@@ -160,7 +160,7 @@ describe(ClusterInstanceSignIn, () => {
 		await renderSignIn(clusterWith({ status: 'FAILED' }));
 		expect(screen.getByRole('button', { name: 'Sign In' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Cluster Terminated' })).toBeNull();
-		expect(instanceClient.get).toHaveBeenCalledWith('/health');
+		expect(instanceClient.get).toHaveBeenCalledWith('/health', { timeout: 15_000 });
 	});
 
 	it('calls a removed self-managed cluster removed, not terminated', async () => {
@@ -176,7 +176,7 @@ describe(ClusterInstanceSignIn, () => {
 		expect(screen.getByLabelText('Password')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Sign In' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'Cluster Terminated' })).toBeNull();
-		expect(instanceClient.get).toHaveBeenCalledWith('/health');
+		expect(instanceClient.get).toHaveBeenCalledWith('/health', { timeout: 15_000 });
 	});
 });
 
@@ -225,7 +225,7 @@ describe('the sign-in health probe', () => {
 		page.clusterLoading = true;
 		instanceClient.get.mockResolvedValue({ data: {} });
 		await renderSignIn(clusterWith({}));
-		expect(instanceClient.get).toHaveBeenCalledWith('/health');
+		expect(instanceClient.get).toHaveBeenCalledWith('/health', { timeout: 15_000 });
 	});
 
 	it("doesn't probe the cluster for an instance the cluster doesn't list", async () => {

@@ -1,6 +1,7 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { pollUnlessForbidden, retryUnlessRejected } from '@/react-query/pollUnlessForbidden';
+import { repeatReadTimeout } from '@/react-query/repeatReadTimeout';
 import { queryOptions } from '@tanstack/react-query';
 
 export interface SystemStatus {
@@ -68,10 +69,10 @@ export function getStatusQueryOptions({ entityId, instanceClient }: InstanceClie
 		retryDelay: 10_000,
 		throwOnError: false,
 		enabled,
-		queryFn: async () => {
+		queryFn: async (context) => {
 			const { data } = await instanceClient.post<StatusResponse>('/', {
 				operation: 'get_status',
-			});
+			}, repeatReadTimeout(context));
 			return data;
 		},
 	});
