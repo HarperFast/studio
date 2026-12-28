@@ -88,11 +88,25 @@ export function getOrganizationBillingPermissions(user: User | null, orgId: stri
 	return { view: manage || hasStaffPermission(user, 'billing:read'), manage };
 }
 
+/** Who central manager lets remove the organization's billing account (`StripeAccount.allowDelete`). */
+export function canRemovePaymentMethod(user: User | null, orgId: string): boolean {
+	return isOrganizationAdmin(user, orgId) || hasStaffPermission(user, 'billing:write');
+}
+
+export function useCanRemovePaymentMethod(orgId: string): boolean {
+	const { user } = useCloudAuth();
+	return canRemovePaymentMethod(user, orgId);
+}
+
 /**
- * Mirrors central manager's service-account and API-token endpoints: an admin of the organization (or
- * the core super user). Staff who are not members don't qualify.
+ * Mirrors central manager's service-account and API-token endpoints. Staff who are not members don't qualify.
  */
 export function canManageServiceAccounts(user: User | null, orgId: string): boolean {
+	return isOrganizationAdmin(user, orgId);
+}
+
+/** Central manager's `isOrgAdmin`, which only the `admin` role passes, or its core super user. */
+function isOrganizationAdmin(user: User | null, orgId: string): boolean {
 	if (user?.fabricRole === 'super_user') {
 		return true;
 	}

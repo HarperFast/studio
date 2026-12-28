@@ -22,7 +22,12 @@ vi.mock('@/features/organization/queries/getOrganizationQuery', async (importOri
 	...(await importOriginal<object>()),
 	getOrganizationQueryOptions: (organizationId: string) => ({
 		queryKey: ['test-org', organizationId],
-		queryFn: async () => ({ id: organizationId, type: 'SELF_SERVICE', billing: { paymentMethod: { status: 'pass' } } }),
+		queryFn: async () => ({
+			id: organizationId,
+			type: 'SELF_SERVICE',
+			stripeId: 'cus_1',
+			billing: { paymentMethod: { status: 'pass' } },
+		}),
 	}),
 }));
 // The create form asks which regions have room for a colocated plan; here every region does.

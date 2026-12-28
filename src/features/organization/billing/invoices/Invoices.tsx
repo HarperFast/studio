@@ -6,7 +6,7 @@ import { dataTableColumns } from '@/features/organization/billing/invoices/const
 import { getOrganizationQueryOptions } from '@/features/organization/queries/getOrganizationQuery';
 import { useRefreshClick } from '@/hooks/useRefreshClick';
 import { billedThroughStripe } from '@/integrations/api/orgType';
-import { getStripeInvoicesQueryOptions } from '@/integrations/stripe/useGetStripeInvoices';
+import { getStripeInvoicesQueryOptions, isNoBillingAccount } from '@/integrations/stripe/useGetStripeInvoices';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { RefreshCwIcon } from 'lucide-react';
@@ -16,11 +16,14 @@ export function Invoices() {
 	const { data: organization } = useQuery(getOrganizationQueryOptions(organizationId));
 	const {
 		data,
+		error,
 		refetch,
 		isLoading,
 		isFetching,
 		isRefetching,
-	} = useQuery(getStripeInvoicesQueryOptions(billedThroughStripe(organization) && organization?.id, false));
+	} = useQuery(
+		getStripeInvoicesQueryOptions(billedThroughStripe(organization) && organization, false),
+	);
 
 	const onRefreshClick = useRefreshClick(refetch);
 
@@ -34,6 +37,14 @@ export function Invoices() {
 	}
 	if (isLoading) {
 		return <Loading centered />;
+	}
+	if (organization && (!organization.stripeId || isNoBillingAccount(error))) {
+		return (
+			<span>
+				This organization has no payment method on file, so there are no invoices to show. If one was removed, its
+				invoices don&rsquo;t show here. <ContactUs overEmail={true} /> if you need a copy.
+			</span>
+		);
 	}
 	if (!data || !data.length) {
 		return (

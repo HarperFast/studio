@@ -2,6 +2,7 @@ import type { ClusterChangeRequest } from '@/features/changeRequests/clusterChan
 import { forgetPaymentReturn, rememberPaymentReturn } from '@/features/changeRequests/paymentReturn';
 import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
 import { Organization } from '@/integrations/api/api.patch';
+import { cardOnFile } from '@/integrations/stripe/cardOnFile';
 import { PaymentMethodStatus } from '@/integrations/stripe/paymentMethodStatus';
 import { useCallback } from 'react';
 
@@ -15,7 +16,7 @@ const stripeBypassed = () => import.meta.env.DEV && !import.meta.env.VITE_PUBLIC
 export function hasUsablePaymentMethod(changeRequest: ClusterChangeRequest, organization: Organization | undefined) {
 	return stripeBypassed()
 		|| changeRequest.hasPaymentMethod === true
-		|| organization?.billing?.paymentMethod?.status === PaymentMethodStatus.PASS;
+		|| cardOnFile(organization)?.status === PaymentMethodStatus.PASS;
 }
 
 export function ChangeRequestPayment({
