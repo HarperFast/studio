@@ -1,7 +1,10 @@
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
+import { authStore, type EntityIds } from '@/features/auth/store/authStore';
 import { useMutation } from '@tanstack/react-query';
 
 export interface AlterUserRequestBody extends InstanceClientConfig {
+	/** The entity `instanceClient` is for, so a sign-in there as this user goes on with a new password. */
+	entityId?: EntityIds;
 	username?: string;
 	password?: string;
 	role?: string;
@@ -16,20 +19,27 @@ interface AlterUserResponse {
 }
 
 export async function onAlterUser({
+	entityId,
 	username,
 	password,
 	role,
 	active,
 	instanceClient,
 }: AlterUserRequestBody): Promise<AlterUserResponse> {
-	const { data } = await instanceClient.post('/', {
-		operation: 'alter_user',
-		username,
-		password,
-		role,
-		active,
-	});
-	return data as AlterUserResponse;
+	const alter = async () => {
+		const { data } = await instanceClient.post('/', {
+			operation: 'alter_user',
+			username,
+			password,
+			role,
+			active,
+		});
+		return data as AlterUserResponse;
+	};
+	// Only when this client sends that user's password: a proxied one never does, whatever is still stored.
+	return entityId && password && username && instanceClient.defaults.auth?.username === username
+		? authStore.changePassword(entityId, instanceClient.defaults.baseURL, { username, password }, alter)
+		: alter();
 }
 
 export function useAlterUser() {

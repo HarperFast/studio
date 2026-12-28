@@ -8,6 +8,7 @@ const { auth } = vi.hoisted(() => ({ auth: { user: null as User | null } }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
 	useCloudAuth: () => ({ user: auth.user }),
+	useInstanceAuth: () => ({ isLoading: false, user: { username: 'admin' } }),
 }));
 vi.mock('@/features/instance/InstanceNavBar', () => ({ InstanceNavBar: () => null }));
 vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => null }));

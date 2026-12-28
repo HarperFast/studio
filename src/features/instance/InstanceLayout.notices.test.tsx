@@ -2,6 +2,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/hooks/useAuth', () => ({ useInstanceAuth: () => ({ isLoading: false, user: { username: 'admin' } }) }));
 vi.mock('@/hooks/usePermissions', () => ({ useChatPermission: () => false }));
 vi.mock('@/features/instance/InstanceNavBar', () => ({ InstanceNavBar: () => null }));
 vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => null }));

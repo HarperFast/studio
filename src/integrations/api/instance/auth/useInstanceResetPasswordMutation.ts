@@ -75,6 +75,7 @@ async function onInstanceResetPassword({
 		// if the usernames match, we need to alter the user...
 		if (desiredUsername === defaultClusterUsername) {
 			await onAlterUser({
+				entityId: clusterId,
 				username: desiredUsername,
 				password: newPassword,
 				instanceClient,
