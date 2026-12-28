@@ -306,6 +306,38 @@ describe('post-deploy e2e jobs', () => {
 	});
 });
 
+/** A copy made before the strip would bring the sourcemaps back, and one changed after the check ships unchecked. */
+describe('studio-deploy compresses what it ships', () => {
+	type Step = { name?: string; run?: string; if?: unknown; 'continue-on-error'?: unknown };
+	const steps: Step[] = parse(readFileSync(join(WORKFLOWS_DIR, '../actions/studio-deploy/action.yaml'), 'utf8')).runs
+		.steps;
+	const stepRunning = (command: string) => steps.findIndex((step) => step.run?.includes(command));
+
+	it('after the sourcemap strip and before staging, then checks the staged folder right before the deploy', () => {
+		const order = [
+			'pnpm build',
+			"-name '*.js.map' -delete",
+			'precompress.ts" compress web',
+			'mv web deploy/',
+			'precompress.ts" check deploy/web',
+			'harper deploy_component',
+		].map(stepRunning);
+
+		expect(order).not.toContain(-1);
+		expect(order).toEqual([...order].sort((a, b) => a - b));
+		expect(order[5]).toBe(order[4] + 1);
+	});
+
+	it('cannot skip or ignore either step', () => {
+		for (const command of ['compress web', 'check deploy/web']) {
+			const step = steps[stepRunning(command)];
+			expect(step?.run).toMatch(/^node "\$GITHUB_ACTION_PATH\/precompress\.ts" (compress|check) [\w/]+$/);
+			expect(step).not.toHaveProperty('if');
+			expect(step).not.toHaveProperty('continue-on-error');
+		}
+	});
+});
+
 describe('isPrivileged recognises every privileged form', () => {
 	const job = (body: string) => `on: [merge_group]\njobs:\n  j:\n${body}`;
 

@@ -16,7 +16,7 @@ inputs:
     description: 'Cut a semantic release before building the bundle that gets deployed'
     default: 'false'
   restart:
-    description: 'Restart the component after deploying. Required for a template dependency change to take effect'
+    description: 'Restart the component after deploying. Required for a change to the deploy template to take effect'
     default: 'false'
   github-token:
     description: 'Token semantic-release pushes the tag and release with; only needed when release is true'
@@ -90,6 +90,11 @@ runs:
     - name: Strip sourcemaps from the deployed bundle
       shell: bash
       run: find web/assets -name '*.js.map' -delete
+    # The template's static server sends these in place of the originals. After the strip, or the maps
+    # would get copies too.
+    - name: Compress the bundle
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/precompress.ts" compress web
     - name: Stage the deploy directory
       shell: bash
       env:
@@ -107,6 +112,11 @@ runs:
         echo "DEPLOY_RESTART=$RESTART" >> "$GITHUB_ENV"
         echo "Deploying with restart=$RESTART"
         cat deploy/package.json
+    # On the folder that ships, as the last step before it does: a stale copy would be served in place
+    # of the file it no longer matches, and a missing one would go unnoticed.
+    - name: Check the compressed copies
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/precompress.ts" check deploy/web
     - name: Deploy to ${{ inputs.environment }}
       id: component
       shell: bash
