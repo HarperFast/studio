@@ -52,6 +52,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 	useInstanceSchemaTablePermission: () => true,
 	useInstanceSchemaTableReadDenied: () => false,
 	useInstanceTablePutPermission: () => true,
+	useInstanceTableInvalidatePermission: () => false,
 }));
 vi.mock('./PickColumnsDropdown', () => ({ PickColumnsDropdown: () => null }));
 vi.mock('@/hooks/useMonacoTheme', () => ({ useMonacoTheme: () => 'light' }));
@@ -235,12 +236,15 @@ describe('DatabaseTableView with keys past 2^53', { timeout: 30_000 }, () => {
 
 	// A JSON read rounds the BigInt key to 2^54, which the second record holds exactly.
 	it('drops a selection made on a JSON page when the same rows come back over CBOR', async () => {
-		connect('https://ins-1.example.com:9925/', 'String', [KEY, 2 ** 54]);
+		connect('https://ins-1.example.com:9925/', 'String', [KEY, 2 ** 54, 7]);
 		harper.failCborList = true;
 		const queryClient = renderGrid();
 
-		const [first] = await screen.findAllByRole('checkbox', { name: 'Select record' }, { timeout: 10_000 });
-		fireEvent.click(first);
+		const checkboxes = await screen.findAllByRole('checkbox', { name: 'Select record' }, { timeout: 10_000 });
+		// A JSON page may have rounded the keys past 2^53, so only the small key can be selected on it.
+		const selectable = checkboxes.filter((checkbox) => !checkbox.hasAttribute('disabled'));
+		expect(selectable).toHaveLength(1);
+		fireEvent.click(selectable[0]);
 		expect(screen.getByRole('button', { name: /Delete Selected \([1-9]/ })).toBeTruthy();
 
 		harper.failCborList = false;

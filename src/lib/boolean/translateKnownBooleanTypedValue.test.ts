@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { translateKnownBooleanTypedValue } from './translateKnownBooleanTypedValue';
+import { isKnownBooleanTypedValue, translateKnownBooleanTypedValue } from './translateKnownBooleanTypedValue';
 
 describe('translateKnownBooleanTypedValue', () => {
 	it('returns true for all accepted true-like strings (case-insensitive)', () => {
@@ -53,5 +53,16 @@ describe('translateKnownBooleanTypedValue', () => {
 		expect(translateKnownBooleanTypedValue('yes ')).toBe(true);
 		expect(translateKnownBooleanTypedValue('\tyes')).toBe(true);
 		expect(translateKnownBooleanTypedValue('true\n')).toBe(true);
+	});
+});
+
+describe('isKnownBooleanTypedValue', () => {
+	it('knows the true spellings and the plain false ones, and no others', () => {
+		for (const known of ['TRUE', 'yes', ' 1 ', 'False', 'no', '0']) {
+			expect(isKnownBooleanTypedValue(known)).toBe(true);
+		}
+		for (const unknown of ['truue', 'nope', '', 'null']) {
+			expect(isKnownBooleanTypedValue(unknown)).toBe(false);
+		}
 	});
 });

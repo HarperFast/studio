@@ -4,7 +4,10 @@ import {
 	RelationshipAttributeInfo,
 } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
-import { translateKnownBooleanTypedValue } from '@/lib/boolean/translateKnownBooleanTypedValue';
+import {
+	isKnownBooleanTypedValue,
+	translateKnownBooleanTypedValue,
+} from '@/lib/boolean/translateKnownBooleanTypedValue';
 import { autoCast } from '@/lib/casting/autoCast';
 import { queryOptions } from '@tanstack/react-query';
 import { ResponseType } from 'axios';
@@ -229,6 +232,26 @@ function holdsBigInt(value: unknown): boolean {
 	return false;
 }
 
+const reparsedOperands = new WeakSet<SearchCondition>();
+
+export function isReparsedOperand(condition: SearchCondition): boolean {
+	return reparsedOperands.has(condition);
+}
+
+export function markReparsedOperand(condition: SearchCondition): void {
+	reparsedOperands.add(condition);
+}
+
+// The grid filters on what parsing kept: '0x10' and '12abc' on 0 and 12, '42.000000000000001' on an integer column
+// on 42, and '1e-400' on 0.
+export function parsedAsTyped(typed: string, parsed: number, integer: boolean): boolean {
+	const literal = typed.trim();
+	if (integer) {
+		return /^[+-]?\d+$/.test(literal);
+	}
+	return Number(literal) === parsed && (parsed !== 0 || !/[1-9]/.test(literal.split(/e/i)[0]));
+}
+
 export function translateColumnFilterToSearchConditions(
 	key: string,
 	rawValues: string,
@@ -249,18 +272,65 @@ export function translateColumnFilterToSearchCondition(
 	relationshipInfo?: RelationshipAttributeInfo,
 	encoding: RecordEncoding = 'json',
 ): SearchCondition {
-	if (rawValue.startsWith(key)) {
-		rawValue = rawValue.substring(key.length);
+	if (!rawValue.startsWith(key)) {
+		return translateFilterValue(key, rawValue, attribute, relationshipInfo, encoding);
 	}
+	// The grid reads a value that starts with the column's name without it: `nameplate` in `name` filters on `plate`.
+	const condition = translateFilterValue(key, rawValue.substring(key.length), attribute, relationshipInfo, encoding);
+	reparsedOperands.add(condition);
+	return condition;
+}
+
+function translateFilterValue(
+	key: string,
+	rawValue: string,
+	attribute: InstanceAttribute | undefined,
+	relationshipInfo: RelationshipAttributeInfo | undefined,
+	encoding: RecordEncoding,
+): SearchCondition {
 	if (relationshipInfo) {
 		return translateRelationshipColumnFilter(key, rawValue, relationshipInfo, encoding);
 	}
 	const { comparator, value } = parseComparator(rawValue);
-	return {
+	const condition: SearchCondition = {
 		search_attribute: key,
 		search_type: comparator,
 		search_value: castFilterValue(value, attribute, encoding),
 	};
+	if (!castAsTyped(value, attribute, condition.search_value)) {
+		reparsedOperands.add(condition);
+	}
+	return condition;
+}
+
+export function castAsTyped(typed: string, attribute: InstanceAttribute | undefined, cast: unknown): boolean {
+	switch (attribute?.type) {
+		case 'Int':
+		case 'BigInt':
+		case 'Long':
+			return integerAsTyped(typed, cast);
+		case 'Float':
+			return parsedAsTyped(typed, cast as number, false);
+		case 'Boolean':
+			return isKnownBooleanTypedValue(typed);
+		default:
+			return true;
+	}
+}
+
+// An integer column reads `1e3` as 1000, so a decimal or exponent spelling is as typed when it writes exactly the
+// integer sent.
+function integerAsTyped(typed: string, cast: unknown): boolean {
+	const literal = typed.trim();
+	if (/^[+-]?\d+$/.test(literal)) {
+		return true;
+	}
+	const isInteger = typeof cast === 'bigint' || (typeof cast === 'number' && Number.isInteger(cast));
+	if (!isInteger || !DECIMAL.test(literal) || !Number.isFinite(parseFloat(literal))) {
+		return false;
+	}
+	const written = decimalInteger(literal);
+	return !!written && !written.cut && BigInt(cast) === written.integer;
 }
 
 /**
@@ -457,15 +527,18 @@ function translateRelationshipColumnFilter(
 	if (subProperty === relationshipInfo.relatedPrimaryKey && relationshipInfo.foreignKeyAttribute) {
 		// The stored foreign key holds exactly the related primary key: query it directly (uses
 		// its index, and works on servers whose operations API can't execute relationship joins).
-		return {
-			...condition,
-			search_attribute: relationshipInfo.foreignKeyAttribute,
-		};
+		return onAttribute(condition, relationshipInfo.foreignKeyAttribute);
 	}
-	return {
-		...condition,
-		search_attribute: [key, subProperty],
-	};
+	return onAttribute(condition, [key, subProperty]);
+}
+
+function onAttribute(
+	condition: SearchCondition,
+	search_attribute: SearchCondition['search_attribute'],
+): SearchCondition {
+	const moved = { ...condition, search_attribute };
+	if (reparsedOperands.has(condition)) { reparsedOperands.add(moved); }
+	return moved;
 }
 
 const comparatorEqualityPrefixMappings: Record<string, SearchComparator> = {

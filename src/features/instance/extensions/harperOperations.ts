@@ -41,6 +41,7 @@ export const HARPER_OPERATIONS: ReadonlySet<string> = new Set([
 	'describe_all',
 	'describe_metric',
 	'delete',
+	'invalidate',
 	'add_user',
 	'alter_user',
 	'drop_user',

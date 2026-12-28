@@ -115,7 +115,11 @@ function OperationsCell({ permission }: { permission: LocalRole['permission'] })
 			</span>
 		);
 	}
-	const effective = expandEffectiveOperations(getOperationsAllowlist(permission) ?? [], allowlistVersion.band);
+	const effective = expandEffectiveOperations(
+		getOperationsAllowlist(permission) ?? [],
+		allowlistVersion.band,
+		allowlistVersion.version,
+	);
 	const summary = summarizeOperations(effective);
 	return (
 		<span title={summary}>
