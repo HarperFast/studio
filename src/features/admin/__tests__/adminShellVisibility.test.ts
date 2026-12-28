@@ -125,6 +125,18 @@ describe('admin section visibility', () => {
 	it('hides Workflows from a legacy-API fabric_admin', () => {
 		expect(labels(user('fabric_admin'))).not.toContain('Workflows');
 	});
+
+	// audit:read is outside READ_ALL: the history names which staff member did what.
+	it('shows Audit only to holders of audit:read', () => {
+		expect(labels(user('fabric_admin', ['audit:read']))).toEqual(['Audit']);
+		expect(labels(user('super_user', ['audit:read', 'region:read']))).toEqual(['Audit', 'Regions']);
+		expect(labels(user('fabric_readonly', ['region:read', 'workflow:read']))).toEqual(['Regions', 'Workflows']);
+	});
+
+	it('hides Audit from a central manager that predates staffPermissions', () => {
+		expect(labels(user('fabric_admin'))).not.toContain('Audit');
+		expect(labels(user('super_user'))).not.toContain('Audit');
+	});
 });
 
 describe('admin rail order', () => {
@@ -133,6 +145,7 @@ describe('admin rail order', () => {
 		const rail = visibleAdminItems(user('fabric_admin', [
 			'agent:read',
 			'apiToken:self',
+			'audit:read',
 			'cluster:read',
 			'config:write',
 			'host:read',
@@ -142,7 +155,7 @@ describe('admin rail order', () => {
 			'user:status',
 			'workflow:read',
 		])).map((item) => item.label);
-		expect(rail).toHaveLength(9);
+		expect(rail).toHaveLength(10);
 		expect(rail).toEqual([...rail].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
 	});
 });

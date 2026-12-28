@@ -1,3 +1,4 @@
+import { validateAuditSearch } from '@/features/admin/audit/auditSearch';
 import { adminRedirectFor, AdminShell } from '@/features/admin/components/AdminShell';
 import { dashboardLayout } from '@/router/dashboardRoute';
 import { guardedAppSignIn } from '@/router/guardedAppSignIn';
@@ -160,6 +161,14 @@ const agentRunRoute = createRoute({
 	component: lazyRouteComponent(async () => import('@/features/admin/agent/RunDetail'), 'RunDetailPage'),
 });
 
+const auditRoute = createRoute({
+	getParentRoute: () => adminLayoutRoute,
+	path: 'audit',
+	head: () => ({ meta: [{ title: 'Audit — Harper Fabric' }] }),
+	validateSearch: validateAuditSearch,
+	component: lazyRouteComponent(async () => import('@/features/admin/audit/index'), 'AuditAdminIndex'),
+});
+
 // Parent: adminLayoutRoute (keep in lockstep with rootRouteTree's addChildren).
 export const adminRoutes = [
 	adminIndexRoute,
@@ -178,4 +187,5 @@ export const adminRoutes = [
 	workflowDetailRoute,
 	agentRoute,
 	agentRunRoute,
+	auditRoute,
 ];
