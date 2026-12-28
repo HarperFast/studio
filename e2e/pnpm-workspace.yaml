@@ -15,3 +15,7 @@ packages:
 #   (inert while the committed lockfile is used with --frozen-lockfile).
 onlyBuiltDependencies: []
 minimumReleaseAge: 10080
+# cbor-x, the codec the app reads and writes records with, runs without this native speed-up, whose
+# install script the rule above would refuse.
+overrides:
+  'cbor-x>cbor-extract': '-'

@@ -23,6 +23,7 @@
 	"devDependencies": {
 		"@playwright/test": "^1.55.0",
 		"@types/node": "^26.0.0",
+		"cbor-x": "^1.6.9",
 		"dotenv": "^18.0.0",
 		"mailosaur": "^11.0.0",
 		"typescript": "~7.0.0"

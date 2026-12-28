@@ -181,6 +181,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  cbor-x>cbor-extract: '-'
+
 importers:
 
   .:
@@ -191,6 +194,9 @@ importers:
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.12
+      cbor-x:
+        specifier: ^1.6.9
+        version: 1.6.9
       dotenv:
         specifier: ^18.0.0
         version: 18.0.10
@@ -335,6 +341,9 @@ packages:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
 
+  cbor-x@1.6.9:
+    resolution: {integrity: sha512-TCT9XHLb4iPGQ99fpQjcTRncbus6cXHvSD/RY+bPrDACBCJKiQLmAM6r7/BgQcI5i+8h4gwp4vjfb6S6T8bPGw==}
+
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
     engines: {node: '>=6.0'}
@@ -454,6 +463,8 @@ snapshots:
     optional: true
 
   agent-base@7.1.4: {}
+
+  cbor-x@1.6.9: {}
 
   debug@4.4.3:
     dependencies:
