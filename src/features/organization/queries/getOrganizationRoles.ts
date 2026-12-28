@@ -3,7 +3,7 @@ import { SchemaOrganizationRole } from '@/integrations/api/api.gen';
 import { pollUnlessForbidden } from '@/react-query/pollUnlessForbidden';
 import { queryOptions } from '@tanstack/react-query';
 
-async function getOrganizationRoles(organizationId: string): Promise<SchemaOrganizationRole[]> {
+export async function getOrganizationRoles(organizationId: string): Promise<SchemaOrganizationRole[]> {
 	const { data } = await apiClient.get(`/OrganizationRole/${organizationId}` as '/OrganizationRole/'); // TODO: The API is not describing itself accurately.
 	return data;
 }

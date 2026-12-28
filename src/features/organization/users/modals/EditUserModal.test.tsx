@@ -108,6 +108,7 @@ async function renderModal(data: SchemaUser) {
 					closeModal={closeModal}
 					data={data}
 					isModalOpen
+					onLeft={vi.fn()}
 					onUserUpdated={onUserUpdated}
 					orgUserCount={3}
 					orgAdminCount={1}
@@ -233,7 +234,7 @@ describe('EditUserModal — a pending invitation', () => {
 		['has left this organization', null],
 	])('unlinks nothing on a 403 when a fresh read shows the user %s', async (_case, status) => {
 		del.mockRejectedValue(httpError(403));
-		const { onUserUpdated, client } = await renderModal(user({}));
+		const { onUserUpdated } = await renderModal(user({}));
 		get.mockResolvedValue({ data: membersWith(status) });
 
 		await cancelInvite();
@@ -245,7 +246,6 @@ describe('EditUserModal — a pending invitation', () => {
 		);
 		expect(toast.success).not.toHaveBeenCalled();
 		expect(toast.error).not.toHaveBeenCalled();
-		expect(client.getQueryData<SchemaOrganizationRole[]>(['org-1', 'roles'])).toEqual(membersWith(status));
 		expect(onUserUpdated).toHaveBeenCalledTimes(1);
 	});
 

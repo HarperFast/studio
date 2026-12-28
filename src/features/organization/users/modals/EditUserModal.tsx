@@ -1,8 +1,12 @@
 import { Loading } from '@/components/Loading';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { authStore, OverallAppSignIn } from '@/features/auth/store/authStore';
 import { useCancelUserInvite } from '@/features/organization/mutations/cancelUserInvite';
 import { useRemoveUserFromOrganizationRole } from '@/features/organization/mutations/removeUserFromOrganizationRole';
-import { getOrganizationRolesQueryOptions } from '@/features/organization/queries/getOrganizationRoles';
+import {
+	getOrganizationRoles,
+	getOrganizationRolesQueryOptions,
+} from '@/features/organization/queries/getOrganizationRoles';
 import { OrgUserRoleCheckbox } from '@/features/organization/users/components/OrgUserRoleCheckbox';
 import { RemoveUserFromOrgButton } from '@/features/organization/users/components/RemoveUserFromOrgButton';
 import {
@@ -16,7 +20,7 @@ import { useOrganizationRolePermissions } from '@/hooks/usePermissions';
 import { SchemaOrganizationRole, SchemaUser } from '@/integrations/api/api.gen';
 import { keyBy } from '@/lib/keyBy';
 import { shouldToastOwnFailure } from '@/react-query/queryClient';
-import { useIsMutating, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { onlineManager, useIsMutating, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { AxiosError } from 'axios';
 import { TriangleAlertIcon } from 'lucide-react';
@@ -27,6 +31,7 @@ export function EditUserModal({
 	closeModal,
 	data,
 	isModalOpen,
+	onLeft,
 	onUserUpdated,
 	orgUserCount,
 	orgAdminCount,
@@ -34,6 +39,7 @@ export function EditUserModal({
 	closeModal: () => void;
 	data: SchemaUser;
 	isModalOpen: boolean;
+	onLeft: () => void;
 	onUserUpdated: () => void;
 	orgUserCount: number;
 	orgAdminCount: number;
@@ -78,24 +84,26 @@ export function EditUserModal({
 	// A 403 also answers a user who accepted after this list loaded and now belongs to an org this admin can't
 	// manage, so the fallback re-reads the member list and unlinks only roles the user still holds here as PENDING.
 	const rolesStillPendingHere = useCallback(async () => {
-		const options = getOrganizationRolesQueryOptions(organizationId);
-		// fetchQuery would join a poll already in flight, which may have read the user before they accepted.
-		await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
-		const roles = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+		// Not through the page's query. That could join a poll sent before they accepted, or be cancelled by a role change,
+		// which answers with the old list.
+		const roles = await getOrganizationRoles(organizationId);
 		const member = collectOrgUsers(roles).find((user) => user.id === data.id);
 		return member?.status === 'PENDING' ? member.roles : [];
-	}, [queryClient, organizationId, data.id]);
+	}, [organizationId, data.id]);
 
 	// Out of the list now rather than when the refetch lands, so the table row stops offering Resend.
 	const dropFromMemberList = useCallback(() => {
+		const { queryKey } = getOrganizationRolesQueryOptions(organizationId);
 		queryClient.setQueryData(
-			getOrganizationRolesQueryOptions(organizationId).queryKey,
+			queryKey,
 			(roles) =>
 				roles?.map((role) => ({
 					...role,
 					userIds: (role.userIds ?? []).filter((id) => id !== data.id),
 					users: role.users?.filter((user) => user?.id !== data.id),
 				})),
+			// As old as it was, or the role checkboxes would take it for a new list, without the changes made since.
+			{ updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt },
 		);
 	}, [queryClient, organizationId, data.id]);
 
@@ -115,10 +123,14 @@ export function EditUserModal({
 					: `${data.email} was removed from the organization.`,
 			);
 		}
+		if (isSelf && failures.length === 0) {
+			onLeft();
+			return;
+		}
 		// Refetch either way so the list reflects whatever actually changed, then close.
 		setIsRemoving(false);
 		onUserUpdated();
-	}, [unlinkOrgRoles, data.roles, data.email, isSelf, onUserUpdated]);
+	}, [unlinkOrgRoles, data.roles, data.email, isSelf, onLeft, onUserUpdated]);
 
 	// Not `unlinkOrgRoles`: that leaves the PENDING user holding the email's account claim, so a later
 	// sign-up with the address would still resolve to this invitation.
@@ -127,6 +139,14 @@ export function EditUserModal({
 		setCancelStarted(true);
 		const notPending = `The invitation to ${data.email} is no longer pending. It was accepted or already cancelled.`;
 		let removedHere = false;
+		const signOutGeneration = authStore.getSignOutGeneration(OverallAppSignIn);
+		const hasSignedOut = () => authStore.getSignOutGeneration(OverallAppSignIn) !== signOutGeneration;
+		const stopIfOfflineOrSignedOut = () => {
+			// Offline, the rest would wait and go out on an old answer. After a sign-out, the next session would carry it.
+			if (!onlineManager.isOnline() || hasSignedOut()) {
+				throw new Error('Offline or signed out');
+			}
+		};
 		try {
 			const outcome = await cancelUserInvite({ userId: data.id });
 			if (outcome === 'cancelled') {
@@ -135,7 +155,9 @@ export function EditUserModal({
 			} else if (outcome === 'not-pending') {
 				toast.info(notPending);
 			} else {
+				stopIfOfflineOrSignedOut();
 				const roles = await rolesStillPendingHere();
+				stopIfOfflineOrSignedOut();
 				if (roles.length === 0) {
 					toast.info(notPending);
 				} else {
@@ -159,14 +181,13 @@ export function EditUserModal({
 		setIsRemoving(false);
 		onUserUpdated();
 		// After closing: dropping the user while this dialog is still open for them would unmount it under the URL.
-		if (removedHere) {
+		if (removedHere && !hasSignedOut()) {
 			dropFromMemberList();
 		}
 	}, [cancelUserInvite, rolesStillPendingHere, unlinkOrgRoles, dropFromMemberList, data.id, data.email, onUserUpdated]);
 
 	return (
-		// Not dismissable mid-removal: the latch above would go with it, and the removal's closing navigation
-		// could then shut another user's dialog.
+		// Not dismissable mid-removal: the latch above would go with it.
 		<Dialog onOpenChange={isRemoving ? undefined : changesMade ? onUserUpdated : closeModal} open={isModalOpen}>
 			<DialogContent resizable>
 				<DialogHeader>
@@ -250,7 +271,7 @@ function EditUserRolesList({
 	canRemove: boolean;
 	setChangesMade: (value: boolean) => void;
 }) {
-	const { data: orgRoles } = useSuspenseQuery(getOrganizationRolesQueryOptions(organizationId));
+	const { data: orgRoles, dataUpdatedAt } = useSuspenseQuery(getOrganizationRolesQueryOptions(organizationId));
 	const selectedRoles = useMemo(() => data.roles ? keyBy(data.roles, 'id') : {}, [data]);
 
 	return (
@@ -261,7 +282,9 @@ function EditUserRolesList({
 					readOnly={!update}
 					canRemove={canRemove}
 					data={data}
+					organizationId={organizationId}
 					orgRole={orgRole}
+					rolesReadAt={dataUpdatedAt}
 					selectedRoles={selectedRoles}
 					setChangesMade={setChangesMade}
 				/>
