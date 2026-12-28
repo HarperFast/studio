@@ -946,7 +946,7 @@ The Datadog RUM SDK instruments `console.error` and reports each call as an erro
 ([`src/react-query/queryClient.ts`](src/react-query/queryClient.ts)) opens with `console.error(rawErr)`,
 so a handled query/mutation rejection reaches RUM today purely as a side effect of showing its toast
 — subject to [`shouldKeepEvent`](src/integrations/datadog/shouldKeepEvent.ts), which then drops
-timeouts, 401s and third-party stacks in `beforeSend`. Reaching RUM is not the same as reaching
+timeouts, network errors, 401s and third-party stacks in `beforeSend`. Reaching RUM is not the same as reaching
 Error Tracking.
 
 That matters when replacing a toast with inline form copy: drop the `errorHandler` call and the

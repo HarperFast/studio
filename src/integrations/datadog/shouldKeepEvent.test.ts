@@ -148,10 +148,10 @@ describe('shouldKeepEvent', () => {
 		).toBe(true);
 	});
 
-	// `src/main.tsx`'s root handlers log `console.error('Caught error:', error, errorInfo)`. The SDK
+	// A handler may log text around the error: `console.error('Caught error:', error, errorInfo)`. The SDK
 	// joins every param into `error.message` but takes `error.type` from the Error param alone, so
 	// the appended component stack cannot defeat the name gate the way it would a message anchor.
-	it('discards a timeout relayed through a React root error handler', () => {
+	it('discards a timeout logged with text around it', () => {
 		expect(
 			shouldKeepEvent(errorEvent({
 				type: 'AxiosError',
@@ -206,8 +206,44 @@ describe('shouldKeepEvent', () => {
 		expect(shouldKeepEvent(errorEvent({ message: 'Failed to deploy component: invalid package' }))).toBe(true);
 	});
 
-	// #1669 owns whether these console-relayed request failures should be dropped. Until then they
-	// are kept, and nothing about the request can change that: the SDK never names one (#1690).
+	describe('requests that got no answer', () => {
+		// The only two spellings in production: `console.error` puts the name in front, `addReactError` doesn't (#1669).
+		it.each([
+			['console', 'AxiosError: Network Error'],
+			['custom', 'Network Error'],
+		])('discards one the SDK recorded from %s', (source, message) => {
+			expect(shouldKeepEvent(errorEvent({ type: 'AxiosError', source, message }))).toBe(false);
+		});
+
+		it.each(['ImportJobUnconfirmedError', 'RestartUnconfirmedError'])('discards one a %s quotes', (type) => {
+			const message = `${type}: Studio stopped watching: Network Error`;
+			expect(shouldKeepEvent(errorEvent({ type, source: 'console', message }))).toBe(false);
+		});
+
+		it.each([
+			['another Axios failure', 'AxiosError', 'AxiosError: Request failed with status code 503'],
+			['an Axios message that only starts the same way', 'AxiosError', 'AxiosError: Network Error: bad certificate'],
+			['an Axios message that only ends the same way', 'AxiosError', 'AxiosError: Upstream: Network Error'],
+			[
+				'a log line that says what the failure left behind',
+				'AxiosError',
+				'Failed to revoke an API token that was never shown AxiosError: Network Error',
+			],
+			['the same message under another name', 'Error', 'Error: Network Error'],
+			['the same message with no name', undefined, 'Network Error'],
+			['a server message that quotes it', 'SSEOperationError', 'SSEOperationError: Install failed: Network Error'],
+			['an unconfirmed job that quotes nothing', 'ImportJobUnconfirmedError', 'Stopped following at the deadline'],
+			[
+				'an unconfirmed restart that quotes an HTTP status',
+				'RestartUnconfirmedError',
+				'RestartUnconfirmedError: The restart was accepted: Request failed with status code 503',
+			],
+		])('keeps %s', (_label, type, message) => {
+			expect(shouldKeepEvent(errorEvent({ type, source: 'console', message }))).toBe(true);
+		});
+	});
+
+	// Nothing about the request can change these: the SDK never names one (#1690).
 	describe('request failures', () => {
 		const instanceOperationUrls = [
 			'https://api.harper.fast/HDBInstance/ins-123/operation',
@@ -217,13 +253,12 @@ describe('shouldKeepEvent', () => {
 		it.each([
 			'AxiosError: Request failed with status code 500',
 			'AxiosError: Request failed with status code 502',
-			'AxiosError: Network Error',
 		])('keeps a console-relayed %s', (message) => {
 			expect(shouldKeepEvent(errorEvent({ type: 'AxiosError', source: 'console', message }))).toBe(true);
 		});
 
 		it.each(instanceOperationUrls)('keeps them with an error.resource.url of %s', (url) => {
-			for (const message of ['Request failed with status code 500', 'Network Error', 'timeout exceeded']) {
+			for (const message of ['Request failed with status code 500', 'timeout exceeded']) {
 				expect(shouldKeepEvent(errorEvent({ message }))).toBe(true);
 				expect(shouldKeepEvent(errorEvent({ message, resource: { url } }))).toBe(true);
 			}
