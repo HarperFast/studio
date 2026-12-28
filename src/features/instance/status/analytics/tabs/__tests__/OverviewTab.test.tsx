@@ -8,7 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // renders inside its Suspense boundary.
 const mockState = vi.hoisted(() => ({ failSystemInfo: false }));
 
-vi.mock('@/integrations/api/instance/status/getSystemInformation', () => ({
+vi.mock('@/hooks/useAuth', () => ({ useInstanceAuth: () => ({ user: null }) }));
+
+vi.mock('@/integrations/api/instance/status/getSystemInformation', async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	getSystemInformationQueryOptions: () => ({
 		queryKey: ['mock-system-info', mockState.failSystemInfo],
 		queryFn: async () => {

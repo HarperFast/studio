@@ -1,5 +1,7 @@
-import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
 import { queryOptions } from '@tanstack/react-query';
+import type { AxiosInstance, AxiosRequestConfig } from 'axios';
+import { readAnsweringNodeName } from './getAnsweringNodeName';
 
 interface SystemInformationResponse {
 	system: {
@@ -96,15 +98,62 @@ interface SystemInformationResponse {
 	[key: string]: unknown;
 }
 
+/** Harper gathers and answers only the attributes listed (harper v5.4.6 `utility/environment/systemInformation.ts:718`). */
+async function readSystemInformation<Attribute extends 'network' | 'disk' | 'cpu' | 'memory' | 'system'>(
+	instanceClient: AxiosInstance,
+	attributes: Attribute[],
+	config?: AxiosRequestConfig,
+) {
+	const { data } = await instanceClient.post<Pick<SystemInformationResponse, Attribute>>('/', {
+		operation: 'system_information',
+		attributes,
+	}, config);
+	return data;
+}
+
 export function getSystemInformationQueryOptions({ entityId, instanceClient }: InstanceClientIdConfig) {
 	return queryOptions({
 		queryKey: ['system_information', entityId] as const,
-		queryFn: async () => {
-			const { data } = await instanceClient.post<SystemInformationResponse>('/', {
-				operation: 'system_information',
-				attributes: ['network', 'disk', 'cpu', 'memory', 'system'],
-			});
-			return data;
+		queryFn: () => readSystemInformation(instanceClient, ['network', 'disk', 'cpu', 'memory', 'system']),
+	});
+}
+
+interface NodeVersionReading {
+	nodeVersion: string;
+	nodeName: string | null;
+}
+
+/**
+ * The Node.js version an instance runs on, or `null` when Harper couldn't tell. For a super user only: Harper refuses
+ * `system_information` to anyone else (harper v5.4.6 `utility/operation_authorization.ts:264`).
+ *
+ * - It is what `node -v` prints on Harper's PATH (`utility/environment/systemInformation.ts:424`). A Fabric image has
+ *   one Node.js, so that is Harper's own; a self-managed server can have several.
+ * - The answer also describes the host, so only the version is kept.
+ * - Cached for the session, per Harper version: an upgrade can bring another Node.js, and no event tells Studio of one.
+ */
+export function getNodeVersionQueryOptions(
+	{ entityId, entityType, instanceClient }: InstanceClientIdConfig & InstanceTypeConfig,
+	harperVersion: string | undefined,
+) {
+	return queryOptions({
+		queryKey: ['system_information', entityId, 'node_version', harperVersion] as const,
+		staleTime: Infinity,
+		gcTime: Infinity,
+		retry: false,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		meta: { quietErrors: true },
+		queryFn: async (): Promise<NodeVersionReading | null> => {
+			const [info, nodeName] = await Promise.all([
+				readSystemInformation(instanceClient, ['system'], { skipGatewayRetry: true }),
+				// The row waits for its label, so a slow or failing one gives up early.
+				entityType === 'cluster'
+					? readAnsweringNodeName(instanceClient, { skipGatewayRetry: true, timeout: 5_000 })
+					: null,
+			]);
+			const nodeVersion: unknown = info?.system?.node_version;
+			return typeof nodeVersion === 'string' && nodeVersion ? { nodeVersion, nodeName } : null;
 		},
 	});
 }
