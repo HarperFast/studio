@@ -18,6 +18,7 @@ import { SearchIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { useState } from 'react';
 import { UseFormReturn } from 'react-hook-form';
 import z from 'zod';
+import { LOG_LEVELS } from '../logView';
 
 // In dark mode `--card`, `--input`, and `--border` all resolve to grey-700, so a default
 // field is invisible against the filters card. Give the fields a distinct fill + visible
@@ -159,13 +160,9 @@ export function LogsFiltersForm({
 											</SelectTrigger>
 											<SelectContent>
 												<SelectGroup>
-													<SelectItem value="undefined">All</SelectItem>
-													<SelectItem value="notify">Notify</SelectItem>
-													<SelectItem value="error">Error</SelectItem>
-													<SelectItem value="warn">Warn</SelectItem>
-													<SelectItem value="info">Info</SelectItem>
-													<SelectItem value="debug">Debug</SelectItem>
-													<SelectItem value="trace">Trace</SelectItem>
+													{LOG_LEVELS.map(({ value, label }) => (
+														<SelectItem key={value} value={value}>{label}</SelectItem>
+													))}
 												</SelectGroup>
 											</SelectContent>
 										</Select>

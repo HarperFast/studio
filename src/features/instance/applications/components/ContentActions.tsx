@@ -41,6 +41,7 @@ import {
 	GitPullRequestIcon,
 	HistoryIcon,
 	LockIcon,
+	NotepadTextIcon,
 	PackageIcon,
 	PanelRightCloseIcon,
 	PanelRightOpenIcon,
@@ -53,7 +54,7 @@ import {
 	Undo2Icon,
 	WorkflowIcon,
 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, type Ref, useState } from 'react';
 import { newApplication } from './ApplicationsSidebar/specialItems';
 import { ComponentPagesSubmenu } from './ComponentPagesSubmenu';
 import {
@@ -81,9 +82,11 @@ const SHORTCUTS = {
 export function ContentActions({
 	toggledSidebar,
 	toggleSidebar,
+	logs,
 }: {
 	toggledSidebar: boolean;
 	toggleSidebar: () => void;
+	logs?: { open: boolean; toggle: () => void; buttonRef: Ref<HTMLButtonElement>; panelId: string };
 }) {
 	const instanceParams = useInstanceClientIdParams();
 	const { openedEntryContents, openedEntry, isSavingFile, isSavingAnyFile, restrictPackageModification } =
@@ -197,7 +200,9 @@ export function ContentActions({
 			</Button>
 
 			{openedEntry && openedEntry?.path !== newApplication && (
-				<>
+				// Where the menus are wider than the pane they scroll, so Logs stays in reach beside them. That clips
+				// whatever is drawn outside a button, so their focus ring is drawn inside.
+				<div className="flex min-w-0 overflow-x-auto [scrollbar-width:none] [&_button]:ring-inset [&_button]:-outline-offset-1">
 					<Button
 						type="button"
 						variant="ghost"
@@ -224,9 +229,9 @@ export function ContentActions({
 					{openedEntry.package && (
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button variant="ghost" type="button" className="cursor-help">
+								<Button variant="ghost" type="button" className="cursor-help lg:min-w-14">
 									<LockIcon width={16} height={16} />
-									<span className="hidden md:inline-block">Imported applications are read-only</span>
+									<span className="truncate max-lg:sr-only">Imported applications are read-only</span>
 								</Button>
 							</TooltipTrigger>
 							<TooltipContent>
@@ -495,7 +500,23 @@ export function ContentActions({
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
-				</>
+				</div>
+			)}
+
+			{logs && (
+				<Button
+					ref={logs.buttonRef}
+					type="button"
+					variant="ghost"
+					className="ml-auto shrink-0 rounded-none"
+					aria-expanded={logs.open}
+					aria-controls={logs.open ? logs.panelId : undefined}
+					title={logs.open ? 'Hide logs' : 'Show logs'}
+					onClick={logs.toggle}
+				>
+					<NotepadTextIcon />
+					<span className="max-md:sr-only">Logs</span>
+				</Button>
 			)}
 		</div>
 	);

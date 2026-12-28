@@ -6,8 +6,7 @@ import { Navigate, useParams } from '@tanstack/react-router';
 import { cx } from 'class-variance-authority';
 import { ApplicationsSidebar } from './components/ApplicationsSidebar';
 import { SidebarResizeHandle } from './components/ApplicationsSidebar/SidebarResizeHandle';
-import { ContentActions } from './components/ContentActions';
-import { ContentViewer } from './components/ContentViewer';
+import { EditorPane } from './components/EditorPane';
 import { EditorViewProvider } from './context/EditorViewProvider';
 import { useResizableApplicationsSidebar } from './hooks/useResizableApplicationsSidebar';
 import { AddDirectoryOrFileModal } from './modals/AddDirectoryOrFileModal';
@@ -59,20 +58,12 @@ export function ApplicationsEditor() {
 				/>
 			</aside>
 
-			<div
-				ref={sidebarRef}
-				className={cx(
-					'applications-content',
-					'overflow-y-auto overflow-x-hidden',
-					'fixed top-[calc(--spacing(32)+var(--instance-notices-height,0px))] right-0 bottom-(--notification-banner-height) left-0',
-					!isResizing && 'transition-[left]',
-					'md:left-[var(--app-sidebar-width)]',
-					toggled && 'sm:left-[var(--app-sidebar-width)]',
-				)}
-			>
-				<ContentViewer />
-				<ContentActions toggledSidebar={toggled} toggleSidebar={toggle} />
-			</div>
+			<EditorPane
+				sidebarRef={sidebarRef}
+				isResizingSidebar={isResizing}
+				toggledSidebar={toggled}
+				toggleSidebar={toggle}
+			/>
 
 			<AddDirectoryOrFileModal />
 			<DeleteDirectoryOrFileModal />

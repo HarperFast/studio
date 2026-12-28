@@ -3,7 +3,6 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { isLocalStudio } from '@/config/constants';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
-import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { LogContextLimitError, ReadLogItem } from '@/integrations/api/instance/status/getReadLog';
 import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import {
@@ -11,20 +10,19 @@ import {
 	logDateForValue,
 	LogFiltersFormSchema,
 } from '@/integrations/api/instance/status/logFiltersFormSchema';
-import { LocalStorageKeys } from '@/lib/storage/localStorageKeys';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
 import { ChevronDownIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { DownloadLogsMenu } from './components/DownloadLogsMenu';
+import { LogResults, useLogOrder } from './components/LogResults';
 import { LogsFiltersForm } from './components/LogsFiltersForm';
 import { logKey } from './hooks/mergeReadLogs';
 import { useInstanceLogs } from './hooks/useInstanceLogs';
-import { useLogViewport } from './hooks/useLogViewport';
-import { LogsDataTable } from './LogsDataTable';
+import { useLogResults } from './hooks/useLogResults';
 import {
 	DEFAULT_LOG_FILTERS,
 	localDateTime,
@@ -99,11 +97,10 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 	const [logFilters, setLogFilters] = useState(initialFilters);
 	const [range, setRange] = useState<TimeRange>(target ? 'custom' : '15');
 	const [isLive, setIsLive] = useState(false);
-	const [isReversed, setIsReversed] = useLocalStorage<boolean>(LocalStorageKeys.LogsOrderReversed, false);
+	const { reversed: isReversed, reverse } = useLogOrder();
 	const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 	const [node, setNode] = useState(target?.node ?? '*');
 	const [thread, setThread] = useState('*');
-	const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
 	const linkedSelectionApplied = useRef(false);
 	const formSchema = useMemo(() => {
 		const current = formDates(logFilters);
@@ -127,32 +124,20 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 		contextTimestamp,
 	});
 	const queryKey = JSON.stringify([params.entityId, logFilters, contextTimestamp]);
-	const view = useLogViewport({
+	const view = useLogResults({
 		incoming,
 		queryKey,
-		expandedKeys,
 		reversed: isReversed,
 		node,
 		thread,
 		loading: isLoading,
 	});
-	const baseLogs = view.logs;
-	const displayedLogs = view.displayedLogs;
+	const { logs: baseLogs, displayedLogs, setExpandedKeys } = view;
 	const targetMatches = useMemo(() => target ? incoming.filter(log => logMatchesTarget(log, target)) : [], [
 		incoming,
 		target,
 	]);
 	const selectedKey = targetMatches.length === 1 ? logKey(targetMatches[0]) : undefined;
-	useEffect(() => {
-		if (isLoading) { return; }
-		setExpandedKeys(current => {
-			if (!current.size) { return current; }
-			const present = new Set(baseLogs.map(logKey));
-			return [...current].every(key => present.has(key))
-				? current
-				: new Set([...current].filter(key => present.has(key)));
-		});
-	}, [baseLogs, isLoading]);
 	useEffect(() => {
 		if (!target || targetMatches.length !== 1 || linkedSelectionApplied.current) { return; }
 		linkedSelectionApplied.current = true;
@@ -202,8 +187,6 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 		setThread('*');
 		apply(DEFAULT_LOG_FILTERS, 'latest');
 	};
-
-	const reverse = useCallback(() => setIsReversed(value => !value), [setIsReversed]);
 
 	const summary = [
 		isLoading ? 'Loading logs…' : `${displayedLogs.length} loaded logs`,
@@ -356,50 +339,14 @@ export function LogsExplorer({ params, search = '' }: { params: InstanceParams; 
 						/>
 					</aside>
 				)}
-				<section
+				<LogResults
 					className="min-w-0 flex-1"
-					aria-label="Log results"
-					onScrollCapture={event => {
-						if (event.target === view.containerRef.current) { view.onScroll(); }
-					}}
-					onPointerDownCapture={event => {
-						if (event.target === view.containerRef.current) { view.onScrollIntent(); }
-					}}
-					onWheelCapture={view.onWheel}
-					onTouchMoveCapture={view.onScrollIntent}
-					onKeyDown={event => {
-						if (
-							!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey
-							&& !(event.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=menu]')
-							&& ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
-						) {
-							const element = view.containerRef.current;
-							if (!element) { return; }
-							if (event.key === ' ' && (event.target as HTMLElement).closest('button, [role=button], [role=switch]')) {
-								return;
-							}
-							const upward = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey);
-							if (
-								upward
-									? element.scrollTop <= 0
-									: element.scrollHeight - element.clientHeight - element.scrollTop <= 1
-							) { return; }
-							view.onScrollIntent();
-						}
-					}}
-				>
-					<LogsDataTable
-						data={isLoading ? [] : displayedLogs}
-						expandedKeys={expandedKeys}
-						onExpandedChange={setExpandedKeys}
-						source={logFilters.log_name}
-						containerRef={view.containerRef}
-						reversed={isReversed}
-						onReverse={reverse}
-						selectedKey={selectedKey}
-						onInspect={view.onInspect}
-					/>
-				</section>
+					view={view}
+					source={logFilters.log_name}
+					reversed={isReversed}
+					onReverse={reverse}
+					selectedKey={selectedKey}
+				/>
 			</div>
 		</div>
 	);

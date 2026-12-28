@@ -30,7 +30,8 @@ function contentKey(entry: ReadLogItem): string {
 		entry.level,
 		entry.tags ?? [],
 	]);
-	const message = entry.message;
+	// Harper trims the newest line of a read, and no other line of it or of the stream.
+	const message = entry.message?.trim();
 	let messages = identities.get(metadata);
 	if (!messages) { identities.set(metadata, messages = new Map()); }
 	let identity = messages.get(message);
@@ -59,23 +60,39 @@ function occurrence(entry: ReadLogItem, index: number): ReadLogItem {
 	return copy;
 }
 
-/** Newest first with stable ties; tail wins overlaps, preserving per-source repeat counts. */
+/**
+ * Newest first with stable ties; the tail wins overlaps, and repeats of a line are kept.
+ *
+ * A read's entry is the tail's when their text is the same. Two lines can share a key and differ in the space around
+ * them, so only the read's newest, which Harper trims, may stand for one with other text.
+ */
 export function mergeReadLogs(snapshot: ReadLogItem[], live: ReadLogItem[], limit: number): ReadLogItem[] {
-	const liveCounts = new Map<string, number>();
-	const snapshotCounts = new Map<string, number>();
-	const merged: ReadLogItem[] = [];
+	const counts = new Map<string, number>();
+	const numbered = (entry: ReadLogItem) => {
+		const key = contentKey(entry);
+		const index = counts.get(key) ?? 0;
+		counts.set(key, index + 1);
+		return occurrence(entry, index);
+	};
+	const unpaired = new Map<string, ReadLogItem[]>();
 	for (const entry of live) {
 		const key = contentKey(entry);
-		const index = liveCounts.get(key) ?? 0;
-		liveCounts.set(key, index + 1);
-		merged.push(occurrence(entry, index));
+		const candidates = unpaired.get(key);
+		if (candidates) { candidates.push(entry); }
+		else { unpaired.set(key, [entry]); }
 	}
-	for (const entry of snapshot) {
-		const key = contentKey(entry);
-		const index = snapshotCounts.get(key) ?? 0;
-		snapshotCounts.set(key, index + 1);
-		if (index >= (liveCounts.get(key) ?? 0)) { merged.push(occurrence(entry, index)); }
+	const merged = live.map(numbered);
+	const onlyRead: ReadLogItem[] = [];
+	// Oldest first, as the tail arrives, so that a line keeps its number when it moves from one to the other.
+	for (let row = snapshot.length - 1; row >= 0; row--) {
+		const entry = snapshot[row];
+		const candidates = unpaired.get(contentKey(entry)) ?? [];
+		let pair = candidates.findIndex(({ message }) => message === entry.message);
+		if (pair < 0 && row === 0) { pair = candidates.length - 1; }
+		if (pair < 0) { onlyRead.push(numbered(entry)); }
+		else { candidates.splice(pair, 1); }
 	}
+	for (const entry of onlyRead.reverse()) { merged.push(entry); }
 	merged.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
 	return limit > 0 && merged.length > limit ? merged.slice(0, limit) : merged;
 }

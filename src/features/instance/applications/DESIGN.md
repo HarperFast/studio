@@ -363,3 +363,24 @@ the file the instance resolves the path to, so the protected-name check always s
 to ask the person to change the value in the `.env` view, because the assistant has no tool that sets one key: its
 tools come from `@harperfast/agent-tools`, which has none. Deleting the file is another matter: `dropComponentFile`
 asks the person first, like any delete.
+
+## The log panel follows the whole instance
+
+[`EditorPane`](components/EditorPane.tsx) shows [`LogPanel`](components/LogPanel.tsx) under the open file, with the
+Logs page's hook and table. What holds it together:
+
+- **Mounting is what starts the reads.** `useInstanceLogs` fetches on mount, so the panel is mounted only while it is
+  open, and closing it stops the poll and aborts the stream. While it is closed, the editor's pane keeps its own
+  `bottom`, so nothing about the editor's layout depends on the panel.
+- **It never claims to show one application.** Harper tags a line with the component's name only when the line comes
+  from the component's own scope logger. On Harper 5.4.6 with the default module loader, lines from the global `logger`,
+  errors a resource throws, and unhandled rejections all arrive with no tag; only component-load failures and
+  `import { logger } from 'harper'` are tagged. Filtering by tag would hide the errors someone opened the panel for.
+- **An instance page streams and reads.** Harper's stream delivers a line once the next one starts (harper v5.4.6
+  `utility/logging/readLog.ts:443`), so on a quiet instance the line someone is waiting for stays hidden. The 5-second
+  read beside the stream (`pollBesideStream`) shows it. When the stream ends, its lines are dropped once the reads no
+  longer reach back to them: nothing says what was written in between, and the panel has no Live switch to resume it.
+- **A cluster page only reads.** A replicated `read_log` answers for every node and names each line's, but a stream
+  covers just the node that answers it (`readLog.ts:40`), so the panel polls there even on a direct connection.
+- **Polling can trail the newest lines.** A buffered read picks its tail assuming 200-byte lines, so a log of shorter
+  ones comes back without its latest (harper#4092). The Logs page has the same limit.

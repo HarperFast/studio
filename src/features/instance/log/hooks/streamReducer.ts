@@ -10,9 +10,15 @@ export type StreamAction =
 	| { kind: 'reset' }
 	| { kind: 'retry' }
 	| { kind: 'append'; entries: ReadLogItem[]; cap: number }
-	| { kind: 'fellBack' };
+	| { kind: 'fellBack' }
+	| { kind: 'superseded'; read: ReadLogItem[] };
 
 export const INITIAL_STREAM_STATE: StreamState = { entries: [], fellBack: false };
+
+function isPast(entries: ReadLogItem[], read: ReadLogItem[]): boolean {
+	const newest = entries.reduce((latest, { timestamp }) => (timestamp > latest ? timestamp : latest), '');
+	return read.every(({ timestamp }) => timestamp > newest);
+}
 
 /**
  * Accumulator for the live SSE tail, driven by the hook via `useReducer`. Kept as a pure
@@ -39,5 +45,11 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
 		}
 		case 'fellBack':
 			return { ...state, fellBack: true };
+		case 'superseded':
+			// While a read reaches back to an ended tail, the two join up and the tail may have lines that the read
+			// doesn't. Once every line of a read is newer, or it has none, whatever lies between them is unknown.
+			return state.fellBack && state.entries.length && isPast(state.entries, action.read)
+				? { ...state, entries: [] }
+				: state;
 	}
 }
