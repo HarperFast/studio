@@ -14,9 +14,10 @@ vi.mock('@tanstack/react-router', () => {
 	return { useParams: () => params, useNavigate: () => navigate };
 });
 
+const offered = vi.hoisted(() => ({ operations: [] as string[], importData: false }));
 vi.mock('@/hooks/usePermissions', () => ({
-	useInstanceBrowseManagePermission: () => false,
-	useInstanceImportOperationsPermission: () => false,
+	useInstanceBrowseManagePermission: (operation: string) => offered.operations.includes(operation),
+	useInstanceImportOperationsPermission: () => offered.importData,
 }));
 
 vi.mock('./TableRowContextMenu', () => ({
@@ -67,12 +68,14 @@ const instanceDatabaseMap: InstanceDatabaseMap = {
 afterEach(() => {
 	cleanup();
 	counts.answers = {};
+	offered.operations = [];
+	offered.importData = false;
 });
 
-function renderOverview() {
+function renderOverview(databaseName = 'zoo') {
 	return render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<DatabaseOverview instanceDatabaseMap={instanceDatabaseMap} databaseName="zoo" />
+			<DatabaseOverview instanceDatabaseMap={instanceDatabaseMap} databaseName={databaseName} />
 		</QueryClientProvider>,
 	);
 }
@@ -83,6 +86,39 @@ const rowCells = (tableName: string) =>
 	within(document.querySelector<HTMLElement>(`tr[data-table-name="${tableName}"]`)!)
 		.getAllByRole('cell')
 		.map((cell) => cell.textContent);
+
+const buttons = () =>
+	screen.queryAllByRole('button').map((button) => button.textContent || button.querySelector('svg')?.ariaLabel);
+
+describe('DatabaseOverview actions', () => {
+	it.each<[string, string[], string[]]>([
+		['every action to a role allowed both', ['create_table', 'drop_database'], [
+			'Create a Table',
+			'Import Data',
+			'Database options',
+		]],
+		['creating and importing without the options menu', ['create_table'], ['Create a Table', 'Import Data']],
+		['only the options menu to a role that can only drop', ['drop_database'], ['Database options']],
+		['nothing to a role allowed neither', ['drop_table'], []],
+	])('offers %s', (_what, operations, expected) => {
+		offered.operations = operations;
+		offered.importData = true;
+		renderOverview();
+
+		expect(buttons()).toEqual(expected);
+	});
+
+	it('suggests creating a table in an empty database only to a role that can', () => {
+		offered.operations = ['drop_database'];
+		const { unmount } = renderOverview('empty');
+		expect(screen.queryByText(/Use “Create a Table” above/)).toBeNull();
+		unmount();
+
+		offered.operations = ['create_table'];
+		renderOverview('empty');
+		expect(screen.getByText(/Use “Create a Table” above/)).toBeTruthy();
+	});
+});
 
 describe('DatabaseOverview record counts', () => {
 	it('renders schema from the map at once, and backfills each table’s count', async () => {
