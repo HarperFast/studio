@@ -5,7 +5,6 @@ import { FormField } from '@/components/ui/form/FormField';
 import { FormItem } from '@/components/ui/form/FormItem';
 import { FormLabel } from '@/components/ui/form/FormLabel';
 import { FormMessage } from '@/components/ui/form/FormMessage';
-import { Input } from '@/components/ui/input';
 import {
 	Select,
 	SelectContent,
@@ -20,18 +19,13 @@ import { SchemaCloudInstanceTypes, SchemaPlan, SchemaRegion } from '@/integratio
 import { sortByNumberPrefix } from '@/lib/arrays/sort/byNumberPrefix';
 import { pluralize } from '@/lib/pluralize';
 import { MapPinIcon, TrashIcon } from 'lucide-react';
-import { Ref, useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo } from 'react';
 import { Control, UseFieldArrayReturn, UseFormReturn } from 'react-hook-form';
 import { PremiumOnlyRegions } from '../lib/calculatePremiumOnlyRegions';
 import { UsageScale } from '../lib/calculateUsageScale';
-import {
-	describeShape,
-	isOrganizationRegionId,
-	MAX_REGION_PLAN_QUANTITY,
-	regionAtQuantity,
-	RegionLookup,
-} from '../lib/regionLookup';
+import { describeShape, isOrganizationRegionId, regionAtQuantity, RegionLookup } from '../lib/regionLookup';
 import { ResourcesPerInstance } from './ResourcesPerInstance';
+import { UnitsInput } from './UnitsInput';
 
 type RegionFormInputsProps = {
 	control: Control<UpsertClusterSchemaType>;
@@ -58,44 +52,6 @@ type RegionFormInputsProps = {
 	/** Every row's region id, this row's included; a custom region already on another row cannot be picked twice. */
 	selectedRegionIds: string[];
 };
-
-// The box may sit empty while the number is being retyped: the form only learns a value the box can
-// hold, and an empty box on blur falls back to the last one, so no error flashes mid-edit.
-function UnitsInput({ value, onChange, onBlur, name, inputRef, disabled }: {
-	value: number | undefined;
-	onChange: (value: number) => void;
-	onBlur: () => void;
-	name: string;
-	inputRef: Ref<HTMLInputElement>;
-	disabled: boolean;
-}) {
-	const [draft, setDraft] = useState<string | null>(null);
-	return (
-		<Input
-			type="number"
-			inputMode="numeric"
-			min={1}
-			max={MAX_REGION_PLAN_QUANTITY}
-			step={1}
-			value={draft ?? value ?? ''}
-			onChange={event => {
-				const raw = event.target.value;
-				setDraft(raw);
-				const parsed = Number(raw);
-				if (raw !== '' && Number.isInteger(parsed) && parsed >= 1) {
-					onChange(parsed);
-				}
-			}}
-			onBlur={() => {
-				setDraft(null);
-				onBlur();
-			}}
-			name={name}
-			ref={inputRef}
-			disabled={disabled}
-		/>
-	);
-}
 
 function NoRoomHint() {
 	return <span className="text-xs text-muted-foreground">no room for this tier right now</span>;

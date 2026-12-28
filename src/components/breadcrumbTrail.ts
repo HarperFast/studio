@@ -24,6 +24,7 @@ const SEGMENT_LABELS: Record<string, string> = {
 	'Apis': 'APIs',
 	'Deploy From Github': 'Deploy from GitHub',
 	'Mcp': 'MCP Server',
+	'Scheduled Scaling': 'Scheduled scaling',
 };
 
 /**

@@ -45,7 +45,8 @@
 						"domains/Management",
 						"queries/getClusterInfoQuery",
 						"queries/getInstanceInfoQuery",
-						"redirectAwayFromDeletedCluster"
+						"redirectAwayFromDeletedCluster",
+						"scheduledScaling/scheduleText"
 					],
 					"clusters": [
 						"components/ClusterCard",

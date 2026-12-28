@@ -4,11 +4,12 @@ import { Loading } from '@/components/Loading';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { SubNavSimpleLayout } from '@/components/SubNavSimpleLayout';
 import { deletedClusterStatuses } from '@/config/clusterStatuses';
-import { hobbyistPlanId, regionFrozenPlanIds } from '@/config/constants';
+import { hobbyistPlanId, regionFrozenPlanIds, scheduledScalingEnabled } from '@/config/constants';
 import { getOrganizationRegionsQueryOptions } from '@/features/admin/organizationRegions/queries/getOrganizationRegions';
 import { ClusterPageLayout } from '@/features/cluster/components/ClusterPageLayout';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { getPlanTypesOptions } from '@/features/cluster/queries/getPlanTypesQuery';
+import { useScheduleSizeLock } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { maxUpdateBatchSize } from '@/features/cluster/updateBatchSize';
 import { describeGrantExpiry, HOBBYIST_UPGRADE, KEEP_PLAN_UPGRADE } from '@/features/clusters/lib/grantExpiry';
 import { getHarperVersionsOptions, HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
@@ -87,6 +88,9 @@ export function UpsertCluster() {
 	// Hold state and instance versions come from one record, so a finished upgrade can't pair with stale versions.
 	const currentCluster = liveCluster ?? cluster;
 	const heldByWorkflow = !!currentCluster?.workflowId;
+	// Only the capacity editor of an existing cluster: the version page changes no size.
+	const sizeLockCluster = scheduledScalingEnabled && clusterId && mode !== 'version' ? currentCluster : undefined;
+	const sizeLock = useScheduleSizeLock(sizeLockCluster);
 	const [storedClusterState, setStoredClusterState] = useLocalStorage<
 		| null
 		| ({
@@ -479,6 +483,9 @@ export function UpsertCluster() {
 				grantOffer={currentCluster?.grantOffer ?? null}
 				keepPlanRequested={upgrade === KEEP_PLAN_UPGRADE
 					|| (!draftDiscarded && isUpsertClusterSchema(savedClusterState) && savedClusterState.keepPlan === true)}
+				sizeLock={sizeLockCluster
+					? { ...sizeLock, currentPlans: sizeLockCluster.plans ?? [] }
+					: undefined}
 			/>
 		</UpsertClusterLayout>
 	);

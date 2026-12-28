@@ -17,6 +17,12 @@ const RESIZE_HANDLE_WIDTH = 16;
 // Long enough that sweeping the pointer across the header row opens nothing.
 const TITLE_TOOLTIP_DELAY_MS = 400;
 
+/**
+ * The cell inset the admin tables use (Hosts, Workflows), for a `Table`'s `className`: every header and body cell, the
+ * first and last column too. The cells themselves carry none, so a table without it sits flush against its edges.
+ */
+export const TABLE_CELL_INSET = '[&_td]:px-3 [&_td]:py-2 [&_th]:px-3';
+
 export interface TableProps extends React.ComponentProps<'table'> {
 	containerClassName?: string;
 	containerRef?: React.Ref<HTMLDivElement>;

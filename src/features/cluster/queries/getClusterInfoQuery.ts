@@ -27,12 +27,18 @@ export function clusterReadRequestedSince(clusterId: string, since: number): boo
 	return (answeredReadRequestedAt.get(clusterId) ?? -Infinity) >= since;
 }
 
+/** The cluster record, read without telling anything else it was read: for a check that publishes nothing. */
+export async function fetchClusterRecord(clusterId: string) {
+	const { data } = await apiClient.get(`/Cluster/${clusterId}` as '/Cluster/{id}');
+	return data as Cluster;
+}
+
 export async function getClusterInfo(clusterId: string) {
 	const requestedAt = nextObservationStamp();
-	const { data } = await apiClient.get(`/Cluster/${clusterId}` as '/Cluster/{id}');
-	syncRestartsFromCluster(data as Cluster, requestedAt);
+	const data = await fetchClusterRecord(clusterId);
+	syncRestartsFromCluster(data, requestedAt);
 	recordClusterRead(clusterId, requestedAt);
-	return data as Cluster;
+	return data;
 }
 
 /**

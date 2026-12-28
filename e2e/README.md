@@ -105,6 +105,20 @@ match. **Generate and commit baselines only from the Linux container** — host-
 docker compose run --rm e2e pnpm update-snapshots   # regenerate, then review the diff before committing
 ```
 
+## Screenshots of a screen behind a flag
+
+`scripts/scheduled-scaling-screenshots.ts` photographs the Scheduled scaling screens, which the control plane can't
+serve yet. It starts its own dev server with the flag on, answers every control plane request in the browser from
+its own fixtures, and needs no credentials and no live service. Once `pnpm install` has run in the repo root:
+
+```bash
+cd e2e
+pnpm install && pnpm install:browser   # one time
+pnpm screenshots:scheduled-scaling      # PNGs in e2e/screenshots/scheduled-scaling/ (git-ignored)
+```
+
+The images are for looking at: this repo is public, so they are not committed.
+
 ## Layout
 
 ```
@@ -120,6 +134,8 @@ e2e/
     accountCleanup.ts        self-deletes the round-trip's throwaway account
     *.unit.spec.ts           tests of those helpers against in-process fakes
     testData.ts              shared fixtures
+  scripts/
+    scheduled-scaling-screenshots.ts  screenshots of a flagged screen, every route mocked
   Dockerfile / docker-compose.yml / .dockerignore
   .env.e2e.example         copy to .env.e2e (gitignored)
 ```

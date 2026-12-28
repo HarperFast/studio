@@ -2,6 +2,7 @@ import { SubNavMenu } from '@/components/SubNavMenu';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdownMenu';
 import { activeClusterStatuses, deletedClusterStatuses, isDeletedCluster } from '@/config/clusterStatuses';
+import { scheduledScalingEnabled } from '@/config/constants';
 import { authStore } from '@/features/auth/store/authStore';
 import { allClusterInstancesRunning } from '@/features/cluster/allInstancesRunning';
 import { ClusterCustomRegions } from '@/features/cluster/components/ClusterCustomRegions';
@@ -12,6 +13,7 @@ import { ClusterUsageCard } from '@/features/cluster/components/ClusterUsageCard
 import { PendingOwnerSetup } from '@/features/cluster/components/PendingOwnerSetup';
 import { logOutUnlessProxied } from '@/features/cluster/logOutUnlessProxied';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
+import { ScaleUpScheduledChip } from '@/features/cluster/scheduledScaling/ScheduledScaleUpNotices';
 import { ClusterStateMenu } from '@/features/clusters/components/ClusterStateMenu';
 import {
 	canKeepCompedPlan,
@@ -210,6 +212,7 @@ function ManagedClusterHome({ cluster, update }: { cluster: Cluster; update: boo
 								search={upgradeSearch(cluster)}
 							/>
 						)}
+						{scheduledScalingEnabled && <ScaleUpScheduledChip cluster={cluster} />}
 					</div>
 					<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
 						<span>{instanceCount} {instanceCount === 1 ? 'instance' : 'instances'}</span>

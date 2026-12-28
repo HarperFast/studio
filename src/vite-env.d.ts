@@ -16,6 +16,7 @@ interface ImportMetaEnv {
 	readonly VITE_RECAPTCHA_SITE_KEY: string;
 	readonly VITE_DISABLE_DEVTOOLS: string;
 	readonly VITE_CLUSTER_PRESETS: string | undefined;
+	readonly VITE_SCHEDULED_SCALING: string | undefined;
 	// more env variables...
 }
 

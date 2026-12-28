@@ -6,6 +6,8 @@ test-results
 playwright-report
 blob-report
 results
+# Screenshots from scripts/, for looking at, never for committing (this repo is public).
+/screenshots/
 
 # Only Linux-container baselines are trusted (see README). Ignore host-generated
 # platform baselines so stray macOS/Windows snapshots aren't committed.
