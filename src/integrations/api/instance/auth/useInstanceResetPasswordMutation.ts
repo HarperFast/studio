@@ -4,6 +4,7 @@ import { authStore } from '@/features/auth/store/authStore';
 import { resetPasswordUpdater } from '@/features/cluster/queries/resetPasswordUpdater';
 import { LocalUser } from '@/integrations/api/api.patch';
 import { operationOf } from '@/integrations/api/isReadOperation';
+import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
 import { useMutation } from '@tanstack/react-query';
 import { type AxiosInstance, isAxiosError } from 'axios';
 import { onAddUserSubmit } from './addUser';
@@ -58,7 +59,7 @@ async function onInstanceResetPassword({
 	} catch (err) {
 		if (!isLoginRefused(err)) {
 			await signOutAfterFailedSetup(clusterId, instanceClient);
-			throw err;
+			throw isLoginUnanswered(err) ? new SetupClusterUnreachableError() : err;
 		}
 		// An earlier attempt changed or dropped the setup account but never told central manager setup was done.
 		return finishInterruptedSetup({ clusterId, operationsUrl, initialUsername, desiredUsername, newPassword }).catch(
@@ -136,6 +137,24 @@ async function onInstanceResetPassword({
 
 function isLoginRefused(error: unknown): boolean {
 	return isAxiosError(error) && error.response?.status === 401 && operationOf(error.config?.data) === 'login';
+}
+
+/** A gateway's 502, 503 or 504 is an answer: the address was reached. */
+function isLoginUnanswered(error: unknown): boolean {
+	return isUnansweredWrite(error) && !error.response && operationOf(error.config?.data) === 'login';
+}
+
+/**
+ * Setup's first `login` got no answer. Unlike a later write, it can't have changed a user even if it arrived. No
+ * `cause`: the Axios error's request holds the setup account's password.
+ */
+export class SetupClusterUnreachableError extends Error {
+	constructor() {
+		super(
+			"Can't reach the new cluster yet: This browser got no answer from the cluster's address. This attempt changed nothing. Wait a minute and try again, or try another network.",
+		);
+		this.name = 'SetupClusterUnreachableError';
+	}
 }
 
 /** Harper's `add_user` refusal for a username already taken, told apart from its other 409 (duplicate roles) by text. */
