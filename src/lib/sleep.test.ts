@@ -28,4 +28,17 @@ describe('sleep', () => {
 
 		vi.useRealTimers();
 	});
+
+	it('ends at once when its signal aborts, before or during it', async () => {
+		vi.useFakeTimers();
+		const pause = new AbortController();
+		const during = sleep(3_000, pause.signal);
+
+		pause.abort();
+
+		await expect(during).resolves.toBe(false);
+		await expect(sleep(3_000, pause.signal)).resolves.toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		vi.useRealTimers();
+	});
 });

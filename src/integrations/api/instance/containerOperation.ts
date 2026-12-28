@@ -44,5 +44,5 @@ export async function instanceContainerOperation(
 }
 
 export function useInstanceContainerOperation() {
-	return useMutation({ mutationFn: instanceContainerOperation });
+	return useMutation({ mutationFn: instanceContainerOperation, meta: { skipGlobalErrorToast: true } });
 }

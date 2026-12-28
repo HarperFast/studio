@@ -25,7 +25,7 @@ vi.mock('@/config/useInstanceClient', () => ({
 }));
 
 vi.mock('@/integrations/api/instance/database/importData', () => ({
-	useImportDataMutation: () => ({ mutate: vi.fn(), isPending: false }),
+	useImportDataMutation: () => ({ mutate: vi.fn(), isPending: false, error: null, reset: vi.fn() }),
 }));
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), loading: vi.fn(), success: vi.fn(), warning: vi.fn() } }));

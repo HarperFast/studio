@@ -11,9 +11,11 @@ import { tableJsonBlob } from '@/features/instance/databases/functions/tableJson
 import { InstanceDatabaseTableMap, InstanceTable } from '@/integrations/api/api.patch';
 import { getSearchByConditions, SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
 import { getSearchByValue } from '@/integrations/api/instance/database/getSearchByValue';
+import { startActivity } from '@/lib/activity/activityStore';
+import { settleWithError } from '@/lib/activity/settleWithError';
 import { useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
 
 export type TableExportFormat = 'csv' | 'json';
 
@@ -52,12 +54,15 @@ export function useExportTable() {
 			{ format, databaseName, tableName, primaryKey, sort, conditions, allowFullScan, instanceTable, databaseTables }:
 				ExportTableParams,
 		) => {
-			const label = FORMAT_LABELS[format];
+			const activity = startActivity({
+				title: `Exporting ${databaseName}.${tableName} as ${FORMAT_LABELS[format]}`,
+				detail: primaryKey ? 'Reading the records.' : undefined,
+				readOnly: true,
+			});
 			if (!primaryKey) {
-				toast.error(`Cannot export "${tableName}": no primary key found.`);
+				activity.fail({ detail: "Studio found no primary key on this table, so it can't read the records in order." });
 				return;
 			}
-			const id = toast.loading(`Loading ${label}...`);
 			setIsExporting(true);
 			try {
 				const base = {
@@ -82,7 +87,7 @@ export function useExportTable() {
 					const [records, schemaRelationshipMap] = await Promise.all([
 						// Parsed where it arrives, so nothing holds the response text once the records exist.
 						read.then(({ data }) => {
-							toast.loading('Preparing CSV...', { id });
+							activity.update({ detail: 'Preparing the file.' });
 							return exportedRecords(data);
 						}),
 						// Describe can report a declared relationship as a plain attribute; it stays out of the file.
@@ -96,6 +101,9 @@ export function useExportTable() {
 					);
 					blob = tableCsvBlob(records, columns);
 				}
+				if (!activity.isListed()) {
+					return;
+				}
 				const url = URL.createObjectURL(blob);
 				const downloadLink = document.createElement('a');
 				downloadLink.href = url;
@@ -104,9 +112,9 @@ export function useExportTable() {
 				// Defer revocation: revoking synchronously can cancel the download before some browsers
 				// (Firefox, iOS Safari) have started fetching the blob.
 				setTimeout(() => URL.revokeObjectURL(url), 1000);
-				toast.success(`${label} Exported!`, { id });
+				activity.succeed({ detail: 'Your browser is downloading the file.' });
 			} catch (err) {
-				toast.error(err instanceof Error ? err.message : `Failed to export ${label}`, { id });
+				settleWithError(activity, withParsedAnswer(err));
 			} finally {
 				setIsExporting(false);
 			}
@@ -115,4 +123,21 @@ export function useExportTable() {
 	);
 
 	return { exportTable, isExporting };
+}
+
+/** The records are asked for as text, so a refusal's JSON arrives unparsed too. */
+function withParsedAnswer(error: unknown): unknown {
+	if (isAxiosError(error) && error.response && typeof error.response.data === 'string') {
+		try {
+			const answer: unknown = JSON.parse(error.response.data);
+			const { title, error: reason, message } = Object(answer);
+			// `describeError` can read these. Anything else says more as the text it came as.
+			if (typeof answer === 'string' || (title && typeof title === 'string') || reason || message) {
+				error.response.data = answer;
+			}
+		} catch {
+			// Not JSON, such as a proxy's plain text: shown as it came.
+		}
+	}
+	return error;
 }

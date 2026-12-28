@@ -1,4 +1,5 @@
 export interface SessionStorageKeys {
+	'Activity': true;
 	'ApiExplorerSettings': true;
 	'ApplicationChat': true;
 	'ApplicationChatOpen': true;

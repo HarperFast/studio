@@ -1,5 +1,8 @@
 {
 	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"extends": [
+		"./.oxlintrc.toasts.json"
+	],
 	"jsPlugins": [
 		"./tools/oxlint-plugins/feature-boundaries.js"
 	],

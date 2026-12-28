@@ -1,3 +1,4 @@
+import { ActivitySection } from '@/components/activity/ActivitySection';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -42,6 +43,7 @@ export function NotificationsCenter() {
 		<div className="mt-32 px-4 pt-4 md:px-12 min-h-[calc(100vh-(--spacing(32))-var(--notification-banner-height))]">
 			<div className="max-w-3xl">
 				<h1 className="text-2xl font-light">Notifications</h1>
+				<ActivitySection />
 				<p className="mt-2 text-sm text-muted-foreground">
 					System-wide notices, including maintenance windows and downstream provider incidents.
 				</p>

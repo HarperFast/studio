@@ -3,19 +3,15 @@
  */
 import { ImportDataModal } from '@/features/instance/databases/modals/ImportDataModal';
 import { OUTCOME_UNKNOWN_TITLE } from '@/integrations/api/unansweredWrite';
+import { forgetActivities, getActivities } from '@/lib/activity/activityStore';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const instance = vi.hoisted(() => ({ client: undefined as unknown }));
-const toast = vi.hoisted(() => ({
-	error: vi.fn(),
-	loading: vi.fn(() => 'progress-toast'),
-	success: vi.fn(),
-	dismiss: vi.fn(),
-}));
+const toast = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }));
 
 vi.mock('sonner', () => ({ toast }));
 
@@ -64,10 +60,10 @@ async function importFromUrl(polls: Poll[], waitMs: number) {
 	instance.client = instanceClient(polls);
 	const onImported = vi.fn();
 	const queryClient = new QueryClient({ mutationCache: new MutationCache({ onError: mutationErrorHandler }) });
-	render(
+	const modal = (isModalOpen: boolean) => (
 		<QueryClientProvider client={queryClient}>
 			<ImportDataModal
-				isModalOpen
+				isModalOpen={isModalOpen}
 				setIsModalOpen={() => undefined}
 				instanceDatabaseMap={withTable as never}
 				databaseName="data"
@@ -75,14 +71,19 @@ async function importFromUrl(polls: Poll[], waitMs: number) {
 				initialMethod="url"
 				onImported={onImported}
 			/>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(modal(true));
 	fireEvent.change(screen.getByPlaceholderText('https://example.com/data.csv'), {
 		target: { value: 'https://example.com/dogs.csv' },
 	});
 	fireEvent.click(screen.getByRole('button', { name: 'Import Data' }));
 	await act(() => vi.advanceTimersByTimeAsync(waitMs));
-	return { onImported };
+	const reopen = () => {
+		rerender(modal(false));
+		rerender(modal(true));
+	};
+	return { onImported, reopen };
 }
 
 beforeEach(() => {
@@ -93,6 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	forgetActivities();
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.clearAllMocks();
@@ -112,30 +114,37 @@ describe('ImportDataModal when Studio stops following the job', () => {
 	])('reports an unknown outcome, never a failure, when %s', async (_, polls, waitMs, where) => {
 		const { onImported } = await importFromUrl(polls, waitMs);
 
-		expect(toast.loading).toHaveBeenCalled();
-		expect(toast.dismiss).toHaveBeenCalledWith('progress-toast');
-		expect(toast.error).toHaveBeenCalledTimes(1);
-		const [title, options] = toast.error.mock.calls[0] as unknown as [string, { description: string }];
-		expect(title).toBe(OUTCOME_UNKNOWN_TITLE);
-		expect(options.description).toContain('It may still be running, or it may have finished.');
-		expect(options.description).toContain('Check the table before you import this data again');
-		expect(options.description).toContain(where);
-		expect(toast.success).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(getActivities()).toHaveLength(1);
+		const [{ state, label, detail }] = getActivities();
+		expect({ state, label }).toEqual({ state: 'unknown', label: OUTCOME_UNKNOWN_TITLE });
+		expect(detail).toContain('It may still be running, or it may have finished.');
+		expect(detail).toContain('Check the table before you import this data again');
+		expect(detail).toContain(where);
+		const dialog = screen.getByRole('dialog', { name: 'Import Data' });
+		expect(within(dialog).getByText(OUTCOME_UNKNOWN_TITLE)).toBeTruthy();
+		expect(within(dialog).getByText(detail!)).toBeTruthy();
 		expect(onImported).not.toHaveBeenCalled();
 		expect(screen.getByRole('button', { name: 'Import Data' })).toBeTruthy();
 	});
 
 	it('still reports a job Harper finished with ERROR as a failure, in its own words', async () => {
-		const { onImported } = await importFromUrl(
+		const { onImported, reopen } = await importFromUrl(
 			[{ status: 'IN_PROGRESS' }, { status: 'ERROR', message: 'CSV was malformed' }],
 			5_000,
 		);
 
-		expect(toast.dismiss).toHaveBeenCalledWith('progress-toast');
-		expect(toast.error).toHaveBeenCalledTimes(1);
-		const [title, options] = toast.error.mock.calls[0] as unknown as [string, { description: string }];
-		expect(title).not.toBe(OUTCOME_UNKNOWN_TITLE);
-		expect(options.description).toBe('CSV was malformed');
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(getActivities()).toEqual([
+			expect.objectContaining({ state: 'failed', serverMessage: 'CSV was malformed' }),
+		]);
+		const dialog = screen.getByRole('dialog', { name: 'Import Data' });
+		expect(within(dialog).getByText('Import failed')).toBeTruthy();
+		expect(within(dialog).getByText('CSV was malformed')).toBeTruthy();
 		expect(onImported).not.toHaveBeenCalled();
+
+		reopen();
+		expect(screen.getByRole('dialog', { name: 'Import Data' })).toBeTruthy();
+		expect(screen.queryByText('Import failed')).toBeNull();
 	});
 });

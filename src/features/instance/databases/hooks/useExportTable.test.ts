@@ -2,8 +2,10 @@
  * @vitest-environment jsdom
  */
 import { InstanceTable } from '@/integrations/api/api.patch';
+import { forgetActivities, getActivities, subscribeToActivityEvents } from '@/lib/activity/activityStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
+import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { createElement, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useExportTable } from './useExportTable';
@@ -103,6 +105,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	forgetActivities();
 	vi.restoreAllMocks();
 	post.mockClear();
 	instance.componentSchema = '';
@@ -111,11 +114,17 @@ afterEach(() => {
 	instance.computed = {};
 });
 
-async function exportWith(params: Partial<Parameters<ReturnType<typeof useExportTable>['exportTable']>[0]>) {
+type ExportParams = Parameters<ReturnType<typeof useExportTable>['exportTable']>[0];
+
+function renderExport() {
 	const queryClient = new QueryClient();
 	const wrapper = ({ children }: { children: ReactNode }) =>
 		createElement(QueryClientProvider, { client: queryClient }, children);
-	const { result } = renderHook(() => useExportTable(), { wrapper });
+	return renderHook(() => useExportTable(), { wrapper }).result;
+}
+
+async function exportWith(params: Partial<ExportParams>) {
+	const result = renderExport();
 	await act(() =>
 		result.current.exportTable({
 			format: 'csv',
@@ -236,15 +245,111 @@ describe('useExportTable as JSON', () => {
 	});
 
 	it('downloads nothing for an answer that is not a list of records', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		instance.body = '{"error":"nope"}';
-		const queryClient = new QueryClient();
-		const wrapper = ({ children }: { children: ReactNode }) =>
-			createElement(QueryClientProvider, { client: queryClient }, children);
-		const { result } = renderHook(() => useExportTable(), { wrapper });
+		const result = renderExport();
 		await act(() =>
 			result.current.exportTable({ format: 'json', databaseName: 'punch', tableName: 'Thing', primaryKey: 'id' })
 		);
 		expect(createObjectURL).not.toHaveBeenCalled();
 		expect(result.current.isExporting).toBe(false);
+		expect(getActivities()[0].state).toBe('failed');
+	});
+});
+
+describe('the activity an export lists', () => {
+	const params: ExportParams = { format: 'csv', databaseName: 'punch', tableName: 'Thing', primaryKey: 'id' };
+
+	it('says what it is doing, and that the browser has the file', async () => {
+		const steps: (string | undefined)[] = [];
+		const stop = subscribeToActivityEvents((event) => {
+			if (event.type !== 'cleared') {
+				steps.push(event.activity.detail);
+			}
+		});
+		await exportWith({});
+		stop();
+
+		expect(steps).toEqual([
+			'Reading the records.',
+			'Preparing the file.',
+			'Your browser is downloading the file.',
+		]);
+		expect(getActivities()).toEqual([
+			expect.objectContaining({ title: 'Exporting punch.Thing as CSV', state: 'succeeded', readOnly: true }),
+		]);
+	});
+
+	it("gives a refusal's own words, though its body arrives as text", async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const config = { method: 'post', data: '{"operation":"search_by_value"}' } as InternalAxiosRequestConfig;
+		post.mockRejectedValueOnce(
+			new AxiosError('Request failed with status code 403', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+				status: 403,
+				data: '{"error":"This operation is not authorized due to role restrictions"}',
+			} as AxiosResponse),
+		);
+		const result = renderExport();
+
+		await act(() => result.current.exportTable({ ...params, format: 'json' }));
+
+		expect(getActivities()).toEqual([
+			expect.objectContaining({
+				state: 'failed',
+				serverMessage: 'This operation is not authorized due to role restrictions',
+			}),
+		]);
+		expect(result.current.isExporting).toBe(false);
+	});
+
+	it.each(['503', 'null', '["busy"]', '{"reason":"busy"}', '{"title":{"code":"BUSY"}}'])(
+		'keeps a refusal whose body is %s as it came',
+		async (data) => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			const config = { method: 'post', data: '{"operation":"search_by_value"}' } as InternalAxiosRequestConfig;
+			post.mockRejectedValueOnce(
+				new AxiosError('Request failed with status code 403', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+					status: 403,
+					data,
+				} as AxiosResponse),
+			);
+			const result = renderExport();
+
+			await act(() => result.current.exportTable({ ...params, format: 'json' }));
+
+			expect(getActivities()).toEqual([expect.objectContaining({ state: 'failed', serverMessage: data })]);
+		},
+	);
+
+	it('downloads nothing once the person has signed out', async () => {
+		post.mockImplementationOnce(async () => {
+			forgetActivities();
+			return { data: '[]', status: 200 };
+		});
+		const result = renderExport();
+
+		await act(() => result.current.exportTable({ ...params, format: 'json' }));
+
+		expect(createObjectURL).not.toHaveBeenCalled();
+		expect(getActivities()).toEqual([]);
+		expect(result.current.isExporting).toBe(false);
+	});
+
+	it('says why a table with no primary key cannot be exported', async () => {
+		const result = renderExport();
+		const told: (string | undefined)[] = [];
+		const stop = subscribeToActivityEvents((event) => {
+			if (event.type !== 'cleared') {
+				told.push(event.activity.detail);
+			}
+		});
+
+		await act(() => result.current.exportTable({ ...params, primaryKey: '' }));
+		stop();
+
+		expect(told).toEqual([undefined, expect.stringContaining('no primary key')]);
+
+		expect(post).not.toHaveBeenCalled();
+		expect(getActivities()[0]).toMatchObject({ state: 'failed', detail: expect.stringContaining('no primary key') });
 	});
 });

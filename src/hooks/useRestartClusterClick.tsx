@@ -1,5 +1,5 @@
-import { ProgressBar } from '@/components/ProgressBar';
 import { ClusterRestartTargets, getClusterRestartTargets } from '@/hooks/getClusterRestartTargets';
+import { useRouteEntityName } from '@/hooks/useRouteEntityName';
 import { getInstanceUserInfo } from '@/integrations/api/instance/status/getInstanceUserInfo';
 import {
 	RESTART_MARK_TTL_MS,
@@ -11,13 +11,13 @@ import {
 	RestartUnconfirmedError,
 } from '@/integrations/api/instance/status/restartUnconfirmed';
 import { isUnansweredWrite } from '@/integrations/api/unansweredWrite';
+import { type ActivityProgress, LOST_TRACK_DETAIL, startActivity } from '@/lib/activity/activityStore';
 import { excludeFalsy } from '@/lib/arrays/excludeFalsy';
 import { pluralize } from '@/lib/pluralize';
 import { markRestarting } from '@/lib/restart/restartTracker';
 import { sleep } from '@/lib/sleep';
 import { useParams } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
 
 interface RestartClusterClickParams {
 	onRestartedSuccessfully?: () => void;
@@ -32,6 +32,7 @@ export function useRestartClusterClick(
 	{ onRestartedSuccessfully }: RestartClusterClickParams = {},
 ): RestartClusterClickResponse {
 	const { clusterId }: { clusterId?: string } = useParams({ strict: false });
+	const entityName = useRouteEntityName();
 	const [isRestartPending, setIsRestartPending] = useState(false);
 	const onRestartClick = useCallback(async () => {
 		if (!clusterId) {
@@ -40,50 +41,31 @@ export function useRestartClusterClick(
 		setIsRestartPending(true);
 
 		let canceled = false;
-		const toastConfig = {
-			duration: 60_000,
-			action: {
-				label: 'Cancel',
-				onClick: () => {
-					canceled = true;
-				},
+		const pause = new AbortController();
+		let step: Parameters<typeof report> = [''];
+		const activity = startActivity({
+			title: `Restarting ${entityName('cluster')}`,
+			onCancel: () => {
+				canceled = true;
+				report(...step);
+				pause.abort();
 			},
-		};
-
-		// Once Cancel is clicked its toast is gone, and a progress toast offering Cancel again would read as if
-		// it had not landed: say so instead.
-		const progress = (description: string, onceCanceled = description) =>
-			canceled
-				? {
-					duration: toastConfig.duration,
-					description: `${onceCanceled} Cancelled: no other instance will be restarted.`.trim(),
-				}
-				: { ...toastConfig, description };
-
-		const toastId = toast.loading('Restarting', {
-			...toastConfig,
-			description: (
-				<ProgressBar
-					animated={true}
-					width="0%"
-				/>
-			),
 		});
+		// `next` says what follows, which a Cancel makes untrue.
+		function report(text: string, next = '', progress?: ActivityProgress) {
+			step = [text, next];
+			activity.update({
+				detail: !canceled ? text + next : `${text} No ${text && 'other '}instance will be restarted.`.trim(),
+				progress,
+			});
+		}
 
 		try {
 			let plan: ClusterRestartTargets;
 			try {
 				plan = await getClusterRestartTargets(clusterId);
 			} catch {
-				toast.error('Error', {
-					id: toastId,
-					description: "Could not load the cluster's instances, so nothing was restarted.",
-					duration: 10_000,
-					action: {
-						label: 'Dismiss',
-						onClick: () => toast.dismiss(),
-					},
-				});
+				activity.fail({ detail: "Could not load the cluster's instances, so nothing was restarted." });
 				return;
 			}
 			const { allInstances, targets } = plan;
@@ -104,16 +86,8 @@ export function useRestartClusterClick(
 				for (let i = 0; i < targets.length; i++) {
 					const { instance, instanceClient } = targets[i];
 					if (!canceled) {
-						toast.loading(`Restarting Instance ${i + 1} of ${targets.length}`, {
-							...toastConfig,
-							id: toastId,
-							description: (
-								<ProgressBar
-									animated={true}
-									width={(i === 0 ? 0 : (i / targets.length * 100)) + '%'}
-								/>
-							),
-						});
+						const nth = `instance ${i + 1} of ${targets.length}`;
+						report(`Restarting ${nth}.`, undefined, { done: i, total: targets.length });
 						let releaseInstance: (() => void) | undefined;
 						try {
 							// Make sure the instance is responding. Ungated, so an instance central manager already
@@ -136,11 +110,7 @@ export function useRestartClusterClick(
 								operation: 'restart',
 								replicated: false,
 								instanceClient,
-								onSlowToReturn: () =>
-									toast.loading(`Waiting On Instance ${i + 1} of ${targets.length}`, {
-										id: toastId,
-										...progress("It accepted the restart but isn't back yet."),
-									}),
+								onSlowToReturn: () => report(`Waiting for ${nth}. It accepted the restart but isn't back yet.`),
 							});
 							instancesRestarted += 1;
 						} catch (error) {
@@ -155,10 +125,7 @@ export function useRestartClusterClick(
 							if (unanswered) {
 								// A gateway can lose the answer to a restart that ran and took this member down, so it
 								// stays marked, and the next one waits, until it answers again or the watch gives up.
-								toast.loading(`Could Not Confirm Instance ${i + 1} of ${targets.length}`, {
-									id: toastId,
-									...progress('Waiting for it to answer before carrying on.', 'Waiting for it to answer.'),
-								});
+								report(`Could not confirm ${nth}. Waiting for it to answer.`);
 								const back = await waitUntilAnsweringAfterRestart({ instanceClient }).then(() => true, () => false);
 								if (!back) {
 									// As down as a member that accepted the restart and is not back: stop here too.
@@ -167,14 +134,13 @@ export function useRestartClusterClick(
 									break;
 								}
 							}
-							if (i + 1 !== targets.length) {
+							if (i + 1 !== targets.length && !canceled) {
 								// If it fails to restart, or wasn't available, warn for a bit then move on.
-								const verdict = unanswered ? 'Could Not Confirm' : 'Failed Restarting';
-								toast.loading(`${verdict} Instance ${i + 1} of ${targets.length}`, {
-									id: toastId,
-									...progress('We will carry on momentarily.', ''),
-								});
-								await sleep(3000);
+								report(
+									unanswered ? `Could not confirm ${nth}.` : `Failed to restart ${nth}.`,
+									' Carrying on in a moment.',
+								);
+								await sleep(3000, pause.signal);
 							}
 						} finally {
 							releaseInstance?.();
@@ -186,6 +152,7 @@ export function useRestartClusterClick(
 				releaseCluster();
 			}
 
+			const untouched = targets.length - instancesRestarted - instancesFailed;
 			const uncertain = describeUncertainRollingOutcome({
 				total: allInstances.length,
 				confirmed: instancesRestarted,
@@ -198,27 +165,25 @@ export function useRestartClusterClick(
 					? targets.length - instancesRestarted - instancesFailed - instancesUnanswered
 					: 0,
 			}, 'restarted');
-			if (canceled && !uncertain) {
-				toast.error('Cancelled', {
-					id: toastId,
-					description: `The restart was partially cancelled.`,
-					duration: 10_000,
-					action: {
-						label: 'Dismiss',
-						onClick: () => toast.dismiss(),
-					},
-				});
+			if (uncertain) {
+				activity.unknown({ label: uncertain.title, detail: uncertain.description });
 			} else if (allInstances.length > 0 && allInstances.length === instancesRestarted) {
+				activity.succeed({ detail: `${pluralize(instancesRestarted, 'instance', 'instances')} restarted.` });
 				onRestartedSuccessfully?.();
-				toast.success('Success', {
-					id: toastId,
-					description: `Cluster fully restarted!`,
-					duration: 10_000,
-					action: {
-						label: 'Dismiss',
-						onClick: () => toast.dismiss(),
-					},
-				});
+			} else if (canceled && untouched > 0) {
+				const outcome = {
+					detail: [
+						`${instancesRestarted} of ${pluralize(targets.length, 'instance', 'instances')} restarted.`,
+						instancesFailed > 0 && `${pluralize(instancesFailed, 'instance', 'instances')} failed to restart.`,
+						`${pluralize(untouched, 'instance was', 'instances were')} left alone.`,
+					].filter(excludeFalsy).join(' '),
+				};
+				// An instance that failed may be down, so a Cancel doesn't make the result any quieter.
+				if (instancesFailed > 0) {
+					activity.fail({ ...outcome, label: 'Cancelled after a failure' });
+				} else {
+					activity.cancelled(outcome);
+				}
 			} else {
 				const allTheInstances = pluralize(allInstances.length, 'instance', 'instances');
 				const someRunningInstancesWere = pluralize(
@@ -226,28 +191,20 @@ export function useRestartClusterClick(
 					'"RUNNING" instance was',
 					'"RUNNING" instances were',
 				);
-				toast.error(uncertain?.title ?? 'Error', {
-					id: toastId,
-					description: uncertain?.description
-						?? `Failed to fully restart cluster.\n`
-							+ ([
-								allInstances.length === 0 && 'No instances were found within the cluster to restart.',
-								targets.length === 0
-								&& `No instances were in a "RUNNING" state with an address, of ${allTheInstances}.`,
-								allInstances.length !== instancesRestarted
-								&& `Only ${someRunningInstancesWere} restarted of ${allTheInstances}.`,
-							].filter(excludeFalsy).shift() || ''),
-					duration: 10_000,
-					action: {
-						label: 'Dismiss',
-						onClick: () => toast.dismiss(),
-					},
+				activity.fail({
+					label: instancesRestarted > 0 ? 'Not fully restarted' : undefined,
+					detail: allInstances.length === 0
+						? 'No instances were found within the cluster to restart.'
+						: targets.length === 0
+						? `No instances were in a "RUNNING" state with an address, of ${allTheInstances}.`
+						: `Only ${someRunningInstancesWere} restarted of ${allTheInstances}.`,
 				});
 			}
 		} finally {
+			activity.unknown({ detail: LOST_TRACK_DETAIL });
 			setIsRestartPending(false);
 		}
-	}, [clusterId, onRestartedSuccessfully]);
+	}, [clusterId, entityName, onRestartedSuccessfully]);
 
 	return {
 		onRestartClick,
